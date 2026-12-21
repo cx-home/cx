@@ -60,4 +60,12 @@ where the public main is older than the tree.
      document; both answer 404 at the root. check_external_links.cx does not
      collect a preconnect (cx-private#2131: no 404 row may stand inside a
      snapshot), and the stylesheet URL under them answers 200. ]
+
+  [; example.com is the reserved documentation domain (RFC 2606): the docs
+     cite it as a placeholder in examples, not as a page to read. From the
+     macos-15 runner its TLS handshake failed on 3 of 3 tries (cert verify,
+     mbedtls -9984; cx-home/cx Site run 50753850480) while the same released
+     binary on dev2 answers 200 on it. ]
+  [skip host=example.com
+        why='the reserved documentation domain (RFC 2606), cited only as a placeholder in examples; its TLS handshake from the macos-15 runner fails (Site run 50753850480)']
 ]
