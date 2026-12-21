@@ -167,7 +167,7 @@
 # when the request itself failed (no route, no name, a refused or timed-out
 # connection): a TRANSPORT error, which is not a status.
 [?def status-of scope=public impure ($u)
-  [?let [= $h [$http:head $u {timeout: TIMEOUT}]]
+  [?let [= $h [$http:head $u {timeout: TIMEOUT, auto-decompress: false}]]
     [?match $h
       [case [err$e] [$concat "error " [$string $e@code] " (" [$string $e@message] ")"]]
       [else [?let [= $s [$http:status $h]]
