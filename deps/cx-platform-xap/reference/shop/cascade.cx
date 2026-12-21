@@ -1,0 +1,166 @@
+[; reference/shop/cascade.cx — the COMMITTED CASCADE, end to end.
+
+     cx --allow-read --allow-write reference/shop/cascade.cx
+
+   The three authored layers say what the shop can mean. This says what
+   happens when someone means it: PEP -> journal append -> ordered bus, and
+   state is the FOLD of the committed stream, never a variable someone
+   assigned.
+
+   Four things it demonstrates that no amount of prose settles:
+
+   1. The PEP decides BEFORE the append. A refusal commits nothing — the
+      fold afterwards proves it, because a refused intent leaves no trace to
+      fold.
+   2. A composite cannot launder authority. `delayed-shipment/escalate` is
+      derived over `shipments/ship` and `orders/cancel-order`, so the agent
+      is admitted only when it holds the CONSTITUENT grants. Granting the
+      wrapper's own name conveys nothing — and the denial names the
+      constituent, not the wrapper.
+   3. The dial IS delegation issuance. Raising it is one explicit,
+      revocable act; revoking flips the same emit back to refused.
+   4. State survives the process. A fresh runtime over the same journal
+      binding re-folds at boot. There is no sibling script for it: the
+      re-fold is graded in V, by
+      test_reference_cascade_state_refolds_from_the_journal.
+
+   Components are the runtime half of a feature: `bind` is the state route,
+   `emits` is the intent shape, and `reduce` is the fold. The FEATURE says
+   what may be said; the COMPONENT says what saying it does. ]
+
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/cx' as=cx]
+[?lib 'cx-stdlib/map' as=map]
+
+[?let [= $dir 'reference/shop']
+  [; `!` guards the BINDING — see compose.cx. An unguarded read decays to the
+     empty node-set at `//feature` and composes green over nothing. ]
+  [?let [= $od [$cx:parse [$io:read-file [$concat $dir '/orders.feature.cxd']]!]]
+        [= $sd [$cx:parse [$io:read-file [$concat $dir '/shipments.feature.cxd']]!]]
+        [= $dd [$cx:parse [$io:read-file [$concat $dir '/delayed-shipment.feature.cxd']]!]]
+    [?let [= $o [$first [?for [in $n $od//feature] [yield $n]]]]
+          [= $s [$first [?for [in $n $sd//feature] [yield $n]]]]
+          [= $d [$first [?for [in $n $dd//feature] [yield $n]]]]
+      [?let [= $g [$xap:compose $o $s $d]]
+        [; ── the runtime half of the three features ─────────────────────
+           RULED: 1259-a — each component's vocabulary is DERIVED from the
+           feature it belongs to. These three declarations moved inside this
+           [?let] because that is where the parsed features are; before, they
+           restated the grammar by hand and the `orders` restatement had
+           DRIFTED — it listed (id, customer) while the feature declares
+           `[intent [do :place-order [id] [customer] [promised-at]]]`, so the
+           web medium's form reader never saw the third slot. ]
+        [?let [= $_c-orders [$xap:component orders
+                 {bind: "/order" emits: [$xap:emits-of $o] working-panel: :none}]]
+              [= $_c-shipments [$xap:component shipments
+                 {bind: "/shipment" emits: [$xap:emits-of $s] working-panel: :none}]]
+              [= $_c-delayed [$xap:component delayed-shipment
+                 {bind: "/delay-alert" emits: [$xap:emits-of $d] working-panel: :none}]]
+        [; The DERIVER binding is not decoration: `[$xap:run]` refuses to assemble
+           a grammar carrying a derived noun until a producer is bound (#865,
+           composition spec §4.2), and `delayed-shipment/delay-alert` is derived.
+           Without it the README's own command exits 1 (#1366). `detect` is the
+           producer shop.xap.cxd binds; reference/shop/detect.cx is the program
+           that records through it. Nothing here RUNS the join — the fold below
+           counts escalate COMMITS on that route, which is what its note says. ]
+        [?let [= $rt [$xap:run {tenant: "shop"
+                                journal: {url: "mem://shop", stream: "acts"}
+                                grammar: $g
+                                roles: {customer: "principal:fulfilment"
+                                        fulfilment: "principal:fulfilment"}
+                                derivers: ({name: "detect"
+                                            produces: "delayed-shipment/delay-alert"
+                                            reads: ("orders/order", "shipments/shipment")})}]]
+
+          [; ── 1. the human principal is the root of the chain ──────────
+             fulfilment holds final authority (shop.xap.cxd), so its acts
+             are admitted without any delegation — `roles:` binds it to both
+             roles the grammar's governance grants place-order and ship to
+             (xap.md §4.2: a governed feature's grants bind under [$xap:run]),
+             the run-lane spelling of shop.xap.cxd's ladder, where fulfilment
+             outranks customer — and commit as QUALIFIED
+             intents — the grammar is attached, so what reaches the journal
+             is `orders/place-order`, never the bare term. ]
+          [?let [= $p1 [$xap:emit $rt [do :place-order [id "o-1"] [customer "ada"]]
+                                      {actor: "principal:fulfilment"}]]
+                [= $p2 [$xap:emit $rt [do :place-order [id "o-2"] [customer "grace"]]
+                                      {actor: "principal:fulfilment"}]]
+                [= $s1 [$xap:emit $rt [do :ship [id "s-1"] [for-order "o-1"] [carrier "acme"]]
+                                      {actor: "principal:fulfilment"}]]
+
+            [; ── 2. the agent at dial=floor ─────────────────────────────
+               No delegation has been issued yet, so the expediter may not
+               commit. The refusal names a CONSTITUENT of the composite —
+               that is N-COMPOSE-2: authority is decided over the leaf
+               grants, so the wrapper's name is not a thing you can hold. ]
+            [?let [= $refused [$xap:emit $rt [do :escalate [for-order "o-1"]]
+                                             {actor: "agent:expediter"}]]
+
+              [; ── 3. raise the dial — one explicit, revocable act ───────
+                 Two delegations, one per constituent. Granting the
+                 wrapper would convey nothing, which is the point. ]
+              [?let [= $dial-ship [$xap:dial $rt [from id="principal:fulfilment"]
+                                                 [to id="agent:expediter"]
+                                                 [scope 'shipments/ship'] [setting :semi-auto]]]
+                    [= $dial-cancel [$xap:dial $rt [from id="principal:fulfilment"]
+                                                   [to id="agent:expediter"]
+                                                   [scope 'orders/cancel-order'] [setting :semi-auto]]]
+                [?let [= $admitted [$xap:emit $rt [do :escalate [for-order "o-1"]]
+                                                  {actor: "agent:expediter"}]]
+                      [; bound HERE, before the revoke below. why-allowed is a
+                         LIVE query over the authority store, so asking it
+                         inside the output element would ask it after the
+                         revoke had already landed and get `false` for an
+                         emit that was admitted. ]
+                      [= $why [$xap:why-allowed $rt [do :escalate [for-order "o-1"]]
+                                                    {actor: "agent:expediter"}]]
+
+                  [; ── 4. revoke — absence is the revocation ────────────── ]
+                  [?let [= $rev [$xap:revoke $rt "d-dial-shipments/ship"]]
+                    [?let [= $after-revoke [$xap:emit $rt [do :escalate [for-order "o-2"]]
+                                                          {actor: "agent:expediter"}]]
+
+                      [shop-cascade
+                        [committed-by-the-principal
+                          [orders [$count [$xap:state $rt "/order"]]]
+                          [shipments [$count [$xap:state $rt "/shipment"]]]]
+
+                        [; A refusal is an ERR VALUE, and a computed err in element CHILD
+                           position propagates (#853, code.md §6.4.1) — embedding
+                           $refused directly made the whole document that err, so the
+                           documented command exited 1 (#1366). Reading its PARTS shows
+                           the refusal without propagating it, which is exactly what the
+                           graded copy in xap_umbrella_test.v has always done.
+
+                           the composite's emit, at each stage of authority ]
+                        [agent-at-floor
+                          [refused-before-the-dial [code $refused@code] [message $refused@message]]]
+                        [agent-after-the-dial
+                          [admitted $admitted]
+                          [why-allowed $why]]
+                        [agent-after-revoke
+                          [revoked $rev]
+                          [refused-again [code $after-revoke@code] [message $after-revoke@message]]]
+
+                        [; state is the FOLD of the committed stream. The two
+                           refusals above appended nothing, so they cannot
+                           appear here — that is how "the PEP decides before
+                           the append" is observable rather than asserted.
+
+                           NOTE what this counts: ESCALATE COMMITS, not delay
+                           alerts. `escalate` [writes shipment], so its commit
+                           folds on the /shipment route (xap_grammar_composition.md
+                           §4.9 item 2: a bind that names another noun is not
+                           that noun's slice — before cx-private#1814 it landed
+                           in /delay-alert, mixed into the derived noun's rows);
+                           shipment's identity is the order it is for, so the
+                           escalate is an UPDATE of o-1's shipment record and the
+                           fold (one current record per identity, xap.md §4.3)
+                           shows the expediter as that record's latest writer. The derived
+                           `delay-alert` noun is grammar — nothing computes
+                           its `[from …]` join (see #840), so no engine
+                           produces alert records. Counting commits is the
+                           honest reading of this number. ]
+                        [state-is-the-fold
+                          [escalate-commits [$count [?for [in $r [$xap:state $rt "/shipment"]] [where [= [$string [$map:get $r 'actor']] 'agent:expediter']] [yield $r]]]]]]]]]]]]]]]]]]

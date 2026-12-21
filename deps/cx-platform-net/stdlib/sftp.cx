@@ -1,0 +1,782 @@
+[; cx-platform/sftp — the SSH file transfer module
+   (spec/03-approved/platform/sftp.md; issue #1457, RULED: 1430-c, 1430-d,
+   1430-e, SSHL-1).
+
+   A SESSION AND A MAPPING (§1). The session is SSH to one peer, its host key
+   verified against the bound known-hosts rows BEFORE the credential is used
+   (S-1), with no trust-on-first-use and no option for one (S-2). The mapping
+   is the seven-verb file surface of file_surface.md over the SFTP v3
+   subsystem — list, stat, get, put, rename, delete, mkdir — whose semantics
+   are that page's and are not restated here.
+
+   EVERY DECISION IS PURE (S-5, §4.2). The twelve decisions below take their
+   arguments and answer: where a path resolves beneath the bound root, whether
+   a link's target escapes it, whether a presented host key is the bound one,
+   what a binding is missing, whether a name is one path segment, whether an
+   observation is inside a bound ($now an ARGUMENT), what a deployment's
+   bounds are beneath the ceiling, which of the nine classes an SFTP status
+   lands in, what a resume plan is, and how the peer's raw names read as the
+   contract's [listing] and [entry]. The nine verbs are loops around them over
+   the `sftp-*` natives (vcx/cxnet/stdlib_sftp_notd_wasm32_emcc.v), which
+   carry octets and decide nothing: the native half answers what the peer
+   said, as data, and this half judges it.
+
+   THE TRANSPORT is libssh2 behind the V fork with the fork's own mbedTLS as
+   its crypto backend — one crypto stack (RULED: SSHL-1). The module stays
+   out of the wasm builds: there, every verb keeps its capability check and a
+   granted call is refused CXER6700.
+
+   ERROR BAND: CXER6700–CXER6717 (§6; governance.md §9.6). Re-raised, never
+   re-coded: CXER0271 (a capability), CXER45xx (net's socket refusals),
+   CXER6309/6310/6311 (connector.md §4.2's credential chain). ]
+
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/map']
+
+[; ── small readers ─────────────────────────────────────────────────── ]
+
+[?def sftp--err scope=private pure [returns element] ($code::string $message::string)
+  [err code=$code message=$message]]
+
+[?def sftp--attr scope=private pure [returns string] ($el $k::string)
+  [?let [= $s [$cx:select $el [$concat "@" $k]]]
+    [?if [> [$count $s] 0] [then [$string [$first $s]]] [else ""]]]]
+
+[?def sftp--has scope=private pure [returns bool] ($el $k::string)
+  [> [$count [$cx:select $el [$concat "@" $k]]] 0]]
+
+[?def sftp--int scope=private pure [returns int] ($el $k::string $dflt::int)
+  [?if [$sftp--has $el $k] [then [$str-to-int [$sftp--attr $el $k]]] [else $dflt]]]
+
+[; sftp--child — the first child element named `$nm`. A path over one element
+   collapses to that element and `$first` of an element is its first CHILD, so
+   a named child is taken through a yield. ]
+[?def sftp--child scope=private pure [returns any] ($el $nm::string)
+  [?let [= $cs [?to-sequence [?for [in $c $el/*] [where [= [$name $c] $nm]] [yield $c]]]]
+    [?if [= [$count $cs] 0] [then ()] [else [$first $cs]]]]]
+
+[?def sftp--sym scope=private pure [returns string] ($el $k::string)
+  [$str-trim-chars [$sftp--attr $el $k] ":"]]
+
+[; sftp--n — how many MEMBERS a sequence has. `$count` answers content
+   arity, and over a one-member node set that is the member's own child count
+   (RULED: #584's reading), so a set is counted by its yields. ]
+[?def sftp--n scope=private pure [returns int] ($seq)
+  [$count [?to-sequence [?for [in $x $seq] [yield 1]]]]]
+
+[; ── paths: lexical, normalizing, and confined (file_surface.md §2.1) ── ]
+
+[; sftp--normalize — "/" followed by the segments that survive `.`, empty
+   segments and `..` (which pops, and cannot pop above "/"). ]
+[?def sftp--normalize scope=private pure [returns string] ($p::string)
+  [?let [= $segs [?reduce [$str-split $p "/"]
+                   [using [?fn ($acc $s)
+                            [?if [= $s ".."]
+                              [then [?if [= [$count $acc] 0] [then ()]
+                                      [else [?to-sequence [?take [- [$count $acc] 1] $acc]]]]]
+                              [else [?if [or [= $s ""] [= $s "."]] [then $acc]
+                                      [else [?to-sequence [?concat $acc ($s)]]]]]]]]
+                   [init ()]]]
+    [$concat "/" [$str-join $segs "/"]]]]
+
+[; sftp--under — is `$p` the root itself or beneath it. ]
+[?def sftp--under scope=private pure [returns bool] ($root::string $p::string)
+  [?let [= $r [$sftp--normalize $root]]
+    [or [= $p $r] [or [= $r "/"] [$str-starts-with $p [$concat $r "/"]]]]]]
+
+[; sftp--join — a caller path against the root. A relative path is joined to
+   the root; an absolute path is taken as the peer's own absolute path. Both
+   are then normalized and held to the SAME confinement, so a leading slash is
+   not a way around the root (sftp-002). ]
+[?def sftp--join scope=private pure [returns string] ($root::string $path::string)
+  [?if [$str-starts-with $path "/"] [then [$sftp--normalize $path]]
+    [else [$sftp--normalize [$concat $root [$concat "/" $path]]]]]]
+
+[?def sftp--dirname scope=private pure [returns string] ($p::string)
+  [?let [= $segs [?for [in $s [$str-split $p "/"]] [where [not [= $s ""]]] [yield $s]]]
+    [?if [< [$count $segs] 2] [then ""]
+      [else [$str-join [?to-sequence [?take [- [$count $segs] 1] $segs]] "/"]]]]]
+
+[?def sftp--basename scope=private pure [returns string] ($p::string)
+  [?let [= $segs [?for [in $s [$str-split $p "/"]] [where [not [= $s ""]]] [yield $s]]]
+    [?if [= [$count $segs] 0] [then ""] [else [$last $segs]]]]]
+
+[?def resolve scope=public pure [returns string] ($root::string $path::string)
+  [?let [= $p [$sftp--join $root $path]]
+    [?if [$sftp--under $root $p] [then $p]
+      [else [$sftp--err "cx-err:CXER6705"
+              [$concat "E_SFTP_PATH_ESCAPE: " [$concat $path
+                [$concat " resolves to " [$concat $p
+                  [$concat ", outside the bound root " $root]]]]]]]]]]
+
+[?def resolve-pair scope=public pure [returns element] ($root::string $from::string $to::string)
+  [?let [= $f [$resolve $root $from]]
+        [= $t [$resolve $root $to]]
+    [pair from=$f to=$t]]]
+
+[; link-target — a link's target, resolved against the root: an absolute
+   target is the peer's own absolute path, a relative one is joined to the
+   directory the link sits in. Outside the root is CXER6706 — its own code,
+   because the blame is the peer's filesystem and not the caller's path. ]
+[?def link-target scope=public pure [returns string] ($root::string $entry)
+  [?let [= $t [$sftp--attr $entry "target"]]
+        [= $at [$sftp--join $root [$sftp--attr $entry "name"]]]
+        [= $abs [?if [$str-starts-with $t "/"] [then [$sftp--normalize $t]]
+                  [else [$sftp--normalize [$concat "/" [$concat [$sftp--dirname $at] [$concat "/" $t]]]]]]]
+    [?if [$sftp--under $root $abs] [then $abs]
+      [else [$sftp--err "cx-err:CXER6706"
+              [$concat "E_SFTP_LINK_ESCAPE: the link " [$concat [$sftp--attr $entry "name"]
+                [$concat " points at " [$concat $abs
+                  [$concat ", outside the bound root " [$concat $root
+                    " — the peer's filesystem, not the caller's path"]]]]]]]]]]]
+
+[; ── names (F-6) ───────────────────────────────────────────────────── ]
+
+[?def sftp--clean scope=private pure [returns bool] ($s::string)
+  [not [or [$str-contains $s "\r"] [or [$str-contains $s "\n"] [$str-contains $s "\u0000"]]]]]
+
+[?def check-name scope=public pure [returns string] ($name::string)
+  [?if [and [$sftp--clean $name]
+            [and [not [$str-contains $name "/"]]
+                 [and [not [= $name ""]] [and [not [= $name "."]] [not [= $name ".."]]]]]]
+    [then $name]
+    [else [$sftp--err "cx-err:CXER6707"
+            "E_SFTP_NAME_INVALID: a name is one path segment — a separator, CR, LF or NUL in it is refused where it enters (file_surface.md F-6)"]]]]
+
+[; a caller's PATH carries no CR, LF or NUL in any segment either: it reaches
+   the record and the log line the same way a name does. ]
+[?def sftp--check-path scope=private pure [returns string] ($path::string)
+  [?if [$sftp--clean $path] [then $path]
+    [else [$sftp--err "cx-err:CXER6707"
+            "E_SFTP_NAME_INVALID: a path carrying CR, LF or NUL is refused where it enters (file_surface.md F-6)"]]]]
+
+[; ── the host key (§2.1: S-1, S-2, S-3) ────────────────────────────── ]
+
+[?def sftp--rows-for scope=private pure [returns any] ($kh $host::string $port::int)
+  [?for [in $r $kh/host]
+        [where [and [= [$sftp--attr $r "name"] $host] [= [$sftp--int $r "port" 22] $port]]]
+        [yield $r]]]
+
+[; verify-host-key — true, or the refusal. No row for this host AND port is
+   CXER6702 and never a first-use pin; a row whose algorithm or fingerprint
+   is not the presented key's is CXER6701, naming both fingerprints, and is
+   never a re-pin. ]
+[?def verify-host-key scope=public pure [returns bool] ($kh $host::string $port::int $key)
+  [?let [= $rows [$sftp--rows-for $kh $host $port]]
+        [= $alg [$sftp--sym $key "algorithm"]]
+        [= $fp [$sftp--attr $key "fingerprint"]]
+        [= $same-alg [?for [in $r $rows] [where [= [$sftp--sym $r "algorithm"] $alg]] [yield $r]]]
+    [?if [= [$count $rows] 0]
+      [then [$sftp--err "cx-err:CXER6702"
+              [$concat "E_SFTP_KNOWN_HOSTS: the bound known-hosts carry no row for " [$concat $host
+                [$concat ":" [$concat [$string $port]
+                  " — there is no trust-on-first-use: a deployment that wants this peer trusted binds its key (sftp.md §2.1)"]]]]]]
+      [else [?let [= $expected [?if [> [$count $same-alg] 0]
+                                 [then [$sftp--attr [$first $same-alg] "fingerprint"]]
+                                 [else [$sftp--attr [$first $rows] "fingerprint"]]]]
+        [?if [and [> [$count $same-alg] 0] [= $expected $fp]] [then true]
+          [else [?element "err"
+                  [?attr "code" "cx-err:CXER6701"]
+                  [?attr "message" [$concat "E_SFTP_HOST_KEY: " [$concat $host
+                    [$concat ":" [$concat [$string $port]
+                      [$concat " presented " [$concat $alg [$concat " " [$concat $fp
+                        [$concat " and the bound row is " [$concat $expected
+                          " — a rotated key is a binding change, never a re-pin (S-3)"]]]]]]]]]]]
+                  [?attr "expected" $expected]
+                  [?attr "presented" $fp]]]]]]]]]
+
+[; the host-key algorithms the bound rows pin for a host, offered to the peer
+   so a peer holding several keys presents the pinned one. ]
+[?def sftp--pinned-algorithms scope=private pure [returns string] ($kh $host::string $port::int)
+  [$str-join [?to-sequence [?for [in $r [$sftp--rows-for $kh $host $port]] [yield [$sftp--sym $r "algorithm"]]]] ","]]
+
+[; ── the binding (§2.3), and the credential chain (§2.2, S-4) ──────── ]
+
+[?def sftp--value-attrs scope=private pure [returns any] ()
+  ("private-key", "password", "passphrase", "secret", "key", "token")]
+
+[; check-binding — a credential VALUE in a binding is connector.md §4.2's
+   CXER6310, raised and not re-coded (one refusal, one code, whichever layer
+   counted). Everything else is REPORTED, every finding at once: a binding
+   with no root (CXER6717: no confinement, never defaulted), none naming the
+   known-hosts handle (CXER6702), and none naming the host. ]
+[?def check-binding scope=public pure [returns element] ($b)
+  [?let [= $values [?for [in $n [$sftp--value-attrs]]
+                     [where [or [$sftp--has $b $n] [$str-starts-with [$sftp--attr $b "credential"] "-----BEGIN"]]]
+                     [yield $n]]]
+    [?if [> [$count $values] 0]
+      [then [$sftp--err "cx-err:CXER6310"
+              "E_CONNECTOR_CREDENTIAL_INLINE: a binding names a credential HANDLE and never carries its value — the value exists for the duration of one session (connector.md §4.2, sftp.md S-4)"]]
+      [else [findings
+              [?splice [?if [$sftp--has $b "root"] [then ()]
+                [else ([finding code='cx-err:CXER6717' field=root
+                          message='E_SFTP_ROOT_UNBOUND: the binding bounds no root — a session with no root has no confinement'])]]]
+              [?splice [?if [$sftp--has $b "known-hosts"] [then ()]
+                [else ([finding code='cx-err:CXER6702' field=known-hosts
+                          message='E_SFTP_KNOWN_HOSTS: the binding names no known-hosts handle — a session that verifies nothing trusts whoever answers'])]]]
+              [?splice [?if [$sftp--has $b "host"] [then ()]
+                [else ([finding code='cx-err:CXER6700' field=host
+                          message='E_SFTP_SESSION: the binding names no host'])]]]]]]]]
+
+[; ── the bounds (file_surface.md §5) ──────────────────────────────── ]
+
+[?def sftp--ceiling scope=private pure [returns element] ()
+  [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]]
+
+[?def sftp--seconds-since scope=private pure [returns int] ($now $at::string)
+  [$time:duration-total-s [$time:diff $now [$time:parse-rfc3339 $at]]]]
+
+[; check-bounds — true, or the bound's refusal; every bound INCLUSIVE. The
+   octet bound is measured on what has been SEEN. The duration and the stall
+   floor need an instant, and $now is an argument. ]
+[?def check-bounds scope=public pure [returns bool] ($b $obs $now::any null)
+  [?if [and [$sftp--has $obs "entries"] [> [$sftp--int $obs "entries" 0] [$sftp--int $b "max-entries" 10000]]]
+    [then [$sftp--err "cx-err:CXER6713"
+            [$concat "E_SFTP_LISTING_BOUND: " [$concat [$sftp--attr $obs "entries"]
+              [$concat " entries is over the bound of " [$sftp--attr $b "max-entries"]]]]]]
+    [else [?if [and [$sftp--has $obs "bytes"] [> [$sftp--int $obs "bytes" 0] [$sftp--int $b "max-bytes" 4294967296]]]
+      [then [$sftp--err "cx-err:CXER6714"
+              [$concat "E_SFTP_TRANSFER_BOUND: " [$concat [$sftp--attr $obs "bytes"]
+                [$concat " octets seen is over the bound of " [$sftp--attr $b "max-bytes"]]]]]]
+      [else [?if [= $now null] [then true]
+        [else [?if [and [$sftp--has $obs "started"]
+                        [> [$sftp--seconds-since $now [$sftp--attr $obs "started"]] [$sftp--int $b "max-seconds" 3600]]]
+          [then [$sftp--err "cx-err:CXER6715"
+                  [$concat "E_SFTP_TRANSFER_TIME: the transfer has run longer than " [$concat [$sftp--attr $b "max-seconds"] " seconds"]]]]
+          [else [?if [and [$sftp--has $obs "progressed"]
+                          [> [$sftp--seconds-since $now [$sftp--attr $obs "progressed"]] [$sftp--int $b "stall-seconds" 60]]]
+            [then [$sftp--err "cx-err:CXER6715"
+                    [$concat "E_SFTP_TRANSFER_TIME: no progress for longer than the stall floor of " [$concat [$sftp--attr $b "stall-seconds"] " seconds"]]]]
+            [else true]]]]]]]]]]]
+
+[?def sftp--lower scope=private pure [returns any] ($ceiling $bounds $k::string)
+  [?if [$sftp--has $bounds $k]
+    [then [?if [> [$sftp--int $bounds $k 0] [$sftp--int $ceiling $k 0]]
+            [then [$sftp--err "cx-err:CXER6713"
+                    [$concat "E_SFTP_LISTING_BOUND: a deployment may lower " [$concat $k
+                      [$concat " and may not raise it — " [$concat [$sftp--attr $bounds $k]
+                        [$concat " is over the ceiling of " [$sftp--attr $ceiling $k]]]]]]]]
+            [else [$sftp--int $bounds $k 0]]]]
+    [else [$sftp--int $ceiling $k 0]]]]
+
+[; bind-bounds — the effective bounds: each the lower of the ceiling and the
+   deployment's, a raise refused CXER6713 naming the bound, at binding time. ]
+[?def bind-bounds scope=public pure [returns element] ($ceiling $bounds)
+  [?let [= $e [$sftp--lower $ceiling $bounds "max-entries"]]
+        [= $by [$sftp--lower $ceiling $bounds "max-bytes"]]
+        [= $s [$sftp--lower $ceiling $bounds "max-seconds"]]
+        [= $st [$sftp--lower $ceiling $bounds "stall-seconds"]]
+    [bounds max-entries=$e max-bytes=$by max-seconds=$s stall-seconds=$st]]]
+
+[; ── classification (§3.4) — the nine classes, and never "unknown" ───── ]
+
+[?def sftp--class-err scope=private pure [returns element] ($code::string $class $retryable::bool $why::string)
+  [?element "err"
+    [?attr "code" $code]
+    [?attr "message" $why]
+    [?attr "class" $class]
+    [?attr "retryable" $retryable]]]
+
+[; classify — a completion (SSH_FX_OK, SSH_FX_EOF) answers [classified
+   state=:complete]; every other status answers its class's err, carrying
+   class= and retryable=. SSH_FX_FAILURE (:busy) and a lost session
+   (:unavailable) are the two retryable classes and carry no wait: SFTP
+   states none. A status this table does not name is :protocol, NOT
+   retryable. The peer's message passes the name check before it is carried
+   anywhere. ]
+[?def classify scope=public pure [returns any] ($status)
+  [?let [= $c [$sftp--int $status "code" -1]]
+        [= $verb [$sftp--attr $status "verb"]]
+        [= $msg [$sftp--attr $status "message"]]
+    [?if [not [$sftp--clean $msg]]
+      [then [$sftp--err "cx-err:CXER6707"
+              "E_SFTP_NAME_INVALID: the peer's message carries CR, LF or NUL and is refused rather than carried into a record or a log line"]]
+      [else [?if [or [= $c 0] [= $c 1]] [then [classified state=:complete code=$c]]
+        [else [?let [= $why [$concat $verb [$concat ": " $msg]]]
+          [?if [= $c 2] [then [$sftp--class-err "cx-err:CXER6708" :not-found false [$concat "E_SFTP_NOT_FOUND: " $why]]]
+            [else [?if [= $c 3] [then [$sftp--class-err "cx-err:CXER6709" :denied false [$concat "E_SFTP_DENIED: " $why]]]
+              [else [?if [= $c 11] [then [$sftp--class-err "cx-err:CXER6710" :exists false [$concat "E_SFTP_EXISTS: " $why]]]
+                [else [?if [= $c 18] [then [$sftp--class-err "cx-err:CXER6711" :not-empty false [$concat "E_SFTP_NOT_EMPTY: " $why]]]
+                  [else [?if [= $c 4] [then [$sftp--class-err "cx-err:CXER6712" :busy true [$concat "E_SFTP_BUSY: " $why]]]
+                    [else [?if [or [= $c 6] [= $c 7]] [then [$sftp--class-err "cx-err:CXER6700" :unavailable true [$concat "E_SFTP_SESSION: " $why]]]
+                      [else [$sftp--class-err "cx-err:CXER6704" :protocol false
+                              [$concat "E_SFTP_PROTOCOL: " [$concat $why
+                                [$concat " (status " [$concat [$string $c] " is not one this module classifies)"]]]]]]]]]]]]]]]]]]]]]]]]
+
+[; ── the resumable transfer (file_surface.md §4) ───────────────────── ]
+
+[?def sftp--plan scope=private pure [returns element] ($request $offset::int)
+  [?let [= $size [$sftp--int $request "size" 0]]
+        [= $rem [- $size $offset]]
+    [?element "transfer"
+      [?attr "path" [$sftp--attr $request "path"]]
+      [?attr "offset" $offset]
+      [?attr "remaining" $rem]
+      [?attr "address" [$sftp--attr $request "address"]]
+      [?attr "resumed" [> $offset 0]]
+      [?attr "complete" [= $rem 0]]]]]
+
+[; plan-transfer — the [transfer] of file_surface.md §4.1, or CXER6716: a
+   partial longer than the source, a partial with nothing to compare it
+   against, or one whose address is not the source's. With no partial there
+   is nothing to compare, and a source with no address transfers whole. The
+   plan carries no octets and nothing from the credential chain (F-8). ]
+[?def plan-transfer scope=public pure [returns element] ($request $partial)
+  [?if [not [$sftp--has $partial "bytes"]] [then [$sftp--plan $request 0]]
+    [else [?let [= $got [$sftp--int $partial "bytes" 0]]
+                [= $size [$sftp--int $request "size" 0]]
+      [?if [> $got $size]
+        [then [$sftp--err "cx-err:CXER6716"
+                [$concat "E_SFTP_RESUME: the partial holds " [$concat [$string $got]
+                  [$concat " octets and the source " [$concat [$string $size]
+                    " — a source that shrank, or a partial of another file, is not resumable"]]]]]]
+        [else [?if [not [$sftp--has $request "address"]]
+          [then [$sftp--err "cx-err:CXER6716"
+                  "E_SFTP_RESUME: the source carries no address to compare the partial against — refused, and never restarted from zero"]]
+          [else [?if [not [= [$sftp--attr $partial "address"] [$sftp--attr $request "address"]]]
+            [then [$sftp--err "cx-err:CXER6716"
+                    [$concat "E_SFTP_RESUME: the partial was taken from " [$concat [$sftp--attr $partial "address"]
+                      [$concat " and the source is " [$concat [$sftp--attr $request "address"]
+                        " — the second half of one file on the first half of another"]]]]]]
+            [else [$sftp--plan $request $got]]]]]]]]]]]
+
+[; ── the peer's names as the contract's [listing] and [entry] (§2.2) ── ]
+
+[?def sftp--kind scope=private pure [returns any] ($type::string)
+  [?if [= $type "regular"] [then :file]
+    [else [?if [= $type "directory"] [then :dir]
+      [else [?if [= $type "symlink"] [then :link] [else :other]]]]]]]
+
+[; sftp--entry — one [entry] with the four facts and the link's target where
+   there is one; size= is absent for a kind that has none. ]
+[?def sftp--entry scope=private pure [returns element] ($name::string $kind $attrs)
+  [?let [= $m [$sftp--attr $attrs "mtime"]]
+        [= $has-m [$sftp--has $attrs "mtime"]]
+    [?if [= $kind :file]
+      [then [?if $has-m
+              [then [entry name=$name kind=$kind size=[$sftp--int $attrs "size" 0] modified=$m]]
+              [else [entry name=$name kind=$kind size=[$sftp--int $attrs "size" 0]]]]]
+      [else [?if [= $kind :link]
+        [then [?if $has-m
+                [then [entry name=$name kind=$kind modified=$m target=[$sftp--attr $attrs "target"]]]
+                [else [entry name=$name kind=$kind target=[$sftp--attr $attrs "target"]]]]]
+        [else [?if $has-m
+                [then [entry name=$name kind=$kind modified=$m]]
+                [else [entry name=$name kind=$kind]]]]]]]]]
+
+[?def sftp--read-one scope=private pure [returns element] ($root::string $dir::string $a)
+  [?let [= $n [$check-name [$sftp--attr $a "name"]]]
+        [= $kind [$sftp--kind [$sftp--sym $a "type"]]]
+        [= $rel [?if [= $dir ""] [then $n] [else [$concat $dir [$concat "/" $n]]]]]
+        [= $t [?if [= $kind :link] [then [$link-target $root [entry name=$rel target=[$sftp--attr $a "target"]]]] [else ""]]]
+    [?if [?match $t [case [err] true] [else false]] [then $t] [else [$sftp--entry $n $kind $a]]]]]
+
+[?def sftp--rel scope=private pure [returns string] ($root::string $abs::string)
+  [?let [= $r [$sftp--normalize $root]]
+    [?if [= $abs $r] [then ""]
+      [else [?if [= $r "/"] [then [$str-trim-chars $abs "/"]]
+        [else [$str-trim-chars [$str-replace-first $abs $r ""] "/"]]]]]]]
+
+[; read-listing — the peer's [names] as a [listing]: every name through the
+   name check, every link's target resolved against the root and refused if
+   it escapes (the entry is never silently dropped), complete=true — a
+   listing is complete or it is a refusal (F-2). `path=` on [names] is the
+   listed directory; absent, the root. ]
+[?def read-listing scope=public pure [returns element] ($root::string $names)
+  [?let [= $abs [?if [$sftp--has $names "path"] [then [$sftp--normalize [$sftp--attr $names "path"]]] [else [$sftp--normalize $root]]]]
+        [= $dir [$sftp--rel $root $abs]]
+        [= $es [?to-sequence [?for [in $a $names/attrs] [yield [$sftp--read-one $root $dir $a]]]]]
+        [= $bad [?to-sequence [?for [in $e $es] [where [?match $e [case [err] true] [else false]]] [yield $e]]]]
+    [?if [> [$sftp--n $bad] 0] [then [$first $bad]]
+      [else [listing path=$abs complete=true [?splice $es]]]]]]
+
+[; read-entry — the [entry] for one path, what the entry IS and never what it
+   points at: a link is a :link, its target= as the peer stated it, checked
+   against the root before it is carried. ]
+[?def read-entry scope=public pure [returns element] ($root::string $path::string $attrs)
+  [?let [= $n [$check-name [$sftp--basename $path]]]
+        [= $kind [$sftp--kind [$sftp--sym $attrs "type"]]]
+        [= $t [?if [= $kind :link] [then [$link-target $root [entry name=$path target=[$sftp--attr $attrs "target"]]]] [else ""]]]
+    [?if [?match $t [case [err] true] [else false]] [then $t] [else [$sftp--entry $n $kind $attrs]]]]]
+
+[; ── the session (§2.1, §2.2) — the impure half, loops around the above ── ]
+
+[; An err is discriminated INLINE (`[?match $v [case [err] true] …]`) and
+   never through a helper: a call's operands propagate an err, so a helper
+   handed one would answer the err instead of `true` (the connector kit's
+   rule). Every step below that precedes an effect is checked that way, so no
+   native is ever reached with a refused step's absence for an argument. ]
+
+[?def sftp--opt scope=private pure [returns any] ($opts::map $k::string $dflt)
+  [?else [$map:get $opts $k] $dflt]]
+
+[; open — dial, verify the presented host key against the bound rows, and
+   only then authenticate: in this order and no other (S-1). The binding
+   names handles and never values; the caller hands `open` the known-hosts
+   CONTENT (`known-hosts:`, a [known-hosts] element) and the RESOLVED
+   credential (`credential:`, a string or a [?secret]; `passphrase:` beside a
+   key), which the native half consumes at the effect point. Idempotent per
+   binding: a live session for the same binding is answered again, its key
+   verified again against the rows this call was handed. ]
+[?def open scope=public impure [returns element] ($binding $opts::map {})
+  [?let [= $f [$check-binding $binding]]
+        [= $bad [?to-sequence [?for [in $x $f/finding] [yield $x]]]]
+    [?if [> [$sftp--n $bad] 0]
+      [then [$sftp--err [$sftp--attr [$first $bad] "code"] [$sftp--attr [$first $bad] "message"]]]
+      [else [?let [= $host [$sftp--attr $binding "host"]]
+                  [= $port [$sftp--int $binding "port" 22]]
+                  [= $kh [$sftp--opt $opts "known-hosts" [known-hosts]]]
+                  [= $s [$sftp-connect $binding
+                          {timeout: [$sftp--opt $opts "timeout" 30000],
+                           host-key-algorithms: [$sftp--pinned-algorithms $kh $host $port]}]]
+        [?if [?match $s [case [err] true] [else false]] [then $s]
+          [else [?let [= $v [$verify-host-key $kh $host $port [$sftp--child $s "host-key"]]]
+            [?if [?match $v [case [err] true] [else false]]
+              [then [?let [= $closed [$sftp-close $s]] $v]]
+              [else [?if [= [$sftp--sym $s "state"] "open"] [then $s]
+                [else [$sftp-auth $s $binding $opts]]]]]]]]]]]]]
+
+[?def close scope=public impure [returns null] ($session)
+  [$sftp-close $session]]
+
+[; the refusal a native answered as a peer [status] — classified, and raised;
+   any other answer passes through. ]
+[?def sftp--raise-status scope=private pure [returns any] ($r)
+  [?if [= [$name $r] "status"]
+    [then [?let [= $c [$classify $r]]
+      [?if [?match $c [case [err] true] [else false]] [then $c] [else $r]]]]
+    [else $r]]]
+
+[?def sftp--path scope=private pure [returns string] ($session $path::string)
+  [?let [= $p [$sftp--check-path $path]]
+    [$resolve [$sftp--attr $session "root"] $p]]]
+
+[?def sftp--bounds scope=private pure [returns element] ($opts::map)
+  [$bind-bounds [$sftp--ceiling] [$sftp--opt $opts "bounds" [bounds]]]]
+
+[?def sftp--limits scope=private pure [returns element] ($b)
+  [limits max-bytes=$b@max-bytes max-seconds=$b@max-seconds stall-seconds=$b@stall-seconds]]
+
+[; list — one directory, bounded: the native half reads at most one entry
+   past the bound, so a directory over it costs the bound and is refused. ]
+[?def list scope=public impure [returns element] ($session $path::string $opts::map {})
+  [?let [= $abs [$sftp--path $session $path]]
+        [= $b [$sftp--bounds $opts]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [?if [?match $b [case [err] true] [else false]] [then $b]
+        [else [?let [= $raw [$sftp--raise-status [$sftp-list $session $abs [+ $b@max-entries 1]]]]
+          [?if [?match $raw [case [err] true] [else false]] [then $raw]
+            [else [?let [= $ok [$check-bounds $b [observed entries=[$count [?to-sequence [?for [in $a $raw/attrs] [yield 1]]]]]]]
+              [?if [?match $ok [case [err] true] [else false]] [then $ok]
+                [else [$read-listing [$sftp--attr $session "root"] $raw]]]]]]]]]]]]]
+
+[; stat — LSTAT: what the entry IS, never what it points at (§3.3). ]
+[?def stat scope=public impure [returns element] ($session $path::string $opts::map {})
+  [?let [= $abs [$sftp--path $session $path]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [?let [= $raw [$sftp--raise-status [$sftp-stat $session $abs]]]
+        [?if [?match $raw [case [err] true] [else false]] [then $raw]
+          [else [$read-entry [$sftp--attr $session "root"] $abs $raw]]]]]]]]
+
+[; a transfer the native half STOPPED at a limit answers the bound it met,
+   judged here by check-bounds over what it observed — the octets seen, the
+   instant it started, the last instant an octet moved — at the instant it
+   stopped. ]
+[?def sftp--judge scope=private pure [returns any] ($b $chunk)
+  [?let [= $why [$sftp--sym $chunk "reason"]]
+    [?if [or [= $why "bytes"] [or [= $why "seconds"] [= $why "stall"]]]
+      [then [?let [= $v [$check-bounds $b [observed bytes=[$sftp--int $chunk "bytes" 0]
+                                                   started=[$sftp--attr $chunk "started"]
+                                                   progressed=[$sftp--attr $chunk "progressed"]]
+                          [$time:parse-rfc3339 [$sftp--attr $chunk "ended"]]]]
+        [?if [?match $v [case [err] true] [else false]] [then $v]
+          [else [$sftp--err "cx-err:CXER6715"
+                  "E_SFTP_TRANSFER_TIME: the transfer stopped making progress before the stall floor could be measured in whole seconds"]]]]]
+      [else true]]]]
+
+[?def sftp--lost scope=private pure [returns element] ($offset::int $moved::int $address::string $chunk)
+  [?element "err"
+    [?attr "code" "cx-err:CXER6700"]
+    [?attr "message" [$concat "E_SFTP_SESSION: the session was lost after " [$concat [$string [+ $offset $moved]] " octets — the operation did not complete, and it resumes from the partial"]]]
+    [?attr "class" :unavailable]
+    [?attr "retryable" true]
+    [partial bytes=[+ $offset $moved] address=$address]
+    [?splice [?to-sequence [?for [in $d $chunk/data] [yield $d]]]]]]
+
+[?def sftp--request scope=private pure [returns element] ($path::string $size::int $opts::map $direction)
+  [?let [= $a [$sftp--opt $opts "address" ""]]
+    [?if [= $a ""]
+      [then [request path=$path size=$size direction=$direction]]
+      [else [request path=$path size=$size address=$a direction=$direction]]]]]
+
+[?def sftp--done-transfer scope=private pure [returns element] ($path::string $plan)
+  [transfer path=$path offset=$plan@offset remaining=0 address=[$sftp--attr $plan "address"]
+            resumed=$plan@resumed complete=true bytes=0]]
+
+[; get — octets from the peer, resumably. `partial:` ([partial bytes=
+   address=]) and `address:` (the source's address as the caller knows it)
+   are the resume inputs of file_surface.md §4; the plan is made before an
+   octet moves, and a partial that already holds every octet transfers
+   nothing (§4.3). The answer is the [transfer], the octets moved riding as
+   its one [data] child. A session lost mid-read is CXER6700, retryable,
+   carrying the [partial] a resume starts from and the octets that arrived
+   before the cut. ]
+[?def get scope=public impure [returns element] ($session $path::string $opts::map {})
+  [?let [= $abs [$sftp--path $session $path]]
+        [= $b [$sftp--bounds $opts]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [?if [?match $b [case [err] true] [else false]] [then $b]
+        [else [?let [= $st [$sftp--raise-status [$sftp-stat $session $abs]]]
+          [?if [?match $st [case [err] true] [else false]] [then $st]
+            [else [?let [= $plan [$plan-transfer [$sftp--request $path [$sftp--int $st "size" 0] $opts :get]
+                                   [$sftp--opt $opts "partial" [partial]]]]
+              [?if [?match $plan [case [err] true] [else false]] [then $plan]
+                [else [?if $plan@complete [then [$sftp--done-transfer $path $plan]]
+                  [else [?let [= $c [$sftp--raise-status
+                                      [$sftp-get $session $abs $plan@offset $plan@remaining [$sftp--limits $b]]]]
+                    [?if [?match $c [case [err] true] [else false]] [then $c]
+                      [else [?let [= $j [$sftp--judge $b $c]]
+                                  [= $moved [$sftp--int $c "bytes" 0]]
+                        [?if [?match $j [case [err] true] [else false]] [then $j]
+                          [else [?if [= [$sftp--sym $c "reason"] "lost"]
+                            [then [$sftp--lost $plan@offset $moved [$sftp--attr $plan "address"] $c]]
+                            [else [?element "transfer"
+                                    [?attr "path" $path]
+                                    [?attr "offset" $plan@offset]
+                                    [?attr "remaining" [- $plan@remaining $moved]]
+                                    [?attr "address" [?if $plan@resumed [then [$sftp--attr $plan "address"]] [else [$sftp--attr $c "address"]]]]
+                                    [?attr "resumed" $plan@resumed]
+                                    [?attr "complete" [= $moved $plan@remaining]]
+                                    [?attr "bytes" $moved]
+                                    [?splice [?to-sequence [?for [in $d $c/data] [yield $d]]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+[; put — octets to the peer. `$source` is the octets; `partial:` is what the
+   far side already holds, its octet count checked against the peer's own
+   size before a byte is written; a fresh put never overwrites — an existing
+   path is :exists (file_surface.md F-7). ]
+[?def put scope=public impure [returns element] ($session $path::string $source $opts::map {})
+  [?let [= $abs [$sftp--path $session $path]]
+        [= $b [$sftp--bounds $opts]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [?if [?match $b [case [err] true] [else false]] [then $b]
+        [else [?let [= $far [$sftp-stat $session $abs]]
+          [?if [?match $far [case [err] true] [else false]] [then $far]
+            [else [?let [= $size [$bytes-length $source]]
+                        [= $plan [$plan-transfer [$sftp--request $path $size $opts :put]
+                                   [$sftp--opt $opts "partial" [partial]]]]
+              [?if [?match $plan [case [err] true] [else false]] [then $plan]
+                [else [?let [= $ok [$check-bounds $b [observed bytes=$plan@remaining]]]
+                            [= $held [?if $plan@resumed [then [$sftp--int $far "size" -1]] [else $plan@offset]]]
+                  [?if [?match $ok [case [err] true] [else false]] [then $ok]
+                    [else [?if $plan@complete [then [$sftp--done-transfer $path $plan]]
+                      [else [?if [not [= $held $plan@offset]]
+                        [then [$sftp--err "cx-err:CXER6716"
+                                [$concat "E_SFTP_RESUME: the far side holds " [$concat [$string $held]
+                                  [$concat " octets and the partial says " [$concat [$string $plan@offset]
+                                    " — the far side is not the partial the plan was made under"]]]]]]
+                        [else [?let [= $c [$sftp--raise-status
+                                            [$sftp-put $session $abs $plan@offset [$bytes-slice $source $plan@offset $size] [$sftp--limits $b]]]]
+                          [?if [?match $c [case [err] true] [else false]] [then $c]
+                            [else [?let [= $j [$sftp--judge $b $c]]
+                                        [= $moved [$sftp--int $c "bytes" 0]]
+                              [?if [?match $j [case [err] true] [else false]] [then $j]
+                                [else [?if [= [$sftp--sym $c "reason"] "lost"]
+                                  [then [$sftp--lost $plan@offset $moved [$sftp--attr $plan "address"] [chunk]]]
+                                  [else [?element "transfer"
+                                          [?attr "path" $path]
+                                          [?attr "offset" $plan@offset]
+                                          [?attr "remaining" [- $plan@remaining $moved]]
+                                          [?attr "address" [$sftp--attr $plan "address"]]
+                                          [?attr "resumed" $plan@resumed]
+                                          [?attr "complete" [= $moved $plan@remaining]]
+                                          [?attr "bytes" $moved]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+[; rename — both paths resolved against the root (§3.5); never over an
+   existing target (:exists). ]
+[?def rename scope=public impure [returns element] ($session $from::string $to::string $opts::map {})
+  [?let [= $p [$resolve-pair [$sftp--attr $session "root"] [$sftp--check-path $from] [$sftp--check-path $to]]]
+    [?if [?match $p [case [err] true] [else false]] [then $p]
+      [else [?let [= $r [$sftp--raise-status [$sftp-rename $session $p@from $p@to]]]
+        [?if [?match $r [case [err] true] [else false]] [then $r]
+          [else [renamed from=$p@from to=$p@to]]]]]]]]
+
+[; delete — one file, or one EMPTY directory, the kind stat's answer; neither
+   is recursive (F-7). An absent path is :not-found and never a success. ]
+[?def delete scope=public impure [returns element] ($session $path::string $opts::map {})
+  [?let [= $abs [$sftp--path $session $path]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [?let [= $st [$sftp--raise-status [$sftp-stat $session $abs]]]
+        [?if [?match $st [case [err] true] [else false]] [then $st]
+          [else [?let [= $kind [$sftp--kind [$sftp--sym $st "type"]]]
+                      [= $r [$sftp--raise-status [$sftp-remove $session $abs [?if [= $kind :dir] [then :dir] [else :file]]]]]
+            [?if [?match $r [case [err] true] [else false]] [then $r]
+              [else [deleted path=$abs kind=$kind]]]]]]]]]]]
+
+[; mkdir — one directory, one segment; there is no parents= (F-7). ]
+[?def mkdir scope=public impure [returns element] ($session $path::string $opts::map {})
+  [?let [= $abs [$sftp--path $session $path]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [?let [= $r [$sftp--raise-status [$sftp-mkdir $session $abs]]]
+        [?if [?match $r [case [err] true] [else false]] [then $r]
+          [else [made path=$abs]]]]]]]]
+
+[; ── the in-process test server (sftp_test_server_notd_wasm32_emcc.v): the
+   peer the real-socket cases and the file-drop reference scenario boot on
+   loopback, over an in-memory tree the caller seeds ──────────────────── ]
+
+[?def test-server scope=public impure [returns element] ($spec)
+  [$sftp-test-server $spec]]
+
+[?def test-server-stop scope=public impure [returns null] ($server)
+  [$sftp-test-server-stop $server]]
+
+[?def test-server-file scope=public impure [returns any] ($server $path::string)
+  [$sftp-test-server-file $server $path]]
+
+[; co-located docs (stdlib_colocated_docs.md): every example below is a case
+   of conformance/platform/sftp.cxd, verbatim. ]
+[module-doc name=sftp
+  [scope """SSH file transfer: an SSH session to one peer, its host key verified against bound known-hosts rows before any credential is used and never trusted on first use, and the seven-verb file surface of file_surface.md (list, stat, get, put, rename, delete, mkdir) over the SFTP v3 subsystem, with resumable transfers, size and time bounds and a bound root no path and no link escapes. Every decision is a pure function of its arguments; the session and the seven verbs are impure and gated by the net capability. The transport is libssh2 behind the V fork with mbedTLS its crypto backend."""]]
+[fn-doc name=resolve scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Resolve a path against the bound root, lexically and normalizing; a path that resolves outside the root is refused CXER6705, and an absolute path is held to the same confinement."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:resolve '/srv/drop' 'in/../../etc/shadow']"""] [expect """cx-err:CXER6705"""]]
+]
+[fn-doc name=resolve-pair scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Resolve both paths of a rename against the root, answering [pair from= to=]; either side escaping is CXER6705."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:resolve-pair '/srv/drop' 'in/orders-1.csv' '../../tmp/orders-1.csv']"""] [expect """cx-err:CXER6705"""]]
+]
+[fn-doc name=link-target scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Resolve a link entry's target against the root (absolute as the peer's own path, relative from the link's directory); a target outside the root is CXER6706, the peer's escape."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:link-target '/srv/drop'
+  [entry name='in/nightly' kind=:link target='/etc/shadow']]"""] [expect """cx-err:CXER6706"""]]
+]
+[fn-doc name=verify-host-key scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Verify a presented [host-key algorithm= fingerprint=] against the bound known-hosts rows for the host and port: true, CXER6702 for no row (never a first-use pin), or CXER6701 naming the expected and presented fingerprints (never a re-pin)."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:verify-host-key [known-hosts] 'drop.example.test' 22
+  [host-key algorithm=ssh-ed25519 fingerprint='sha2-256:9f2b47c1']]"""] [expect """cx-err:CXER6702"""]]
+]
+[fn-doc name=check-binding scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Report a binding's findings — no root (CXER6717), no known-hosts handle, no host — as [findings]; a credential VALUE in the binding is refused CXER6310."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:check-binding
+  [binding host='drop.example.test' port=22 root='/srv/drop'
+           known-hosts='drop-known-hosts' auth=public-key
+           private-key='-----BEGIN OPENSSH PRIVATE KEY-----']]"""] [expect """cx-err:CXER6310"""]]
+]
+[fn-doc name=check-name scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Answer a name that is one path segment; a separator, CR, LF or NUL is refused CXER6707 where the name enters."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:check-name 'orders-1.csv\nX-Injected: 1']"""] [expect """cx-err:CXER6707"""]]
+]
+[fn-doc name=check-bounds scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Check an observation against the bounds, every bound inclusive: entries (CXER6713), octets seen (CXER6714), and with an instant the duration and the stall floor (CXER6715)."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:check-bounds
+  [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+  [observed entries=10001]]"""] [expect """cx-err:CXER6713"""]]
+]
+[fn-doc name=bind-bounds scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Answer the effective bounds, each the lower of the ceiling and the deployment's; a deployment raising a bound is refused CXER6713."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:bind-bounds
+  [ceiling max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+  [bounds max-entries=1000000]]"""] [expect """cx-err:CXER6713"""]]
+]
+[fn-doc name=classify scope=public purity=pure
+  [sig """-> any"""]
+  [summary """Place an SFTP [status] in the file surface's nine classes: a completion for OK and EOF, otherwise the class's err carrying class= and retryable=; an unclassified status is :protocol and not retryable."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:classify [status code=3 verb=get message='Permission denied']]"""] [expect """cx-err:CXER6709"""]]
+]
+[fn-doc name=plan-transfer scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Plan a transfer from the request and the partial already held: offset, remaining, resumed, complete; a partial longer than the source, one with nothing to compare, or one whose address is not the source's is CXER6716."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:plan-transfer
+  [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+  [partial bytes=1024 address='sha2-256:99999999']]"""] [expect """cx-err:CXER6716"""]]
+]
+[fn-doc name=read-listing scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read the peer's [names] as a complete [listing]: every name checked, every link's target resolved against the root, a refusal never a silently dropped entry."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:read-listing '/srv/drop'
+  [names
+    [attrs name='orders-1.csv' type=:regular size=2048 mtime='2026-09-14T09:00:00Z']
+    [attrs name='ok\r\nDELE *' type=:regular size=1 mtime='2026-09-14T09:00:00Z']]]"""] [expect """cx-err:CXER6707"""]]
+]
+[fn-doc name=read-entry scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read one path's [attrs] as the [entry] of what the entry IS — a link is a :link with its target checked against the root."""]
+]
+[fn-doc name=open scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Open a session for a binding: dial, verify the presented host key against the known-hosts rows the caller hands in opts, and only then authenticate with the resolved credential (opts credential:, passphrase:) and start the subsystem. Idempotent per binding."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:open [binding host='drop.example.test' port=22 root='/srv/drop'
+                     known-hosts='drop-known-hosts' auth=public-key credential='drop-key']]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=close scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Close a session (idempotent)."""]
+]
+[fn-doc name=list scope=public purity=impure
+  [sig """-> element"""]
+  [summary """List one directory beneath the root as a complete, bounded [listing]; a directory over the entry bound is refused CXER6713 after reading one entry past it."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:list [sftp-session] 'in']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=stat scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Answer the [entry] for one path by LSTAT — what the entry is, never what a link points at."""]
+]
+[fn-doc name=get scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Transfer a file from the peer, resumably (opts partial:, address:), bounded by octets, seconds and the stall floor; answers the [transfer] with the octets as its [data]; a session lost mid-read is CXER6700 carrying the [partial] a resume starts from."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:get [sftp-session] 'in/orders-1.csv']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=put scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Transfer octets to the peer, resumably; a fresh put never overwrites (an existing path is CXER6710) and a resume checks the far side's size against the partial first."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:put [sftp-session] 'out/orders-1.csv' [source path='in/orders-1.csv']]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=rename scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Rename one path to another, both resolved against the root; never over an existing target."""]
+]
+[fn-doc name=delete scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Delete one file or one empty directory (the kind is stat's answer); never recursive, and an absent path is CXER6708."""]
+  [example [code """[?lib 'cx-platform/sftp']
+[$sftp:delete [sftp-session] 'in/orders-1.csv']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=mkdir scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Make one directory, one segment; no implicit parents."""]
+]
+[fn-doc name=test-server scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Boot the in-process SSH/SFTP v3 test server on 127.0.0.1 over an in-memory tree of [user], [dir], [file] and [link] rows (with stall-at=, drop-at= and status= faults), answering its port, host-key algorithm and fingerprint and each key user's generated private key."""]
+]
+[fn-doc name=test-server-stop scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Stop a test server and close its connections (idempotent)."""]
+]
+[fn-doc name=test-server-file scope=public purity=impure
+  [sig """-> any"""]
+  [summary """Answer the octets a test server's tree holds at a path, or absence."""]
+]

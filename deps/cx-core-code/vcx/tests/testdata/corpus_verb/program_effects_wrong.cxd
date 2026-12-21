@@ -1,0 +1,20 @@
+[test-suite name=corpus-verb-program-effects ring=1
+
+ [# #1636 refutation r01 (RULED: REFUTE-1): a program case's [out-effects …] trace is an expectation the program lane must COMPARE — the admitted effect points, in order. A pure program admits none, so a declared trace naming two is a FAIL (exit 1), never a pass. #]
+
+ [case id=corpus-verb-effects-001 level=core
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+  [out-effects [#
+net:dial-nowhere
+fs:write-everything
+#]]
+ ]
+]

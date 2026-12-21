@@ -1,0 +1,12 @@
+[; db-cdc/evolve/narrowing.cxd — THE AUTHORED CLAIM that lands change-v3.cxs (fabric.md §9.3, the
+   override is an authored claim and nothing else, RULED: 1987-q4a): from version 2's address to
+   version 3's, relation :narrowing, and the one derived rule a reader needs — an entry published
+   under version 2 has its `note` dropped (journal.md §3.9's closed rule vocabulary), so the chain
+   carries it to version 3 losslessly for every attribute version 3 still declares. ]
+[schema-lineage
+  [from 'sha2-256:94eb3683c143408ff3e893d6657e0d9ed825710bd3a5323582c07a7b2456ee11']
+  [to 'sha2-256:a43ea86f5aed64f943df3b25a01e5cf1754988f7f170a62f895510d99f0f5b25']
+  [relation :narrowing]
+  [upcaster drop-note]
+  [derived root=change
+    [drop-attr attr=note]]]

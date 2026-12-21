@@ -48,9 +48,19 @@
 #   T  a deleted test file (#1703)              no path that is not on disk
 #   U  a ledger/ or _gate_evidence/ page a      the pinned file that spells its
 #      pinned test reads by name               name; the index selects none
+#   RG an OUTER-ring pin move (--pin-base:      no inner-ring step; the suite
+#      store only), a core / v-fork move        narrowed to the moved module's
+#      (the operator 14:3x ET 11-20)            importers + cli_umbrella; inner
+#                                               moves run everything
 #
 # Exit 0 and the count line only when every case matches.
 set -u
+
+# The caller's override never reaches a case (cx-private#2071): an escalated
+# union exports TEST_CHANGED_FORCE_UNION=1 to every step it runs, and case H1's
+# pre-merge-runner world read it as its own and saw no refusal. H3 sets it
+# explicitly where the override is the thing under test.
+unset TEST_CHANGED_FORCE_UNION
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
 TC="$ROOT/scripts/test_changed.sh"
@@ -278,10 +288,10 @@ ms_s() { echo "$(($1 / 1000)).$((($1 % 1000) / 100))"; }
 # J_FLOOR_MS is the IDLE bound — the 30 s case J always allowed. It is never
 # loosened: on a machine whose reference probe reads at or under its idle cost
 # the bound IS the floor, whatever the load average says.
-# J_PROBE_IDLE_MS is the reference probe's cost on an idle dev2 — the probe is
+# J_PROBE_IDLE_MS is the reference probe's cost on an idle box-2 — the probe is
 # J's own work at one line instead of 400 (the same script, the same bash, a
 # path of the same shape), so contention stretches both by the same factor.
-# Measured 2026-09-23 on dev2: 2.67–2.75 s at load 12–15 (J 7.1–7.6 s beside
+# Measured 2026-09-23 on box-2: 2.67–2.75 s at load 12–15 (J 7.1–7.6 s beside
 # it), 4.2–4.5 s at load ~20 (J 9.6 s), 5.3–7.5 s at load ~50 (J 12–13 s); the
 # lowest reading is the reference, so an idle box keeps the floor and a
 # faster one reads under it and keeps it too.
@@ -812,8 +822,26 @@ if [ -z "$x_miss" ]; then
 else
 	bad X "not selected:${x_miss}"
 fi
+# ── X2 — an outer repo's own change selects its pinned umbrella (cx-platform-fabric#37) ──
+# fabric dc71739 changed vcx/fabric/fabric_service.v; its own steps were the
+# vcx/fabric module (50/50) and the served umbrella that reads it went red on
+# fabric main (3/3) with no step run. An outer-repo branch takes its own steps
+# from --changed-files with its paths under deps/<repo>/: a change to the
+# repo's vcx/ selects the umbrella that runs out of the pin.
+x2_miss=""
+run deps/cx-platform-fabric/vcx/fabric/fabric_service.v > "$T/x2f"
+targets "$T/x2f" | tr " " "\n" | grep -q "^test-fabric-umbrella\$" || x2_miss="$x2_miss test-fabric-umbrella(fabric_service.v)"
+run deps/cx-platform-fabric/vcx/tests/fabric_umbrella_test.v > "$T/x2t"
+targets "$T/x2t" | tr " " "\n" | grep -q "^test-fabric-umbrella\$" || x2_miss="$x2_miss test-fabric-umbrella(umbrella file)"
+run deps/cx-platform-xap/vcx/xap/xap_serve.v > "$T/x2x"
+targets "$T/x2x" | tr " " "\n" | grep -q "^test-xap-umbrella\$" || x2_miss="$x2_miss test-xap-umbrella(xap_serve.v)"
+if [ -z "$x2_miss" ]; then
+	ok X2 "an outer repo's vcx/ change (deps/<repo>/vcx/...) selects its pinned umbrella: fabric -> test-fabric-umbrella, xap -> test-xap-umbrella"
+else
+	bad X2 "not selected:${x2_miss}"
+fi
 # ── Y — a V pin move selects every *-real step whose verdict rests on this tree's V (#1792) ──
-# test-connector-real compiles six V test files out of the pin with this tree's
+# test-connector-real compiles the connector V test files out of the pin with this tree's
 # V; test-agent-real and test-db-real run cx binaries this tree builds with it.
 # A change to third_party/v moves all three, and none of their rows named it
 # (the row test-xap-umbrella and test-fabric-umbrella copied, fixed under X).
@@ -854,8 +882,51 @@ if targets "$T/q" | tr " " "\n" | grep -q "^repr-guard\$"; then
 else
 	bad B "deps.cxd did not select repr-guard"
 fi
+# ── RG — RING-SCOPED pin moves (the operator's 14:3x ET 11-20 order, relayed by the dispatcher) ──
+# "why would we ever run a cx data or cx core test if we're doing a fabric or
+# store fix ... when the inner rings are solid we don't have to re-run any of
+# those tests." The rings are data: registry/repos.cxd's ring= (0 cx-core-data,
+# 1 cx-core-code) and pins= edges, deps.cxd's [dep] rows. With --pin-base (the
+# BASE side's deps.cxd; in git mode BASE:deps.cxd) a deps.cxd change whose only
+# moved rows are OUTER repos (no ring 0/1 row, no v-fork=, no other line) runs
+# no inner-ring test step and narrows the suite to the files that import a moved
+# module (or name it) plus the whole-binary guard cli_umbrella_test.v; an inner
+# move still runs everything.
+rg_store_sha=$(grep -o 'repo=cx-platform-store sha=[0-9a-f]*' "$ROOT/deps.cxd" | sed 's/.*sha=//')
+rg_core_sha=$(grep -o 'repo=cx-core-code sha=[0-9a-f]*' "$ROOT/deps.cxd" | sed 's/.*sha=//')
+sed "s/repo=cx-platform-store sha=$rg_store_sha/repo=cx-platform-store sha=1111111111111111111111111111111111111111/" "$ROOT/deps.cxd" > "$T/rg_store_base"
+sed "s/repo=cx-core-code sha=$rg_core_sha/repo=cx-core-code sha=2222222222222222222222222222222222222222/" "$ROOT/deps.cxd" > "$T/rg_core_base"
+sed "s/repo=cx-platform-store sha=$rg_store_sha\(.*\)v-fork=[0-9a-f]*/repo=cx-platform-store sha=1111111111111111111111111111111111111111\1v-fork=3333333333333333333333333333333333333333/" "$ROOT/deps.cxd" > "$T/rg_vfork_base"
+echo deps.cxd > "$T/rg_changed"
+( cd "$ROOT" && sh scripts/test_changed.sh HEAD --dry-run --changed-files "$T/rg_changed" --pin-base "$T/rg_store_base" 2>&1 ) > "$T/rg_s"
+( cd "$ROOT" && sh scripts/test_changed.sh HEAD --dry-run --changed-files "$T/rg_changed" --pin-base "$T/rg_core_base" 2>&1 ) > "$T/rg_c"
+( cd "$ROOT" && sh scripts/test_changed.sh HEAD --dry-run --changed-files "$T/rg_changed" --pin-base "$T/rg_vfork_base" 2>&1 ) > "$T/rg_v"
+rg_bad=''
+rg_s_t=" $(targets "$T/rg_s") "
+for s in test-vcx-code test-vcx-cx test-vcx-conform repr-guard; do
+	case "$rg_s_t" in *" $s "*) rg_bad="$rg_bad store-only-ran:$s" ;; esac
+done
+for s in test-vcx-cmd test-vcx-columnar test-xap-umbrella test-fabric-umbrella; do
+	case "$rg_s_t" in *" $s "*) ;; *) rg_bad="$rg_bad store-only-skipped:$s" ;; esac
+done
+grep -q '^test-changed: RING-SCOPED pin move: cx-platform-store' "$T/rg_s" || rg_bad="$rg_bad no-ring-line"
+suite_line "$T/rg_s" | grep -q 'WHOLE suite' && rg_bad="$rg_bad store-only-whole-suite"
+suite_files_of "$T/rg_s" | grep -q 'cli_umbrella_test\.v$' || rg_bad="$rg_bad no-binary-guard-cli_umbrella"
+suite_files_of "$T/rg_s" | grep -q 'code_units_umbrella_test\.v$' || rg_bad="$rg_bad no-xap-importer"
+suite_files_of "$T/rg_s" | grep -q 'async_await_outcome_test\.v$' && rg_bad="$rg_bad core-only-file-selected"
+rg_c_t=" $(targets "$T/rg_c") "
+for s in test-vcx-code test-vcx-cx test-vcx-conform test-vcx-cmd repr-guard; do
+	case "$rg_c_t" in *" $s "*) ;; *) rg_bad="$rg_bad core-skipped:$s" ;; esac
+done
+suite_line "$T/rg_c" | grep -q 'WHOLE suite' || rg_bad="$rg_bad core-not-whole-suite"
+case " $(targets "$T/rg_v") " in *" test-vcx-code "*) ;; *) rg_bad="$rg_bad vfork-skipped:test-vcx-code" ;; esac
+if [ -z "$rg_bad" ]; then
+	ok RG "a store-only pin move (--pin-base) runs no inner-ring step and narrows the suite to its importers + cli_umbrella; a core or v-fork move runs everything"
+else
+	bad RG "ring scoping:${rg_bad}"
+fi
 if [ "$fails" -ne 0 ]; then
 	echo "test_changed selftest: $((cases - fails))/$cases — $fails case(s) FAILED" >&2
 	exit 1
 fi
-echo "test_changed selftest: $cases/$cases (A an agent/ux pin bump; C scripts/ union; E shared helper; F deleted input; G rowless step; H escalated union refused under a pre-merge runner; I no here-document loop; J0 the calibrated wall-clock bound; J a 70 KB change set under bash 5.3; K the selected run keeps going; L it parses under sh; M a symlinked third_party/ is not a pin move; MB a base git cannot answer is refused; N a step runner selects its own step; O a module-only sso change selects the interop step; P the vcx/corpus grading core selects the steps that run it; B a pin bump selects repr-guard (#1822); R the stripped scripts/ paths select their own rows; S every selected suite file is where the suite is; T a deleted test file is not named; U a page a pinned test reads by name selects it; V a change of one stripped scripts/ path selects its rows; W a page the vocabulary [tree] rows read selects docs-vocabulary-check; X a pin bump selects the pinned xap and fabric V umbrellas; Y a V pin move selects the *-real steps; Z a pin bump selects the pinned mail and net V tests)"
+echo "test_changed selftest: $cases/$cases (A an agent/ux pin bump; C scripts/ union; E shared helper; F deleted input; G rowless step; H escalated union refused under a pre-merge runner; I no here-document loop; J0 the calibrated wall-clock bound; J a 70 KB change set under bash 5.3; K the selected run keeps going; L it parses under sh; M a symlinked third_party/ is not a pin move; MB a base git cannot answer is refused; N a step runner selects its own step; O a module-only sso change selects the interop step; P the vcx/corpus grading core selects the steps that run it; B a pin bump selects repr-guard (#1822); R the stripped scripts/ paths select their own rows; S every selected suite file is where the suite is; T a deleted test file is not named; U a page a pinned test reads by name selects it; V a change of one stripped scripts/ path selects its rows; W a page the vocabulary [tree] rows read selects docs-vocabulary-check; X a pin bump selects the pinned xap and fabric V umbrellas; Y a V pin move selects the *-real steps; Z a pin bump selects the pinned mail and net V tests; RG a pin move runs its own ring and every outer one, never an inner ring)"

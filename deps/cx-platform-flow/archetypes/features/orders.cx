@@ -1,0 +1,27 @@
+# archetypes/features/orders.cx — the `orders/…` acts the flow archetypes bind (flow.md §4.29).
+# A STAND-IN for the standard feature set's orders verbs: the set is authored and
+# published elsewhere (xap_feature_distribution_market.md §9 item 10), so the
+# archetypes are graded here against this act surface — the same names, fields
+# and [compensates]/[idempotent] declarations a tenant's composed grammar
+# carries. Each act answers its record; nothing here reaches a real system.
+
+[?def approve scope=public impure [effects [write]] [compensates unapprove] [returns element]
+  ($order::string $amount::decimal $decision::any=null)
+  [approval order=$order amount=$amount decision=$decision]]
+
+[?def unapprove scope=public impure [effects [write]] [returns element]
+  ($order::string $amount::decimal $decision::any=null)
+  [unapproved order=$order]]
+
+[?def place scope=public impure [effects [write]] [returns element]
+  ($order::string)
+  [placed order=$order]]
+
+[?def book scope=public impure [effects [write]] [returns element]
+  ($quote::string $account::string)
+  [booked quote=$quote account=$account]]
+
+[fn-doc name=approve scope=public purity=impure [summary """Record the decision on an order needing approval; the performer supplies decision."""]]
+[fn-doc name=unapprove scope=public purity=impure [summary """Withdraw a recorded order approval (the compensator of orders/approve)."""]]
+[fn-doc name=place scope=public purity=impure [summary """Place an order — the irreversible commitment of a checkout."""]]
+[fn-doc name=book scope=public purity=impure [summary """Book the order an accepted quote describes — the irreversible commitment of quote-to-cash."""]]

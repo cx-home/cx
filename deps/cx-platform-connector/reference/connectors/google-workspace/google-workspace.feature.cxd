@@ -1,0 +1,181 @@
+[; reference/connectors/google-workspace/google-workspace.feature.cxd ⊢ feature.cxs
+   — the Google Workspace connector's declaration (cx-platform-connector#34;
+   the Sheets rung, #35). Owner 2026-10-21: G-1 (a) the service account signs
+   in by jwt-bearer, G-2 (a) the network-free lane runs against a mock written
+   from Google's discovery documents, G-3 (a) the live scenario runs in a
+   dedicated CI project.
+
+   A CONNECTOR IS A FEATURE (CK-1): two `[gateway]` rows — Sheets, and the Drive
+   calls a spreadsheet's sharing and deletion go through — and the Sheets
+   rung's verbs. Every write sends a DOCUMENT the package's code emits
+   (google-workspace.cx): `body-slot=request` names the slot that carries it,
+   and a route's custom method rides its path (`{spreadsheet-id}:batchUpdate`,
+   `{range}:append`; connector.md §3.1 step 2).
+
+   THE SHAPE IS HERE, THE BINDING IS IN THE DEPLOYMENT (I-2): no base URL, no
+   key, no scope, no budget. `deploy/mock.cx` binds the loopback mock and
+   `deploy/ci.cx` the CI project; one document is installed under both. ]
+[feature name=google-workspace version="1"
+ [summary 'Google Sheets (and the Drive calls a spreadsheet needs) as a connector feature: typed cells in, typed cells out.']
+
+ [nouns
+  [noun name=spreadsheet
+   [summary 'One Google spreadsheet.']
+   [field name=spreadsheet-id type=text]
+   [field name=title type=text]]
+  [noun name=row
+   [summary 'One row of a sheet, as CX values.']
+   [field name=values type=text]]
+  [noun name=file
+   [summary 'One file in Drive.']
+   [field name=id type=text]
+   [field name=name type=text]]
+  [noun name=document
+   [summary 'One Google document.']
+   [field name=document-id type=text]
+   [field name=title type=text]]
+  [noun name=permission
+   [summary 'One grant of access to a file.']
+   [field name=id type=text]
+   [field name=role type=text]]]
+
+ [verbs
+  [verb name=read-range effect=observe via=sheets
+        path='/v4/spreadsheets/{spreadsheet-id}?includeGridData=true&fields=sheets(properties(title),data(rowData(values(effectiveValue,effectiveFormat/numberFormat))))'
+   [summary 'Read a range of a sheet as typed cells: each value with the number format that says whether it is a date, a datetime or a number.']
+   [intent [do :read-range [spreadsheet-id] [ranges]]]
+   [reads row]]
+  [verb name=write-range effect=act scope=shared consequence=reversible via=sheets idempotent=true body-slot=request
+        path='/v4/spreadsheets/{spreadsheet-id}:batchUpdate'
+   [summary 'Write rows of CX values at a position: an updateCells request, so a date written is a date read.']
+   [intent [do :write-range [spreadsheet-id] [request]]]
+   [writes row]]
+  [verb name=append-rows effect=act scope=shared consequence=reversible via=sheets idempotent=false body-slot=request
+        path='/v4/spreadsheets/{spreadsheet-id}/values/{range}:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS'
+   [summary 'Append rows of plain scalars after the last row of a range. Google documents no idempotency key for an append, so this verb declares none.']
+   [intent [do :append-rows [spreadsheet-id] [range] [request]]]
+   [writes row]]
+  [verb name=create-spreadsheet effect=act scope=shared consequence=reversible via=sheets idempotent=false body-slot=request
+        path='/v4/spreadsheets'
+   [summary 'Create a spreadsheet with a title.']
+   [intent [do :create-spreadsheet [request]]]
+   [writes spreadsheet]]
+  [verb name=add-sheet effect=act scope=shared consequence=reversible via=sheets idempotent=false body-slot=request
+        path='/v4/spreadsheets/{spreadsheet-id}:batchUpdate'
+   [summary 'Add a sheet (a tab) to a spreadsheet.']
+   [intent [do :add-sheet [spreadsheet-id] [request]]]
+   [writes spreadsheet]]
+  [; THE DRIVE RUNG (#36): list walks Drive's own cursor (nextPageToken ->
+     pageToken); an upload sends the file's octets as the body (uploadType=media)
+     and names it with a metadata PATCH; download and export answer octets — an
+     export of a Sheet as xlsx is what cx-core-code#157's codec reads. ]
+  [verb name=list-files effect=observe via=drive
+        path='/drive/v3/files?fields=nextPageToken,files(id,name,mimeType,size)&orderBy=name&corpora=allDrives&includeItemsFromAllDrives=true&supportsAllDrives=true'
+   [summary 'List the files the account can see, filtered by a Drive query (q=), walked page by page: pageSize= files a page (Google answers 100 when it is absent).']
+   [intent [do :list-files [q] [pageSize]]]
+   [reads file]
+   [paginate style=cursor max-pages=50 path='/nextPageToken' param=pageToken]]
+  [verb name=upload-file effect=act scope=shared consequence=reversible via=drive idempotent=false body-slot=content
+        content-type='application/octet-stream' path='/upload/drive/v3/files?uploadType=media&fields=id,name,size'
+   [summary 'Upload a file: its octets become a new file, named by rename-file. Google documents no idempotency key for an upload.']
+   [intent [do :upload-file [content]]]
+   [writes file]]
+  [; A SHARED DRIVE (owner 2026-10-23): a service account has no Drive storage of its own, so in a
+     live project every file is made in a Shared Drive the account is a Content manager of —
+     create-file makes a file there (a Google Sheet or Doc by its mimeType, or an empty file whose
+     octets update-content then sends), and every Drive call says supportsAllDrives=true. ]
+  [verb name=create-file effect=act scope=shared consequence=reversible via=drive idempotent=false body-slot=request
+        path='/drive/v3/files?supportsAllDrives=true&fields=id,name'
+   [summary 'Create a file from its metadata (name, mimeType, parents): in a Shared Drive when parents names one. Google documents no idempotency key for a create.']
+   [intent [do :create-file [request]]]
+   [writes file]]
+  [verb name=update-content effect=act scope=shared consequence=reversible via=drive idempotent=true body-slot=content method=PATCH
+        content-type='application/octet-stream' path='/upload/drive/v3/files/{file-id}?uploadType=media&supportsAllDrives=true&fields=id,name,size'
+   [summary 'Replace a file content with octets: the upload into a file create-file made.']
+   [intent [do :update-content [file-id] [content]]]
+   [writes file]]
+  [verb name=rename-file effect=act scope=shared consequence=reversible via=drive idempotent=true body-slot=request method=PATCH
+        path='/drive/v3/files/{file-id}?fields=id,name&supportsAllDrives=true'
+   [summary 'Set a file name (and any other metadata the request carries).']
+   [intent [do :rename-file [file-id] [request]]]
+   [writes file]]
+  [verb name=download-file effect=observe via=drive path='/drive/v3/files/{file-id}?alt=media&supportsAllDrives=true'
+   [summary 'Download a file content as octets, unchanged.']
+   [intent [do :download-file [file-id]]]
+   [reads file]]
+  [verb name=export-file effect=observe via=drive path='/drive/v3/files/{file-id}/export?supportsAllDrives=true'
+   [summary 'Export a Google file in another format: a Sheet as xlsx, a Doc as plain text.']
+   [intent [do :export-file [file-id] [mimeType]]]
+   [reads file]]
+  [; THE DOCS RUNG (#37): a document's structure as CX nodes. Create, read
+     (documents.get) and write (one batchUpdate built back to front by
+     google-workspace.cx's docs-requests); a document is deleted by Drive. ]
+  [verb name=create-document effect=act scope=shared consequence=reversible via=docs idempotent=false body-slot=request
+        path='/v1/documents'
+   [summary 'Create an empty document with a title.']
+   [intent [do :create-document [request]]]
+   [writes document]]
+  [verb name=read-document effect=observe via=docs path='/v1/documents/{document-id}'
+   [summary 'Read a document: its headings, paragraphs and tables, each with its index range.']
+   [intent [do :read-document [document-id]]]
+   [reads document]]
+  [verb name=write-document effect=act scope=shared consequence=reversible via=docs idempotent=false body-slot=request
+        path='/v1/documents/{document-id}:batchUpdate'
+   [summary 'Write headings, paragraphs and tables into a document in one batch of requests.']
+   [intent [do :write-document [document-id] [request]]]
+   [writes document]]
+  [verb name=share effect=act scope=shared consequence=reversible via=drive idempotent=false body-slot=request
+        path='/drive/v3/files/{file-id}/permissions?supportsAllDrives=true'
+   [summary 'Share a file with a principal: a user, a group, a domain or anyone, as reader, commenter or writer.']
+   [intent [do :share [file-id] [request]]]
+   [writes permission]]
+  [verb name=delete-file effect=act scope=shared consequence=irreversible via=drive idempotent=true method=DELETE
+        path='/drive/v3/files/{file-id}?supportsAllDrives=true'
+   [summary 'Delete a file the account owns, skipping the trash.']
+   [intent [do :delete-file [file-id]]]
+   [writes spreadsheet]]]
+
+ [; Both gateways sign in as the service account (connector.md §2.5, §3.5): the
+    deployment's [auth-provider name=google scheme=jwt-bearer] row carries the
+    token URL and the scopes, and the bound credential is the account's key
+    file as issued. Google answers 429 RESOURCE_EXHAUSTED with no Retry-After,
+    so the deployment's declared backoff governs the retry (§2.3). ]
+ [source
+  [gateway name=sheets kind=http priority=1 auth=provider:google rung=snapshot-diff
+    doc='Google Sheets API v4']
+  [gateway name=drive kind=http priority=2 auth=provider:google rung=snapshot-diff
+    doc='Google Drive API v3 — files, sharing and deletion']
+  [gateway name=docs kind=http priority=3 auth=provider:google rung=snapshot-diff
+    doc='Google Docs API v1']]
+
+ [requirements
+  [requirement kind=functional as=operator traces=read-range
+   [want 'to read a sheet as typed values'] [so 'a Sheet is a migration source the way an xlsx file is']]
+  [requirement kind=functional as=operator traces=write-range
+   [want 'to write typed rows into a sheet'] [so 'a Sheet is a migration sink and a date stays a date']]
+  [requirement kind=functional as=operator traces=append-rows
+   [want 'to add rows after the last one'] [so 'a sheet grows as records arrive']]
+  [requirement kind=functional as=operator traces=create-spreadsheet
+   [want 'to create a spreadsheet'] [so 'a migration has somewhere to land']]
+  [requirement kind=functional as=operator traces=add-sheet
+   [want 'to add a tab to a spreadsheet'] [so 'one workbook holds several tables']]
+  [requirement kind=functional as=operator traces=list-files
+   [want 'to find the files the account holds'] [so 'a folder can be read as a source']]
+  [requirement kind=functional as=operator traces=upload-file
+   [want 'to put a file into Drive'] [so 'a migration can deliver files where people work']]
+  [requirement kind=functional as=operator traces=rename-file
+   [want 'to name an uploaded file'] [so 'people find it by its name']]
+  [requirement kind=functional as=operator traces=download-file
+   [want 'to fetch a file unchanged'] [so 'a Drive file is a migration source']]
+  [requirement kind=functional as=operator traces=export-file
+   [want 'to export a Sheet as xlsx'] [so 'the xlsx codec reads what the spreadsheet holds']]
+  [requirement kind=functional as=operator traces=create-document
+   [want 'to create a document'] [so 'a report has somewhere to land']]
+  [requirement kind=functional as=operator traces=read-document
+   [want 'to read a document as structure'] [so 'its headings and tables are data, not text']]
+  [requirement kind=functional as=operator traces=write-document
+   [want 'to write headings, paragraphs and a table of records'] [so 'a migration can publish what it moved']]
+  [requirement kind=functional as=operator traces=share
+   [want 'to share a spreadsheet with a person'] [so 'the people who need the data can open it']]
+  [requirement kind=functional as=operator traces=delete-file
+   [want 'to delete a spreadsheet the account made'] [so 'a scenario leaves nothing behind']]]]

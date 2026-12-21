@@ -24,6 +24,12 @@ because it needs the network (the design's letter E, the owner's (a)).
                                so the row is removed when that reaches zero
 
 A row without a `why=` is refused: the allowlist is evidence, not an excuse.
+
+STRICT INSIDE A SOURCE SNAPSHOT (cx-private#2131): where deps/SNAPSHOT.cxd is
+present — the public main, which the Site workflow builds — no row with
+status=404 is in force: every link answers, 0 dead, no 404 accepted of any
+kind. The 404 rows below are an allowance for cx-private development only,
+where the public main is older than the tree.
 #]]
 
   [; cx-home/cx-platform-xsp does not exist on GitHub yet: the repository is
@@ -33,17 +39,25 @@ A row without a `why=` is refused: the allowlist is evidence, not an excuse.
   [expect url='https://github.com/cx-home/cx-platform-xsp' status=404
           why='the repository is created by the integrator at the push (RS-8); its registry row is already status=extracted']
 
-  [; every other component repository exists and is PRIVATE until the release
-     cut flips it public (K13: secrets-scan and check-no-consumer-terms are
-     the flip's preconditions) — GitHub answers 404 to a client that is not
-     signed in. Measured 2026-09-28: 54 URLs under this prefix, every one
-     404; the front door itself (cx-home/cx) answers 200. ]
-  [expect prefix='https://github.com/cx-home/cx-' status=404
-          why='the component repositories are private until the release cut flips them public (K13); GitHub answers 404 to an unauthenticated client']
+  [; the component repositories are PRIVATE (cx-private#2131): no page links
+     them. scripts/gen_site/private_links.cx maps every link into one at
+     render, after site_assemble.cx, to the public repository's copy under
+     deps/<repo>/ (the source snapshot carries each at its release pin) or
+     removes the link (an issue, pull or commit, or a repository the snapshot
+     does not carry). A deps/ target answers only once the snapshot is pushed
+     to cx-home/cx: until then it is MAPPED, not dead, and these two rows
+     accept its 404 — OUTSIDE a source snapshot only; inside one (the Site
+     run on the public main) they are not in force and a deps/ 404 is DEAD. The row that accepted
+     a 404 for every cx-home/cx- URL (54 URLs measured 2026-09-28, 181 on
+     2026-12-06) is gone: a private link left on a page is DEAD again. ]
+  [expect prefix='https://github.com/cx-home/cx/blob/main/deps/' status=404
+          why='a mapped private-repository link: the public repository carries deps/<repo>/ from the source-snapshot push on (cx-private#2131)']
+  [expect prefix='https://github.com/cx-home/cx/tree/main/deps/' status=404
+          why='a mapped private-repository link: the public repository carries deps/<repo>/ from the source-snapshot push on (cx-private#2131)']
 
-  [; the two font origins are <link rel=preconnect> targets — an origin to
-     open a connection to, not a document; both answer 404 at the root while
-     the stylesheet URL under them answers 200. ]
-  [expect url='https://fonts.googleapis.com' status=404 why='a preconnect origin, not a document']
-  [expect url='https://fonts.gstatic.com' status=404 why='a preconnect origin, not a document']
+  [; the two font origins (fonts.googleapis.com, fonts.gstatic.com) are
+     <link rel=preconnect> targets — an origin to open a connection to, not a
+     document; both answer 404 at the root. check_external_links.cx does not
+     collect a preconnect (cx-private#2131: no 404 row may stand inside a
+     snapshot), and the stylesheet URL under them answers 200. ]
 ]

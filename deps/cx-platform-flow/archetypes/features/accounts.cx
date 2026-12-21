@@ -1,0 +1,37 @@
+# archetypes/features/accounts.cx — the `accounts/…` acts the flow archetypes bind (flow.md §4.29).
+# A STAND-IN for the standard feature set's accounts verbs: the set is authored and
+# published elsewhere (xap_feature_distribution_market.md §9 item 10), so the
+# archetypes are graded here against this act surface — the same names, fields
+# and [compensates]/[idempotent] declarations a tenant's composed grammar
+# carries. Each act answers its record; nothing here reaches a real system.
+
+[?def open scope=public impure [effects [write]] [compensates close] [returns element]
+  ($account::string $owner::string $plan::string)
+  [opened account=$account owner=$owner plan=$plan]]
+
+[?def close scope=public impure [effects [write]] [returns element]
+  ($account::string $owner::string $plan::string)
+  [closed account=$account]]
+
+[?def verify scope=public impure [effects [write]] [compensates unverify] [returns element]
+  ($account::string $evidence::any=null)
+  [verified account=$account evidence=$evidence]]
+
+[?def unverify scope=public impure [effects [write]] [returns element]
+  ($account::string $evidence::any=null)
+  [unverified account=$account]]
+
+[?def activate scope=public impure [effects [write]] [returns element]
+  ($account::string)
+  [activated account=$account]]
+
+[?def provision scope=public impure [effects [write]] [idempotent] [returns element]
+  ($account::string $plan::string)
+  [provisioned account=$account plan=$plan]]
+
+[fn-doc name=open scope=public purity=impure [summary """Open an account for an owner on a plan; compensated by close."""]]
+[fn-doc name=close scope=public purity=impure [summary """Close an account open made (the compensator of accounts/open)."""]]
+[fn-doc name=verify scope=public purity=impure [summary """Record the compliance verification of an account; the performer supplies evidence. Compensated by unverify."""]]
+[fn-doc name=unverify scope=public purity=impure [summary """Withdraw a recorded verification (the compensator of accounts/verify)."""]]
+[fn-doc name=activate scope=public purity=impure [summary """Activate a verified account — the irreversible commitment of onboarding."""]]
+[fn-doc name=provision scope=public purity=impure [summary """Provision the plan resources of an active account; idempotent."""]]

@@ -1,0 +1,4 @@
+cx-fixture#21: a measured bar (time within 2 % of the reference), closed on a bar read posted on the issue only — the cx-private#2114 sim row: no report-card row cites it.
+
+BAR READ: 1.01 s against 1.00 s, ratio 1.01, within 2 % (box-2, cx-sha fffffffff, runs 3 middle, log STREAMS/state/measure/fx21.log).
+lever: none left above 1.1x; gain 1.0x; cost 0h

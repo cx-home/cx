@@ -1,0 +1,1 @@
+{wrote: 100000, file: 'orders.xlsx', file-bytes: 3735095, read: {rows: 100000, amount: 6.2500625e9, ok: 50000}, first-rows: (['id', 'amount', 'label', 'when', 'ok'], [1, 1.25e0, 'item-1', 2020-01-02, false], [2, 2.5e0, 'item-2', 2020-01-03, true])}exit=0

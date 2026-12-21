@@ -1,0 +1,1 @@
+[?circuit-breaker threshold=0.5 window=60s reset=30s min-samples=10 name="viz-cb" [call endpoint=$url]]

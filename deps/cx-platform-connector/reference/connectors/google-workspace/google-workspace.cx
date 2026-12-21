@@ -1,0 +1,282 @@
+# reference/connectors/google-workspace/google-workspace.cx — the Google
+# Workspace connector's code (cx-platform-connector#34, the Sheets rung #35).
+#
+# A CONNECTOR IS A DECLARATION, and the kit's two defaults stand here as
+# crm-rest's do: `apply` and `readout`. What this file adds is the ONE mapping
+# the rung's bar names — a Sheet's cells as CX values, never strings for
+# everything (#35; design §1 "typed values, not strings"):
+#
+#   cells-request — rows of CX values -> a `batchUpdate` `updateCells` request
+#                   (JSON text, the write verbs' body-slot): each value's kind
+#                   chooses its CellData field and, for a date, a datetime, a
+#                   time or a float, the numberFormat that makes it read back
+#                   as that kind;
+#   rows-of       — a `spreadsheets.get` grid answer (effectiveValue +
+#                   effectiveFormat.numberFormat) -> rows of CX values;
+#   records-of    — rows -> xlsx.md §2.6's `:records`: the first row the
+#                   header, every later row a map keyed by it, so a Sheet is
+#                   read the way an xlsx file is (cx-platform-reference#12).
+#
+# THE SERIAL. Sheets counts days from 1899-12-30 (xlsx.md §2.4's 1900 system
+# without its 1900 leap-day defect): serial 25569 is 1970-01-01, a datetime is
+# the day plus its fraction, a time is the fraction alone. A number with no
+# date format is a number; an integral one written from an `int` reads back an
+# `int`, and a `float` is written with a decimal pattern so it reads back a
+# `float` even when it is integral (2.0 stays 2.0). Text is `stringValue`, so
+# '=1+1' stays text and is never evaluated. An absent value is an empty cell.
+
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/math' as=math]
+
+[?def apply scope=public impure [effects [read] [write] [net] [clock] [env]] [returns any]
+     ($verb::string $intent::element $host::element)
+  [$connector:apply $host 'google-workspace' $verb $intent]]
+
+[?def readout scope=public impure [effects [read] [net]] [returns element]
+     ($host::element $t::datetime)
+  [$connector:readout $host 'google-workspace' $t]]
+
+# ── the serial ───────────────────────────────────────────────────────────────
+[?def g--epoch-days scope=private pure [returns int] () 25569]
+
+[?def g--serial-of scope=private pure [returns float] ($unix-seconds::int)
+  [+ [/ [cast $unix-seconds :float] 8.64e4] [cast [$g--epoch-days] :float]]]
+
+[?def g--unix-of scope=private pure [returns int] ($serial::float)
+  [$math:round [* [- $serial [cast [$g--epoch-days] :float]] 8.64e4]]]
+
+[?def g--datetime-of scope=private pure [returns datetime] ($unix-seconds::int)
+  [$time:add-seconds [$time:datetime 1970 1 1 0 0 0] $unix-seconds]]
+
+[?def g--fmt scope=private pure [returns map] ($type::string $pattern::string)
+  {numberFormat: {type: $type, pattern: $pattern}}]
+
+# ── write: one CX value -> one CellData ─────────────────────────────────────
+[?def cell scope=public pure [returns map] ($v)
+  [?match $v
+    [case () {}]
+    [case null {}]
+    [case $b::bool {userEnteredValue: {boolValue: $b}}]
+    [case $n::int {userEnteredValue: {numberValue: $n}}]
+    [case $x::float {userEnteredValue: {numberValue: $x},
+                     userEnteredFormat: [$g--fmt "NUMBER" "0.0##############"]}]
+    [case $d::date {userEnteredValue: {numberValue: [$g--serial-of [$time:to-unix [$time:datetime [$time:year $d] [$time:month $d] [$time:day $d] 0 0 0]]]},
+                    userEnteredFormat: [$g--fmt "DATE" "yyyy-mm-dd"]}]
+    [case $t::datetime {userEnteredValue: {numberValue: [$g--serial-of [$time:to-unix $t]]},
+                        userEnteredFormat: [$g--fmt "DATE_TIME" "yyyy-mm-dd hh:mm:ss"]}]
+    [case $s::string {userEnteredValue: {stringValue: $s}}]
+    [else {userEnteredValue: {stringValue: [$string $v]}}]]]
+
+# cells-request — the `batchUpdate` body writing `$rows` at (sheet-id, row,
+# column), zero-based as the API counts. `fields` names exactly what is set, so
+# a cell's other properties (notes, borders) are left as they were.
+[?def cells-request scope=public pure [returns string]
+     ($sheet-id::int $row::int $column::int $rows)
+  [$json:emit
+    {requests: ({updateCells:
+                  {start: {sheetId: $sheet-id, rowIndex: $row, columnIndex: $column},
+                   rows: [?for [in $r $rows] [yield {values: [?for [in $v $r] [yield [$cell $v]]]}]],
+                   fields: "userEnteredValue,userEnteredFormat.numberFormat"}})}]]
+
+# cells-request-in — the same write into a sheet whose grid is GRID-ROWS by GRID-COLS (a new
+# sheet's is 1000 by 26): Google refuses an updateCells that reaches past the grid, so the batch
+# first appends the rows and the columns the write needs (appendDimension), then writes.
+[?def cells-request-in scope=public pure [returns string]
+     ($sheet-id::int $row::int $column::int $rows $grid-rows::int $grid-cols::int)
+  [?let [= $need-rows [- [+ $row [$count [?to-sequence $rows]]] $grid-rows]]
+        [= $wide [?reduce [?to-sequence $rows] [using [?fn ($m $r) [?if [> [$count [?to-sequence $r]] $m] [then [$count [?to-sequence $r]]] [else $m]]]] [init 0]]]
+        [= $need-cols [- [+ $column $wide] $grid-cols]]
+    [$json:emit
+      {requests: ([?splice [?if [> $need-rows 0] [then ({appendDimension: {sheetId: $sheet-id, dimension: "ROWS", length: $need-rows}},)] [else ()]]],
+                  [?splice [?if [> $need-cols 0] [then ({appendDimension: {sheetId: $sheet-id, dimension: "COLUMNS", length: $need-cols}},)] [else ()]]],
+                  {updateCells:
+                    {start: {sheetId: $sheet-id, rowIndex: $row, columnIndex: $column},
+                     rows: [?for [in $r $rows] [yield {values: [?for [in $v $r] [yield [$cell $v]]]}]],
+                     fields: "userEnteredValue,userEnteredFormat.numberFormat"}})}]]]
+
+# ── read: one grid CellData -> one CX value ─────────────────────────────────
+[?def g--get scope=private pure [returns any] ($m $k::string)
+  [?if [?match $m [case $q::map true] [else false]]
+    [then [?if [$map-contains $m $k] [then [$map-get $m $k]] [else ()]]]
+    [else ()]]]
+
+[?def g--number-of scope=private pure [returns any] ($n $ty::string $pat::string)
+  [?if [= $ty "DATE"]
+    [then [?let [= $t [$g--datetime-of [$g--unix-of [cast $n :float]]]]
+            [$time:date [$time:year $t] [$time:month $t] [$time:day $t]]]]
+    [else [?if [= $ty "DATE_TIME"]
+      [then [$g--datetime-of [$g--unix-of [cast $n :float]]]]
+      [else [?if [and [= $ty "NUMBER"] [$str-contains $pat "."]]
+        [then [cast $n :float]]
+        [else [?if [= [cast [$math:round [cast $n :float]] :float] [cast $n :float]]
+          [then [$math:round [cast $n :float]]]
+          [else [cast $n :float]]]]]]]]]]
+
+[?def g--str-or-empty scope=private pure [returns string] ($v)
+  [?if [= $v ()] [then ""] [else [$string $v]]]]
+
+[?def value-of scope=public pure [returns any] ($c)
+  [?let [= $ev [$g--get $c "effectiveValue"]]
+        [= $nf [$g--get [$g--get $c "effectiveFormat"] "numberFormat"]]
+    [?if [= $ev ()] [then null]
+      [else [?if [$map-contains $ev "boolValue"] [then [$map-get $ev "boolValue"]]
+        [else [?if [$map-contains $ev "stringValue"] [then [$map-get $ev "stringValue"]]
+          [else [?if [$map-contains $ev "numberValue"]
+            [then [$g--number-of [$map-get $ev "numberValue"]
+                    [$g--str-or-empty [$g--get $nf "type"]] [$g--str-or-empty [$g--get $nf "pattern"]]]]
+            [else [?if [$map-contains $ev "errorValue"]
+              [then [err code="cx-err:CXER6317"
+                      message=[$concat "E_CONNECTOR_SHEET_CELL: the cell holds a spreadsheet error, " [$g--str-or-empty [$g--get [$map-get $ev "errorValue"] "type"]]]]]
+              [else null]]]]]]]]]]]]
+
+# rows-of — a `spreadsheets.get` answer with includeGridData: the first sheet's
+# first data block, row by row, as xlsx.md §2.1's rows — one array per row, every
+# row as wide as the widest, an empty cell `null` (a row the API omits is all
+# `null`).
+[?def g--pad scope=private pure [returns any] ($r $w::int)
+  [?if [>= [$count $r] $w] [then $r]
+    [else [?to-array ([?splice $r], [?splice [?for [in $i [?to-sequence [$range 1 [- $w [$count $r]]]]] [yield null]]])]]]]
+
+[?def rows-of scope=public pure [returns any] ($answer)
+  [?let [= $sheets [$g--get $answer "sheets"]]
+        [= $data [?if [= $sheets ()] [then ()] [else [$g--get [$first $sheets] "data"]]]]
+        [= $rd [?if [= $data ()] [then ()] [else [$g--get [$first $data] "rowData"]]]]
+        [= $raw [?if [= $rd ()] [then ()]
+                  [else [?for [in $r $rd]
+                          [yield [?let [= $vs [$g--get $r "values"]]
+                                   [?if [= $vs ()] [then [?to-array ()]] [else [?to-array [?for [in $c $vs] [yield [$value-of $c]]]]]]]]]]]]
+        [= $w [?reduce $raw [using [?fn ($m $r) [?if [> [$count $r] $m] [then [$count $r]] [else $m]]]] [init 0]]]
+    [?to-sequence [?for [in $r $raw] [yield [$g--pad $r $w]]]]]]
+
+# workbook-of — a read-range answer as the workbook map cx-stdlib/xlsx's parse
+# answers (xlsx.md §2): {sheets: ({name:, rows:} …)}, every sheet by its title
+# and its rows as rows-of reads them, so code written for an xlsx file — the
+# business-user load path, cx-platform-reference#12 — takes a Sheet unchanged.
+[?def workbook-of scope=public pure [returns map] ($answer)
+  [?let [= $sheets [$g--get $answer "sheets"]]
+    {sheets: [?to-sequence [?for [in $sh [?if [= $sheets ()] [then ()] [else $sheets]]]
+               [yield {name: [$g--str-or-empty [$g--get [$g--get $sh "properties"] "title"]],
+                       rows: [$rows-of {sheets: ([$map-remove $sh "properties"])}]}]]]}]]
+
+# records-of — xlsx.md §2.6's :records over rows: the header's strings key
+# every later row (a non-text header cell by its rendered image).
+[?def records-of scope=public pure [returns any] ($rows)
+  [?if [= [$count $rows] 0] [then ()]
+    [else [?let [= $h [?for [in $x [$first $rows]] [yield [$string $x]]]]
+      [?for [in $r [$tail $rows]]
+        [yield [?reduce [?to-sequence [$range 1 [$count $h]]]
+                 [using [?fn ($m $i) [$map-put $m [$nth $h $i] [?if [<= $i [$count $r]] [then [$nth $r $i]] [else null]]]]]
+                 [init {}]]]]]]]]
+
+# ── the other write bodies ───────────────────────────────────────────────────
+[?def create-request scope=public pure [returns string] ($title::string)
+  [$json:emit {properties: {title: $title}}]]
+
+[?def add-sheet-request scope=public pure [returns string] ($title::string)
+  [$json:emit {requests: ({addSheet: {properties: {title: $title}}})}]]
+
+# append-request — values.append under valueInputOption=RAW takes plain
+# scalars: a number, text, a bool, or an empty cell. A date has no RAW form
+# (it would land as its serial with no format): write-range carries those.
+[?def append-request scope=public pure [returns string] ($rows)
+  [$json:emit {values: [?to-array [?for [in $r $rows] [yield [?to-array [?for [in $v $r] [yield $v]]]]]]}]]
+
+# share-request — Drive permissions.create: a user (or group) by address, with
+# a role of reader, commenter or writer.
+[?def share-request scope=public pure [returns string] ($email::string $role::string)
+  [$json:emit {type: "user", role: $role, emailAddress: $email}]]
+
+# ── the Drive rung (#36) ────────────────────────────────────────────────────
+# rename-request — files.update metadata: the name an upload is given.
+[?def rename-request scope=public pure [returns string] ($name::string)
+  [$json:emit {name: $name}]]
+
+# file-create-request — files.create's metadata for a file made in the Shared Drive DRIVE: a
+# Google Sheet or Doc by its MIME type, or an empty file for update-content to fill.
+[?def file-create-request scope=public pure [returns string] ($name::string $mime::string $drive::string)
+  [$json:emit {name: $name, mimeType: $mime, parents: [?to-array ($drive,)]}]]
+
+# xlsx-mime — the MIME type files.export takes to give a Sheet as xlsx.
+[?def xlsx-mime scope=public pure [returns string] ()
+  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"]
+
+# ── the Docs rung (#37): a document's structure as CX nodes ─────────────────
+# One mapping, both ways. A document is a sequence of nodes:
+#   [heading level=N "text"]   a paragraph styled HEADING_N
+#   [paragraph "text"]         a NORMAL_TEXT paragraph (an empty one carries
+#                              nothing and is not a node)
+#   [table [row [cell "text"] …] …]
+# WRITE is one batchUpdate built back to front: every node is inserted at index
+# 1, the LAST node first, so no request's index depends on text another request
+# wrote (design §2 #37: "applied back to front so indexes stay valid"). A table
+# is insertTable at 1 and then its cells filled from the last to the first, the
+# cell (r, c) at 1 + 4 + r·(2·columns + 1) + 2·c — Google's index layout of a
+# table inserted at 1 (the newline it puts before a table, then the table, a row
+# and a cell start, then the cell's paragraph). READ walks body.content.
+[?def docs-create-request scope=public pure [returns string] ($title::string)
+  [$json:emit {title: $title}]]
+
+[?def g--text-of-node scope=private pure [returns string] ($n) [$string $n]]
+
+[?def g--node-requests scope=private pure [returns any] ($n)
+  [?if [= [$name $n] "table"]
+    [then [?let [= $rows [?to-sequence [?for [in $r $n/row] [yield $r]]]]
+                [= $nr [$count $rows]]
+                [= $nc [?if [= $nr 0] [then 0] [else [$count [?for [in $c [$first $rows]/cell] [yield $c]]]]]]
+                [= $cells [?to-sequence [?for [in $r [?to-sequence [$range 1 $nr]]] [in $c [?to-sequence [$range 1 $nc]]]
+                            [yield {r: [- $r 1], c: [- $c 1], text: [$string [$nth [?to-sequence [?for [in $x [$nth $rows $r]/cell] [yield $x]]] $c]]}]]]]
+      ({insertTable: {rows: $nr, columns: $nc, location: {index: 1}}},
+       [?splice [?for [in $i [?to-sequence [$range 1 [$count $cells]]]]
+                  [= $x [$nth $cells [- [+ [$count $cells] 1] $i]]]
+                  [where [not [= [$map-get $x "text"] ""]]]
+                  [yield {insertText: {location: {index: [+ 5 [+ [* [$map-get $x "r"] [+ [* 2 $nc] 1]] [* 2 [$map-get $x "c"]]]]},
+                                       text: [$map-get $x "text"]}}]]])]]
+    [else [?let [= $t [$string $n]]
+                [= $style [?if [= [$name $n] "heading"] [then [$concat "HEADING_" [?else [$string $n@level] "1"]]] [else "NORMAL_TEXT"]]]
+      ({insertText: {location: {index: 1}, text: [$concat $t "\n"]}},
+       {updateParagraphStyle: {range: {startIndex: 1, endIndex: [+ 2 [$str-length $t]]},
+                               paragraphStyle: {namedStyleType: $style}, fields: "namedStyleType"}})]]]]
+
+[?def docs-requests scope=public pure [returns string] ($nodes)
+  [?let [= $ns [?to-sequence $nodes]]
+    [$json:emit {requests: [?to-array [?for [in $i [?to-sequence [$range 1 [$count $ns]]]]
+                                        [in $rq [$g--node-requests [$nth $ns [- [+ [$count $ns] 1] $i]]]]
+                                        [yield $rq]]]}]]]
+
+# read: a paragraph's text is its runs' content without the closing newline
+[?def g--para-text scope=private pure [returns string] ($p)
+  [?let [= $els [$g--get $p "elements"]]
+        [= $t [$str-join [?to-sequence [?for [in $e [?if [= $els ()] [then ()] [else $els]]]
+                           [yield [$g--str-or-empty [$g--get [$g--get $e "textRun"] "content"]]]]] ""]]
+    [?if [$str-ends-with $t "\n"] [then [$str-slice $t 0 [- [$str-length $t] 1]]] [else $t]]]]
+
+[?def g--cell-text scope=private pure [returns string] ($cell)
+  [$str-join [?to-sequence [?for [in $e [$g--get $cell "content"]] [yield [$g--para-text [$g--get $e "paragraph"]]]]] "\n"]]
+
+[?def g--node-of scope=private pure [returns any] ($e)
+  [?if [not [= [$g--get $e "table"] ()]]
+    [then [?element "table"
+            [?splice [?for [in $r [$g--get [$g--get $e "table"] "tableRows"]]
+                       [yield [?element "row" [?splice [?for [in $c [$g--get $r "tableCells"]] [yield [?element "cell" [$g--cell-text $c]]]]]]]]]]]
+    [else [?if [= [$g--get $e "paragraph"] ()] [then ()]
+      [else [?let [= $p [$g--get $e "paragraph"]]
+                  [= $t [$g--para-text $p]]
+                  [= $st [$g--str-or-empty [$g--get [$g--get $p "paragraphStyle"] "namedStyleType"]]]
+        [?if [= $t ""] [then ()]
+          [else [?if [$str-starts-with $st "HEADING_"]
+            [then [?element "heading" [?attr "level" [$str-to-int [$str-replace $st "HEADING_" ""]]] $t]]
+            [else [?element "paragraph" $t]]]]]]]]]]]
+
+[?def nodes-of scope=public pure [returns any] ($document)
+  [?to-sequence [?for [in $e [$g--get [$g--get $document "body"] "content"]] [yield [$g--node-of $e]]]]]
+
+# table-of — records (maps) as a table: a header row of the columns, then a
+# row per record, each cell the value's text (an absent value an empty cell)
+[?def table-of scope=public pure [returns element] ($columns $records)
+  [?element "table"
+    [?element "row" [?splice [?for [in $k $columns] [yield [?element "cell" [$string $k]]]]]]
+    [?splice [?for [in $r $records]
+               [yield [?element "row" [?splice [?for [in $k $columns]
+                 [yield [?element "cell" [?let [= $v [$g--get $r [$string $k]]] [?if [or [= $v ()] [= $v null]] [then ""] [else [$string $v]]]]]]]]]]]]]]

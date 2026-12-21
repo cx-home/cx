@@ -1,0 +1,10 @@
+flowchart TD
+  start([entry])
+  done([exit])
+  b1["[?lib]"]
+  start --> b1
+  lt1["[= $n 2]"]
+  b2["$n"]
+  lt1 --> b2
+  b1 --> lt1
+  b2 --> done

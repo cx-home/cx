@@ -1,0 +1,166 @@
+# scripts/check_no_fallback.cx — check-no-fallback: no cx pivots corpus query falls back to the
+# walker.
+#
+# The interpreted cx pivots bar (cx interpreted vs Python + pandas) holds only when every corpus
+# query runs on the cx pivots kernels: a comprehension no kernel takes runs on the walker, the
+# right answer 17–65x slower, and until CX_STRICT_FALLBACK nothing said so. Under
+# CX_STRICT_FALLBACK=1 such a comprehension exits 3 with one line,
+#
+#   cx: fell back: <shape> at <line>:<col>
+#
+# (cx-core-code vcx/code/fused_strict.v; the dispatcher's ruling of 09:20 ET 11-17 keeps the
+# status and the line, no new CXER code). This check runs the 37 corpus queries — bench/pivots/
+# h2o (group-by g1q1-g1q10, join j1q1-j1q5) and bench/pivots/tpch (q01-q22), the queries the
+# like-for-like cells time — under CX_NATIVE=0 CX_STRICT_FALLBACK=1 and lists every query that
+# refuses, with its line.
+#
+# Inputs: TPC-H at SF 0.01 from DuckDB's dbgen, and H2O-shaped G1 / J1 CSVs (20,000 rows, the
+# side tables 10 / 1,000 / 20,000) from DuckDB's random(), written into a fresh temporary
+# directory each run (under a second) and removed after, or into --data <dir> (kept; regenerated
+# only when absent). duckdb must be on PATH — never a skip.
+#
+# Usage (from the checkout root; or: make check-no-fallback):
+#   cx --allow-all scripts/check_no_fallback.cx [--cx <path>] [--data <dir>]
+#   cx --allow-all scripts/check_no_fallback.cx --self-test [--cx <path>]
+# (the cx running this script may be any cx; --cx names the one graded, default the checkout's)
+#
+# --self-test runs a comprehension no kernel takes (a text [where] over 300 rows) under the flag
+# and requires exit 3 and the 'cx: fell back:' line — else 'cx does not honor the flag', exit 2:
+# a cx built without the flag would otherwise list nothing and read green. make check-no-fallback
+# runs it first.
+#
+# Exit 0: no query refuses. 1: one or more refuse (each listed as 'fell back: <query>: <line>').
+# 2: an environment fault (duckdb absent, data generation failed, cx does not honor the flag, a
+# query failed for another reason — listed as 'failed: <query>').
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=private impure ($s) [$io:write-line [$env:stderr] $s]]
+[?def cat scope=private pure ($parts) [$strings:join $parts '']]
+
+[?def die scope=private impure ($msg::string)
+  [?do [$cry [$cat ("check-no-fallback: ", $msg)]] [$env:exit 2]]]
+
+# arg-after: the value after FLAG in argv, or DFLT.
+[?def arg-after scope=private impure ($flag::string $dflt::string)
+  [?let [= $a [$env:argv]]
+        [= $hits [?to-array [?for [in $i [$range 1 [- [$count $a] 1]]] [where [= [$nth $a $i] $flag]] [yield [$nth $a [+ $i 1]]]]]]
+    [?if [> [$count $hits] 0] [then [$nth $hits 1]] [else $dflt]]]]
+
+[?def has-flag scope=private impure ($flag::string)
+  [> [$count [?to-array [?for [in $x [$env:argv]] [where [= $x $flag]] [yield 1]]]] 0]]
+
+[?def run-duckdb scope=private impure ($sql::string $what::string)
+  [?let [= $r [?fallback [$process:run ("duckdb", "-batch", "-c", $sql) timeout-ms=600000]
+                [recover-with [$die "duckdb is not on PATH (brew install duckdb / devbox) — never a skip"]]]]
+    [?if [not [= [$string $r@exit-code] "0"]]
+      [then [$die [$cat ("duckdb failed generating ", $what, ": ", [$strings:trim [$string $r@stderr]])]]]
+      [else true]]]]
+
+# tpch-sql: dbgen at SF 0.01, every table to DIR/<table>.csv with a header row.
+[?def tpch-sql scope=private pure ($dir::string)
+  [$cat ("INSTALL tpch; LOAD tpch; CALL dbgen(sf=0.01);",
+         [$strings:join [?to-array [?for [in $t ("customer", "lineitem", "nation", "orders", "part", "partsupp", "region", "supplier")]
+                                     [yield [$cat (" COPY ", $t, " TO '", $dir, "/", $t, ".csv' (HEADER);")]]]] ""])]]
+
+# h2o-sql: H2O-shaped inputs (db-benchmark G1_N_1e2_0_0 and J1_N_NA_0_0 columns) at N = 20,000.
+[?def h2o-sql scope=private pure ($dir::string)
+  [$cat ("SELECT setseed(0.2020);",
+    " COPY (SELECT 'id'||lpad(CAST(1+floor(random()*100) AS INT)::VARCHAR,3,'0') AS id1, 'id'||lpad(CAST(1+floor(random()*100) AS INT)::VARCHAR,3,'0') AS id2,",
+    " 'id'||lpad(CAST(1+floor(random()*200) AS INT)::VARCHAR,10,'0') AS id3, CAST(1+floor(random()*100) AS INT) AS id4, CAST(1+floor(random()*100) AS INT) AS id5,",
+    " CAST(1+floor(random()*200) AS INT) AS id6, CAST(1+floor(random()*5) AS INT) AS v1, CAST(1+floor(random()*15) AS INT) AS v2, round(random()*100,6) AS v3",
+    " FROM range(20000)) TO '", $dir, "/G1.csv' (HEADER);",
+    " COPY (SELECT i AS id1, 'id'||i AS id4, round(random()*100,6) AS v2 FROM range(1,11) t(i)) TO '", $dir, "/J1_small.csv' (HEADER);",
+    " COPY (SELECT a AS id1, i AS id2, 'id'||a AS id4, 'id'||i AS id5, v2 FROM (SELECT i, CAST(1+floor(random()*11) AS INT) AS a, round(random()*100,6) AS v2",
+    " FROM range(1,1001) t(i))) TO '", $dir, "/J1_medium.csv' (HEADER);",
+    " COPY (SELECT a AS id1, b AS id2, i AS id3, 'id'||a AS id4, 'id'||b AS id5, 'id'||i AS id6, v2 FROM (SELECT i, CAST(1+floor(random()*11) AS INT) AS a,",
+    " CAST(1+floor(random()*1100) AS INT) AS b, round(random()*100,6) AS v2 FROM range(1,20001) t(i))) TO '", $dir, "/J1_big.csv' (HEADER);",
+    " COPY (SELECT a AS id1, b AS id2, c AS id3, 'id'||a AS id4, 'id'||b AS id5, 'id'||c AS id6, v1 FROM (SELECT CAST(1+floor(random()*11) AS INT) AS a,",
+    " CAST(1+floor(random()*1100) AS INT) AS b, CAST(1+floor(random()*22000) AS INT) AS c, round(random()*100,6) AS v1 FROM range(20000))) TO '",
+    $dir, "/J1_x.csv' (HEADER);")]]
+
+[?def ensure-data scope=private impure ($data::string)
+  [?let [= $tp [$cat ($data, "/tpch")]]
+        [= $h2 [$cat ($data, "/h2o")]]
+        [= $_a [?if [$io:is-file [$cat ($tp, "/lineitem.csv")]] [then true]
+                 [else [?do [$io:make-dirs $tp] [$run-duckdb [$tpch-sql $tp] "TPC-H SF 0.01"]]]]]
+        [= $_b [?if [$io:is-file [$cat ($h2, "/J1_x.csv")]] [then true]
+                 [else [?do [$io:make-dirs $h2] [$run-duckdb [$h2o-sql $h2] "the H2O inputs"]]]]]
+    true]]
+
+# query-args: the argv a corpus query takes after its path (the cells' argv shape).
+[?def query-args scope=private pure ($name::string $data::string)
+  [?let [= $h2 [$cat ($data, "/h2o/")]]
+    [?if [$strings:starts-with $name "g1"] [then ([$cat ($h2, "G1.csv")])]
+     [else [?if [= $name "j1q1"] [then ([$cat ($h2, "J1_x.csv")], [$cat ($h2, "J1_small.csv")])]
+      [else [?if [= $name "j1q5"] [then ([$cat ($h2, "J1_x.csv")], [$cat ($h2, "J1_big.csv")])]
+       [else [?if [$strings:starts-with $name "j1"] [then ([$cat ($h2, "J1_x.csv")], [$cat ($h2, "J1_medium.csv")])]
+        [else ([$cat ($data, "/tpch")])]]]]]]]]]]
+
+[?def fell-line scope=private pure ($out::string)
+  [?let [= $ls [?to-array [?for [in $l [$strings:split-lines $out]] [where [$strings:contains $l "cx: fell back:"]] [yield [$strings:trim $l]]]]]
+    [?if [> [$count $ls] 0] [then [$nth $ls 1]] [else ""]]]]
+
+[?def run-strict scope=private impure ($cx::string $prog::string $args)
+  [$process:run ($cx, "--allow-all", $prog, [?splice $args])
+                env={CX_NATIVE: "0", CX_STRICT_FALLBACK: "1"} timeout-ms=600000]]
+
+# self-test: a text [where] over 300 shaped rows (q13's shape, no kernel reads a contains) must
+# refuse — the proof that this cx honors the flag before an empty list may read green.
+[?def self-test scope=private impure ($cx::string)
+  [?let [= $d [$io:temp-dir "cx-check-no-fallback-"]]
+        [= $rows [$strings:join [?to-array [?for [in $i [$range 1 300]] [yield [$cat ("g", [$string [% $i 5]], ",", [$string $i], ",abc special x ", [$string $i])]]]] "\n"]]
+        [= $_c [$io:write-file [$cat ($d, "/t.csv")] [$cat ("k,v,s\n", $rows, "\n")]]]
+        [= $_p [$io:write-file [$cat ($d, "/p.cx")] [$cat (
+                 "[?lib 'cx-stdlib/io' as=io]\n[?lib 'cx-stdlib/csv' as=csv]\n[?lib 'cx-stdlib/env' as=env]\n[?lib 'cx-stdlib/strings' as=str]\n",
+                 "[?let [= $rows [$csv:rows [$io:open [$nth [$env:argv] 2] \"r\"]]]\n",
+                 "      [= $d [?to-array [?for [in $r $rows] [yield $r]]]]\n",
+                 "  [$env:write-line [$string [$count [?for [in $r $d] [where [$str:contains $r.s \"special\"]] [yield $r.k]]]]]]\n")]]]
+        [= $r [$run-strict $cx [$cat ($d, "/p.cx")] ([$cat ($d, "/t.csv")])]]
+        [= $out [$cat ([$string $r@stdout], [$string $r@stderr])]]
+        [= $_x [$io:remove-tree $d]]
+    [?if [and [= [$string $r@exit-code] "3"] [$strings:contains $out "cx: fell back:"]]
+      [then [?do [$say [$cat ("check-no-fallback --self-test OK — a walker comprehension refuses: ", [$fell-line $out])]] [$env:exit 0]]]
+      [else [$die [$cat ("cx does not honor the flag: a walker comprehension under CX_STRICT_FALLBACK=1 exited ",
+                         [$string $r@exit-code], " without refusing (", $cx, "): ", [$strings:trim $out])]]]]]]
+
+[?def main impure ()
+  [?let [= $root [$env:cwd]]
+        [= $cx [$arg-after "--cx" [$cat ($root, "/deps/cx-core-code/vcx/target/cx")]]]
+        [= $_e [?if [$io:is-file $cx] [then true] [else [$die [$cat ("no cx at ", $cx, " (make build-vcx)")]]]]]
+    [?if [$has-flag "--self-test"]
+      [then [$self-test $cx]]
+      [else [?let
+        [= $keep [$arg-after "--data" ""]]
+        [= $data [?if [= $keep ""] [then [$io:temp-dir "cx-check-no-fallback-data-"]] [else $keep]]]
+        [= $_d [$ensure-data $data]]
+        [= $qs [?to-array [?for [in $g ("h2o", "tpch")]
+                 [in $f [$sort [$io:glob [$cat ($root, "/bench/pivots/", $g, "/*.cx")]]]]
+                 [yield $f]]]]
+        [= $_n [?if [= [$count $qs] 37] [then true]
+                 [else [$die [$cat ("expected the 37 cx pivots corpus queries under bench/pivots/, found ", [$string [$count $qs]])]]]]]
+        [= $res [?to-array [?for [in $q $qs]
+                  [= $name [$strings:replace [$nth [$strings:split $q "/"] [$count [$strings:split $q "/"]]] ".cx" ""]]
+                  [= $r [$run-strict $cx $q [$query-args $name $data]]]
+                  [= $out [$cat ([$string $r@stdout], [$string $r@stderr])]]
+                  [= $code [$string $r@exit-code]]
+                  [yield {name: $name, code: $code, fell: [$fell-line $out],
+                          tail: [$strings:trim [$string $r@stderr]]}]]]]
+        [= $_rm [?if [= $keep ""] [then [$io:remove-tree $data]] [else true]]]
+        [= $fell [?to-array [?for [in $x $res] [where [not [= $x.fell ""]]] [yield $x]]]]
+        [= $bad [?to-array [?for [in $x $res] [where [and [= $x.fell ""] [not [= $x.code "0"]]]] [yield $x]]]]
+        [= $_1 [?to-array [?for [in $x $fell] [yield [$say [$cat ("fell back: ", $x.name, ": ", $x.fell)]]]]]]
+        [= $_2 [?to-array [?for [in $x $bad] [yield [$say [$cat ("failed: ", $x.name, " (exit ", $x.code, "): ", $x.tail)]]]]]]
+        [= $names [$strings:join [?to-array [?for [in $x $fell] [yield $x.name]]] " "]]
+        [?if [> [$count $bad] 0]
+          [then [$die [$cat ([$string [$count $bad]], " of 37 queries failed for another reason (listed above)")]]]
+          [else [?if [> [$count $fell] 0]
+            [then [?do [$cry [$cat ("check-no-fallback: ", [$string [$count $fell]], " of 37 cx pivots queries fall back to the walker: ", $names)]]
+                       [$env:exit 1]]]
+            [else [?do [$say "check-no-fallback OK — the 37 cx pivots corpus queries run on the kernels (CX_NATIVE=0 CX_STRICT_FALLBACK=1)"] [$env:exit 0]]]]]]]]]]]
+
+[$main]

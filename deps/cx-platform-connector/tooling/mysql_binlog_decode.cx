@@ -1,0 +1,475 @@
+# tooling/mysql_binlog_decode.cx — WIP (cx-platform-connector#27, the mysql slice;
+# MYSQLCDC-1 = (a)): the ROW-format binlog decoder, developed here against
+# conformance/platform/fixtures/mysql_binlog_orders.txt before it moves into
+# stdlib/connector.cx as the c--my-* section beside pgoutput's. Pure: event bytes
+# in, [table-map …] / [rows …] elements out.
+#
+# Run: cx --allow-read tooling/mysql_binlog_decode.cx
+[?lib 'cx-stdlib/bytes' as=b]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=strings]
+
+# ── little-endian integers and MySQL's packed (length-encoded) integer ────────
+[?def le pure [returns int] ($x $at::int $n::int)
+  [?reduce [$range 0 [- $n 1]] [using [?fn ($acc $i) [+ $acc [* [$b:at $x [+ $at $i]] [$pow2 [* 8 $i]]]]]] [init 0]]]
+
+[?def pow2 pure [returns int] ($k::int) [?reduce [$range 1 $k] [using [?fn ($a $i) [* $a 2]]] [init 1]]]
+
+# answers (value, width)
+[?def packed pure ($x $at::int)
+  [?let [= $f [$b:at $x $at]]
+    [?if [< $f 251] [then ($f, 1)]
+      [else [?if [= $f 252] [then ([$le $x [+ $at 1] 2], 3)]
+        [else [?if [= $f 253] [then ([$le $x [+ $at 1] 3], 4)]
+          [else ([$le $x [+ $at 1] 8], 9)]]]]]]]]
+
+# ── TABLE_MAP (type 19) ─────────────────────────────────────────────────────
+# table id (6) flags (2) schema-len (1) schema NUL table-len (1) table NUL
+# column-count (packed) types[n] metadata-len (packed) metadata null-bitmap
+# then the optional metadata TLVs (binlog_row_metadata=FULL: 4 = column names).
+[?def type-meta-width pure [returns int] ($t::int)
+  [?if [or [= $t 4] [= $t 5] [= $t 252] [= $t 245] [= $t 17] [= $t 18] [= $t 19] [= $t 255]] [then 1]
+    [else [?if [or [= $t 15] [= $t 253] [= $t 254] [= $t 246] [= $t 16] [= $t 247] [= $t 248]] [then 2] [else 0]]]]]
+
+[?def table-map pure ($x)
+  [?let [= $tid [$le $x 0 6]]
+        [= $sl [$b:at $x 8]]
+        [= $schema [$b:to-string-utf8 [$b:slice $x 9 [+ 9 $sl]]]]
+        [= $tat [+ 9 $sl 1]]
+        [= $tl [$b:at $x $tat]]
+        [= $table [$b:to-string-utf8 [$b:slice $x [+ $tat 1] [+ $tat 1 $tl]]]]
+        [= $cat [+ $tat 1 $tl 1]]
+        [= $cc [$packed $x $cat]]
+        [= $n [$first $cc]]
+        [= $tat2 [+ $cat [$nth $cc 2]]]
+        [= $types [?to-sequence [?for [in $i [$range 0 [- $n 1]]] [yield [$b:at $x [+ $tat2 $i]]]]]]
+        [= $mat [+ $tat2 $n]]
+        [= $ml [$packed $x $mat]]
+        [= $m0 [+ $mat [$nth $ml 2]]]
+        [= $metas [$metas-of $x $m0 $types]]
+        [= $nb [+ $m0 [$first $ml] [$div [+ $n 7] 8]]]
+        [= $tlvs [$opt-tlvs $x $nb [- [$b:length $x] 4]]]
+        [= $names [$opt-names $x $tlvs]]
+        [= $numeric [?to-sequence [?for [in $i [$range 1 $n]] [where [$is-numeric [$nth $types $i]]] [yield $i]]]]
+        [= $sg [$tlv $tlvs 1]]
+        [= $unsigned [?if [= [$count $sg] 0] [then ()]
+                       [else [?to-sequence [?for [in $k [$range 1 [$count $numeric]]] [where [$bit-be $x [$int-of [$first $sg]@from] [- $k 1]]] [yield [$nth $numeric $k]]]]]]]
+        [= $ev [$tlv $tlvs 6]] [= $sv [$tlv $tlvs 5]]
+        [= $enums [?if [= [$count $ev] 0] [then ()] [else [$str-lists $x [$int-of [$first $ev]@from] [$int-of [$first $ev]@to]]]]]
+        [= $sets [?if [= [$count $sv] 0] [then ()] [else [$str-lists $x [$int-of [$first $sv]@from] [$int-of [$first $sv]@to]]]]]
+        [= $enumcols [?to-sequence [?for [in $i [$range 1 $n]] [where [$is-kind [$nth $types $i] [$nth $metas $i] 247]] [yield $i]]]]
+        [= $setcols [?to-sequence [?for [in $i [$range 1 $n]] [where [$is-kind [$nth $types $i] [$nth $metas $i] 248]] [yield $i]]]]
+        [= $charcols [?to-sequence [?for [in $i [$range 1 $n]] [where [$is-character [$nth $types $i] [$nth $metas $i]]] [yield $i]]]]
+        [= $colls [$collations $x $tlvs [$count $charcols]]]
+        [= $binary [?to-sequence [?for [in $k [$range 1 [$count $charcols]]] [where [= [$nth $colls $k] 63]] [yield [$nth $charcols $k]]]]]
+    [table-map id=$tid schema=$schema table=$table
+      [?splice [?for [in $i [$range 1 $n]]
+        [yield [?element 'column' [?attr 'type' [$nth $types $i]] [?attr 'meta' [$nth $metas $i]]
+                 [?attr 'name' [?if [>= [$count $names] $i] [then [$nth $names $i]] [else ""]]]
+                 [?attr [?if [$in $unsigned $i] [then 'unsigned'] [else ()]] true]
+                 [?attr [?if [$in $binary $i] [then 'binary'] [else ()]] true]
+                 [?splice [$values-of $enums $enumcols $i]] [?splice [$values-of $sets $setcols $i]]]]]]]]]
+
+# the character columns, in the order the charset TLVs count them
+[?def is-character pure [returns bool] ($t::int $meta::int)
+  [or [= $t 15] [= $t 253] [= $t 252] [and [= $t 254] [not [or [= [$div $meta 256] 247] [= [$div $meta 256] 248]]]]]]
+
+# each character column's collation id: TLV 3 lists one per column; TLV 2 is
+# the default then (index, collation) overrides; 63 is `binary`
+[?def collations pure ($x $tlvs $n::int)
+  [?let [= $c3 [$tlv $tlvs 3]] [= $c2 [$tlv $tlvs 2]]
+    [?if [> [$count $c3] 0] [then [$packed-list $x [$int-of [$first $c3]@from] [$int-of [$first $c3]@to]]]
+      [else [?if [= [$count $c2] 0] [then ()]
+        [else [?let [= $l [$packed-list $x [$int-of [$first $c2]@from] [$int-of [$first $c2]@to]]]
+                    [= $dflt [$first $l]] [= $rest [?to-sequence [?drop 1 $l]]]
+          [?to-sequence [?for [in $k [$range 1 $n]]
+            [yield [?let [= $hit [?to-sequence [?for [in $p [$range 1 [$div [$count $rest] 2]]] [where [= [$nth $rest [- [* 2 $p] 1]] [- $k 1]]] [yield [$nth $rest [* 2 $p]]]]]]
+              [?if [> [$count $hit] 0] [then [$first $hit]] [else $dflt]]]]]]]]]]]]]
+
+# one lazy walk over (offset, item, more), as opt-tlvs: a recursive call an
+# integer each, splicing the rest, copied every later answer again at each level
+# (https://github.com/cx-home/cx-private/issues/2167).
+[?def packed-list pure ($x $at::int $end::int)
+  [?to-sequence
+    [?for [in $st [?take-while [?drop 1 [?scan [$range 1 *]
+                    [using [?fn ($s $i)
+                      [?let [= $p [$nth $s 1]]
+                        [?if [>= $p $end] [then ($p, 0, false)]
+                          [else [?let [= $v [$packed $x $p]]
+                                  ([+ $p [$nth $v 2]], [$first $v], true)]]]]]]
+                    [init ($at, 0, true)]]]
+                  [using [?fn ($s) [$nth $s 3]]]]]
+      [yield [$nth $st 2]]]]]
+
+[?def is-numeric pure [returns bool] ($t::int)
+  [or [= $t 1] [= $t 2] [= $t 3] [= $t 8] [= $t 9] [= $t 4] [= $t 5] [= $t 246]]]
+
+# a STRING (254) column's real type rides in its metadata's high byte
+[?def is-kind pure [returns bool] ($t::int $meta::int $k::int)
+  [or [= $t $k] [and [= $t 254] [= [$div $meta 256] $k]]]]
+
+[?def in pure [returns bool] ($xs $v) [> [$count [?to-sequence [?for [in $x $xs] [where [= $x $v]] [yield $x]]]] 0]]
+
+[?def values-of pure ($lists $cols $i::int)
+  [?let [= $k [?to-sequence [?for [in $j [$range 1 [$count $cols]]] [where [= [$nth $cols $j] $i]] [yield $j]]]]
+    [?if [or [= [$count $k] 0] [< [$count $lists] [$first $k]]] [then ()] [else ([$nth $lists [$first $k]],)]]]]
+
+# signedness is a most-significant-bit-first bitmap over the numeric columns
+[?def bit-be pure [returns bool] ($x $at::int $i::int)
+  [= [$mod [$div [$b:at $x [+ $at [$div $i 8]]] [$pow2 [- 7 [$mod $i 8]]]] 2] 1]]
+
+[?def metas-of pure ($x $at::int $types)
+  [$first [?reduce $types
+    [using [?fn ($st $t)
+      [?let [= $acc [$first $st]] [= $p [$nth $st 2]] [= $w [$type-meta-width $t]]
+            [= $v [?if [= $w 0] [then 0]
+                   [else [?if [= $w 1] [then [$b:at $x $p]]
+                     [else [?if [or [= $t 254] [= $t 246] [= $t 16]]
+                       [then [+ [* [$b:at $x $p] 256] [$b:at $x [+ $p 1]]]]
+                       [else [$le $x $p 2]]]]]]]]
+        (([?splice $acc], $v), [+ $p $w])]]]
+    [init ((), $at)]]]]
+
+# the optional metadata: TLVs to the end of the event (its CRC32 footer
+# excluded) — 1 signedness, 2 default charset, 4 column names, 5 SET values,
+# 6 ENUM values, … — answered as [tlv type=N from= to=] over the raw bytes.
+# One lazy walk ([?scan] over (offset, item, more)), the form of
+# stdlib/connector.cx's c--my-opt-tlvs: a recursive call a field, splicing the
+# rest, copied every later answer again at each level (https://github.com/cx-home/cx-private/issues/2167).
+[?def opt-tlvs pure ($x $at::int $end::int)
+  [?to-sequence
+    [?for [in $st [?take-while [?drop 1 [?scan [$range 1 *]
+                    [using [?fn ($s $i)
+                      [?let [= $p [$nth $s 1]]
+                        [?if [>= $p $end] [then ($p, 0, false)]
+                          [else [?let [= $t [$b:at $x $p]] [= $l [$packed $x [+ $p 1]]]
+                                      [= $v0 [+ $p 1 [$nth $l 2]]] [= $v1 [+ $v0 [$first $l]]]
+                                  ($v1, [tlv type=$t from=$v0 to=$v1], true)]]]]]]
+                    [init ($at, 0, true)]]]
+                  [using [?fn ($s) [$nth $s 3]]]]]
+      [yield [$nth $st 2]]]]]
+
+# the TLVs of one type, as a sequence (empty when the event carries none)
+[?def tlv pure ($tlvs $t::int)
+  [?to-sequence [?for [in $v $tlvs] [where [= [$int-of $v@type] $t]] [yield $v]]]]
+
+[?def opt-names pure ($x $tlvs)
+  [?let [= $v [$tlv $tlvs 4]]
+    [?if [= [$count $v] 0] [then ()] [else [$names-in $x [$int-of [$first $v]@from] [$int-of [$first $v]@to]]]]]]
+
+# ENUM (6) / SET (5) value lists: per column a packed count, then packed-length strings.
+# One lazy walk over (offset, item, more) a column, and one over (offset, item)
+# a value: a recursive call each, splicing the rest, copied every later answer
+# again at each level (https://github.com/cx-home/cx-private/issues/2167).
+[?def str-lists pure ($x $at::int $end::int)
+  [?to-sequence
+    [?for [in $st [?take-while [?drop 1 [?scan [$range 1 *]
+                    [using [?fn ($s $i)
+                      [?let [= $p [$nth $s 1]]
+                        [?if [>= $p $end] [then ($p, 0, false)]
+                          [else [?let [= $c [$packed $x $p]] [= $r [$strs $x [+ $p [$nth $c 2]] [$first $c]]]
+                                  ([$nth $r 2], [vals [?splice [$first $r]]], true)]]]]]]
+                    [init ($at, 0, true)]]]
+                  [using [?fn ($s) [$nth $s 3]]]]]
+      [yield [$nth $st 2]]]]]
+
+# answers (the [v] items, the offset after the last)
+[?def strs pure ($x $at::int $n::int)
+  [?if [= $n 0] [then ((), $at)]
+    [else [?let [= $sts [?to-sequence [?drop 1 [?scan [$range 1 $n]
+                          [using [?fn ($s $i)
+                            [?let [= $l [$packed $x [$nth $s 1]]] [= $a [+ [$nth $s 1] [$nth $l 2]]] [= $e [+ $a [$first $l]]]
+                              ($e, [v [$b:to-string-utf8 [$b:slice $x $a $e]]])]]]
+                          [init ($at, 0)]]]]]
+      ([?to-sequence [?for [in $st $sts] [yield [$nth $st 2]]]], [$first [$last $sts]])]]]]
+
+# the names, each a length octet and its UTF-8: one lazy walk, as opt-tlvs
+[?def names-in pure ($x $at::int $end::int)
+  [?to-sequence
+    [?for [in $st [?take-while [?drop 1 [?scan [$range 1 *]
+                    [using [?fn ($s $i)
+                      [?let [= $p [$nth $s 1]]
+                        [?if [>= $p $end] [then ($p, '', false)]
+                          [else [?let [= $l [$b:at $x $p]]
+                                  ([+ $p 1 $l], [$b:to-string-utf8 [$b:slice $x [+ $p 1] [+ $p 1 $l]]], true)]]]]]]
+                    [init ($at, '', true)]]]
+                  [using [?fn ($s) [$nth $s 3]]]]]
+      [yield [$nth $st 2]]]]]
+
+# ── ROWS v2 (30 write, 31 update, 32 delete) ─────────────────────────────────
+# table id (6) flags (2) extra-len (2, itself included) extra; column count
+# (packed); the present-columns bitmap (and, for an update, the after-image's);
+# then the images to the CRC32 footer: per image a null bitmap over the
+# present columns and each non-null value in column order.
+[?def be pure [returns int] ($x $at::int $n::int)
+  [?reduce [$range 0 [- $n 1]] [using [?fn ($acc $i) [+ [* $acc 256] [$b:at $x [+ $at $i]]]]] [init 0]]]
+
+[?def bit pure [returns bool] ($x $at::int $i::int)
+  [= [$mod [$div [$b:at $x [+ $at [$div $i 8]]] [$pow2 [$mod $i 8]]] 2] 1]]
+
+[?def signed pure [returns int] ($v::int $bits::int)
+  [?if [>= $v [$pow2 [- $bits 1]]] [then [- $v [$pow2 $bits]]] [else $v]]]
+
+[?def pad pure [returns string] ($v::int $w::int)
+  [?let [= $s [$string $v]]
+    [?if [>= [$strings:length $s] $w] [then $s] [else [$pad [$concat '0' $s] $w]]]]]
+
+# dig2bytes for the leftover digits of a binary DECIMAL group
+[?const dig2bytes (0, 1, 1, 2, 2, 3, 3, 4, 4, 4)]
+
+[?def decimal pure ($x $at::int $meta::int)
+  [?let [= $prec [$div $meta 256]] [= $scale [$mod $meta 256]] [= $intg [- $prec $scale]]
+        [= $ifull [$div $intg 9]] [= $ilead [$mod $intg 9]] [= $ffull [$div $scale 9]] [= $ftrail [$mod $scale 9]]
+        [= $size [+ [* 4 $ifull] [$nth $dig2bytes [+ $ilead 1]] [* 4 $ffull] [$nth $dig2bytes [+ $ftrail 1]]]]
+        [= $neg [< [$b:at $x $at] 128]]
+        [= $raw [?to-sequence [?for [in $i [$range 0 [- $size 1]]]
+                  [yield [?let [= $o [$b:at $x [+ $at $i]]] [= $o1 [?if [= $i 0] [then [$mod [+ $o 128] 256]] [else $o]]]
+                    [?if $neg [then [- 255 $o1]] [else $o1]]]]]]]
+        [= $y [$b:pack [$concat '<' [$strings:join [?for [in $o $raw] [yield 'B']] '']] $raw]]
+        [= $lb [$nth $dig2bytes [+ $ilead 1]]]
+        [= $ip [$concat [?if [> $lb 0] [then [$string [$be $y 0 $lb]]] [else '']]
+                        [$strings:join [?for [in $g [$range 1 $ifull]] [yield [$pad [$be $y [+ $lb [* 4 [- $g 1]]] 4] 9]]] '']]]
+        [= $fat [+ $lb [* 4 $ifull]]]
+        [= $tb [$nth $dig2bytes [+ $ftrail 1]]]
+        [= $fp [$concat [$strings:join [?for [in $g [$range 1 $ffull]] [yield [$pad [$be $y [+ $fat [* 4 [- $g 1]]] 4] 9]]] '']
+                        [?if [> $tb 0] [then [$pad [$be $y [+ $fat [* 4 $ffull]] $tb] $ftrail]] [else '']]]]
+        [= $it [$strings:trim-start-chars $ip '0']]
+    ([$concat [?if $neg [then '-'] [else '']] [?if [= $it ''] [then '0'] [else $it]] [?if [> $scale 0] [then [$concat '.' $fp]] [else '']]], $size)]]
+
+[?def frac pure ($x $at::int $fsp::int)
+  [?let [= $n [$div [+ $fsp 1] 2]]
+    [?if [= $n 0] [then ('', 0)]
+      [else [?let [= $v [$be $x $at $n]] [= $us [* $v [?if [= $n 1] [then 10000] [else [?if [= $n 2] [then 100] [else 1]]]]]]
+        ([$strings:slice [$concat '.' [$pad $us 6]] 0 [+ 1 $fsp]], $n)]]]]]
+
+# one value: (text, width) — the text is the value's canonical lexical form
+[?def value pure ($x $at::int $c)
+  [?let [= $t [$int-of $c@type]] [= $meta [$int-of $c@meta]] [= $u [$exists $c@unsigned]]
+    [?if [= $t 1] [then ([$string [?if $u [then [$b:at $x $at]] [else [$signed [$b:at $x $at] 8]]]], 1)]
+    [else [?if [= $t 2] [then ([$string [?if $u [then [$le $x $at 2]] [else [$signed [$le $x $at 2] 16]]]], 2)]
+    [else [?if [= $t 9] [then ([$string [?if $u [then [$le $x $at 3]] [else [$signed [$le $x $at 3] 24]]]], 3)]
+    [else [?if [= $t 3] [then ([$string [?if $u [then [$le $x $at 4]] [else [$signed [$le $x $at 4] 32]]]], 4)]
+    [else [?if [= $t 8] [then ([?if $u [then [$u64-text $x $at]] [else [$string [$signed [$le $x $at 8] 64]]]], 8)]
+    [else [?if [= $t 4] [then ([$float-text [$first [$b:unpack '<f' [$b:slice $x $at [+ $at 4]]]]], 4)]
+    [else [?if [= $t 5] [then ([$float-text [$first [$b:unpack '<d' [$b:slice $x $at [+ $at 8]]]]], 8)]
+    [else [?if [= $t 13] [then ([$string [+ 1900 [$b:at $x $at]]], 1)]
+    [else [?if [= $t 16]
+      [then [?let [= $n [+ [$mod $meta 256] [?if [> [$div $meta 256] 0] [then 1] [else 0]]]]
+              ([$string [$be $x $at $n]], $n)]]
+    [else [?if [or [= $t 15] [= $t 253]]
+      [then [?let [= $lw [?if [< $meta 256] [then 1] [else 2]]] [= $l [$le $x $at $lw]]
+              ([$text-of $c [$b:slice $x [+ $at $lw] [+ $at $lw $l]]], [+ $lw $l])]]
+    [else [?if [= $t 252]
+      [then [?let [= $l [$le $x $at $meta]]
+              ([$text-of $c [$b:slice $x [+ $at $meta] [+ $at $meta $l]]], [+ $meta $l])]]
+    [else [?if [= $t 254] [then [$string-col $x $at $c $meta]]
+    [else [?if [= $t 246] [then [$decimal $x $at $meta]]
+    [else [?if [= $t 18]
+      [then [?let [= $v [- [$be $x $at 5] 549755813888]] [= $ymd [$div $v 131072]] [= $ym [$div $ymd 32]] [= $hms [$mod $v 131072]]
+                  [= $f [$frac $x [+ $at 5] $meta]]
+              ([$concat [$pad [$div $ym 13] 4] '-' [$pad [$mod $ym 13] 2] '-' [$pad [$mod $ymd 32] 2] ' '
+                        [$pad [$div $hms 4096] 2] ':' [$pad [$mod [$div $hms 64] 64] 2] ':' [$pad [$mod $hms 64] 2] [$first $f]],
+               [+ 5 [$nth $f 2]])]]
+    [else [?if [= $t 19] [then [$time2 $x $at $meta]]
+    [else [?if [= $t 10]
+      [then [?let [= $v [$le $x $at 3]]
+              ([$concat [$pad [$div $v 512] 4] '-' [$pad [$mod [$div $v 32] 16] 2] '-' [$pad [$mod $v 32] 2]], 3)]]
+    [else [?if [= $t 17]
+      [then [?let [= $f [$frac $x [+ $at 4] $meta]] ([$concat [$utc-text [$be $x $at 4]] [$first $f]], [+ 4 [$nth $f 2]])]]
+    [else [?if [= $t 245]
+      [then [?let [= $l [$le $x $at $meta]]
+              ([$json-doc [$b:slice $x [+ $at $meta] [+ $at $meta $l]]], [+ $meta $l])]]
+    [else ([$concat 'cx-unsupported-type:' [$string $t]], -1)]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+# TIMESTAMP2's seconds since the epoch as a UTC datetime — the text a
+# session at time_zone='+00:00' reads back, which is how the baseline reads
+# (H. Hinnant's civil-from-days)
+[?def utc-text pure [returns string] ($secs::int)
+  [?let [= $days [$div $secs 86400]] [= $sod [$mod $secs 86400]]
+        [= $z [+ $days 719468]] [= $era [$div $z 146097]] [= $doe [- $z [* $era 146097]]]
+        [= $yoe [$div [- [- [+ $doe [$div $doe 36524]] [$div $doe 1460]] [$div $doe 146096]] 365]]
+        [= $doy [- $doe [- [+ [* 365 $yoe] [$div $yoe 4]] [$div $yoe 100]]]]
+        [= $mp [$div [+ [* 5 $doy] 2] 153]]
+        [= $d [+ [- $doy [$div [+ [* 153 $mp] 2] 5]] 1]]
+        [= $m [?if [< $mp 10] [then [+ $mp 3]] [else [- $mp 9]]]]
+        [= $y [+ [+ $yoe [* $era 400]] [?if [<= $m 2] [then 1] [else 0]]]]
+    [$concat [$pad $y 4] '-' [$pad $m 2] '-' [$pad $d 2] ' ' [$pad [$div $sod 3600] 2] ':' [$pad [$mod [$div $sod 60] 60] 2] ':' [$pad [$mod $sod 60] 2]]]]
+
+# a float as MySQL's text reads it: positional notation, no exponent, for the
+# exponents a column holds in practice (-6 .. 20); outside that the shortest
+# round-trip text as CX writes it.
+[?def float-text pure [returns string] ($f)
+  [?let [= $t [$string $f]] [= $parts [$strings:split $t 'e']]
+    [?if [not [= [$count $parts] 2]] [then $t]
+      [else [?let [= $m [$first $parts]] [= $e [$strings:to-int [$nth $parts 2]]]
+                  [= $neg [$strings:starts-with $m '-']]
+                  [= $ma [?if $neg [then [$strings:trim-start-chars $m '-']] [else $m]]]
+                  [= $ip [$first [$strings:split $ma '.']]]
+                  [= $fp [?if [> [$count [$strings:split $ma '.']] 1] [then [$nth [$strings:split $ma '.'] 2]] [else '']]]
+                  [= $fp1 [?if [= $fp '0'] [then ''] [else $fp]]]
+        [?if [or [< $e -6] [> $e 20]] [then $t]
+          [else [?let [= $ds [$concat $ip $fp1]] [= $pt [+ [$strings:length $ip] $e]]
+                      [= $body [?if [<= $pt 0] [then [$concat '0.' [$zeros [- 0 $pt]] $ds]]
+                                 [else [?if [>= $pt [$strings:length $ds]] [then [$concat $ds [$zeros [- $pt [$strings:length $ds]]]]]
+                                   [else [$concat [$strings:slice $ds 1 $pt] '.' [$strings:slice $ds [+ $pt 1] [$strings:length $ds]]]]]]]]
+            [$concat [?if $neg [then '-'] [else '']] $body]]]]]]]]]
+
+[?def zeros pure [returns string] ($n::int) [?if [<= $n 0] [then ''] [else [$concat '0' [$zeros [- $n 1]]]]]]
+
+# an unsigned 64-bit integer as text: two 32-bit halves, so no value is ever
+# read past the signed range
+[?def u64-text pure [returns string] ($x $at::int)
+  [?let [= $lo [$le $x $at 4]] [= $hi [$le $x [+ $at 4] 4]]
+    [$big-add [$big-mul [$string $hi] 4294967296] $lo]]]
+
+[?def big-mul pure [returns string] ($a::string $m::int)
+  [$strings:trim-start-chars [$big-fold [$digits $a] $m 0 ''] '0']]
+
+[?def digits pure ($a::string) [?to-sequence [?for [in $o [$b:octets [$b:from-string-utf8 $a]]] [yield [- $o 48]]]]]
+
+[?def big-fold pure [returns string] ($ds $m::int $carry::int $acc::string)
+  [?if [= [$count $ds] 0]
+    [then [?if [= $carry 0] [then $acc] [else [$concat [$string $carry] $acc]]]]
+    [else [?let [= $d [$last $ds]] [= $p [+ [* $d $m] $carry]]
+      [$big-fold [?to-sequence [?take [- [$count $ds] 1] $ds]] $m [$div $p 10] [$concat [$string [$mod $p 10]] $acc]]]]]]
+
+[?def big-add pure [returns string] ($a::string $b2::int)
+  [?let [= $r [$strings:trim-start-chars [$big-addf [$digits $a] $b2 ''] '0']] [?if [= $r ''] [then '0'] [else $r]]]]
+
+[?def big-addf pure [returns string] ($ds $carry::int $acc::string)
+  [?if [= [$count $ds] 0]
+    [then [?if [= $carry 0] [then $acc] [else [$concat [$string $carry] $acc]]]]
+    [else [?let [= $p [+ [$last $ds] $carry]]
+      [$big-addf [?to-sequence [?take [- [$count $ds] 1] $ds]] [$div $p 10] [$concat [$string [$mod $p 10]] $acc]]]]]]
+
+# ── JSON (245): MySQL's binary JSON, rendered as compact JSON text ───────────
+# A value is a type byte and its body: 0/1 small/large object, 2/3 small/large
+# array, 4 literal (0 null, 1 true, 2 false), 5/6 int16/uint16, 7/8 int32/uint32,
+# 9/10 int64/uint64, 11 double, 12 string (a packed length + UTF-8), 15 opaque.
+# In a container, an entry holds its value inline when it fits the offset field
+# (literal, 16-bit ints, and in a large container 32-bit ints too).
+[?def json-doc pure [returns string] ($j)
+  [?if [= [$b:length $j] 0] [then 'null'] [else [$json-val $j [$b:at $j 0] 1]]]]
+
+[?def jq pure [returns string] ($s::string)
+  [?let [= $bs [$b:to-string-utf8 [$b:from-hex '5c']]]
+    [$concat '"' [$strings:replace [$strings:replace $s $bs [$concat $bs $bs]] '"' [$concat $bs '"']] '"']]]
+
+[?def json-val pure [returns string] ($j $t::int $at::int)
+  [?if [<= $t 3] [then [$json-container $j $t $at]]
+  [else [?if [= $t 4] [then [?if [= [$b:at $j $at] 0] [then 'null'] [else [?if [= [$b:at $j $at] 1] [then 'true'] [else 'false']]]]]
+  [else [?if [= $t 5] [then [$string [$signed [$le $j $at 2] 16]]]
+  [else [?if [= $t 6] [then [$string [$le $j $at 2]]]
+  [else [?if [= $t 7] [then [$string [$signed [$le $j $at 4] 32]]]
+  [else [?if [= $t 8] [then [$string [$le $j $at 4]]]
+  [else [?if [= $t 9] [then [$string [$signed [$le $j $at 8] 64]]]
+  [else [?if [= $t 10] [then [$u64-text $j $at]]
+  [else [?if [= $t 11] [then [$float-text [$first [$b:unpack '<d' [$b:slice $j $at [+ $at 8]]]]]]
+  [else [?if [= $t 12] [then [?let [= $l [$varlen $j $at]] [$jq [$b:to-string-utf8 [$b:slice $j [+ $at [$nth $l 2]] [+ $at [$nth $l 2] [$first $l]]]]]]]
+  [else [$jq [$concat 'base64:' [$b:to-base64 [$b:slice $j [+ $at 1] [$b:length $j]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+# JSON's variable-length integer: 7 bits per byte, low first, high bit = more
+[?def varlen pure ($j $at::int)
+  [?let [= $o [$b:at $j $at]]
+    [?if [< $o 128] [then ($o, 1)]
+      [else [?let [= $r [$varlen $j [+ $at 1]]] ([+ [- $o 128] [* 128 [$first $r]]], [+ 1 [$nth $r 2]])]]]]]
+
+[?def json-container pure [returns string] ($j $t::int $at::int)
+  [?let [= $large [or [= $t 1] [= $t 3]]] [= $w [?if $large [then 4] [else 2]]]
+        [= $obj [<= $t 1]]
+        [= $n [$le $j $at $w]]
+        [= $kat [+ $at [* 2 $w]]]
+        [= $vat [+ $kat [?if $obj [then [* $n [+ $w 2]]] [else 0]]]]
+        [= $vals [?to-sequence [?for [in $i [$range 0 [- $n 1]]]
+                  [yield [?let [= $e [+ $vat [* $i [+ 1 $w]]]] [= $vt [$b:at $j $e]]
+                    [?if [$json-inline $vt $large] [then [$json-val $j $vt [+ $e 1]]]
+                      [else [$json-val $j $vt [+ $at [$le $j [+ $e 1] $w]]]]]]]]]]
+    [?if $obj
+      [then [$concat '{' [$strings:join [?for [in $i [$range 0 [- $n 1]]]
+                [yield [?let [= $ke [+ $kat [* $i [+ $w 2]]]] [= $ko [$le $j $ke $w]] [= $kl [$le $j [+ $ke $w] 2]]
+                  [$concat [$jq [$b:to-string-utf8 [$b:slice $j [+ $at $ko] [+ $at $ko $kl]]]] ':' [$nth $vals [+ $i 1]]]]]] ','] '}']]
+      [else [$concat '[' [$strings:join $vals ','] ']']]]]]
+
+[?def json-inline pure [returns bool] ($vt::int $large::bool)
+  [or [= $vt 4] [= $vt 5] [= $vt 6] [and $large [or [= $vt 7] [= $vt 8]]]]]
+
+# a character value: UTF-8 text, or for a `binary` column its bytes' lexical form
+[?def text-of pure [returns string] ($c $raw)
+  [?if [$exists $c@binary] [then [$concat '0x' [$b:to-hex $raw]]] [else [$b:to-string-utf8 $raw]]]]
+
+# STRING (254): CHAR, ENUM (247) or SET (248) by the metadata's high byte
+[?def string-col pure ($x $at::int $c $meta::int)
+  [?let [= $real [$div $meta 256]] [= $len [$mod $meta 256]]
+    [?if [= $real 247]
+      [then [?let [= $n [$le $x $at $len]] [= $vs [?to-sequence $c/vals/v]]
+              ([?if [and [> $n 0] [<= $n [$count $vs]]] [then [$string [$text [$nth $vs $n]]]] [else '']], $len)]]
+      [else [?if [= $real 248]
+        [then [?let [= $bits [$le $x $at $len]] [= $vs [?to-sequence $c/vals/v]]
+                ([$strings:join [?for [in $i [$range 1 [$count $vs]]] [where [= [$mod [$div $bits [$pow2 [- $i 1]]] 2] 1]] [yield [$string [$text [$nth $vs $i]]]]] ','], $len)]]
+        [else [?let [= $max [+ [* [- 3 [$mod [$div $real 16] 4]] 256] $len]]
+                    [= $lw [?if [> $max 255] [then 2] [else 1]]] [= $l [$le $x $at $lw]]
+                ([$b:to-string-utf8 [$b:slice $x [+ $at $lw] [+ $at $lw $l]]], [+ $lw $l])]]]]]]]
+
+# TIME2: 3 bytes big-endian offset by 0x800000, then the fraction
+[?def time2 pure ($x $at::int $fsp::int)
+  [?let [= $raw [- [$be $x $at 3] 8388608]] [= $fn [$div [+ $fsp 1] 2]]
+        [= $fr [?if [= $fn 0] [then 0] [else [$be $x [+ $at 3] $fn]]]]
+        [= $neg [< $raw 0]]
+        [= $fmax [$pow2 [* 8 $fn]]]
+        [= $iv [?if [and $neg [> $fr 0]] [then [+ $raw 1]] [else $raw]]]
+        [= $fv [?if [and $neg [> $fr 0]] [then [- $fmax $fr]] [else $fr]]]
+        [= $a [?if [< $iv 0] [then [- 0 $iv]] [else $iv]]]
+        [= $us [* $fv [?if [= $fn 1] [then 10000] [else [?if [= $fn 2] [then 100] [else 1]]]]]]
+    ([$concat [?if $neg [then '-'] [else '']] [$pad [$mod [$div $a 4096] 1024] 2] ':' [$pad [$mod [$div $a 64] 64] 2] ':' [$pad [$mod $a 64] 2]
+              [?if [= $fsp 0] [then ''] [else [$strings:slice [$concat '.' [$pad $us 6]] 0 [+ 1 $fsp]]]]],
+     [+ 3 $fn])]]
+
+[?def image pure ($x $at::int $cols $present)
+  [?let [= $np [$count $present]] [= $nb [$div [+ $np 7] 8]]
+    [$first [?reduce [$range 1 $np]
+      [using [?fn ($st $k)
+        [?let [= $acc [$first $st]] [= $p [$nth $st 2]] [= $c [$nth $cols [$nth $present $k]]]
+          [?if [$bit $x $at [- $k 1]]
+            [then (([?splice $acc], [col name=$c@name null=true]), $p)]
+            [else [?let [= $v [$value $x $p $c]]
+              (([?splice $acc], [col name=$c@name [$first $v]]), [+ $p [$nth $v 2]])]]]]]]
+      [init ((), [+ $at $nb])]]]]]
+
+[?def int-of pure [returns int] ($v) [?if [= [$string $v] ''] [then 0] [else [$strings:to-int [$string $v]]]]]
+
+[?def image-end pure [returns int] ($x $at::int $cols $present)
+  [?let [= $np [$count $present]] [= $nb [$div [+ $np 7] 8]]
+    [?reduce [$range 1 $np]
+      [using [?fn ($p $k)
+        [?if [$bit $x $at [- $k 1]] [then $p]
+          [else [+ $p [$nth [$value $x $p [$nth $cols [$nth $present $k]]] 2]]]]]]
+      [init [+ $at $nb]]]]]
+
+[?def rows pure ($x $type::int $tm)
+  [?let [= $el [$le $x 8 2]] [= $cat [+ 8 $el]] [= $cc [$packed $x $cat]] [= $n [$first $cc]]
+        [= $bm [+ $cat [$nth $cc 2]]] [= $bw [$div [+ $n 7] 8]]
+        [= $cols [?to-sequence $tm/column]]
+        [= $pre [?to-sequence [?for [in $i [$range 1 $n]] [where [$bit $x $bm [- $i 1]]] [yield $i]]]]
+        [= $post [?if [= $type 31] [then [?to-sequence [?for [in $i [$range 1 $n]] [where [$bit $x [+ $bm $bw] [- $i 1]]] [yield $i]]]] [else $pre]]]
+        [= $r0 [+ $bm [* $bw [?if [= $type 31] [then 2] [else 1]]]]]
+        [= $end [- [$b:length $x] 4]]
+    [rows op=[?if [= $type 30] [then 'insert'] [else [?if [= $type 31] [then 'update'] [else 'delete']]]] table=$tm@table
+      [?splice [$images $x $r0 $end $cols $pre $post $type]]]]]
+
+[?def images pure ($x $at::int $end::int $cols $pre $post $type::int)
+  [?if [>= $at $end] [then ()]
+    [else [?let [= $a [$image-end $x $at $cols $pre]]
+                [= $b2 [?if [= $type 31] [then [$image-end $x $a $cols $post]] [else $a]]]
+      ([?element 'row' [?splice [?if [= $type 31]
+                                   [then ([before [?splice [$image $x $at $cols $pre]]], [after [?splice [$image $x $a $cols $post]]])]
+                                   [else [$image $x $at $cols $pre]]]]],
+       [?splice [$images $x $b2 $end $cols $pre $post $type]])]]]]
+
+[?lib 'cx-stdlib/cx' as=cx]
+[?def decode-file impure ($path::string)
+  [?let [= $lines [?to-sequence [?for [in $l [$strings:split [$io:read-file $path] "\n"]] [where [$strings:starts-with $l 'ev type=']] [yield $l]]]]
+        [= $evs [?to-sequence [?for [in $l $lines] [yield ([$strings:to-int [$nth [$strings:split [$nth [$strings:split $l 'type='] 2] ' '] 1]], [$b:from-hex [$nth [$strings:split $l 'hex='] 2]])]]]]
+        [= $tm [$table-map [$nth [$first [?to-sequence [?for [in $e $evs] [where [= [$first $e] 19]] [yield $e]]]] 2]]]
+    [?to-sequence [?for [in $e $evs] [where [and [>= [$first $e] 30] [<= [$first $e] 32]]] [yield [$rows [$nth $e 2] [$first $e] $tm]]]]]]
+
+([$decode-file 'conformance/platform/fixtures/mysql_binlog_orders.txt'], [$decode-file 'conformance/platform/fixtures/mysql_binlog_kinds.txt'])

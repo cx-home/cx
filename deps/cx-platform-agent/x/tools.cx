@@ -1,0 +1,405 @@
+# cx-x/tools — the agent-tool projection: command defs → tool descriptors
+# (EXPERIMENTAL x/ tier; stream 18, #690, letters L138–L146).
+#
+# ⚠ x/-TIER MODULE (spec/03-approved/stdlib/README.md D3): bundled + gated
+# in-tree but EXEMPT from the frozen-`std` byte-compatible-reimpl stability
+# promise (semver-breaking allowed until it proves out). Spec: authored at
+# the stream's W5 pass (G15 spec-all-five).
+#
+# ONE tool-descriptor model, derived from command definitions at list time —
+# no materialized manifest (L141). This module is the PURE projection; the
+# protocol adapters (MCP tools/list, A2A skills) consume the SAME descriptors
+# and each rules what it drops. Descriptor annotations are HINTS — a courtesy
+# for the client's UI; enforcement is at the CX effect point (CXER0271) and
+# at the boundary (propose mode + PEP), independent of anything the client
+# believes (the one-way lossy-downward rule, L142).
+#
+# ONE call over the module source text — [$cx:ast $source] (modules/cx.md
+# §2.2, L146) — carries BOTH halves:
+#   defs — structured (name / params kind+type+default / effects /
+#          requires / idempotent / returns / purity / verbatim def source).
+#   docs — the top-level plain-element spans VERBATIM; each parses cleanly
+#          as DATA on its own ([fn-doc] blocks pair by name; a whole-module
+#          data parse chokes on program-bearing def bodies — the W5 finding).
+# A command = a def whose [effects] clause is PRESENT (zero-item included) —
+# clause presence is THE discriminator (stream 6). A command def without a
+# [fn-doc][summary] fails the WHOLE projection loudly (L143): the result is
+# one [err …] value naming every undocumented command, never a partial list.
+
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/fp' as=fp]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-platform/xap' as=xap]
+
+# ── scalar kind → JSON-Schema fragment ─────────────────────────────────────
+# The stream-16 carrier conventions (schema_export.v): exact numerics and
+# temporals ride string carriers, matching the lossless JSON envelope.
+[?def type-schema-of scope=public pure [returns map] ($kind::string)
+  [?match $kind
+    [case "string"   {type: 'string'}]
+    [case "text"     {type: 'string'}]
+    [case "atom"     {type: 'string'}]
+    [case "int"      {type: 'integer'}]
+    [case "float"    {type: 'number'}]
+    [case "number"   {type: 'number'}]
+    [case "bool"     {type: 'boolean'}]
+    [case "date"     {type: 'string', format: 'date'}]
+    [case "datetime" {type: 'string', format: 'date-time'}]
+    [case "instant"  {type: 'string', format: 'date-time'}]
+    [case "time"     {type: 'string', format: 'time'}]
+    [case "duration" {type: 'string', format: 'duration'}]
+    [case "bytes"    {type: 'string', contentEncoding: 'base64'}]
+    [case "decimal"  {type: 'string'}]
+    [case "bigint"   {type: 'string'}]
+    [case "map"      {type: 'object'}]
+    [case "array"    {type: 'array'}]
+    [case "sequence" {type: 'array'}]
+    [case "element"  {type: 'object'}]
+    [else {}]]]
+
+# read-only-cap — is one declared capability inside the read-only set
+# ({read, env, clock} — the L142 readOnlyHint rule)?
+[?def read-only-cap pure [returns bool] ($cap::string)
+  [?match $cap
+    [case "read"  true]
+    [case "env"   true]
+    [case "clock" true]
+    [else false]]]
+
+# param-doc-of — the [param-doc name=$pname] body text for one param of one
+# def's [fn-doc] block, or () when absent.
+[?def param-doc-of pure [returns any] ($fd::any $pname::string)
+  [?for [in $pd $fd//param-doc] [yield
+    [?if [= $pd@name $pname] [then [$text $pd]] [else ()]]]]]
+
+# param-schema-of — one param map (AST lane) + its optional [param-doc]
+# description → the JSON-Schema property fragment.
+[?def param-schema-of pure [returns map] ($p::map $fd::any)
+  [?let
+    [= $frag [$type-schema-of [?else $p.type "any"]]]
+    [= $desc [$param-doc-of $fd $p.name]]
+    [?if [$exists $desc]
+      [then [$cx:merge $frag {description: [$string $desc]}]]
+      [else $frag]]]]
+
+# input-schema-of — the command's params (AST lane) → one JSON-Schema object:
+# properties per param (typed via the carrier conventions, described via
+# [param-doc]); required = the non-defaulted POSITIONALS (L142); a rest param
+# opens additionalProperties, otherwise the object is closed (a command's
+# args-map binds the parameter list — the cx:propose basis).
+[?def input-schema-of pure [returns map] ($d::map $fd::any)
+  [?let
+    [= $params [?else $d.params []]]
+    [= $named-params [$filter $params [?fn ($q) [not [= $q.kind "rest"]]]]]
+    [= $props [?for-map [in $p $named-params] [yield-map $p.name [$param-schema-of $p $fd]]]]
+    [= $req [$fp:map
+              [$filter $params [?fn ($q) [and [= $q.kind "positional"]
+                                              [not [$exists [?else $q.default ()]]]]]]
+              [?fn ($q) $q.name]]]
+    [= $has-rest [$fp:fold $params false [?fn ($acc $p) [or $acc [= $p.kind "rest"]]]]]
+    [$cx:merge
+      {type: 'object', properties: $props, required: $req}
+      {additionalProperties: $has-rest}]]]
+
+# output-schema-of — [returns T] through the carrier mapping; a def with no
+# [returns] projects the open schema {}.
+[?def output-schema-of pure [returns map] ($d::map)
+  [?if [$exists [?else $d.returns ()]]
+    [then [$type-schema-of $d.returns]]
+    [else {}]]]
+
+# fn-docs-of — the module's [fn-doc] elements from the AST docs lane:
+# each docs entry is a VERBATIM top-level plain-element span (cx:ast §2.2)
+# that parses cleanly as DATA on its own — a whole-module data parse
+# chokes on program-bearing def bodies (the W5 finding), so the spans
+# lane is THE doc lane.
+[?def fn-docs-of pure [returns any] ($ast::map)
+  [?for [in $s [?else $ast.docs []]]
+    [= $el [$cx:parse $s]]
+    [where [= [$name $el] "fn-doc"]]
+    [yield $el]]]
+
+# fn-doc-of — the [fn-doc] element for one def name, or ().
+[?def fn-doc-of pure [returns any] ($fn-docs::any $name::string)
+  [?for [in $fd $fn-docs] [yield
+    [?if [= $fd@name $name] [then $fd] [else ()]]]]]
+
+# schema-id-of — the content address of one descriptor schema: sha2-256 of
+# its JSON emission (the adapter-visible bytes — what MCP/A2A wires carry),
+# so schema drift is hash-detectable at the protocol surface (L142's stated
+# purpose). NOT [$cx:hash] of the CX map: the canonical lane is #810-blocked
+# for singleton sequences in map values, and the JSON bytes are the form
+# clients actually see.
+[?def schema-id-of pure [returns string] ($schema::map)
+  [$concat "sha2-256:" [$hash:sha256-hex [$bytes:from-string-utf8 [$json:emit $schema]]]]]
+
+# def-text-address — a command's Tier-1 address: the tagged sha2-256 of its
+# VERBATIM def text, the bytes the engine hashes for the propose/commit
+# boundary (code.md §12.2.7's src_addr, and the `resolved=` `cx flow` answers)
+# — so the key an approval binds is the key the tool advertises. Hashing the
+# text PARSED AS DATA was neither, and it refused for any def whose body
+# carries a call as an attribute value (`[ok v=[$concat …]]` is code, not
+# data), which dropped that command from the tool set (cx-platform-agent#3).
+[?def def-text-address pure [returns string] ($src::string)
+  [$concat "sha2-256:" [$hash:sha256-hex [$bytes:from-string-utf8 $src]]]]
+
+# descriptor-of — ONE command def (AST lane map) + its [fn-doc] → the tool
+# descriptor element. The caller has already enforced summary presence.
+[?def descriptor-of pure [returns element] ($d::map $fd::any)
+  [?let
+    [= $caps [$fp:map [?else $d.effects []] [?fn ($e) $e.cap]]]
+    [= $read-only [$fp:fold $caps true [?fn ($acc $c) [and $acc [$read-only-cap $c]]]]]
+    [= $idem [?else $d.idempotent false]]
+    [= $open-world [$fp:fold $caps false [?fn ($acc $c) [or $acc [= $c "net"]]]]]
+    [= $in-schema [$input-schema-of $d $fd]]
+    [= $out-schema [$output-schema-of $d]]
+    [tool name=$d.name
+      [description [$string $fd/summary]]
+      [input-schema $in-schema]
+      [output-schema $out-schema]
+      [annotations read-only=$read-only idempotent=$idem
+                   destructive=[not $read-only] open-world=$open-world]
+      [meta
+        [source [$def-text-address $d.source]]
+        [code [$cx:computation-id $d.source]]
+        [input-schema-id [$schema-id-of $in-schema]]
+        [output-schema-id [$schema-id-of $out-schema]]
+        [?if [$exists [?else $d.returns ()]]
+          [then [returns-type $d.returns]]
+          [else ()]]
+        [requires [?for [in $r [?else $d.requires []]] [yield [cap $r]]]]]]]]
+
+# descriptors-of — THE projection: module source text → the sequence of tool
+# descriptors for its commands, derived at call (list) time. Fail-loud (L143):
+# any command def lacking a [fn-doc][summary] refuses the WHOLE projection
+# with one [err [missing-summary def=…]…] value.
+# ── #1352 (RULED: 1352-a … 1352-f) — TWO declaration systems, one descriptor ──
+#
+# A module's agent surface is its `[?def]` COMMANDS and, when the text carries
+# a `[feature …]` / `[grammar …]`, that feature's VERBS. The first lane is the
+# original one; the second projects a verb through the same `[tool …]` shape
+# (L141 — both adapters keep consuming one model). A string source answers the
+# UNION in source order; a `[feature]`/`[grammar]` element answers the verb lane
+# alone (1352-a); anything else is refused with a refusal THIS module owns
+# (1352-f 6.1) rather than leaking `[$cx:ast]`'s internal error.
+#
+# Intermediate values below are ELEMENTS, not maps: a map literal cannot stand
+# in a `[yield …]` slot, and `[?splice]` is legal only in a multi-sibling slot
+# (an element body) — both measured while writing this.
+
+# decl-hits-of — the [feature]/[grammar] elements in the module's docs lane
+# (every verbatim top-level plain-element span parses as data on its own — the
+# lane fn-docs-of reads), each carried with its byte offset in the source so
+# the two lanes can be interleaved in SOURCE ORDER: `[hit [at N] <decl>]`.
+[?def decl-hits-of pure [returns any] ($source::string $ast::map)
+  [?for [in $s [?else $ast.docs []]]
+    [= $el [$cx:parse $s]]
+    [where [or [= [$name $el] "feature"] [= [$name $el] "grammar"]]]
+    [yield [hit [at [$strings:find $source $s]] [decl $el]]]]]
+
+# aliases-of — the feature's `[types]` declarations as `[alias name= base=]`
+# rows: `[type 'money::decimal' [min 0]]` contributes name=money base=decimal.
+# Constraints are NOT read: the descriptor model has no validation rule to
+# carry them (1352-e).
+[?def aliases-of pure [returns element] ($decl::any)
+  [aliases [?splice [?for [in $t $decl//types/type]
+    [= $parts [$strings:split [$strings:trim [$text $t]] "::"]]
+    [where [> [$count $parts] 1]]
+    [yield [alias [?attr "name" [$strings:trim [$first $parts]]]
+                  [?attr "base" [$strings:trim [$nth $parts 2]]]]]]]]]
+
+# alias-base-of — one step of the chain, or () for a name that is not an alias.
+[?def alias-base-of pure [returns any] ($aliases::any $n::string)
+  [$first [?for [in $a $aliases/*] [where [= [$string $a@name] $n]] [yield [$string $a@base]]]]]
+
+# resolve-alias — walk the alias chain to its BASE kind (bounded; a cycle
+# answers the last name reached): `money` → `decimal`. A name that is not an
+# alias answers itself.
+[?def resolve-alias pure [returns string] ($aliases::any $name::string)
+  [$fp:fold (1, 2, 3, 4, 5, 6, 7, 8) $name [?fn ($cur $_)
+    [?let [= $next [$alias-base-of $aliases $cur]]
+      [?if [$exists $next] [then $next] [else $cur]]]]]]
+
+# atom-named — the `[do VERB [slot :type]…]` atom for one verb name out of an
+# emits-of answer (a feature heads with a bare atom, a composition with the
+# qualified string; the element's TEXT is the head either way), or ().
+[?def atom-named pure [returns any] ($atoms::any $vname::string)
+  [$first [?for [in $a $atoms] [where [= [$text $a] $vname]] [yield $a]]]]
+
+# verb-input-schema-of — a verb's inputSchema (1352-d): one property per slot
+# through the carrier conventions with the alias chain RESOLVED first (1352-e),
+# an untyped slot the open fragment, `required: ()` (a [field] carries no
+# required marker; marking one would assert a constraint the domain never
+# stated), and CLOSED.
+[?def verb-input-schema-of pure [returns map] ($atom::any $aliases::any)
+  [?let
+    [= $props [?for-map [in $sl $atom/*]
+      [yield-map [$name $sl]
+        [?let [= $t [$text $sl]]
+          [?if [= $t ""] [then {}] [else [$type-schema-of [$resolve-alias $aliases $t]]]]]]]]
+    {type: 'object', properties: $props, required: (), additionalProperties: false}]]
+
+# verb-descriptor-of — one feature verb → the `[tool …]` descriptor. 1352-c:
+# read-only = (effect = observe), destructive = not read-only, idempotent and
+# open-world false (the grammar declares neither). `[meta]` keeps the Tier-1
+# key an approval binds — the hash of the verb DECLARATION — plus the schema
+# ids, the feature the verb came from, and one `[domain-type]` row per slot
+# whose declared type is a `[types]` alias (1352-e: the domain name rides in
+# [meta] while the property carries the base kind's carrier). There is no
+# `[code]` row: a verb is a declaration, not a computation.
+#
+# The tool `name` is the composition-qualified `feature/verb` — the same
+# string the do-form uses (connector.md §12.3's `[do 'acme/list-contacts' …]`,
+# RULED: KIT-2). `$xap:compose` already heads a composed [grammar]'s verbs
+# with their qualified spelling (tools-015), so a verb reached through a
+# [grammar] is trusted VERBATIM; a verb reached through a lone [feature] is
+# qualified HERE with that feature's own name — a lone export is never bare
+# (tools-009…012, -017).
+[?def verb-descriptor-of pure [returns element] ($decl::any $verb::any $atom::any $aliases::any)
+  [?let
+    [= $effect [?if [$exists $verb@effect] [then [$string $verb@effect]] [else "act"]]]
+    [= $read-only [= $effect "observe"]]
+    [= $in-schema [$verb-input-schema-of $atom $aliases]]
+    [= $out-schema {}]
+    [= $vname [$string $verb@name]]
+    [= $qname [?if [= [$name $decl] "grammar"] [then $vname]
+                   [else [$strings:join ([$string $decl@name], $vname) "/"]]]]
+    [tool [?attr "name" $qname]
+      [description [$string $verb/summary]]
+      [input-schema $in-schema]
+      [output-schema $out-schema]
+      [annotations read-only=$read-only idempotent=false
+                   destructive=[not $read-only] open-world=false]
+      [meta
+        [source [$cx:hash $verb]]
+        [input-schema-id [$schema-id-of $in-schema]]
+        [output-schema-id [$schema-id-of $out-schema]]
+        [feature [$string $decl@name]]
+        [?splice [?for [in $sl $atom/*]
+          [= $t [$text $sl]]
+          [where [and [not [= $t ""]] [$exists [$alias-base-of $aliases $t]]]]
+          [yield [domain-type [?attr "slot" [$name $sl]] [?attr "type" $t]]]]]
+        [requires]]]]]
+
+# verb-lane-of — every verb of one [feature]/[grammar], in declaration order,
+# as `[lane [tools …] [missing …] [refused …]]`. Both effect families are asked
+# of `[$xap:emits-of]` (1352-b: one typed reader, one discriminator; observe
+# verbs are the read-only half). A refusal arriving from it is WRAPPED with its
+# message verbatim (1352-f 6.3). A verb with no [summary] is a `[missing-summary
+# verb=…]` row for the caller's fail-loud union (1352-f 6.2).
+[?def verb-lane-of pure [returns element] ($decl::any)
+  [?let
+    [= $acts [$xap:emits-of $decl {effects: (:act)}]]
+    [= $obs  [$xap:emits-of $decl {effects: (:observe)}]]
+    [= $bad [$first [?for [in $r ($acts, $obs)]
+      [where [?match $r [case [err] true] [else false]]] [yield $r]]]]
+    [?if [$exists $bad]
+      [then [lane [tools] [missing]
+              [refused [err code=unreadable-feature
+                [unreadable-feature [?attr "feature" [$string $decl@name]]
+                                    [?attr "cause" [$string $bad@message]]]]]]]
+      [else
+        [?let
+          [= $aliases [$aliases-of $decl]]
+          [= $atoms [all [?splice [?to-sequence $acts]] [?splice [?to-sequence $obs]]]]
+          [lane
+            [tools [?splice [?for [in $v $decl//verbs/verb]
+              [= $atom [$atom-named $atoms/* [$string $v@name]]]
+              [where [and [$exists $atom] [$exists $v/summary]]]
+              [yield [$verb-descriptor-of $decl $v $atom $aliases]]]]]
+            [missing [?splice [?for [in $v $decl//verbs/verb]
+              [where [not [$exists $v/summary]]]
+              [yield [missing-summary [?attr "verb" [$string $v@name]]]]]]]
+            [refused]]]]]]]
+
+[?def descriptors-of scope=public pure [returns any] ($source::any)
+  [?match $source
+    [case [feature] [$decl-descriptors-of $source]]
+    [case [grammar] [$decl-descriptors-of $source]]
+    [case _::string [$text-descriptors-of $source]]
+    [else [err code=source-unreadable
+            [source-unreadable expected="a module's source text, or one [feature] / [grammar] element"]]]]]
+
+# decl-descriptors-of — the element path: the verb lane alone (1352-a).
+[?def decl-descriptors-of pure [returns any] ($decl::any)
+  [?let [= $lane [$verb-lane-of $decl]]
+    [?if [$exists $lane/refused/*]
+      [then [$first $lane/refused/*]]
+      [else [?if [$exists $lane/missing/*]
+        [then [err code=missing-summary [?splice $lane/missing/*]]]
+        [else [?for [in $t $lane/tools/*] [yield $t]]]]]]]]
+
+# text-descriptors-of — the string path: the `[?def]` command lane AND every
+# [feature]/[grammar] the text carries, interleaved in SOURCE ORDER — each def
+# located by its VERBATIM source text (the AST's `loc` is not a file offset:
+# measured `{start: 0}` for a def at byte 267), each element by its span — with the
+# missing-summary refusal naming BOTH declaration systems' shortfalls in one
+# element (`def=` and `verb=` rows) — never a partial list (L143, 1352-f 6.2).
+[?def text-descriptors-of pure [returns any] ($source::string)
+  [?let [= $raw [$cx:ast $source]]
+    [?match $raw
+      [case [err @code=$c] $raw]
+      [else
+        [?let
+          [= $ast [$json:parse $raw]]
+          [= $fn-docs [$fn-docs-of $ast]]
+          [= $defs [?else $ast.defs []]]
+          [= $commands [$filter $defs [?fn ($d)
+              [?match $d [case {effects: $e} true] [else false]]]]]
+          [= $undocumented [$filter $commands [?fn ($d)
+              [?let [= $fd [$fn-doc-of $fn-docs $d.name]]
+                [not [$exists $fd/summary]]]]]]
+          [= $lanes [all [?splice [?for [in $h [$decl-hits-of $source $ast]]
+              [yield [hit [at [$first $h/at]] [$verb-lane-of [$first $h/decl/*]]]]]]]]
+          [= $refused [$first [$fp:flat-map $lanes/* [?fn ($h) $h/lane/refused/*]]]]
+          [= $verb-missing [$fp:flat-map $lanes/* [?fn ($h) $h/lane/missing/*]]]
+          [?if [$exists $refused]
+            [then $refused]
+            [else [?if [or [$exists $undocumented] [$exists $verb-missing]]
+              [then [err code=missing-summary
+                      [?splice [?for [in $u $undocumented] [yield [missing-summary def=$u.name]]]]
+                      [?splice $verb-missing]]]
+              [else
+                [?let
+                  [= $entries [all
+                    [?splice [?for [in $d $commands]
+                      [yield [e [at [$strings:find $source $d.source]]
+                                [tools [$descriptor-of $d [$fn-doc-of $fn-docs $d.name]]]]]]]
+                    [?splice [?for [in $h $lanes/*]
+                      [yield [e [at [$first $h/at]] [tools [?splice $h/lane/tools/*]]]]]]]]
+                  [= $sorted [$fp:fold $entries/* [sorted] [?fn ($st $x)
+                    [?let [= $at [$first $x/at]]
+                      [sorted [?splice [?for [in $y $st/*] [where [< [$first $y/at] $at]] [yield $y]]]
+                              $x
+                              [?splice [?for [in $y $st/*] [where [>= [$first $y/at] $at]] [yield $y]]]]]]]]
+                  [; a `[?for]` and not the flat-map value itself: the projection's
+                     answer has always been the comprehension's sequence, which a
+                     caller's single descriptor prints bare (tools-001..008 pin
+                     those bytes) — a `(…)` value would print its parentheses. ]
+                  [?for [in $t [$fp:flat-map $sorted/* [?fn ($x) $x/tools/*]]] [yield $t]]]]]]]]]]]]
+
+# ── docs ────────────────────────────────────────────────────────────────────
+[module-doc name=tools
+  [scope """The agent-tool projection (EXPERIMENTAL x/ tier; stream 18): ONE
+   tool-descriptor model derived from command definitions ([effects]-bearing
+   [?def]s — clause presence is the discriminator) at list time, no
+   materialized manifest. Two lanes over the same module source: [$cx:ast]
+   for the structured defs (params, effects, requires, idempotent, returns,
+   Tier-1 def text), [$cx:parse] for the [fn-doc] blocks ([summary] required
+   for projectability — fail-loud; [param-doc] → per-property descriptions).
+   Descriptors carry name, description, inputSchema/outputSchema (stream-16
+   carrier conventions), the L142 hint set (read-only / idempotent /
+   destructive / open-world), and [meta] with the Tier-1 source address, the
+   Tier-2 code address, schema content hashes, and cap: requirements. The
+   MCP and A2A adapters consume these descriptors; annotations are HINTS —
+   enforcement stays at the effect point and the propose boundary."""]]
+[fn-doc name=type-schema-of scope=public purity=pure
+  [sig """($kind::string) -> map"""]
+  [summary """Map one scalar/collection kind name to its JSON-Schema fragment (stream-16 carrier conventions: decimal/bigint/temporals/bytes ride string carriers)."""]
+  [param-doc name=kind """The CX kind name as spelled in a param annotation or [returns] clause (e.g. string, int, decimal, map, element)."""]]
+[fn-doc name=descriptors-of scope=public purity=pure
+  [sig """($source::string) -> [sequence element] | [err …]"""]
+  [summary """Project a module's command defs to tool descriptors — the ONE descriptor model both protocol adapters consume. Fail-loud: a command def without a [fn-doc][summary] refuses the whole projection with one [err [missing-summary def=…]…] value."""]
+  [param-doc name=source """The module source text (the same bytes the module loader reads); descriptors derive from it at call time."""]]

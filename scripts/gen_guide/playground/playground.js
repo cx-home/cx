@@ -164,7 +164,9 @@
     cx:   document.getElementById('cxp-out-cx'),
     json: document.getElementById('cxp-out-json'),
     xml:  document.getElementById('cxp-out-xml'),
+    table: document.getElementById('cxp-out-table'),
   };
+  const tableText = document.getElementById('cxp-table-text');
   const vizTreeEl  = document.getElementById('cxp-viz-tree');
   const vizGraphEl = document.getElementById('cxp-viz-graph');
   const graphZoomBtns = {
@@ -179,6 +181,161 @@
     json: outPres.json && outPres.json.querySelector('.cxp-gutter'),
     xml:  outPres.xml  && outPres.xml .querySelector('.cxp-gutter'),
   };
+
+  // ── The dataset box (cx pivots, cx-private#2026) ─────────────────
+  // A sample table (playground.datasets.js) or a pasted CSV is bound to the program as $data:
+  // the page puts DATASET_PRELUDE_LINES lines before the program text —
+  //
+  //   [?lib 'cx-stdlib/csv' as=cxds]
+  //   [?const data [$cxds:parse-with-schema "<the CSV>" {"col": :int, …}]]
+  //
+  // — the typed columns read off the CSV itself: a column whose every cell is an integer is :int,
+  // one whose every cell is a number and some carry a decimal point :decimal (its digits kept),
+  // anything else (an empty cell included) text. Only a program that names $data gets the
+  // prelude, so an example that does not use it runs exactly as before; with no dataset chosen
+  // $data is unbound and the engine's own unbound-name error is the value. An error the reader
+  // raises (a bad CSV: its row, its column) is shown as the dataset's, not the program's; an
+  // error in the program keeps its own line numbers (the prelude's lines are taken off). The
+  // primer fixtures that use $data carry the same two lines (primer_examples.cx strips them and
+  // records them as the entry's `prelude`; test_playground_primer.mjs holds the page's to it).
+  const DATASETS = globalThis.cxPlaygroundDatasets || { limitBytes: 65536, samples: [] };
+  const DATASET_PRELUDE_LINES = 2;
+  const dsSelect = document.getElementById('cxp-ds-select');
+  const dsPaste  = document.getElementById('cxp-ds-paste');
+  const dsInfo   = document.getElementById('cxp-ds-info');
+  const dsBlock  = document.getElementById('cxp-ds-block');
+  let dataset = '';                       // '' none · a sample's name · 'paste'
+  if (dsSelect) {
+    const pasteOpt = dsSelect.querySelector('option[value="paste"]');
+    for (const smp of DATASETS.samples || []) {
+      const o = document.createElement('option');
+      o.value = smp.name;
+      o.textContent = smp.label;
+      dsSelect.insertBefore(o, pasteOpt);
+    }
+  }
+  if (dsPaste) dsPaste.placeholder = `Paste a CSV, a header line first (up to ${Math.round((DATASETS.limitBytes || 65536) / 1024)} KB)`;
+  function sampleOf(name) { return (DATASETS.samples || []).find(x => x.name === name) || null; }
+  function datasetText() {
+    if (dataset === 'paste') return dsPaste ? dsPaste.value : '';
+    const smp = sampleOf(dataset);
+    return smp ? smp.csv : '';
+  }
+  function utf8Len(t) { return new TextEncoder().encode(t).length; }
+  // csvRecords — RFC 4180 records (a quoted field keeps its delimiter, its quotes doubled and its
+  // line breaks); blank lines are skipped, as the reader skips them.
+  function csvRecords(text) {
+    const out = [];
+    let row = [], f = '', q = false, i = 0, any = false;
+    const t = String(text);
+    while (i < t.length) {
+      const c = t[i];
+      if (q) {
+        if (c === '"') { if (t[i + 1] === '"') { f += '"'; i += 2; continue; } q = false; i++; continue; }
+        f += c; i++; continue;
+      }
+      if (c === '"') { q = true; any = true; i++; continue; }
+      if (c === ',') { row.push(f); f = ''; any = true; i++; continue; }
+      if (c === '\r' || c === '\n') {
+        if (c === '\r' && t[i + 1] === '\n') i++;
+        if (any || f !== '') { row.push(f); out.push(row); }
+        row = []; f = ''; any = false; i++; continue;
+      }
+      f += c; any = true; i++;
+    }
+    if (any || f !== '') { row.push(f); out.push(row); }
+    return out;
+  }
+  // csvColumnTypes — each header column's type by the rule above ('int', 'decimal' or '' for text).
+  function csvColumnTypes(recs) {
+    const head = recs[0] || [];
+    return head.map((name, j) => {
+      let kind = 'int';
+      let seen = false;
+      for (let r = 1; r < recs.length; r++) {
+        const v = recs[r][j];
+        if (v === undefined || v === '') return '';
+        seen = true;
+        if (/^-?\d{1,18}$/.test(v)) continue;
+        if (/^-?\d+\.\d+$/.test(v)) { kind = 'decimal'; continue; }
+        return '';
+      }
+      return seen ? kind : '';
+    });
+  }
+  function cxStr(t) {
+    return '"' + String(t).replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\r/g, '\\r').replace(/\n/g, '\\n').replace(/\t/g, '\\t') + '"';
+  }
+  // datasetPrelude — the two lines that bind CSV text as $data (DATASET_PRELUDE_LINES).
+  function datasetPrelude(text) {
+    const recs = csvRecords(text);
+    const types = csvColumnTypes(recs);
+    const schema = (recs[0] || []).map((n, j) => types[j] ? `${cxStr(n)}: :${types[j]}` : '').filter(Boolean);
+    return `[?lib 'cx-stdlib/csv' as=cxds]\n[?const data [$cxds:parse-with-schema ${cxStr(text)} {${schema.join(', ')}}]]\n`;
+  }
+  // The prelude this run puts before the program: none without a dataset, for a program that does
+  // not name $data, or for a pasted CSV over the limit (refused before the engine sees it).
+  function runPrelude(prog) {
+    if (reading !== 'code' || !dataset || !/\$data\b/.test(prog)) return { text: '' };
+    const t = datasetText();
+    if (!t.trim()) return { text: '', err: 'The dataset is empty — paste a CSV (a header line first) or pick a sample table.' };
+    const lim = DATASETS.limitBytes || 65536;
+    if (dataset === 'paste' && utf8Len(t) > lim) {
+      return { text: '', err: `The pasted CSV is ${utf8Len(t)} bytes — the box takes up to ${lim} bytes.` };
+    }
+    return { text: datasetPrelude(t) };
+  }
+  // exampleDataset — the sample a primer example's fixture binds: its recorded `prelude` (the
+  // fixture's own two lines, primer_examples.cx) is the page's prelude for exactly one sample.
+  const preludeCache = {};
+  function exampleDataset(ex) {
+    if (!ex || !ex.prelude) return '';
+    if (!(ex.prelude in preludeCache)) {
+      const hit = (DATASETS.samples || []).find(x => datasetPrelude(x.csv) === ex.prelude);
+      preludeCache[ex.prelude] = hit ? hit.name : '';
+    }
+    return preludeCache[ex.prelude];
+  }
+  function showDatasetInfo(msg, isErr) {
+    if (!dsInfo) return;
+    if (msg !== undefined) {
+      dsInfo.textContent = msg;
+      dsInfo.classList.toggle('is-error', Boolean(isErr));
+      return;
+    }
+    dsInfo.classList.remove('is-error');
+    if (!dataset) { dsInfo.textContent = ''; return; }
+    const t = datasetText();
+    const recs = csvRecords(t);
+    if (recs.length === 0) { dsInfo.textContent = dataset === 'paste' ? `empty — up to ${Math.round((DATASETS.limitBytes || 65536) / 1024)} KB` : ''; return; }
+    const types = csvColumnTypes(recs);
+    const cols = (recs[0] || []).map((n, j) => `${n}${types[j] ? ':' + types[j] : ''}`);
+    const size = dataset === 'paste' ? ` · ${utf8Len(t)} of ${DATASETS.limitBytes || 65536} bytes` : '';
+    dsInfo.textContent = `${recs.length - 1} rows · ${cols.join(', ')}${size}`;
+  }
+  // setDataset — the box's state, shown: the picker, the paste editor (open for 'paste' only).
+  function setDataset(name, pasted) {
+    dataset = (name === 'paste' || sampleOf(name)) ? name : '';
+    if (dsSelect) dsSelect.value = dataset;
+    if (dsPaste) {
+      if (pasted !== undefined) dsPaste.value = pasted;
+      dsPaste.hidden = dataset !== 'paste';
+    }
+    showDatasetInfo();
+  }
+  if (dsSelect) dsSelect.addEventListener('change', () => {
+    setDataset(dsSelect.value);
+    if (dataset === 'paste' && dsPaste && !dsPaste.value.trim()) { dsPaste.focus(); return; }
+    runProgram({});
+  });
+  if (dsPaste) {
+    let dsTimer = 0;
+    dsPaste.addEventListener('input', () => {
+      showDatasetInfo();
+      clearTimeout(dsTimer);
+      dsTimer = setTimeout(() => runProgram({}), 400);
+    });
+  }
 
   // ── Line-number gutter helpers ────────────────────────────
   // Renders a `\n`-separated column of line numbers and keeps the
@@ -639,6 +796,7 @@
       t.setAttribute('aria-selected', on ? 'true' : 'false');
     });
     if (progBlock) progBlock.hidden = (reading === 'data');
+    if (dsBlock) dsBlock.hidden = (reading === 'data');
     updateDocVisibility();
     document.body.dataset.reading = reading;
   }
@@ -719,6 +877,8 @@
     if (!current || current.kind !== 'primer') return true;
     const ex = current.ex;
     if (reading === 'data') return docInput.value !== ex.doc;
+    // an example that uses $data was recorded over its own sample table
+    if (ex.prelude && dataset !== exampleDataset(ex)) return true;
     // A code example that reads a real document (PLAY-3's former query)
     // compares both editors; one that does not, only the program.
     if (ex.doc) return docInput.value !== ex.doc || input.value !== ex.src;
@@ -779,6 +939,8 @@
       || Boolean(docInput.value && docInput.value.trim() !== '');
     if (showsDoc) parts.push(`d=${b64uEncode(docInput.value)}`);
     if (reading !== 'data') parts.push(`p=${b64uEncode(input.value)}`);
+    // a sample table travels by its name; a pasted CSV never travels
+    if (reading !== 'data' && sampleOf(dataset)) parts.push(`ds=${encodeURIComponent(dataset)}`);
     return '#' + parts.join('&');
   }
   function parseHash(h) {
@@ -794,7 +956,8 @@
     // minted under PLAY-2's three (before PLAY-3 dropped query) names it 'query'.
     q.r = ({ document: 'data', program: 'code', query: 'code' })[q.r] || q.r;
     try {
-      return { r: q.r, d: q.d ? b64uDecode(q.d) : '', p: q.p ? b64uDecode(q.p) : '' };
+      return { r: q.r, d: q.d ? b64uDecode(q.d) : '', p: q.p ? b64uDecode(q.p) : '',
+               ds: q.ds ? decodeURIComponent(q.ds) : '' };
     } catch (_) { return null; }
   }
   if (shareBtn) shareBtn.addEventListener('click', async () => {
@@ -831,6 +994,7 @@
     showExpected(found);
     try { history.replaceState(null, '', `#ex=${encodeURIComponent(found.key)}`); } catch (_) {}
     docInput.value = found.ex.doc || '';
+    if (found.ex.prelude) setDataset(exampleDataset(found.ex));
     input.value = (found.kind === 'legacy' && found.reading !== 'data')
       ? composeSource(found.ex) : (found.ex.src || '');
     updateDocVisibility();
@@ -884,6 +1048,7 @@
   // showing one example's output next to another's source.
   function clearResults() {
     for (const k of Object.keys(outs)) { outs[k].dataset.raw = ''; outs[k].textContent = ''; }
+    if (tableText) tableText.textContent = '';
     lastEvalRawCx = '';
     if (verdictEl) { verdictEl.textContent = ''; verdictEl.className = 'cxp-verdict'; delete verdictEl.dataset.match; }
     resetVizPanes();
@@ -1903,6 +2068,7 @@
       pick.selectedIndex = -1;
       docInput.value = h.d || '';
       input.value = h.p || '';
+      setDataset(h.ds || '');
       updateDocVisibility();
       syncRender();
       showCrumb(null);
@@ -2039,14 +2205,55 @@
     try { sessionStorage.removeItem('cxp.restartedFor'); } catch (_) {}
   }
 
+  // renderTable — the Table tab: the value through [$table:render] (cx-core-code#256), the same text
+  // [$table:print] writes. The value is read back as the engine printed it (a top-level sequence one
+  // item a line); a value that is not a list of records says so. A run that bound $data opens on
+  // the Table tab; the raw cx value is one tab over.
+  function tableSource(raw) {
+    const t = String(raw || '').trim();
+    if (!t) return '';
+    const lines = t.split('\n').filter(l => l.trim() !== '');
+    if (lines.length === 1) return /^[\[(]/.test(lines[0]) ? lines[0] : `[${lines[0]}]`;
+    return `(${lines.join(',\n ')})`;
+  }
+  function renderTable(raw, isErr, boundData) {
+    if (!tableText) return;
+    tableText.textContent = '';
+    const cxlib = globalThis.cxlib;
+    if (isErr || !raw || !cxlib || typeof cxlib.evalCode !== 'function') {
+      tableText.textContent = isErr ? '// the value is an error — see the CX tab' : '';
+      return;
+    }
+    // only a value that opens on a record is read back (every eval spends the engine's arena)
+    if (!/^\s*[\[(]?\s*\{/.test(raw)) {
+      tableText.textContent = '// not a table — the Table tab shows a list of records (maps); see the CX tab';
+      return;
+    }
+    let text = '';
+    try {
+      text = String(cxlib.evalCode(`[?lib 'cx-stdlib/table' as=cxtab]\n[$cxtab:render ${tableSource(raw)}]`, 'cx', '') || '');
+    } catch (e) { text = ''; }
+    // the engine answers the rendered text as a cx string: '…' with \n escapes
+    const m = /^'((?:[^'\\]|\\.)*)'$/s.exec(text.trim()) || /^"((?:[^"\\]|\\.)*)"$/s.exec(text.trim());
+    if (m) {
+      tableText.textContent = m[1].replace(/\\(n|t|'|"|\\)/g, (_, c) => ({ n: '\n', t: '\t' })[c] || c);
+      if (boundData) setOutTab('table');
+    } else {
+      tableText.textContent = '// not a table — the Table tab shows a list of records (maps); see the CX tab';
+    }
+  }
+
   async function runOnce(token, o) {
     if (token !== runToken) return;          // superseded before we started
     const cxlib = globalThis.cxlib;
     if (!cxlib || !cxlib.ready) return;
     const rd = reading;
     const doc = docInput ? docInput.value : '';
-    const prog = stripAnnotation(input.value);
-    const src = rd === 'data' ? doc : prog;
+    const prog0 = stripAnnotation(input.value);
+    // the dataset box: the prelude that binds $data, when this program names it (cx-private#2026)
+    const pre = runPrelude(prog0);
+    const prog = pre.text + prog0;
+    const src = rd === 'data' ? doc : prog0;
     if (!src.trim()) {
       if (!o.auto) setStatus(rd === 'data'
         ? 'The document is empty. Pick an example or type a document.'
@@ -2054,6 +2261,15 @@
       return;
     }
     for (const k of Object.keys(outs)) { outs[k].dataset.raw = ''; outs[k].textContent = ''; }
+    if (tableText) tableText.textContent = '';
+    if (pre.err) {
+      // refused before the engine sees it: the box says why, and the CX pane shows it as a value
+      showDatasetInfo(pre.err, true);
+      outs.cx.dataset.raw = `[err code=CXER0100 message=${cxString(pre.err)}]`;
+      applyOutputProjection();
+      setStatus(pre.err, 'error');
+      return;
+    }
     runsInFlight++;
     runBtn.classList.add('is-running');
     runBtn.disabled = true;
@@ -2125,9 +2341,23 @@
       refreshView();
       showVerdict(raw);
       const isErr = /^\s*\[err\b/.test(accumulated);
-      const pos = isErr ? errPosition(accumulated) : null;
+      let pos = isErr ? errPosition(accumulated) : null;
       const ranEd = rd === 'data' ? 'doc' : 'prog';
+      if (pre.text && pos) {
+        // the prelude's lines are the dataset's: an error there is the reader's (a bad CSV, its row
+        // and column), shown in the box; an error in the program keeps the program's own line
+        if (pos.line <= DATASET_PRELUDE_LINES) {
+          const m = /message=(?:'((?:[^'\\]|\\.)*)'|"((?:[^"\\]|\\.)*)")/.exec(accumulated);
+          showDatasetInfo(`the dataset: ${m ? (m[1] || m[2]) : accumulated}`, true);
+          pos = null;
+        } else {
+          pos = { line: pos.line - DATASET_PRELUDE_LINES, col: pos.col };
+        }
+      } else if (pre.text) {
+        showDatasetInfo();
+      }
       errMark = pos ? { ed: ranEd, line: pos.line, text: ranEd === 'doc' ? doc : input.value } : null;
+      renderTable(accumulated, isErr, Boolean(pre.text));
       syncRender();
       const note = o.capNote || (grantsNote ? grantsLine(grantsNote) : '');
       if (accumulated) {

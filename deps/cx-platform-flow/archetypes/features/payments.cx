@@ -1,0 +1,32 @@
+# archetypes/features/payments.cx — the `payments/…` acts the flow archetypes bind (flow.md §4.29).
+# A STAND-IN for the standard feature set's payments verbs: the set is authored and
+# published elsewhere (xap_feature_distribution_market.md §9 item 10), so the
+# archetypes are graded here against this act surface — the same names, fields
+# and [compensates]/[idempotent] declarations a tenant's composed grammar
+# carries. Each act answers its record; nothing here reaches a real system.
+
+[?def authorize scope=public impure [effects [write]] [compensates void] [returns element]
+  ($acct::string $amount::decimal)
+  [authorized acct=$acct amount=$amount]]
+
+[?def void scope=public impure [effects [write]] [returns element]
+  ($acct::string $amount::decimal)
+  [voided acct=$acct amount=$amount]]
+
+[?def charge scope=public impure [effects [write]] [compensates refund] [idempotent] [returns element]
+  ($invoice::string $account::string)
+  [charge invoice=$invoice account=$account paid=true]]
+
+[?def collect scope=public impure [effects [write]] [idempotent] [returns element]
+  ($invoice::string $account::string)
+  [collected invoice=$invoice account=$account]]
+
+[?def refund scope=public impure [effects [write]] [returns element]
+  ($invoice::string $account::string)
+  [refunded invoice=$invoice account=$account]]
+
+[fn-doc name=authorize scope=public purity=impure [summary """Authorize a payment of amount on an account; compensated by void."""]]
+[fn-doc name=void scope=public purity=impure [summary """Void an authorization (the compensator of payments/authorize)."""]]
+[fn-doc name=charge scope=public purity=impure [summary """Attempt to collect an open invoice from the account on file; idempotent per invoice, so a retried attempt never charges twice. Answers [charge paid=true] or paid=false. Compensated by refund."""]]
+[fn-doc name=refund scope=public purity=impure [summary """Refund a charge (the compensator of payments/charge)."""]]
+[fn-doc name=collect scope=public purity=impure [summary """Collect payment of an issued invoice; idempotent per invoice."""]]

@@ -1,0 +1,87 @@
+[; data/patterns/agent-surface.cxd — the body of composition.md §3.7's pattern,
+   `cx xap scaffold agent-surface`, shipped as DATA (composition.md §3.9: the
+   bodies are data; RULED: AA-1, COMP-1). The scaffold carries no copy of its
+   own: it reads this document, writes each [file] payload byte for byte and
+   builds the README from the metadata rows. Every payload is raw text, whose
+   bytes the reader never touches. ]
+[pattern slug=agent-surface section='§3.7' title='Agent surface over verbs'
+  [need [#An agent is given a system's verbs as described tools, decides what to do, and never sees or argues with how it is done.#]]
+  [modules [#the feature's grammar (the verbs), `x/tools` (the projection), `authz` (the PEP at the effect point), the `xap` host (the serving surface).#]]
+  [seams [#S-12, S-26, S-27, S-28; R-14 (an agent cannot reach a host the deployment did not bind).#]]
+  [graded [#`crm-rest` — #1466 (reference/connectors/README.md §1.2's agent-surface column: six verbs project as six tool descriptors, and a verb without a `[summary]` refuses CXER6325 before an agent sees it).#]]
+  [todo [#EVERY verb needs a `[summary]`: it becomes the tool descriptor's description, and a verb without one refuses CXER6325 where the author is looking, before an agent sees it.#]]
+  [todo [#The `[intent]` slots become the tool's input schema — name every slot the verb actually takes.#]]
+  [todo [#`effect=` decides `read-only` on the descriptor. An act verb also needs its own idempotency claim, made by a person (connector.md §5.4).#]]
+  [todo [#`list-contacts`, `contact` and `acme-api` are §3.7's example verb, noun and gateway.#]]
+  [file name='agent-surface.deployment.cxd' [#[; agent-surface.deployment.cxd — THE DEPLOYMENT BINDING for composition.md
+   §3.7, emitted by cx xap scaffold agent-surface.
+
+   THE SHAPE IS IN THE FEATURE, THE BINDING IS IN THE DEPLOYMENT. Every row
+   below is a fact about THIS deployment and none is a fact about the system
+   it reaches: the base URL or backend, the credential HANDLE, the budgets and
+   the retry envelope. A feature document carrying one of them could not be
+   installed twice.
+
+   A CREDENTIAL VALUE IS IN NEITHER DOCUMENT. credential is a HANDLE: it names
+   WHERE the value lives, and the value is resolved at the effect point for
+   the duration of one request and is never rendered. A value written here
+   refuses CXER6310 at validate and again at open.
+
+   THE SPELLING IS A PROPOSAL, NOT A SPECIFICATION'S. connector.md §4.6 says
+   WHAT a binding carries and no specification says how it is spelled; the
+   shape below is reference/acme/acme.deployment.cxd's, and
+   deployment-topology.md §2.1 writes the same facts in the reference
+   connectors README proposal. When §4.6 fixes a spelling, follow it.
+
+   EVERY VALUE BELOW IS A TODO. The pattern fixes no URL, no backend, no
+   tenant and no handle — and a scaffold guesses none of them
+   (connector.md §6.3, RULED: 1430-g). ]
+[host tenant='TODO: the tenant this deployment serves'
+ [features
+  [feature-ref name=crm-rest source='TODO: the path of the feature package whose verbs an agent is given']]
+ [connector
+  [binding feature=crm-rest gateway=acme-api tenant='TODO: the tenant'
+    base-url='TODO: the vendor base URL for this environment'
+    credential='TODO: the credential handle, never a value']]]
+#]]
+  [file name='agent-surface.feature.cxd' [#[; agent-surface.feature.cxd — the feature and gateway declarations of
+   composition.md §3.7, emitted by cx xap scaffold agent-surface.
+
+   THE NEED. An agent is given a system's verbs as described tools, decides what to
+   do, and never sees or argues with how it is done.
+
+   SEAMS CROSSED. S-12, S-26, S-27, S-28; R-14 (an agent cannot reach a host the
+   deployment did not bind).
+
+   WHAT IS DECLARED BELOW is what §3.7 states. What it does not state is
+   a TODO and never a guess — the ingest discipline of connector.md §6.3
+   (RULED: 1430-g). README.md beside this file lists every one of them.
+
+   THE SHAPE IS HERE, THE BINDING IS IN THE DEPLOYMENT. No base-url, no
+   backend handle and no credential value belongs in this document: they are
+   facts about a deployment, and a feature document carrying one could not be
+   installed twice. ]
+[feature name=crm-rest version="1"
+ [summary 'TODO: one sentence naming the system whose verbs an agent is given.']
+
+ [; TODO: the NOUNS. list-contacts reads a contact below; declare that noun
+    with one field per property. ]
+
+ [; EVERY VERB NEEDS A SUMMARY. The tool descriptor an agent sees is the
+    projection: name is the qualified verb, description is the verb's summary,
+    the input schema comes from the intent slots, and read-only is
+    effect = observe. A verb with no summary refuses CXER6325 where the author
+    is looking, before an agent ever sees it.
+
+    The agent sees a tool with a schema and never a gateway, a cursor, a token
+    or a Retry-After. Every annotation it sees is a hint; enforcement is the
+    PEP's and the effect point's.
+
+    TODO: list-contacts, contact and acme-api are §3.7's example names, and an
+    act verb needs its own idempotency claim, made by a person. ]
+ [verbs
+  [verb name=list-contacts effect=observe via=acme-api
+   [summary 'List the contacts the tenant can see.']
+   [intent [do :list-contacts [updated-since]]]
+   [reads contact]]]]
+#]]]

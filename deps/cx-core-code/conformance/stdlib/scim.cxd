@@ -1,0 +1,1851 @@
+[test-suite name=scim ring=1
+  [doc [#
+conformance/stdlib/scim.cxd — cx-stdlib/scim (spec/03-approved/stdlib/scim.md §9).
+
+   Auto-run by vcx/tests/code_eval_fixtures_test.v :: test_stdlib_module_fixtures.
+
+   Resources are ordinary CX maps (spec §2.1), so every resource assertion
+   is projected through cx-stdlib/json `emit` — which SORTS KEYS, making
+   the expectation independent of insertion order and doubling as the
+   round-trip proof.
+
+   Filter and path ASTs are elements (spec §2.2). Structure is asserted by
+   CXPath projection rather than by whole-element rendering, which keeps a
+   case readable and pins exactly the claim it is making; scim-041 is the
+   one whole-render anchor.
+
+   THE PATCH CASES WERE WRITTEN BEFORE THE IMPLEMENTATION (RULED,
+   execution order), the way zip's and tar's hostile-container cases were.
+   A case tagged `interop` pins a place where the RFC is ambiguous or
+   ignored in practice and the reading the major IdPs actually send wins
+   (RULED: C-3) — the tag is what lets a later reader tell a deliberate
+   interop choice from an accident.
+#]]
+
+ [; ── §4 apply-patch — the crown jewel ──────────────────────────────── ]
+
+ [case id=scim-001-patch-add-multivalued-appends level=core
+  [tags scim patch add multivalued]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: `add` to a MULTI-VALUED attribute appends. Knowing that `emails`
+# is multi-valued is a SCHEMA fact, which is why spec §2.3 makes schemas
+# ride in opts rather than being guessed from the current value.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj","emails":[{"value":"a@x.com","type":"work"}]}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"emails","value":[{"value":"b@x.com","type":"home"}]}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"emails":[{"type":"work","value":"a@x.com"},{"type":"home","value":"b@x.com"}],"userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-002-patch-add-singlevalued-replaces level=core
+  [tags scim patch add singlevalued]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: the SAME verb replaces when the target is single-valued. This
+# case and scim-001 are the pair that makes the arity rule testable.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj","displayName":"old"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"displayName","value":"new"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"displayName":"new","userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-003-patch-replace-no-path-merges level=core
+  [tags scim patch replace no-path merge]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: `replace` with NO path MERGES the given attributes. It does not
+# replace the resource — the reading that loses a directory if you get it
+# backwards.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj","active":true,"displayName":"old"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","value":{"displayName":"new","title":"eng"}}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"active":true,"displayName":"new","title":"eng","userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-004-patch-add-no-path-merges level=core
+  [tags scim patch add no-path merge]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","value":{"active":true}}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"active":true,"userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-005-patch-remove-without-path-refused level=core
+  [tags scim patch remove error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: the RFC requires a path for `remove`. A pathless remove is the
+# sender's fault, so it is INVALID_SYNTAX, not UNSUPPORTED (#1100 rule).
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"remove"}]}']]
+  [$scim:apply-patch $r $p]]
+#]]
+  [out-err [#
+cx-err:CXER5600
+#]]
+ ]
+
+ [case id=scim-006-patch-value-filter-replaces-subattribute level=core
+  [tags scim patch replace value-filter subattribute]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: a path may carry a VALUE FILTER selecting which members to touch.
+# This is the corner every SCIM implementation gets wrong first.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"emails":[{"value":"a@x.com","type":"work"},{"value":"b@x.com","type":"home"}]}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"emails[type eq \\"work\\"].value","value":"new@x.com"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"emails":[{"type":"work","value":"new@x.com"},{"type":"home","value":"b@x.com"}]}'
+#]]
+ ]
+
+ [case id=scim-007-patch-remove-value-filter-removes-members level=core
+  [tags scim patch remove value-filter multivalued]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: `remove` with a value-filter path removes the MATCHING MEMBERS,
+# not the attribute. This is how an IdP deprovisions one group member.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"emails":[{"value":"a@x.com","type":"work"},{"value":"b@x.com","type":"home"}]}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"remove","path":"emails[type eq \\"home\\"]"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"emails":[{"type":"work","value":"a@x.com"}]}'
+#]]
+ ]
+
+ [case id=scim-008-patch-remove-absent-attribute-is-a-noop level=core
+  [tags scim patch remove absent noop]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: removing what is not there is a NO-OP, not an error. An IdP
+# replaying a deprovision must not fail the second time.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"remove","path":"title"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-009-patch-replace-no-target-refused level=core
+  [tags scim patch replace value-filter error no-target]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: a value filter selecting NOTHING where the op needs a target is
+# the RFC's `noTarget` — distinct from scim-008's benign absent-attribute
+# remove, which is why it gets its own code rather than sharing one.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"emails":[{"value":"a@x.com","type":"work"}]}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"emails[type eq \\"home\\"].value","value":"z@x.com"}]}']]
+  [$scim:apply-patch $r $p]]
+#]]
+  [out-err [#
+cx-err:CXER5603
+#]]
+ ]
+
+ [case id=scim-010-patch-attribute-names-are-case-insensitive level=core
+  [tags scim patch case-insensitive]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: `username` addresses `userName`. The EXISTING key is updated —
+# a second, differently-cased key would be two answers to one question.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"username","value":"new"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"userName":"new"}'
+#]]
+ ]
+
+ [case id=scim-011-patch-op-verb-is-case-insensitive level=core
+  [tags scim patch interop case-insensitive]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# INTEROP (RULED: C-3). RFC 7644 lower-cases the op verbs; a major IdP
+# sends "Replace". Accepting both is the reading that actually federates.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"Replace","path":"userName","value":"new"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"userName":"new"}'
+#]]
+ ]
+
+ [case id=scim-012-patch-lowercase-operations-key-accepted level=core
+  [tags scim patch interop]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# INTEROP (RULED: C-3). The RFC spells the key `Operations`; real senders
+# spell it `operations`. Owning this is exactly why apply-patch takes the
+# whole request body rather than a pre-unwrapped list (RULED: C-3a).
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"operations":[{"op":"replace","path":"userName","value":"new"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"userName":"new"}'
+#]]
+ ]
+
+ [case id=scim-013-patch-subattribute-path-creates-the-parent level=core
+  [tags scim patch add complex subattribute]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"name.givenName","value":"Barbara"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"name":{"givenName":"Barbara"},"userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-014-patch-replace-multivalued-replaces-the-whole-array level=core
+  [tags scim patch replace multivalued]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: `replace` on the attribute itself replaces the WHOLE array —
+# the counterpart to scim-001's append, and the pair that shows `add` and
+# `replace` are genuinely different verbs on a multi-valued target.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"emails":[{"value":"a@x.com","type":"work"},{"value":"b@x.com","type":"home"}]}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"emails","value":[{"value":"c@x.com","type":"other"}]}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"emails":[{"type":"other","value":"c@x.com"}]}'
+#]]
+ ]
+
+ [case id=scim-015-patch-primary-true-clears-the-siblings level=core
+  [tags scim patch multivalued primary]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RFC 7643 §2.4: `primary` true MUST appear no more than once. Write time
+# is the only place that can be enforced, so it is enforced here — the
+# sibling is set FALSE rather than having the key removed, so the answer
+# round-trips instead of going absent.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"emails":[{"value":"a@x.com","type":"work","primary":true}]}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"emails","value":[{"value":"b@x.com","type":"home","primary":true}]}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"emails":[{"primary":false,"type":"work","value":"a@x.com"},{"primary":true,"type":"home","value":"b@x.com"}]}'
+#]]
+ ]
+
+ [case id=scim-016-patch-readonly-attribute-refused level=core
+  [tags scim patch mutability error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: `id` is mutability=readOnly in RFC 7643. Letting an IdP rewrite a
+# resource's identity would silently re-point every reference to it.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"id":"2819","userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"id","value":"other"}]}']]
+  [$scim:apply-patch $r $p]]
+#]]
+  [out-err [#
+cx-err:CXER5605
+#]]
+ ]
+
+ [case id=scim-017-patch-unknown-attribute-path-refused level=core
+  [tags scim patch path error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1: a path naming nothing the schemas describe is INVALID_PATH. The
+# deployment fix is to SUPPLY the schema (spec §6), not to loosen this.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"nosuchattr","value":"x"}]}']]
+  [$scim:apply-patch $r $p]]
+#]]
+  [out-err [#
+cx-err:CXER5602
+#]]
+ ]
+
+ [case id=scim-018-patch-enterprise-extension-urn-path level=core
+  [tags scim patch extension urn enterprise]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4.1 + §6: an extension attribute is addressed by its full URN, and the
+# value lands under the URN-keyed sub-object SCIM nests extensions in.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber","value":"1001"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User":{"employeeNumber":"1001"},"userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-019-patch-operations-apply-in-order level=core
+  [tags scim patch ordering]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4: operations apply LEFT TO RIGHT, each seeing the previous result.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"displayName","value":"a"},{"op":"replace","path":"displayName","value":"b"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"displayName":"b","userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-020-patch-missing-schemas-refused level=core
+  [tags scim patch error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"Operations":[{"op":"replace","path":"userName","value":"x"}]}']]
+  [$scim:apply-patch $r $p]]
+#]]
+  [out-err [#
+cx-err:CXER5600
+#]]
+ ]
+
+ [case id=scim-021-patch-unknown-op-verb-refused level=core
+  [tags scim patch error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"merge","path":"userName","value":"x"}]}']]
+  [$scim:apply-patch $r $p]]
+#]]
+  [out-err [#
+cx-err:CXER5600
+#]]
+ ]
+
+ [case id=scim-022-patch-remove-whole-multivalued-attribute level=core
+  [tags scim patch remove multivalued]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj","emails":[{"value":"a@x.com","type":"work"}]}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"remove","path":"emails"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-023-patch-add-to-absent-multivalued-creates-the-array level=core
+  [tags scim patch add multivalued absent]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The result must be a JSON ARRAY, not a bare object — spec §2.1's
+# array-ness claim, checked where it is easiest to get wrong.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"emails","value":[{"value":"a@x.com","type":"work"}]}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"emails":[{"type":"work","value":"a@x.com"}],"userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-024-patch-remove-complex-subattribute level=core
+  [tags scim patch remove complex subattribute]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"name":{"givenName":"B","familyName":"J"}}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"remove","path":"name.familyName"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"name":{"givenName":"B"}}'
+#]]
+ ]
+
+ [case id=scim-025-patch-immutable-subattribute-refused level=core
+  [tags scim patch mutability immutable group error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RFC 7643 §4.2: Group.members sub-attributes are mutability=immutable.
+# The resource's own `schemas` selects the Group schema (spec §2.3), so
+# the SAME patch shape is legal on a User's emails and refused here.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:Group"],"displayName":"admins","members":[{"value":"2819","type":"User"}]}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"members[value eq \\"2819\\"].value","value":"other"}]}']]
+  [$scim:apply-patch $r $p]]
+#]]
+  [out-err [#
+cx-err:CXER5605
+#]]
+ ]
+
+ [case id=scim-026-patch-value-outside-canonical-values-refused level=core
+  [tags scim patch canonical error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# apply-patch checks the values it WRITES (spec §4.1). Deferring this to
+# a separate validate call is how a bad value reaches a store.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"emails","value":[{"value":"a@x.com","type":"bogus"}]}]}']]
+  [$scim:apply-patch $r $p]]
+#]]
+  [out-err [#
+cx-err:CXER5604
+#]]
+ ]
+
+ [case id=scim-027-patch-value-filter-with-a-logical-expression level=core
+  [tags scim patch value-filter logical]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The value filter is a FULL filter (RULED: C-4), not an `eq` special
+# case — so `and` inside one works, and this case is what says so.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"emails":[{"value":"a@x.com","type":"work","primary":true},{"value":"b@x.com","type":"work"}]}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"emails[type eq \\"work\\" and primary eq true].value","value":"z@x.com"}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]
+#]]
+  [out-text [#
+'{"emails":[{"primary":true,"type":"work","value":"z@x.com"},{"type":"work","value":"b@x.com"}]}'
+#]]
+ ]
+
+ [case id=scim-028-patch-body-that-is-not-a-patchop-refused level=core
+  [tags scim patch error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A body whose `schemas` names something other than PatchOp is not a
+# patch request. Checking it is only possible because apply-patch takes
+# the whole request (RULED: C-3a).
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"Operations":[{"op":"replace","path":"userName","value":"x"}]}']]
+  [$scim:apply-patch $r $p]]
+#]]
+  [out-err [#
+cx-err:CXER5600
+#]]
+ ]
+
+ [case id=scim-029-patch-is-pure-the-input-is-untouched level=core
+  [tags scim patch purity]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# Spec §3: every verb is pure. Patching must not mutate the resource the
+# caller still holds — the property that lets a feature retry an op.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"userName","value":"new"}]}']]
+      [= $out [$scim:apply-patch $r $p]]
+  ([$json:emit $r], [$json:emit $out])]
+#]]
+  [out-text [#
+('{"userName":"bj"}', '{"userName":"new"}')
+#]]
+ ]
+
+
+ [; ── §5 filters — parse ──────────────────────────────────────────────
+    AST projections are threaded through [$concat] with "|" separators
+    rather than dropped bare into a sequence: canonical rendering quotes
+    a string only when it NEEDS quoting, so a bare projection would pin
+    the quoting rule as much as the parse. One string, one claim. ]
+
+ [case id=scim-030-filter-parse-eq level=core
+  [tags scim filter parse]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §5.2: a comparison is ONE node kind carrying the operator as `op=`, so
+# a store adapter walking the tree switches on an attribute rather than
+# on nine element names.
+[?lib 'cx-stdlib/scim']
+[?let [= $f [$scim:parse-filter 'userName eq "bjensen"']]
+  [$concat $f/compare/@op "|" $f/compare/path/@name "|" $f/compare/value]]
+#]]
+  [out-text [#
+'eq|userName|bjensen'
+#]]
+ ]
+
+ [case id=scim-031-filter-and-binds-tighter-than-or level=core
+  [tags scim filter parse precedence]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §5.1: `and` binds tighter than `or`. The SHAPE of the tree is the
+# precedence claim, so it is asserted structurally: the top node is the
+# `or`, its own `logical` child is the `and`, and the `or`'s direct
+# `compare` child is the left operand that did NOT get absorbed.
+[?lib 'cx-stdlib/scim']
+[?let [= $f [$scim:parse-filter 'userName eq "a" or title eq "b" and active eq true']]
+  [$concat $f/logical/@op "|" $f/logical/logical/@op "|" $f/logical/compare/path/@name]]
+#]]
+  [out-text [#
+'or|and|userName'
+#]]
+ ]
+
+ [case id=scim-032-filter-not-and-grouping level=core
+  [tags scim filter parse not grouping]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?let [= $f [$scim:parse-filter 'not (active pr)']]
+  [$concat $f/negate/present/path/@name]]
+#]]
+  [out-text [#
+active
+#]]
+ ]
+
+ [case id=scim-033-filter-value-path level=core
+  [tags scim filter parse value-path]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?let [= $f [$scim:parse-filter 'emails[type eq "work"]']]
+  [$concat $f/value-path/path/@name "|" $f/value-path/compare/@op "|" $f/value-path/compare/value]]
+#]]
+  [out-text [#
+'emails|eq|work'
+#]]
+ ]
+
+ [case id=scim-034-filter-urn-qualified-path level=core
+  [tags scim filter parse urn extension]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §5.2: the URN and the attribute name are SEPARATE, so a caller never
+# has to re-split a colon-heavy string to learn which schema is meant.
+[?lib 'cx-stdlib/scim']
+[?let [= $f [$scim:parse-filter 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber eq "1001"']]
+  [$concat $f/compare/path/@urn "|" $f/compare/path/@name]]
+#]]
+  [out-text [#
+'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User|employeeNumber'
+#]]
+ ]
+
+ [case id=scim-035-filter-dotted-subattribute level=core
+  [tags scim filter parse subattribute]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?let [= $f [$scim:parse-filter 'name.familyName eq "Jensen"']]
+  [$concat $f/compare/path/@name "|" $f/compare/path/@sub]]
+#]]
+  [out-text [#
+'name|familyName'
+#]]
+ ]
+
+ [case id=scim-036-filter-every-comparison-operator-parses level=core
+  [tags scim filter parse operators]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: C-4 — the WHOLE grammar, not the eq+and subset the issue floats
+# as a minimum. This case is the roll-call that keeps it whole.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/strings']
+[$strings:join [?for [in $op ('eq', 'ne', 'co', 'sw', 'ew', 'gt', 'lt', 'ge', 'le')]
+  [yield [$scim:parse-filter [?str "userName {$op} \"x\""]]/compare/@op]] "|"]
+#]]
+  [out-text [#
+'eq|ne|co|sw|ew|gt|lt|ge|le'
+#]]
+ ]
+
+ [case id=scim-037-filter-malformed-refused level=core
+  [tags scim filter parse error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A filter with a dangling operator is the SENDER's fault (#1100 rule).
+[?lib 'cx-stdlib/scim']
+[$scim:parse-filter 'userName eq']
+#]]
+  [out-err [#
+cx-err:CXER5601
+#]]
+ ]
+
+ [case id=scim-038-filter-unbalanced-paren-refused level=core
+  [tags scim filter parse error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[$scim:parse-filter 'not (active pr']
+#]]
+  [out-err [#
+cx-err:CXER5601
+#]]
+ ]
+
+ [case id=scim-039-filter-keywords-are-case-insensitive level=core
+  [tags scim filter parse case-insensitive]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §5.1: operator keywords fold case. Senders are inconsistent about this
+# and the grammar does not care, so neither does the parser. The AST
+# always spells the operator in lower case, so a walker never has to.
+[?lib 'cx-stdlib/scim']
+[?let [= $f [$scim:parse-filter 'userName EQ "a" AND active PR']]
+  [$concat $f/logical/@op "|" $f/logical/compare/@op]]
+#]]
+  [out-text [#
+'and|eq'
+#]]
+ ]
+
+ [case id=scim-040-filter-comparison-values-keep-their-json-type level=core
+  [tags scim filter parse value types]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §5.2: compValue is JSON, so the string/number/bool/null distinction
+# SURVIVES the parse. Re-emitting each value as JSON is what shows it:
+# stringifying at parse time is how `active eq true` and
+# `userName eq "true"` become one question, which they are not.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$concat [$json:emit [$scim:parse-filter 'active eq true']/compare/value] "|"
+         [$json:emit [$scim:parse-filter 'userName eq "true"']/compare/value] "|"
+         [$json:emit [$scim:parse-filter 'title eq null']/compare/value]]
+#]]
+  [out-text [#
+'true|"true"|null'
+#]]
+ ]
+
+ [case id=scim-041-filter-ast-shape-anchor level=core
+  [tags scim filter parse ast]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The one WHOLE-RENDER case. Everything else asserts a projection; this
+# pins the element vocabulary itself so a silent rename cannot pass.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/format']
+[$format:compact [$scim:parse-filter 'active pr']]
+#]]
+  [out-text [#
+"[scim-filter source='active pr' [present [path name=active]]]"
+#]]
+ ]
+
+ [; ── §5.3 filters — match ──────────────────────────────────────────── ]
+
+ [case id=scim-042-match-eq-folds-case-when-not-caseexact level=core
+  [tags scim filter match case-exact]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RFC 7643: core `userName` is caseExact=false, so `eq` folds case. The
+# schema decides — which is why match-filter takes opts (spec §2.3).
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:match-filter [$json:parse '{"userName":"BJensen"}']
+                    [$scim:parse-filter 'userName eq "bjensen"'] {}]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=scim-043-match-eq-respects-caseexact level=core
+  [tags scim filter match case-exact]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `id` is caseExact=true. The SAME operator answers differently, and the
+# only thing that differs is the schema — the pair with scim-042.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:match-filter [$json:parse '{"id":"ABC"}']
+                    [$scim:parse-filter 'id eq "abc"'] {}]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=scim-044-match-pr-on-present-absent-null-and-empty level=core
+  [tags scim filter match presence]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §5.3: `pr` is true only for present, non-null, and — for a multi-valued
+# attribute — NON-EMPTY. The empty array is the case implementations miss.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj","emails":[],"title":null}']]
+  ([$scim:match-filter $r [$scim:parse-filter 'userName pr'] {}],
+   [$scim:match-filter $r [$scim:parse-filter 'displayName pr'] {}],
+   [$scim:match-filter $r [$scim:parse-filter 'emails pr'] {}],
+   [$scim:match-filter $r [$scim:parse-filter 'title pr'] {}])]
+#]]
+  [out-text [#
+(true, false, false, false)
+#]]
+ ]
+
+ [case id=scim-045-match-substring-operators level=core
+  [tags scim filter match co sw ew]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bjensen@example.com"}']]
+  ([$scim:match-filter $r [$scim:parse-filter 'userName co "@example"'] {}],
+   [$scim:match-filter $r [$scim:parse-filter 'userName sw "bjen"'] {}],
+   [$scim:match-filter $r [$scim:parse-filter 'userName ew ".com"'] {}],
+   [$scim:match-filter $r [$scim:parse-filter 'userName ew ".org"'] {}])]
+#]]
+  [out-text [#
+(true, true, true, false)
+#]]
+ ]
+
+ [case id=scim-046-match-ordering-on-a-datetime level=core
+  [tags scim filter match ordering datetime]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §5.3: `gt`/`lt` order a dateTime attribute CHRONOLOGICALLY, by its
+# schema type. The third probe is the one that earns the parse: an offset
+# form that string bytes would order WRONG (2026-06-01T09:00:00-02:00 is
+# 11:00Z, which is AFTER the 10:00Z on the resource).
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"meta":{"lastModified":"2026-06-01T10:00:00Z"}}']]
+  ([$scim:match-filter $r [$scim:parse-filter 'meta.lastModified gt "2026-01-01T00:00:00Z"'] {}],
+   [$scim:match-filter $r [$scim:parse-filter 'meta.lastModified lt "2026-01-01T00:00:00Z"'] {}],
+   [$scim:match-filter $r [$scim:parse-filter 'meta.lastModified lt "2026-06-01T09:00:00-02:00"'] {}])]
+#]]
+  [out-text [#
+(true, false, true)
+#]]
+ ]
+
+ [case id=scim-047-match-subattribute-across-members level=core
+  [tags scim filter match multivalued subattribute]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §5.3: `emails.value eq …` matches when ANY member matches.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"emails":[{"value":"a@x.com"},{"value":"b@x.com"}]}']]
+  ([$scim:match-filter $r [$scim:parse-filter 'emails.value eq "b@x.com"'] {}],
+   [$scim:match-filter $r [$scim:parse-filter 'emails.value eq "c@x.com"'] {}])]
+#]]
+  [out-text [#
+(true, false)
+#]]
+ ]
+
+ [case id=scim-048-match-value-path level=core
+  [tags scim filter match value-path]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"emails":[{"value":"a@x.com","type":"work"}]}']]
+  ([$scim:match-filter $r [$scim:parse-filter 'emails[type eq "work"]'] {}],
+   [$scim:match-filter $r [$scim:parse-filter 'emails[type eq "home"]'] {}])]
+#]]
+  [out-text [#
+(true, false)
+#]]
+ ]
+
+ [case id=scim-049-match-unknown-attribute-finds-nothing level=core
+  [tags scim filter match unknown]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §5.3: a filter over an attribute the schemas do not describe is a QUERY
+# THAT FINDS NOTHING, not a broken request. Raising here would turn a
+# client's harmless over-broad search into a 400. Contrast scim-017: a
+# PATCH path naming nothing IS refused, because a write that silently
+# hits nothing is a different and much worse failure.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:match-filter [$json:parse '{"userName":"bj"}']
+                    [$scim:parse-filter 'nosuchattr eq "x"'] {}]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=scim-050-match-refuses-an-element-that-is-not-a-filter level=core
+  [tags scim filter match error arg]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The CALLER's fault, not the IdP's — the third arm of the #1100 split
+# (spec §7). The [scim-filter] root exists so this check is exact.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:match-filter [$json:parse '{"userName":"bj"}'] [not-a-filter] {}]
+#]]
+  [out-err [#
+cx-err:CXER5607
+#]]
+ ]
+
+ [; ── §5.2 paths ────────────────────────────────────────────────────── ]
+
+ [case id=scim-051-path-parse-bare-and-dotted level=core
+  [tags scim path parse]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[$concat [$scim:parse-path 'userName']/path/@name "|"
+         [$scim:parse-path 'name.familyName']/path/@name "|"
+         [$scim:parse-path 'name.familyName']/path/@sub]
+#]]
+  [out-text [#
+'userName|name|familyName'
+#]]
+ ]
+
+ [case id=scim-052-path-parse-value-filter-with-subattribute level=core
+  [tags scim path parse value-filter]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §5.2: `sub` rides on the [path] in BOTH vocabularies, and the value
+# filter is a sibling — the sub-attribute applies to the SELECTED
+# members, not to `members` itself.
+[?lib 'cx-stdlib/scim']
+[?let [= $p [$scim:parse-path 'members[value eq "2819"].display']]
+  [$concat $p/path/@name "|" $p/path/@sub "|"
+           $p/filter/compare/path/@name "|" $p/filter/compare/value]]
+#]]
+  [out-text [#
+'members|display|value|2819'
+#]]
+ ]
+
+ [case id=scim-053-path-malformed-refused level=core
+  [tags scim path parse error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[$scim:parse-path 'members[value eq "2819"']
+#]]
+  [out-err [#
+cx-err:CXER5602
+#]]
+ ]
+
+ [; ── §3 validate — returns the VALIDATED RESOURCE (RULED: C-8a) ────── ]
+
+ [case id=scim-054-validate-returns-the-resource-not-a-boolean level=core
+  [tags scim validate]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: C-8a. A boolean beside a document is how the unchecked document
+# gets used; returning the checked value is how it cannot. Same thesis as
+# #1091's S-3 for SAML — the two must not drift.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:validate
+  [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bj","active":true}'] {}]]
+#]]
+  [out-text [#
+'{"active":true,"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-055-validate-required-attribute-absent level=core
+  [tags scim validate required error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:validate [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"active":true}'] {}]
+#]]
+  [out-err [#
+cx-err:CXER5604
+#]]
+ ]
+
+ [case id=scim-056-validate-wrong-type level=core
+  [tags scim validate type error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:validate [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bj","active":"yes"}'] {}]
+#]]
+  [out-err [#
+cx-err:CXER5604
+#]]
+ ]
+
+ [case id=scim-057-validate-outside-canonical-values level=core
+  [tags scim validate canonical error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:validate [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bj","emails":[{"value":"a@x.com","type":"bogus"}]}'] {}]
+#]]
+  [out-err [#
+cx-err:CXER5604
+#]]
+ ]
+
+ [case id=scim-058-validate-unknown-attribute-refused level=core
+  [tags scim validate unknown error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A validator that ignores what it does not understand is not a
+# validator: `userNmae` would pass forever. The deployment answer to a
+# vendor's extra attribute is to SUPPLY ITS SCHEMA (spec §6) — which is
+# exactly what schemas-as-data (RULED: C-6) is for; scim-060 does it.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:validate [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bj","userNmae":"typo"}'] {}]
+#]]
+  [out-err [#
+cx-err:CXER5600
+#]]
+ ]
+
+ [case id=scim-059-validate-resource-without-schemas-refused level=core
+  [tags scim validate error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RFC 7643 §3: every SCIM resource carries `schemas`. Without it there is
+# nothing to validate AGAINST, so guessing would be the only alternative.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:validate [$json:parse '{"userName":"bj"}'] {}]
+#]]
+  [out-err [#
+cx-err:CXER5600
+#]]
+ ]
+
+ [case id=scim-060-validate-accepts-a-supplied-extension-schema level=core
+  [tags scim validate extension schemas]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: C-6 made concrete. A deployment's custom extension validates by
+# SUPPLYING ITS SCHEMA — no patch to this module, which is the whole
+# argument for schemas being data rather than a struct.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $ext [$json:parse '{"id":"urn:example:params:scim:schemas:extension:2.0:Widget","name":"Widget","attributes":[{"name":"widgetId","type":"string","multiValued":false,"required":true,"caseExact":true,"mutability":"readWrite","returned":"default","uniqueness":"none"}]}']]
+      [= $r [$json:parse '{"schemas":["urn:example:params:scim:schemas:extension:2.0:Widget"],"widgetId":"w-1"}']]
+  [$json:emit [$scim:validate $r {schemas: ($ext)}]]]
+#]]
+  [out-text [#
+'{"schemas":["urn:example:params:scim:schemas:extension:2.0:Widget"],"widgetId":"w-1"}'
+#]]
+ ]
+
+ [; ── §6 discovery + §7.1 the wire error object ─────────────────────── ]
+
+ [case id=scim-061-service-provider-config-declines-in-the-document level=core
+  [tags scim discovery service-provider-config]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §6: declining in the document the RFC provides FOR declining beats
+# declining at the route. bulk and sort are out (RULED: C-2) and the
+# config says so, so a client never discovers it by failing.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/map']
+[?let [= $c [$scim:service-provider-config {}]]
+  ([$map:get [$map:get $c 'patch'] 'supported'],
+   [$map:get [$map:get $c 'filter'] 'supported'],
+   [$map:get [$map:get $c 'bulk'] 'supported'],
+   [$map:get [$map:get $c 'sort'] 'supported'])]
+#]]
+  [out-text [#
+(true, true, false, false)
+#]]
+ ]
+
+ [case id=scim-062-schemas-ships-the-three-rfc-7643-schemas level=core
+  [tags scim discovery schemas]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/strings']
+[$strings:join [?for [in $s [$scim:schemas {}]] [yield [$map:get $s 'id']]] " "]
+#]]
+  [out-text [#
+'urn:ietf:params:scim:schemas:core:2.0:User urn:ietf:params:scim:schemas:core:2.0:Group urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'
+#]]
+ ]
+
+ [case id=scim-063-resource-types level=core
+  [tags scim discovery resource-types]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/strings']
+[$strings:join [?for [in $t [$scim:resource-types {}]]
+  [yield [$concat [$map:get $t 'id'] "=" [$map:get $t 'endpoint']]]] " "]
+#]]
+  [out-text [#
+'User=/Users Group=/Groups'
+#]]
+ ]
+
+ [case id=scim-064-list-response-envelope level=core
+  [tags scim list-response envelope]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:list-response ([$json:parse '{"id":"1"}'], [$json:parse '{"id":"2"}']) {}]]
+#]]
+  [out-text [#
+'{"Resources":[{"id":"1"},{"id":"2"}],"itemsPerPage":2,"schemas":["urn:ietf:params:scim:api:messages:2.0:ListResponse"],"startIndex":1,"totalResults":2}'
+#]]
+ ]
+
+ [case id=scim-065-list-response-honours-a-paginated-total level=core
+  [tags scim list-response envelope pagination]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The store paginated; the envelope must report ITS total, not the page
+# length, or a client stops after the first page.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:list-response ([$json:parse '{"id":"3"}'])
+              {'total-results': 57, 'start-index': 3}]]
+#]]
+  [out-text [#
+'{"Resources":[{"id":"3"}],"itemsPerPage":1,"schemas":["urn:ietf:params:scim:api:messages:2.0:ListResponse"],"startIndex":3,"totalResults":57}'
+#]]
+ ]
+
+ [case id=scim-066-error-object-shape level=core
+  [tags scim error wire]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §7.1: `status` is a STRING per RFC 7644 §3.12. A numeric status is the
+# single most common shape error in SCIM implementations, so it is pinned
+# rather than assumed.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:error 'cx-err:CXER5602' 'no such attribute']]
+#]]
+  [out-text [#
+'{"detail":"no such attribute","schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"scimType":"invalidPath","status":"400"}'
+#]]
+ ]
+
+ [case id=scim-067-error-scimtype-per-band-code level=core
+  [tags scim error wire scimtype]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# One row per band code that HAS a scimType — the mapping is the whole
+# value of the verb, so it is pinned entry by entry rather than sampled.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/strings']
+[$strings:join [?for [in $c ('cx-err:CXER5600', 'cx-err:CXER5601', 'cx-err:CXER5602',
+                             'cx-err:CXER5603', 'cx-err:CXER5604', 'cx-err:CXER5605')]
+  [yield [$map:get [$scim:error $c 'm'] 'scimType']]] "|"]
+#]]
+  [out-text [#
+'invalidSyntax|invalidFilter|invalidPath|noTarget|invalidValue|mutability'
+#]]
+ ]
+
+ [case id=scim-068-error-unsupported-is-501-with-no-scimtype level=core
+  [tags scim error wire unsupported]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RFC 7644 §3.12 assigns NO scimType to 501, so none is invented. The
+# ABSENT key is the honest answer (#584) — an empty string would claim a
+# scimType that does not exist.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:error 'cx-err:CXER5606' 'bulk operations are not supported']]
+#]]
+  [out-text [#
+'{"detail":"bulk operations are not supported","schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"501"}'
+#]]
+ ]
+
+ [case id=scim-069-error-refuses-an-out-of-band-code level=core
+  [tags scim error wire arg]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §7.1: a code outside CXER5600-5699 is REFUSED rather than laundered
+# into a generic 500. What a feature's own failure means on the wire is
+# the feature's decision, and a module that guessed would leak an
+# internal message to an IdP.
+[?lib 'cx-stdlib/scim']
+[$scim:error 'cx-err:CXER0271' 'read capability required']
+#]]
+  [out-err [#
+cx-err:CXER5607
+#]]
+ ]
+
+ [case id=scim-070-error-projects-a-captured-refusal level=core
+  [tags scim error wire]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# THE IDIOM, end to end: a real refusal from this module, captured and
+# projected to the wire. `error` takes the CODE and DETAIL rather than
+# the [err] itself because an err in call-argument position PROPAGATES —
+# `[$scim:error $e]` would return the err instead of projecting it.
+# Attribute reads off a captured err do NOT propagate, which is the
+# documented escape and exactly what `$e@code` uses here.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/map']
+[?let [= $e [$scim:parse-filter 'userName eq']]
+  [$map:get [$scim:error $e@code 'the filter did not parse'] 'scimType']]
+#]]
+  [out-text [#
+invalidFilter
+#]]
+ ]
+
+ [; ── §3.9 attribute projection — `returned` outranks the request in both
+    directions (RULED: 1103-a) ────────────────────────────────────────── ]
+
+ [case id=scim-071-project-never-survives-an-explicit-request level=core
+  [tags scim project security returned never]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# THE SECURITY ANCHOR. RFC 7643 marks core `password` `returned: never`,
+# and RFC 7644 §3.9's `attributes` cannot override that: asking for it by
+# name is still refused the value. `schemas` and `id` are `returned:
+# always`, so they survive a request that did not name them.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2819c223","userName":"bjensen","password":"t1meMa$heen","name":{"givenName":"Barbara","familyName":"Jensen"},"emails":[{"value":"bj@x.com","type":"work"},{"value":"b@y.com","type":"home"}],"active":true}'] {attributes: 'userName,password'}]]
+#]]
+  [out-text [#
+'{"id":"2819c223","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bjensen"}'
+#]]
+ ]
+
+ [case id=scim-072-project-closes-the-patched-echo-leak level=core
+  [tags scim project security patch returned never]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# SPEC §9's HAZARD, CLOSED. `apply-patch` returns the patched resource
+# with `password` in it — it has to, the patch set it. Echoing THAT map
+# back to the IdP is the leak §9 named while C-2a held projection out of
+# v1. `project` with no narrowing at all is the whole fix: the default
+# set is `returned: default`, and `never` is not in it.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"password","value":"t1meMa$heen"}]}']]
+      [= $r [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2819c223","userName":"bjensen"}']]
+  [$json:emit [$scim:project [$scim:apply-patch $r $p] {}]]]
+#]]
+  [out-text [#
+'{"id":"2819c223","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bjensen"}'
+#]]
+ ]
+
+ [case id=scim-073-project-excluded-attributes-narrows-the-default-set level=core
+  [tags scim project excluded returned always]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §3.9's `excludedAttributes` removes from the default set. `always`
+# attributes are NOT removable — excluding `id` or `schemas` would leave
+# a response no client can identify — so the two survive here untouched.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2819c223","userName":"bjensen","password":"t1meMa$heen","name":{"givenName":"Barbara","familyName":"Jensen"},"emails":[{"value":"bj@x.com","type":"work"},{"value":"b@y.com","type":"home"}],"active":true}'] {excluded-attributes: 'emails,name'}]]
+#]]
+  [out-text [#
+'{"active":true,"id":"2819c223","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bjensen"}'
+#]]
+ ]
+
+ [case id=scim-074-project-selects-one-sub-attribute level=core
+  [tags scim project subattribute]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §3.10 notation reaches one level down, and the narrowing goes with it:
+# `name.familyName` keeps `name` carrying ONLY `familyName`, not the
+# whole complex value.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2819c223","userName":"bjensen","password":"t1meMa$heen","name":{"givenName":"Barbara","familyName":"Jensen"},"emails":[{"value":"bj@x.com","type":"work"},{"value":"b@y.com","type":"home"}],"active":true}'] {attributes: 'name.familyName'}]]
+#]]
+  [out-text [#
+'{"id":"2819c223","name":{"familyName":"Jensen"},"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"]}'
+#]]
+ ]
+
+ [case id=scim-075-project-selects-a-sub-attribute-of-every-member level=core
+  [tags scim project subattribute multivalued]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A multi-valued attribute narrows PER MEMBER: `emails.value` keeps both
+# emails and drops `type` from each, rather than keeping whichever member
+# happens to be first.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2819c223","userName":"bjensen","password":"t1meMa$heen","name":{"givenName":"Barbara","familyName":"Jensen"},"emails":[{"value":"bj@x.com","type":"work"},{"value":"b@y.com","type":"home"}],"active":true}'] {attributes: 'emails.value'}]]
+#]]
+  [out-text [#
+'{"emails":[{"value":"bj@x.com"},{"value":"b@y.com"}],"id":"2819c223","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"]}'
+#]]
+ ]
+
+ [case id=scim-076-project-excludes-one-sub-attribute level=core
+  [tags scim project subattribute excluded]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The mirror of scim-074: excluding `name.givenName` keeps `name` and
+# removes only that sub-attribute, leaving every other attribute of the
+# default set in place.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2819c223","userName":"bjensen","password":"t1meMa$heen","name":{"givenName":"Barbara","familyName":"Jensen"},"emails":[{"value":"bj@x.com","type":"work"},{"value":"b@y.com","type":"home"}],"active":true}'] {excluded-attributes: 'name.givenName'}]]
+#]]
+  [out-text [#
+'{"active":true,"emails":[{"type":"work","value":"bj@x.com"},{"type":"home","value":"b@y.com"}],"id":"2819c223","name":{"familyName":"Jensen"},"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bjensen"}'
+#]]
+ ]
+
+ [case id=scim-077-project-reaches-into-an-extension-container level=core
+  [tags scim project extension urn]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RFC 7643 §3 puts an extension's attributes under its own URN key, so a
+# URN-qualified selector must narrow INSIDE that container and keep the
+# container itself. `userName` is not requested and goes.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User","urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"],"id":"7","userName":"bj","urn:ietf:params:scim:schemas:extension:enterprise:2.0:User":{"employeeNumber":"701984","costCenter":"4130","department":"Tour Ops"}}'] {attributes: 'urn:ietf:params:scim:schemas:extension:enterprise:2.0:User:employeeNumber'}]]
+#]]
+  [out-text [#
+'{"id":"7","schemas":["urn:ietf:params:scim:schemas:core:2.0:User","urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"],"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User":{"employeeNumber":"701984"}}'
+#]]
+ ]
+
+ [case id=scim-078-project-excludes-inside-a-container-unqualified level=core
+  [tags scim project extension excluded]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# An UNQUALIFIED name reaches an extension attribute too — a client that
+# writes `costCenter` without the URN means the one attribute that name
+# resolves to, and requiring the URN would make §3.9 unusable against
+# every IdP that omits it.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User","urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"],"id":"7","userName":"bj","urn:ietf:params:scim:schemas:extension:enterprise:2.0:User":{"employeeNumber":"701984","costCenter":"4130","department":"Tour Ops"}}'] {excluded-attributes: 'costCenter'}]]
+#]]
+  [out-text [#
+'{"id":"7","schemas":["urn:ietf:params:scim:schemas:core:2.0:User","urn:ietf:params:scim:schemas:extension:enterprise:2.0:User"],"urn:ietf:params:scim:schemas:extension:enterprise:2.0:User":{"department":"Tour Ops","employeeNumber":"701984"},"userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-079-project-refuses-both-options-at-once level=core
+  [tags scim project error syntax]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §3.9 makes `attributes` and `excludedAttributes` MUTUALLY EXCLUSIVE.
+# Honouring one and dropping the other would answer a question the
+# client did not ask and call it the same answer.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"1","userName":"bj"}'] {attributes: 'userName' excluded-attributes: 'emails'}]
+#]]
+  [out-err [#
+cx-err:CXER5600
+#]]
+ ]
+
+ [case id=scim-080-project-refuses-a-name-that-addresses-nothing level=core
+  [tags scim project error path]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A misspelled name is REFUSED (CXER5602 — a path addressing nothing
+# addressable), not silently narrowed away. Returning only the `always`
+# attributes for `usrName` would look like data loss to the client and
+# like success to the deployment, which is the pair of readings a gate
+# exists to prevent.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"1","userName":"bj"}'] {attributes: 'usrName'}]
+#]]
+  [out-err [#
+cx-err:CXER5602
+#]]
+ ]
+
+ [case id=scim-081-project-honours-returned-request-from-a-supplied-schema level=core
+  [tags scim project extension schemas returned request never]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: C-6 carried into §3.9. All four `returned` values come from the
+# SUPPLIED schema, with no patch to this module: `default` is in the base
+# set, `request` is out of it until named, and `never` is out even when
+# named. The three readings in order.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $ext [$json:parse '{"id":"urn:example:params:scim:schemas:extension:2.0:Widget","name":"Widget","attributes":[{"name":"widgetId","returned":"default"},{"name":"auditTrail","returned":"request"},{"name":"seedSecret","returned":"never"}]}']]
+      [= $r [$json:parse '{"schemas":["urn:example:params:scim:schemas:extension:2.0:Widget"],"widgetId":"w-1","auditTrail":"created by ops","seedSecret":"s3cr3t"}']]
+  ([$json:emit [$scim:project $r {schemas: ($ext)}]],
+   [$json:emit [$scim:project $r {schemas: ($ext) attributes: 'auditTrail'}]],
+   [$json:emit [$scim:project $r {schemas: ($ext) attributes: 'seedSecret'}]])]
+#]]
+  [out-text [#
+('{"schemas":["urn:example:params:scim:schemas:extension:2.0:Widget"],"widgetId":"w-1"}', '{"auditTrail":"created by ops","schemas":["urn:example:params:scim:schemas:extension:2.0:Widget"]}', '{"schemas":["urn:example:params:scim:schemas:extension:2.0:Widget"]}')
+#]]
+ ]
+
+ [case id=scim-082-list-response-strips-never-from-every-member level=core
+  [tags scim project security list-response returned never]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A ListResponse IS a response, so §3.9's `never` rule holds on a PAGE
+# too — with NO narrowing options passed. This is the surface a
+# deployment is most likely to forget, so `list-response` projects rather
+# than trusting the caller to have done it.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $a [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"1","userName":"bj","password":"t1meMa$heen"}']]
+      [= $b [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2","userName":"jd","password":"hunter2"}']]
+  [$json:emit [$scim:list-response ($a, $b) {}]]]
+#]]
+  [out-text [#
+'{"Resources":[{"id":"1","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bj"},{"id":"2","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"jd"}],"itemsPerPage":2,"schemas":["urn:ietf:params:scim:api:messages:2.0:ListResponse"],"startIndex":1,"totalResults":2}'
+#]]
+ ]
+
+ [case id=scim-083-list-response-narrows-and-still-reports-the-store-total level=core
+  [tags scim project list-response pagination]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The two features compose without interfering: `attributes` narrows each
+# member, and `totalResults` is still the STORE's total (42) rather than
+# the page length — a projected page is still a page.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $a [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"1","userName":"bj","active":true}']]
+  [$json:emit [$scim:list-response ($a) {attributes: 'userName' total-results: 42}]]]
+#]]
+  [out-text [#
+'{"Resources":[{"id":"1","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bj"}],"itemsPerPage":1,"schemas":["urn:ietf:params:scim:api:messages:2.0:ListResponse"],"startIndex":1,"totalResults":42}'
+#]]
+ ]
+
+ [case id=scim-084-project-keeps-an-undescribed-key-by-default level=core
+  [tags scim project extension]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A key no supplied schema describes is not `never`, so the DEFAULT set
+# keeps it — refusing it is `validate`'s job (§6) and a second validator
+# hiding inside the projector would make a response harder to widen than
+# to narrow. An explicit request that did not name it still drops it.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"1","userName":"bj","vendorTag":"x"}']]
+  ([$json:emit [$scim:project $r {}]],
+   [$json:emit [$scim:project $r {attributes: 'userName'}]])]
+#]]
+  [out-text [#
+('{"id":"1","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bj","vendorTag":"x"}', '{"id":"1","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bj"}')
+#]]
+ ]
+
+ [case id=scim-085-project-strips-never-from-a-resource-declaring-no-schemas level=core
+  [tags scim project security returned never]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The REALISTIC leak: a store that never wrote `schemas` onto its rows.
+# `validate` refuses such a resource (scim-059), but a projector that
+# refused it would leave the credential in the only response that still
+# went out. Resolution falls back to every schema in play, so `password`
+# is still recognised and still dropped.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:list-response ([$json:parse '{"id":"1","userName":"bj","password":"t1meMa$heen"}']) {}]]
+#]]
+  [out-text [#
+'{"Resources":[{"id":"1","userName":"bj"}],"itemsPerPage":1,"schemas":["urn:ietf:params:scim:api:messages:2.0:ListResponse"],"startIndex":1,"totalResults":1}'
+#]]
+ ]
+
+ [case id=scim-086-project-never-sub-attribute-cannot-be-named-out level=core
+  [tags scim project security subattribute returned never]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `never` applies at whatever level the schema declares it. Asking for
+# `issuer.clientSecret` ALONE is the sharpest form of the attack — the
+# only surviving sub-attribute is the refused one, so the complex value
+# empties and `issuer` goes with it rather than coming back as `{}`.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $ext [$json:parse '{"id":"urn:example:params:scim:schemas:extension:2.0:Widget","name":"Widget","attributes":[{"name":"issuer","type":"complex","subAttributes":[{"name":"name"},{"name":"clientSecret","returned":"never"}]}]}']]
+      [= $r [$json:parse '{"schemas":["urn:example:params:scim:schemas:extension:2.0:Widget"],"issuer":{"name":"okta","clientSecret":"sh-h-h"}}']]
+  ([$json:emit [$scim:project $r {schemas: ($ext)}]],
+   [$json:emit [$scim:project $r {schemas: ($ext) attributes: 'issuer.clientSecret'}]])]
+#]]
+  [out-text [#
+('{"issuer":{"name":"okta"},"schemas":["urn:example:params:scim:schemas:extension:2.0:Widget"]}', '{"schemas":["urn:example:params:scim:schemas:extension:2.0:Widget"]}')
+#]]
+ ]
+
+ [case id=scim-087-project-refuses-a-value-filter-in-an-attribute-list level=core
+  [tags scim project error syntax]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §3.9 takes attribute NAMES in §3.10 notation. A value filter is §3.5.2
+# PATCH path syntax and selects MEMBERS, not attributes, so admitting one
+# here would return a shape the client did not ask for under the name of
+# the shape it did.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"1","emails":[{"value":"bj@x.com","type":"work"}]}'] {attributes: 'emails[type eq "work"]'}]
+#]]
+  [out-err [#
+cx-err:CXER5600
+#]]
+ ]
+
+ [case id=scim-088-project-takes-the-list-as-a-sequence-or-a-string level=core
+  [tags scim project]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A query parameter arrives as ONE comma-separated string; a CX caller
+# holds a sequence. Both are read, because this module's rule is that
+# nothing is translated between the wire and these verbs.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2819c223","userName":"bjensen","password":"t1meMa$heen","emails":[{"value":"bj@x.com","type":"work"}]}'] {attributes: ('userName', 'emails.value')}]]
+#]]
+  [out-text [#
+'{"emails":[{"value":"bj@x.com"}],"id":"2819c223","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bjensen"}'
+#]]
+ ]
+
+ [case id=scim-089-project-refuses-a-non-string-attribute-list level=core
+  [tags scim project error arg]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The #1100 split: a number where a name list belongs is the CX CALLER's
+# fault (CXER5607), not the IdP's. A malformed NAME is 5600/5602 — the
+# IdP wrote it; a malformed VALUE TYPE never reached the wire at all.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:project [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"1","userName":"bj"}'] {attributes: 7}]
+#]]
+  [out-err [#
+cx-err:CXER5607
+#]]
+ ]
+
+ [; ── §3 pagination — the WIRE spellings, the slice, the clamp, and the
+    refusal of a key that is neither (RULED: 1406-b) ─────────────────── ]
+
+ [case id=scim-090-list-response-reads-the-wire-spelled-pagination-keys level=core
+  [tags scim list-response pagination interop issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The keys a deployment has in hand come straight off the query string in
+# the RFC's OWN spelling — `startIndex`, `totalResults`. Folding case
+# alone left those silently ignored and the envelope answered
+# `startIndex: 1, totalResults: <page length>`, so the client stopped
+# after page one believing it had the whole directory. Opt keys fold case
+# AND hyphen/camel: `startIndex` and `start-index` are one key.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:list-response ([$json:parse '{"id":"3"}'])
+              {'totalResults': 57, 'startIndex': 3}]]
+#]]
+  [out-text [#
+'{"Resources":[{"id":"3"}],"itemsPerPage":1,"schemas":["urn:ietf:params:scim:api:messages:2.0:ListResponse"],"startIndex":3,"totalResults":57}'
+#]]
+ ]
+
+ [case id=scim-091-list-response-slices-when-count-is-given level=core
+  [tags scim list-response pagination slice issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `count` is what makes the envelope SLICE: with it the sequence handed
+# in is the whole result set and `start-index` is a 1-based offset into
+# it; without it the sequence IS the page the store already cut (scim-065).
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:list-response
+              ([$json:parse '{"id":"1"}'], [$json:parse '{"id":"2"}'], [$json:parse '{"id":"3"}'])
+              {'startIndex': 2, 'count': 2}]]
+#]]
+  [out-text [#
+'{"Resources":[{"id":"2"},{"id":"3"}],"itemsPerPage":2,"schemas":["urn:ietf:params:scim:api:messages:2.0:ListResponse"],"startIndex":2,"totalResults":3}'
+#]]
+ ]
+
+ [case id=scim-092-list-response-clamps-count-to-max-results level=core
+  [tags scim list-response pagination clamp issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `/ServiceProviderConfig` advertises `filter.maxResults`; a `count` above
+# it is CLAMPED to the advertised maximum rather than honoured, because a
+# service provider that advertises a bound and then exceeds it has told
+# the client something untrue.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:list-response
+              ([$json:parse '{"id":"1"}'], [$json:parse '{"id":"2"}'], [$json:parse '{"id":"3"}'])
+              {'count': 500, 'max-results': 2}]]
+#]]
+  [out-text [#
+'{"Resources":[{"id":"1"},{"id":"2"}],"itemsPerPage":2,"schemas":["urn:ietf:params:scim:api:messages:2.0:ListResponse"],"startIndex":1,"totalResults":3}'
+#]]
+ ]
+
+ [case id=scim-093-list-response-refuses-an-unknown-option level=core
+  [tags scim list-response pagination error arg issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# An option this verb does not know is REFUSED, never ignored: silently
+# dropping `offset` is how a deployment ships a pager that pages nothing
+# and finds out from a customer. The #1100 split puts it on the CX caller
+# (CXER5607) — the key was chosen in the feature, not sent by the IdP.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:list-response ([$json:parse '{"id":"1"}']) {'offset': 2}]
+#]]
+  [out-err [#
+cx-err:CXER5607
+#]]
+ ]
+
+ [; ── §5 `meta` — the strong ETag, and the preconditions it makes
+    answerable (RULED: 1406-b) ──────────────────────────────────────── ]
+
+ [case id=scim-094-stamp-fills-meta-and-a-self-consistent-version level=core
+  [tags scim meta stamp etag version issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `stamp` completes `meta`: `resourceType` and `location` as before, plus
+# `created`/`lastModified` FROM THE STORE RECORD (the module has no clock)
+# and `version` — the canonical resource's content hash, quoted per
+# RFC 7232. The version is self-consistent: recomputing it over the
+# stamped resource gives the value stamped in, because the hash is taken
+# over the resource with `meta.version` removed.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/map']
+[?let [= $r [$json:parse '{"id":"2819c223","userName":"bjensen"}']]
+      [= $s [$scim:stamp $r {'resource-type': 'User', 'base-url': 'https://x.example/scim/v2',
+                             'created': '2026-01-01T00:00:00Z', 'last-modified': '2026-01-02T00:00:00Z'}]]
+      [= $m [$map:get $s 'meta']]
+  ([= [$map:get $m 'resourceType'] 'User'],
+   [= [$map:get $m 'location'] 'https://x.example/scim/v2/Users/2819c223'],
+   [= [$map:get $m 'created'] '2026-01-01T00:00:00Z'],
+   [= [$map:get $m 'lastModified'] '2026-01-02T00:00:00Z'],
+   [= [$map:get $m 'version'] [$scim:version $s]])]
+#]]
+  [out-text [#
+(true, true, true, true, true)
+#]]
+ ]
+
+ [case id=scim-095-version-is-content-not-identity level=core
+  [tags scim meta etag version issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# Equal CONTENT is one version whatever order the keys arrived in — the
+# hash is over the canonical form — and a changed attribute is a
+# different version. Those two facts together are what makes `If-Match`
+# a concurrency control rather than a coin toss.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $a [$json:parse '{"userName":"bj","active":true}']]
+      [= $b [$json:parse '{"active":true,"userName":"bj"}']]
+      [= $c [$json:parse '{"userName":"bj","active":false}']]
+  ([= [$scim:version $a] [$scim:version $b]], [= [$scim:version $a] [$scim:version $c]])]
+#]]
+  [out-text [#
+(true, false)
+#]]
+ ]
+
+ [case id=scim-096-version-is-a-strong-quoted-entity-tag level=core
+  [tags scim meta etag version rfc7232 issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RFC 7232 §2.3: the entity-tag is QUOTED, and a `W/` prefix would make
+# it weak. `If-Match` requires the strong comparison function, so this
+# module emits strong validators only — 66 characters: 64 hex plus the
+# two quotes.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/strings']
+[?let [= $v [$scim:version [$json:parse '{"userName":"bj"}']]]
+  ([$strings:starts-with $v '"'], [$strings:ends-with $v '"'],
+   [$strings:contains $v 'W/'], [$strings:length $v])]
+#]]
+  [out-text [#
+(true, true, false, 66)
+#]]
+ ]
+
+ [case id=scim-097-precondition-honours-a-matching-if-match level=core
+  [tags scim precondition if-match issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The verb answers the PRECONDITION; the 412/304 status is the mount's.
+# A matching `If-Match` passes and the answer carries the version the
+# mount puts back on the wire as `ETag`.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/map']
+[?let [= $r [$json:parse '{"id":"1","userName":"bj"}']]
+      [= $v [$scim:version $r]]
+      [= $p [$scim:precondition $r {'If-Match': $v}]]
+  ([$map:get $p 'unchanged'], [= [$map:get $p 'version'] $v])]
+#]]
+  [out-text [#
+(false, true)
+#]]
+ ]
+
+ [case id=scim-098-precondition-refuses-an-if-match-mismatch level=core
+  [tags scim precondition if-match error issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The lost-update case: two IdP writes race on one resource and the
+# second carries the version it read. A mismatch is CXER5608
+# E_SCIM_PRECONDITION — 412 at the mount — never a silent last-write-wins.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:precondition [$json:parse '{"id":"1","userName":"bj"}'] {'If-Match': '"0000"'}]
+#]]
+  [out-err [#
+cx-err:CXER5608
+#]]
+ ]
+
+ [case id=scim-099-precondition-answers-unchanged-for-if-none-match level=core
+  [tags scim precondition if-none-match issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `If-None-Match` is the GET half: the verb answers `unchanged`, and the
+# mount turns that into 304. A tag that does not match is not unchanged,
+# so the mount sends the resource.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/map']
+[?let [= $r [$json:parse '{"id":"1","userName":"bj"}']]
+      [= $v [$scim:version $r]]
+  ([$map:get [$scim:precondition $r {'If-None-Match': $v}] 'unchanged'],
+   [$map:get [$scim:precondition $r {'If-None-Match': '"0000"'}] 'unchanged'])]
+#]]
+  [out-text [#
+(true, false)
+#]]
+ ]
+
+ [case id=scim-100-precondition-refuses-a-weak-validator level=core
+  [tags scim precondition etag weak error issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A weak validator cannot be compared strongly (RFC 7232 §2.3), so it
+# cannot answer `If-Match` at all. Accepting one would let two writes
+# that differ in exactly the way the ETag exists to notice compare equal.
+# Valid HTTP this module DECLINES → CXER5606.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:precondition [$json:parse '{"id":"1","userName":"bj"}'] {'If-Match': 'W/"abc"'}]
+#]]
+  [out-err [#
+cx-err:CXER5606
+#]]
+ ]
+
+ [case id=scim-101-apply-patch-honours-a-matching-if-match level=core
+  [tags scim patch precondition if-match issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# PATCH carries the precondition itself so the check cannot be forgotten
+# between reading the resource and writing it.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj","displayName":"old"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"displayName","value":"new"}]}']]
+  [$json:emit [$scim:apply-patch $r $p {'if-match': [$scim:version $r]}]]]
+#]]
+  [out-text [#
+'{"displayName":"new","userName":"bj"}'
+#]]
+ ]
+
+ [case id=scim-102-apply-patch-refuses-an-if-match-mismatch level=core
+  [tags scim patch precondition if-match error issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The patch is not applied at all — the refusal comes BEFORE the first
+# operation, so a half-applied PatchOp is unreachable.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj","displayName":"old"}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"displayName","value":"new"}]}']]
+  [$scim:apply-patch $r $p {'If-Match': '"0000"'}]]
+#]]
+  [out-err [#
+cx-err:CXER5608
+#]]
+ ]
+
+ [; ── §5 DELETE is ANSWERED, not ignored (RULED: 1406-a, 1406-b) ────── ]
+
+ [case id=scim-103-delete-is-answered-with-a-refusal level=core
+  [tags scim delete deprovisioning unsupported issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# Hard delete is not offered in v0.18 (RULED: 1406-a): `active: false` is
+# the deprovisioning semantic, because it is what RFC 7644 prefers and
+# what identity providers actually send. Mapping DELETE onto it was
+# REFUSED — a later 200 GET of a resource the IdP believes it deleted is
+# a lie. So the module answers, and the answer is a refusal: valid SCIM
+# this module declines → CXER5606, which is 501 on the wire.
+[?lib 'cx-stdlib/scim']
+[$scim:delete {}]
+#]]
+  [out-err [#
+cx-err:CXER5606
+#]]
+ ]
+
+ [case id=scim-104-the-delete-refusal-names-active-false-on-the-wire level=core
+  [tags scim delete deprovisioning wire error issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The IdP must be told what to do INSTEAD, in the body, or the operator
+# reads a bare 501 and concludes deprovisioning is unimplemented. 501 has
+# no `scimType` in RFC 7644 §3.12, so none is invented (#584).
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $e [$scim:delete {}]]
+  [$json:emit [$scim:error $e@code $e@message]]]
+#]]
+  [out-text [#
+'{"detail":"scim/delete: DELETE is not offered - deprovision by setting active: false (RFC 7644; RULED: 1406-a)","schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"501"}'
+#]]
+ ]
+
+ [case id=scim-105-service-provider-config-advertises-etag-and-never-delete level=core
+  [tags scim discovery service-provider-config etag delete issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `etag.supported` is TRUE unconditionally now that there is something
+# behind it, and the document advertises no delete of any spelling —
+# telling the truth about the module is the whole job of this document.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/map']
+[?let [= $c [$scim:service-provider-config {}]]
+  ([$map:get [$map:get $c 'etag'] 'supported'],
+   [$map:contains $c 'delete'], [$map:contains $c 'hardDelete'])]
+#]]
+  [out-text [#
+(true, false, false)
+#]]
+ ]
+
+ [case id=scim-106-service-provider-config-refuses-an-etag-opt level=core
+  [tags scim discovery service-provider-config etag error arg issue-1406]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `etag` WAS an opt — a claim a deployment could switch on with nothing
+# behind it. It is not an opt any more, and passing one is refused rather
+# than ignored, so a deployment that was setting it learns that the
+# answer changed instead of finding out from an IdP.
+[?lib 'cx-stdlib/scim']
+[$scim:service-provider-config {'etag': false}]
+#]]
+  [out-err [#
+cx-err:CXER5607
+#]]
+ ]
+ # ── cx-private#1812 gap-172: the options key set is closed ──
+ [case id=scim-107-unknown-option-key-refused level=core
+  [tags scim stamp options unknown-key 1812 gap-172 CXER5607]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:stamp [$json:parse '{"id":"1","userName":"bj"}'] {'resource-type': 'User', nonsense: 1}]
+#]]
+  [out-err [#
+cx-err:CXER5607
+#]]
+ ]
+]

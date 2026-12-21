@@ -1,0 +1,32 @@
+[; The MATERIALIZATION layer. DERIVED from the xap + features: it BINDS
+   already-declared verbs to media and lays them out. It never redeclares
+   an intent — if a control here names a verb no feature declares, the
+   surface is wrong, not the feature. ]
+[surface name=storefront-console xap=storefront version="1"
+ [summary 'The operator console.']
+
+ [media
+  [medium name=screen kind=visual primary=true]]
+
+ [panels
+  [panel name=things feature=thing kind=view
+   [layout region=left mode=separate]
+   [materialize on=screen as=table trigger=always priority=peripheral]
+   [shows 'thing.id thing.label thing.owner']]
+  [panel name=owners feature=owner kind=view
+   [layout region=right mode=separate]
+   [materialize on=screen as=table trigger=always priority=peripheral]
+   [shows 'owner.id owner.name']]
+  [panel name=owned feature=thing-of-owner kind=view
+   [layout region=main mode=stacked]
+   [materialize on=screen as=table trigger=always priority=peripheral]
+   [shows 'owned-thing.thing-id owned-thing.owner-name owned-thing.label']]]
+
+ [controls
+  [control intent=thing/create   [materialize on=screen as=form]]
+  [control intent=owner/register [materialize on=screen as=form]]]
+
+ [clients
+  [; agent-parity: the agent attaches to the SAME surface a human does. ]
+  [client kind=human attach=independent]
+  [client kind=agent attach=mirrored]]]

@@ -1,0 +1,9 @@
+# real/fixtures/xco/seal.cx XAPDOC — `cx secrets put`'s CX half (RULED: SEC-1):
+# the carrier's identity seed, read from CARRIER_SEED, sealed under the master
+# key CARRIER_SEALED_KEY names into the provider the deployment document's
+# [runtime [secrets …]] row declares. The deployment carries the HANDLE only.
+[?lib 'cx-platform/secrets' as=secrets]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $x [$first [$cx:select [$cx:parse [$io:read-file [$nth [$env:argv] 2]]] "//xap"]]]
+  [$secrets:put $x "handle:carrier/identity" [$string [$env:var "CARRIER_SEED"]]]]

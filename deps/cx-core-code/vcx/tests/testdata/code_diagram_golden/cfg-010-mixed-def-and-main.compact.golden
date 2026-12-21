@@ -1,0 +1,21 @@
+flowchart TD
+  subgraph classify
+    d1_classifys[/"def classify"/]
+    d1_classifye([exit])
+  d1_classifym{"match $age"}
+  d1_classifyt1["'teen'"]
+  d1_classifym -- "13" --> d1_classifyt1
+  d1_classifyt1 --> d1_classifye
+  d1_classifyt2["'adult'"]
+  d1_classifym -- "else" --> d1_classifyt2
+  d1_classifyt2 --> d1_classifye
+  d1_classifys --> d1_classifym
+  end
+  start([entry])
+  done([exit])
+  lh1{{"for $u :in <lit>"}}
+  lb1["[classify $u]"]
+  lb1 --> lh1
+  lh1 -- "binds $u" --> lb1
+  start --> lh1
+  lh1 --> done

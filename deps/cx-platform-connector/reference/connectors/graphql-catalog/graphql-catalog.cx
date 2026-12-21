@@ -1,0 +1,61 @@
+# reference/connectors/graphql-catalog/graphql-catalog.cx — THE WHOLE OF THE
+# CONNECTOR'S CODE (reference/connectors/README.md §2.6; connector.md §3.11,
+# §13.2; RULED: 1430-f, 1430-c, 728-CK-1, CK-5).
+#
+# A CONNECTOR IS A DECLARATION PLUS TWO DEFS. `apply` hands a committed act to
+# the kit — a walk for an observe verb, one run for the act — and `readout`
+# folds what a walk read. Everything between them is the engine's
+# (cx-platform/connector, the kind=graphql adapter of §3.11): the document
+# narrowed to the verb's operation and bounded before the call, the variables,
+# the connection walk and its one stop rule, the classification of a failure
+# that arrives inside a 200, the API key resolved through the secrets seam,
+# and one audit record per call naming the operation. There is no GraphQL
+# here, no cursor, no retry and no header (I-4).
+
+[?lib 'cx-platform/connector' as=connector]
+
+# `$host` is the deployment context (#1210 HC-1): the installed feature under
+# `[features]`, the `[deployment]` document §4.6 spells and the journal the
+# audit sink is bound on. `open` is idempotent per (deployment, feature,
+# tenant), so `apply` opens on every call and pays for it once (§6.2).
+[?def apply scope=public impure [effects [read] [write] [net] [clock] [env]] [returns any]
+     ($verb::string $intent::element $host::element)
+  [?let [= $c [$connector:open $host 'graphql-catalog']]
+    [?if [$observes [$first [?for [in $f $host/features/feature] [where [= [$string $f@name] 'graphql-catalog']] [yield $f]]] $verb]
+      [then [$listed [$connector:walk $c $verb $intent]]]
+      [else [$connector:run $c $verb $intent]]]]]
+
+# observes — whether `$verb` (qualified or not) is an observe verb of the
+# feature document: the verb `apply` walks.
+[?def observes scope=public pure [returns bool] ($feature $verb::string)
+  [?let [= $local [$str-replace $verb 'graphql-catalog/' '']]
+    [> [$count [?for [in $v $feature/verbs/verb]
+                 [where [and [= [$string $v@name] $local] [= [$string $v@effect] 'observe']]]
+                 [yield $v]]] 0]]]
+
+# listed — a walk's pages, or the first err it carries (a bound, a cycle, a
+# failure the kit classified), never both.
+[?def listed scope=public pure [returns any] ($walk)
+  [?let [= $errs [?for [in $e $walk] [where [?match $e [case [err] true] [else false]]] [yield $e]]]
+    [?if [> [$count $errs] 0] [then [$first $errs]] [else $walk]]]]
+
+# products — the catalog a walk read: every node of every page's connection,
+# in the order the endpoint handed them back. A page is the kit's digest of the
+# envelope, whose [response] carries the data the codec read.
+[?def products scope=public pure [returns any] ($walk)
+  [?to-sequence [?for [in $p $walk] [in $e [$edges-of $p]] [yield $e]]]]
+
+[?def edges-of scope=private pure [returns any] ($page)
+  [?let [= $d [?for [in $r $page/response] [in $x $r/data] [yield $x]]]
+    [?if [= [$count $d] 0] [then ()]
+      [else [?let [= $m [$first [?to-sequence [$first $d]/node()]]]
+        [?to-sequence [?for [in $edge [?else [$map-get [$map-get $m 'products'] 'edges'] ()]]
+                        [yield [?element "product"
+                                 [?attr "id" [$string [$map-get [$map-get $edge 'node'] 'id']]]
+                                 [?attr "name" [$string [$map-get [$map-get $edge 'node'] 'name']]]]]]]]]]]]
+
+# `readout` folds what a walk READ and never asks the endpoint on its own: the
+# products the caller's walk handed back, counted. It is what an agent reads.
+[?def readout scope=public pure [returns element] ($host::element $walk)
+  [readout title='Product catalog' tenant=$host@tenant
+    [kv k='products' v=[$count [$products $walk]]]]]

@@ -1,0 +1,57 @@
+[deps
+  [doc [#
+The repositories cx-platform-ux builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+`cx-platform-ux`'s own three modules import ONLY `cx-stdlib` names (measured
+over `x/ux.cx`, `x/ux-web.cx`, `x/ux-tui.cx` — extraction report §3): `bytes`,
+`hash`, `html`, `io`, `json`, `re`, `strings`, `url`. The automations plane
+(P0-130, RULED: AA-4) adds two: `x/ux.cx` calls `cx-platform/flow`'s `fill`,
+`validate` and `simulate`, so cx-platform-flow is a row of its own, and draws
+the picture through `cx-stdlib/diagram`. Every `cx-stdlib` name still lives
+in `cx-private`, so that is one row pinning it; a module's row moves to its own
+new repository the day that repository releases (RS-7). `cx-platform/ux`
+itself is also imported (by ux-web.cx and ux-tui.cx) but is not a pin — it is
+this repository's own module.
+
+The three modules import as `cx-platform/ux`, `cx-platform/ux-web` and
+`cx-platform/ux-tui` since the x/ graduation (RULED: RS-4, RS-1 — owner D45a,
+which answered flag F-U5); the rows below pin `cx-private` and `cx-platform-flow` and name no
+namespace for this repository's own modules, since they are not a dependency.
+
+Re-pinned 2026-10-04 (cx-private#1768; RULED: RS-7, RS-36): the cx-private
+row pinned the pre-split front door for modules that ship from extracted
+repositories now. Each module it named moved to the repository cx's
+registry/modules.cxd names as its home (repo=): the cx-stdlib modules to cx-core-code, cx-stdlib/diagram to cx-tooling (its CX-level surface, RULED: D78a); cx-platform-flow's row moves with it.
+cx-core-code is at its main; a repository this round re-pins too is at the
+commit that re-pins it.
+
+Re-pinned 2026-10-08 (cx-private#1898; cx-core-code#103): cx-stdlib/diagram
+moved home to cx-core-code (an embed of the cx binary, beside the rest of
+cx-stdlib), so its name joins the cx-core-code row, now at core main c2c6db76
+(the first main that carries it), and the cx-tooling row, which pinned
+nothing else, leaves.
+#]]
+  [dep repo=cx-core-code sha=c2c6db76712649697c77af69a2267c18af2dea06 module='cx-stdlib/bytes cx-stdlib/diagram cx-stdlib/hash cx-stdlib/html cx-stdlib/io cx-stdlib/json cx-stdlib/re cx-stdlib/strings cx-stdlib/url']
+  [dep repo=cx-platform-flow sha=a4c7b2d31609de2567bf2d8069f6188db83e16f1 module='cx-platform/flow']
+]

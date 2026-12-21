@@ -1,0 +1,54 @@
+[; scripts/columnar_cx_link_check.cx BINARY — cx-private#2022: a cx built with native libraries (cx-columnar) names in its
+   link only libraries it binds a symbol from. A dynamic library that is linked and never called still loads at every
+   start: cx-columnar linked libcurl (and its fifteen dependencies) through libpq's pkg-config line and bound no symbol
+   from it, about 1.5 MB of peak RSS on a program that prints one element. Darwin: every library `otool -L` names must be
+   a library `nm -m -u` binds an import from (`(from libpq)`; Apple's nm and devbox's llvm nm name it alike, where
+   devbox's environment turns /usr/bin/dyld_info into an xcrun stub that answers nothing). Linux: `ldd -u -r` names no
+   unused direct dependency. Exit 0 and one OK line, or exit 1 naming each library linked and unused; exit 2 when nm
+   names no import at all (the tool failed: never read as "binds nothing", never a pass).
+   With `--never NAMES` (comma-separated, as otool -L names them cut at the first ".": libarrow,libparquet) the binary
+   must link none of them at all: a library a program reaches only on its first use of it is loaded then (dlopen), never
+   at start (cx-private#2022: cx-columnar's Arrow file shim). ]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/process' as=p]
+[?lib 'cx-stdlib/strings' as=str]
+[?def out impure ($argv) [?let [= $r [$p:run $argv capture=:both]] [$string $r@stdout]]]
+[; the library's own name, from a path, as nm -m names it: /a/b/libcurl.4.dylib -> libcurl ]
+[?def lib-name ($path::string)
+  [?let [= $parts [?to-array [$str:split $path "/"]]] [= $base [$nth $parts [$count $parts]]]
+    [$nth [?to-array [$str:split $base "."]] 1]]]
+[?def darwin-unused impure ($bin::string)
+  [?let [= $linked [?to-array [?for [in $l [?to-array [$str:split-lines [$out ("otool", "-L", $bin)]]]]
+                                [where [$str:starts-with $l "\t"]]
+                                [yield [$lib-name [$nth [?to-array [$str:split-whitespace $l]] 1]]]]]]
+        [= $bound [?to-array [?for [in $l [?to-array [$str:split-lines [$out ("nm", "-m", "-u", $bin)]]]]
+                               [where [$str:contains $l "(from "]]
+                               [yield [$nth [?to-array [$str:split [$nth [?to-array [$str:split [$nth [?to-array [$str:split $l "(from "]] 2] ")"]] 1] "."]] 1]]]]]
+    [?if [$empty $bound]
+      [then [?do [$env:write-line [?str "columnar-cx-link-check: `nm -m -u {$bin}` named no import — the tool failed; never a pass"]] [$env:exit 2]]]
+      [else [?to-array [?for [in $n $linked] [where [not [$contains $bound $n]]] [yield $n]]]]]]]
+[; the libraries `bin` links, by the name otool -L gives them cut at the first "." (Darwin) or the one ldd prints (Linux) ]
+[?def linked impure ($bin::string $os::string)
+  [?if [= $os "Darwin"]
+    [then [?to-array [?for [in $l [?to-array [$str:split-lines [$out ("otool", "-L", $bin)]]]] [where [$str:starts-with $l "\t"]]
+                       [yield [$lib-name [$nth [?to-array [$str:split-whitespace $l]] 1]]]]]]
+    [else [?to-array [?for [in $l [?to-array [$str:split-lines [$out ("ldd", $bin)]]]] [where [$str:contains $l "=>"]]
+                       [yield [$nth [?to-array [$str:split [$str:trim $l] "."]] 1]]]]]]]
+[?def linux-unused impure ($bin::string)
+  [?let [= $ls [?to-array [$str:split-lines [$out ("ldd", "-u", "-r", $bin)]]]]
+    [?to-array [?for [in $l $ls] [where [$str:starts-with [$str:trim $l] "/"]] [yield [$str:trim $l]]]]]]
+[?let [= $a [?to-array [$env:argv]]]
+      [= $bin [?if [< [$count $a] 2] [then ""] [else [$nth $a 2]]]]
+      [= $c0 [?if [or [= $bin ""] [not [$io:exists $bin]]]
+               [then [?do [$env:write-line [?str "columnar-cx-link-check: no binary at '{$bin}'"]] [$env:exit 2]]] [else null]]]
+      [= $os [$str:trim [$out ("uname", "-s")]]]
+      [= $unused [?if [= $os "Darwin"] [then [$darwin-unused $bin]] [else [$linux-unused $bin]]]]
+      [= $never [?if [and [> [$count $a] 3] [= [$nth $a 3] "--never"]] [then [?to-array [$str:split [$nth $a 4] ","]]] [else ()]]]
+      [= $present [?to-array [?for [in $n [$linked $bin $os]] [where [$contains $never $n]] [yield $n]]]]
+      [= $c1 [?if [$empty $present] [then null]
+               [else [?do [$env:write-line [?str "columnar-cx-link-check: {$bin} links {[$str:join $present ', ']}, which it must load only on first use (dlopen; cx-private#2022)"]] [$env:exit 1]]]]]
+  [?if [$empty $unused]
+    [then [?do [$env:write-line [?str "columnar-cx-link-check: OK — every library {$bin} links is one it binds a symbol from"]] [$env:exit 0]]]
+    [else [?do [$env:write-line [?str "columnar-cx-link-check: {$bin} links {[$count $unused]} library(ies) it binds no symbol from (each loads at every start, cx-private#2022): {[$str:join $unused ', ']}"]]
+               [$env:exit 1]]]]]

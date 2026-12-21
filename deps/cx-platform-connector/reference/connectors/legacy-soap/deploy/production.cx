@@ -1,0 +1,33 @@
+[; reference/connectors/legacy-soap/deploy/production.cx — THE PRODUCTION
+   DEPLOYMENT of the same package: an https origin, credentials held by the
+   production provider, a tighter envelope bound and two tenants (RULED:
+   1466-a, 1430-f). It is declared and never booted by the scenario (README
+   §5.6): the production service is not in the tree.
+
+   [envelope] here TIGHTENS the gateway's own — a deployment lowers a bound
+   and never raises one, and a raise is refused at open (§3.12.6, §4.6). The
+   origin is https, which is what makes even a digest UsernameToken's nonce
+   and instant private on the wire. ]
+[deployment name=legacy-soap-production
+ [runtime
+  [journal url='file://./var/production/acts' stream=acts]
+  [secrets
+   [provider name=orders kind=sealed path='./var/orders-production.sealed' key-from='env:CX_PRODUCTION_MASTER_KEY']]
+  [authz tenant=legacy-soap-production
+   [delegation d-orders-production [tenant legacy-soap-production] [from [principal orders-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:orders/production'] [assurance :t1] [signature s]]]
+  [connectors
+   [connector feature=legacy-soap
+     [gateway name=orders-svc base-url='https://orders.example.test'
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]
+       [circuit-breaker failures=5 reset=30s]
+       [envelope max-bytes=262144]
+       [budget max=1200 per=1m]]
+     [tenant name=tenant-north
+       [credential gateway=orders-svc handle='handle:orders/production/north-svc']
+       [budget gateway=orders-svc max=300 per=1m]]
+     [tenant name=tenant-south
+       [credential gateway=orders-svc handle='handle:orders/production/south-svc']
+       [budget gateway=orders-svc max=120 per=1m]]]]]]

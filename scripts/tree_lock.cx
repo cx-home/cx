@@ -42,10 +42,24 @@
   [?let [= $n [?else [$strings:to-int $pidtext] 0]]
     [and [> $n 0] [?else [$process:pid-alive $n] [$kill-0 $n]]]]]
 
-# run — the command with this lock added to CX_TREE_LOCKS_HELD, stdio inherited; its exit code.
+# no-jobserver — a MAKEFLAGS / MFLAGS value without its jobserver words (--jobserver-fds=, --jobserver-auth=) and
+# its -j words; flags, '--' and command-line variables stay (cx-private#2077). A child cx starts holds fds 0-2 only,
+# so a make the command starts under a parallel make would read the parent's --jobserver-fds as numbers that, in it,
+# are closed (make warns and runs -j1) or are some other file (a job start fails: 'rm: Bad file descriptor').
+[?def no-jobserver scope=public pure ($v)
+  [$strings:join [?to-sequence [?for [in $w [$strings:split-whitespace $v]]
+                                 [where [not [or [$strings:starts-with $w '--jobserver-'] [= $w '-j']
+                                                 [and [$strings:starts-with $w '-j'] [> [$strings:length $w] 2]
+                                                      [not [= [?else [$strings:to-int [$strings:slice $w 3 [$strings:length $w]]] -1] -1]]]]]]
+                                 [yield $w]]] ' ']]
+
+# run — the command with this lock added to CX_TREE_LOCKS_HELD and MAKEFLAGS / MFLAGS without a jobserver (see
+# no-jobserver), stdio inherited; its exit code.
 # A TERM / INT / HUP to the holder stops the command first, then frees the lock (143 / 130).
 [?def run scope=public impure ($cmd $held $lock)
-  [?let [= $h [$process:spawn $cmd env=[map CX_TREE_LOCKS_HELD=$held] stdin=:inherit stdout=:inherit stderr=:inherit]]
+  [?let [= $mf [$no-jobserver [$env:var-or-default 'MAKEFLAGS' '']]]
+        [= $mff [$no-jobserver [$env:var-or-default 'MFLAGS' '']]]
+        [= $h [$process:spawn $cmd env=[map CX_TREE_LOCKS_HELD=$held MAKEFLAGS=$mf MFLAGS=$mff] stdin=:inherit stdout=:inherit stderr=:inherit]]
         [= $_t [$env:on-signal (:term, :hup, :int)
                  [?fn ($s) [?let [= $_k [?else [$process:terminate $h] null]]
                                  [= $_w [?else [$process:wait-timeout $h 10000] null]]

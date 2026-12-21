@@ -1,0 +1,87 @@
+[; saas-sync/mock/ledgerly.cx — "Ledgerly", the fictional billing SaaS the project syncs from: an
+   in-tree mock served on 127.0.0.1:$LEDGERLY_PORT, its records in $LEDGERLY_STATE (copied from
+   ../fixtures at the first boot). No vendor is named and none is reached.
+
+     POST /oauth/token        OAuth2 client_credentials, HTTP Basic client auth; one machine token
+                              per client, counted per mint (GET /__stats__ shows the count)
+     GET  /v1/customers       ┐ Bearer token; `updated_since=` filters on updated_at (inclusive),
+     GET  /v1/invoices        ┘ two records a page, `cursor=` the next page, {"items": [...], "next": "..."}
+     POST /__changes__        the vendor's day: fixtures/changes.json applied to the invoices
+     GET  /__stats__          {"mints": N, "requests": N}
+
+   Two faults, each ONCE, so the kit's retry ladder reaches a socket: the second page of the FIRST
+   invoices walk answers 503, and the first request after /__changes__ answers 429 with
+   `Retry-After: 1`. Records are served in (updated_at, id) order. ]
+
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/math' as=math]
+
+[?const state [$env:var-required "LEDGERLY_STATE"]]
+[; two records a page, or LEDGERLY_PAGE_SIZE (the measurement) ]
+[?const page-size [$str:to-int [$env:var-or-default "LEDGERLY_PAGE_SIZE" "2"]]]
+
+[?def path-of ($name)
+  [todo about=path-of why="what `path-of` answers in the reference app" like=saas-sync]]
+
+[?def records impure ($name)
+  [todo about=records why="what `records` answers in the reference app" like=saas-sync]]
+[?def save impure ($name $v)
+  [todo about=save why="what `save` answers in the reference app" like=saas-sync]]
+
+[?def counter impure ($name)
+  [todo about=counter why="what `counter` answers in the reference app" like=saas-sync]]
+[?def bump impure ($name)
+  [todo about=bump why="what `bump` answers in the reference app" like=saas-sync]]
+
+[; LEDGERLY_SEED=N replaces the fixture invoices with N generated ones (the README's measurement) ]
+[?def seeded ($n)
+  [todo about=seeded why="LEDGERLY_SEED=N replaces the fixture invoices with N generated ones (the README's measurement)" like=saas-sync]]
+
+[?def boot impure ()
+  [todo about=boot why="what `boot` answers in the reference app" like=saas-sync]]
+
+[?def header-of ($req $name)
+  [todo about=header-of why="what `header-of` answers in the reference app" like=saas-sync]]
+
+[?def query-of ($req $name)
+  [todo about=query-of why="what `query-of` answers in the reference app" like=saas-sync]]
+
+[?def json-response ($status $text)
+  [todo about=json-response why="what `json-response` answers in the reference app" like=saas-sync]]
+
+[?def basic-of ($id $secret)
+  [todo about=basic-of why="what `basic-of` answers in the reference app" like=saas-sync]]
+
+[?def token-ok ($req)
+  [todo about=token-ok why="what `token-ok` answers in the reference app" like=saas-sync]]
+
+[; one page of a resource: the records updated at or after `since`, from `cursor` on ]
+[?def page impure ($name $since $cursor)
+  [todo about=page why="one page of a resource: the records updated at or after `since`, from `cursor` on" like=saas-sync]]
+
+[?def listed impure ($req $name)
+  [todo about=listed why="what `listed` answers in the reference app" like=saas-sync]]
+
+[; the vendor's day: each change replaces the invoice of its id or is a new one ]
+[?def apply-changes impure ()
+  [todo about=apply-changes why="the vendor's day: each change replaces the invoice of its id or is a new one" like=saas-sync]]
+
+[?let [= $b [$boot]]
+  [?http-service on=http port=[$str:to-int [$env:var-required 'LEDGERLY_PORT']] name=ledgerly
+    [bind-host '127.0.0.1']
+    [block true]
+    [resource [get '/__ping__'] [$json-response 200 '{"ok":true}']]
+    [resource [get '/__stats__'] [$json-response 200 [$json:emit {mints: [$counter "mints"], requests: [$counter "requests"]}]]]
+    [resource [post '/__changes__'] [$apply-changes]]
+    [resource [post '/oauth/token']
+      [?if [not [= [$header-of $request 'Authorization'] [$basic-of 'ledgerly-acme' 'acme-client-secret']]]
+        [then [$json-response 401 '{"error":"invalid_client"}']]
+        [else [?let [= $n [$bump "mints"]]
+                [$json-response 200 '{"access_token":"acme-machine-token","token_type":"Bearer","expires_in":300}']]]]]
+    [resource [get '/v1/customers'] [$listed $request 'customers']]
+    [resource [get '/v1/invoices'] [$listed $request 'invoices']]]]

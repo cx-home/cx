@@ -1913,6 +1913,42 @@ window.cxPlaygroundPrimer = {
     },
     {
       "n": 107,
+      "id": "program-reduce-001-par-associative",
+      "suite": "cx-core-code/conformance/code.cxd",
+      "heading": "§5 Run work at once: [par], workers and channels",
+      "role": "",
+      "title": "",
+      "reading": "code",
+      "doc": "",
+      "src": "[?reduce (1, 2, 3, 4, 5, 6, 7, 8) [using [?fn ($a $b) [+ $a $b]]] [init 0] [par]]",
+      "cmd": "cx prog.cx",
+      "expected": "36",
+      "match": "exact",
+      "exit": "",
+      "runnable": true,
+      "why": "",
+      "wasmUnsupported": ""
+    },
+    {
+      "n": 108,
+      "id": "program-conc-019-producer-consumer-pattern",
+      "suite": "cx-core-code/conformance/code.cxd",
+      "heading": "§5 Run work at once: [par], workers and channels",
+      "role": "",
+      "title": "",
+      "reading": "code",
+      "doc": "",
+      "src": "[?let [= $ch [?channel name=\"c19\" buffer=4]] [= $producer [?worker name=\"prod\"\n        [body [?let [= $_ [?for [in $i (1, 2, 3, 4)] [yield [?send $i to=$ch]]]] [?close $ch]]]]] [= $consumer [?worker name=\"cons\"\n             [body [?for [in $msg (1, 2, 3, 4)] [yield [?receive from=$ch]]]]]] [= $_ [?wait-for worker=$producer]] [?wait-for worker=$consumer]]",
+      "cmd": "cx prog.cx",
+      "expected": "1\n2\n3\n4",
+      "match": "exact",
+      "exit": "",
+      "runnable": true,
+      "why": "",
+      "wasmUnsupported": "Each [?worker] runs on a thread of its own, and the engine in this page has no threads."
+    },
+    {
+      "n": 109,
       "id": "program-builtin-concat",
       "suite": "cx-core-code/conformance/code.cxd",
       "heading": "§5 The builtins you will reach for without a [?lib]",
@@ -1930,7 +1966,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 108,
+      "n": 110,
       "id": "program-builtin-distinct",
       "suite": "cx-core-code/conformance/code.cxd",
       "heading": "§5 The builtins you will reach for without a [?lib]",
@@ -1948,7 +1984,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 109,
+      "n": 111,
       "id": "program-construction-err-003-literal-err-stays-data",
       "suite": "cx-core-code/conformance/code.cxd",
       "heading": "§6 An error is a value, and position decides",
@@ -1966,7 +2002,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 110,
+      "n": 112,
       "id": "program-construction-err-004-captured-err-propagates",
       "suite": "cx-core-code/conformance/code.cxd",
       "heading": "§6 An error is a value, and position decides",
@@ -1984,7 +2020,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 111,
+      "n": 113,
       "id": "program-construction-err-005-rebuild-from-parts",
       "suite": "cx-core-code/conformance/code.cxd",
       "heading": "§6 An error is a value, and position decides",
@@ -2002,7 +2038,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 112,
+      "n": 114,
       "id": "program-construction-err-006-sequence-collects-outcomes",
       "suite": "cx-core-code/conformance/code.cxd",
       "heading": "§6 An error is a value, and position decides",
@@ -2020,7 +2056,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 113,
+      "n": 115,
       "id": "map-002-get-absent-is-empty",
       "suite": "cx-core-code/conformance/stdlib/map.cxd",
       "heading": "§6 Absence has a defined answer",
@@ -2038,7 +2074,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 114,
+      "n": 116,
       "id": "program-builtin-present-002-not-exists-content-arity",
       "suite": "cx-core-code/conformance/code.cxd",
       "heading": "§6 Absence is not emptiness — [$present], not [$exists]",
@@ -2056,7 +2092,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 115,
+      "n": 117,
       "id": "program-builtin-present-003-leaf-match-vs-no-match",
       "suite": "cx-core-code/conformance/code.cxd",
       "heading": "§6 Absence is not emptiness — [$present], not [$exists]",
@@ -2074,7 +2110,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 116,
+      "n": 118,
       "id": "store-err-boundary-001-put-doc-nested-err-refuses",
       "suite": "cx-platform-store/conformance/platform/store.cxd",
       "heading": "§6 An error may not leave the program silently",
@@ -2092,7 +2128,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 117,
+      "n": 119,
       "id": "store-err-boundary-002-put-doc-permit-externalizes",
       "suite": "cx-platform-store/conformance/platform/store.cxd",
       "heading": "§6 An error may not leave the program silently",
@@ -2110,7 +2146,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 118,
+      "n": 120,
       "id": "store-err-boundary-004-err-stays-a-value-in-process",
       "suite": "cx-platform-store/conformance/platform/store.cxd",
       "heading": "§6 An error may not leave the program silently",
@@ -2128,7 +2164,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 119,
+      "n": 121,
       "id": "program-eq-021-two-equality-notions",
       "suite": "cx-core-code/conformance/code.cxd",
       "heading": "§6 Two equality notions, both deliberate",
@@ -2146,7 +2182,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 120,
+      "n": 122,
       "id": "io-001-read-file-cap-denied",
       "suite": "cx-core-code/conformance/stdlib/io.cxd",
       "heading": "§7 Capabilities",
@@ -2164,7 +2200,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 121,
+      "n": 123,
       "id": "strings-004-length-char",
       "suite": "cx-core-code/conformance/stdlib/strings.cxd",
       "heading": "§8 Five you will reach for immediately",
@@ -2182,7 +2218,43 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 122,
+      "n": 124,
+      "id": "strings-034-split",
+      "suite": "cx-core-code/conformance/stdlib/strings.cxd",
+      "heading": "§8 Five you will reach for immediately",
+      "role": "",
+      "title": "",
+      "reading": "code",
+      "doc": "",
+      "src": "[?lib 'cx-stdlib/strings']\n[$strings:split \"a,b,c\" \",\"]",
+      "cmd": "cx prog.cx",
+      "expected": "(a, b, c)",
+      "match": "exact",
+      "exit": "",
+      "runnable": true,
+      "why": "",
+      "wasmUnsupported": ""
+    },
+    {
+      "n": 125,
+      "id": "strings-041-join",
+      "suite": "cx-core-code/conformance/stdlib/strings.cxd",
+      "heading": "§8 Five you will reach for immediately",
+      "role": "",
+      "title": "",
+      "reading": "code",
+      "doc": "",
+      "src": "[?lib 'cx-stdlib/strings']\n[$strings:join (\"a\", \"b\", \"c\") \"-\"]",
+      "cmd": "cx prog.cx",
+      "expected": "a-b-c",
+      "match": "exact",
+      "exit": "",
+      "runnable": true,
+      "why": "",
+      "wasmUnsupported": ""
+    },
+    {
+      "n": 126,
       "id": "re-002-compile-then-matches",
       "suite": "cx-core-code/conformance/stdlib/re.cxd",
       "heading": "§8 Five you will reach for immediately",
@@ -2200,7 +2272,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 123,
+      "n": 127,
       "id": "json-001-parse-int",
       "suite": "cx-core-code/conformance/stdlib/json.cxd",
       "heading": "§8 Five you will reach for immediately",
@@ -2218,7 +2290,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 124,
+      "n": 128,
       "id": "fp-062-map-list-operator-value",
       "suite": "cx-core-code/conformance/stdlib/fp.cxd",
       "heading": "§8 Five you will reach for immediately",
@@ -2236,7 +2308,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 125,
+      "n": 129,
       "id": "time-001-date",
       "suite": "cx-core-code/conformance/stdlib/time.cxd",
       "heading": "§8 Five you will reach for immediately",
@@ -2254,7 +2326,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 126,
+      "n": 130,
       "id": "tab-001-typed-columns",
       "suite": "cx-core-data/conformance/table.cxd",
       "heading": "§8 Tables are a data form, not a convention",
@@ -2272,7 +2344,45 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 127,
+      "n": 131,
+      "id": "pivots-data-people-by-dept",
+      "suite": "conformance/llm/pivots.cxd",
+      "heading": "§8 cx pivots over a CSV — $data",
+      "role": "",
+      "title": "cx pivots over $data: people by department — a count, a decimal payroll and the oldest",
+      "reading": "code",
+      "doc": "",
+      "src": "[?for [in $p $data] [= $s $p.salary] [= $a $p.age] [group-by $p.dept] [order-by $key]\n  [yield {dept: $key, people: $count, payroll: [$sum $group/s], oldest: [$max $group/a]}]]",
+      "cmd": "cx prog.cx",
+      "expected": "{dept: engineering, people: 5, payroll: 39050.50, oldest: 50}\n{dept: operations, people: 3, payroll: 17500.50, oldest: 48}\n{dept: research, people: 4, payroll: 32151.00, oldest: 60}",
+      "match": "exact",
+      "exit": "",
+      "runnable": true,
+      "why": "",
+      "wasmUnsupported": "",
+      "prelude": "[?lib 'cx-stdlib/csv' as=cxds]\n[?const data [$cxds:parse-with-schema \"name,city,dept,age,salary\\nAda,London,engineering,36,7250.00\\nGrace,New York,engineering,45,8100.50\\nAlan,Manchester,research,41,6900.00\\nEdsger,Austin,research,52,7400.25\\nBarbara,Boston,engineering,39,7600.00\\nDonald,Stanford,research,60,9050.75\\nFrances,New York,operations,48,6200.00\\nKen,Berkeley,engineering,44,7800.00\\nMargaret,Boston,operations,33,5900.50\\nDennis,New York,engineering,50,8300.00\\nRadia,Boston,operations,29,5400.00\\nJohn,London,research,57,8800.00\\n\" {\"age\": :int, \"salary\": :decimal}]]\n"
+    },
+    {
+      "n": 132,
+      "id": "pivots-data-people-filter-order",
+      "suite": "conformance/llm/pivots.cxd",
+      "heading": "§8 cx pivots over a CSV — $data",
+      "role": "",
+      "title": "cx pivots over $data: one city's people, highest salary first",
+      "reading": "code",
+      "doc": "",
+      "src": "[?for [in $p $data] [where [= $p.city \"Boston\"]] [order-by $p.salary desc]\n  [yield {name: $p.name, dept: $p.dept, salary: $p.salary}]]",
+      "cmd": "cx prog.cx",
+      "expected": "{name: Barbara, dept: engineering, salary: 7600.00}\n{name: Margaret, dept: operations, salary: 5900.50}\n{name: Radia, dept: operations, salary: 5400.00}",
+      "match": "exact",
+      "exit": "",
+      "runnable": true,
+      "why": "",
+      "wasmUnsupported": "",
+      "prelude": "[?lib 'cx-stdlib/csv' as=cxds]\n[?const data [$cxds:parse-with-schema \"name,city,dept,age,salary\\nAda,London,engineering,36,7250.00\\nGrace,New York,engineering,45,8100.50\\nAlan,Manchester,research,41,6900.00\\nEdsger,Austin,research,52,7400.25\\nBarbara,Boston,engineering,39,7600.00\\nDonald,Stanford,research,60,9050.75\\nFrances,New York,operations,48,6200.00\\nKen,Berkeley,engineering,44,7800.00\\nMargaret,Boston,operations,33,5900.50\\nDennis,New York,engineering,50,8300.00\\nRadia,Boston,operations,29,5400.00\\nJohn,London,research,57,8800.00\\n\" {\"age\": :int, \"salary\": :decimal}]]\n"
+    },
+    {
+      "n": 133,
       "id": "ap-flags-after-file-wrong",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2290,7 +2400,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 128,
+      "n": 134,
       "id": "ap-flags-after-file-right",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2308,7 +2418,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 129,
+      "n": 135,
       "id": "ap-bare-head-typo-wrong",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2326,7 +2436,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 130,
+      "n": 136,
       "id": "ap-bare-head-typo-right",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2344,7 +2454,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 131,
+      "n": 137,
       "id": "ap-nested-let-wrong",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2362,7 +2472,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 132,
+      "n": 138,
       "id": "ap-wide-match-hot-path-wrong",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2380,7 +2490,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 133,
+      "n": 139,
       "id": "ap-wide-match-hot-path-right",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2398,7 +2508,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 134,
+      "n": 140,
       "id": "ap-cx-eval-inline-wrong",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2416,7 +2526,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 135,
+      "n": 141,
       "id": "ap-cx-eval-inline-right",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2434,7 +2544,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 136,
+      "n": 142,
       "id": "ap-adapter-lambda-wrong",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2452,7 +2562,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 137,
+      "n": 143,
       "id": "ap-adapter-lambda-right",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2470,7 +2580,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 138,
+      "n": 144,
       "id": "ap-match-else-rethrow-wrong",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2488,7 +2598,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 139,
+      "n": 145,
       "id": "ap-match-else-rethrow-right",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2506,7 +2616,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 140,
+      "n": 146,
       "id": "ap-open-string-dispatch-wrong",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2524,7 +2634,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 141,
+      "n": 147,
       "id": "ap-open-string-dispatch-right",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2542,7 +2652,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 142,
+      "n": 148,
       "id": "ap-exists-as-presence-wrong",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2560,7 +2670,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 143,
+      "n": 149,
       "id": "ap-exists-as-presence-right",
       "suite": "conformance/llm/antipatterns.cxd",
       "heading": "§9 Anti-patterns",
@@ -2578,7 +2688,7 @@ window.cxPlaygroundPrimer = {
       "wasmUnsupported": ""
     },
     {
-      "n": 144,
+      "n": 150,
       "id": "program-if-bare-then-else-err",
       "suite": "cx-core-code/conformance/code.cxd",
       "heading": "§9 One more, from the language itself",

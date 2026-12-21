@@ -1,0 +1,7 @@
+[; run.cx — the program as the game runs it: `cx run.cx 0 < input` prints k-nucleotide's output for the
+   fasta output on stdin, read a line at a time (the ledger times this; the graded case calls main directly) ]
+[?lib './k-nucleotide.cx' as=s]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?do [$io:write-file "/dev/stdout" [$s:main-lines [$io:line-iter [$io:open "/dev/stdin" "r"]]]]
+     [$env:exit 0]]

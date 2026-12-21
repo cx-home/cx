@@ -1,0 +1,57 @@
+# reference/connectors/bulk-export/scenario/host.cx — THE DEPLOYMENT HOST's
+# three acts: the package's verbs, projected for a flow's program face
+# (composition.md §3.3; RULED: COMP-1, CK-3, CK-6, WF-18).
+#
+# A feature package loaded as a module projects ONE command def per grammar
+# verb, each the package's own `apply` over the deployment context
+# (xap_ck3_projection.v; RULED: CK-3, HOST-1):
+#
+#   [?def v … ($p1 …) [$apply '<feature>/v' [do '<feature>/v' [p1 $p1] …] $host]]
+#
+# This file is that projection written out for the three verbs, with the
+# context the loader would bind — the installed feature, the sandbox
+# [deployment] document and its journal — built here from the package's own
+# documents. `env.cx` imports it `as=bulk-export`, so `cx flow run` resolves
+# a step's `[do 'bulk-export/export-status' …]` to `export-status` below
+# (platform/flow.md §4.1). Nothing in it orders the verbs: each def is one act.
+#
+# NONE of the three is `[idempotent]`, each for its own reason. `submit-export`
+# is not safe to repeat (the vendor keeps no idempotency key), so a flow may
+# not re-attempt it with `attempts=` (flow.md §4.8). The two reads are safe to
+# repeat but must not be DEDUPED: `[idempotent]` makes a second call with the
+# same arguments answer the first call's recorded result (code.md §12.2.7), and
+# a poll whose answer froze at `queued` would wait out its whole bound. The
+# `until` re-reads the state, which is the point of polling. Every def
+# declares the effects `apply` does.
+
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/audit'   as=audit]
+[?lib '../bulk-export.cx'   as=bx]
+
+# the-host — the deployment context (#1210 HC-1) the CK-3 loader would bind:
+# the installed feature, the sandbox [deployment] document and the journal it
+# names. The audit binding is process-scoped and there is at most one
+# (audit.md §2.6): it is installed on the first act of a process and found by
+# every later one. The sink is the deployment's OWN journal, which the acts
+# land on too, so it opens at the store default (full): a group flush
+# ('background' + flush-interval-ms, connector.md §4.4, RULED: AUDIT-FLUSH (a))
+# is for a journal that carries audit records alone.
+[?def the-host scope=private impure [effects [read] [write]] [returns element] ()
+  [?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file '../bulk-export.feature.cxd']]//feature] [yield $x]]]]
+        [= $d [$first [?for [in $x [$cx:parse [$io:read-file '../deploy/sandbox.cx']]//deployment] [yield $x]]]]
+        [= $j [$journal:open [$string [$first [?for [in $x $d/runtime/journal] [yield $x]]]@url] 'bulk-export' {}]]
+        [= $_ [?if [$present [$audit:sink]] [then ()] [else [$audit:bind $j {stream: 'cx:audit'}]]]]
+    [?element "host" [?attr "tenant" 'tenant-north'] [?element "features" $f] $j $d]]]
+
+[?def submit-export scope=public impure [effects [read] [write] [net] [clock] [env]] [returns element]
+     ($kind='')
+  [$bx:apply 'bulk-export/submit-export' [do 'bulk-export/submit-export' [kind $kind]] [$the-host]]]
+
+[?def export-status scope=public impure [effects [read] [write] [net] [clock] [env]] [returns element]
+     ($job='')
+  [$bx:apply 'bulk-export/export-status' [do 'bulk-export/export-status' [job $job]] [$the-host]]]
+
+[?def download-export scope=public impure [effects [read] [write] [net] [clock] [env]] [returns element]
+     ($job='')
+  [$bx:apply 'bulk-export/download-export' [do 'bulk-export/download-export' [job $job]] [$the-host]]]

@@ -1,0 +1,18 @@
+[test-suite name=corpus-verb-program-grader ring=1
+
+ [# A suite whose grader is a CX PROGRAM any repository runs with `cx <script>`
+    — here the namespace-migration shape, [out-report …], graded by
+    scripts/check_migrate_namespace_fixtures.cx. RS-31's D55c keeps those
+    graders out of the binary: the verb REFUSES the file by name, exit 2,
+    naming the program that grades it. #]
+
+ [case id=corpus-verb-program-grader-001 level=core
+  [tags corpus-verb migrate-namespace]
+  [in-cx [#
+[a]
+#]]
+  [out-report [#
+0/1 file(s) changed
+#]]
+ ]
+]

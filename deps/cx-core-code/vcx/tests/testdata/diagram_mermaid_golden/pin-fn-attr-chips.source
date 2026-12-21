@@ -1,0 +1,1 @@
+[?map $xs using=[?fn ($x) [user id=1 name='ada' role='admin' tenant='acme']]]

@@ -1,0 +1,161 @@
+# budget_check.cx — check B of cx-private#2126 (piece P3): the budget row a public verb.
+#
+#   cx --allow-read --allow-subprocess --allow-env [--allow-write] tooling/budget_check.cx
+#      [--rows perf/budget.cxd] [--write]
+#
+# Each row of the rows file runs in a child cx (the cx running this tool) as
+# [$perf:count BODY] (cx-stdlib/perf): the body on its fixed input, read once to warm, then
+# counted. Four counts are judged against the row, each inside its band: steps (interpreter
+# steps, exact; 5 %), bytes (allocated on the calling thread; 1 %), flushes (durable flushes;
+# 5 %) and refusals (fast-path refusals; 5 %). Instructions and write calls are printed, never judged (they read the process
+# and the box). No count reads a clock, so a row is judged the same on a loaded box.
+#
+#   OVER        a count above its row by more than its band: fails. --write never raises a row.
+#   LOWER       a count below its row by more than its band (and none OVER): fails — the row is
+#               lowered in the same merge; --write lowers it (LOWERED) and passes.
+#   UNRECORDED  a row missing one of the four counts: fails; --write records it (RECORDED).
+#   PASS        every count inside its band.
+# --write writes each count of a LOWERED row as the lesser of the row and the read (a count
+# inside the band never moves up), and every count of a RECORDED row as read.
+#
+# One line a row:
+#   BUDGET <PASS|OVER|LOWER|LOWERED|UNRECORDED|RECORDED>\tfile:def\tsteps=READ/ROW bytes=READ/ROW
+#     flushes=READ/ROW refusals=READ/ROW writes=READ instructions=READ [over=…] [lower=…]
+# Exit 0 when every row passes (or is LOWERED / RECORDED under --write); 1 when one is OVER,
+# LOWER or UNRECORDED; 2 on a usage error, a row the child cannot run (its body errs, its lib is
+# not found) or a row --write cannot find in the file's text.
+#
+# The rows file (perf/budget.cxd in each repository), one row a line, file= then def= first:
+#   [budget-rows
+#     [row file='stdlib/perf.cx' def='count' steps=3005 bytes=638034 flushes=0 refusals=0
+#          prelude="[?lib 'cx-stdlib/perf' as=p]"
+#          body="[?fn () [$p:count [?fn () [$range 1 1000]]]]"]]
+# body is a [?fn () …] of no argument: the verb on a fixed input. prelude brings the verb's
+# module into the child; allow (optional) gives the child more than --allow-read, e.g.
+# allow='--allow-read --allow-write'. --write rewrites the counts right after def='…'.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/fp'      as=fp]
+[?lib 'cx-stdlib/set'     as=set]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def judged scope=private pure () ("steps", "bytes", "flushes", "refusals")]
+
+# ── one row in a child cx ───────────────────────────────────────────────────
+
+[?def row-program scope=private pure ($r)
+  [$concat "[?lib 'cx-stdlib/perf' as=perf]\n"
+           [?if [$present $r@prelude] [then [$concat [$string $r@prelude] "\n"]] [else ""]]
+           "[?let [= $warm [$perf:count " [$string $r@body] "]]\n"
+           "      [= $c [$perf:count " [$string $r@body] "]]\n"
+           "  [perf-count steps=$c@steps bytes=$c@bytes flushes=$c@flushes refusals=$c@refusals"
+           " writes=$c@writes instructions=$c@instructions]]\n"]]
+
+[?def row-allow scope=private pure ($r)
+  [?if [$present $r@allow] [then [$strings:split [$strings:trim [$string $r@allow]] " "]] [else ("--allow-read")]]]
+
+[?def int-of scope=private pure ($v) [cast [$string $v] :int]]
+
+# a row's count, or -1 when the row has none
+[?def or-none scope=private pure ($v) [?if [$present $v] [then [$int-of $v]] [else -1]]]
+
+[?def run-row scope=private impure ($r)
+  [?let [= $p [$process:run ([$env:executable-path], [?splice [$row-allow $r]], "-e", [$row-program $r])
+                            timeout-ms=120000]]
+        [= $out [$strings:trim [$string $p@stdout]]]
+        [= $c [?if [and [= [$string $p@exit-code] "0"] [$strings:starts-with $out "[perf-count "]]
+                [then [$cx:parse $out]] [else ()]]]
+    [?if [$present $c@steps]
+      [then [$judge $r $c]]
+      [else [ran file=[$string $r@file] def=[$string $r@def] bad=[$concat "exit " [$string $p@exit-code] ": "
+                                                                  [$strings:trim $out] " " [$strings:trim [$string $p@stderr]]]]]]]]
+
+# ── check B: the read against the row ───────────────────────────────────────
+
+# the band of each judged count, in percent: steps, bytes, flushes, refusals
+[?def bands scope=private pure () (5, 1, 5, 5)]
+[?def over scope=private pure ($read $row $band) [> [* $read 100] [* $row [+ 100 $band]]]]
+[?def under scope=private pure ($read $row $band) [< [* $read 100] [* $row [- 100 $band]]]]
+
+[?def judge scope=private pure ($r $c)
+  [?let [= $reads ([$int-of $c@steps], [$int-of $c@bytes], [$int-of $c@flushes], [$int-of $c@refusals])]
+        [= $rows ([$or-none $r@steps], [$or-none $r@bytes], [$or-none $r@flushes], [$or-none $r@refusals])]
+        [= $ix [$range 1 [$count [$judged]]]]
+        [= $unrecorded [> [$count [?for [in $i $ix] [where [< [$nth $rows $i] 0]] [yield 1]]] 0]]
+        [= $overs [?if $unrecorded [then ()]
+                    [else [?for [in $i $ix] [where [$over [$nth $reads $i] [$nth $rows $i] [$nth [$bands] $i]]] [yield [$nth [$judged] $i]]]]]]
+        [= $lowers [?if $unrecorded [then ()]
+                     [else [?for [in $i $ix] [where [$under [$nth $reads $i] [$nth $rows $i] [$nth [$bands] $i]]] [yield [$nth [$judged] $i]]]]]]
+        [= $kept [?for [in $i $ix] [yield [?if [or $unrecorded [< [$nth $reads $i] [$nth $rows $i]]] [then [$nth $reads $i]] [else [$nth $rows $i]]]]]]
+        [= $state [?if $unrecorded [then "UNRECORDED"]
+                    [else [?if [> [$count $overs] 0] [then "OVER"]
+                            [else [?if [> [$count $lowers] 0] [then "LOWER"] [else "PASS"]]]]]]]
+        [= $counts [$strings:join [?for [in $i $ix]
+                                    [yield [$concat [$nth [$judged] $i] "=" [$string [$nth $reads $i]] "/"
+                                                    [?if [< [$nth $rows $i] 0] [then "-"] [else [$string [$nth $rows $i]]]]]]] " "]]
+        [= $new [$strings:join [?for [in $i $ix] [yield [$concat [$nth [$judged] $i] "=" [$string [$nth $kept $i]]]]] " "]]
+    [ran file=[$string $r@file] def=[$string $r@def] state=$state new=$new
+         line=[$concat $counts " writes=" [$string $c@writes] " instructions=" [$string $c@instructions]
+                       [?if [> [$count $overs] 0] [then [$concat " over=" [$strings:join $overs ","]]] [else ""]]
+                       [?if [> [$count $lowers] 0] [then [$concat " lower=" [$strings:join $lowers ","]]] [else ""]]]]]]
+
+# ── --write: the counts right after file='…' def='…' ───────────────────────
+
+[?def row-rx scope=private pure ($x)
+  [$re:compile [$concat "(file=['\"]" [$re:escape [$string $x@file]] "['\"]\\s+def=['\"]" [$re:escape [$string $x@def]]
+                        "['\"])(?:\\s+(?:steps|bytes|flushes|refusals)=[0-9]+)*"]]]
+
+[?def found scope=private pure ($text $x) [$count [$re:find-all-text [$row-rx $x] $text]]]
+
+[?def write-row scope=private pure ($text $x) [$re:replace-first [$row-rx $x] $text [$concat "${1} " $x@new]]]
+
+# ── the command ─────────────────────────────────────────────────────────────
+
+[?def say scope=private impure ($s) [$env:write-line $s]]
+[?def cry scope=private impure ($s) [$env:write-error-line $s]]
+
+[?let
+  [= $argv [$env:argv]]
+  [= $args [?for [in $i [$range 2 [$count $argv]]] [yield [$nth $argv $i]]]]
+  [= $rows-ix [$first [?for [in $i [$range 1 [$count $args]]] [where [= [$nth $args $i] "--rows"]] [yield $i]]]]
+  [= $write [> [$count [?for [in $a $args] [where [= $a "--write"]] [yield 1]]] 0]]
+  [= $known [?for [in $i [$range 1 [$count $args]]]
+              [where [not [or [= [$nth $args $i] "--write"] [= [$nth $args $i] "--rows"]
+                              [and [$present $rows-ix] [= $i [+ $rows-ix 1]]]]]]
+              [yield [$nth $args $i]]]]
+  [= $rows-file [?if [$present $rows-ix] [then [$nth $args [+ $rows-ix 1]]] [else "perf/budget.cxd"]]]
+  [?if [or [> [$count $known] 0] [and [$present $rows-ix] [> [+ $rows-ix 1] [$count $args]]] [not [$io:exists $rows-file]]]
+    [then [?let [= $_u [$cry "usage: cx --allow-read --allow-subprocess --allow-env [--allow-write] tooling/budget_check.cx [--rows BUDGET.cxd] [--write]"]]
+                [= $_f [?if [$io:exists $rows-file] [then ()] [else [$cry [$concat "budget-check: no rows file " $rows-file]]]]]
+            [$env:exit 2]]]
+    [else
+      [?let
+        [= $text [$io:read-file $rows-file]]
+        [= $ran [?for [in $r [$cx:parse $text]//row] [yield [$run-row $r]]]]
+        [= $bad [?for [in $x $ran] [where [$present $x@bad]] [yield $x]]]
+        [= $judged [?for [in $x $ran] [where [not [$present $x@bad]]] [yield $x]]]
+        [= $writes [?if $write [then [?for [in $x $judged] [where [or [= $x@state "LOWER"] [= $x@state "UNRECORDED"]]] [yield $x]]] [else ()]]]
+        [= $unfound [?for [in $x $writes] [where [!= [$found $text $x] 1]] [yield $x]]]
+        [= $written [?for [in $x $writes] [where [= [$found $text $x] 1]] [yield $x]]]
+        [= $_w [?if [> [$count $written] 0]
+                 [then [$io:write-file $rows-file [$fp:fold $written $text [?fn ($t $x) [$write-row $t $x]]]]] [else ()]]]
+        [= $done [$set:of [?for [in $x $written] [yield [$concat $x@file "|" $x@def]]]]]
+        [= $states [?for [in $x $judged]
+                     [yield [?if [$set:contains $done [$concat $x@file "|" $x@def]]
+                              [then [?if [= $x@state "LOWER"] [then "LOWERED"] [else "RECORDED"]]] [else $x@state]]]]]
+        [= $fails [?for [in $s $states] [where [or [= $s "OVER"] [= $s "LOWER"] [= $s "UNRECORDED"]]] [yield $s]]]
+        [= $_l [?for [in $i [$range 1 [$count $judged]]]
+                 [= $x [$nth $judged $i]]
+                 [yield [$say [$concat "BUDGET " [$nth $states $i] "\t" $x@file ":" $x@def "\t" $x@line]]]]]
+        [= $_b [?for [in $x $bad] [yield [$cry [$concat "budget-check: cannot run the row " $x@file ":" $x@def ": " $x@bad]]]]]
+        [= $_n [?for [in $x $unfound] [yield [$cry [$concat "budget-check: --write finds no single row file='" $x@file "' def='" $x@def
+                                                            "' in " $rows-file " (one row a line, file= then def= first)"]]]]]
+        [= $_t [$cry [$concat "budget-check: " [$string [$count $ran]] " row(s); " [$string [$count $judged]] " run, "
+                              [$string [$count $fails]] " failed, " [$string [$count $written]] " written; "
+                              [$string [$count $bad]] " unrun"]]]
+        [?if [> [+ [$count $bad] [$count $unfound]] 0] [then [$env:exit 2]]
+          [else [?if [> [$count $fails] 0] [then [$env:exit 1]] [else [$env:exit 0]]]]]]]]]

@@ -41,7 +41,7 @@
 # placed in a variable this script prints, echoes, or otherwise puts on a log
 # line: `$auth_cfg` is passed straight as `git` arguments and never captured,
 # `set -x` stays off, and every message this script emits below names the
-# repo/sha/url as before — never the credentialed form. Unset (dev2, SSH),
+# repo/sha/url as before — never the credentialed form. Unset (box-2, SSH),
 # behaviour is byte-identical to before this change.
 set -eu
 
@@ -54,6 +54,16 @@ fi
 
 DEPS_CXD="${1:-deps.cxd}"
 DEPS_DIR="${2:-deps}"
+
+# A SOURCE SNAPSHOT (https://github.com/cx-home/cx-private/issues/2131): the
+# published tree carries each pinned repository's source under deps/<repo>/
+# and names them in deps/SNAPSHOT.cxd. There is nothing to fetch and no
+# repository to fetch from, so the bootstrap verifies what is carried against
+# deps.cxd and fetches nothing — scripts/deps_snapshot_check.sh, which refuses
+# a carried source that is not the pinned one.
+if [ -f "$DEPS_DIR/SNAPSHOT.cxd" ]; then
+  exec sh "$ROOT/scripts/deps_snapshot_check.sh" "$DEPS_CXD" "$DEPS_DIR"
+fi
 
 origin="$(git remote get-url origin)"
 bare="${origin%.git}"

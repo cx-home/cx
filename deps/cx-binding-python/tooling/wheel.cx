@@ -1,0 +1,107 @@
+# tooling/wheel.cx — the cxlib platform wheel, built in cx (LANG-1; cx-private#1947).
+#
+# cxlib is pure Python over ctypes, so the one native piece is libcx itself.
+# A wheel that carries it next to the package (cxlib/libcx.dylib or .so, read
+# first by cxlib/cx.py's _load_lib) makes `pip install cxlib` whole: nothing
+# else to install, no LIBCX_* to set. The tag is py3-none-<platform>: any
+# CPython 3 (requires-python from pyproject.toml), no Python ABI, one OS/arch.
+#
+#   cx --allow-all tooling/wheel.cx --libcx=PATH --version=PEP440 --platform=TAG --out=DIR
+#
+# Writes DIR/cxlib-<version>-py3-none-<platform>.whl and prints its path. The
+# wheel is a zip (cx-stdlib/zip) holding lang/python/cxlib/*.py, the libcx, and
+# the dist-info (METADATA from pyproject.toml + the package README, WHEEL,
+# top_level.txt, RECORD with each file's urlsafe-base64 sha256 and size).
+# No setuptools, no network: the release's own libcx bytes go in as they are.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/bytes'   as=bytes]
+[?lib 'cx-stdlib/hash'    as=hash]
+[?lib 'cx-stdlib/zip'     as=zip]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/path'    as=path]
+
+[?def cat scope=public pure ($parts) [$strings:join $parts '']]
+[?def die scope=public impure ($s) [?do [$io:write-line [$env:stderr] $s] [$env:exit 2]]]
+
+[?def flag scope=public impure ($name $d)
+  [?let [= $p [$cat ('--', $name, '=')]]
+        [= $hits [?to-sequence [?for [in $a [$env:argv]] [where [$strings:starts-with $a $p]]
+                   [yield [$strings:slice $a [+ [$strings:length $p] 1] [$strings:length $a]]]]]]
+    [?if [= [$count $hits] 0] [then $d] [else [$nth $hits 1]]]]]
+
+# here: the repository root (this file's directory's parent).
+[?def here scope=public impure ()
+  [?let [= $d [$path:dirname [$path:dirname [$nth [$env:argv] 1]]]]
+    [?if [= $d ''] [then '.'] [else $d]]]]
+
+# a `key = "value"` line of pyproject.toml's [project] table.
+[?def py-field scope=public pure ($toml $key)
+  [?let [= $hits [?to-sequence [?for [in $l [$strings:split-lines $toml]]
+                   [where [$strings:starts-with [$strings:trim $l] [$cat ($key, ' = "')]]]
+                   [yield [?let [= $t [$strings:trim $l]] [= $q [+ [$strings:length $key] 5]]
+                            [$strings:slice $t $q [- [$strings:length $t] 1]]]]]]]
+    [?if [= [$count $hits] 0] [then ''] [else [$nth $hits 1]]]]]
+
+# PEP 427's RECORD hash: sha256, urlsafe base64, no padding.
+[?def rec-hash scope=public pure ($data)
+  [$cat ('sha256=', [$strings:replace [$bytes:to-base64-url [$hash:sha256 $data]] '=' ''])]]
+[?def rec-line scope=public pure ($e)
+  [$cat ($e.name, ',', [$rec-hash $e.data], ',', [$string [$bytes:length $e.data]])]]
+
+[?def as-bytes scope=public pure ($s) [$bytes:from-string-utf8 $s]]
+
+[?let
+  [= $libcx [$flag 'libcx' '']]
+  [= $ver [$flag 'version' '']]
+  [= $plat [$flag 'platform' '']]
+  [= $out [$flag 'out' '.']]
+  [= $_a [?if [or [= $libcx ''] [= $ver ''] [= $plat '']]
+           [then [$die 'wheel.cx: --libcx=PATH --version=PEP440 --platform=TAG are required']] [else null]]]
+  [= $_v [?if [not [$re:matches [$re:compile '^[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?$'] $ver]]
+           [then [$die [$cat ('wheel.cx: --version=', $ver, ' is not a normalized PEP 440 version')]]] [else null]]]
+  [= $_p [?if [not [$re:matches [$re:compile '^(macosx_[0-9]+_[0-9]+_(arm64|x86_64)|manylinux_[0-9]+_[0-9]+_(x86_64|aarch64))$'] $plat]]
+           [then [$die [$cat ('wheel.cx: --platform=', $plat, ' is not a macosx_* or manylinux_* tag')]]] [else null]]]
+  [= $libname [?if [$strings:starts-with $plat 'macosx'] [then 'libcx.dylib'] [else 'libcx.so']]]
+  [= $_l [?if [not [$strings:ends-with $libcx [$cat ('/', $libname)]]]
+           [then [$die [$cat ('wheel.cx: --libcx must name a ', $libname, ' for ', $plat)]]] [else null]]]
+  [= $root [$here]]
+  [= $pkg [$cat ($root, '/lang/python/cxlib')]]
+  [= $toml [$io:read-file [$cat ($root, '/lang/python/pyproject.toml')]]]
+  [= $name [$py-field $toml 'name']]
+  [= $summary [$py-field $toml 'description']]
+  [= $requires [$py-field $toml 'requires-python']]
+  [= $readme [$io:read-file [$cat ($pkg, '/README.md')]]]
+  [= $di [$cat ($name, '-', $ver, '.dist-info')]]
+  [= $pys [$sort [?to-sequence [?for [in $f [$io:list-dir $pkg]] [where [$strings:ends-with $f '.py']] [yield $f]]]]]
+  [= $files [?to-sequence [?for [in $f $pys]
+              [yield {name: [$cat ($name, '/', $f)], data: [$io:read-file-bytes [$cat ($pkg, '/', $f)]], mode: 33188}]]]]
+  [= $lib {name: [$cat ($name, '/', $libname)], data: [$io:read-file-bytes $libcx], mode: 33261}]
+  [= $meta {name: [$cat ($di, '/METADATA')], mode: 33188, data: [$as-bytes [$cat (
+             "Metadata-Version: 2.1\n",
+             'Name: ', $name, "\n",
+             'Version: ', $ver, "\n",
+             'Summary: ', $summary, "\n",
+             "License: Apache-2.0\n",
+             'Requires-Python: ', $requires, "\n",
+             "Provides-Extra: arrow\n",
+             "Requires-Dist: pyarrow>=14; extra == \"arrow\"\n",
+             "Description-Content-Type: text/markdown\n",
+             "\n", $readme)]]}]
+  [= $wheel {name: [$cat ($di, '/WHEEL')], mode: 33188, data: [$as-bytes [$cat (
+              "Wheel-Version: 1.0\n",
+              "Generator: cx-binding-python tooling/wheel.cx\n",
+              "Root-Is-Purelib: false\n",
+              'Tag: py3-none-', $plat, "\n")]]}]
+  [= $top {name: [$cat ($di, '/top_level.txt')], mode: 33188, data: [$as-bytes [$cat ($name, "\n")]]}]
+  [= $body ([?splice $files], $lib, $meta, $wheel, $top)]
+  [= $record {name: [$cat ($di, '/RECORD')], mode: 33188, data: [$as-bytes [$cat (
+               [$strings:join [?to-sequence [?for [in $e $body] [yield [$rec-line $e]]]] "\n"], "\n",
+               $di, "/RECORD,,\n")]]}]
+  [= $whl [$cat ($out, '/', $name, '-', $ver, '-py3-none-', $plat, '.whl')]]
+  [= $_d [$io:make-dirs $out]]
+  [= $_w [$io:write-file-bytes $whl [$zip:pack ([?splice $body], $record)]]]
+  [= $_s [$io:write-line [$env:stdout] $whl]]
+  [$env:exit 0]]

@@ -2,7 +2,7 @@
 # user's home, rewritten to $HOME (#1601, from #1594 D5a; RULED: STREAM-1, CXF-1).
 #
 # A new box set up from another box's ~/.gitconfig carries that user's home in
-# its paths — dev2's named /Users/ep in core.excludesfile (every ignored file
+# its paths — box-2's named /home/build in core.excludesfile (every ignored file
 # then shows as untracked in the run logs), commit.template, and the
 # kdiff3/sourcetree tool paths. `devbox run setup` runs this after the build:
 #
@@ -12,7 +12,7 @@
 # FOREIGN HOME: a path segment /Users/<name> or /home/<name> at the start of
 # a value or after whitespace, a quote, `=` or `:`, that is not $HOME itself
 # and not /Users/Shared (macOS's shared directory). Each one is replaced by
-# $HOME, so /Users/ep/Applications/kdiff3.app becomes $HOME/Applications/…;
+# $HOME, so /home/build/Applications/kdiff3.app becomes $HOME/Applications/…;
 # whether that path exists on this box is the user's business — the copy's
 # path certainly does not.
 #

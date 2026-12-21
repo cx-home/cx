@@ -1,0 +1,32 @@
+# real/progs/seed_parked.cx DOC JDIR WHO NONCE ORDER — the POST-CRASH state,
+# seeded the way conformance/platform/flow.cxd's flow-051 seeds it: a run of
+# the flow document DOC parked `:running` on its first step (which carries a
+# `deadline=`), its `[sched-intent …]` still pending and long past due, and
+# NO timer live in any process — because the closure that was the fire value
+# died with the process that made it (sched.md §2.4). The run's basis (actor
+# and authority) is WHO. Answers [seeded id=<run id>].
+#
+# The intent's name carries its KIND segment — `<run id>:<step>:<kind>`
+# (RULED: 1314-c1), which the flow timer registry REQUIRES: a three-part name
+# is not a flow timer and `restore` reports it orphaned.
+[?lib 'cx-platform/store'   as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/env'       as=env]
+[?let [= $argv [$env:argv]]
+      [= $who [$nth $argv 4]]
+      [= $doc [$cx:parse [$io:read-file [$nth $argv 2]]]]
+      [= $j [$journal:open [$concat "file://" [$nth $argv 3]] "cx-flow"]]
+      [= $id [$concat "flow:" [$cx:hash [flow-run-id [flow [$cx:hash $doc]] [actor $who] [nonce [$nth $argv 5]]]]]]
+      [= $t0 [flow-transition run=$id status=:started flow=[$cx:hash $doc] version=1 stream=$id
+               actor=$who authority=$who [args [order [$nth $argv 6]]]
+               [step name="reserve"] [step name="place" pivot=true]]]
+      [= $t1 [flow-transition run=$id step="reserve" status=:running]]
+      [= $am {actor: $who authority: $who stream: $id}]
+      [= $s0 [$journal:append $j $t0 $am]]
+      [= $s1 [$journal:append $j $t1 $am]]
+      [= $intent [sched-intent [kind 'after'] [name [$concat $id ":reserve:deadline"]]
+                   [deadline 86400000000000] [dur-ns 86400000000000]
+                   [mode 'fixed-delay'] [on-missed 'fire-all'] [status 'pending']]]
+      [= $s2 [$journal:append $j $intent {actor: 'sched' authority: 'sched/durable'}]]
+  [seeded id=$id]]

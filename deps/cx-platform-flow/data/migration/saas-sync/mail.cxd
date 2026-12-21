@@ -1,0 +1,10 @@
+[; saas-sync/mail.cxd — THE MAIL EVENT SINKS (cx-platform/smtp, smtp.md §3.9), as db-cdc declares
+   them: events reach operations through declared rows, not through code in the job. finance takes each finished sync;
+   data-quality every record the contract parked.
+   job.cx's `sinks` reads these rows and adds the submission URL; integration.cxd's [notice sink=]
+   rows name them, and `cx integration check` resolves each one here. ]
+[mail-sinks
+  [mail-sink name="finance" stream="billing.events" pattern="sync-finished"
+             from="saas-sync@acme.example" to="finance@acme.example" subject="[ledgerly]"]
+  [mail-sink name="data-quality" stream="billing.dlq" pattern="parked"
+             from="saas-sync@acme.example" to="data-quality@acme.example" subject="[ledgerly dlq]"]]

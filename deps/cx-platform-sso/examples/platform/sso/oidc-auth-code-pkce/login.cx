@@ -1,0 +1,57 @@
+# An OpenID Connect authorization-code login with PKCE, end to end, against
+# the mock identity provider in ../mock-idp/.
+#
+# The order below is the order a browser login actually happens in, and each
+# step is one call:
+#
+#   1. the relying party's own configuration              config
+#   2. the PKCE challenge derived from a fresh verifier   pkce-challenge
+#   3. the URL the user's browser is sent to              authorize-url
+#   4. --- the user authenticates at the IdP ---
+#   5. the ID token the token endpoint answers with       (the mock IdP)
+#   6. every check that decides whether to accept it      validate-id-token
+#   7. the claim set, once it is verified                 claims
+#
+# Step 4 is the only thing that is not a function call, and step 5 is the
+# only thing this example supplies for the IdP. Everything that DECIDES is
+# the real implementation.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?lib '../mock-idp/idp.cx' as=idp]
+
+[?let
+  # 1. The relying party's identity, combined with the provider metadata.
+  #    `config` refuses a non-https endpoint (`cx-err:CXER5302`) unless
+  #    `allow-insecure` is explicitly true — which exists for a localhost
+  #    test IdP and is refused for any other host.
+  [= $config [$oidc:config [$idp:provider]
+               {client-id: "storefront-web", redirect-uri: "https://rp.example/cb"}]]
+
+  # 2/3. The authorization request. `state` is the CSRF binding, `nonce`
+  #      binds the token to THIS request, and the code verifier never
+  #      leaves the relying party — only its S256 challenge does.
+  [= $verifier "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]
+  [= $request [auth-request state="ST-9f3a" nonce="NO-1b7c" code-verifier=$verifier]]
+
+  # 5. What the token endpoint answered. `exp` is in the future relative to
+  #    the `now` below, and `now` is passed as an argument — no clock is
+  #    read, which is why this transcript is the same tomorrow.
+  [= $now [$time:datetime 2026 9 4 12 0 0]]
+  [= $id-token [$idp:id-token
+                 {iss: 'https://idp.example', sub: 'user-42',
+                  aud: 'storefront-web', nonce: 'NO-1b7c',
+                  email: 'barbara@example.com',
+                  groups: ('staff', 'admins'),
+                  exp: 1788523200}]]
+
+  # 6/7. The acceptance decision, and the claims it licenses.
+  [= $verified [$oidc:validate-id-token $config $request $id-token $now {}]]
+
+  [login
+    [challenge derived-from-verifier=[$oidc:pkce-challenge $verifier]]
+    [redirect [$oidc:authorize-url $config $request {}]]
+    [accepted subject=[$crypto:claim $verified "sub"]
+              email=[$crypto:claim $verified "email"]]
+    [groups [?splice [$crypto:claim $verified "groups"]]]
+    [logout [$oidc:logout-url $config {}]]]]

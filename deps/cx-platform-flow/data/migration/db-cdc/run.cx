@@ -1,0 +1,60 @@
+[; db-cdc — change capture from two operational databases, sqlite and postgres, through the fabric
+   into a warehouse whose every row names the source change it came from, and that is reconciled
+   with both sources every cycle.
+
+   `cx migration scenarios` started postgres (services.cxd, wal_level=logical) and exported
+   CX_ORDERS_DB_URL; the inventory database is a sqlite file in this run's directory. $CX is the
+   pinned cx with the postgres engine.
+
+     1. both applications seed their tables (apps.cx seed)
+     2. cycle-1: both sources captured (polled), published to the fabric, applied to the
+        warehouse, every row's lineage resolved, the warehouse reconciled with both sources; the
+        mail sinks pumped into the in-process SMTP test server
+     3. the next day's writes (apps.cx day): stock moves, a tombstone, new rows, a bad order
+     4. cycle-2 crashes in `apply` after landing one change, before acking it; started again it
+        resumes: the capture is not repeated, the unacked change is redelivered and lands nothing;
+        reconcile names the parked bad order, which the source has and the warehouse does not
+     5. the third day (apps.cx ship): an order shipped, the bad order corrected at the source
+     6. cycle-3 cannot land the shipped order (the warehouse has no stage for `shipped`): the
+        change is redelivered, dead-lettered onto warehouse.dlq, the rest lands, the cycle fails;
+        the mail sinks mail what happened since the last pump
+     7. the operator maps `shipped`, redrives the dead-letter, and retries the cycle: it lands,
+        and the warehouse reconciles with no drift
+     8. the operator starts the log (job.cx log-start): reconciled first, then each source's
+        change log made and its baseline read; the cycles still poll
+     9. the fourth day (apps.cx drift): a stock quantity changed without stamping `updated_at`, an
+        order hard-deleted — cycle-4 polls and sees neither; reconcile names both partitions, and
+        the drift is mailed
+    10. the operator cuts over to the log; cycle-5 reads it: both writes land, the drift is zero
+    11. the report (each cycle's reconciliation and the drift published), and one row asked why
+        (`why orders/o-2`: the journal entry its change names)
+    12. THE STREAM'S SCHEMA EVOLVES (fabric.md §9.3, cx-home/cx-platform-reference#19): the change
+        schema gains an optional field (evolve/change-v2.cxs) — `adopt` declares it on
+        `cdc/changes` as version 2 with its derived claim and moves both pipelines' out=; the fifth
+        day's writes (apps.cx fifth) are captured by cycle-6, which publishes under version 2
+        while the warehouse group reads through the stream's chain
+    13. version 3 removes that field (evolve/change-v3.cxs): refused CXER4938, naming change/note;
+        adopted again with the authored :narrowing claim (evolve/narrowing.cxd) it lands; the
+        stream read back, every entry delivered at the head through the chain
+
+   Every step reads etl.cxd and schemas/ from a copy ($CDC_DECL, under the run's directory), so
+   the scenario leaves the tree as it found it.
+
+   `cx migration scenarios` runs it from db-cdc/:  cx --allow-clock --allow-env --allow-read --allow-write --allow-subprocess run.cx ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/map' as=map]
+
+[; one step: `cx [grants] ARGS…` with the extra environment EXTRA ]
+[?def step impure ($title $args $extra $data $log)
+  [todo about=step why="one step: `cx grants ARGS…` with the extra environment EXTRA" like=db-cdc]]
+
+[; the declarations' copy: etl.cxd and schemas/*.cxs, which `adopt` rewrites ]
+[?def decl-copy impure ($data)
+  [todo about=decl-copy why="the declarations' copy: etl.cxd and schemas/*.cxs, which `adopt` rewrites" like=db-cdc]]
+
+[?def main impure ()
+  [todo about=main why="what `main` answers in the reference app" like=db-cdc]]
+
+[$r:finish $main]

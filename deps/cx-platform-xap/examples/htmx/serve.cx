@@ -1,0 +1,355 @@
+#!/usr/bin/env cx
+[; CX + HTMX demo server — pure CX on [?http-service] (code.md §10.3).
+
+   Replaces serve.py (#922, RULED: BC-2): the five HTMX patterns under
+   examples/htmx/ are rendered by CX defs in this file over the data
+   documents each demo ships, and served by the declarative service
+   directive. No subprocesses, no other runtime: the templates ARE the
+   render defs, the validation IS CX, the filtering IS a [?for], and the
+   one piece of mutable demo state (click-to-edit's contact) is a
+   mem:// journal stream.
+
+   Run (from the repo root):
+     vcx/target/cx --allow-read --allow-net --allow-clock examples/htmx/serve.cx
+
+   Open http://localhost:8700/ — or pass a program argument (#926):
+     vcx/target/cx --allow-read --allow-net --allow-clock examples/htmx/serve.cx --port=9000
+
+   Data documents (unchanged, pure data):
+     active-search/users.cx        click-to-edit/contact.cx
+     click-to-load/agents.cx       inline-validation/signup.cx
+     modal-dialog/modal.cx ]
+
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/url']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/html']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/re']
+[?lib 'cx-stdlib/env']
+
+[; ── data ──────────────────────────────────────────────────────────── ]
+
+[?def load-doc impure ($rel::string) [$cx:parse [$io:read-file [$concat 'examples/htmx/' $rel]]]]
+
+[; ── page chrome (raw HTML strings — the serve.py split kept:
+     chrome as text, fragments rendered from CX trees) ─────────────── ]
+
+[?const shared-style '''
+<style>
+  body { font-family: system-ui, -apple-system, sans-serif;
+         max-width: 720px; margin: 2em auto; line-height: 1.5; color: #222; }
+  h1 { margin-bottom: 0.2em; }
+  .subtitle, .meta { color: #666; }
+  .demo { border: 1px solid #ddd; border-radius: 6px; padding: 1em; margin: 1em 0; }
+  .demo h2 { margin-top: 0; }
+  a { color: #06c; text-decoration: none; }
+  code { background: #f5f5f5; padding: 0.1em 0.3em; border-radius: 3px; font-size: 0.92em; }
+  .table { width: 100%; border-collapse: collapse; margin-top: 1em; }
+  .table th, .table td { padding: 0.5em; border-bottom: 1px solid #eee; text-align: left; }
+  input, button { font-size: 1em; padding: 0.5em; }
+  input { width: 100%; box-sizing: border-box; }
+  button { cursor: pointer; }
+  .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.4);
+                    display: flex; align-items: center; justify-content: center;
+                    z-index: 1000; padding: 1em; }
+  .modal-dialog { background: white; padding: 1.5em 2em; border-radius: 8px;
+                  width: 100%; max-width: 480px; box-sizing: border-box;
+                  box-shadow: 0 8px 32px rgba(0,0,0,0.2); }
+  .modal-header { position: relative; margin-bottom: 1em; padding-right: 2em;
+                  border-bottom: 1px solid #eee; padding-bottom: 0.5em; }
+  .modal-header h3 { margin: 0; }
+  .modal-header .modal-subtitle { color: #888; font-size: 0.9em; margin-top: 0.2em; }
+  .modal-body .field { display: flex; gap: 0.5em; padding: 0.3em 0; }
+  .modal-body .field label { min-width: 6em; }
+  .close { position: absolute; top: 0; right: 0; background: none; border: 0;
+           font-size: 1.5em; cursor: pointer; padding: 0 0.3em; line-height: 1; color: #888; }
+  .close:hover { color: #222; }
+  .error { color: #c33; font-size: 0.9em; margin-top: 0.2em; }
+  .field { margin: 0.5em 0; }
+  .btn, .btn-primary { display: inline-block; padding: 0.4em 0.8em;
+                       border: 1px solid #ccc; background: #f8f8f8;
+                       border-radius: 4px; margin-right: 0.3em; }
+  .btn-primary { background: #06c; color: white; border-color: #06c; }
+  label { display: inline-block; min-width: 8em; font-weight: 600; }
+</style>
+''']
+
+[?def page-head ($title::string)
+  [$concat '<!DOCTYPE html><html><head><title>' $title '</title>'
+           '<script src="https://unpkg.com/htmx.org@1.9.10"></script>'
+           $shared-style '</head><body>']]
+
+[?def frag ($tree::any) [$html:serialize $tree]]
+
+[?def html-response ($html::string)
+  [response status=200
+    [headers [header name='Content-Type' value='text/html; charset=utf-8']]
+    [body $html]]]
+
+[; str-or — a read that may be ABSENT, with a default. ]
+[?def str-or ($v::any $dflt::string)
+  [?if [$exists $v] [then [$string $v]] [else $dflt]]]
+
+[; ── request helpers ───────────────────────────────────────────────── ]
+
+[?def form-of ($req::any)
+  [?let [= $b [$str-or $req/body '']]
+    [?if [= $b ''] [then {}] [else [$url:query-parse $b]]]]]
+
+[?def query-of ($req::any $name::string)
+  [?let [= $hits [?for [in $p $req/query-params/*] [where [= [$name-of $p] $name]] [yield $p]]]
+    [?if [$exists $hits] [then [$string [$first $hits]]] [else '']]]]
+
+[?def name-of ($n::any) [$cx:select $n 'name(.)']]
+
+[; ── demo registry ─────────────────────────────────────────────────── ]
+
+[?const demos
+  ([demo key=active-search title='Active search'
+     blurb='Typeahead search filtering a user list via a [?for] [where]'
+     files='active-search/users.cx'],
+   [demo key=click-to-load title='Click to load'
+     blurb='Paginated load-more rendering a page slice'
+     files='click-to-load/agents.cx'],
+   [demo key=inline-validation title='Inline validation'
+     blurb='Field-level validation feedback with hx-trigger=changed'
+     files='inline-validation/signup.cx'],
+   [demo key=modal-dialog title='Modal dialog'
+     blurb='Modal popup fragment with backdrop swap'
+     files='modal-dialog/modal.cx'],
+   [demo key=click-to-edit title='Click to edit'
+     blurb='Contact card, hx-get swaps in the edit form, hx-put swaps back'
+     files='click-to-edit/contact.cx'])]
+
+[?def page-index ()
+  [$concat
+    [$page-head 'CX + HTMX demos']
+    '<h1>CX + HTMX demos</h1>'
+    '<p class="subtitle">CX as the server, the router, the template engine, and the validation — one file, no other runtime.</p>'
+    [$strings:join [?for [in $d $demos]
+      [yield [$frag
+        [div class=demo
+          [h2 [a href=[$concat '/demo/' [$string $d@key]] [$string $d@title]]]
+          [p [$string $d@blurb]]
+          [p [code [$string $d@files]]]]]]] '']
+    '<h2>How it works</h2><ol>'
+    '<li>The browser loads this page.</li>'
+    '<li>HTMX attaches to elements with <code>hx-*</code> attributes.</li>'
+    '<li>On trigger, HTMX GETs/POSTs back to this server.</li>'
+    '<li>A CX render def builds the fragment tree; html:serialize emits it.</li>'
+    '<li>HTMX swaps the fragment into the target element.</li>'
+    '</ol><p>Source: <code>examples/htmx/serve.cx</code></p></body></html>']]
+
+[?def page-demo ($key::string $body::string)
+  [?let [= $d [$first [?for [in $x $demos] [where [= [$string $x@key] $key]] [yield $x]]]]
+    [$concat
+      [$page-head [$concat [$string $d@title] ' — CX + HTMX demo']]
+      '<nav><a href="/">&#8592; back to demos</a></nav>'
+      '<h1>' [$string $d@title] '</h1>'
+      '<p class="meta">' [$string $d@blurb] '<br>Data: <code>examples/htmx/' [$string $d@files] '</code></p>'
+      $body
+      '<h3>What&#39;s happening</h3>'
+      '<p>HTMX attributes in the fragment fire requests back to this server; the same CX defs re-render the fragment.</p>'
+      '</body></html>']]]
+
+[; ── active-search ─────────────────────────────────────────────────── ]
+
+[?def user-rows ($users::any)
+  [tbody id=search-results
+    [?for [in $u $users]
+      [yield [tr [td [$string $u@name]]
+                 [td [$string $u@email]]
+                 [td [$string $u@role]]]]]]]
+
+[?def filter-users ($doc::any $q::string)
+  [?let [= $needle [$strings:lower [$strings:trim $q]]]
+    [?if [= $needle '']
+      [then [?for [in $u $doc//user] [yield $u]]]
+      [else [?for [in $u $doc//user]
+              [where [or [$strings:contains [$strings:lower [$string $u@name]] $needle]
+                         [$strings:contains [$strings:lower [$string $u@email]] $needle]]]
+              [yield $u]]]]]]
+
+[?def search-page ($doc::any)
+  [$concat
+    '<h3>Search users</h3>'
+    "<input type=\"search\" name=\"search\" placeholder=\"Type a name or email\" "
+    "hx-post=\"/search\" hx-trigger=\"input changed delay:300ms, keyup[key=='Enter']\" "
+    "hx-target=\"#search-results\" hx-swap=\"outerHTML\">"
+    '<table class="table"><thead><tr><th>Name</th><th>Email</th><th>Role</th></tr></thead>'
+    [$frag [$user-rows [$filter-users $doc '']]]
+    '</table>']]
+
+[; ── click-to-load ─────────────────────────────────────────────────── ]
+
+[?def agent-rows ($doc::any $page::int)
+  [tbody
+    [?for [in $a $doc//agent]
+      [yield [tr [td [$string $a@name]]
+                 [td [$string $a@email]]
+                 [td [$string $a@status]]]]]
+    [?if [= $page 1]
+      [then [tr id=load-more-row
+              [td colspan=3
+                [button class=btn hx-get='/agents?page=2'
+                        hx-target='#load-more-row' hx-swap=outerHTML
+                  'Load more']]]]
+      [else [tr [td colspan=3 'End of list - no more agents.']]]]]]
+
+[; ── inline-validation ─────────────────────────────────────────────── ]
+
+[?def validate-username ($value::string)
+  [?if [< [$strings:length $value] 3]
+    [then 'Username must be at least 3 characters']
+    [else [?if [$re:matches [$re:compile '^[A-Za-z0-9_]+$'] $value]
+            [then ''] [else 'Username may only contain letters, digits, and underscores']]]]]
+
+[?def validate-email ($value::string)
+  [?if [or [not [$strings:contains $value '@']] [not [$strings:contains $value '.']]]
+    [then 'Must be a valid email address'] [else '']]]
+
+[?def validate-password ($value::string)
+  [?if [< [$strings:length $value] 6]
+    [then 'Password must be at least 6 characters'] [else '']]]
+
+[?def validate-form ($form::map)
+  [?match $form
+    [case {username: $v} [$validate-username [$string $v]]]
+    [case {email: $v} [$validate-email [$string $v]]]
+    [case {password: $v} [$validate-password [$string $v]]]
+    [else '']]]
+
+[?def signup-form ()
+  [$concat
+    '<form id="signup" hx-post="/signup" hx-target="#results" hx-swap="innerHTML">'
+    '<div class="field"><label>Username</label>'
+    '<input name="username" hx-post="/signup/validate" hx-trigger="change" hx-target="next .error"><div class="error"></div></div>'
+    '<div class="field"><label>Email</label>'
+    '<input name="email" hx-post="/signup/validate" hx-trigger="change" hx-target="next .error"><div class="error"></div></div>'
+    '<div class="field"><label>Password</label>'
+    '<input name="password" type="password" hx-post="/signup/validate" hx-trigger="change" hx-target="next .error"><div class="error"></div></div>'
+    '<button class="btn-primary" type="submit">Sign up</button></form>']]
+
+[; ── modal-dialog ──────────────────────────────────────────────────── ]
+
+[?def modal-fragment ($doc::any)
+  [?let [= $m [$first $doc//modal]]
+    [$frag
+      [div class=modal-backdrop id=modal
+        [div class=modal-dialog
+          [div class=modal-header
+            [h3 [$string $m@title]]
+            [div class=modal-subtitle [$string $m@subtitle]]
+            [button class=close hx-get='/modal/user-info/close' hx-target='#modal' hx-swap=outerHTML 'x']]
+          [div class=modal-body
+            [?for [in $f $m//field]
+              [yield [div class=field
+                       [label [$string $f@label]]
+                       [span [$string $f@value]]]]]]]]]]]
+
+[; ── click-to-edit (journal-backed contact state) ──────────────────── ]
+
+[?def contact-now impure ($j::any $doc::any)
+  [?let [= $edits [$journal:source $j]]
+    [?if [$exists $edits]
+      [then [$first [$last $edits]/event/*]]
+      [else [$first $doc//contact]]]]]
+
+[?def contact-view ($c::any)
+  [$frag
+    [div class=demo id=contact-card
+      [div [strong 'First name: '] [$string $c@first]]
+      [div [strong 'Last name: '] [$string $c@last]]
+      [div [strong 'Email: '] [$string $c@email]]
+      [button class=btn-primary
+        hx-get=[$concat '/contact/' [$string $c@cid] '/edit']
+        hx-target='#results' hx-swap=innerHTML
+        'Click to edit']]]]
+
+[?def contact-edit ($c::any)
+  [$frag
+    [form hx-put=[$concat '/contact/' [$string $c@cid]] hx-target='#results' hx-swap=innerHTML
+      [div class=field [label 'First name'] [input name=firstName value=[$string $c@first]]]
+      [div class=field [label 'Last name'] [input name=lastName value=[$string $c@last]]]
+      [div class=field [label 'Email'] [input name=email value=[$string $c@email]]]
+      [button class=btn-primary 'Save']
+      [button class=btn hx-get=[$concat '/contact/' [$string $c@cid]] 'Cancel']]]]
+
+[?def form-field ($form::map $key::string $dflt::string)
+  [?match ($key, $form)
+    [case ('firstName', {firstName: $v}) [$string $v]]
+    [case ('lastName', {lastName: $v}) [$string $v]]
+    [case ('email', {email: $v}) [$string $v]]
+    [else $dflt]]]
+
+[; ── the service ───────────────────────────────────────────────────── ]
+
+[?let
+  [= $users-doc  [$load-doc 'active-search/users.cx']]
+  [= $agents-doc [$load-doc 'click-to-load/agents.cx']]
+  [= $modal-doc  [$load-doc 'modal-dialog/modal.cx']]
+  [= $contact-doc [$load-doc 'click-to-edit/contact.cx']]
+  [= $j [$journal:open 'mem://htmx-demo' 'contact' {}]]
+  [= $args [$env:parse-args [argspec [flag name=port type=int default=8700]]]]
+  [= $svc
+    [?http-service on=http port=[$env:flag $args 'port'] name=htmx-demos
+      [bind-host '127.0.0.1']
+      [block true]
+
+      [resource [get '/'] produces='text/html'
+        [$html-response [$page-index]]]
+
+      [resource [get '/demo/:key'] produces='text/html'
+        [?let [= $key [$string $request/path-params/key]]
+          [$html-response [$page-demo $key
+            [?if [= $key 'active-search'] [then [$search-page $users-doc]]
+            [else [?if [= $key 'click-to-load']
+              [then [$concat '<table class="table">' [$frag [$agent-rows $agents-doc 1]] '</table>']]
+            [else [?if [= $key 'inline-validation']
+              [then [$concat '<div id="results">' [$signup-form] '</div>']]
+            [else [?if [= $key 'modal-dialog']
+              [then [$concat '<button class="btn-primary" hx-get="/modal/user-info" hx-target="body" hx-swap="beforeend">Open modal</button>'
+                             '<p style="color:#888">(the modal is rendered server-side and appended to body)</p>']]
+            [else [$concat '<div id="results">' [$contact-view [$contact-now $j $contact-doc]] '</div>']]]]]]]]]]]]]
+
+      [resource [post '/search'] produces='text/html'
+        [?let [= $form [$form-of $request]]
+          [$html-response [$frag [$user-rows [$filter-users $users-doc
+            [?match $form [case {search: $v} [$string $v]] [else '']]]]]]]]
+
+      [resource [get '/agents'] produces='text/html'
+        [$html-response [$frag [$agent-rows $agents-doc 2]]]]
+
+      [resource [post '/signup/validate'] produces='text/html'
+        [?let [= $err [$validate-form [$form-of $request]]]
+          [$html-response [?if [= $err '']
+            [then '<span style="color:#3a3">&#10003; looks good</span>']
+            [else $err]]]]]
+
+      [resource [post '/signup'] produces='text/html'
+        [$html-response [$signup-form]]]
+
+      [resource [get '/modal/:mid'] produces='text/html'
+        [$html-response [$modal-fragment $modal-doc]]]
+
+      [resource [get '/modal/:mid/close'] produces='text/html'
+        [$html-response '']]
+
+      [resource [get '/contact/:cid/edit'] produces='text/html'
+        [$html-response [$contact-edit [$contact-now $j $contact-doc]]]]
+
+      [resource [get '/contact/:cid'] produces='text/html'
+        [$html-response [$contact-view [$contact-now $j $contact-doc]]]]
+
+      [resource [put '/contact/:cid'] produces='text/html'
+        [?let [= $form [$form-of $request]]
+          [= $c [$contact-now $j $contact-doc]]
+          [= $c2 [?element 'contact'
+                   cid=[$string $request/path-params/cid]
+                   first=[$form-field $form 'firstName' [$string $c@first]]
+                   last=[$form-field $form 'lastName' [$string $c@last]]
+                   email=[$form-field $form 'email' [$string $c@email]]]]
+          [= $ap [$journal:append $j $c2 {actor: 'htmx-demo', authority: 'demo'}]]
+          [$html-response [$contact-view $c2]]]]]]
+  $svc]

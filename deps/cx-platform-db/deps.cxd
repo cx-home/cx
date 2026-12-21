@@ -1,0 +1,57 @@
+[deps
+  [doc [#
+The repositories cx-platform-db builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+THIS ROW. Everything cx-platform-db builds on still lives in cx-private (RS-12:
+extraction is top-down; the day cx-core-data / cx-core-code / cx-platform-xap
+each release on their own, this row splits into one per repository). `module=`
+names the three registry/modules.cxd rows this repository's builtins register
+under (`db` kind=suite, `sql` and `redis` kind=backend; all ns=none — this
+repository provides no module namespace of its own, which §2 of the pin page
+allows for exactly this case). `v-fork=` is the V-fork commit cx-private's own
+head was built against (third_party/v), carried here because #1504 is an open
+bug in that fork's own DB.exec (sqlite), which sql_sqlite_d_cx_db_sqlite.v
+sits directly on top of.
+
+THE REAL-SERVER STEP MOVED IT (RULED: DBLANE-1). The real-server step grades this
+repository with a cx that carries the postgres and mysql engines, which only
+a front door builds; `make real-cx` builds it through the front door pinned
+here, with the commit under test as that front door's own cx-platform-db pin.
+The row names the front-door commit that first carries `db-lane-cx`, and
+the V-fork commit that front door is built against.
+
+Re-pinned 2026-10-04 (cx-private#1768; RULED: RS-7, RS-36): `module=` named
+`db sql redis`, this repository's OWN builtins, as if cx-private shipped them;
+cx's registry/modules.cxd names cx-platform-db as their home. What this row
+really pins is the front door's composition -- `make real-cx` builds the
+real-server cx through it (`make db-lane-cx`, a target only the front door
+carries) -- so `module=` names the repository itself (spec §2's fallback).
+The sha is unchanged: it is the front-door commit `real-cx` was proven on.
+#]]
+
+  [dep repo=cx-private
+       sha=d5dfc784ce65eb2af5f1bb7c77849869c5da8429
+       module='cx-private'
+       v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+]

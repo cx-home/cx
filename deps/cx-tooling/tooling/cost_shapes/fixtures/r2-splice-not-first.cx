@@ -1,0 +1,4 @@
+# R2 SPLICE-BUILD: an accumulator whose [?splice] is not the first member of the literal —
+# what is built is copied each step (4.4x a doubling, cx-private 2167).
+[?def lw-pacc pure ($i $n $acc) [?if [> $i $n] [then $acc] [else [$lw-pacc [+ $i 1] $n ($i, [?splice $acc])]]]]
+[$count [$lw-pacc 1 40 ()]]

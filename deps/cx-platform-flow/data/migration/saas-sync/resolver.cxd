@@ -1,0 +1,14 @@
+[; saas-sync/resolver.cxd — THE RESOLVER'S ROWS, declared once: each act the pipeline and the job
+   name, its address, and what its result declares (flow.md §4.27). job.cx attaches each row's
+   callable by name and runs under exactly these rows; `cx integration check` reads the same file
+   (`make integration-check`), so the record is checked under the resolver the job runs.
+   rows=true: the act's result carries rows= (the records it read or landed), which the lifecycle
+   stream carries and `cx integration runs` / `drift` read as the observed volume. ]
+[resolver
+  [act name='ledgerly/sync' resolved='sha2-256:ss01' effect=observe idempotent=true rows=true]
+  [act name='ledgerly/resources' resolved='sha2-256:ss08' effect=observe]
+  [act name='billing/contract' resolved='sha2-256:ss02' effect=observe]
+  [act name='billing/to-rows' resolved='sha2-256:ss03' pure=true]
+  [act name='warehouse/upsert' resolved='sha2-256:ss04' idempotent=true rows=true]
+  [act name='billing-dlq/park' resolved='sha2-256:ss05' idempotent=true]
+  [act name='revenue/publish' resolved='sha2-256:ss06' idempotent=true]]

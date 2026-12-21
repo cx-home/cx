@@ -1,0 +1,3 @@
+[?http-service on=http port=8080 name="viz-svc"
+   [resource [get "/hello"] [response status=200 body="world"]]
+   [resource [post "/echo"] [response status=200 [body $request/body]]]]

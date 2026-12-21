@@ -1,0 +1,67 @@
+{{- /*
+The release's CxStoreCluster: the operator moves the StatefulSet to it.
+cx-private#2036 S7 piece 7: with tls.enabled the same render keeps the
+<release>-tls Secret — a CA (kept across upgrades) and one node certificate for
+every pod under the headless service, localhost and 127.0.0.1 (kept until
+tls.rotation moves, then issued again under the same CA) — and names that
+certificate's fingerprint as spec.certSerial: the first 16 hex digits of the
+SHA-256 of its PEM, as a node reports it (store_cert_fingerprint). A node whose
+fingerprint is not the spec's gets a config reload, one node at a time, which
+re-reads the mounted certificate.
+*/ -}}
+{{- $pem := "" }}
+{{- if .Values.tls.enabled }}
+{{- $name := printf "%s-tls" .Release.Name }}
+{{- $old := lookup "v1" "Secret" .Release.Namespace $name | default dict }}
+{{- $rot := toString .Values.tls.rotation }}
+{{- $caCrt := dig "data" "ca.crt" "" $old | b64dec }}
+{{- $caKey := dig "data" "ca.key" "" $old | b64dec }}
+{{- if not (and $caCrt $caKey) }}
+{{- $ca := genCA (printf "%s-ca" .Release.Name) 3650 }}
+{{- $caCrt = $ca.Cert }}
+{{- $caKey = $ca.Key }}
+{{- end }}
+{{- $crt := dig "data" "tls.crt" "" $old | b64dec }}
+{{- $key := dig "data" "tls.key" "" $old | b64dec }}
+{{- $oldRot := dig "metadata" "annotations" "cx.dev/tls-rotation" "" $old }}
+{{- if not (and $crt $key (eq $oldRot $rot)) }}
+{{- $ca := buildCustomCert ($caCrt | b64enc) ($caKey | b64enc) }}
+{{- $hl := printf "%s-hl" .Release.Name }}
+{{- $alt := list (printf "*.%s-hl.%s.svc.cluster.local" .Release.Name .Release.Namespace) (printf "*.%s-hl.%s.svc" .Release.Name .Release.Namespace) (printf "*.%s-hl" .Release.Name) (printf "%s.%s.svc.cluster.local" $hl .Release.Namespace) "localhost" }}
+{{- $c := genSignedCert (printf "%s.%s.svc.cluster.local" $hl .Release.Namespace) (list "127.0.0.1") $alt 825 $ca }}
+{{- $crt = $c.Cert }}
+{{- $key = $c.Key }}
+{{- end }}
+{{- $pem = $crt }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: cxstore
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    cx.dev/tls-rotation: {{ $rot | quote }}
+type: Opaque
+data:
+  ca.crt: {{ $caCrt | b64enc | quote }}
+  ca.key: {{ $caKey | b64enc | quote }}
+  tls.crt: {{ $crt | b64enc | quote }}
+  tls.key: {{ $key | b64enc | quote }}
+---
+{{- end }}
+apiVersion: cx.dev/v1
+kind: CxStoreCluster
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: cxstore
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  version: {{ .Values.image.tag | quote }}
+  nodes: {{ .Values.replicas }}
+  {{- if .Values.tls.enabled }}
+  certSerial: {{ sha256sum $pem | trunc 16 | quote }}
+  {{- else if .Values.certSerial }}
+  certSerial: {{ .Values.certSerial | quote }}
+  {{- end }}

@@ -1,0 +1,16 @@
+[; db-cdc/evolve/change-v2.cxs — THE CHANGE SCHEMA'S SECOND VERSION (cx-home/cx-platform-reference#19):
+   schemas/change.cxs with one optional attribute added, `note` (a producer's free text on the
+   change). The verdict from the first version is derivable (additive-optional), so `cx job.cx
+   adopt` declares it on `cdc/changes` as version 2 with the derived [schema-lineage] claim and
+   moves the pipelines' out= to it; entries published under version 1 reach the warehouse group
+   through the stream's chain, restamped. ]
+[schema of=change mode=strict]
+[change
+ [attr schema::string [req] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [attr source::string [req] [enum inventory orders]]
+ [attr id::string [req] [min-length 1]]
+ [attr op::string [req] [enum create change delete retract]]
+ [attr version::string [req] [min-length 20]]
+ [attr change::string [req] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [attr record::string [req]]
+ [attr note::string [opt]]]

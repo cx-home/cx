@@ -1,0 +1,106 @@
+[# Section 9a — How cx is held to its word (cx-private 2127, slice S15; the
+   operator's 01:08 12-06 order). Counts, rules and links only. Every count is a
+   {{COUNT:…}} the guide build reads from the repository through
+   scripts/gen_site/site_counts.cx: none is typed here, and a count that cannot
+   be read stops the build. File extension .cxd — data-only source. #]
+
+[section id=held-to-its-word group='Repositories' n='9a' title='How cx is held to its word'
+
+  [intro
+    """What checks cx, in counts. The build that made this page counted each
+       number from the repository. None is typed."""]
+
+  [table
+    [tr [th 'What'] [th 'Count'] [th 'Counted from']]
+    [tr [td 'Conformance cases'] [td '{{COUNT:conformance-cases}}'] [td 'the `[case]` rows of every suite']]
+    [tr [td 'Conformance suites'] [td '{{COUNT:conformance-suites}}'] [td '`conformance/` here and in each pinned repository']]
+    [tr [td 'Published test corpora'] [td '{{COUNT:corpora}}'] [td '`scripts/conformance_suites.cxd`']]
+    [tr [td 'Corpus cases that pass'] [td '{{COUNT:corpora-pass}} of {{COUNT:corpora-cases}}'] [td 'the same file']]
+    [tr [td 'Examples in this guide that are replayed cases'] [td '{{COUNT:docs-examples}}'] [td 'the `[fixture]` and `[pair]` blocks of the sections']]
+    [tr [td 'Report card matches'] [td '{{COUNT:card-matches}}'] [td '[the report card](report-card.html)']]
+    [tr [td 'Report card rows'] [td '{{COUNT:card-rows}}'] [td 'the same page']]
+    [tr [td 'Named checks'] [td '{{COUNT:checks}}'] [td '`TEST_TARGETS` in the `Makefile`']]
+    [tr [td 'Fuzz harnesses'] [td '{{COUNT:fuzz-harnesses}}'] [td '`scripts/fuzz_*.cx`']]
+    [tr [td 'Approved specification documents'] [td '{{COUNT:spec-documents}}'] [td '`spec/03-approved/` here and in each pinned repository']]
+    [tr [td 'Words in them'] [td '{{COUNT:spec-words}}'] [td 'the same files']]]
+
+  [child id=held-conformance n='9a.1' title='Behavior is a case'
+    [body
+      """A conformance case states an input and the exact output: bytes, exit
+         code and error code. A suite is enforced unless its own header says
+         advisory and gives the reason, and `conformance/gates.cxd` lists every
+         advisory suite. An enforced case that fails stops the merge."""]
+    [body
+      """The published corpora run against the standard library: JSONTestSuite,
+         toml-test, the YAML test suite, the Unicode case mappings, the RE2
+         search tests and the CSV spectrum. Every case that does not pass has a
+         row naming its open issue, its recorded decision or the upstream
+         defect.
+         `make conformance-suites` refuses a run that differs from the
+         record."""]]
+
+  [child id=held-examples n='9a.2' title='Every example is replayed'
+    [body
+      """An example in this guide is a conformance case, cited by its id. The
+         guide build runs each one against the `cx` that builds the site and
+         prints what it printed. A changed output stops the build and names the
+         case."""]]
+
+  [child id=held-speed n='9a.3' title='Every speed claim is a row'
+    [body
+      """A speed, memory or parallel number in these docs sits in a sentence
+         that links [the report card](report-card.html) and equals a number of
+         a row there. `make docs-voice-check` refuses any other. Each row reads
+         one word:"""]
+    [table
+      [tr [th 'Word'] [th 'Rows']]
+      [tr [td 'ahead'] [td '{{COUNT:card-ahead}}']]
+      [tr [td 'parity'] [td '{{COUNT:card-parity}}']]
+      [tr [td 'behind'] [td '{{COUNT:card-behind}}']]
+      [tr [td 'not measured'] [td '{{COUNT:card-not-measured}}']]]
+    [body
+      """**ahead**: cx is better than the reference by more than the margin,
+         {{COUNT:card-margin-time}} on time and {{COUNT:card-margin-memory}} on
+         memory. **parity**: the two are inside the margin. **behind**: the
+         reference is better by more than the margin. **not measured**: the
+         row has no reading, and says why."""]
+    [body
+      """A row names its cx commit, its machine, its command and the version of
+         the tool it is measured against, and takes the middle of an odd number
+         of runs. A row that reads behind stays on the card. A reading that a
+         later one replaced stays too, marked superseded."""]
+    [body
+      """Each row names the machine it ran on. The card names
+         {{COUNT:card-machines}}: {{COUNT:card-machine-list}}."""]]
+
+  [child id=held-checks n='9a.4' title='A merge runs the checks'
+    [body
+      """A change merges after the checks that read its files pass on the
+         merged tree. `scripts/test_changed.sh` names the files each check
+         reads, and a check with no row there runs on every change. Four of
+         the checks:"""]
+    [table
+      [tr [th 'Check'] [th 'What it requires']]
+      [tr [td '`make check-backend-equality`'] [td 'Byte-equal answers from ten whole programs, every way cx runs code.']]
+      [tr [td '`make report-card-check`'] [td 'The report card page is the render of its data, and every graded row carries its provenance.']]
+      [tr [td '`make guide-snippets-check`'] [td 'Every cx example in the guide parses and runs.']]
+      [tr [td '`make reader-parity`'] [td 'The data reader and the program reader read every `.cxd` document the same way.']]]
+    [body
+      """The repository's {{COUNT:workflows}} workflow files name these
+         runners: {{COUNT:workflow-runners}}."""]]
+
+  [child id=held-fuzz n='9a.5' title='Fuzzing and security'
+    [body
+      """`scripts/fuzz_cx.cx` drives the parser, the buffered evaluator, the
+         streaming emitter and the canonical serializer with random bytes,
+         malformed text and oversized inputs. It fails on a crash, a leak or a
+         runaway time. Each finding is fixed with a regression case.
+         `SECURITY.md` has the security posture and how to report a
+         finding."""]]
+
+  [child id=held-spec n='9a.6' title='The specification'
+    [body
+      """The approved specification is in `spec/03-approved/` of this
+         repository and of each repository it pins. A commit that changes
+         the specification and the implementation together names a recorded
+         decision, or `make spec-freeze-gate` refuses it."""]]]

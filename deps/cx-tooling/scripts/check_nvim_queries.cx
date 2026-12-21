@@ -1,0 +1,39 @@
+# scripts/check_nvim_queries.cx — the Neovim plugin serves the tree-sitter
+# queries from its own runtime path (tooling/neovim/queries/cx/), so nothing
+# is copied into the user's site/ directory, where a stale copy would shadow
+# the plugin's. The plugin's copy is the grammar's queries byte for byte:
+# this check fails on a file present in one directory and not the other, or
+# on any byte that differs. `make sync-nvim-queries` refreshes the copy.
+#
+#   cx --allow-read --allow-write scripts/check_nvim_queries.cx   (write: stdout)
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?const SRC "tooling/tree-sitter-cx/queries/cx"]
+[?const DST "tooling/neovim/queries/cx"]
+
+[?def flat scope=private pure ($ss) [?for [in $s $ss] [in $x $s] [yield $x]]]
+[?def say scope=private impure ($s::string) [$io:write-line [$env:stdout] $s]]
+[?def base scope=private pure ($p::string) [$last [$strings:split $p "/"]]]
+[?def names scope=private impure ($dir::string)
+  [?for [in $p [$io:glob [$concat $dir "/*"]]] [yield [$base [$string $p]]]]]
+[?def missing scope=private impure ($from $dir::string)
+  [?for [in $n $from] [where [not [$io:exists [$concat $dir "/" $n]]]] [yield [$concat $dir "/" $n " is missing"]]]]
+
+[?let [= $src [$names SRC]]
+      [= $dst [$names DST]]
+      [= $diffs [$flat (
+         [$missing $src DST],
+         [$missing $dst SRC],
+         [?for [in $n $src]
+           [where [and [$io:exists [$concat DST "/" $n]]
+                       [not [= [$io:read-file [$concat SRC "/" $n]] [$io:read-file [$concat DST "/" $n]]]]]]
+           [yield [$concat DST "/" $n " differs from " SRC "/" $n]]])]]
+  [?if [> [$count $diffs] 0]
+    [then [?let [= $_l [?for [in $d $diffs] [yield [$say [$concat "check-nvim-queries: " $d]]]]]
+                [= $_s [$say "check-nvim-queries: FAIL — run 'make sync-nvim-queries'"]]
+            [$env:exit 1]]]
+    [else [?let [= $_s [$say [$concat "check-nvim-queries: OK — " DST " is " SRC " byte for byte (" [$string [$count $src]] " files)"]]]
+            [$env:exit 0]]]]]

@@ -1,0 +1,1 @@
+[?reduce $xs using=[?fn ($a $b) [+ $a $b]] init=0]

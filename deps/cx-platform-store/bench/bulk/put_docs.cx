@@ -1,0 +1,52 @@
+[; bench/bulk/put_docs.cx — cx-platform-store#26: N rows of the bulk-load shape landed into a store,
+   `put-docs` batches of B (with the alias orders/<id> per row), or one put-doc + set-alias per row.
+
+     URL=<store url> N=<rows> B=<batch> MODE=batch|row [ALIASES=0] [MEM=k] cx-columnar --allow-all put_docs.cx
+   MEM=k: every k batches, a full collection and the heap and RSS after it (the live set)
+
+   A row is cx-platform-reference bulk-load's: [row id= [customer] [total] [status] [updated_at]];
+   SHAPE=attrs puts the same values as attributes (cx-platform-store#29's comparison).
+   It prints one row: [bulk mode= n= b= wall-ms= rows-per-s=]; peak RSS is the caller's (time -l). ]
+
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/io' as=io]
+
+[?def doc-of impure ($i)
+  [?if [= [$env:var-or-default "SHAPE" "fields"] "attrs"]
+    [then [row id=[$string $i] customer=[?str "c{[$mod $i 9973]}"] total=[?str "{[$mod [* $i 37] 100000]}.{[$mod $i 100]}"]
+               status=[?if [= [$mod $i 3] 0] [then "paid"] [else "open"]] updated_at="2026-10-25T00:00:00Z"]]
+    [else [row id=[$string $i] [customer [?str "c{[$mod $i 9973]}"]] [total [?str "{[$mod [* $i 37] 100000]}.{[$mod $i 100]}"]]
+               [status [?if [= [$mod $i 3] 0] [then "paid"] [else "open"]]] [updated_at "2026-10-25T00:00:00Z"]]]]]
+
+[?def land-batch impure ($s $from $to)
+  [?let [= $ids [?to-array [$range $from $to]]]
+    [?if [= [$env:var-or-default "ALIASES" "1"] "0"]
+      [then [$store:put-docs $s [?to-sequence [?for [in $i $ids] [yield [$doc-of $i]]]]]]
+      [else [$store:put-docs $s [?to-sequence [?for [in $i $ids] [yield [$doc-of $i]]]]
+              {aliases: [?to-sequence [?for [in $i $ids] [yield [?str "orders/{$i}"]]]]}]]]]]
+
+[?def land-row impure ($s $i)
+  [?let [= $d [$doc-of $i]] [$store:set-alias $s [?str "orders/{$i}"] [$store:put-doc $s $d]]]]
+
+[?let [= $s [$store:open [$env:var-required "URL"]]]
+      [= $n [$str:to-int [$env:var-required "N"]]]
+      [= $b [$str:to-int [$env:var-required "B"]]]
+      [= $mode [$env:var-required "MODE"]]
+      [= $t0 [$time:monotonic-now]]
+      [= $x [?if [= $mode "batch"]
+              [then [?for [in $k [$range 0 [- [$idiv [+ $n [- $b 1]] $b] 1]]]
+                      [yield [?let [= $c [$count [$land-batch $s [+ [* $k $b] 1] [$min $n [* [+ $k 1] $b]]]]]
+                                   [= $m [?if [and [!= [$env:var-or-default "MEM" ""] ""] [= [$mod $k [$str:to-int [$env:var-or-default "MEM" "10"]]] 0]]
+                                           [then [?let [= $g [$prof:gc-trigger]] [= $snap [$prof:mem-snapshot]]
+                                                   [$io:write-line [$env:stdout] [?str "mem rows={[* [+ $k 1] $b]} heap-mb={[$idiv $snap@heap-bytes 1048576]} rss-mb={[$idiv $snap@rss-bytes 1048576]}"]]]]
+                                           [else null]]]
+                               $c]]]]
+              [else [?for [in $i [$range 1 $n]] [yield [$land-row $s $i]]]]]]
+      [= $c [$count $x]]
+      [= $t1 [$time:monotonic-now]]
+      [= $ms [$idiv [- $t1 $t0] 1000000]]
+  [bulk mode=$mode n=$n b=$b wall-ms=$ms rows-per-s=[$idiv [* $n 1000] [$max $ms 1]]]]

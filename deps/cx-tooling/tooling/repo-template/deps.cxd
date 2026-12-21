@@ -1,0 +1,26 @@
+[deps
+  [doc [#
+The repositories <REPO> builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is cx-private:spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+#]]
+]

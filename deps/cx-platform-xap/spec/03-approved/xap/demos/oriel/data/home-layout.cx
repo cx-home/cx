@@ -1,0 +1,21 @@
+[; spec/03-approved/xap/demos/oriel/data/home-layout.cx — the home page's
+   ARRANGEMENT AS DATA (P0-24, ux.md §4.1, W26 — the studio).
+
+   This is the BASE document. The CURRENT arrangement is this document folded
+   with the journaled layout commands (stream `layout:home`) — the studio's
+   five commands are ordinary typed commands, journaled and actor-stamped, and
+   the fold IS the amended surface doc: every journal entry also records the
+   folded document's content address (`doc=`), so "which arrangement did the
+   visitor see at time T" stays exact, per the render-input manifest's own
+   discipline (P0-15/P0-100).
+
+   A `[placed]` element carries (id, component); surface-level hints (P0-107)
+   ride `[hint name= value=]` children; placed children of a container
+   component follow. Component names resolve against home-components.cx —
+   placeable is a cascade-resolvable component name, never raw markup
+   (P0-105). ]
+
+[ux:layout
+  [placed id=hero component=hero]
+  [placed id=featured component=featured]
+  [placed id=depts component=departments]]

@@ -1,0 +1,223 @@
+# scripts/gen_guide/sql_tools_check.cx — the answers of the guide page "SQL tools over a cx
+# store" (cx-private#2122), a step of `make verify-playground-examples`.
+#
+# WHAT IT HOLDS. The page (docs-src/canonical/sections/18e-sql-tools.cxd) shows SQL statements
+# and, under each, what a SQL tool prints. This step builds the store repository's sample
+# (deps/cx-platform-store/examples/cxstore/pgwire-sample/seed.cx — the store the page tells the
+# reader to start), runs every statement the page shows through the store's SQL
+# (`[$store:sql]`, the same translation the listener serves) and requires:
+#
+#   a table      the column names and every cell the page prints, in the page's order
+#   a refusal    the message the page prints after `ERROR:`
+#
+# A refusal the page prints with no statement above it is held too: it has to be the message
+# the store gives for one of the statements in REFUSED below (r1, r2, ... in page order).
+#
+# and that the sample still is what the page says: run.sh carries the port, the database and
+# the user the page names, and every script the page names is in the sample.
+#
+# A statement whose printed answer is `permission denied` is decided by the listener's grants,
+# not by the SQL: it is counted as `wire` and held by the store repository's own listener tests.
+#
+# It refuses, by name: a page that is absent or shows no statement with its answer; a sample
+# that is absent (never skipped: an unchecked page is a failing page).
+#
+# Run (from the tree root; the make step passes the cx it built):
+#   cx --allow-all scripts/gen_guide/sql_tools_check.cx [--page=PATH] [--expect-named=ID,ID,...]
+#   --page=PATH          the page to read (default: the guide page above)
+#   --expect-named=IDS   the self-check: exit 0 only when the statements named as failing are
+#                        exactly IDS (q1, q2, ... and r1, r2, ... in page order; `sample` for the
+#                        sample facts).
+#                        scripts/gen_guide/sql_tools_check_cases/page.cxd is the planted page.
+# Prints one row per statement and a last line `sql-tools: N of N same, 0 differ`, or
+# `sql-tools: FAIL <id>: <why>` rows. Exit 0 all the same (or the self-check's set named
+# exactly), 1 otherwise, 2 usage or a missing input.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-platform/store' as=store]
+
+[?const PAGE "docs-src/canonical/sections/18e-sql-tools.cxd"]
+[?const SAMPLE "deps/cx-platform-store/examples/cxstore/pgwire-sample"]
+# a statement and the answer printed under it: [example lang=sql ... """SQL"""] [output """TEXT"""]
+[?const PAIR-RX [$re:compile "(?s)\\[example lang=sql[^\\n]*\\n\\s*\"\"\"(.*?)\"\"\"\\]\\s*\\[output\\s*\"\"\"(.*?)\"\"\"\\]"]]
+# a printed refusal, with or without a statement above it
+[?const REFUSAL-RX [$re:compile "(?s)\\[output\\s*\"\"\"(ERROR:  E_XSP[^\\n]*?)\"\"\"\\]"]]
+# the statements whose refusals the page may print without showing the statement
+[?const REFUSED ("SELECT name FROM customers WHERE name LIKE 'Ada%'",)]
+[?const SCRIPT-RX [$re:compile "`(run[a-z-]*\\.sh)`"]]
+
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+
+# opt: the value of --NAME=VALUE among the arguments, else $d.
+[?def opt scope=public ($argv $name $d)
+  [?let [= $p [$concat "--" $name "="]]
+        [= $hits [?for [in $a $argv] [where [$strings:starts-with [$string $a] $p]]
+                   [yield [$strings:slice [$string $a] [+ [$strings:length $p] 1] [$strings:length [$string $a]]]]]]
+    [?if [$empty $hits] [then $d] [else [$first $hits]]]]]
+
+[?def member scope=public ($xs $x) [not [$empty [?for [in $y $xs] [where [= [$string $y] [$string $x]]] [yield $y]]]]]
+
+# lines-of: the lines of a text that are not blank, as written.
+[?def lines-of scope=public ($s)
+  [?to-array [?for [in $l [$strings:split-lines [$string $s]]] [where [not [= [$strings:trim $l] ""]]] [yield $l]]]]
+
+# one-line: a statement as one line, without its closing `;`.
+[?def one-line scope=public ($sql)
+  [$strings:trim-end-chars
+    [$strings:join [?to-array [?for [in $l [$lines-of $sql]] [yield [$strings:trim $l]]]] " "]
+    ";"]]
+
+# cells: the cells of one printed table line, joined by one bar.
+[?def cells scope=public ($line)
+  [$strings:join [?to-array [?for [in $c [$strings:split [$string $line] "|"]] [yield [$strings:trim $c]]]] "|"]]
+
+[?def rule-line scope=public ($l)
+  [and [$strings:starts-with [$strings:trim $l] "-"]
+       [= [$strings:trim-end-chars [$strings:trim $l] "-+"] ""]]]
+
+# printed: the page's table as lines of bar-joined cells — the header, then each row.
+[?def printed scope=public ($text)
+  [$strings:join [?to-array [?for [in $l [$lines-of $text]] [where [not [$rule-line $l]]] [yield [$cells $l]]]] "\n"]]
+
+# answered: the store's rows in the same shape — the column names, then each row's values.
+[?def answered scope=public ($rows)
+  [?if [$empty $rows]
+    [then ""]
+    [else [$strings:join
+      [?to-array [$concat-seqs
+        (([$strings:join [?to-array [?for [in $a [$attrs [$first $rows]]] [yield [$string $a@name]]]] "|"],),
+         [?to-array [?for [in $r $rows]
+           [yield [$strings:join [?to-array [?for [in $a [$attrs $r]] [yield [$string $a]]]] "|"]]]])]]
+      "\n"]]]]
+
+[?def concat-seqs scope=public ($pair)
+  [?for [in $part $pair] [in $x $part] [yield $x]]]
+
+# check-pair: one statement and its printed answer; returns [row id= kind= why=] ('' = the same).
+[?def check-pair scope=public impure ($s $id $sql $text)
+  [?let [= $q [$one-line $sql]]
+        [= $want [$strings:trim [$string $text]]]
+    [?match $want
+      [when [$strings:starts-with $want "ERROR:  permission denied"]
+        [row id=$id kind="wire" why=""]]
+      [when [$strings:starts-with $want "ERROR:"]
+        [?let [= $msg [$strings:trim [$strings:slice $want 7 [$strings:length $want]]]]
+              [= $r [$store:sql $s $q]]
+              [= $got [?match $r [case [err$e] [$string $e@message]] [else ""]]]
+          [row id=$id kind="refusal"
+               why=[?match $got
+                     [when [= $got ""] "the page prints a refusal and the store answered the statement"]
+                     [when [not [= $got $msg]] [$concat "the store refuses with: " $got]]
+                     [else ""]]]]]
+      [else
+        [?let [= $r [$store:sql $s $q]]
+          [?match $r
+            [case [err$e] [row id=$id kind="table" why=[$concat "the store refuses the statement: " [$string $e@message]]]]
+            [else [?let [= $got [$answered [?to-array $r]]]
+                        [= $exp [$printed $want]]
+                    [row id=$id kind="table"
+                         why=[?if [= $got $exp] [then ""]
+                               [else [$concat "the store answers " [$strings:join [$strings:split $got "\n"] " / "]
+                                              " — the page prints " [$strings:join [$strings:split $exp "\n"] " / "]]]]]]]]]]]]]
+
+# sample-why: '' when the sample is what the page says, else the first thing that is not.
+[?def sample-why scope=public impure ($page-text)
+  [?let [= $run [$io:read-file [$path:join SAMPLE "run.sh"]]]
+        [= $names [$distinct [?to-array [?for [in $m [$re:find-all SCRIPT-RX $page-text]] [yield [$string [$re:group $m 1]]]]]]]
+        [= $gone [?to-array [?for [in $n $names] [where [not [$io:is-file [$path:join SAMPLE $n]]]] [yield $n]]]]
+    [?match $run
+      [when [not [$empty $gone]]
+        [$concat "the page names " [$first $gone] " and the sample (" SAMPLE ") has no such script"]]
+      [when [and [$strings:contains $page-text "port=55432"] [not [$strings:contains $run "PGPORT:-55432"]]]
+        "the page says port 55432 and run.sh's default port is another"]
+      [when [and [$strings:contains $page-text "dbname=sample"] [not [$strings:contains $run "[store name=\"sample\""]]]
+        "the page says database sample and run.sh serves another name"]
+      [when [and [$strings:contains $page-text "user=reader"] [not [$strings:contains $run "[user name=reader"]]]
+        "the page says user reader and run.sh declares another"]
+      [else ""]]]]
+
+[?def same-set scope=public ($a $b)
+  [and [= [$count $a] [$count $b]]
+       [$empty [?for [in $x $a] [where [not [$member $b $x]]] [yield $x]]]]]
+
+[?let
+  [= $argv [$env:argv]]
+  [= $page [$opt $argv "page" PAGE]]
+  [= $expect [$opt $argv "expect-named" ""]]
+  [= $cxbin [$env:executable-path]]
+  [?match $page
+    [when [not [$io:is-file $page]]
+      ([$cry [$concat "sql-tools: no page: " $page " is absent — the page and its statements are what this step reads"]],
+       [$env:exit 1])]
+    [when [not [$io:is-file [$path:join SAMPLE "seed.cx"]]]
+      ([$cry [$concat "sql-tools: no sample at " SAMPLE " — `make deps-sync` fetches the store repository; "
+                      "the page's statements were not run, so the step fails"]],
+       [$env:exit 1])]
+    [else [?let
+      [= $text [$io:read-file $page]]
+      [= $pairs [?to-array [$re:find-all PAIR-RX $text]]]
+      [= $_n [?if [$empty $pairs]
+               [then ([$cry [$concat "sql-tools: " $page " shows no statement with its answer — "
+                                     "an [example lang=sql] followed by its [output]"]],
+                      [$env:exit 1])]
+               [else 0]]]
+      [= $tmp [$io:temp-dir "cx-sql-tools-check-"]]
+      [= $url [$concat "file://" [$path:join $tmp "store"]]]
+      [= $seed [$process:run ($cxbin, "--allow-read", "--allow-write", "--allow-env", [$path:join SAMPLE "seed.cx"], $url) timeout-ms=600000]]
+      [= $_s [?match $seed
+               [case [err$e] ([$cry [$concat "sql-tools: the sample's seed.cx did not start: " [$string $e@message]]], [$env:exit 1])]
+               [when [not [= [$string $seed@exit-code] "0"]]
+                 ([$cry [$concat "sql-tools: the sample's seed.cx failed (exit " [$string $seed@exit-code] "): " [$string $seed@stderr]]], [$env:exit 1])]
+               [else 0]]]
+      [= $s [$store:open $url]]
+      [= $_h [$say [$concat "sql-tools: " $page " — " [$string [$count $pairs]] " statement(s) with an answer, run on the sample store"]]]
+      [= $rows [?to-array [?for [in $i [$range 1 [$count $pairs]]]
+                 [yield [?let [= $m [$nth $pairs $i]]
+                              [= $id [$concat "q" [$string $i]]]
+                              [= $r [$check-pair $s $id [$string [$re:group $m 1]] [$string [$re:group $m 2]]]]
+                              [= $_p [$say [$concat "  " [$strings:pad-end $id 5 " "] [$strings:pad-end [$string $r@kind] 9 " "]
+                                                    [?if [= [$string $r@why] ""]
+                                                      [then [?if [= [$string $r@kind] "wire"] [then "held by the listener's own tests"] [else "same"]]]
+                                                      [else "FAIL"]]
+                                                    "  " [$one-line [$string [$re:group $m 1]]]]]]
+                          $r]]]]]
+      [= $shown [?to-array [?for [in $m $pairs] [yield [$strings:trim [$string [$re:group $m 2]]]]]]]
+      [= $lone [?to-array [?for [in $m [$re:find-all REFUSAL-RX $text]]
+                 [where [not [$member $shown [$strings:trim [$string [$re:group $m 1]]]]]]
+                 [yield [$strings:trim [$string [$re:group $m 1]]]]]]]
+      [= $gives [?to-array [?for [in $q REFUSED]
+                  [yield [?let [= $r [$store:sql $s $q]]
+                           [?match $r [case [err$e] [$concat "ERROR:  " [$string $e@message]]] [else ""]]]]]]]
+      [= $lone-rows [?to-array [?for [in $i [$range 1 [$count $lone]]]
+                      [yield [?let [= $l [$nth $lone $i]]
+                                   [= $id [$concat "r" [$string $i]]]
+                                   [= $why [?if [$member $gives $l] [then ""]
+                                             [else "the store gives this refusal for none of the check's REFUSED statements"]]]
+                                   [= $_p [$say [$concat "  " [$strings:pad-end $id 5 " "] [$strings:pad-end "refusal" 9 " "]
+                                                         [?if [= $why ""] [then "same"] [else "FAIL"]] "  " $l]]]
+                               [row id=$id kind="refusal" why=$why]]]]]]
+      [= $_c [$store:close $s]]
+      [= $_rm [$io:remove-tree $tmp]]
+      [= $sw [$sample-why $text]]
+      [= $_sp [$say [$concat "  " [$strings:pad-end "sample" 14 " "] [?if [= $sw ""] [then "same"] [else "FAIL"]]
+                             "  " SAMPLE]]]
+      [= $all [?to-array [$concat-seqs ($rows, $lone-rows, ([row id="sample" kind="sample" why=$sw],))]]]
+      [= $bad [?to-array [?for [in $r $all] [where [not [= [$string $r@why] ""]]] [yield $r]]]]
+      [= $_b [?to-array [?for [in $r $bad] [yield [$say [$concat "sql-tools: FAIL " [$string $r@id] ": " [$string $r@why]]]]]]]
+      [= $_t [$say [$concat "sql-tools: " [$string [- [$count $all] [$count $bad]]] " of " [$string [$count $all]]
+                            " same, " [$string [$count $bad]] " differ"]]]
+      [?if [= $expect ""]
+        [then [$env:exit [?if [$empty $bad] [then 0] [else 1]]]]
+        [else [?let [= $want [?to-array [?for [in $x [$strings:split $expect ","]] [where [not [= [$strings:trim $x] ""]]] [yield [$strings:trim $x]]]]]
+                    [= $got [?to-array [?for [in $r $bad] [yield [$string $r@id]]]]]
+                    [= $ok [$same-set $want $got]]
+                    [= $_e [$say [$concat "sql-tools-selfcheck: " [$string [$count $got]] " of " [$string [$count $all]] " named"
+                                          [?if $ok [then " — exactly the planted ones"]
+                                            [else [$concat " — WANTED " [$strings:join $want " "] ", NAMED " [$strings:join $got " "]]]]]]]
+                [$env:exit [?if $ok [then 0] [else 1]]]]]]]]]]

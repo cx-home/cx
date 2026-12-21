@@ -1,0 +1,2 @@
+[?def helper () 1]
+[?def main () [$helper]]

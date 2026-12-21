@@ -1,0 +1,12 @@
+[; the reference [answers …] document for data/skeletons/on-change-check.cxd
+   (composition.md §3.10; flow-182). The binder is `fill`'s `opts.as`. ]
+[answers
+  [stream "acts"]
+  [act 'orders/set-status']
+  [subject order]
+  [changed status]
+  [to-value "submitted"]
+  [check-act 'credit/check']
+  [result-field rating]
+  [result-value "good"]
+  [then-act 'orders/release']]

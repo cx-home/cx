@@ -1,0 +1,12 @@
+[flow name="onboarding" stall-after=10d
+  [args [account::string] [owner::string] [plan::string]]
+  [step name="open"
+        [do 'accounts/open' [account $args/account] [owner $args/owner] [plan $args/plan]]]
+  [step name="verify" by=:principal to=role:compliance deadline=2d
+        [do 'accounts/verify' [account $args/account] [evidence]]
+        [escalate [to role:compliance-lead within=1d]]]
+  [step name="activate" pivot=true [do 'accounts/activate' [account $args/account]]]
+  [step name="provision" by=:agent deadline=1h
+        [bounds [count 3] [spend 200 currency=USD]]
+        [do 'accounts/provision' [account $args/account] [plan $args/plan]]]
+  [step name="welcome" [do 'notify/tell' [to $args/owner] [about $args/account]]]]

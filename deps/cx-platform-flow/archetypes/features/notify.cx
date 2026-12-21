@@ -1,0 +1,27 @@
+# archetypes/features/notify.cx — the `notify/…` acts the flow archetypes bind (flow.md §4.29).
+# A STAND-IN for the standard feature set's notify verbs: the set is authored and
+# published elsewhere (xap_feature_distribution_market.md §9 item 10), so the
+# archetypes are graded here against this act surface — the same names, fields
+# and [compensates]/[idempotent] declarations a tenant's composed grammar
+# carries. Each act answers its record; nothing here reaches a real system.
+
+[?def send scope=public impure [effects [write]] [compensates retract] [idempotent] [returns element]
+  ($order::string)
+  [sent order=$order]]
+
+[?def retract scope=public impure [effects [write]] [returns element]
+  ($order::string)
+  [retracted order=$order]]
+
+[?def tell scope=public impure [effects [write]] [compensates untell] [idempotent] [returns element]
+  ($to::string $about::string)
+  [told to=$to about=$about]]
+
+[?def untell scope=public impure [effects [write]] [returns element]
+  ($to::string $about::string)
+  [untold to=$to about=$about]]
+
+[fn-doc name=send scope=public purity=impure [summary """Send the notification about an order to its customer."""]]
+[fn-doc name=retract scope=public purity=impure [summary """Retract a notification send queued (the compensator of notify/send)."""]]
+[fn-doc name=tell scope=public purity=impure [summary """Notify a party (to) about a subject (about)."""]]
+[fn-doc name=untell scope=public purity=impure [summary """Send the correction for a notification tell sent (the compensator of notify/tell)."""]]

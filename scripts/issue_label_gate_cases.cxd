@@ -4,11 +4,12 @@ scripts/issue_label_gate_cases.cxd — issue-label-gate's case table (#1781,
 RULED: STREAM-1; the owner's MS-1, NOVER-1, LGATE-1). `cx scripts/issue_label_gate.cx --self-test`
 grades every case offline on PLANTED GitHub answers: each [issues repo=] is
 the JSON of that repository's open issues. The release is the root's
-release= (a made-up one, so the table carries no real version; its next minor
-and Backlog are the other two milestones) and the cutoff NOVER-1's hour.
+release= (a made-up one, so the table carries no real version); the other
+milestones are Backlog and the operator's planning milestones 1.0 / 1.1 / 2.0
+(12-07), and the cutoff is NOVER-1's hour.
 
 want= is every refusal the gate must make, space-separated, in order:
-  m:<repo>#N   an open issue on none of <release> / <next minor> / Backlog
+  m:<repo>#N   an open issue on none of <release> / 1.0 / 1.1 / 2.0 / Backlog
                (no milestone, or another one)
   t:<repo>#N   an open issue created after the cutoff whose title or body
                names a version of the release's line (v<major>.<n> or
@@ -24,9 +25,25 @@ want='' is a case the gate passes.
   [; m: the milestone is the release (MS-1) ]
   [case id=m-release want=''
     [issues repo=cx-private '[{"number": 1790, "created_at": "2026-10-03T01:00:00Z", "title": "x", "labels": [], "milestone": {"title": "v7.7"}}]']]
-  [case id=m-next-and-backlog want=''
+  [case id=m-backlog want=''
+    [issues repo=cx-platform-xap '[{"number": 5, "created_at": "2026-09-01T00:00:00Z", "title": "y", "labels": [], "milestone": {"title": "Backlog"}}]']]
+  [; m: the operator's planning milestones (re-organized 2026-12-07, 19:46 ET: 1.0 took the next
+     minor's place, beside 1.1 and 2.0) are milestones an open issue may sit on; they are names,
+     not derived from the release ]
+  [case id=m-planning-milestones want=''
+    [issues repo=cx-private '[{"number": 2130, "created_at": "2026-09-01T00:00:00Z", "title": "x", "labels": [], "milestone": {"title": "1.0"}},
+                              {"number": 2131, "created_at": "2026-09-01T00:00:00Z", "title": "y", "labels": [], "milestone": {"title": "1.1"}},
+                              {"number": 2132, "created_at": "2026-09-01T00:00:00Z", "title": "z", "labels": [], "milestone": {"title": "2.0"}}]']
+    [issues repo=cx-platform-shell '[{"number": 7, "created_at": "2026-09-01T00:00:00Z", "title": "x", "labels": [], "milestone": {"title": "1.0"}}]']]
+  [; m: the next minor of the release is no longer a milestone (no repository carries it since
+     the 12-07 re-organization), and an unknown milestone or a near miss of a planning one is refused ]
+  [case id=m-old-next-minor-and-unknown want='m:cx-platform-xap#4 m:cx-platform-xap#6 m:cx-platform-xap#7 m:cx-platform-xap#8 m:cx-platform-xap#9 m:cx-platform-xap#10'
     [issues repo=cx-platform-xap '[{"number": 4, "created_at": "2026-09-01T00:00:00Z", "title": "x", "labels": [], "milestone": {"title": "v7.8"}},
-                                   {"number": 5, "created_at": "2026-09-01T00:00:00Z", "title": "y", "labels": [], "milestone": {"title": "Backlog"}}]']]
+                                   {"number": 6, "created_at": "2026-09-01T00:00:00Z", "title": "x", "labels": [], "milestone": {"title": "someday"}},
+                                   {"number": 7, "created_at": "2026-09-01T00:00:00Z", "title": "x", "labels": [], "milestone": {"title": "v1.0"}},
+                                   {"number": 8, "created_at": "2026-09-01T00:00:00Z", "title": "x", "labels": [], "milestone": {"title": "1.2"}},
+                                   {"number": 9, "created_at": "2026-09-01T00:00:00Z", "title": "x", "labels": [], "milestone": {"title": "1.0 "}},
+                                   {"number": 10, "created_at": "2026-09-01T00:00:00Z", "title": "x", "labels": [], "milestone": {"title": "cxstore Phase 1"}}]']]
   [; m: a board is off the milestone (AUDIT-1018 C (a)); its label exempts it, another label does not ]
   [case id=m-board-off-milestone want='m:cx-private#1795'
     [issues repo=cx-private '[{"number": 1591, "created_at": "2026-09-20T00:00:00Z", "title": "repo split board", "labels": [{"name": "v0.18"}, {"name": "board"}], "milestone": null},
@@ -66,12 +83,15 @@ want='' is a case the gate passes.
                               {"number": 1961, "created_at": "2026-10-17T01:00:00Z", "title": "a planted tag: version-literal-ok", "body": "the v7.7.0 tag", "milestone": {"title": "v7.7"}},
                               {"number": 1962, "created_at": "2026-10-17T01:00:00Z", "title": "x", "body": "line one\\nv7.7: line two", "milestone": {"title": "v7.7"}},
                               {"number": 1963, "created_at": "2026-10-17T01:00:00Z", "title": "before 7.7.1", "body": "", "milestone": {"title": "v7.7"}}]']]
+  [; t: a planning milestone does not excuse a version in the text after NOVER-1 ]
+  [case id=t-after-on-planning-milestone want='t:cx-private#2133'
+    [issues repo=cx-private '[{"number": 2133, "created_at": "2026-12-07T23:00:00Z", "title": "after v7.7: the next thing", "body": "", "milestone": {"title": "1.0"}}]']]
   [case id=t-body-null want=''
     [issues repo=cx-private '[{"number": 1952, "created_at": "2026-10-16T01:00:00Z", "title": "x", "body": null, "milestone": {"title": "v7.7"}}]']]
   [case id=t-created-at-null-is-judged want='t:cx-private#1953'
-    [issues repo=cx-private '[{"number": 1953, "created_at": null, "title": "v7.8 later", "milestone": {"title": "v7.8"}}]']]
+    [issues repo=cx-private '[{"number": 1953, "created_at": null, "title": "v7.8 later", "milestone": {"title": "1.0"}}]']]
   [case id=t-created-at-offset-is-judged want='t:cx-private#1954'
-    [issues repo=cx-private '[{"number": 1954, "created_at": "2026-10-03T01:00:00+02:00", "title": "v7.8 later", "milestone": {"title": "v7.8"}}]']]
+    [issues repo=cx-private '[{"number": 1954, "created_at": "2026-10-03T01:00:00+02:00", "title": "v7.8 later", "milestone": {"title": "1.0"}}]']]
   [case id=m-and-t-in-order want='m:cx-examples#9 t:cx-examples#8'
     [issues repo=cx-examples '[{"number": 8, "created_at": "2026-10-16T02:00:00Z", "title": "v7.7 x", "milestone": {"title": "v7.7"}},
                                {"number": 9, "created_at": "2026-09-01T00:00:00Z", "title": "x", "milestone": null}]']]
@@ -81,13 +101,27 @@ want='' is a case the gate passes.
      order: the key, why, the issue's title and the fix. ]
   [case id=line-m-names-milestone-and-fix want='m:cx-private#1802'
     [issues repo=cx-private '[{"number": 1802, "created_at": "2026-09-01T00:00:00Z", "title": "a parked thing", "milestone": {"title": "store phase 1"}}]']
-    [line "issue-label-gate: REFUSED m:cx-private#1802 -- on the milestone 'store phase 1', not one of v7.7 / v7.8 / Backlog (MS-1): 'a parked thing' -- fix: gh issue edit 1802 --repo cx-home/cx-private --milestone v7.7 (or v7.8, or Backlog)"]]
+    [line "issue-label-gate: REFUSED m:cx-private#1802 -- on the milestone 'store phase 1', not one of v7.7 / 1.0 / 1.1 / 2.0 / Backlog (MS-1): 'a parked thing' -- fix: gh issue edit 1802 --repo cx-home/cx-private --milestone v7.7 (or 1.0, 1.1, 2.0, or Backlog)"]]
   [case id=line-m-none want='m:cx-platform-xap#6'
     [issues repo=cx-platform-xap '[{"number": 6, "created_at": "2026-09-01T00:00:00Z", "title": "the umbrella panics", "milestone": null}]']
-    [line "issue-label-gate: REFUSED m:cx-platform-xap#6 -- on no milestone, not one of v7.7 / v7.8 / Backlog (MS-1): 'the umbrella panics' -- fix: gh issue edit 6 --repo cx-home/cx-platform-xap --milestone v7.7 (or v7.8, or Backlog)"]]
+    [line "issue-label-gate: REFUSED m:cx-platform-xap#6 -- on no milestone, not one of v7.7 / 1.0 / 1.1 / 2.0 / Backlog (MS-1): 'the umbrella panics' -- fix: gh issue edit 6 --repo cx-home/cx-platform-xap --milestone v7.7 (or 1.0, 1.1, 2.0, or Backlog)"]]
   [case id=line-t-names-the-version want='t:cx-private#1955'
     [issues repo=cx-private '[{"number": 1955, "created_at": "2026-10-16T03:00:00Z", "title": "the runner failed", "body": "first seen on v7.7", "milestone": {"title": "v7.7"}}]']
     [line "issue-label-gate: REFUSED t:cx-private#1955 -- created 2026-10-16T03:00:00Z, after NOVER-1, and names the version 'v7.7' in its title or body (the milestone carries the release): 'the runner failed' -- fix: gh issue edit 1955 --repo cx-home/cx-private --title/--body without the version"]]
+
+  [; FILING (merge-speed-a, 12-11): the same NOVER-1 test on an issue's text
+     BEFORE it is filed — `make issue-text-check TITLE='…' BODY=<file>` runs
+     `issue_label_gate.cx --text <title> <body-file>`, so an agent reads the
+     refusal at filing time, not a merge gate hours later (a store issue whose
+     text named a version reddened this gate inside TRAIN 478). Each
+     [text-case] grades the one line the check prints. ]
+  [text-case id=text-version-in-body title='the runner failed' body='first seen on v7.7.0 after the pin' want="issue-text: REFUSED -- names the version 'v7.7.0' in its title or body (NOVER-1: the milestone carries the release): 'the runner failed' -- file it with the version taken out"] [; version-literal-ok ]
+  [text-case id=text-version-in-title title='v7.7 seal rows grow' body='the seal job reads 8 MB'
+    want="issue-text: REFUSED -- names the version 'v7.7' in its title or body (NOVER-1: the milestone carries the release): 'v7.7 seal rows grow' -- file it with the version taken out"]
+  [text-case id=text-bare-dotted title='7.7.1 broke the reader' body=''
+    want="issue-text: REFUSED -- names the version '7.7.1' in its title or body (NOVER-1: the milestone carries the release): '7.7.1 broke the reader' -- file it with the version taken out"]
+  [text-case id=text-third-party-and-address title='needs Python 3.12 and TLS 1.3' body='binds 127.0.0.1:29612; another major v8.1 is not this line'
+    want="issue-text: OK -- 'needs Python 3.12 and TLS 1.3' names no version of this line (NOVER-1)"]
 
   [; A read that failed (exit 2) is the ENVIRONMENT, not a milestone refusal:
      its own sentence, so an unreachable GitHub (no gh, no auth, no network)

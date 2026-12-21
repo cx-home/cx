@@ -1,0 +1,22 @@
+[; scheduled-batch/runner.cx — THE SCHEDULE, bound: the standalone runner (`cx flow serve
+   runner.cx`, flow.md §4.23) that starts the job at every cron occurrence — 06:00 UTC, Monday to
+   Friday. The row is §4.24's one binding shape: kind=schedule with cron= (cx-platform-flow#19);
+   start= is job.flow.cx's Tier-1 address, fetched from [docs …] and verified against it at boot.
+
+   The PAYLOAD is the occurrence (cx-platform-flow#25): job.flow.cx declares
+   [args [occurrence::string]], so each run starts with the instant it serves, and its `day` step
+   works out the business day from it. The nonce is the same occurrence instant (§4.25): the
+   LATEST occurrence at or before the tick, so every tick inside one occurrence re-issues the same
+   start — a live run RESUMES, a finished one answers deduped — and a runner that was down starts
+   the latest missed occurrence when it boots, carrying THAT occurrence. The courier ticks every
+   200ms; nothing here arms a sched timer, so nothing waits on one.
+
+   The journal holds the runs; the scenario keeps it beside the batch's own store
+   (../.work/scheduled-batch/). The acts are batch.cx's, through acts.cx. ]
+[runner name="daily-sales-report"
+  [journal url="file://../.work/scheduled-batch/flow"]
+  [docs url="file://."]
+  [env 'acts.cx']
+  [ingress bind="127.0.0.1:18692"]
+  [on kind=schedule cron=:todo start=:todo as=service:daily-sales-report]
+  [courier every=200ms]]

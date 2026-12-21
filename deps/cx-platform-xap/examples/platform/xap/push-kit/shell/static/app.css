@@ -1,0 +1,6 @@
+body { font-family: system-ui, -apple-system, sans-serif; max-width: 640px; margin: 2em auto; padding: 0 16px; line-height: 1.5; color: #222; }
+.box { border: 1px solid #ddd; border-radius: 6px; padding: 0.5em 1em 1em; margin: 1em 0; }
+.meta { color: #555; }
+button, input { font-size: 1em; padding: 0.4em 0.6em; margin: 0.2em 0; }
+input { display: block; width: 100%; box-sizing: border-box; }
+@media (prefers-color-scheme: dark) { body { background: #111; color: #eee; } .box { border-color: #444; } .meta { color: #aaa; } }

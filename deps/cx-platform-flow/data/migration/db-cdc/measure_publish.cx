@@ -1,0 +1,21 @@
+[; db-cdc/measure_publish.cx MODE N — the publish path measure.cx times (cx-home/cx-platform-reference#19,
+   schema_evolution_on_streams.md §10's PERF-EVID): N change events, each stamped with
+   schemas/change.cxs's address, published one by one on `cdc/changes` in a fresh fabric over the
+   file:// store at $PUB_DIR. MODE `undeclared`: the stream is not declared, so publish appends as it
+   always has (the current publish figure). MODE `declared`: the stream is declared with the schema
+   first, so every publish also reads the event's `schema=` and checks it against the stream's
+   recorded versions (fabric.md §9.3). It prints [published mode= events=]. ]
+
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib './transform.cx' as=t]
+
+[?def main impure ($mode $n)
+  [todo about=main why="what `main` answers in the reference app" like=db-cdc]]
+
+[?let [= $argv [?to-sequence [$env:argv]]]
+  [$main [?else [$nth $argv 2] 'undeclared'] [$str:to-int [?else [$nth $argv 3] '1000']]]]

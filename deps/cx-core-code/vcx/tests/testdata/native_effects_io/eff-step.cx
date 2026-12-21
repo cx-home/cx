@@ -1,0 +1,17 @@
+[; cx-private#2047 census item J, fasta's shape without its tables: an impure def passes a [?fn] literal to a pure
+   def that folds lines through it — the literal's body (an io:write-string over a captured handle) runs where the
+   fold calls its parameter. `cx eff-step.cx` writes 1000 lines, then the count. ]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+
+[?def fold-lines ($n $step $init)
+  [?reduce [$range 1 $n] [using [?fn ($acc $i) [$step $acc [?str "line {$i} of the step\n"]]]] [init $init]]]
+
+[?def write impure ($path $n)
+  [?let [= $out [$io:open $path "w"]]
+    [?do [$fold-lines $n [?fn ($_ $line) [$io:write-string $out $line]] null]
+         [$io:close $out]]]]
+
+[?def say impure ($n) [$env:write-line [?str "wrote {$n} lines"]]]
+
+[?do [$write "/dev/stdout" 1000] [$say 1000] [$env:exit 0]]

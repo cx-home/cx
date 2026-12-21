@@ -1,0 +1,68 @@
+[; reference/connectors/crm-rest/deploy/sandbox.cx — THE SANDBOX DEPLOYMENT of
+   the crm-rest package: a `[deployment]` document spelled as connector.md
+   §4.6 spells a binding (RULED: 1466-a, 1430-f).
+
+   Every row is a fact about THIS deployment and none is a fact about the CRM:
+   the base URL (the in-tree mock on loopback), the token endpoint, the
+   credential HANDLES, the two budgets of §4.3, the retry envelope, the token
+   skew. deploy/production.cx is the same package under a different set of
+   facts; the feature document is byte-identical under both (I-2).
+
+   A CREDENTIAL VALUE IS IN NO DOCUMENT (I-5). `handle=` names where the value
+   lives, and the value is resolved at the effect point for one request, through
+   cx-platform/secrets' one resolve seam (connector.md §4.2 step 3; RULED:
+   SEC-1), and never rendered. The `[secrets]` row is that custody: a `sealed`
+   provider named `crm` — the handle `handle:crm/sandbox/north-client` is
+   provider `crm`, path `sandbox/north-client` — whose store is one
+   `[sealed-store]` document each value sealed AES-256-GCM under a master key
+   only the client holds (here, the variable CX_SANDBOX_MASTER_KEY names it;
+   scenario/run.sh seals the four values with `cx secrets put`). The `[authz]`
+   row is the seam's PEP basis: this deployment grants the connector module
+   `secrets:resolve` over `handle:crm/sandbox`, and nothing else (the
+   `[signature s]` is the in-memory tier's recorded marker, authz.md §3.1). A
+   `client-id=` is the tenant's public client identifier, which the token
+   grant sends beside the handle's secret; it is not a credential.
+
+   TWO TENANTS, NEVER CONFLATED (§4.1, §4.3). Each carries its own credential
+   handles, its own budget on crm-api (tenant-south is the smaller one, 60 a
+   minute) and — because `open` is per (deployment, feature, tenant) — its own
+   token cache and its own `[?rate-limit]` key `crm-rest/crm-api/<tenant>`.
+   The gateway's own `[budget]` is the VENDOR's window, spent by every tenant
+   the host process serves.
+
+   `allow-insecure=true` is the loopback allowance the machine-token grant
+   needs to speak plain http to 127.0.0.1; production has none, because its
+   URLs are https. The journal is a `file://` chain under the scenario's
+   `./var`: the XAP host binds its audit sink there, so the outbound and
+   `[secret-resolved]` records outlive the host and are read back after it
+   exits (scenario/audit.cx; RULED: KIT4-1). ]
+[deployment name=crm-rest-sandbox
+ [runtime
+  [journal url='file://./var/sandbox/acts' stream=acts]
+  [secrets
+   [provider name=crm kind=sealed path='./var/crm-sandbox.sealed' key-from='env:CX_SANDBOX_MASTER_KEY']]
+  [authz tenant=crm-rest-sandbox
+   [delegation d-crm-sandbox [tenant crm-rest-sandbox] [from [principal crm-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:crm/sandbox'] [assurance :t1] [signature s]]]
+  [connectors
+   [auth-provider name=crm-oauth scheme=client-credentials token-url='http://127.0.0.1:8801/oauth/token'
+     doc='the CRM machine grant: client-credentials at the vendor token endpoint (connector.md §2.5a)']
+   [connector feature=crm-rest
+     [gateway name=crm-api base-url='http://127.0.0.1:8801'
+       schema-path='/v3/schema'
+       allow-insecure=true
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]
+       [circuit-breaker failures=5 reset=30s]
+       [token skew=60s]
+       [budget max=600 per=1m]]
+     [gateway name=crm-events base-url='http://127.0.0.1:8801' allow-insecure=true]
+     [tenant name=tenant-north
+       [credential gateway=crm-api handle='handle:crm/sandbox/north-client' client-id='crm-north']
+       [credential gateway=crm-events handle='handle:crm/sandbox/north-bearer']
+       [budget gateway=crm-api max=120 per=1m]]
+     [tenant name=tenant-south
+       [credential gateway=crm-api handle='handle:crm/sandbox/south-client' client-id='crm-south']
+       [credential gateway=crm-events handle='handle:crm/sandbox/south-bearer']
+       [budget gateway=crm-api max=60 per=1m]]]]]]

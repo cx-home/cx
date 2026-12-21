@@ -1,0 +1,447 @@
+# real/flow_cli.cx — the flow PACKAGE through `cx flow run / validate /
+# simulate / status` (formerly the second family of
+# vcx/tests/flow_umbrella_test.v, #1265 W1 packet D, RULED: 1265-PD-1; moved
+# here by RULED: RS-31, D54c).
+#
+# Why a program: the claims are about a run that survives BETWEEN processes and
+# about the resolver the CLI builds from a real `--env` scan, which a `.cxd`
+# case (one hermetic program, a hand-built resolver) cannot reach. What stays
+# in cx is the command line's OWN shape — --help, every usage miss exiting 2
+# with nothing on stdout, the record-on-stdout / refusal-on-stderr split, the
+# CLI's defaults — cx's tests of its own verb (vcx/tests/cli_umbrella_test.v).
+#
+#   SURFACE      — a run reaches :done over mem:// and file://; the same
+#                  command line re-run answers [deduped …] (the DERIVED run id
+#                  makes it the same run); status reads the record back by id
+#                  and an unknown id is CXER4956; validate answers [valid …]
+#                  with each act's Tier-1 address; simulate answers
+#                  [simulation …]; two pivots are CXER4954; an arg failing the
+#                  flow's own declaration is CXER4965.
+#   REARM        — §4.15's liveness rule (RULED: 789-WF-27a): a `cx flow run`
+#                  over a journal RE-ARMS the timers it carries, so an expired
+#                  deadline on a run parked by a crashed advancer fires once
+#                  and the run compensates.
+#   RESUME       — §4.15's own fixture: a post-pivot failure is :incomplete;
+#                  the same command line RESUMES the run with exactly ONE
+#                  journaled effect per step.
+#   IMPORTED     — an act reached through `--env`'s [?lib … as=alias]
+#                  compensates through the module that declared the pairing.
+#   IDEMPOTENT   — the resolver row carries the def's [idempotent] as
+#                  idempotent=true and NOTHING otherwise (RULED: 789-WF-38a);
+#                  the clause's [window DUR] never reaches the row.
+#   NO-LIVE      — `fleet` in the cli profile (no platform group, so no
+#                  `live` pack) refuses at the import, CXER0213 naming the
+#                  composition (cx-private#1581), while the build under test
+#                  answers (flow.md §4.12a, §8); CX_NOLIVE_BIN names that build.
+#   PEER         — a `by=:peer` step delegated to a DID (another company,
+#                  flow.md §4.12b) with no negotiated XSP session: the CLI's
+#                  resolver carries none, so validate and run both refuse
+#                  CXER4962 before any step, naming the counterparty; an
+#                  adapter peer (`to=peer:<name>`) still validates.
+#   COMP-AUTH    — a pre-pivot act whose compensator declares [requires] is
+#                  CXER4954 naming both (RULED: 1265-WF-40b); after the pivot,
+#                  and with an authority-free pairing, it validates.
+#   OPERATOR     — the six operator acts are `cx flow` verbs of their own
+#                  (§4.21, RULED: WF-19, WF-25; 1265-PB-8): each reads the run
+#                  a previous invocation left, appends its transition under
+#                  the operator's --actor/--authority, answers the record on
+#                  stdout at exit 0, and a state the act does not admit is
+#                  the refusal on stderr at exit 1.
+#   CALENDAR     — a `calendar=` document under `cx flow run --docs`: the
+#                  calendar resolves from the store, the run states its
+#                  instant and records the open-time deadline (RULED: WF-24);
+#                  without the store, CXER4968.
+#   STAY         — `run --stay` holds the invoking run in-process until it is
+#                  terminal, its own every= timers firing (cx-private#1707).
+#   COMPUTE      — a `[compute …]` transform step runs under `cx flow run`:
+#                  the resolver the CLI builds from `--env` answers a Ring-1
+#                  pure def (its own, and an import's public one as
+#                  alias/def) as a `pure=true` row, so the step resolves as it
+#                  does in-process; a command def named by `[compute …]` is
+#                  still the CXER4952 naming it (cx-platform-flow#26).
+#   GRANT        — a step's act runs under the PROCESS grant, narrowed by its
+#                  own [effects] (RULED: BEX-1, cx-platform-flow#12 (a)): an
+#                  act dials a loopback service under --allow-net=HOST:PORT and
+#                  is refused CXER0271 without it; the dogfood repo-gate flow
+#                  runs to :done under --allow-all (cx-private#1688).
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/flow_cli.cx
+[?lib './real/real_kit.cx' as=kit]
+[?lib 'cx-stdlib/env'       as=env]
+
+[?def flow-in impure ($dir $args) [$kit:run ([$kit:cx], 'flow', [?splice $args]) $dir]]
+[?def cx-in impure ($dir $args) [$kit:run ([$kit:cx], [?splice $args]) $dir]]
+[?def said pure ($r) [$kit:cat ('exit ', $r@code, ': ', [$kit:out-of $r], ' / ', [$kit:err-of $r])]]
+
+[?def case-surface impure ()
+  [?let [= $dir [$kit:stage 'cli-surface' {}]]
+        [= $args ('--sku=88', '--qty=1', '--order=o-1')]
+        [= $r1 [$flow-in $dir ('run', 'checkout.cx', '--env', 'env.cx', '--ephemeral', [?splice $args])]]
+        [= $f1 [$flow-in $dir ('run', 'checkout.cx', '--env', 'env.cx', '--allow-read', '--allow-write', [?splice $args])]]
+        [= $f2 [$flow-in $dir ('run', 'checkout.cx', '--env', 'env.cx', '--allow-read', '--allow-write', [?splice $args])]]
+        [= $id [$kit:run-id [$kit:out-of $f1]]]
+        [= $st [$flow-in $dir ('status', '--journal', 'file://.cx/flow/', $id, '--allow-read', '--allow-write')]]
+        [= $un [$flow-in $dir ('status', '--journal', 'file://.cx/flow/', 'flow:sha2-256:deadbeef', '--allow-read', '--allow-write')]]
+        [= $v [$flow-in $dir ('validate', 'checkout.cx', '--env', 'env.cx')]]
+        [= $m [$flow-in $dir ('simulate', 'checkout.cx', 'results.cx', '--env', 'env.cx', [?splice $args])]]
+        [= $b [$flow-in $dir ('validate', 'bad.cx', '--env', 'env.cx')]]
+        [= $a [$flow-in $dir ('run', 'checkout.cx', '--env', 'env.cx', '--ephemeral', '--sku=88', '--qty=lots', '--order=o-1')]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: SURFACE — run, the derived-id dedup, status, validate, simulate and their refusals'
+      ([$kit:expect [and [= [$kit:code-of $r1] 0] [$kit:has [$kit:out-of $r1] 'status=:done']] [$kit:cat ('the --ephemeral run did not reach :done — ', [$said $r1])]],
+       [$kit:expect [$kit:has [$kit:out-of $r1] '[step name=notify status=:done'] [$kit:cat ('the tail step did not run: ', [$kit:out-of $r1])]],
+       [$kit:expect [and [= [$kit:code-of $f1] 0] [$kit:has [$kit:out-of $f1] 'status=:done']] [$kit:cat ('the file:// run did not reach :done — ', [$said $f1])]],
+       [$kit:expect [and [= [$kit:code-of $f2] 0] [$kit:starts [$kit:out-of $f2] '[deduped ']] [$kit:cat ('a terminal run did not answer [deduped …] — ', [$said $f2])]],
+       [$kit:expect [$kit:starts $id 'flow:sha2-256:'] [$kit:cat ('no run id in the record: ', [$kit:out-of $f1])]],
+       [$kit:expect [and [= [$kit:code-of $st] 0] [$kit:has [$kit:out-of $st] 'status=:done'] [$kit:has [$kit:out-of $st] $id]] [$kit:cat ('status did not answer the record — ', [$said $st])]],
+       [$kit:expect [and [= [$kit:code-of $un] 1] [$kit:has [$kit:err-of $un] 'CXER4956']] [$kit:cat ('an unknown run id is not CXER4956 at exit 1 — ', [$said $un])]],
+       [$kit:expect [and [= [$kit:code-of $v] 0] [$kit:starts [$kit:out-of $v] '[valid ']] [$kit:cat ('validate did not answer [valid …] — ', [$said $v])]],
+       [$kit:expect [$kit:has [$kit:out-of $v] '[act name=inventory-reserve resolved='] [$kit:cat ('the resolver row is missing its Tier-1 address: ', [$kit:out-of $v])]],
+       [$kit:expect [and [= [$kit:code-of $m] 0] [$kit:starts [$kit:out-of $m] '[simulation ']] [$kit:cat ('simulate did not answer [simulation …] — ', [$said $m])]],
+       [$kit:expect [and [= [$kit:code-of $b] 1] [$kit:has [$kit:err-of $b] 'CXER4954']] [$kit:cat ('two pivots are not CXER4954 at exit 1 — ', [$said $b])]],
+       [$kit:expect [and [= [$kit:code-of $a] 1] [$kit:has [$kit:err-of $a] 'CXER4965']] [$kit:cat ('a mistyped arg is not CXER4965 at exit 1 — ', [$said $a])]])]]]
+
+[?def case-rearm impure ()
+  [?let [= $dir [$kit:stage 'cli-rearm' {}]]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $who 'did:key:z6MkLocal']
+        [= $seed [$cx-in $dir ('--allow-all', [$kit:prog 'seed_parked.cx'], 'dl.cx', $jdir, $who, 'n7', 'o-7')]]
+        [= $id [$kit:unquote [$kit:between [$kit:out-of $seed] 'id=' ']']]]
+        [= $before [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'status.cx'], $jdir, $id)]]]
+        [= $r [$flow-in $dir ('run', 'dl.cx', '--env', 'env.cx', '--journal', [$kit:cat ('file://', $jdir)],
+                              [$kit:cat ('--actor=', $who)], [$kit:cat ('--authority=', $who)], '--order=o-8', '--allow-all')]]
+        [= $after [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'status.cx'], $jdir, $id)]]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: REARM — the next `cx flow run` over a journal re-arms its pending timers and an expired deadline fires once'
+      ([$kit:expect [$kit:starts $id 'flow:sha2-256:'] [$kit:cat ('no run id in the seed answer — ', [$said $seed])]],
+       [$kit:expect [$kit:has $before 'status=:running'] [$kit:cat ('the seeded run is not parked :running: ', $before)]],
+       [$kit:expect [$kit:has $before '[step name=reserve status=:running'] [$kit:cat ('reserve is not the parked step: ', $before)]],
+       [$kit:expect [and [= [$kit:code-of $r] 0] [$kit:has [$kit:out-of $r] 'status=:done']] [$kit:cat ('the new run did not reach :done — ', [$said $r])]],
+       [$kit:expect [$kit:has [$kit:err-of $r] 'restore-report'] [$kit:cat ('the run did not report a boot re-arm on the log sink: ', [$kit:err-of $r])]],
+       [$kit:expect [$kit:has [$kit:err-of $r] 'rearmed=1'] [$kit:cat ('the boot re-arm did not recover the journal pending timer: ', [$kit:err-of $r])]],
+       [$kit:expect [$kit:has [$kit:err-of $r] 'orphaned=0'] [$kit:cat ('the boot re-arm orphaned an intent flow itself armed: ', [$kit:err-of $r])]],
+       [$kit:expect [$kit:has $after '[step name=reserve status=:failed'] [$kit:cat ('the expired deadline never fired: ', $after)]],
+       [$kit:expect [$kit:has $after 'reason=:deadline'] [$kit:cat ('reserve failed for some reason other than its deadline: ', $after)]],
+       [$kit:expect [$kit:has $after 'status=:compensated'] [$kit:cat ('the run did not compensate after its pre-pivot failure: ', $after)]],
+       [$kit:expect [$kit:has $after [$kit:cat ('actor=', $who)]] [$kit:cat ('the run no longer records its own basis: ', $after)]])]]]
+
+# RESUME is graded under THREE initiators (cx-platform-flow#44): the box's
+# own default (principal:<the OS user>) and two pinned ones. The run id is
+# the content address over (document, actor, args), so it differs per actor —
+# and the CX emitter writes an id whose hex starts with a DIGIT quoted
+# (id='flow:sha2-256:30b7…', principal:resume-a) and one that starts with a
+# LETTER bare (id=flow:sha2-256:c83c…, principal:resume-i). A reader that
+# assumed the quoted form read '' on box-p (principal:box-user3 -> c677…) and
+# called a resumed run's SAME id "not derived"; the two pinned actors make
+# both renderings run on every box, whoever the OS user is. Each pinned arm
+# also STATES its rendering and reads red if the run printed the other, so a
+# fixture edit that moves both ids to one rendering cannot pass by luck.
+[?def resume-checks impure ($actor::string $form::string)
+  [?let [= $dir [$kit:stage 'cli-resume' {}]]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $who [?if [= $actor ''] [then ()] [else ([$kit:cat ('--actor=', $actor)],)]]]
+        [= $tag [?if [= $actor ''] [then '(default actor) '] [else [$kit:cat ('(', $actor, ') ')]]]]
+        [= $cmd ('run', 'release.cx', '--env', 'env.cx', '--journal', [$kit:cat ('file://', $jdir)], '--allow-all', '--order=o-1', [?splice $who])]
+        [= $c1 [$flow-in $dir $cmd]]
+        [= $g [$cx-in $dir ('--allow-all', 'open-gate.cx')]]
+        [= $c2 [$flow-in $dir $cmd]]
+        [= $counts [$kit:out-of [$cx-in $dir ('--allow-all', 'counts.cx')]]]
+        [= $id1 [$kit:run-id [$kit:out-of $c1]]]
+        [= $id2 [$kit:run-id [$kit:out-of $c2]]]
+        [= $_d [$kit:drop $dir]]
+    ([$kit:expect [= [$kit:code-of $c1] 1] [$kit:cat ($tag, 'the interrupted run did not exit 1 — ', [$said $c1])]],
+     [$kit:expect [$kit:has [$kit:out-of $c1] 'status=:incomplete'] [$kit:cat ($tag, 'the interrupted run is not :incomplete: ', [$kit:out-of $c1])]],
+     [$kit:expect [$kit:has [$kit:out-of $c1] 'incomplete=1'] [$kit:cat ($tag, 'the incomplete count is not visible: ', [$kit:out-of $c1])]],
+     [$kit:expect [= [$kit:code-of $g] 0] [$kit:cat ($tag, 'opening the gate failed — ', [$said $g])]],
+     [$kit:expect [and [= [$kit:code-of $c2] 0] [$kit:has [$kit:out-of $c2] 'status=:done']] [$kit:cat ($tag, 'the resumed run did not reach :done — ', [$said $c2])]],
+     [$kit:expect [$kit:has [$kit:out-of $c2] 'resumed=2'] [$kit:cat ($tag, 'the resume did not re-use the two :done steps: ', [$kit:out-of $c2])]],
+     [$kit:expect [and [not [= $id1 '']] [= $id1 $id2]] [$kit:cat ($tag, 'the second run has a different id — the run id is not derived: first ', [$kit:out-of $c1], ' / second ', [$kit:out-of $c2])]],
+     [$kit:expect [?if [= $actor ''] [then true] [else [$kit:has [$kit:out-of $c2] [$kit:cat ('actor=', $actor)]]]] [$kit:cat ($tag, 'the run does not record the --actor it was started under: ', [$kit:out-of $c2])]],
+     [$kit:expect [?if [= $form 'quoted'] [then [$kit:has [$kit:out-of $c1] "[flow-run id='flow:"]]
+                    [else [?if [= $form 'bare'] [then [$kit:has [$kit:out-of $c1] '[flow-run id=flow:']] [else true]]]]
+       [$kit:cat ($tag, 'this arm pins the ', $form, ' rendering of a run id and the run printed the other — the fixture moved the id, so pick the pinned actor again (cx-platform-flow#44): ', [$kit:out-of $c1])]],
+     [$kit:expect [and [$kit:has $counts 's1=1'] [$kit:has $counts 's2=1'] [$kit:has $counts 's3=1']] [$kit:cat ($tag, 'not exactly one journaled effect per step: ', $counts)]])]]
+
+[?def case-resume impure ()
+  [$kit:verdict 'flow cli: RESUME — a post-pivot failure is :incomplete and the same command line resumes it, one effect per step'
+    ([?splice [$resume-checks '' '']], [?splice [$resume-checks 'principal:resume-a' 'quoted']], [?splice [$resume-checks 'principal:resume-i' 'bare']])]]
+
+[?def case-imported impure ()
+  [?let [= $dir [$kit:stage 'cli-imported' {}]]
+        [= $v [$flow-in $dir ('validate', 'ship.cx', '--env', 'env.cx', '--allow-read')]]
+        [= $r [$flow-in $dir ('run', 'ship.cx', '--env', 'env.cx', '--allow-read', '--ephemeral', '--line=L1', '--order=o-9')]]
+        [= $cv [$flow-in $dir ('validate', 'wrap.cx', '--env', 'codec-env.cx', '--allow-read')]]
+        [= $bv [$flow-in $dir ('validate', 'wrap.cx', '--env', 'bad-env.cx', '--allow-read')]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: IMPORTED — an act reached through --env [?lib] compensates through its own module, an acts module importing a codec module resolves, and an import that does not resolve is the loader refusal naming it'
+      ([$kit:expect [and [= [$kit:code-of $v] 0] [$kit:has [$kit:out-of $v] "[act name='wh/pack'"]] [$kit:cat ('the imported act is not named alias/def — ', [$said $v])]],
+       [$kit:expect [= [$kit:code-of $r] 1] [$kit:cat ('a declined pivot did not exit 1 — ', [$said $r])]],
+       [$kit:expect [$kit:has [$kit:out-of $r] 'status=:compensated'] [$kit:cat ('the run is not :compensated: ', [$kit:out-of $r])]],
+       [$kit:expect [$kit:has [$kit:out-of $r] '[step name=pack status=:compensated'] [$kit:cat ('the imported act did not compensate: ', [$kit:out-of $r])]],
+       [$kit:expect [not [$kit:has [$kit:out-of $r] 'uncompensatable']] [$kit:cat ('the imported compensator was unreachable: ', [$kit:out-of $r])]],
+       [$kit:expect [and [= [$kit:code-of $cv] 0] [$kit:has [$kit:out-of $cv] "[act name='cc/wrap'"]] [$kit:cat ('an acts module importing the cx codec module yields no resolver row (cx-private#1709) — ', [$said $cv])]],
+       [$kit:expect [and [= [$kit:code-of $bv] 1] [$kit:has [$said $bv] 'no-such-module-1709.cx'] [$kit:has [$said $bv] 'CXER0210'] [not [$kit:has [$said $bv] 'CXER4953']]] [$kit:cat ('an --env import that does not resolve is not the loader refusal naming it, or reads as an unresolved act (cx-private#1709) — ', [$said $bv])]])]]]
+
+[?def row-says pure ($out $name $want)
+  [?let [= $needle [$kit:cat ('[act name=', $name, ' ')]]
+        [= $row [$kit:between $out $needle ']']]
+        [= $got [$kit:has $row 'idempotent=true']]
+    ([$kit:expect [$kit:has $out $needle] [$kit:cat ('no answer row for ', $name, ': ', $out)]],
+     [$kit:expect [= $got $want] [$kit:cat ('the answer row for ', $name, ' reads idempotent=', $got, ', want ', $want, ': ', $needle, $row)]])]]
+
+[?def case-idempotent impure ()
+  [?let [= $dir [$kit:stage 'cli-idempotent' {}]]
+        [= $v [$flow-in $dir ('validate', 'idem.cx', '--env', 'env.cx', '--allow-read')]]
+        [= $o [$kit:out-of $v]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: IDEMPOTENT — the resolver row carries [idempotent] as idempotent=true and nothing otherwise'
+      ([$kit:expect [and [= [$kit:code-of $v] 0] [$kit:starts $o '[valid ']] [$kit:cat ('validate did not answer [valid …] — ', [$said $v])]],
+       [?splice [$row-says $o 'local-idem' true]],
+       [?splice [$row-says $o 'local-plain' false]],
+       [?splice [$row-says $o "'wh/pack'" true]],
+       [?splice [$row-says $o "'wh/unpack'" false]],
+       [$kit:expect [not [$kit:has $o 'window']] [$kit:cat ('the [idempotent] window reached the row: ', $o)]],
+       [$kit:expect [not [$kit:has $o '5m']] [$kit:cat ('the [idempotent] window reached the row: ', $o)]],
+       [$kit:expect [$kit:has $o 'steps=4'] [$kit:cat ('not every step resolved: ', $o)]])]]]
+
+[?def case-compauth impure ()
+  [?let [= $dir [$kit:stage 'cli-compauth' {}]]
+        [= $rows [$flow-in $dir ('validate', 'rows.cx', '--env', 'env.cx', '--allow-read')]]
+        [= $bad [$flow-in $dir ('validate', 'bad.cx', '--env', 'env.cx', '--allow-read')]]
+        [= $after [$flow-in $dir ('validate', 'after.cx', '--env', 'env.cx', '--allow-read')]]
+        [= $good [$flow-in $dir ('validate', 'good.cx', '--env', 'env.cx', '--allow-read')]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: COMP-AUTH — a pre-pivot compensator needing authority is CXER4954; post-pivot and authority-free pairings validate'
+      ([$kit:expect [and [= [$kit:code-of $rows] 0] [$kit:has [$kit:out-of $rows] "[act name='wh/unpick'"]] [$kit:cat ('the compensator has no row of its own — ', [$said $rows])]],
+       [$kit:expect [and [= [$kit:code-of $bad] 1] [$kit:has [$kit:err-of $bad] 'CXER4954']] [$kit:cat ('a compensator needing authority is not CXER4954 at exit 1 — ', [$said $bad])]],
+       [$kit:expect [$kit:has [$kit:err-of $bad] 'wh/unpick'] [$kit:cat ('the refusal does not name the compensator: ', [$kit:err-of $bad])]],
+       [$kit:expect [$kit:has [$kit:err-of $bad] 'cap:wh/unpick'] [$kit:cat ('the refusal does not name the requirement: ', [$kit:err-of $bad])]],
+       [$kit:expect [and [= [$kit:code-of $after] 0] [$kit:starts [$kit:out-of $after] '[valid ']] [$kit:cat ('the post-pivot act did not validate — ', [$said $after])]],
+       [$kit:expect [and [= [$kit:code-of $good] 0] [$kit:starts [$kit:out-of $good] '[valid ']] [$kit:cat ('the clean pairing did not validate — ', [$said $good])]])]]]
+
+# ── OPERATOR: the §4.21 acts through the command line (RULED: WF-19, WF-25) ──
+# A run parks on its offered step under one invocation; every later
+# invocation is a separate process reading the journal the previous one
+# left. `pause` / `resume` / `cancel` answer the record at exit 0 with the
+# operator's act on it; `skip` of a step the pivot rests on, a second
+# `pause`, and `resolve` of a run that is not `:conflict` are refusals on
+# stderr at exit 1 with nothing on stdout; `retry-now` on a terminal run is a
+# value — its record, unchanged; and a `watch` of the cancelled run ENDS,
+# because `:cancelled` is terminal. A verb missing its operands is a usage
+# error, exit 2.
+[?def case-operator impure ()
+  [?let [= $dir [$kit:stage 'cli-operator' {}]]
+        [= $j ('--journal', 'file://j', '--allow-all')]
+        [= $ops ('--actor=principal:ops', '--authority=cap:ops')]
+        [= $r [$flow-in $dir ('run', 'op.cx', '--env', 'env.cx', '--order=o-1', [?splice $j])]]
+        [= $id [$kit:unquote [$kit:between [$kit:out-of $r] 'id=' ' ']]]
+        [= $p [$flow-in $dir ('pause', 'op.cx', $id, '--env', 'env.cx', '--reason=audit', [?splice $ops], [?splice $j])]]
+        [= $p2 [$flow-in $dir ('pause', 'op.cx', $id, '--env', 'env.cx', [?splice $ops], [?splice $j])]]
+        [= $q [$flow-in $dir ('resume', 'op.cx', $id, '--env', 'env.cx', [?splice $ops], [?splice $j])]]
+        [= $s [$flow-in $dir ('skip', 'op.cx', $id, 'hold', '--env', 'env.cx', '--reason=bypass', [?splice $ops], [?splice $j])]]
+        [= $c [$flow-in $dir ('cancel', 'op.cx', $id, '--env', 'env.cx', '--reason=void', [?splice $ops], [?splice $j])]]
+        [= $x [$flow-in $dir ('retry-now', 'op.cx', $id, '--env', 'env.cx', [?splice $ops], [?splice $j])]]
+        [= $v [$flow-in $dir ('resolve', 'op.cx', $id, 'resolution.cx', '--env', 'env.cx', [?splice $ops], [?splice $j])]]
+        [= $st [$flow-in $dir ('status', $id, [?splice $j])]]
+        [= $w [$flow-in $dir ('watch', 'op.cx', $id, [?splice $j])]]
+        [= $u [$flow-in $dir ('skip', 'op.cx', $id, '--env', 'env.cx', [?splice $j])]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: OPERATOR — pause, resume, skip, cancel, retry-now and resolve are verbs over the journal a previous run left'
+      ([$kit:expect [and [= [$kit:code-of $r] 1] [$kit:has [$kit:out-of $r] 'name=hold status=:pending']] [$kit:cat ('the run did not park on its offered step — ', [$said $r])]],
+       [$kit:expect [and [= [$kit:code-of $p] 0] [$kit:has [$kit:out-of $p] 'status=:paused']] [$kit:cat ('pause did not answer a :paused record at exit 0 — ', [$said $p])]],
+       [$kit:expect [and [= [$kit:code-of $p2] 1] [= [$kit:out-of $p2] ''] [$kit:has [$kit:err-of $p2] 'CXER4966']] [$kit:cat ('a second pause is not CXER4966 on stderr at exit 1 — ', [$said $p2])]],
+       [$kit:expect [and [= [$kit:code-of $q] 0] [$kit:has [$kit:out-of $q] 'status=:running'] [$kit:has [$kit:out-of $q] 'name=hold status=:pending']] [$kit:cat ('resume did not return the run to :running, still parked — ', [$said $q])]],
+       [$kit:expect [and [= [$kit:code-of $s] 1] [$kit:has [$kit:err-of $s] 'CXER4966'] [$kit:has [$kit:err-of $s] 'hold']] [$kit:cat ('skipping a step the pivot rests on is not CXER4966 naming it — ', [$said $s])]],
+       [$kit:expect [and [= [$kit:code-of $c] 0] [$kit:has [$kit:out-of $c] 'status=:cancelled'] [$kit:has [$kit:out-of $c] 'cancelled-by=principal:ops']] [$kit:cat ('cancel did not answer the :cancelled record under the operator — ', [$said $c])]],
+       [$kit:expect [$kit:has [$kit:out-of $c] 'name=reserve status=:compensated'] [$kit:cat ('the cancel did not unwind the done step — ', [$kit:out-of $c])]],
+       [$kit:expect [and [= [$kit:code-of $x] 0] [= [$kit:out-of $x] [$kit:out-of $c]]] [$kit:cat ('retry-now on a terminal run is not its record, unchanged — ', [$said $x])]],
+       [$kit:expect [and [= [$kit:code-of $v] 1] [$kit:has [$kit:err-of $v] 'CXER4957']] [$kit:cat ('resolve of a run not in :conflict is not CXER4957 at exit 1 — ', [$said $v])]],
+       [$kit:expect [$kit:has [$kit:out-of $st] 'status=:cancelled'] [$kit:cat ('status does not read the cancelled run back — ', [$said $st])]],
+       [$kit:expect [and [= [$kit:code-of $w] 0] [$kit:has [$kit:out-of $w] 'status=:cancelled']] [$kit:cat ('a watch of the cancelled run did not END on its terminal status — ', [$said $w])]],
+       [$kit:expect [and [= [$kit:code-of $u] 2] [= [$kit:out-of $u] '']] [$kit:cat ('skip with no STEP is not a usage error — ', [$said $u])]])]]]
+
+[; NO-LIVE — `fleet` is a live `materialize` (flow.md §4.12a), and a build
+   without the `live` pack refuses it CXER4964 AT COMPOSITION, naming the
+   pack, before any journal is read (§8; the CXER5095 precedent). No `.cxd`
+   case can hold this: a corpus file is graded by ONE binary, and the binary
+   under test carries the pack. So the same program runs under two builds —
+   the one under test answers the empty journal's `[fleet total=0]`, the
+   live-less one (the cli profile: no platform group, so no live and no
+   journal) answers the refusal. Since cx-private#1581 that build refuses
+   EARLIER and more precisely: a `cx-platform/` import in an artifact that
+   carries no platform code is CXER0213 AT THE IMPORT, naming the module and
+   the composition, so the cli profile answers CXER0213 before `fleet` runs.
+   CXER4964 stays the answer of a build that carries the platform group but
+   not the `live` pack; no profile builds that composition today. ]
+[?def case-no-live impure ()
+  [?let [= $dir [$kit:scratch 'no-live']]
+        [= $bin [$kit:nolive-cx]]
+        [= $prog [$kit:prog 'fleet_no_live.cx']]
+        [= $here [$kit:run ([$kit:cx], '--allow-eval', $prog) $dir]]
+        [= $there [?if [$kit:exists $bin] [then [$kit:run ($bin, '--allow-eval', $prog) $dir]] [else [r code=-1 [out ''] [err '']]]]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: NO-LIVE — fleet in the cli profile refuses at the import (CXER0213: no platform code, so no live pack), and answers under the build that carries it'
+      ([$kit:expect [$kit:exists $bin] [$kit:cat ('no live-less build at ', $bin, ' — set CX_NOLIVE_BIN to a cx built without the platform group (a cx-core-code build writes one as target/profiles/cli/cx)')]],
+       [$kit:expect [and [= [$kit:code-of $here] 0] [= [$kit:out-of $here] '[fleet total=0]']] [$kit:cat ('the build under test did not answer the empty fleet — ', [$said $here])]],
+       [$kit:expect [and [= [$kit:code-of $there] 1] [$kit:has [$kit:err-of $there] 'cx-err:CXER0213']] [$kit:cat ('the live-less build did not refuse CXER0213 at exit 1 — ', [$said $there])]],
+       [$kit:expect [$kit:has [$kit:err-of $there] 'carries no platform code'] [$kit:cat ('the refusal does not name the composition: ', [$said $there])]])]]]
+
+[?def case-peer impure ()
+  [?let [= $dir [$kit:stage 'cli-peer' {}]]
+        [= $v [$flow-in $dir ('validate', 'cross.cx', '--env', 'env.cx', '--allow-read')]]
+        [= $r [$flow-in $dir ('run', 'cross.cx', '--env', 'env.cx', '--ephemeral', '--allow-read', '--order=o-1')]]
+        [= $a [$flow-in $dir ('validate', 'adapter.cx', '--env', 'env.cx', '--allow-read')]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: PEER — a step delegated to a DID with no negotiated XSP session is CXER4962 at validation and before any step of a run; an adapter peer validates'
+      ([$kit:expect [and [= [$kit:code-of $v] 1] [$kit:has [$kit:err-of $v] 'CXER4962']] [$kit:cat ('validate of an un-negotiated peer is not CXER4962 at exit 1 — ', [$said $v])]],
+       [$kit:expect [$kit:has [$kit:err-of $v] 'did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT'] [$kit:cat ('the refusal does not name the counterparty: ', [$kit:err-of $v])]],
+       [$kit:expect [and [= [$kit:code-of $r] 1] [$kit:has [$kit:err-of $r] 'CXER4962']] [$kit:cat ('run of an un-negotiated peer is not CXER4962 at exit 1 — ', [$said $r])]],
+       [$kit:expect [not [$kit:has [$kit:out-of $r] 'status=']] [$kit:cat ('the refused run printed a record: ', [$kit:out-of $r])]],
+       [$kit:expect [and [= [$kit:code-of $a] 0] [$kit:starts [$kit:out-of $a] '[valid ']] [$kit:cat ('the adapter peer did not validate — ', [$said $a])]])]]]
+
+# ── CALENDAR: `calendar=` under `cx flow run` (RULED: WF-24) ───────────────
+# The calendar is a DOCUMENT, resolved like a sub-flow's (flow.md §4.22,
+# §4.1): `--docs DIR` carries every `[business-calendar …]` beside every
+# `[flow …]` it holds, each under its content address. The command line is the
+# runner process, so it states the start's instant (`opts.at`) for a document
+# that names a calendar — flow keeps no clock (RULED: 1358-e) — and the
+# activation records the open-time instant (`deadline-at=`). Without the
+# store the address does not resolve: CXER4968, at validation, loud. The
+# instant itself is the wall clock's, so the case asserts that it is
+# RECORDED, never which one it is.
+[?def case-calendar impure ()
+  [?let [= $cal [$kit:addr 'real/fixtures/cli-calendar/flows/week.cx']]
+        [= $dir [$kit:stage 'cli-calendar' {CAL: $cal}]]
+        [= $run [$flow-in $dir ('run', 'flows/sla.cx', '--env', 'env.cx', '--docs', 'flows', '--ephemeral', '--order=o-1')]]
+        [= $bare [$flow-in $dir ('validate', 'flows/sla.cx', '--env', 'env.cx')]]
+        [= $v [$flow-in $dir ('validate', 'flows/sla.cx', '--env', 'env.cx', '--docs', 'flows')]]
+        [= $sim [$flow-in $dir ('simulate', 'flows/sla.cx', 'results.cx', '--env', 'env.cx', '--docs', 'flows', '--order=o-1')]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: CALENDAR — `--docs` carries the [business-calendar], the run states its instant and records the open-time deadline; without it CXER4968'
+      ([$kit:expect [and [= [$kit:code-of $run] 0] [$kit:has [$kit:out-of $run] 'status=:done']] [$kit:cat ('the calendar run did not reach :done — ', [$said $run])]],
+       [$kit:expect [$kit:has [$kit:out-of $run] 'started='] [$kit:cat ('the run did not record the start instant it was given: ', [$kit:out-of $run])]],
+       [$kit:expect [$kit:has [$kit:out-of $run] 'deadline-at='] [$kit:cat ('the step did not record its open-time deadline: ', [$kit:out-of $run])]],
+       [$kit:expect [and [= [$kit:code-of $bare] 1] [$kit:has [$kit:err-of $bare] 'CXER4968']] [$kit:cat ('without --docs the calendar address did not refuse CXER4968 — ', [$said $bare])]],
+       [$kit:expect [and [= [$kit:code-of $v] 0] [$kit:starts [$kit:out-of $v] '[valid '] [$kit:has [$kit:out-of $v] 'calendar']] [$kit:cat ('with --docs the document did not validate naming calendar — ', [$said $v])]],
+       [$kit:expect [and [= [$kit:code-of $sim] 0] [$kit:has [$kit:out-of $sim] 'deadline-at=']] [$kit:cat ('the simulation did not record the open-time deadline — ', [$said $sim])]])]]]
+
+# ── CLOCK-1: the appended `ts` is the granted clock's, never the
+#    capability-free synthetic epoch+seq default (flow.md §4.15; RULED:
+#    FW-1, WF-7). W4 measured every transition's `ts` as synthetic in
+#    production because nothing here ever named the clock the runner ran
+#    under, so `fleet`'s `age=` and the stall predicate over it were
+#    synthetic too. A run under `--allow-clock` appends real instants inside
+#    the TEST's own wall-clock window, and reading the same journal twice
+#    answers byte-identical entries — the instant is DATA a replay reads
+#    back, never a clock a replay re-samples. ─────────────────────────────
+[?def case-clock impure ()
+  [?let [= $dir [$kit:stage 'cli-surface' {}]]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $t0 [$kit:now-unix]]
+        [= $r [$flow-in $dir ('run', 'checkout.cx', '--env', 'env.cx', '--journal', [$kit:cat ('file://', $jdir)], '--allow-read', '--allow-write', '--allow-clock', '--sku=88', '--qty=1', '--order=o-1')]]
+        [= $t1 [$kit:now-unix]]
+        [= $id [$kit:run-id [$kit:out-of $r]]]
+        [= $win [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'ts_in_window.cx'], $jdir, $id, [$string $t0], [$string $t1])]]]
+        [= $rep1 [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'entries.cx'], $jdir, $id)]]]
+        [= $rep2 [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'entries.cx'], $jdir, $id)]]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: CLOCK — a granted run appends the granted clocks real instant inside the tests own wall-clock window, never the capability-free synthetic default, and a re-read of the same journal is byte-identical (the instant is DATA, not re-sampled)'
+      ([$kit:expect [= [$kit:code-of $r] 0] [$kit:cat ('the run did not complete — ', [$said $r])]],
+       [$kit:expect [$kit:starts $id 'flow:sha2-256:'] [$kit:cat ('no run id in the run answer — ', [$said $r])]],
+       [$kit:expect [$kit:has $win 'ok=true'] [$kit:cat ('an appended ts fell outside [', [$string $t0], ', ', [$string $t1], '] or nothing was read back: ', $win)]],
+       [$kit:expect [and [$kit:has $rep1 'entries ['] [= $rep1 $rep2]] [$kit:cat ('a replay of the same journal is not byte-identical — the instant was re-sampled, not recorded as data: ', $rep1, ' vs ', $rep2)]])]]]
+
+# ── GRANT: a step's act runs under the PROCESS grant, narrowed by the act
+#    def's own [effects], never by the runner verb's (flow.md §4.5, §5; RULED:
+#    BEX-1 — cx-platform-flow#12 (a)). `start` and `advance` declare
+#    `[effects [read] [write] [clock]]`; until #12 an act declaring `net` or
+#    `subprocess` was refused CXER0271 inside their extent whatever the process
+#    held, `--allow-all` included. Two real processes: an act that DIALS a
+#    loopback [?http-service] over a real socket, under the exact grant
+#    `--allow-net=127.0.0.1:PORT` (and refused CXER0271 naming `net` without
+#    it); and the repository's own dogfood flow, flows/repo-gate.flow.cx,
+#    which the owner measured failing its `verdict` step (a `subprocess` act)
+#    under `--allow-all` (cx-private#1688) — it runs to :done with
+#    `--targets=none --build=no`, from the repository root, as its header says.
+#    And the gate's red path carries its own cause: repo/target over a target
+#    the Makefile does not have answers `target … failed (exit 2)` — it called
+#    $cat, which no module defined, and recorded CXER0136 instead
+#    (cx-private#1698). ──
+[?def case-grant impure ()
+  [?let [= $port [$kit:port 0]]
+        [= $dir [$kit:stage 'cli-grant' {PORT: $port}]]
+        [= $url [$kit:cat ('http://127.0.0.1:', $port, '/ping')]]
+        [= $h [$kit:spawn ([$kit:cx], '--allow-net', 'mock.cx') $dir [$kit:path $dir 'mock.out'] [$kit:path $dir 'mock.err']]]
+        [= $bound [$kit:up $url 200]]
+        [= $r [$flow-in $dir ('run', 'dial.cx', '--env', 'env.cx', '--ephemeral', '--allow-read=.',
+                              [$kit:cat ('--allow-net=127.0.0.1:', $port)], [$kit:cat ('--url=', $url)])]]
+        [= $n [$flow-in $dir ('run', 'dial.cx', '--env', 'env.cx', '--ephemeral', '--allow-read=.', [$kit:cat ('--url=', $url)])]]
+        [= $_s [$kit:stop $h]]
+        [= $g [$flow-in [$env:cwd] ('run', 'flows/repo-gate.flow.cx', '--env', 'flows/repo-gate.env.cx', '--ephemeral', '--allow-all',
+                                    '--rev=r-1', '--jobs=2', '--targets=none', '--build=no')]]
+        [; #1688: the header's target set is SPELLED — 'all' is the Makefile's TEST_TARGETS as make itself expands it (continuations, +=, includes), 'none' the empty set — and the runner refuses an EMPTY field (a performer's), so the empty string can no longer mean 'all'. REFUTE-1 d01-d03: 'all' over a tree whose Makefile is absent or yields no TEST_TARGETS must REFUSE, not answer zero targets as 'none' does. This repository's Makefile carries no TEST_TARGETS, so its own --targets=all run refuses at discover; a staged Makefile with a continued row and a += line answers all three. ]
+        [= $a [$flow-in [$env:cwd] ('run', 'flows/repo-gate.flow.cx', '--env', 'flows/repo-gate.env.cx', '--ephemeral', '--allow-all',
+                                    '--rev=r-1', '--jobs=2', '--targets=all', '--build=no')]]
+        [= $acts [$kit:cat ([$env:cwd], '/flows/repo-acts.cx')]]
+        [= $md [$kit:scratch 'cli-all-targets']]
+        [= $_mk [$kit:write $md 'Makefile' "TEST_TARGETS := alpha \\\n  beta\nTEST_TARGETS += gamma\n\nalpha beta gamma:\n\t@true\n"]]
+        [= $m [$cx-in $md ('--allow-all', '-e', [$kit:cat ("[?lib '", $acts, "' as=repo] [$repo:discover-targets targets='all']")])]]
+        [= $zd [$kit:scratch 'cli-no-makefile']]
+        [= $z [$cx-in $zd ('--allow-all', '-e', [$kit:cat ("[?lib '", $acts, "' as=repo] [$repo:discover-targets targets='all']")])]]
+        [= $_md [$kit:drop $md]]
+        [= $_zd [$kit:drop $zd]]
+        [= $t [$cx-in [$env:cwd] ('--allow-all', '-e', "[?lib './flows/repo-acts.cx' as=repo] [$repo:target name='no-such-target-1698' jobs='2']")]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: GRANT — an act that dials runs under the process grant (and is refused without it), and the dogfood repo-gate flow runs to :done under --allow-all'
+      ([$kit:expect $bound [$kit:cat ('the loopback service never answered at ', $url)]],
+       [$kit:expect [and [= [$kit:code-of $r] 0] [$kit:has [$kit:out-of $r] 'status=:done']] [$kit:cat ('the dialing act did not run under --allow-net — ', [$said $r])]],
+       [$kit:expect [$kit:has [$kit:out-of $r] "[pong status='200' body=pong]"] [$kit:cat ('the act did not answer what it read over the socket: ', [$kit:out-of $r])]],
+       [$kit:expect [= [$kit:code-of $n] 1] [$kit:cat ('the run without --allow-net did not exit 1 — ', [$said $n])]],
+       [$kit:expect [and [$kit:has [$kit:out-of $n] 'CXER0271'] [$kit:has [$kit:out-of $n] 'net capability required']] [$kit:cat ('the ungranted dial was not refused at its own effect point: ', [$said $n])]],
+       [$kit:expect [and [= [$kit:code-of $g] 0] [$kit:has [$kit:out-of $g] 'status=:done']] [$kit:cat ('the dogfood repo-gate run did not reach :done — ', [$said $g])]],
+       [$kit:expect [$kit:has [$kit:out-of $g] '[step name=verdict status=:done'] [$kit:cat ('the verdict step (a subprocess act) did not run: ', [$kit:out-of $g])]],
+       [$kit:expect [and [not [= [$kit:code-of $a] 0]] [$kit:has [$said $a] 'TEST_TARGETS']] [$kit:cat ("--targets=all over a Makefile with no TEST_TARGETS did not refuse naming TEST_TARGETS (cx-private#1688, REFUTE-1 d03) — ", [$said $a])]],
+       [$kit:expect [and [= [$kit:code-of $m] 0] [$kit:has [$kit:out-of $m] "count='3'"] [$kit:has [$kit:out-of $m] '[target gamma]']] [$kit:cat ("'all' did not answer the continued row and the += line, alpha beta gamma (REFUTE-1 d02) — ", [$said $m])]],
+       [$kit:expect [and [not [= [$kit:code-of $z] 0]] [$kit:has [$said $z] 'Makefile']] [$kit:cat ("'all' with no Makefile did not refuse naming the Makefile (REFUTE-1 d01) — ", [$said $z])]],
+       [$kit:expect [$kit:has [$said $t] 'target no-such-target-1698 failed (exit 2)'] [$kit:cat ('repo/target refusal does not carry its own cause (cx-private#1698: cat is no callable) — ', [$said $t])]])]]]
+
+# ── STAY: `cx flow run --stay` holds ONE run until it is terminal (§4.15;
+#    cx-private#1707). An `until attempts=3 every=1s` whose step answers ok
+#    from its second call: a plain run parks :running after the first
+#    iteration; the same flow under `--stay --allow-clock` waits out its own
+#    `every=` in-process and answers :done with iteration 2; `--stay` without
+#    the clock grant refuses naming it; `--stay` on another verb is a usage
+#    miss.
+[?def case-compute impure ()
+  [?let [= $dir [$kit:stage 'cli-compute' {}]]
+        [= $v [$flow-in $dir ('validate', 'f.cx', '--env', 'env.cx', '--allow-read')]]
+        [= $r [$flow-in $dir ('run', 'f.cx', '--env', 'env.cx', '--allow-read', '--ephemeral')]]
+        [= $b [$flow-in $dir ('validate', 'bad.cx', '--env', 'env.cx', '--allow-read')]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow cli: COMPUTE — a [compute …] step resolves through the resolver the CLI builds from --env (its own pure def and an imported one as alias/def, each a pure=true row) and runs to :done; a command def under [compute …] is CXER4952 naming it'
+      ([$kit:expect [and [= [$kit:code-of $v] 0] [$kit:has [$kit:out-of $v] 'pure=true']] [$kit:cat ('validate did not answer a pure=true row (cx-platform-flow#26) — ', [$said $v])]],
+       [$kit:expect [= [$kit:code-of $r] 0] [$kit:cat ('the run did not reach :done — ', [$said $r])]],
+       [$kit:expect [$kit:has [$kit:out-of $r] '[normalized x=a]'] [$kit:cat ('the transform step recorded no result: ', [$said $r])]],
+       [$kit:expect [$kit:has [$kit:out-of $r] "[lifted x='a!']"] [$kit:cat ('the imported pure def did not run as t/upper: ', [$said $r])]],
+       [$kit:expect [and [= [$kit:code-of $b] 1] [$kit:has [$said $b] 'CXER4952'] [$kit:has [$said $b] 'undo-get']] [$kit:cat ('a command def under [compute …] is not CXER4952 naming it — ', [$said $b])]])]]]
+
+[?def case-stay impure ()
+  [?let [= $d1 [$kit:stage 'cli-stay' {}]]
+        [= $p [$flow-in $d1 ('run', 'poll.cx', '--env', 'env.cx', '--ephemeral', '--allow-read', '--allow-write', '--order=o-1')]]
+        [= $_1 [$kit:drop $d1]]
+        [= $d2 [$kit:stage 'cli-stay' {}]]
+        [= $s [$flow-in $d2 ('run', 'poll.cx', '--env', 'env.cx', '--ephemeral', '--allow-read', '--allow-write', '--allow-clock', '--stay', '--for', '30s', '--order=o-1')]]
+        [= $_2 [$kit:drop $d2]]
+        [= $d3 [$kit:stage 'cli-stay' {}]]
+        [= $n [$flow-in $d3 ('run', 'poll.cx', '--env', 'env.cx', '--ephemeral', '--allow-read', '--allow-write', '--stay', '--order=o-1')]]
+        [= $v [$flow-in $d3 ('validate', 'poll.cx', '--env', 'env.cx', '--stay')]]
+        [= $_3 [$kit:drop $d3]]
+    [$kit:verdict 'flow cli: STAY — `run --stay` waits out its own every= timer in-process and answers :done; a plain run parks; no clock grant and a non-run verb refuse'
+      ([$kit:expect [$kit:has [$kit:out-of $p] 'status=:running'] [$kit:cat ('the plain run did not park :running after its first iteration — ', [$said $p])]],
+       [$kit:expect [and [= [$kit:code-of $s] 0] [$kit:has [$kit:out-of $s] 'status=:done']] [$kit:cat ('the --stay run did not reach :done — ', [$said $s])]],
+       [$kit:expect [$kit:has [$kit:out-of $s] 'iteration=2'] [$kit:cat ('the --stay run did not take a second iteration after its every= wait: ', [$kit:out-of $s])]],
+       [$kit:expect [and [not [= [$kit:code-of $n] 0]] [$kit:has [$kit:err-of $n] '--allow-clock']] [$kit:cat ('--stay without the clock grant did not refuse naming it — ', [$said $n])]],
+       [$kit:expect [and [= [$kit:code-of $v] 2] [$kit:has [$kit:err-of $v] '--stay']] [$kit:cat ('--stay on validate was not a usage miss — ', [$said $v])]])]]]
+
+[?let [= $_ [$kit:require-cx 'flow-cli']]
+  [$kit:report 'flow-cli' ([$case-surface], [$case-rearm], [$case-resume], [$case-imported], [$case-idempotent], [$case-compauth], [$case-operator], [$case-no-live], [$case-peer], [$case-calendar], [$case-clock], [$case-grant], [$case-stay], [$case-compute])]]

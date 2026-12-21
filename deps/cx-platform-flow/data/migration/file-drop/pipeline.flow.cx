@@ -1,0 +1,49 @@
+[; file-drop/pipeline.flow.cx — THE PIPELINE: one dropped file, Extract → Transform → Load, as a
+   flow document (cx-platform/flow; the poll-transform-sink pattern, composition.md §3.1).
+   __name__.pipeline.cxd DECLARES it (flow.md §4.27): which step is the extract, the transform, the
+   load and the park, and the two schemas the transform is validated against.
+
+     extract    the EXTRACTOR: partner-drop's fetch over SFTP or FTPS (the connector kit, whose
+                gateway retry policy re-dials a dropped session), or the local drop directory —
+                the file's octets, its name and its content address
+     contract   the two schemas, each with its content address: the drop-file schema the file is
+                checked against on the way in, the order contract every record is checked
+                against on the way out. Every run records which ones it applied
+     transform  the TRANSFORM: transform.cx's pure `validate` — check the file against the
+                drop-file schema, parse csv/json/xml, check every record against the contract;
+                valid records and rejects with their reasons
+     load       the LOADER: every valid record into the warehouse (the store), keyed by order id,
+                one journal entry per record; a record in a currency the warehouse holds no
+                ledger for is refused, with that reason. The run's PIVOT, idempotent by key: a
+                restart that repeats it lands nothing twice
+     park       the DLQ: every reject and every refused record onto `orders/rejected`, then the
+                `reprocess` consumer dead-letters onto `orders.dlq` what it still cannot land —
+                what fabric's `redrive` puts back once the cause is fixed (fabric.md §9.2)
+
+   A data document: no [?lib], every act by qualified name as acts.cx's module tree names it —
+   drop.cx's acts as `drop/<def>`, transform.cx's pure def as `orders/validate`, which resolves
+   under `cx flow serve` as in-process (cx-platform-flow#26). job.flow.cx runs it once per
+   dropped file, pinned by this document's content address. ]
+[flow name="orders-pipeline"
+  [args [source::string]]
+  [step name="extract"
+        [do 'drop/fetch' [source $args/source]]]
+  [step name="contract"
+        [do 'drop/contract' [source $args/source]]]
+  [step name="transform" needs="extract contract"
+        [compute 'orders/validate'
+          [name $steps/extract/result/file/@name]
+          [file $steps/extract/result/file/@text]
+          [input $steps/contract/result/contract/@input-text]
+          [schema $steps/contract/result/contract/@text]]]
+  [step name="load" needs="transform" pivot=true
+        [do 'drop/land'
+          [file $steps/extract/result/file/@name]
+          [address $steps/extract/result/file/@address]
+          [rows $steps/transform/result/records/@rows]]]
+  [step name="park" needs="load"
+        [do 'drop/park'
+          [file $steps/extract/result/file/@name]
+          [address $steps/extract/result/file/@address]
+          [rejects $steps/transform/result/records/@rejects]
+          [refused $steps/load/result/landed/@refused]]]]

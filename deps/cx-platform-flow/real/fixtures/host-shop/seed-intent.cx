@@ -1,0 +1,5 @@
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?let [= $j [$journal:open "file://@DIR@/j-serve" "cx-flow"]]
+  [$journal:append $j [do 'shop/place' [order "o-intent"]]
+    {actor: "principal:did:key:z6MkClerk" authority: "principal:did:key:z6MkClerk" stream: "acts"}]]

@@ -52,6 +52,9 @@ a no-step row without an issue.
 
   [; ── canonical.md ── ]
 
+  [; ── cxdm.md ── ]
+  [exempt file='cx-core-data/spec/03-approved/core/cxdm.md' class=step held-by=test-vcx-cx match='A held value reaching general code MUST be forced first' reason='a held value (§2.10, the NativeHeld node) is made only by a native answer the host binds, never by program text, so no corpus case can feed one; cx-core-data vcx/cx/native_held_test.v grades it in-module (test-vcx-cx): test_the_emitters_render_the_value_it_stands_for (the general emitters force it before rendering), test_force_materialises_once_and_answers_the_memo_after (forced once, the memo answers every later read)']
+
   [; ── lockfile.md ── ]
   [exempt file='cx-core-data/spec/03-approved/core/lockfile.md' class=step held-by=test-vcx-suite match='Loaders MUST reject any `version` value they do not recognise' reason='cx-core-code vcx/tests/code_units_umbrella_test.v (the modules section) grades it beside the loader (cx-core-data#17): test_lockfile_reader_unknown_version_fails, test_lockfile_https_entry_without_sri_refuses, test_lockfile_https_sha256_pin_loads and the sha384 pinned-match test — a corpus case cannot hand the loader a lockfile, the module table can']
   [exempt file='cx-core-data/spec/03-approved/core/lockfile.md' class=step held-by=test-vcx-suite match='Loaders MUST reject any HTTPS `[module]` entry that lacks an `sri` field' reason='cx-core-code vcx/tests/code_units_umbrella_test.v (the modules section) grades it beside the loader (cx-core-data#17): test_lockfile_reader_unknown_version_fails, test_lockfile_https_entry_without_sri_refuses, test_lockfile_https_sha256_pin_loads and the sha384 pinned-match test — a corpus case cannot hand the loader a lockfile, the module table can']

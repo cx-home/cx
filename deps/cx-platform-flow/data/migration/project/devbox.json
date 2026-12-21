@@ -1,0 +1,41 @@
+{
+  "$schema": "https://raw.githubusercontent.com/jetify-com/devbox/0.17.1/.schema/devbox.schema.json",
+  "packages": {
+    "git":           "latest",
+    "hurl":          "latest",
+    "curl": {
+      "version": "8.17.0",
+      "outputs": ["out"]
+    },
+    "colima":        "0.10.3",
+    "docker-client": "29.7.2",
+    "sqlite": {
+      "version": "latest",
+      "outputs": ["out", "dev"]
+    },
+    "mysql84": {
+      "version": "8.4.11",
+      "disable_plugin": true
+    },
+    "libpq": {
+      "version": "18.6",
+      "outputs": ["out", "dev"]
+    }
+  },
+  "env": {
+    "CPATH":        "$PWD/.devbox/nix/profile/default/include",
+    "LIBRARY_PATH": "$PWD/.devbox/nix/profile/default/lib",
+    "DOCKER_HOST":  "unix://$HOME/.colima/default/docker.sock",
+    "DOCKER_CONFIG": "$PWD/.work/docker-config"
+  },
+  "shell": {
+    "init_hook": [
+      "mkdir -p .work/docker-config && [ -f .work/docker-config/config.json ] || echo '{}' > .work/docker-config/config.json"
+    ],
+    "scripts": {
+      "setup":      "make pin",
+      "containers": "colima status >/dev/null 2>&1 || colima start --vm-type vz --arch aarch64 --cpu 4 --memory 8 --disk 20",
+      "check":      "make check"
+    }
+  }
+}

@@ -1,0 +1,10 @@
+$ gpg --decrypt ack-7-cx-made.csv.asc
+exit 0
+gpg: encrypted with rsa3072 key, ID 43CC29AE3A4E8898, created 2026-10-23
+      "RSA Test <rsa@example.org>"
+gpg: Signature made Fri Oct 23
+gpg:                using EDDSA key 5F2A67E86BC5E17219859EC2D111248116C8978B
+gpg: Good signature from "Ed Test <ed@example.org>" [ultimate]
+plaintext:
+ack,7
+ack,8

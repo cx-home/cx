@@ -1,0 +1,15 @@
+# growth rows: check A and D of cx-private#2126 (tooling/growth_census.cx). A public verb has a row
+# (its growth at n, 2n and 4n items, 2.2x or less a doubling) or a reason it has none.
+[growth-rows
+  [reason file='tooling/deps_pins.cx' def='required-keys' why='the pin reader of make deps: its input is one repository deps.cxd (tens of rows), not a size that grows on a client path']
+  [reason file='tooling/deps_pins.cx' def='optional-keys' why='the pin reader of make deps: its input is one repository deps.cxd (tens of rows), not a size that grows on a client path']
+  [reason file='tooling/deps_pins.cx' def='known-keys' why='the pin reader of make deps: its input is one repository deps.cxd (tens of rows), not a size that grows on a client path']
+  [reason file='tooling/deps_pins.cx' def='sha-shaped' why='the pin reader of make deps: its input is one repository deps.cxd (tens of rows), not a size that grows on a client path']
+  [reason file='tooling/deps_pins.cx' def='read' why='the pin reader of make deps: its input is one repository deps.cxd (tens of rows), not a size that grows on a client path']
+  [reason file='tooling/deps_pins.cx' def='rows' why='the pin reader of make deps: its input is one repository deps.cxd (tens of rows), not a size that grows on a client path']
+  [reason file='tooling/deps_pins.cx' def='validate' why='the pin reader of make deps: its input is one repository deps.cxd (tens of rows), not a size that grows on a client path']
+  [reason file='tooling/deps_pins.cx' def='refusals' why='the pin reader of make deps: its input is one repository deps.cxd (tens of rows), not a size that grows on a client path']
+  [reason file='tooling/deps_pins.cx' def='ok' why='the pin reader of make deps: its input is one repository deps.cxd (tens of rows), not a size that grows on a client path']
+  [reason file='tooling/deps_pins.cx' def='render' why='the pin reader of make deps: its input is one repository deps.cxd (tens of rows), not a size that grows on a client path']
+  [reason file='tooling/deps_pins.cx' def='url-for' why='the pin reader of make deps: its input is one repository deps.cxd (tens of rows), not a size that grows on a client path']
+]

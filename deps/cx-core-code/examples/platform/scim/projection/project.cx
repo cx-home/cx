@@ -1,0 +1,55 @@
+# Attribute projection — the last thing a SCIM response passes through.
+#
+# THE HAZARD THIS CLOSES. Core `password` is `mutability: writeOnly,
+# returned: never`. After a patch that SETS it, the resource map holds it —
+# it has to, the patch set it. A service provider that echoes that map
+# straight back to the identity provider leaks the credential. `project`
+# with no narrowing options at all is the fix: the default set is
+# `returned: default`, and `never` is not in it.
+#
+# `returned` OUTRANKS THE REQUEST, IN BOTH DIRECTIONS. `always` survives any
+# exclusion the caller asks for; `never` survives any inclusion the caller
+# asks for. A response is not the place to be talked into either.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+
+[?let
+  [= $resource [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2819c223","userName":"bjensen","name":{"givenName":"Barbara","familyName":"Jensen"},"active":true}']]
+  [= $patch    [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"password","value":"s3cret-from-the-directory"}]}']]
+
+  # The patched map, unprojected. This is what the leak looks like.
+  [= $patched [$scim:apply-patch $resource $patch]]
+
+  # A second member, so the page below has more than one thing to protect.
+  [= $other [$scim:apply-patch
+              [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"9f3a1b","userName":"jsmith"}']
+              $patch]]
+
+  [report
+    [unprojected-patch-echo-leaks [$json:emit $patched]]
+
+    # 1. No options. The whole fix, in one call.
+    [default-set [$json:emit [$scim:project $patched {}]]]
+
+    # 2. `never` survives an explicit request for the attribute by name.
+    [password-asked-for-by-name
+      [$json:emit [$scim:project $patched {attributes: ('userName', 'password')}]]]
+
+    # 3. `always` survives an exclusion. `id` and `schemas` are
+    #    `returned: always`, so excluding them changes nothing.
+    [always-survives-exclusion
+      [$json:emit [$scim:project $patched {excluded-attributes: ('id', 'schemas')}]]]
+
+    # 4. Sub-attribute selection reaches inside a complex attribute.
+    [sub-attribute-select
+      [$json:emit [$scim:project $patched {attributes: ('name.givenName')}]]]
+
+    # 5. A page projects EVERY member, with no options passed. A page must
+    #    no more carry `password` than a single resource, and a page is the
+    #    surface a deployment forgets.
+    [page [$json:emit [$scim:list-response ($patched, $other) {}]]]
+
+    # 6. The two narrowing options are mutually exclusive, and asking for
+    #    both is a refusal rather than a guess about which one was meant.
+    [both-options-refused
+      code=[$scim:project $patched {attributes: ('userName'), excluded-attributes: ('id')}]@code]]]

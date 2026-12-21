@@ -1,0 +1,248 @@
+$ cx apps.cx seed                          # the catalog (sqlite) and the day's sales export
+[seeded products=5 sales=12]
+exit=0
+
+$ cx job.cx check                          # the pipeline and the job, declared (flow.md §4.27)
+[declarations
+  [pipeline-ok name=sales flow=sha2-256:4e344cce3f806d00c0f73690e376a02887bc9437ffa9ed9bbada395809e108de extract=1 transform=1 load=1 park=1]
+  [pipeline-ok name=catalog flow=sha2-256:4e344cce3f806d00c0f73690e376a02887bc9437ffa9ed9bbada395809e108de extract=1 transform=1 load=1 park=1]
+  [pipeline-ok name=rates flow=sha2-256:4e344cce3f806d00c0f73690e376a02887bc9437ffa9ed9bbada395809e108de extract=1 transform=1 load=1 park=1]
+  [job-ok name=daily-sales-report flow=sha2-256:745b799ba93997507f87f18d5165989aaa5c3082788db710dbd9b6b2e3a26873 runs=3]
+  [runs-name-their-source-declaration true]
+  [transforms-name-their-source-schema true]
+]
+exit=0
+
+$ cx job.cx plan                           # the schedule, bound: runner.cx's cron row
+[schedule runner=daily-sales-report kind=schedule cron='0 6 * * 1-5' as=service:daily-sales-report starts-job=true
+  [next at='2026-10-07T06:00:00Z']
+  [next at='2026-10-08T06:00:00Z']
+  [next at='2026-10-09T06:00:00Z']
+]
+exit=0
+
+$ cx flow serve runner.cx --for 400ms       # 127.0.0.1:18692 is taken: the runner refuses to start
+exit=1
+
+$ cx job.cx status                         # nothing was started
+[jobs runs=0
+  [job occurrence-run=false]
+]
+exit=0
+
+$ cx flow serve runner.cx --for 400ms       # the cron binding starts the occurrence's run; it crashes in the join
+exit=3
+
+$ cx job.cx status                         # the run, as the runner's journal records it
+[jobs runs=1
+  [job day='2026-10-06' status=:running started-by=service:daily-sales-report occurrence-run=true occurrence-arg=true
+    [pipeline step=sales status=:done
+      [extract step=extract status=:done records=12]
+      [transform step=transform status=:done accepted=10 rejected=2]
+      [load step=stage status=:done]
+      [park step=park status=:done new=2]
+    ]
+    [pipeline step=catalog status=:done
+      [extract step=extract status=:done records=5]
+      [transform step=transform status=:done accepted=5 rejected=0]
+      [load step=stage status=:done]
+      [park step=park status=:done new=0]
+    ]
+    [pipeline step=rates status=:done
+      [extract step=extract status=:done records=3]
+      [transform step=transform status=:done accepted=3 rejected=0]
+      [load step=stage status=:done]
+      [park step=park status=:done new=0]
+    ]
+    [step name=join status=:waiting]
+    [step name=report status=:waiting]
+    [step name=mail status=:waiting]
+    [step name=provenance status=:waiting]
+  ]
+]
+exit=0
+
+$ cx flow serve runner.cx --for 400ms       # restarted: the same occurrence, the same run resumes
+exit=0
+
+$ cx flow serve runner.cx --for 400ms       # again: the occurrence's run is done, nothing runs twice
+exit=0
+
+$ cx job.cx status                         # one run, done
+[jobs runs=1
+  [job day='2026-10-06' status=:done started-by=service:daily-sales-report occurrence-run=true occurrence-arg=true
+    [pipeline step=sales status=:done
+      [extract step=extract status=:done records=12]
+      [transform step=transform status=:done accepted=10 rejected=2]
+      [load step=stage status=:done]
+      [park step=park status=:done new=2]
+    ]
+    [pipeline step=catalog status=:done
+      [extract step=extract status=:done records=5]
+      [transform step=transform status=:done accepted=5 rejected=0]
+      [load step=stage status=:done]
+      [park step=park status=:done new=0]
+    ]
+    [pipeline step=rates status=:done
+      [extract step=extract status=:done records=3]
+      [transform step=transform status=:done accepted=3 rejected=0]
+      [load step=stage status=:done]
+      [park step=park status=:done new=0]
+    ]
+    [joined categories=3 unmatched=1 total-eur='830.38']
+    [report bytes=1850 pages=1]
+    [mailed to=finance@acme.example accepted=true recipients=1 report=report-2026-10-06.pdf]
+    [provenance run='2026-10-06' inputs=3 outputs=2]
+  ]
+]
+exit=0
+
+$ cx job.cx report                         # read back; the provenance record verified, the PDF attached
+[report day='2026-10-06'
+  [join
+    [category name=camping lines=4 units=10 eur='501.94']
+    [category name=outdoor lines=3 units=37 eur='179.23']
+    [category name=tools lines=2 units=3 eur='149.21']
+    [unmatched lines=1]
+  ]
+  [dlq
+    [parked source=sales reasons='/currency value not in enum']
+    [parked source=sales reasons='/qty value below minimum']
+  ]
+  [provenance run='2026-10-06' job-is-this=true pipeline-is-this=true runner-is-this=true actor=service:daily-sales-report authority=cap:finance-reporting inputs=3 inputs-verified=3 report-verified=true]
+  [chain journal=runs streams=6 valid=true]
+  [lifecycle
+    [stream name=flow-events:batch-pipeline
+      [events head=run-started count=3]
+      [events head=run-done count=3]
+    ]
+    [stream name=flow-events:daily-sales-report
+      [events head=run-started count=1]
+      [events head=run-done count=1]
+    ]
+  ]
+  [chain journal=batch streams=4 valid=true]
+  [mail
+    [message subject='Daily sales report 2026-10-06'
+      [attachment filename=report-2026-10-06.pdf content-type=application/pdf encoding=base64 disposition=attachment octets=1850 is-the-report=true]
+    ]
+  ]
+]
+exit=0
+
+$ cx flow run job.flow.cx --occurrence=2026-10-07T06:00:00Z   # the next occurrence by hand: done
+exit=0
+
+$ cx flow run job.flow.cx --occurrence=2026-10-08T06:00:00Z   # the next day by hand, Ratesly down: it winds back
+exit=1
+
+$ cx job.cx status                         # the occurrence's run, and the day started by hand
+[jobs runs=3
+  [job day='2026-10-06' status=:done started-by=service:daily-sales-report occurrence-run=true occurrence-arg=true
+    [pipeline step=sales status=:done
+      [extract step=extract status=:done records=12]
+      [transform step=transform status=:done accepted=10 rejected=2]
+      [load step=stage status=:done]
+      [park step=park status=:done new=2]
+    ]
+    [pipeline step=catalog status=:done
+      [extract step=extract status=:done records=5]
+      [transform step=transform status=:done accepted=5 rejected=0]
+      [load step=stage status=:done]
+      [park step=park status=:done new=0]
+    ]
+    [pipeline step=rates status=:done
+      [extract step=extract status=:done records=3]
+      [transform step=transform status=:done accepted=3 rejected=0]
+      [load step=stage status=:done]
+      [park step=park status=:done new=0]
+    ]
+    [joined categories=3 unmatched=1 total-eur='830.38']
+    [report bytes=1850 pages=1]
+    [mailed to=finance@acme.example accepted=true recipients=1 report=report-2026-10-06.pdf]
+    [provenance run='2026-10-06' inputs=3 outputs=2]
+  ]
+  [job day='2026-10-06' status=:done started-by=principal:finance-operator occurrence-run=false occurrence='2026-10-07T06:00:00Z'
+    [step name=day status=:done]
+    [step name=open status=:done]
+    [step name=sales status=:done]
+    [step name=catalog status=:done]
+    [step name=rates status=:done]
+    [step name=join status=:done]
+    [step name=report status=:done]
+    [step name=mail status=:done]
+    [step name=provenance status=:done]
+  ]
+  [job day='2026-10-07' status=:compensated started-by=principal:finance-operator occurrence-run=false occurrence='2026-10-08T06:00:00Z'
+    [step name=day status=:compensated]
+    [step name=open status=:compensated]
+    [step name=sales status=:compensated]
+    [step name=catalog status=:compensated]
+    [step name=rates status=:failed
+      [failed step=extract code=cx-err:CXER0140]
+    ]
+  ]
+]
+exit=0
+
+$ cx job.cx notify                         # the job's events, mailed through the event sinks
+[notify
+  [pump sink=ops mailed=5
+    [mail-sent sink=ops stream=batch.events seq=1 to=ops@acme.example]
+    [mail-sent sink=ops stream=batch.events seq=2 to=ops@acme.example]
+    [mail-sent sink=ops stream=batch.events seq=3 to=ops@acme.example]
+    [mail-sent sink=ops stream=batch.events seq=4 to=ops@acme.example]
+    [mail-sent sink=ops stream=batch.events seq=5 to=ops@acme.example]
+  ]
+  [pump sink=alarms mailed=1
+    [mail-sent sink=alarms stream=batch.events seq=5 to=oncall@acme.example]
+  ]
+  [pump-again sink=ops mailed=0]
+  [pump-again sink=alarms mailed=0]
+  [test-server messages=6
+    [message to=ops@acme.example subject='[daily-sales-report] — job-started (batch.events #1)' run='2026-10-06']
+    [message to=ops@acme.example subject='[daily-sales-report] — records-parked (batch.events #2)' run='2026-10-06']
+    [message to=ops@acme.example subject='[daily-sales-report] — job-finished (batch.events #3)' run='2026-10-06']
+    [message to=ops@acme.example subject='[daily-sales-report] — job-started (batch.events #4)' run='2026-10-07']
+    [message to=ops@acme.example subject='[daily-sales-report] — job-failed (batch.events #5)' run='2026-10-07']
+    [message to=oncall@acme.example subject='[daily-sales-report alarm] — job-failed (batch.events #5)' run='2026-10-07']
+  ]
+]
+exit=0
+
+$ cx job.cx runs                           # the record against its runs: three occurrences, three runs, the wound-back day and its alarm
+[runs name=scheduled-batch
+  [flow name=daily-sales-report expected=3 observed=3 reason='retry budget exhausted after 3 attempts'
+    [occurrence status=done]
+    [occurrence status=done]
+    [occurrence status=compensated]
+    [notice sink=ops to=ops@acme.example]
+    [notice sink=ops to=ops@acme.example]
+    [notice sink=ops to=ops@acme.example]
+    [notice sink=ops to=ops@acme.example]
+    [notice sink=ops to=ops@acme.example]
+    [notice sink=alarms to=oncall@acme.example]
+    [volume declared-rows='10' observed-rows=—]
+  ]
+  [flow name=sales expected=— observed=9 reason='retry budget exhausted after 3 attempts'
+    [volume declared-rows='10' observed-rows='10']
+  ]
+  [flow name=catalog expected=— observed=9 reason='retry budget exhausted after 3 attempts'
+    [volume declared-rows='10' observed-rows='10']
+  ]
+  [flow name=rates expected=— observed=9 reason='retry budget exhausted after 3 attempts'
+    [volume declared-rows='10' observed-rows='10']
+  ]
+]
+exit=0
+
+$ cx job.cx drift                          # every declaration the record names ran; every run is recorded
+[drift]
+exit=0
+
+$ cx job.cx drift renamed                  # pipeline.decl.cx renames the sales park step: the record names the old address
+[drift
+  [renamed name=scheduled-batch flow=sales]
+]
+exit=0
+

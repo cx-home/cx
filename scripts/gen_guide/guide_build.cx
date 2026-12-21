@@ -54,6 +54,10 @@
    repo-<name>.html with the guide's chrome. ]
 [?lib './scripts/gen_site/repo_page.cx'  as=rp]
 [?lib './scripts/gen_site/plugs_svg.cx'  as=plugs]
+[; cx-private#2178: the pattern figures (transform, chain, sizes, allowed,
+   agent, ways, ships), drawn from the registries by pattern_svg.cx and
+   inlined by the same [figure name=…] block. ]
+[?lib './scripts/gen_site/pattern_svg.cx' as=pf]
 [; #1418: the colour-theme chrome (head script, sheet-bar toggle, its script) — one copy for every page generator ]
 [?lib './scripts/gen_site/theme_chrome.cx' as=theme]
 
@@ -370,9 +374,22 @@
     [else [?let [= $rings [$cat ('<figure class="ring-figure"><a href="assets/rings.svg" aria-label="The ring figure, as an SVG file">',
                                  [$rs:ring-svg],
                                  '</a><figcaption class="fig-caption">Fig. 1 — two rings, the groups above them, one-directional imports · drawn from <code>registry/modules.cxd</code> and <code>registry/repos.cxd</code> when this page was built</figcaption></figure>\n')]]
-                [= $out [$strings:replace $html '<div class="ring-fig">@@FIGURE:rings@@</div>' $rings]]
+                [= $ringed [$strings:replace $html '<div class="ring-fig">@@FIGURE:rings@@</div>' $rings]]
+                [; cx-private#2178: a pattern figure is rendered only where a page names it ]
+                [= $out [$fp:fold [$pf:names] $ringed
+                          [?fn ($acc $n)
+                            [?let [= $token [$cat ('<div class="ring-fig">@@FIGURE:', $n, '@@</div>')]]
+                              [?if [not [$present [$strings:find $acc $token]]] [then $acc]
+                                [else [$strings:replace $acc $token
+                                        [$cat ('<figure class="pattern-figure pattern-', $n, '">',
+                                                [?if [= [$pf:title-of $n] ''] [then '']
+                                                  [else [$cat ('<p class="pf-title">', [$pf:title-of $n], '</p>')]]],
+                                                [$pf:pattern-figure $n],
+                                                [?if [= [$pf:caption-of $n] ''] [then '']
+                                                  [else [$cat ('<figcaption class="pf-caption">', [$pf:caption-of $n], '</figcaption>')]]],
+                                                '</figure>\n')]]]]]]]]
       [?if [$present [$strings:find $out '@@FIGURE:']]
-        [then [$guide-die 'a [figure name=…] block names a figure this build does not draw (the one figure is rings)']]
+        [then [$guide-die [$cat ('a [figure name=…] block names a figure this build does not draw (the figures: rings, ', [$strings:join [$pf:names] ', '], ')')]]]
         [else $out]]]]]]
 
 [# expand-counts: every {{COUNT:<what>}} in a rendered page, counted. An
@@ -408,7 +425,7 @@
        each clause beside the case that proves it, replayed like every other
        citation (the guide home and the primer §0 project the same source). ]
     [case [tldr] [$tldr-block $fx]]
-    [; AXIOM-1 (the owner, 2026-10-14): the why page opens on the axiom of
+    [; AXIOM-1 (the owner, 2026-10-14; wording AXIOM-2, 2026-12-20): the why page opens on the axiom of
        docs-src/site/tldr.cxd, the owner's text verbatim — projected, never
        copied, so every page that states what CX is carries one text. ]
     [case [axiom] [p class='axiom' [$pb:tldr-part 'axiom']]]
@@ -853,7 +870,7 @@
     '<div class="rr"><span class="rn">G</span><span class="rt">Platform</span><span class="rd">the store · transports · live surfaces</span></div>\n',
     '<div class="rr"><span class="rn">G</span><span class="rt">Ecosystem</span><span class="rd">bindings · tooling · the registry</span></div>\n',
     '</div>\n',
-    '<div class="hero-cta"><a href="why.html">WHY CX <span class="arr">—&gt;</span></a> &nbsp;·&nbsp; <a href="choosing.html">CHOOSE YOUR RING <span class="arr">—&gt;</span></a></div>\n',
+    '<div class="hero-cta"><a href="why.html">WHAT IS CX <span class="arr">—&gt;</span></a> &nbsp;·&nbsp; <a href="choosing.html">CHOOSE YOUR RING <span class="arr">—&gt;</span></a></div>\n',
     '</div>\n',
     '<div class="hero-fig">\n',
     '<a href="rings.html" aria-label="The rings, page">', [$rs:ring-svg], '</a>\n',
@@ -861,7 +878,7 @@
     '</div>\n',
     '</div>\n',
     '<section class="proof"><h2>What you can do with it</h2>\n',
-    '<p>Five things we promise, each with the conformance case that proves it; <a href="why.html">the why page</a> states the case in eight before/after panels.</p>\n',
+    '<p>Five things we promise, each with the conformance case that proves it; <a href="why.html">What is CX?</a> states the case in seven figures and eight before/after panels.</p>\n',
     [$proof-item $fx 'Query a document by its shape'
       'A query is a pattern over the document — every <code>user</code> whose <code>active</code> is true, and its <code>email</code>. There is no object model to build first and no parser to call.'
       'program-for-002-active-emails'],
@@ -1087,6 +1104,19 @@
       [else [?for [in $l [$strings:split [$string $r@stdout] "\n"]]
               [where [not [= $l ""]]]
               [yield [$cat ('synth/', $l, '.cx')]]]]]]]
+
+[# build-version (cx-private#2053): the `cx version` headline of the binary
+   rendering this guide (v<VERSION>-dev+<sha> on a dev tree, the bare tag on a
+   release build) — the string the playground's wasm engine is stamped with
+   (guide.mk's GUIDE_TREE_VERSION, the same binary), so the playground page's
+   ?v= cache-buster names the head as its status line does. $ver (VERSION)
+   when the binary cannot answer. #]
+[?def build-version scope=public impure [returns string] ($ver)
+  [?let [= $r [$process:run ([$env:executable-path], 'version')]]
+    [?let [= $l [$strings:trim [$nth [$strings:split [$string $r@stdout] "\n"] 1]]]
+      [?if [and [= $r@exit-code 0] [$strings:starts-with $l 'cx ']]
+        [then [$strings:trim [$strings:replace-first $l 'cx ' '']]]
+        [else $ver]]]]]
 
 [# module-source-of: a module's SOURCE, wherever the loader keeps it. A
    `synth/` path has no file, so it is read back through `cx stdlib source`,
@@ -1389,6 +1419,8 @@
                    [$synth-libfiles])
                  [?fn ($g) $g]]]
   [= $ver [$strings:trim [$io:read-file 'VERSION']]]
+  [; cx-private#2053: the playground page's ?v= carries the engine's build version. ]
+  [= $bver [$build-version $ver]]
   [; DOCS-41: the repository pages' sources, checked whole before any page is
      written — each names a shown repository, cites one fixture, is declared
      in the site manifest, links modules that have a reference page. ]
@@ -1450,6 +1482,8 @@
     [; PLAY-1 — the picker: the primer's own fixtures, projected by
        playground/primer_examples.cx (`make docs`). ]
     [$copy-if [$cat ($gen, '/playground/playground.primer.js')]   [$cat ($out, '/playground/playground.primer.js')]],
+    [; cx-private#2026 — the dataset box's samples (cx pivots), loaded by the page beside playground.js ]
+    [$copy-if [$cat ($gen, '/playground/playground.datasets.js')] [$cat ($out, '/playground/playground.datasets.js')]],
     [$copy-if [$cat ($gen, '/playground/playground.css')]         [$cat ($out, '/playground/playground.css')]],
     [$copy-if [$cat ($gen, '/playground/jspi_probe.html')]        [$cat ($out, '/playground/jspi_probe.html')]],
     [; #1007 — the diagram renderer is a VENDORED asset, not a CDN <script>, so
@@ -1469,10 +1503,11 @@
        Google Fonts URLs are still left alone — already immutable-versioned and
        not ours to rewrite. ]
     [$copy-stamped-if [$cat ($gen, '/playground/playground.html')]
-                      [$cat ($out, '/playground.html')] $ver
+                      [$cat ($out, '/playground.html')] $bver
                       ('playground/playground.css', 'playground/playground.js',
                        'playground/playground.primer.js',
-                       'playground/playground.examples.js', 'highlight/highlight.js',
+                       'playground/playground.examples.js', 'playground/playground.datasets.js',
+                       'highlight/highlight.js',
                        'playground/vendor/mermaid.min.js',
                        'wasm/cxlib.js')],
     [$io:make-dirs [$cat ($out, '/wasm')]],

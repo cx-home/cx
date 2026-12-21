@@ -1,0 +1,10 @@
+sequenceDiagram
+  participant jobs
+  participant producer
+  participant w2
+  activate producer
+  producer ->>+ jobs : 1
+  deactivate producer
+  activate w2
+  w2 ->> jobs : 2
+  deactivate w2

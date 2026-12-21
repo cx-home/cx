@@ -1,0 +1,1 @@
+cx-fixture#20: a fix landed; close-check OK at the pin (cx tower round 73 (f) fixture: no report-card row cited, no bar read line).

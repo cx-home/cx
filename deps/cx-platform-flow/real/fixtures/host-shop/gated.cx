@@ -1,0 +1,10 @@
+# The §1.2 contract module of the SEED-1 test package: `apply` DECLARES
+# `[requires cap:shop/gated]`, and the command-def projection carries it onto
+# every projected verb (RULED: SEED-1; distribution spec §1.2), so a flow step
+# acting `gated/pass` is admitted at the flow PEP against the run's recorded
+# basis on both faces. `apply` answers the act it was handed, as shop's does.
+[?def apply scope=public impure [effects] [requires cap:shop/gated] [returns element] ($verb::string $act::element $host::element)
+  [applied verb=$verb [?splice $act/*]]]
+
+[?def readout scope=public impure [effects [read]] [returns element] ($host::element $t)
+  [readout title='gated']]

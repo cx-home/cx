@@ -1,0 +1,37 @@
+[; The SECOND base feature. It registers onto the SAME `owner-id` key
+   as thing.feature.cxd, with the same `text` type — W2's agreement.
+
+   Note that both bases here define a bare `list` verb. That is legal:
+   W1 requires FEATURE names to be distinct, and qualified names
+   (`thing/list`, `owner/list`) keep the two apart. The consequence is
+   worth seeing: with both enabled, a BARE `[do list]` is ambiguous, and
+   the resolver returns a VALUE listing both candidates rather than
+   guessing. A client must turn that into a prompt, never auto-pick.
+   `compose.cx` shows it. ]
+[feature name=owner version="1"
+ [summary 'Who owns the things. Rename it to your own actor noun.']
+
+ [frames [use frame=time via=registered-at]]
+ [keys   [key name=owner-id via=id]]
+
+ [nouns
+  [noun name=owner
+   [field name=id type=text doc='the shared key']
+   [field name=name type=text]
+   [field name=registered-at type=instant]]]
+
+ [verbs
+  [verb name=register effect=act scope=shared consequence=reversible
+   [intent [do :register]]
+   [writes owner]]
+  [verb name=list effect=observe
+   [summary 'Shares its bare term with thing/list — see the header.']
+   [intent [do :list]]
+   [reads owner]]]
+
+ [governance [grant verb=register to=operator]]
+
+ [requirements
+  [requirement kind=functional as=operator traces=register
+   [want 'to register an owner'] [so 'things can be attributed to someone']
+   [acceptance 'a registered owner appears under the /owner state route']]]]

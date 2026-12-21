@@ -1,0 +1,6 @@
+[; bench/game driver: `cx pi-digits.run.cx N` writes pi-digits's output for N (cx-private#1836 step 0) ]
+[?lib './pi-digits.cx' as=p]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=str]
+[?do [$io:write-file "/dev/stdout" [$p:main [$str:to-int [$nth [$env:argv] 2]]]] [$env:exit 0]]

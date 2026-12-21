@@ -1,0 +1,30 @@
+[deps
+  [doc [#
+The repositories cx-platform-agent builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is spec/03-approved/process/repository-dependency-pins.md in cx.
+One [dep] row per pinned REPOSITORY. Until the modules below are extracted
+into their own repositories they all live in cx-private, so this document
+pins ONE repository; a module's row moves to its new repository's pin the
+day that repository releases (consumers pull, RS-7).
+
+Derived 2026-09-23 from every [?lib] in x/*.cx resolved through
+registry/modules.cxd and registry/repos.cxd at the pinned sha. x/tools.cx
+imports the XAP orchestrator as `cx-platform/xap` (RS-4 retired the bare
+`cx-xap`). This repository's own modules import as `cx-platform/<name>` since
+the x/ graduation (RULED: RS-4, RS-1 -- owner D45a); `cx-platform/tools` and
+`cx-platform/llm`, imported by its own sources, are not pins.
+
+Re-pinned 2026-10-04 (cx-private#1768; RULED: RS-7, RS-36): the cx-private
+row pinned the pre-split front door for modules that ship from extracted
+repositories now. Each module it named moved to the repository cx's
+registry/modules.cxd names as its home (repo=): the cx-stdlib modules to
+cx-core-code, cx-platform/journal to cx-platform-store, cx-platform/xap to
+cx-platform-xap.
+cx-core-code is at its main; a repository this round re-pins too is at the
+commit that re-pins it.
+#]]
+  [dep repo=cx-core-code sha=b2dea89f8e6d4a5907b67bde6aef3352db07cd0b module='cx-stdlib/bus cx-stdlib/bytes cx-stdlib/did cx-stdlib/format cx-stdlib/fp cx-stdlib/hash cx-stdlib/http-client cx-stdlib/json cx-stdlib/jsonrpc cx-stdlib/jsonschema cx-stdlib/strings cx-stdlib/vc']
+  [dep repo=cx-platform-store sha=c6e2e34263712faa49253ff1dcaad91f1ec6bbe2 module='cx-platform/journal']
+  [dep repo=cx-platform-xap sha=20bedf3d1180f1619323676c8fc1374eb39ecb02 module='cx-platform/xap']
+]

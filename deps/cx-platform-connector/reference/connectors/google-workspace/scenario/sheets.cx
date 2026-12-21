@@ -1,0 +1,105 @@
+# reference/connectors/google-workspace/scenario/sheets.cx DEPLOYMENT — the
+# Sheets rung's scenario (cx-platform-connector#35): create a spreadsheet, write
+# 1,000 rows of every kind a cell holds, read them back and compare them as CX
+# values, append, add a sheet and read the spreadsheet as the workbook map an
+# xlsx file gives, share, and delete. The same program runs against the mock
+# (deploy/mock.cx, the network-free lane) and the CI project (deploy/ci.cx);
+# its transcript is the scenario's expected.txt either way, because nothing it
+# prints depends on which Google answered.
+#
+# The rows: text, an int, a float (integral every tenth row, so 2.0 must come
+# back 2.0), a bool, a date, a datetime to the second, text that looks like a
+# formula ('=1+…', which must stay text), and an empty cell every seventh row.
+[?lib 'cx-platform/audit'   as=audit]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/env'       as=env]
+[?lib 'cx-stdlib/json'      as=json]
+[?lib 'cx-stdlib/time'      as=time]
+[?lib 'cx-stdlib/bytes'     as=bytes]
+[?lib 'cx-stdlib/format'    as=format]
+[?lib '../google-workspace.cx' as=gw]
+
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+# the answer of one act or walk: its (last) page's JSON body
+[?def json-of scope=private pure [returns any] ($a)
+  [?if [$refused $a] [then {}] [else [?let [= $r [?if [?match $a [case $q::sequence true] [else false]] [then [$first $a]] [else $a]]]
+        [= $t [$body-text [$first $r/body/node()]]]
+    [?if [= $t ""] [then {}] [else [$json:parse $t]]]]]]]
+
+# act — one verb through the package's apply; a refusal is answered as a
+# [refused code=] value, so one step's refusal is printed and the run goes on
+[?def act scope=private impure [effects [read] [write] [net] [clock] [env]] [returns any] ($host $verb::string $slots)
+  [?let [= $a [$gw:apply [$concat 'google-workspace/' $verb]
+                [?element "do" [$concat 'google-workspace/' $verb] [?splice $slots]] $host]]
+    [?match $a [case [err @code=$c] [refused code=[$string $c]]] [else $a]]]]
+
+[?def row-of scope=private pure [returns any] ($i::int)
+  [?to-array (
+    [$concat "r-" [$string $i]],
+    [- [* $i 37] 500],
+    [?if [= [% $i 10] 0] [then [cast [/ $i 10] :float]] [else [+ [cast $i :float] 2.5e-1]]],
+    [= [% $i 2] 0],
+    [$time:add-days [$time:date 2026 1 1] $i],
+    [$time:add-seconds [$time:datetime 2026 1 1 0 0 0] [* $i 3607]],
+    [?if [= [% $i 9] 0] [then [$concat "=1+" [$string $i]]] [else [$concat "note " [$string $i]]]],
+    [?if [= [% $i 7] 0] [then null] [else [$concat "x" [$string $i]]]])]]
+
+[?def rows scope=private pure [returns any] ($n::int)
+  ([?to-array ("sku", "qty", "price", "ok", "day", "at", "memo", "tag")],
+   [?splice [?for [in $i [?to-sequence [$range 1 $n]]] [yield [$row-of $i]]]])]
+
+[?def refused scope=private pure [returns bool] ($a)
+  [?match $a [case [refused] true] [else false]]]
+
+# a read after a delete, repeated until it is refused (at most 30 reads): Drive's delete is
+# seen by the Sheets and Docs APIs a moment later, not on the next call
+[?def gone-read scope=private impure [effects [read] [write] [net] [clock] [env]] [returns any] ($host $verb::string $slots)
+  [?loop [= $i 0]
+    [?let [= $r [$act $host $verb $slots]]
+      [?if [or [$refused $r] [>= $i 29]] [then [break $r]] [else [continue [+ $i 1]]]]]]]
+
+[?def step scope=private pure [returns element] ($name::string $a $show)
+  [?if [$refused $a] [then [step name=$name refused=[$string $a@code]]]
+    [else [?element "step" [?attr "name" $name] [?splice $show]]]]]
+
+[?let [= $argv [$env:argv]]
+      [= $tenant [$nth $argv 3]]
+      [= $d [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//deployment"]]]
+      [= $f [$first [$cx:select [$cx:parse [$io:read-file "../google-workspace.feature.cxd"]] "//feature"]]]
+      [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://google-workspace" $tenant {durability: 'background', flush-interval-ms: '10'}]]
+      [= $b [$audit:bind $j {tenant: $tenant}]]
+      [= $host [?element "host" [?attr "tenant" $tenant] [features $f] $d]]
+      [= $data [$rows 1000]]
+      [= $drive [$env:var-or-default "GW_SHARED_DRIVE_ID" ""]]
+      [= $c [?if [= $drive ""] [then [$act $host "create-spreadsheet" ([request [$gw:create-request "cx scenario"]])]]
+              [else [$act $host "create-file" ([request [$gw:file-create-request "cx scenario" "application/vnd.google-apps.spreadsheet" $drive]])]]]]
+      [= $id [?if [$refused $c] [then ""] [else [$string [$map-get [$json-of $c] [?if [= $drive ""] [then "spreadsheetId"] [else "id"]]]]]]]
+      [= $w [$act $host "write-range" ([spreadsheet-id $id], [request [$gw:cells-request-in 0 0 0 $data 1000 26]])]]
+      [= $r [$act $host "read-range" ([spreadsheet-id $id], [ranges "Sheet1"])]]
+      [= $back [?if [$refused $r] [then ()] [else [$gw:rows-of [$json-of $r]]]]]
+      [= $ap [$act $host "append-rows" ([spreadsheet-id $id], [range "Sheet1"], [request [$gw:append-request ([?to-array ("r-1001", 1001, 2.5e-1, true)], [?to-array ("r-1002", 1002, 5.0e-1, false)])]])]]
+      [= $r2 [$act $host "read-range" ([spreadsheet-id $id], [ranges "Sheet1"])]]
+      [= $back2 [?if [$refused $r2] [then ()] [else [$gw:rows-of [$json-of $r2]]]]]
+      [= $as [$act $host "add-sheet" ([spreadsheet-id $id], [request [$gw:add-sheet-request "template"]])]]
+      [= $r3 [$act $host "read-range" ([spreadsheet-id $id],)]]
+      [= $wb [?if [$refused $r3] [then {sheets: ()}] [else [$gw:workbook-of [$json-of $r3]]]]]
+      [= $sh [$act $host "share" ([file-id $id], [request [$gw:share-request [$env:var-or-default "GW_SHARE_WITH" "reviewer@example.com"] "reader"]])]]
+      [= $del [$act $host "delete-file" ([file-id $id])]]
+      [= $gone [$gone-read $host "read-range" ([spreadsheet-id $id], [ranges "Sheet1"])]]
+  [sheets deployment=[$string $d@name] tenant=$tenant
+    [$step "create-spreadsheet" $c ([created [not [= $id ""]]])]
+    [$step "write-range" $w ([rows [- [$count $data] 1]])]
+    [$step "read-range" $r ([rows [- [$count $back] 1]], [identical [= [$format:canonical $back] [$format:canonical $data]]])]
+    [$step "records" $r ([first [$format:canonical [$first [$gw:records-of $back]]]])]
+    [$step "append-rows" $ap ([updated [$string [$map-get [$map-get [$json-of $ap] "updates"] "updatedRows"]]])]
+    [$step "read-after-append" $r2 ([rows [- [$count $back2] 1]], [last [$json:emit [?to-sequence [$nth $back2 [$count $back2]]]]])]
+    [$step "add-sheet" $as ([title [$string [$map-get [$map-get [$map-get [$first [$map-get [$json-of $as] "replies"]] "addSheet"] "properties"] "title"]]])]
+    [$step "workbook" $r3 ([sheets [$str-join [?to-sequence [?for [in $x [$map-get $wb "sheets"]] [yield [$string [$map-get $x "name"]]]]] " "]],
+                           [rows [- [$count [$map-get [$first [$map-get $wb "sheets"]] "rows"]] 1]])]
+    [$step "share" $sh ([role [$string [$map-get [$json-of $sh] "role"]]])]
+    [$step "delete-file" $del ([deleted true])]
+    [$step "read-after-delete" $gone ([read true])]]]

@@ -1,0 +1,3 @@
+[flow name="q"
+  [step name="get" [do 'get' [x "a"]]]
+  [step name="undo" needs="get" [compute 'undo-get' [x "a"]]]]

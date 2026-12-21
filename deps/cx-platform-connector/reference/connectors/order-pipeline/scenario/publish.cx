@@ -1,0 +1,53 @@
+# reference/connectors/order-pipeline/scenario/publish.cx REGISTRY — the
+# package side of the distribution pipeline (distribution spec §6.1; RULED:
+# OPXAP-1, KIT-4, 1430-f): the three packages the deployment names, each its
+# feature document and its contract module sealed into a content tree, signed
+# and published at 1.0.0 into the scenario's own file:// registry, which the
+# host acquires from through CX_REGISTRY (§6.3 step 1) and `cx flow validate`
+# imports through `pkg:` (env.cx).
+#
+# crm-rest and orders-db are published from their own directories, and the bus
+# connector under its real package name, `order-pipeline` (../package.cxd):
+# its tree carries the feature document order-events.feature.cxd and the
+# module order-pipeline.cx. The package's name stays free of its feature's —
+# the host builds, at boot, a map from each feature a package declares to the
+# package carrying it, and dispatches an `order-events/<verb>` act through it
+# (RULED: FDISP-1).
+#
+# The publisher key is minted here and never kept: a registry of one run needs
+# no identity that outlives it, and the transcript prints no hash or DID — the
+# manifest address moves with the signature (README §5.2).
+[?lib 'cx-platform/xap'   as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto'  as=crypto]
+[?lib 'cx-stdlib/did'     as=did]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+
+[?def published scope=private impure [effects [read] [write] [random]] [returns any]
+     ($s $kp $name::string $fname::string $feature::string $module::string)
+  [?let [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" [$concat $fname ".feature.cxd"]] [$io:read-file $feature]],
+                                 [?element "entry" [?attr "path" [$concat $name ".cx"]] [$io:read-file $module]])]]
+        [= $draft [?element "package" [?attr "name" $name] [?attr "version" '1.0.0'] [?attr "kind" 'feature']
+                    [?element "publisher" [?attr "did" [$did:key-create $kp@public]]]
+                    [exports [?element "def" [?attr "name" [$concat $name "/apply"]]]
+                             [?element "def" [?attr "name" [$concat $name "/readout"]]]]]]
+        [= $sealed [$xap:pkg-seal $s $tree $draft]]
+        [= $mh [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp@private]]]
+        [= $p [$xap:pkg-publish $s $name "1.0.0" $mh]]
+    [?match $p [case [err] $p] [else [published package=$name version='1.0.0']]]]]
+
+# accepted — the [publishers] file CX_PKG_PUBLISHERS names, written with the
+# DID that signed the packages (cx-platform-xap#33, DESIGN-33 §2): install.cx
+# and every bare `pkg:` load accept exactly that publisher, nobody else.
+[?def accepted scope=private impure [effects [read] [write] [env]] [returns any] ($kp)
+  [?let [= $pf [$env:var-or-default 'CX_PKG_PUBLISHERS' '']]
+    [?if [= $pf ''] [then null]
+      [else [$io:write-file $pf [$cx:emit [?element "publishers" [?element "publisher" [?attr "name" "*"] [?attr "did" [$did:key-create $kp@public]]]]]]]]]]
+
+[?let [= $s [$store:open [$concat "file://" [$nth [$env:argv] 2]]]]
+      [= $kp [$crypto:ed25519-keypair]]
+      [= $_a [$accepted $kp]]
+  ([$published $s $kp 'crm-rest' 'crm-rest' '../../crm-rest/crm-rest.feature.cxd' '../../crm-rest/crm-rest.cx'],
+   [$published $s $kp 'orders-db' 'orders-db' '../../orders-db/orders-db.feature.cxd' '../../orders-db/orders-db.cx'],
+   [$published $s $kp 'order-pipeline' 'order-events' '../order-events.feature.cxd' '../order-pipeline.cx'])]

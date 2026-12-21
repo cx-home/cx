@@ -1,0 +1,440 @@
+[test-suite name=db-mysql ring=2
+  [doc [#
+The db corpus on MYSQL (RULED: DBLANE-1, DBSRV-1): every case of db.cxd that
+reaches an engine, twinned for a real mysql server
+(spec/03-approved/core/db_access.md). db.cxd grades sqlite; db_postgres.cxd
+grades postgres; this file grades mysql. The twins keep db.cxd's numbers plus
+200 (db-010 → db-210), and the two mysql cases db.cxd used to carry as
+advisory, db-027 and db-034, live here under their own ids, enforced.
+
+THE ENGINE. A case opens the URL in CX_DB_MYSQL_URL, which `make real`
+(tooling/db_real.cx) sets for the server it started; nothing else grades
+this file. The binary must carry the mysql engine (`-d cx_db_mysql`).
+
+ISOLATION. Every table a case writes is `CREATE TEMPORARY TABLE`, dropped
+when the case's connection closes — the isolation an in-memory sqlite
+database gives, and the same expectations.
+
+WHERE A TWIN DIFFERS from its sqlite case, the difference is the engine's and
+it is named on the case: §7.2's change summary is mysql's own, an error's words
+and state code are the server's (§6, §6.1), mysql has no RETURNING, a TEXT
+column cannot be a key without a length, and the layer's own URL parser
+(§4.3) refuses nothing, so an open is refused by the server.
+  #]]
+
+ [case id=db-210-mysql-open-exec-query-close level=core grant='net env'
+  [tags db sql mysql lifecycle success dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $create [$sql-exec $c "CREATE TEMPORARY TABLE t (x INTEGER)"]] [= $insert [$sql-exec $c "INSERT INTO t VALUES (40), (2)"]] [= $r [$sql-query $c "SELECT SUM(x) AS total FROM t"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[rows [row [total '42']]]
+#]]
+ ]
+
+ [case id=db-211-mysql-exec-result-shape level=core grant='net env'
+  [tags db sql mysql sql-exec result changes last-rowid spec-7-2 dblane-1]
+  [doc [#
+db-011's twin. §7.2's mysql row: `changes` is affected_rows(), `last-rowid`
+is last_id() — LAST_INSERT_ID(), which only an AUTO_INCREMENT column moves,
+so the two-row INSERT into a table without one answers changes=2
+last-rowid=0 where sqlite's rowid answers 2.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $create [$sql-exec $c "CREATE TEMPORARY TABLE t (x INTEGER)"]] [= $ins [$sql-exec $c "INSERT INTO t VALUES (1), (2)"]] [= $closed [$sql-close $c]] $ins]
+#]]
+  [out-text [#
+[result changes=2 last-rowid=0]
+#]]
+ ]
+
+ [case id=db-212-mysql-param-binding-strings level=core grant='net env'
+  [tags db sql mysql params binding success dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $r [$sql-query $c "SELECT ? + ? AS s" "40" "2"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[rows [row [s '42']]]
+#]]
+ ]
+
+ [case id=db-213-mysql-param-nonstring-refuses level=core grant='net env'
+  [tags db sql mysql params nonstring CXER0100 spec-7-1 dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $r [$sql-query $c "SELECT ? AS a" 7.5e0]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message="E_OPERAND_KIND: sql-query bind parameter 1 is not a string or int scalar — parameters are string or int scalars, or [param null=true] for an absent one (db_access.md §7.1); convert explicitly (e.g. [$concat '' $v])" at='2:61']
+#]]
+ ]
+
+ [case id=db-214-mysql-open-refused-is-cxer1101 level=core grant='net env'
+  [tags db sql mysql sql-open error dblane-1]
+  [doc [#
+db-014's twin. The layer parses a mysql URL itself and refuses no shape of it
+(§4.3's defaults fill every gap), so the open failure §6 gives CXER1101 is
+the server's: the real-server step's user holds no grant on another database.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[$sql-open [$concat [$strings:trim-end-chars [$env:var 'CX_DB_MYSQL_URL'] '/cx'] '/cx_absent']]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1101 message="E_STORE_BACKEND_UNREACHABLE: Access denied for user 'cx'@'%' to database 'cx_absent'" at='3:1']
+#]]
+ ]
+
+ [case id=db-215-mysql-open-cap-denied level=core grant='env'
+  [tags db sql mysql sql-open capability denial dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[$sql-open [$env:var 'CX_DB_MYSQL_URL']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=db-027-mysql-runtime-state-code level=core grant='net env'
+  [tags db sql mysql error state-code CXER1120 dblane-1]
+  [doc [#
+§6.1 for mysql (RULED: 1494-a): the SQLSTATE the server reported, as
+`sqlstate=`, beside the server's own words. Advisory in db.cxd while no
+server ran; enforced here.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $r [$sql-query $c "SELEKT 1"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message="E_SQL: You have an error in your SQL syntax; check the manual that corresponds to your MySQL server version for the right syntax to use near 'SELEKT 1' at line 1" at='2:61' sqlstate='42000']
+#]]
+ ]
+
+ [case id=db-228-mysql-constraint-violation-is-cxer1120 level=core grant='net env'
+  [tags db sql mysql constraint error CXER1120 sql-exec dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $create [$sql-exec $c "CREATE TEMPORARY TABLE t (x INTEGER UNIQUE)"]] [= $ins [$sql-exec $c "INSERT INTO t VALUES (1), (1)"]] [= $closed [$sql-close $c]] $ins]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message="E_SQL: Duplicate entry '1' for key 't.x'" at='2:136' sqlstate='23000']
+#]]
+ ]
+
+ [case id=db-229-mysql-constraint-violation-through-sql-query level=core grant='net env'
+  [tags db sql mysql constraint error CXER1120 sql-query dblane-1]
+  [doc [#
+db-029's twin. mysql has no RETURNING; the INSERT goes through sql-query as
+§1.1 allows (it executes, the verb shapes the answer), and is refused the
+same way.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $create [$sql-exec $c "CREATE TEMPORARY TABLE t (x INTEGER UNIQUE)"]] [= $r [$sql-query $c "INSERT INTO t VALUES (2), (2)"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message="E_SQL: Duplicate entry '2' for key 't.x'" at='2:134' sqlstate='23000']
+#]]
+ ]
+
+ [case id=db-230-mysql-datatype-mismatch-state-code level=core grant='net env'
+  [tags db sql mysql error state-code sqlstate CXER1120 dblane-1]
+  [doc [#
+db-030's twin. mysql reports a SQLSTATE for every failure, so §6.1's absent
+half has no mysql counterpart; under the server's default strict mode the
+same statement answers the general-error state HY000 with the server's words.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $create [$sql-exec $c "CREATE TEMPORARY TABLE t (x INTEGER PRIMARY KEY)"]] [= $ins [$sql-exec $c "INSERT INTO t VALUES ('abc')"]] [= $closed [$sql-close $c]] $ins]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message="E_SQL: Incorrect integer value: 'abc' for column 'x' at row 1" at='2:141' sqlstate=HY000]
+#]]
+ ]
+
+ [case id=db-034-mysql-refused-statement-rolls-back level=core grant='net env'
+  [tags db sql mysql constraint statement-effect transactions spec-9 dblane-1]
+  [doc [#
+db-031's twin (§9, 1503-b): the failing statement rolls back, the
+autocommitted seed before it stays. Advisory in db.cxd while no server ran;
+enforced here.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $create [$sql-exec $c "CREATE TEMPORARY TABLE t (x INTEGER UNIQUE)"]] [= $seed [$sql-exec $c "INSERT INTO t VALUES (5)"]] [= $ins [?else [$sql-exec $c "INSERT INTO t VALUES (1), (1)"] [refused]]] [= $n [$sql-query $c "SELECT count(*) AS n FROM t"]] [= $closed [$sql-close $c]] $n]
+#]]
+  [out-text [#
+[rows [row [n '1']]]
+#]]
+ ]
+
+ [case id=db-232-mysql-all-or-nothing-via-transaction level=core grant='net env'
+  [tags db sql mysql constraint statement-effect transactions rollback spec-9 dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $create [$sql-exec $c "CREATE TEMPORARY TABLE t (x INTEGER UNIQUE)"]] [= $begin [$sql-exec $c 'BEGIN']] [= $seed [$sql-exec $c "INSERT INTO t VALUES (5)"]] [= $ins [?else [$sql-exec $c "INSERT INTO t VALUES (1), (1)"] [refused]]] [= $rollback [$sql-exec $c 'ROLLBACK']] [= $n [$sql-query $c "SELECT count(*) AS n FROM t"]] [= $closed [$sql-close $c]] $n]
+#]]
+  [out-text [#
+[rows [row [n '0']]]
+#]]
+ ]
+
+ [case id=db-235-mysql-sql-open-consumes-a-secret-url level=core grant='net env'
+  [tags db sql mysql sql-open secret consume SEC-1 dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [?secret [$env:var 'CX_DB_MYSQL_URL']]]] [= $r [$sql-query $c "SELECT 40 + 2 AS s"]] [= $u [$string $c@url]] [= $closed [$sql-close $c]] [probe [url $u] $r]]
+#]]
+  [out-text [#
+[probe [url ‹redacted›] [rows [row [s '42']]]]
+#]]
+ ]
+
+ [case id=db-236-mysql-param-null-binds-sql-null level=core grant='net env'
+  [tags db sql mysql params binding null absent spec-7-1 dbnul-1 dblane-1]
+  [doc [#
+db-036's twin (RULED: DBNUL-1): `[param null=true]` binds mysql's NULL at its
+position — `coalesce(?, '')` answers every row, `? IS NULL` is true, the size
+placeholder after it binds as usual, and '' is not absence. A TEXT column is
+not a key without a length, so the key is a VARCHAR.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $t [$sql-exec $c "CREATE TEMPORARY TABLE t (k VARCHAR(16) PRIMARY KEY NOT NULL)"]] [= $i [$sql-exec $c "INSERT INTO t VALUES ('k-1'), ('k-2'), ('k-3')"]] [= $walk [$sql-query $c "SELECT k FROM t WHERE k > coalesce(?, '') ORDER BY k LIMIT ?" [param name=after null=true] "5"]] [= $absent [$sql-query $c "SELECT ? IS NULL AS absent" [param name=after null=true]]] [= $empty [$sql-query $c "SELECT ? IS NULL AS absent" ""]] [= $closed [$sql-close $c]] [probe [walk $walk] [absent $absent] [empty $empty]]]
+#]]
+  [out-text [#
+[probe [walk [rows [row [k k-1]] [row [k k-2]] [row [k k-3]]]] [absent [rows [row [absent '1']]]] [empty [rows [row [absent '0']]]]]
+#]]
+ ]
+
+ [case id=db-237-mysql-param-null-beside-a-value-refuses level=core grant='net env'
+  [tags db sql mysql params null absent CXER0100 spec-7-1 dbnul-1 dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $r [$sql-query $c "SELECT ? AS a" [param name=after null=true value='k-1']]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: sql-query bind parameter 1 (after) declares null=true beside value= — an absent parameter carries no value (db_access.md §7.1)' at='2:61']
+#]]
+ ]
+
+ [case id=db-238-mysql-fewer-params-than-holes-refuses level=core grant='net env'
+  [tags db sql mysql params binding CXER1120 spec-7-1 dblane-1]
+  [doc [#
+mysql binds its `?` holes for real (§7.1's table, RULED: DBLANE-1), so a
+statement with a hole no parameter fills is refused before the server reads
+past the binds — a CXER1120 the layer raises, so it carries no state code
+(§6.1). The splice this engine used to do left the hole in the text as a
+literal `?`.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $r [$sql-query $c "SELECT ? AS a, ? AS b" "x"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: the statement has 2 `?` placeholders and 1 bind parameter(s) — each placeholder takes one' at='2:61']
+#]]
+ ]
+
+ [case id=db-239-mysql-cx-snapshot-and-cx-binlog-read-the-log-a-row-change-wrote level=core grant='net env'
+  [tags db sql mysql binlog cdc cx-snapshot cx-binlog spec-7-4 cx-platform-connector-27]
+  [doc [#
+§7.4: CX SNAPSHOT reads a table under its READ lock with the binary log
+position in @cx_binlog_file/@cx_binlog_pos; an insert after it is in the log
+CX BINLOG reads from that position — a TABLE_MAP (19) naming the table, then a
+WRITE_ROWS v2 (30), then the transaction's XID (16), each event starting where
+the one before it ended.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]]
+      [= $_d [$sql-exec $c "DROP TABLE IF EXISTS db239"]]
+      [= $_t [$sql-exec $c "CREATE TABLE db239 (id INT PRIMARY KEY, v VARCHAR(8))"]]
+      [= $_i [$sql-exec $c "INSERT INTO db239 VALUES (1, 'a')"]]
+      [= $s [$sql-query $c "CX SNAPSHOT db239 FOR SELECT @cx_binlog_file AS f, @cx_binlog_pos AS p, id, v FROM db239 ORDER BY id"]]
+      [= $f [$string [$first [?for [in $x $s/row/f] [yield $x]]]]]
+      [= $p [$string [$first [?for [in $x $s/row/p] [yield $x]]]]]
+      [= $_j [$sql-exec $c "INSERT INTO db239 VALUES (2, 'b')"]]
+      [= $b [$sql-query $c "CX BINLOG ?, ?, ?" $f $p "50"]]
+      [= $_x [$sql-exec $c "DROP TABLE IF EXISTS db239"]]
+      [= $closed [$sql-close $c]]
+      [= $evs [?to-sequence [?for [in $r $b/row] [where [> [$strings:to-int [$string [$first [?for [in $x $r/next] [yield $x]]]]] 0]] [yield $r]]]]
+      [= $types [?to-sequence [?for [in $r $evs] [in $x $r/type] [yield [$string $x]]]]]
+      [= $chain [?to-sequence [?for [in $i [$range 2 [$count $evs]]]
+                  [where [not [= [$string [$first [?for [in $x [$nth $evs $i]/pos] [yield $x]]]] [$string [$first [?for [in $x [$nth $evs [- $i 1]]/next] [yield $x]]]]]]]
+                  [yield $i]]]]
+  [snapshot [$count [?to-sequence $s/row]] [$string [$first [?for [in $x $s/row/v] [yield $x]]]] file=[$strings:starts-with $f 'binlog.'] at-a-position=[> [$strings:to-int $p] 4]
+    [log map-then-write-then-xid=[$strings:contains [$strings:join $types ' '] '19 30 16'] contiguous=[= [$count $chain] 0]]]]
+#]]
+  [out-text [#
+[snapshot file=true at-a-position=true 1 'a' [log map-then-write-then-xid=true contiguous=true]]
+#]]
+ ]
+
+ [case id=db-248-mysql-exec-many-binds-each-row level=core grant='net env'
+  [tags db sql mysql sql-exec-many params binding result spec-7-5 dblane-1]
+  [doc [#
+db-048's twin (cx-platform-db#18, db_access.md §7.5): [$sql-exec-many] runs
+one statement once a row over the rows, on mysql too — each row's run the
+engine's prepared statement, its affected_rows() summed (changes=3) and the
+last row's last_id() (0, the table has no AUTO_INCREMENT); rows=3 and the
+three rows are in the table. Red before: CXER0136, no callable
+"sql-exec-many".
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $create [$sql-exec $c "CREATE TEMPORARY TABLE t (id INTEGER, name TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (?, ?)" ([1, "a"], [2, "b"], [3, "c"])]] [= $q [$sql-query $c "SELECT count(*) AS n, sum(id) AS s FROM t"]] [= $closed [$sql-close $c]] [probe $r $q]]
+#]]
+  [out-text [#
+[probe [result changes=3 last-rowid=0 rows=3] [rows [row [n '3'] [s '6']]]]
+#]]
+ ]
+ [case id=db-249-mysql-exec-many-named-rows level=core grant='net env'
+  [tags db sql mysql sql-exec-many named params binding spec-7-5 dblane-1]
+  [doc [#
+db-054's twin (RULED: DECIDE-1 (4), db_access.md §7.5): named rows on mysql —
+the statement's :name placeholders are read once a call and rewritten to one ?
+an occurrence (:id twice binds twice), the ':x' inside the string literal is no
+placeholder, and each row's fields are laid in that order; element rows and
+map rows mix, [param null=true] binds NULL. Red before: CXER0100, row 1 is not
+an array of parameters.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $create [$sql-exec $c "CREATE TEMPORARY TABLE t (id INTEGER, name TEXT, tag TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (:id, :name, concat(:id, ':x', coalesce(:name, '-')))" ([row [name "a"] [id 1]], {id: 2 name: "b"}, [row [id 3] [name [param null=true]]])]] [= $q [$sql-query $c "SELECT id, coalesce(name, '-') AS name, tag FROM t ORDER BY id"]] [= $closed [$sql-close $c]] [probe $r $q]]
+#]]
+  [out-text [#
+[probe [result changes=3 last-rowid=0 rows=3] [rows [row [id '1'] [name a] [tag 1:xa]] [row [id '2'] [name b] [tag 2:xb]] [row [id '3'] [name '-'] [tag 3:x-]]]]
+#]]
+ ]
+
+ [case id=db-250-mysql-exec-many-named-row-bare-null-binds-null level=core grant='net env'
+  [tags db sql mysql sql-exec-many named params null binding spec-7-5 dblane-1]
+  [doc [#
+db-062's twin (db_access.md §7.5; design-connector45m's DECIDE-ASK 15:20 ET 12-08,
+(a), acted 15:33): on mysql a named row's bare-null field ([row [note null]], a
+map's note: null) binds the backend's NULL through the :name-rewritten
+statement, the same cell [param null=true] stores. Red before (d79e49a):
+CXER0100, row 1: field note is not a string or int scalar.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]] [= $create [$sql-exec $c "CREATE TEMPORARY TABLE t (id INTEGER, note TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (:id, :note)" ([row [id 1] [note null]], {id: 2 note: null}, [row [id 3] [note [param null=true]]])]] [= $q [$sql-query $c "SELECT id, coalesce(note, '-') AS note FROM t ORDER BY id"]] [= $closed [$sql-close $c]] [probe $r $q]]
+#]]
+  [out-text [#
+[probe [result changes=3 last-rowid=0 rows=3] [rows [row [id '1'] [note '-']] [row [id '2'] [note '-']] [row [id '3'] [note '-']]]]
+#]]
+ ]
+ [case id=db-251-mysql-exec-page-one-transaction level=core grant='net env'
+  [tags db sql mysql sql-exec-page transaction named spec-7-6 dblane-1]
+  [doc [#
+db-064's twin on mysql.
+https://github.com/cx-home/cx-platform-db/issues/20 (db_access.md §7.6):
+[$sql-exec-page HANDLE SQL ROWS] writes a page in its own transaction in one
+call: BEGIN, the rows as [$sql-exec-many] runs them, COMMIT, and answers
+sql-exec-many's [result]. A row the engine refuses (a duplicate key, row 2)
+rolls the page back and answers that refusal (CXER1120, row=2): the table is as
+BEGIN / exec-many / ROLLBACK leaves it, the rows before the refused one gone
+too. A refused operand (a field no placeholder names) runs no row and answers
+CXER0100. After each refusal the handle is out of the transaction and the next
+page commits.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?def tally ($c) [$first [$sql-query $c "SELECT count(*) AS n FROM t"]/row/n]]
+[?def page impure ($c $ins $rows) [?let [= $r [$sql-exec-page $c $ins $rows]] [?match $r [case [err @code=$k @row=$w] [$concat [$string $k] " row " [$string $w]]] [case [err @code=$k] [$string $k]] [case [result @changes=$n @rows=$m] [$concat "ok " [$string $n] " of " [$string $m]]] [else "other"]]]]
+[?def many impure ($c $ins $rows) [?let [= $r [$sql-exec-many $c $ins $rows]] [?match $r [case [err @code=$k @row=$w] [$concat [$string $k] " row " [$string $w]]] [case [err @code=$k] [$string $k]] [case [result @changes=$n @rows=$m] [$concat "ok " [$string $n] " of " [$string $m]]] [else "other"]]]]
+[?let [= $c [$sql-open [$env:var 'CX_DB_MYSQL_URL']]]
+      [= $_t [$sql-exec $c "CREATE TEMPORARY TABLE t (id VARCHAR(16) PRIMARY KEY NOT NULL, at VARCHAR(16) NOT NULL)"]]
+      [= $ins "INSERT INTO t (id, at) VALUES (:id, :at)"]
+      [= $a [$page $c $ins ([row [id "o-1"] [at "t1"]], [row [id "o-2"] [at "t2"]], [row [id "o-3"] [at "t3"]])]]
+      [= $n1 [$tally $c]]
+      [= $b [$page $c $ins ([row [id "o-4"] [at "t4"]], [row [id "o-1"] [at "dup"]], [row [id "o-5"] [at "t5"]])]]
+      [= $n2 [$tally $c]]
+      [= $b0 [$sql-exec $c "BEGIN"]]
+      [= $b3 [$many $c $ins ([row [id "o-4"] [at "t4"]], [row [id "o-1"] [at "dup"]], [row [id "o-5"] [at "t5"]])]]
+      [= $b4 [$sql-exec $c "ROLLBACK"]]
+      [= $n3 [$tally $c]]
+      [= $m [$page $c $ins ([row [id "o-6"] [at "t6"]], [row [id "o-7"] [nope "x"]])]]
+      [= $n4 [$tally $c]]
+      [= $d [$page $c $ins ([row [id "o-8"] [at "t8"]])]]
+      [= $n5 [$tally $c]]
+      [= $_x [$sql-close $c]]
+  [$str-join ($a, [$string $n1], $b, [$string $n2], $b3, [$string $n3], $m, [$string $n4], $d, [$string $n5]) " | "]]
+#]]
+  [out-text [#
+'ok 3 of 3 | 3 | cx-err:CXER1120 row 2 | 3 | cx-err:CXER1120 row 2 | 3 | cx-err:CXER0100 | 3 | ok 1 of 1 | 4'
+#]]
+ ]
+]

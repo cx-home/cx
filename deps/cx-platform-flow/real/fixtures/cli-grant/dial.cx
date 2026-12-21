@@ -1,0 +1,5 @@
+# A `:runner` step whose act dials: the act's `net` is the process grant's,
+# never the runner verb's own `[effects [read] [write] [clock]]`.
+[flow name="dial"
+  [args [url::string]]
+  [step name="ping" pivot=true [do 't/ping' [url $args/url]]]]

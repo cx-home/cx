@@ -1,0 +1,1427 @@
+[test-suite name=sso ring=2
+  [doc [#
+conformance fixtures for cx-platform/sso (spec/03-approved/platform/sso.md;
+issue #1394, epic S item S7, RULED: 1394-a).
+
+   THE ATTACK CORPUS IS FIRST, and it was written before the handlers — the
+   discipline saml, sasl and smtp established. A route surface exists to
+   REFUSE things, so the refusals are what the suite opens with: a state
+   that was never issued, a state already taken, a state past its TTL, an
+   open redirect in three spellings, a RelayState open redirect, a
+   SAMLResponse that is not base64, one past the body ceiling, a smuggled
+   duplicate form field, four bearer refusals including a PREFIX of the
+   configured token and the fail-closed unset-token default, an unbound
+   logout, and a SCIM method+path pair the route set does not serve.
+
+   WHY THESE RUN OFFLINE AT ALL. Every verb here is a pure function from a
+   [request …] literal to a [response …] — there is no framework, no hidden
+   state between the two halves of the dance, and everything that must
+   survive the redirect is in the store `cfg.session.store` names (`mem://`
+   by default, capability-free). So a whole park/take/refuse cycle is a
+   fixture. The only two legs that genuinely dial — oidc:complete's token
+   POST and RFC 7009 revocation — are graded by `make test-sso-interop-lane`
+   in two processes, against the in-tree deployment, and are deliberately
+   absent here (oidc.md §6 rules the networked verbs out of the corpus, and
+   serving an IdP stub INSIDE a fixture is the blocking-accept hazard of
+   #973).
+
+   RING. The suite is `ring=2`: every route reaches `store` through
+   `session`, and `store:open "mem://"` is the profile gate's own ring-2
+   probe. The two pure verbs' cases carry `ring=1` per-case (the http.cxd
+   idiom) so they are graded at every profile.
+
+   REFUSALS ARE ANSWERS, so they are read the way answers are read: a route
+   case asserts `$r/body/err@code` — the response's own code — rather than
+   an out-err, because a mounted handler that RAISED would have produced a
+   500 and an opaque body, which is the defect §2.2 exists to prevent. The
+   TWO out-err cases are exactly the two refusals that are not a route
+   answering a request: a deployment whose cfg cannot serve the route at all
+   (CXER6006, raised because it is our defect and not a tenant's), and
+   `form`'s own ceiling, which is a pure verb answering a value. The [auth]
+   guard's refusals are read as `$e@code` for the same reason they are not
+   responses: `bearer-ok` returns the [err] VALUE, because that is what
+   [auth EXPR] consumes and the service is what turns it into a 401.
+
+   Id ranges:
+     001-004  login: the open redirect in three spellings, and the happy path
+     005-009  callback: no state, never-issued, replayed, expired, and the
+              wrapped oidc refusal
+     010-016  acs: the method, the missing field, the RelayState redirect,
+              the bad base64, the body ceiling, the smuggled field, and a
+              REAL signed assertion establishing a real session
+     017-019  metadata
+     020-025  bearer-ok: wrong, missing, a prefix, unset-token, and the pass
+     026-031  the SCIM route set
+     032-034  the logout channels
+     035-036  form
+#]]
+
+ [; ── login: the open redirect, in the three spellings that matter ─────── ]
+
+ [case id=sso-001-login-refuses-an-absolute-return-to level=core gate=enforced
+  [tags sso login return-to open-redirect issue-1394]
+  [; the classic SSO defect: a login link carrying ?return-to=https://evil
+     sends a freshly authenticated user, with a freshly minted cookie, to
+     an attacker's page. Refused BEFORE anything is parked ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:login [request method=GET path='/login' [query-params [return-to 'https://evil.example']]] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6002'
+#]]
+ ]
+
+ [case id=sso-002-login-refuses-a-protocol-relative-return-to level=core gate=enforced
+  [tags sso login return-to open-redirect protocol-relative issue-1394]
+  [; `//evil.example` is the one a naive prefix test ACCEPTS — it starts
+     with a slash, and a browser treats it as absolute. That is why the
+     shape check runs before the prefix test and not instead of it ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:login [request method=GET path='/login' [query-params [return-to '//evil.example/x']]] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6002'
+#]]
+ ]
+
+ [case id=sso-003-login-refuses-a-return-to-carrying-a-newline level=core gate=enforced
+  [tags sso login return-to response-splitting issue-1394]
+  [; a CR or LF in a value that becomes a Location header is response
+     splitting — the header is where this value is going, so the check
+     belongs to the value and not to the serializer ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:login [request method=GET path='/login' [query-params [return-to "/ok\r\nSet-Cookie: a=b"]]] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6002'
+#]]
+ ]
+
+ [case id=sso-004-login-parks-and-redirects-to-the-provider level=core grant='random'
+  [tags sso login pending redirect positive issue-1394]
+  [; the happy path, offline: begin generates state, nonce and the PKCE
+     verifier TOGETHER, the request is parked in session's store seam, and
+     the answer is a 302 whose Location is the provider's authorize
+     endpoint. Nothing dials — authorize-url is pure ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/strings']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [$sso:login [request method=GET path='/login' [query-params [return-to '/invoices']]] {config: $c}]]
+      [= $loc [$string [$first [$http:headers-named $r 'Location']]@value]]
+  ([$http:status $r], [$strings:starts-with $loc 'https://idp.example/authorize?'])]
+#]]
+  [out-text [#
+(302, true)
+#]]
+ ]
+
+ [; ── callback: CSRF, replay, expiry — one code, deliberately ──────────── ]
+
+ [case id=sso-005-callback-with-no-state-is-the-wrong-request-shape level=core gate=enforced
+  [tags sso callback request-invalid issue-1394]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [$sso:callback [request method=GET path='/cb' [query-params [code 'abc']]] {config: $c, now: [$time:datetime 2023 11 14 22 13 20]}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [case id=sso-006-callback-with-a-state-never-issued level=core gate=enforced
+  [tags sso callback state csrf issue-1394]
+  [; the CSRF defense: a callback fabricated by an attacker carries a state
+     this deployment never minted, so it names no pending row ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [$sso:callback [request method=GET path='/cb' [query-params [code 'abc'] [state 'NEVER-ISSUED']]] {config: $c, now: [$time:datetime 2023 11 14 22 13 20]}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6001'
+#]]
+ ]
+
+ [case id=sso-007-a-replayed-state-is-inert level=core gate=enforced
+  [tags sso callback state replay single-use issue-1394]
+  [; SINGLE-USE: the take DELETES. The row is parked, taken once, and the
+     callback that follows — the replay — finds nothing. The same code the
+     never-issued case gets, on purpose: a code per cause would tell an
+     attacker probing state values which of the three a guess hit ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $st [$session:pending-put [sso-login state="REPLAY-ME" return-to="/invoices" [auth-request state="REPLAY-ME" nonce="NO"]] {}]]
+      [= $once [$session:pending-take $st {}]]
+      [= $r [$sso:callback [request method=GET path='/cb' [query-params [code 'abc'] [state 'REPLAY-ME']]] {config: $c, now: [$time:datetime 2023 11 14 22 13 20]}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6001'
+#]]
+ ]
+
+ [case id=sso-008-a-pending-row-past-its-ttl-is-the-same-refusal level=core gate=enforced
+  [tags sso callback state ttl expiry issue-1394]
+  [; parked at 22:13:20, called back at 22:30:00 — 1000 seconds later, past
+     the 10-minute authorization-code lifetime OAuth 2.1 §4.1.2 bounds. The
+     clock is SUPPLIED, never read, which is what makes an expiry testable ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $st [$session:pending-put [sso-login state="STALE" return-to="/invoices" [auth-request state="STALE" nonce="NO"]] {now: [$time:datetime 2023 11 14 22 13 20]}]]
+      [= $r [$sso:callback [request method=GET path='/cb' [query-params [code 'abc'] [state 'STALE']]] {config: $c, now: [$time:datetime 2023 11 14 22 30 0], session: {now: [$time:datetime 2023 11 14 22 30 0]}}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6001'
+#]]
+ ]
+
+ [case id=sso-009-a-forged-callback-state-is-the-wrapped-oidc-refusal level=core gate=enforced
+  [tags sso callback attach-oidc cxer4801 issue-1394]
+  [; the row IS found — the attacker guessed a live key — and the sixth
+     attach path still refuses, because oidc:complete checks the callback's
+     state against the request it parked BEFORE the code is spent. It
+     arrives here as session's one band with the oidc code one level down,
+     and this module ANSWERS it 400 rather than re-coding it. Nothing
+     dials: the check precedes the token POST ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $st [$session:pending-put [sso-login state="KEY" return-to="/invoices" [auth-request state="REAL-STATE" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]] {}]]
+      [= $r [$sso:callback [request method=GET path='/cb' scheme='https' [query-params [code 'abc'] [state 'KEY']]] {config: $c, now: [$time:datetime 2023 11 14 22 13 20], session: {allow-insecure: true}}]]
+  ([$http:status $r], [$string $r/body/err@code], [$string [$first $r/body/err/cause/*]@code])]
+#]]
+  [out-text [#
+(400, 'cx-err:CXER4801', 'cx-err:CXER5305')
+#]]
+ ]
+
+ [; ── the assertion consumer service: unauthenticated, so bounded first ── ]
+
+ [case id=sso-010-acs-refuses-a-get level=core gate=enforced
+  [tags sso acs method request-invalid issue-1394]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:acs [request method=GET path='/acs'] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [case id=sso-011-acs-refuses-a-body-with-no-samlresponse level=core gate=enforced
+  [tags sso acs request-invalid issue-1394]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:acs [request method=POST path='/acs' [body 'RelayState=%2Finvoices']] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [case id=sso-012-acs-refuses-an-absolute-relaystate level=core gate=enforced
+  [tags sso acs relaystate open-redirect issue-1394]
+  [; RULED 1402-b, §6.2 step 4: RelayState is a KEY and carries nothing else,
+     so a value with a scheme and an authority in it is not a key this
+     deployment minted — it is the open-redirect attempt, and the SHAPE
+     refusal catches it BEFORE the document is looked at and before the
+     pending table is touched. A refusal here must not depend on whether the
+     assertion verifies, nor cost a store read ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:acs [request method=POST path='/acs' [body 'SAMLResponse=PHNhbWw%2B&RelayState=https%3A%2F%2Fevil.example']] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6002'
+#]]
+ ]
+
+ [case id=sso-013-acs-refuses-a-samlresponse-that-is-not-base64 level=core gate=enforced
+  [tags sso acs base64 bytes issue-1394 issue-1419]
+  [; the decoder's own refusal, propagated UNCHANGED — this module adds no
+     second answer for "that is not base64". Which code comes back is a fact
+     about bytes and not a choice here: `!` is outside RFC 4648 §4, so
+     bytes.md §3.4's sentence answers CXER2302 at the decode (#1419). This
+     case had pinned CXER2303 instead, because the decoder had no alphabet
+     check and the body reached the UTF-8 read as octets — one layer late,
+     and named as the sender's encoding rather than as malformed base64.
+     Either way the code crosses into the answer verbatim ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:acs [request method=POST path='/acs' [body 'SAMLResponse=not!base64!']] {}]]
+  ([$http:status $r], [$string $r/body/err@code])]
+#]]
+  [out-text [#
+(400, 'cx-err:CXER2302')
+#]]
+ ]
+
+ [case id=sso-014-acs-refuses-an-oversized-body-before-decoding-it level=core gate=enforced
+  [tags sso acs max-body-bytes bounds issue-1394]
+  [; an assertion consumer service is reachable by anyone who can find it,
+     so every bound is checked before the work it governs: an oversized
+     SAMLResponse costs a length comparison, not a base64 decode and not an
+     XML parse. The ceiling is lowered to 32 bytes here so the case says
+     what it measures instead of shipping a megabyte ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:acs [request method=POST path='/acs' [body 'SAMLResponse=PHNhbWxwOlJlc3BvbnNlPjwvc2FtbHA6UmVzcG9uc2U-&RelayState=%2Finvoices']] {max-body-bytes: 32}]]
+  ([$http:status $r], [$string $r/body/err@code])]
+#]]
+  [out-text [#
+(413, 'cx-err:CXER6003')
+#]]
+ ]
+
+ [case id=sso-015-a-duplicated-form-field-is-both-values-not-a-choice level=core ring=1 gate=enforced
+  [tags sso form smuggling url query-parse issue-1394]
+  [; request smuggling by duplicate field: two SAMLResponse values in one
+     body, betting that this reader and some proxy in front of it disagree
+     about which one wins. There is ONE reader here — url:query-parse, the
+     same parser a query string gets (rider 3) — and it answers BOTH values
+     as a sequence rather than silently choosing, which is the right answer
+     for a parser: the disagreement cannot be hidden from the route ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/map']
+[?let [= $f [$sso:form [request method=POST path='/acs' [body 'SAMLResponse=FIRST&SAMLResponse=SECOND']] {}]]
+  [$map:get $f 'SAMLResponse']]
+#]]
+  [out-text [#
+(FIRST, SECOND)
+#]]
+ ]
+
+ [case id=sso-015b-the-acs-refuses-a-duplicated-field-by-name level=core gate=enforced
+  [tags sso acs form smuggling request-invalid issue-1394]
+  [; ... and the ROUTE refuses it rather than papering over it. Reading
+     either value would be picking a side in a disagreement the deployment
+     cannot see, which is exactly the smuggling bet ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:acs [request method=POST path='/acs' [body 'SAMLResponse=PHg%2B&SAMLResponse=PHk%2B&RelayState=%2Finvoices']] {}]]
+  ([$http:status $r], [$string $r/body/err@code])]
+#]]
+  [out-text [#
+(400, 'cx-err:CXER6000')
+#]]
+ ]
+
+ [case id=sso-016-a-real-signed-assertion-establishes-a-real-session level=core gate=enforced
+  [tags sso acs saml positive session redirect issue-1394]
+  [; THE ACS, END TO END, OFFLINE. The identity provider's own signed
+     assertion (the document session-093 pins) arrives the way an identity
+     provider actually sends it — base64 inside an
+     application/x-www-form-urlencoded POST — and comes out the other side
+     as a 302 to the RelayState carrying the session cookie. Every check on
+     the way is the real one: the signature, the conditions window, the
+     audience, the recipient and the request binding, all STRICT with no
+     opt-out (RULED: 1397-a). No network is in the picture, because
+     cx-stdlib/saml has no impure verb at all. The login is SOLICITED: the
+     AuthnRequest id is parked first and RelayState is that row's key, so the
+     return-to comes back off the parked row and never rode the wire ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/url']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-platform/session']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/time']
+[?let [= $keys ([$crypto:jwks-parse "{\"keys\":[{\"kty\":\"RSA\",\"kid\":\"idp-1\",\"n\":\"kf8lgTRcwnfJ4NygnL3wp-LlDrclZzumTy98C88jtBCz4abn91HFYjSCDsLZVh8sgVRMv9DFDzFNaV_szCoL-rksw-VWCVCAwjaOpmH6tB2FFqnHp6pCVNQxQjVwqZLEefogKaPxFVsgtpipDwWMLdzGbM3fWk_dSXqP6-Prf6JRv-9Oak1iqPscuy5Yauija_3J5I7lycKED4PF-q1CxSQcnZVPvoBvmcaIvG_3B434aBUK2zGIlRQBV8oCo9qPGxvRuFgSYq4QOuTAKOFOCtnhz3YQI-3Lo6Bo1A2OG3qDsmSeDGrMEmmMCJF4h9uHR_brT9vKnK_TrGA7o_5y9w\",\"e\":\"AQAB\"}]}"])]
+      [= $x '<saml:Assertion xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a-sp" Version="2.0" IssueInstant="2026-09-04T12:00:00Z"><saml:Issuer>https://idp.example</saml:Issuer><ds:Signature xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#_a-sp"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2000/09/xmldsig#enveloped-signature"></ds:Transform><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>fbyvyayfgua9Y8U5E4UHd1ZnuUFUMWxdg3NhlwbB410=</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>Epnz62mdomTd4P1mJNSopHZRjGXgR1p6HmACYy4GKuPDMz9oS3biBPoBLbmV6pdyCE1FduXOyI6g7Ni8psX6BVfeTxFAEZX7jbVI0y3lT0iHIcEqIyv2qCJbhcubKzMZDEdVknPToFl9MFfh50E5j9giGHask8Ikd59UDOkkwadyL+zEYUKwWQLoDXPaulqd2+TIgKPkLul1gEbuZJUXNcIIw39PwaWG9GfHOzjUTBJexaOcfpxlWyFxbaYzEpjnabArU/9gXzZ05IoU77Xyd5nb1Yf5G4CiLggsdUuxfMHyY+/gE6HuhYTwJY0PCBFLdR96Qyk7XcXalSA5j4l0mw==</ds:SignatureValue></ds:Signature><saml:Subject><saml:NameID Format="urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress">alice@example.com</saml:NameID><saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer"><saml:SubjectConfirmationData NotOnOrAfter="2026-09-04T12:05:00Z" Recipient="https://sp.example/acs" InResponseTo="_req1"/></saml:SubjectConfirmation></saml:Subject><saml:Conditions NotBefore="2026-09-04T11:55:00Z" NotOnOrAfter="2026-09-04T12:05:00Z"><saml:AudienceRestriction><saml:Audience>https://sp.example</saml:Audience></saml:AudienceRestriction></saml:Conditions><saml:AuthnStatement AuthnInstant="2026-09-04T12:00:00Z" SessionIndex="_s1"><saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext></saml:AuthnStatement><saml:AttributeStatement><saml:Attribute Name="email"><saml:AttributeValue>alice@example.com</saml:AttributeValue></saml:Attribute><saml:Attribute Name="groups"><saml:AttributeValue>staff</saml:AttributeValue><saml:AttributeValue>admins</saml:AttributeValue></saml:Attribute></saml:AttributeStatement></saml:Assertion>']
+      [= $st [$store:open 'mem://']]
+      [= $cfg {saml-keys: $keys, session: {store: $st, tenant-claim: "aud", saml: {now: [$time:datetime 2026 9 4 12 0 0], issuer: "https://idp.example", audience: "https://sp.example", recipient: "https://sp.example/acs", in-response-to: "_req1"}}}]
+      [= $key [$session:pending-put [sso-saml id='_req1' tenant='' return-to='/invoices'] {store: $st}]]
+      [= $body [$concat 'SAMLResponse=' [$url:encode [$bytes:to-base64 [$bytes:from-string-utf8 $x]]] '&RelayState=' $key]]
+      [= $r [$sso:acs [request method=POST path='/acs' scheme='https' [body $body]] $cfg]]
+      [= $loc [$string [$first [$http:headers-named $r 'Location']]@value]]
+      [= $sc [$string [$first [$http:headers-named $r 'Set-Cookie']]@value]]
+  ([$http:status $r], $loc, [$strings:starts-with $sc '__Host-cxsid=s-'])]
+#]]
+  [out-text [#
+(302, '/invoices', true)
+#]]
+ ]
+
+ [; ── metadata ──────────────────────────────────────────────────────────── ]
+
+ [case id=sso-017-metadata-answers-the-descriptor level=core ring=1 gate=enforced
+  [tags sso metadata saml pure issue-1394]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:metadata {sp: [sp entity-id="https://rp.example" [acs binding=HTTP-POST location="https://rp.example/saml/acs" index=0 default=true]]}]]
+  $r@status]
+#]]
+  [out-text [#
+200
+#]]
+ ]
+
+ [case id=sso-018-metadata-is-the-saml-module-bytes-verbatim level=core ring=1 gate=enforced
+  [tags sso metadata saml deterministic issue-1394]
+  [; the status is read off the ANSWER's own attribute and not through
+     [$http:status]: this case is ring=1 so it is graded at EVERY profile,
+     and the embed profile carries no http-client pack at all — reaching for
+     one there is CXER0136, no callable ]
+  [; byte-deterministic (RULED: 1402-a), so an identity provider that
+     re-imports it sees no diff unless the deployment changed — which is
+     only true if this route adds nothing of its own to the document ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/saml']
+[?let [= $sp [sp entity-id="https://rp.example" [acs binding=HTTP-POST location="https://rp.example/saml/acs" index=0 default=true]]]
+      [= $r [$sso:metadata {sp: $sp}]]
+  [= [$string $r/body] [$saml:sp-metadata $sp {}]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=sso-019-metadata-with-no-sp-is-the-deployments-own-defect level=core ring=1 gate=enforced
+  [tags sso metadata config-invalid cxer6006 issue-1394]
+  [; NOT answered as a 400: a route that cannot serve ANY request is our
+     defect, not a tenant's, and an operator must see it at the first
+     request rather than as a status code a customer reports ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[$sso:metadata {}]
+#]]
+  [out-err [#
+cx-err:CXER6006
+#]]
+ ]
+
+ [; ── the bearer guard: constant-time, and fail-closed ──────────────────── ]
+
+ [case id=sso-020-a-wrong-bearer-is-refused level=core gate=enforced
+  [tags sso bearer-ok scim auth cxer6004 issue-1394]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $e [$sso:bearer-ok [request method=GET path='/scim/Users' [headers [header name='Authorization' value='Bearer wrong']]] {scim-token: 'right'}]]
+  [$string $e@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6004'
+#]]
+ ]
+
+ [case id=sso-021-a-missing-authorization-header-is-refused level=core gate=enforced
+  [tags sso bearer-ok scim auth cxer6004 issue-1394]
+  [; and it does the SAME work: the HMAC tags are computed either way, so
+     "no token" and "wrong token" do not differ in timing ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $e [$sso:bearer-ok [request method=GET path='/scim/Users'] {scim-token: 'right'}]]
+  [$string $e@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6004'
+#]]
+ ]
+
+ [case id=sso-022-a-prefix-of-the-configured-token-is-not-special level=core gate=enforced
+  [tags sso bearer-ok constant-time timing issue-1394]
+  [; the case the whole constant-time construction exists for: a token that
+     shares a prefix with the configured one is refused exactly like one
+     that shares nothing. The comparison is over 32-byte HMAC tags under a
+     key minted fresh for the call, so the length of the matching prefix is
+     not observable — and the tags are not even stable across two probes ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $e [$sso:bearer-ok [request method=GET path='/scim/Users' [headers [header name='Authorization' value='Bearer s3cret-tok']]] {scim-token: 's3cret-token'}]]
+  [$string $e@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6004'
+#]]
+ ]
+
+ [case id=sso-023-no-scim-token-configured-is-not-open level=core gate=enforced
+  [tags sso bearer-ok fail-closed issue-1394]
+  [; an unset guard is the one that ships by accident. Here it refuses
+     EVERY request, including one presenting an empty bearer ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $e [$sso:bearer-ok [request method=GET path='/scim/Users' [headers [header name='Authorization' value='Bearer ']]] {}]]
+  [$string $e@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6004'
+#]]
+ ]
+
+ [case id=sso-024-the-configured-bearer-passes level=core grant='random'
+  [tags sso bearer-ok positive auth issue-1394]
+  [; null is what [auth EXPR] reads as "admitted" (code.md §10.3.2); an
+     [err] is what it turns into the §10.3.6 401 ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[$sso:bearer-ok [request method=GET path='/scim/Users' [headers [header name='Authorization' value='Bearer s3cret-token']]] {scim-token: 's3cret-token'}]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [; ── the SCIM route set ────────────────────────────────────────────────── ]
+
+ [case id=sso-025-scim-route-refuses-a-method-it-does-not-serve level=core gate=enforced
+  [tags sso scim-route route-unknown cxer6007 issue-1394]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:scim-route [request method=DELETE path='/scim/Schemas'] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6007'
+#]]
+ ]
+
+ [case id=sso-026-scim-route-refuses-an-unknown-collection-by-name level=core gate=enforced
+  [tags sso scim-route route-unknown cxer6007 issue-1394]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:scim-route [request method=GET path='/scim/Devices'] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6007'
+#]]
+ ]
+
+ [case id=sso-027-scim-discovery-is-the-scim-modules-own-document level=core gate=enforced
+  [tags sso scim-route discovery service-provider-config issue-1394]
+  [; C-1 is untouched: scim stays a semantics module with no mount of its
+     own, and the document this answers is its value, unchanged ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:scim-route [request method=GET path='/scim/ServiceProviderConfig'] {}]]
+  ([$http:status $r], [= [$string $r/body] [$json:emit [$scim:service-provider-config {}]]])]
+#]]
+  [out-text [#
+(200, true)
+#]]
+ ]
+
+ [case id=sso-028-create-then-read-round-trips-through-the-store level=core gate=enforced
+  [tags sso scim-route create read positive store issue-1394]
+  [; the provisioning half, end to end: a POST the identity provider sends,
+     stored in the same store the sessions live in, read back by id ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-platform/store']
+[?let [= $st [$store:open 'mem://']]
+      [= $cfg {session: {store: $st}}]
+      [= $c [$sso:scim-route [request method=POST path='/scim/Users' [body '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"alice","userName":"alice","active":true}']] $cfg]]
+      [= $g [$sso:scim-route [request method=GET path='/scim/Users/alice'] $cfg]]
+  ([$http:status $c], [$http:status $g], [$string [$map:get [$json:parse [$string $g/body]] 'userName']])]
+#]]
+  [out-text [#
+(201, 200, alice)
+#]]
+ ]
+
+ [case id=sso-029-the-filter-and-pagination-parameters-are-consumed level=core gate=enforced
+  [tags sso scim-route filter pagination rfc7644 issue-1394]
+  [; #1394 measured these as readable and consumed by nothing. Three users
+     go in; `filter=active eq true` selects two of them and `count=1`
+     returns one of those, with the envelope still reporting the FULL
+     total — a client that stopped at the page length would stop early ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-platform/store']
+[?let [= $st [$store:open 'mem://']]
+      [= $cfg {session: {store: $st}}]
+      [= $a [$sso:scim-route [request method=POST path='/scim/Users' [body '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"u1","userName":"ann","active":true}']] $cfg]]
+      [= $b [$sso:scim-route [request method=POST path='/scim/Users' [body '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"u2","userName":"bob","active":false}']] $cfg]]
+      [= $d [$sso:scim-route [request method=POST path='/scim/Users' [body '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"u3","userName":"cal","active":true}']] $cfg]]
+      [= $l [$sso:scim-route [request method=GET path='/scim/Users' [query-params [filter 'active eq true'] [count '1']]] $cfg]]
+      [= $env [$json:parse [$string $l/body]]]
+  ([$map:get $env 'totalResults'], [$map:get $env 'itemsPerPage'])]
+#]]
+  [out-text [#
+(2, 1)
+#]]
+ ]
+
+ [case id=sso-030-patch-then-delete level=core gate=enforced
+  [tags sso scim-route patch delete deprovision issue-1394]
+  [; deprovisioning is the half where accounts outlive people, so it is
+     graded: the patch that deactivates, then the DELETE that removes, then
+     the read that finds nothing ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-platform/store']
+[?let [= $st [$store:open 'mem://']]
+      [= $cfg {session: {store: $st}}]
+      [= $c [$sso:scim-route [request method=POST path='/scim/Users' [body '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"dana","userName":"dana","active":true}']] $cfg]]
+      [= $p [$sso:scim-route [request method=PATCH path='/scim/Users/dana' [body '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"active","value":false}]}']] $cfg]]
+      [= $d [$sso:scim-route [request method=DELETE path='/scim/Users/dana'] $cfg]]
+      [= $g [$sso:scim-route [request method=GET path='/scim/Users/dana'] $cfg]]
+  ([$http:status $p], [$http:status $d], [$http:status $g])]
+#]]
+  [out-text [#
+(200, 204, 404)
+#]]
+ ]
+
+ [; ── the logout channels ───────────────────────────────────────────────── ]
+
+ [case id=sso-031-a-front-channel-logout-for-an-unbound-pair level=core gate=enforced
+  [tags sso front-channel-logout logout-unbound cxer6005 issue-1394]
+  [; 200 even so: the identity provider drives this in a hidden iframe,
+     which has no way to act on a refusal, so the code goes in the body
+     where an operator reads it ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:front-channel-logout [request method=GET path='/fc' [query-params [sid 'S1'] [iss 'https://idp.example']]] {}]]
+  ([$http:status $r], [$string $r/body/err@code])]
+#]]
+  [out-text [#
+(200, 'cx-err:CXER6005')
+#]]
+ ]
+
+ [case id=sso-032-a-back-channel-post-with-no-logout-token level=core gate=enforced
+  [tags sso back-channel-logout request-invalid issue-1394]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [$sso:back-channel-logout [request method=POST path='/bc' [body 'nothing=here']] {config: $c, now: [$time:datetime 2023 11 14 22 13 20]}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [case id=sso-033-an-unverifiable-logout-token-never-names-a-session level=core gate=enforced
+  [tags sso back-channel-logout verify oidc issue-1394]
+  [; the token is verified BEFORE its sid is read — otherwise the back
+     channel would be an unauthenticated "log this person out" endpoint ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [$sso:back-channel-logout [request method=POST path='/bc' [body 'logout_token=not.a.jwt']] {config: $c, now: [$time:datetime 2023 11 14 22 13 20]}]]
+  [$http:status $r]]
+#]]
+  [out-text [#
+400
+#]]
+ ]
+
+ [case id=sso-034-logout-clears-the-cookie-even-with-no-session level=core gate=enforced
+  [tags sso logout clear-cookie idempotent issue-1394]
+  [; a logout is an instruction, not a query: with nothing to detach it
+     still answers the redirect and still clears the cookie, because the
+     one thing a user must never get back is a live session ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$sso:logout [request method=GET path='/logout'] {}]]
+      [= $sc [$string [$first [$http:headers-named $r 'Set-Cookie']]@value]]
+  ([$http:status $r], [$strings:contains $sc 'Max-Age=0'])]
+#]]
+  [out-text [#
+(302, true)
+#]]
+ ]
+
+ [; ── form: the one body reader ─────────────────────────────────────────── ]
+
+ [case id=sso-035-form-reads-a-urlencoded-body level=core ring=1 gate=enforced
+  [tags sso form url query-parse pure issue-1394]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/map']
+[?let [= $f [$sso:form [request method=POST path='/acs' [body 'RelayState=%2Finvoices&SAMLResponse=PHg%2B']] {}]]
+  [$string [$map:get $f 'RelayState']]]
+#]]
+  [out-text [#
+'/invoices'
+#]]
+ ]
+
+ [case id=sso-036-form-refuses-a-body-past-the-ceiling level=core ring=1 gate=enforced
+  [tags sso form max-body-bytes bounds issue-1394]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[$sso:form [request method=POST path='/acs' [body 'RelayState=%2Finvoices&SAMLResponse=PHg%2B']] {max-body-bytes: 8}]
+#]]
+  [out-err [#
+cx-err:CXER6003
+#]]
+ ]
+
+ [; ══════════════════════════════════════════════════════════════════════════
+    PHASE 2 — the enterprise surface (RULED: 1394-b). Eleven routes join the
+    ten above, and the attack corpus opens them the same way: the refusals
+    first, then the paths that succeed. The two legs that genuinely DIAL —
+    the token route's client-credentials exchange and the device poll — are
+    graded by make test-sso-interop-lane over real sockets, as oidc.md §6
+    requires, so what is here is everything reachable before a socket is.
+
+    Id ranges (sso.md §9.2):
+      130-139  token: the method, the grant, the configuration
+      140-149  device: the method, the provider with no device endpoint,
+               the reference that names nothing
+      170-179  the four operator verbs, each denied by the policy
+               enforcement point, and the closed default
+      180-189  saml-login: the open redirect, the two configuration
+               refusals, the request, the opaque RelayState, the parked
+               row, the step-up, the signature, and the unknown RelayState
+               at the assertion consumer service
+      190-199  slo: neither parameter on either binding, the unsigned
+               LogoutRequest, the unmatched request still answered, the
+               non-Success LogoutResponse accepted
+      210-219  health and ready
+    ══════════════════════════════════════════════════════════════════════ ]
+
+ [; ── token: the machine grant, and the three ways it is not one ───────── ]
+
+ [case id=sso-130-token-takes-a-post level=core gate=enforced
+  [tags sso token client-credentials method issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:token [request method=GET path='/auth/token'] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [case id=sso-131-token-serves-client-credentials-and-no-other-grant level=core gate=enforced
+  [tags sso token grant-type issue-1394 ruled-1394b]
+  [; an authorization code is redeemed by the callback route, IN PATH, so a
+     token endpoint that also accepted one would be a second redemption path
+     with none of the callback's checks on it ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:token [request method=POST path='/auth/token' [body 'grant_type=authorization_code&code=abc']] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [case id=sso-132-token-with-no-grant-type-at-all level=core gate=enforced
+  [tags sso token grant-type issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:token [request method=POST path='/auth/token' [body 'scope=orders.read']] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [case id=sso-133-token-refuses-a-body-past-the-ceiling-before-reading-it level=core gate=enforced
+  [tags sso token max-body-bytes bounds issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:token [request method=POST path='/auth/token' [body 'grant_type=client_credentials&scope=orders.read']] {max-body-bytes: 8}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6003'
+#]]
+ ]
+
+ [case id=sso-134-token-with-no-clock-is-the-deployments-own-defect level=core gate=enforced
+  [tags sso token config now raised issue-1394 ruled-1394b]
+  [; every check runs against a SUPPLIED instant (§6.9) — a route that read
+     the system clock could not be replayed as a fixture, and a deployment
+     that forgot to supply one must see it at the first request ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[$sso:token [request method=POST path='/auth/token' [body 'grant_type=client_credentials']] {}]
+#]]
+  [out-err [#
+cx-err:CXER6006
+#]]
+ ]
+
+ [; ── device: RFC 8628 in two routes, and the code that never leaves ───── ]
+
+ [case id=sso-140-device-begin-takes-a-post level=core gate=enforced
+  [tags sso device device-begin method issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:device-begin [request method=GET path='/auth/device'] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [case id=sso-141-a-device-route-at-a-provider-with-no-device-endpoint level=core gate=enforced
+  [tags sso device device-begin config raised issue-1394 ruled-1394b]
+  [; the provider publishes no device_authorization_endpoint, so this
+     deployment configured a route that can serve no request. That is OUR
+     defect and not a caller's, so it is raised rather than answered ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$sso:device-begin [request method=POST path='/auth/device'] {config: $c, now: [$time:datetime 2026 9 12 12 0 0]}]]
+#]]
+  [out-err [#
+cx-err:CXER6006
+#]]
+ ]
+
+ [case id=sso-142-device-poll-with-no-reference level=core gate=enforced
+  [tags sso device device-poll issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:device-poll [request method=POST path='/auth/device/poll' [body 'nothing=here']] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [case id=sso-143-a-device-reference-that-names-nothing level=core gate=enforced
+  [tags sso device device-poll state-not-pending issue-1394 ruled-1394b]
+  [; the same ONE code as an unknown state and an unknown RelayState (§6.7):
+     never issued, already completed, denied and expired are all ABSENCE, and
+     a code per cause is an oracle for a caller probing references ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/time']
+[?let [= $r [$sso:device-poll [request method=POST path='/auth/device/poll' [body 'device_code_ref=NEVER-ISSUED']] {now: [$time:datetime 2026 9 12 12 0 0]}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6001'
+#]]
+ ]
+
+ [case id=sso-144-device-poll-takes-a-post level=core gate=enforced
+  [tags sso device device-poll method issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:device-poll [request method=GET path='/auth/device/poll'] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [; ── the operator verbs: closed by default, in four spellings ─────────── ]
+
+ [case id=sso-170-list-sessions-with-no-operator-session level=core gate=enforced
+  [tags sso operator list-sessions pep deny issue-1394 ruled-1394b]
+  [; a DENY value and not an sso code: the decision was authz's, and a module
+     that re-coded it would be claiming a judgement it did not make ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:list-sessions [request method=GET path='/operator/sessions'] {}]]
+  ([$http:status $r], [$name [$first $r/body/*]])]
+#]]
+  [out-text [#
+(403, deny)
+#]]
+ ]
+
+ [case id=sso-171-revoke-with-no-operator-session level=core gate=enforced
+  [tags sso operator revoke pep deny issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:revoke [request method=POST path='/operator/revoke' [body 'principal=dana']] {}]]
+  [$http:status $r]]
+#]]
+  [out-text [#
+403
+#]]
+ ]
+
+ [case id=sso-172-refresh-metadata-with-no-operator-session level=core gate=enforced
+  [tags sso operator refresh-metadata pep deny issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:refresh-metadata [request method=POST path='/operator/refresh-metadata' [body 'dry-run=true']] {}]]
+  [$http:status $r]]
+#]]
+  [out-text [#
+403
+#]]
+ ]
+
+ [case id=sso-173-rotate-with-no-operator-session level=core gate=enforced
+  [tags sso operator rotate pep deny issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:rotate [request method=POST path='/operator/rotate' [body 'value=scim-token&next=n2']] {}]]
+  [$http:status $r]]
+#]]
+  [out-text [#
+403
+#]]
+ ]
+
+ [; ── saml-login: SP-initiated SAML, and RelayState as a key ───────────── ]
+
+ [case id=sso-180-saml-login-refuses-an-absolute-return-to level=core gate=enforced
+  [tags sso saml-login open-redirect return-to attack issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:saml-login [request method=GET path='/saml/login' [query-params [return-to 'https://evil.example']]] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6002'
+#]]
+ ]
+
+ [case id=sso-181-saml-login-with-no-service-provider-element level=core gate=enforced
+  [tags sso saml-login config raised issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/time']
+[$sso:saml-login [request method=GET path='/saml/login'] {now: [$time:datetime 2026 9 12 12 0 0]}]
+#]]
+  [out-err [#
+cx-err:CXER6006
+#]]
+ ]
+
+ [case id=sso-182-saml-login-with-no-identity-provider-url level=core gate=enforced
+  [tags sso saml-login config raised issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/time']
+[$sso:saml-login [request method=GET path='/saml/login']
+  {now: [$time:datetime 2026 9 12 12 0 0],
+   sp: [sp entity-id="https://rp.example" [acs binding=HTTP-POST location="https://rp.example/saml/acs" index=0 default=true]]}]
+#]]
+  [out-err [#
+cx-err:CXER6006
+#]]
+ ]
+
+ [case id=sso-183-saml-login-answers-a-redirect-carrying-the-request level=core grant='random'
+  [tags sso saml-login redirect-binding authn-request issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/time']
+[?let [= $r [$sso:saml-login [request method=GET path='/saml/login' [query-params [return-to '/invoices']]]
+              {now: [$time:datetime 2026 9 12 12 0 0],
+               saml-sso-url: 'https://idp.example/sso',
+               sp: [sp entity-id="https://rp.example" [acs binding=HTTP-POST location="https://rp.example/saml/acs" index=0 default=true]]}]]
+      [= $loc [$string [$first [$http:headers-named $r 'Location']]@value]]
+  ([$http:status $r],
+   [$strings:starts-with $loc 'https://idp.example/sso?'],
+   [$strings:contains $loc 'SAMLRequest='],
+   [$strings:contains $loc 'RelayState='])]
+#]]
+  [out-text [#
+(302, true, true, true)
+#]]
+ ]
+
+ [case id=sso-184-relay-state-is-an-opaque-key-and-carries-no-path level=core grant='random'
+  [tags sso saml-login relay-state open-redirect ruled-1402b issue-1394 ruled-1394b]
+  [; RULED 1402-b: RelayState carries the PARKED KEY and nothing else. The
+     return-to the user asked for is parked on this side of the redirect and
+     never rides the wire, which is what leaves the SAML leg's whole
+     open-redirect surface as one allow-listed value. The binding spec bounds
+     it at 80 bytes, so the key is measured against that here ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/saml']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/time']
+[?let [= $r [$sso:saml-login [request method=GET path='/saml/login' [query-params [return-to '/invoices']]]
+              {now: [$time:datetime 2026 9 12 12 0 0],
+               saml-sso-url: 'https://idp.example/sso',
+               sp: [sp entity-id="https://rp.example" [acs binding=HTTP-POST location="https://rp.example/saml/acs" index=0 default=true]]}]]
+      [= $loc [$string [$first [$http:headers-named $r 'Location']]@value]]
+      [= $q [$nth [$strings:split $loc '?'] 2]]
+      [= $d [$saml:redirect-decode $q {}]]
+      [= $rs [$string [$map:get $d 'relay-state']]]
+  ([$strings:contains $rs '/'], [$strings:contains $rs 'invoices'], [<= [$strings:length $rs] 80])]
+#]]
+  [out-text [#
+(false, false, true)
+#]]
+ ]
+
+ [case id=sso-185-the-parked-row-carries-the-return-to-and-the-request-id level=core grant='random'
+  [tags sso saml-login pending-table park issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/saml']
+[?lib 'cx-platform/session']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/time']
+[?let [= $st [$store:open 'mem://']]
+      [= $cfg {now: [$time:datetime 2026 9 12 12 0 0],
+               saml-sso-url: 'https://idp.example/sso',
+               session: {store: $st},
+               sp: [sp entity-id="https://rp.example" [acs binding=HTTP-POST location="https://rp.example/saml/acs" index=0 default=true]]}]
+      [= $r [$sso:saml-login [request method=GET path='/saml/login' [query-params [return-to '/invoices']]] $cfg]]
+      [= $loc [$string [$first [$http:headers-named $r 'Location']]@value]]
+      [= $d [$saml:redirect-decode [$nth [$strings:split $loc '?'] 2] {}]]
+      [= $row [$session:pending-take [$string [$map:get $d 'relay-state']] {store: $st}]]
+  ([$name $row], [$string $row@return-to], [$strings:starts-with [$string $row@id] '_'])]
+#]]
+  [out-text [#
+(sso-saml, '/invoices', true)
+#]]
+ ]
+
+ [case id=sso-186-a-step-up-resource-forces-re-authentication level=core grant='random'
+  [tags sso saml-login step-up force-authn issue-1394 ruled-1394b]
+  [; §3.6.1 — the resource the user is going to decides whether this login
+     must re-authenticate, so the AuthnRequest carries ForceAuthn and the
+     required class rather than the deployment trusting an old session ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/saml']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/time']
+[?let [= $cfg {now: [$time:datetime 2026 9 12 12 0 0],
+               saml-sso-url: 'https://idp.example/sso',
+               return-to-allow: ('/'),
+               step-up: ('/admin'),
+               sp: [sp entity-id="https://rp.example" [acs binding=HTTP-POST location="https://rp.example/saml/acs" index=0 default=true]]}]
+      [= $hot [$sso:saml-login [request method=GET path='/saml/login' [query-params [return-to '/admin/keys']]] $cfg]]
+      [= $cold [$sso:saml-login [request method=GET path='/saml/login' [query-params [return-to '/invoices']]] $cfg]]
+      [= $hx [$string [$map:get [$saml:redirect-decode [$nth [$strings:split [$string [$first [$http:headers-named $hot 'Location']]@value] '?'] 2] {}] 'message']]]
+      [= $cx [$string [$map:get [$saml:redirect-decode [$nth [$strings:split [$string [$first [$http:headers-named $cold 'Location']]@value] '?'] 2] {}] 'message']]]
+  ([$strings:contains $hx 'ForceAuthn="true"'], [$strings:contains $cx 'ForceAuthn="true"'])]
+#]]
+  [out-text [#
+(true, false)
+#]]
+ ]
+
+ [case id=sso-187-authn-requests-signed-with-no-key-is-a-configuration-refusal level=core grant='random'
+  [tags sso saml-login xml-sign config raised issue-1394 ruled-1394b]
+  [; SP metadata that says AuthnRequestsSigned="true" and an unsigned request
+     on the wire is a lie the identity provider catches at the worst possible
+     moment, so the deployment is refused at the first request instead ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/time']
+[$sso:saml-login [request method=GET path='/saml/login']
+  {now: [$time:datetime 2026 9 12 12 0 0],
+   saml-sso-url: 'https://idp.example/sso',
+   authn-requests-signed: true,
+   sp: [sp entity-id="https://rp.example" [acs binding=HTTP-POST location="https://rp.example/saml/acs" index=0 default=true]]}]
+#]]
+  [out-err [#
+cx-err:CXER6006
+#]]
+ ]
+
+ [case id=sso-188-a-signed-authn-request-carries-one-signature-over-its-own-id level=core grant='random'
+  [tags sso saml-login xml-sign crypto issue-1394 ruled-1394b]
+  [; the phase-2 dependency §6.2 step 3 rests on: crypto:xml-sign over
+     saml's own reader and canonicalizer, so a Ping or federation deployment
+     that requires signed requests is a configuration and not a fork ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/saml']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/time']
+[?let [= $r [$sso:saml-login [request method=GET path='/saml/login']
+              {now: [$time:datetime 2026 9 12 12 0 0],
+               saml-sso-url: 'https://idp.example/sso',
+               authn-requests-signed: true,
+               saml-sign-key: [ec-private-key crv="P-256" [d [$bytes:from-hex "0bd5ce1d4dd3f581558f42c420be72b9247d1d9a780bf3079ad18557abe6e98f"]]],
+               sp: [sp entity-id="https://rp.example" [acs binding=HTTP-POST location="https://rp.example/saml/acs" index=0 default=true]]}]]
+      [= $m [$string [$map:get [$saml:redirect-decode [$nth [$strings:split [$string [$first [$http:headers-named $r 'Location']]@value] '?'] 2] {}] 'message']]]
+  ([$strings:contains $m '<ds:Signature'], [$strings:contains $m '<ds:Reference URI="#_'])]
+#]]
+  [out-text [#
+(true, true)
+#]]
+ ]
+
+ [case id=sso-189-an-acs-relay-state-that-names-no-parked-row level=core gate=enforced
+  [tags sso acs relay-state state-not-pending issue-1394 ruled-1394b]
+  [; §6.2 step 4 — RelayState is a KEY, so one that names no parked row is
+     the same absence refusal an unknown state is. A value shaped like a URL
+     never reaches the table at all: §7.2's shape check refuses it first, on
+     a path that touches no store ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:acs [request method=POST path='/acs' [body 'SAMLResponse=PHNhbWw%2B&RelayState=NEVER-ISSUED']] {}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6001'
+#]]
+ ]
+
+ [; ── slo: Single Logout, both directions, both bindings ───────────────── ]
+
+ [case id=sso-190-slo-on-the-redirect-binding-with-neither-parameter level=core gate=enforced
+  [tags sso slo redirect-binding issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/time']
+[?let [= $r [$sso:slo [request method=GET path='/saml/slo'] {now: [$time:datetime 2026 9 12 12 0 0]}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [case id=sso-191-slo-on-the-post-binding-with-neither-parameter level=core gate=enforced
+  [tags sso slo post-binding issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/time']
+[?let [= $r [$sso:slo [request method=POST path='/saml/slo' [body 'nothing=here']] {now: [$time:datetime 2026 9 12 12 0 0]}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6000'
+#]]
+ ]
+
+ [case id=sso-192-slo-refuses-a-body-past-the-ceiling level=core gate=enforced
+  [tags sso slo max-body-bytes bounds issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/time']
+[?let [= $r [$sso:slo [request method=POST path='/saml/slo' [body 'SAMLRequest=PHNhbWw%2B&RelayState=abc']] {now: [$time:datetime 2026 9 12 12 0 0], max-body-bytes: 8}]]
+  ([$http:status $r], [$string $r/body/err@code])]
+#]]
+  [out-text [#
+(413, 'cx-err:CXER6003')
+#]]
+ ]
+
+ [case id=sso-193-an-unsigned-logout-request-is-refused level=core gate=enforced
+  [tags sso slo forced-logout signature attack ruled-1402b issue-1394 ruled-1394b]
+  [; §7.10 — anyone who learns a NameID, an email address at most
+     deployments, could otherwise log that user out at will, with no
+     credential and no trace at the identity provider. saml:logout-parse
+     requires a signature on EVERY logout message, with no lenient mode, and
+     the refusal keeps its own code because the fault is the document's ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/url']
+[?lib 'cx-stdlib/time']
+[?let [= $x '<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_lo1" Version="2.0" IssueInstant="2026-09-04T12:00:00Z" Destination="https://sp.example/saml/slo"><saml:Issuer>https://idp.example</saml:Issuer><saml:NameID>alice@example.com</saml:NameID></samlp:LogoutRequest>']
+      [= $b [$url:encode [$bytes:to-base64 [$bytes:from-string-utf8 $x]]]]
+      [= $r [$sso:slo [request method=POST path='/saml/slo' [body [$concat 'SAMLRequest=' $b]]] {now: [$time:datetime 2026 9 12 12 0 0]}]]
+  [$string $r/body/err@code]]
+#]]
+  [out-text [#
+'cx-err:CXER5416'
+#]]
+ ]
+
+ [; ── health and ready ──────────────────────────────────────────────────── ]
+
+ [case id=sso-210-health-is-pure-and-depends-on-nothing level=core ring=1 gate=enforced
+  [tags sso health liveness pure issue-1394 ruled-1394b]
+  [; a load balancer removing a node must never depend on an identity
+     provider being reachable, so this route reads no store, dials nothing
+     and knows no tenant ]
+  [in-cx [# [empty] #]]
+  [; the status is read off the ANSWER's own attribute and not through
+     [$http:status]: this case is ring=1 so it is graded at EVERY profile,
+     and the embed profile carries no http-client pack at all — reaching for
+     one there is CXER0136, no callable (the post-merge run on f20061889
+     measured exactly that) ]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:health [request method=GET path='/health'] {}]]
+  ($r@status, [$string $r/body/health@ok])]
+#]]
+  [out-text [#
+(200, 'true')
+#]]
+ ]
+
+ [case id=sso-211-health-carries-nothing-that-sizes-the-deployment level=core ring=1 gate=enforced
+  [tags sso health disclosure bounds issue-1394 ruled-1394b]
+  [; neither deployment route ever carries a tenant's secrets, a key, or a
+     count that would let an unauthenticated caller size the deployment ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?let [= $r [$sso:health [request method=GET path='/health']
+              {tenants: {acme: [tenant acme [hosts 'acme.example.com']]},
+               scim-token: 'a-real-secret'}]]
+  ([$name [$first $r/body/*]], [$count $r/body/health/*])]
+#]]
+  [out-text [#
+(health, 0)
+#]]
+ ]
+
+ [case id=sso-213-ready-reports-a-deployment-with-no-audit-trail level=core gate=enforced
+  [tags sso ready journal audit issue-1394 ruled-1394b]
+  [; §3.13 — a deployment with no journal still serves, but "we had no audit
+     trail" must be a condition it can SEE rather than discover ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:ready [request method=GET path='/ready'] {}]]
+  ([$http:status $r], [$string $r/body/ready@ok], [$string $r/body/ready/reason@kind])]
+#]]
+  [out-text [#
+(503, 'false', no-journal)
+#]]
+ ]
+
+ [case id=sso-214-ready-is-green-when-the-deployment-is-configured level=core gate=enforced
+  [tags sso ready liveness issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-platform/journal']
+[?let [= $j [$journal:open 'mem://' 'acme' {}]]
+      [= $r [$sso:ready [request method=GET path='/ready'] {journal: $j}]]
+  ([$http:status $r], [$string $r/body/ready@ok])]
+#]]
+  [out-text [#
+(200, 'true')
+#]]
+ ]
+
+ [case id=sso-215-ready-names-a-tenant-with-no-identity-provider-configuration level=core gate=enforced
+  [tags sso ready multi-tenant metadata issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-platform/journal']
+[?let [= $j [$journal:open 'mem://' 'acme' {}]]
+      [= $r [$sso:ready [request method=GET path='/ready']
+              {journal: $j, tenants: {acme: [tenant acme [hosts 'acme.example.com']]}}]]
+  ([$http:status $r], [$string $r/body/ready@ok],
+   [$string $r/body/ready/reason@tenant], [$string $r/body/ready/reason@kind])]
+#]]
+  [out-text [#
+(503, 'false', acme, no-metadata)
+#]]
+ ]
+
+ [case id=sso-216-an-external-base-url-over-plaintext-is-not-ready level=core gate=enforced
+  [tags sso ready external-base-url reverse-proxy issue-1394 ruled-1394b]
+  [; §3.5 — a __Host- cookie cannot be issued over plaintext, so a
+     deployment whose published base URL is http could not make a login
+     stick, and it must learn that here rather than from its users ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-platform/journal']
+[?let [= $j [$journal:open 'mem://' 'acme' {}]]
+      [= $r [$sso:ready [request method=GET path='/ready'] {journal: $j, external-base-url: 'http://rp.example'}]]
+  ([$http:status $r], [$string $r/body/ready/reason@kind])]
+#]]
+  [out-text [#
+(503, base-url-not-https)
+#]]
+ ]
+
+ [case id=sso-217-ready-carries-no-secret-of-any-tenant level=core gate=enforced
+  [tags sso ready disclosure bounds issue-1394 ruled-1394b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/format']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-platform/journal']
+[?let [= $j [$journal:open 'mem://' 'acme' {}]]
+      [= $r [$sso:ready [request method=GET path='/ready'] {journal: $j, scim-token: 'a-real-secret'}]]
+      [= $text [$format:canonical $r]]
+  [$strings:contains $text 'a-real-secret']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=sso-230-a-journaled-saml-login-leaves-its-login-begun-event level=core gate=enforced grant='random'
+  [tags sso saml-login journal audit bare-1 cx-l011 issue-1729]
+  [; cx-home/cx-private#1729 (BARE-1, CX-L011): every audit event sso.cx writes went
+     through [sso--record …] as a BARE head — data, under BARE-1 — so the
+     module's journal writer was never called and a deployment that bound a
+     journal kept no SSO trail, at exit 0. A SAML login against a bound journal
+     must leave one `login-begun` entry on the `sso` stream (sso.md §3.13). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sso']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $j [$journal:open 'mem://sso-230' 'acme' {}]]
+      [= $r [$sso:saml-login [request method=GET path='/saml/login' [query-params [return-to '/invoices']]]
+              {now: [$time:datetime 2026 9 12 12 0 0],
+               journal: $j,
+               saml-sso-url: 'https://idp.example/sso',
+               sp: [sp entity-id="https://rp.example" [acs binding=HTTP-POST location="https://rp.example/saml/acs" index=0 default=true]]}]]
+      [= $es [?to-sequence [?for [in $e [$journal:since $j 1 'sso' {}]] [yield $e]]]]
+  ([$count $es], [$count [?for [in $e $es] [where [$exists $e//login-begun]] [yield $e]]])]
+#]]
+  [out-text [#
+(1, 1)
+#]]
+ ]
+]

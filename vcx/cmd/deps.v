@@ -36,9 +36,17 @@ module main
 import cx
 import code
 
-const deps_sync_src = $embed_file('../../../../scripts/deps_sync.cx').to_string()
+// deps_sync_src() reads its embedded files at the call: a const would be read in
+// _vinit, which every executable runs, and keep them in OUT (cx-private#2008)
+fn deps_sync_src() string {
+	return $embed_file('../../../../scripts/deps_sync.cx').to_string()
+}
 
-const deps_pins_src = $embed_file('../../../../scripts/deps_pins.cx').to_string()
+// deps_pins_src() reads its embedded files at the call: a const would be read in
+// _vinit, which every executable runs, and keep them in OUT (cx-private#2008)
+fn deps_pins_src() string {
+	return $embed_file('../../../../scripts/deps_pins.cx').to_string()
+}
 
 // deps_pins_resolver is the literal resolver string deps_sync.cx imports its
 // format module by; the embedded module is registered under it.
@@ -144,11 +152,11 @@ fn run_deps(args []string) {
 // run surface's status for one) or a program that no longer exits, which is
 // reported rather than read as success.
 fn deps_run_embedded(argv []string) {
-	if !deps_sync_src.contains("[?lib '${deps_pins_resolver}'") {
+	if !deps_sync_src().contains("[?lib '${deps_pins_resolver}'") {
 		eprintln("cx deps: the embedded scripts/deps_sync.cx does not import [?lib '${deps_pins_resolver}'], the name this verb registers the embedded scripts/deps_pins.cx under — the program and the verb disagree (RULED: DEPSV-1)")
 		exit(2)
 	}
-	prog := cx.parse_program(deps_sync_src) or {
+	prog := cx.parse_program(deps_sync_src()) or {
 		eprintln('cx deps: the embedded scripts/deps_sync.cx does not parse: ${err}')
 		exit(2)
 	}
@@ -157,7 +165,7 @@ fn deps_run_embedded(argv []string) {
 	pargv << argv
 	code.set_program_argv(pargv)
 	mut env := code.new_env()
-	env.state.module_table.register_source(deps_pins_resolver, deps_pins_src)
+	env.state.module_table.register_source(deps_pins_resolver, deps_pins_src())
 	result := code.eval(prog.body, mut env) or {
 		flush_stdout()
 		eprintln('cx deps sync: ${err}')

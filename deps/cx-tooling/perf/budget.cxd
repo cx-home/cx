@@ -1,0 +1,8 @@
+# budget rows: check B of cx-private#2126 (tooling/budget_check.cx). A row runs a public verb on a
+# fixed input and records its steps, bytes, flushes and refusals; a read above a row by more than
+# its band (steps, flushes, refusals 5 %; bytes 1 %) fails the merge, below it by more demands the
+# row lowered in the same merge
+# (make budget BUDGET_WRITE=1). One row a line, file= then def= first. cx-tooling's verbs are the
+# pin reader of make deps (tens of rows, no client path): no row; the client path's rows are
+# piece 6 (connector, store, fabric, net, db).
+[budget-rows]

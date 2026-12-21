@@ -1,0 +1,72 @@
+# reference/connectors/file-drop/file-drop.cx — THE WHOLE OF THE CONNECTOR'S
+# CODE (reference/connectors/README.md §2.4; connector.md §3.13, §3.14, §13.2;
+# RULED: 1430-f, 728-CK-1, CK-5; cx-private#1814 §8, #1471).
+#
+# A CONNECTOR IS A DECLARATION PLUS TWO DEFS, for a file drop exactly as for a
+# REST API or a database. The root, the listing walk, the transfer bounds and
+# the capture are the declaration's (file-drop.feature.cxd); the host, the
+# port, the known-hosts pins and the credential handles are the deployment's
+# (deploy/sandbox.cx, deploy/production.cx); the SSH and FTPS sessions, the
+# host-key check, the confinement to the root, the classification and the
+# [sftp]/[ftp] audit detail are the kit's and the protocol modules' (I-4, I-5,
+# I-13). What is the FEATURE's is the body codec: a fetched file's CSV is
+# parsed here by cx-stdlib/csv, never by the kit (connector.md §15 row 6).
+
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/csv' as=csv]
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+# body-text — a body's text: a transport's octets (a bytes value) decoded as
+# UTF-8, a text body as itself — `$string` of bytes is its 0x literal
+# (cx-private#1843 §18), and a journalled body comes back as text.
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+
+# A LIST VERB WALKS (RULED: WALK-1): an observe `list` is the kit's walk —
+# every directory page under the one stop rule, `[seen]` and `max-pages=` —
+# and `listed` answers the walk's pages or the first err it carries, never a
+# clipped list (I-6). A `fetch` is one call, and its octets become rows here.
+[?def apply scope=public impure [effects [read] [write] [net] [clock] [env]] [returns any]
+     ($verb::string $intent::element $host::element $opts::map {})
+  [?let [= $c [$connector:open $host 'file-drop' $opts]]
+        [= $local [$str-replace $verb 'file-drop/' '']]
+    [?if [?match $c [case [err] true] [else false]] [then $c]
+      [else [?if [$str-starts-with $local 'list-drop']
+        [then [$listed [$connector:walk $c $verb $intent $opts]]]
+        [else [$fetched [$connector:run $c $verb $intent $opts]]]]]]]]
+
+# listed — a walk's pages, or the first err it carries, never both.
+[?def listed scope=public pure [returns any] ($walk)
+  [?let [= $pages [?match $walk [case [err] ($walk)] [else [?to-sequence $walk]]]]
+        [= $errs [?for [in $e $pages] [where [?match $e [case [err] true] [else false]]] [yield $e]]]
+    [?if [> [$count $errs] 0] [then [$first $errs]] [else $pages]]]]
+
+# fetched — one transfer's octets read as CSV by the feature (cx-stdlib/csv):
+# the path, the byte count, whether it was a resume and how many rows the file
+# carried. A refusal passes through unchanged.
+[?def fetched scope=public pure [returns any] ($outcome)
+  [?if [?match $outcome [case [err] true] [else false]] [then $outcome]
+    [else [?let [= $t [$first [?for [in $x $outcome//transfer] [yield $x]]]]
+                [= $text [$text-of-data $t]]
+      [?if [not [$present $t]] [then $outcome]
+        [else [fetched path=[$string $t@path] bytes=$t@bytes resumed=$t@resumed
+                       rows=[$count [?to-sequence [$csv:parse $text]]]]]]]]]]
+
+# text-of-data — the octets a transfer carried, as text (a drop's CSV is UTF-8):
+# each [data] holds bytes, decoded — `$string` of a bytes value is its 0x
+# literal (cx-private#1843 §18).
+[?def text-of-data scope=public pure [returns string] ($t)
+  [?if [not [$present $t]] [then ""]
+    [else [$str-join [?to-sequence [?for [in $d $t/data/node()] [yield [$body-text $d]]]] ""]]]]
+
+# `readout` folds what was INGESTED — the drop-file deltas on the
+# `file-drop/drop` stream as they were valid at `$t` — and never re-lists the
+# drop. The built fold is the one KIT-3 rules.
+[?def readout scope=public impure [effects [read] [net]] [returns element]
+     ($host::element $t::datetime)
+  [readout title='Partner drop' tenant=$host@tenant
+    [kv k='files'
+        v=[$journal:fold [$first $host/journal] [?fn ($n $e) [+ $n 1]] 0 'file-drop/drop'
+                         {valid-at: $t}]]]]

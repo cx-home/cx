@@ -1,0 +1,52 @@
+# THE PROVISIONING LEG OF SSO — what the identity provider pushes, and what
+# goes back.
+#
+# Login says who someone is. Provisioning is how the directory's view of
+# them arrives BEFORE they ever log in, and how it is kept current: the IdP
+# creates the account, patches it as the directory changes, and deprovisions
+# it when they leave. Getting the login right and the provisioning wrong is
+# how a departed account stays live.
+#
+# The whole module is pure, so this is the real implementation driven by the
+# real wire payloads — with no service mounted and no capability granted.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/map']
+
+[?let
+  # 1. CREATE. The IdP posts the user it just provisioned. `validate`
+  #    returns the validated RESOURCE — there is no unchecked copy left
+  #    lying around for a later line to use by accident.
+  [= $created [$scim:validate
+    [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2819c223","externalId":"idp-user-42","userName":"barbara@example.com","name":{"givenName":"Barbara","familyName":"Jensen"},"emails":[{"value":"barbara@example.com","type":"work","primary":true}],"active":true}']]]
+
+  # 2. PATCH. A directory change arrives as a PatchOp — the whole request
+  #    body, exactly as sent. Here: the surname changes, a group-ish
+  #    attribute is added, and the IdP also pushes a password.
+  [= $patched [$scim:apply-patch $created
+    [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"Replace","path":"name.familyName","value":"Jensen-Smith"},{"op":"add","path":"emails","value":[{"value":"b.jensen@example.com","type":"home"}]},{"op":"replace","path":"password","value":"pushed-by-the-directory"}]}']]]
+
+  # 3. ECHO. RFC 7644 wants the updated resource back in the response. THIS
+  #    is the leak: the patched map holds `password`, because the patch set
+  #    it, and echoing the map is the obvious implementation. Projection is
+  #    what the response goes through instead — with no narrowing options at
+  #    all, because `password` is `returned: never` and `never` is not in
+  #    the default set.
+  [= $echo [$scim:project $patched {}]]
+
+  # 4. DEPROVISION. Leaving is a patch like any other; `active` false is the
+  #    soft-delete the RFC prefers to a hard one.
+  [= $deactivated [$scim:project
+    [$scim:apply-patch $patched
+      [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"active","value":false}]}']] {}]]
+
+  # 5. The tenant asks for its page of users. A page projects EVERY member.
+  [= $page [$scim:list-response ($patched, $deactivated) {}]]
+
+  [provisioning
+    [created external-id=[$map:get $created 'externalId']]
+    [patched-map-holds-password [$present [$map:get $patched 'password']]]
+    [response-echo [$json:emit $echo]]
+    [response-echo-holds-password [$present [$map:get $echo 'password']]]
+    [deprovisioned [$json:emit $deactivated]]
+    [page [$json:emit $page]]]]

@@ -1,0 +1,19 @@
+[; cx-private#2047 census item L, fasta's cumulative: a [?to-sequence [?zip …]] whose first source is a [?scan] under
+   [?drop 1] compiles (the zip forced by the to-sequence, the scan materialized) and runs native. `cx zip-scan.cx`
+   prints each letter with its cumulative probability. ]
+[?lib 'cx-stdlib/env' as=env]
+
+[?const table (('a', 0.27e0), ('c', 0.12e0), ('g', 0.12e0), ('t', 0.27e0), ('B', 0.02e0))]
+
+[?def cumulative ($table)
+  [?to-sequence [?zip [?drop 1 [?scan $table [using [?fn ($sum $row) [+ $sum [$nth $row 2]]]] [init 0.0e0]]]
+                      [?for [in $row $table] [yield [$nth $row 1]]]]]]
+
+[?def total ($rows) [?reduce $rows [using [?fn ($acc $pair) [+ $acc [$nth $pair 1]]]] [init 0.0e0]]]
+
+[?def show impure ()
+  [?let [= $rows [$cumulative $table]]
+        [= $w [$env:write-line [?str "{[$count $rows]} rows, the last {[$nth [$last $rows] 1]}"]]]
+    [$env:write-line [?str "sum of the cumulative {[$total $rows]}"]]]]
+
+[?do [$show] [$env:exit 0]]

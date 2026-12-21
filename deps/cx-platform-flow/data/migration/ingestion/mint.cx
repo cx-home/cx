@@ -1,0 +1,19 @@
+# ingestion/mint.cx — each person's ID token, minted by the in-tree mock identity provider
+# (cx-platform-sso, read from the pinned checkout, never copied), one `name=token` line per
+# person in users.cxd, for the acceptance suite's Hurl variables (token_<sub>). The groups claim
+# carries each person's groups: the mock IdP issues no roles of its own (sso §3.10 is not built).
+# Run from the repository root:  cx --allow-read --allow-clock ingestion/mint.cx
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/env' as=env]
+[?lib './.pin/cx/deps/cx-platform-sso/examples/platform/sso/mock-idp/idp.cx' as=idp]
+
+[?let [= $now [$time:to-unix [$time:utc-now]]]
+      [= $doc [$cx:parse [$io:read-file 'ingestion/users.cxd']!]]
+  [?let [= $lines [?for [in $u $doc//user]
+               [yield [$env:write-line [$concat "token_" [$string $u@sub] "="
+                        [$idp:id-token {iss: 'https://idp.example', sub: [$string $u@sub], aud: 'ingestion',
+                                        name: [$string $u@name], iat: $now, exp: [+ $now 3600],
+                                        groups: [?for-array [in $g $u/group] [yield [$text $g]]]}]]]]]]
+    [$env:exit 0]]]

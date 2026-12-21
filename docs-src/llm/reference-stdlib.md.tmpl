@@ -18,7 +18,7 @@ Two import prefixes:
   of them (`[?lib 'cx-platform/xap' as=xap]`), and so is fabric
   (`[?lib 'cx-platform/fabric']`); both had names of their own, `cx-xap` and
   `cx-fabric`, which are retired and refuse naming the new spelling. So are the
-  eleven modules that were the `cx-x/<name>` experimental tier (`run`, `llm`,
+  eleven modules that were the `cx-x/<name>` tier (`run`, `llm`,
   `mcp`, `mcp-server`, `a2a`, `a2a-xap`, `adjudicate`, `tools`, `ux`, `ux-web`,
   `ux-tui`): each imports as `cx-platform/<name>`, and the old spelling refuses
   naming the new one.
@@ -171,5 +171,5 @@ Per-function documentation is co-located with the implementation as
 `[fn-doc]` blocks in `stdlib/<module>.cx`, gated for presence, purity, and
 example-backing by `make guide-check`. The rendered form is the "Standard
 library" section of the guide. Each module's full conformance matrix is
-`conformance/stdlib/<module>.cxd` — the honest answer to "what does this
+`conformance/stdlib/<module>.cxd`: the answer to "what does this
 function do at the edges".

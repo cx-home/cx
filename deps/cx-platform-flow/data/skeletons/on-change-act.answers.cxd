@@ -1,0 +1,14 @@
+[; the reference [answers …] document for data/skeletons/on-change-act.cxd
+   (composition.md §3.10; flow-180). One child per slot, named as the slot
+   is, holding the answer. The binder is not an answer: `fill` takes it as
+   `opts.as`, and `cx xap scaffold … --answers FILE` from `--as` (RULED: AA-8). ]
+[answers
+  [stream "acts"]
+  [act 'tickets/set-status']
+  [subject ticket]
+  [changed status]
+  [to-value "done"]
+  [assign-act 'tickets/assign']
+  [assignee-field assignee]
+  [assignee 'principal:did:key:z6MkReviewer']
+  [notify-act 'notify/send']]

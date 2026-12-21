@@ -1,0 +1,6 @@
+[flow name="dunning" stall-after=45d
+  [args [invoice::string] [account::string]]
+  [step name="remind" [do 'notify/tell' [to $args/account] [about $args/invoice]]]
+  [until name="retry" when="$steps/charge/result/charge/@paid" attempts=4 every=7d
+    [step name="charge" [do 'payments/charge' [invoice $args/invoice] [account $args/account]]]]
+  [step name="settle" pivot=true [do 'invoices/mark-paid' [invoice $args/invoice]]]]

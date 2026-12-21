@@ -64,7 +64,7 @@ canonical bytes for the same input.
 | `[?modify]` pure-functional | 📋 | 📋 | 📋 | 📋 |
 | `[?def]` module-level functions | 📋 | 📋 | 📋 | 📋 |
 | Iterator value kind | ✓ | ✓ | ✓ | 📋 |
-| `[?lib]` module loading + `cx.lock` | 📋 | 📋 | 📋 | 📋 |
+| `[?lib]` module loading + `cx.lock` — bundled, file path, pinned https, `pkg:` (the guide's "Write a library and share it" runs each form on the native cx; a binding loads through the same engine with `cx_code_eval`) | ✓ | (✓) | (✓) | (✓) |
 | `[?const]` module-level constants | 📋 | 📋 | 📋 | 📋 |
 | `[expr]` general predicate + `$_` | 📋 | 📋 | 📋 | 📋 |
 | Purity modifier algebra (`pure` / `impure`) | 📋 | 📋 | 📋 | 📋 |

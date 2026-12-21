@@ -1,0 +1,119 @@
+[; cx-stdlib/csv — RFC 4180 + Excel-pragmatic CSV / TSV parse and emit.
+
+   Full public surface per spec/03-approved/stdlib/csv.md §3. Bodies forward
+   to native primitives (vcx/code/stdlib_csv.v): the quote-state tokenizer,
+   dialect resolution, and RFC-4180 quoting are not expressible in pure CX.
+   Rows round-trip to CXDM maps (header dialect) or positional arrays
+   (headerless); all cell values are strings unless coerced via
+   parse-with-schema. Errors are values, not control flow: under
+   [on-error "collect"] a [csv-result [rows …] [errors …]] is returned.
+
+   NOTE: this const and stdlib/csv.cx are the same source — edit both. ]
+
+[; §3.1 parsing ]
+[?def parse              scope=public pure [returns [sequence any]] ($s::string)                       [$csv-parse $s]]
+[?def parse-with-dialect scope=public pure [returns [sequence any]] ($s::string $dialect::element)      [$csv-parse-with-dialect $s $dialect]]
+[?def parse-with-schema  scope=public pure [returns [sequence any]] ($s::string $schema::map)          [$csv-parse-with-schema $s $schema]]
+
+[; §3.1 reading a handle a record at a time (cx-core-code#95) — a lazy
+   iterator of the rows parse / parse-with-dialect answer, the header read
+   once; [?for] and [?reduce] consume it holding one row. A host pull source
+   (cx-core-code#131): bounded by the file it reads, so a file of any size —
+   never refused by the generator budget; single-use, as io:line-iter is ]
+[; cx pivots typed loading (cx-core-code#253): [$csv:rows HANDLE {types: T}] casts the columns T
+   names as each row is read — T a map of column to type, a list of types in header order, or
+   :infer (the file read once to pick int, decimal or text per column, then from its first row) ]
+[?def rows              scope=public impure [returns [iterator any]] ($handle::element $opts::map {})
+  [?if [= [$count $opts] 0]
+    [then [$rows-with-dialect $handle [dialect [name "csv"]]]]
+    [else [$csv-rows-typed-iter $handle $opts]]]]
+[?def rows-with-dialect scope=public impure [returns [iterator any]] ($handle::element $dialect::element)
+  [?let [= $header [$csv-rows-header $handle $dialect]]
+    [$csv-rows-iter $handle $dialect $header]]]
+[; §3.1 rows under a declared shape (cx-core-data#83 row 4): each declared field checked and
+   converted as it is read; the first row outside the shape is the walk's last item, an [err]
+   naming the row and the column. The schema is checked at the call (after the header is read). ]
+[?def rows-with-schema  scope=public impure [returns [iterator any]] ($handle::element $schema::map)
+  [$csv-rows-schema-iter $handle $schema]]
+
+[; §3.2 emitting ]
+[?def emit              scope=public pure [returns string] ($rows::[sequence any])                      [$csv-emit $rows]]
+[?def emit-with-dialect scope=public pure [returns string] ($rows::[sequence any] $dialect::element)    [$csv-emit-with-dialect $rows $dialect]]
+[; §3.2 writing a file (cx pivots, cx-core-code#256): emit's text at a path in one call — the
+   union of the row keys in first-seen order, or {columns: (…)} pinned; csv:rows of the file
+   gives the rows back. Charges the write grant and roots; an unopenable path is an error naming it ]
+[?def write             scope=public impure [returns null] ($rows::[sequence any] $path::string $opts::map {}) [$csv-write $rows $path $opts]]
+
+[; §3.3 built-in dialects ]
+[?def dialects-builtin scope=public pure [returns map] ()                                              [$csv-dialects-builtin]]
+
+[; co-located docs (seeded — refine in place). ]
+[module-doc name=csv
+  [scope """Parse and emit CSV/TSV following RFC 4180 with Excel-pragmatic extensions. Rows round-trip between strings and CXDM records: a header dialect yields maps keyed by header strings, while a headerless dialect yields positional arrays. Dialect handling covers delimiter, quote, escape, and line-terminator, and cell values are strings unless coerced via a schema. Distinct from the cross-format CLI conversion path — this is the in-program library form."""]]
+[fn-doc name=parse scope=public purity=pure
+  [sig """-> [sequence any]"""]
+  [summary """Parse CSV with the default headered dialect into a sequence of maps keyed by header strings."""]
+  [example [code """[?lib 'cx-stdlib/csv']
+[$count [$csv:parse "email,first_name,score\nalice@example.com,Alice,87"]]"""] [expect """1"""]]
+]
+[fn-doc name=parse-with-dialect scope=public purity=pure
+  [sig """-> [sequence any]"""]
+  [summary """Parse a string with a named or fully-specified dialect; the row shape follows the dialect header setting."""]
+  [example [code """[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse-with-dialect "a\tb\n1\t2" [dialect [name "tsv"]]]]
+      [= $row [$nth $rows 1]]
+  $row/a]"""] [expect """'1'"""]]
+]
+[fn-doc name=parse-with-schema scope=public purity=pure
+  [sig """-> [sequence any]"""]
+  [summary """Parse CSV and coerce schema-named columns to typed values (:int :float :decimal :bool :string :date :datetime, as atoms or strings); absent columns stay strings, and a type outside that set is refused at the call (CXER1505)."""]
+  [example [code """[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse-with-schema "score\n87" {score: :int}]]
+      [= $row [$nth $rows 1]]
+  $row/score]"""] [expect """87"""]]
+]
+[fn-doc name=rows scope=public purity=impure
+  [sig """-> [iterator any]"""]
+  [summary """Read a CSV file off an io handle a record at a time: a lazy iterator of the rows parse answers (maps keyed by the header, read once), a quoted line break kept inside its field, blank lines skipped; [?for] and [?reduce] hold one row at a time. With {types: T} the columns T names are cast as each row is read (T a map of column to type, a list of types in header order, or :infer); an empty typed cell is null and a cell that does not cast ends the walk naming its row (the header not counted) and column."""]
+  [example [code """[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[$csv:rows [$io:open "/var/data/sales.csv" "r"]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=rows-with-dialect scope=public purity=impure
+  [sig """-> [iterator any]"""]
+  [summary """Read a CSV/TSV file off an io handle a record at a time under a named or fully-specified dialect; the row shape follows the dialect header setting, and a malformed record (CXER1500) or a field count unlike the header's (CXER1503) is that row's item."""]
+  [example [code """[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[$csv:rows-with-dialect [$io:open "/var/data/sales.tsv" "r"] [dialect [name "tsv"]]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=rows-with-schema scope=public purity=impure
+  [sig """-> [iterator any]"""]
+  [summary """Read a CSV file off an io handle a record at a time under a declared shape: each schema column is a type (as parse-with-schema takes it) or a map {type: T, missing: null, pattern: P, formats: (F …)} — missing: null reads an empty field as null, pattern is an RE2 pattern the whole field matches, formats lists the LDML day patterns (yyyy MM M dd d) a :date field may be written in, kept as the ISO date. An invalid schema, or a declared column the header does not name, is refused at the call (CXER1505); the first row outside the shape is the walk's last item (CXER1504 naming the row and the column), and no record after it is read."""]
+  [example [code """[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[$csv:rows-with-schema [$io:open "/var/data/zips.csv" "r"] {zip: {type: :string, pattern: "[0-9]{5}"}}]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=emit scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Emit a sequence of record rows as CSV using the default dialect, quoting and escaping per RFC 4180."""]
+  [example [code """[?lib 'cx-stdlib/csv']
+[$csv:emit ({a: "1", b: "2"})]"""] [expect """'a,b\n1,2\n'"""]]
+]
+[fn-doc name=emit-with-dialect scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Emit record rows as CSV/TSV using a named or fully-specified dialect."""]
+  [example [code """[?lib 'cx-stdlib/csv']
+[$csv:emit-with-dialect ({a: "1", b: "2"}) [dialect [name "tsv"]]]"""] [expect """'a\tb\n1\t2\n'"""]]
+]
+[fn-doc name=write scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Write a sequence of record rows to a CSV file in one call: the columns are the union of the row keys in first-seen order, or the {columns: (…)} listed; cells are quoted as csv:rows reads them, so csv:rows of the written file gives the same rows (text for text; a decimal keeps its digits). Needs the write grant; a path that cannot be opened is an error naming the path."""]
+  [example [code """[?lib 'cx-stdlib/csv']
+[$csv:write ({a: "1", b: 2.50}) "/var/data/out.csv"]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=dialects-builtin scope=public purity=pure
+  [sig """-> map"""]
+  [summary """Return the seven built-in dialects (csv, tsv, psv, excel, excel-tab, unix, headless) keyed by name."""]
+  [example [code """[?lib 'cx-stdlib/csv']
+[$count [$keys [$csv:dialects-builtin]]]"""] [expect """7"""]]
+]

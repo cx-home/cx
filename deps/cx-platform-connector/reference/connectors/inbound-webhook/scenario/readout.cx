@@ -1,0 +1,35 @@
+# reference/connectors/inbound-webhook/scenario/readout.cx BINDING TENANT — WHAT
+# AN AGENT READS (README §1.2, §2.7; connector.md §3.10.2, §13.2; RULED:
+# WALK-1, KIT-1).
+#
+# This feature projects no outbound verb: what an agent reads is the feature's
+# `readout` — the deliveries LANDED on the `receive-order` stream, folded — and
+# its one observe verb, list-deliveries, which the package's own `apply`
+# performs as the kit's walk over the landed QUEUE (`op=drain`, `size=100` to a
+# drain, stopping :absent on a short one). Both read the deployment's journal
+# the doors wrote and neither asks the sender anything. The walk's own audit
+# record goes to a sink of this process, so the journal stays as the doors
+# left it.
+[?lib 'cx-stdlib/io'          as=io]
+[?lib 'cx-stdlib/env'         as=env]
+[?lib 'cx-stdlib/time'        as=time]
+[?lib 'cx-platform/journal'   as=journal]
+[?lib 'cx-platform/audit'     as=audit]
+[?lib '../inbound-webhook.cx' as=hook]
+[?let [= $argv [$env:argv]]
+      [= $tenant [$nth $argv 3]]
+      [= $d [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//deployment"]]]
+      [= $f [$first [$cx:select [$cx:parse [$io:read-file "../inbound-webhook.feature.cxd"]] "//feature"]]]
+      [= $url [$string [$first [?for [in $x $d/runtime/journal] [yield $x]]]@url]]
+      [= $j [$journal:open $url $tenant {}]]
+      [= $m [$journal:open "mem://inbound-webhook-readout" $tenant {durability: 'background', flush-interval-ms: '10'}]]
+      [= $b [$audit:bind $m {tenant: $tenant}]]
+      [= $host [?element "host" [?attr "tenant" $tenant] [features $f] $d $j]]
+      [= $ro [$hook:readout $host [$time:now]]]
+      [= $walk [$hook:apply 'inbound-webhook/list-deliveries' [do 'inbound-webhook/list-deliveries'] $host]]
+  [agent-read tenant=$tenant
+    [readout title=[$string $ro@title] deliveries=[$string [$first [?for [in $k $ro/kv] [yield $k]]]@v]]
+    [?match $walk
+      [case [err @code=$c] [list-deliveries refused=[$string $c]]]
+      [else [list-deliveries drains=[$count $walk]
+              [?splice [?for [in $o $walk] [yield [drain [?splice [?for [in $x $o/queue/delivery] [yield [$string $x@id]]]]]]]]]]]]]

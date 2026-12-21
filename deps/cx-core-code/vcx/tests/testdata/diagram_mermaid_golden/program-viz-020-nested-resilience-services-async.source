@@ -1,0 +1,2 @@
+[?retry max=3 [?timeout 500ms
+            [?async [?http-client target=$url]]]]

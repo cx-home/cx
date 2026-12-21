@@ -1,0 +1,48 @@
+# flows/sim/release/probe-docker-memory.cx — case F-docker-memory of cases.cxd (https://github.com/cx-home/cx-private/issues/2144
+# item 5). colima's default VM (8 GiB) is too small for the linux cli compile: the container was killed (exit 137) after
+# the tag, deep in the build; the cut used a 24 GiB colima profile through DOCKER_HOST. Nothing checked the VM's memory.
+# GREEN: with a docker on PATH whose daemon reports MemTotal (bytes): (pre8 / pre24) the release preflight's docker defects
+#        (ci-acts rel-docker-defects, --linux=yes) name the VM's memory at 8 GiB and say nothing at 24 GiB;
+#        (lin8 / lin24) scripts/release_linux.cx refuses at 8 GiB with exit 2 before any build, naming the memory, and at
+#        24 GiB goes on (here to its deps/ pre-flight, which this scratch root does not satisfy);
+#        (prof24, item 7) with no docker on PATH and the fake one only in the root's devbox profile bin, the preflight
+#        finds it there (no docker defect) instead of answering 'no docker on PATH'.
+# RED on 407b603aa9: neither reads the memory. Scratch dirs under /tmp, left for the OS.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def j scope=private pure [returns string] ($ps) [$strings:join $ps '']]
+[?const DOCKER "#!/bin/sh\ncase \"$*\" in *MemTotal*) echo \"$FAKE_MEM\";; esac\nexit 0\n"]
+[?const DRIVE "[?lib './flows/ci-acts.cx' as=ci]\n[$ci:rel-docker-defects 'yes']\n"]
+[?def scratch scope=private impure [returns string] ()
+  [?let [= $d [$strings:trim [$string [$process:run ('mktemp', '-d', '/tmp/dockmem.XXXXXX') timeout-ms=10000]@stdout]]]
+        [= $_m [?for [in $x ('/flows', '/fakebin', '/scripts')] [yield [$io:make-dirs [$j ($d, $x)]]]]]
+        [= $_a [$io:write-file [$j ($d, '/flows/ci-acts.cx')] [$io:read-file 'flows/ci-acts.cx']]]
+        [= $_s [$io:write-file [$j ($d, '/scripts/release_linux.cx')] [$io:read-file 'scripts/release_linux.cx']]]
+        [= $_g [$io:write-file [$j ($d, '/fakebin/docker')] DOCKER]]
+        [= $_x [$process:run ('chmod', '+x', [$j ($d, '/fakebin/docker')]) timeout-ms=10000]]
+        [= $_c [$io:write-file [$j ($d, '/drive.cx')] DRIVE]]
+        [= $_v [$io:write-file [$j ($d, '/VERSION')] "9.9.9\n"]]
+    $d]]
+[?def run-in scope=private impure ($d $argv $mem)
+  [$process:run [?to-sequence [?concat ([$env:executable-path], '--allow-all') $argv]] cwd=$d
+                env={PATH: [$j ($d, '/fakebin:', [$env:var-or-default 'PATH' ''])], HOME: [$j ($d, '/home')], FAKE_MEM: $mem, DOCKER_HOST: 'unix:///tmp/none.sock'}
+                timeout-ms=120000]]
+[?def text-of scope=private pure [returns string] ($r) [$j ([$string $r@stdout], [$string $r@stderr])]]
+[?let [= $d [$scratch]]
+      [= $g8 '8589934592'] [= $g24 '25769803776']
+      [= $p8 [$text-of [$run-in $d ('drive.cx',) $g8]]]
+      [= $p24 [$text-of [$run-in $d ('drive.cx',) $g24]]]
+      [= $l8 [$run-in $d ('scripts/release_linux.cx', 'v9.9.9') $g8]]
+      [= $l24 [$run-in $d ('scripts/release_linux.cx', 'v9.9.9') $g24]]
+      [; item 7: the docker only in the devbox profile, PATH without it: the preflight reads it (24 GiB: no defect) ]
+      [= $_p [$io:make-dirs [$j ($d, '/.devbox/nix/profile/default/bin')]]]
+      [= $_q [$process:run ('mv', [$j ($d, '/fakebin/docker')], [$j ($d, '/.devbox/nix/profile/default/bin/docker')]) timeout-ms=10000]]
+      [= $pp [$process:run ([$env:executable-path], '--allow-all', 'drive.cx') cwd=$d
+                           env={PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: [$j ($d, '/home')], FAKE_MEM: $g24, DOCKER_HOST: 'unix:///tmp/none.sock'} timeout-ms=120000]]
+      [= $facts [$j ('[prof24 defects=', [$string [$strings:contains [$text-of $pp] 'docker']], '] [pre8 mem-defect=', [$string [$strings:contains $p8 'GiB of memory']], '] [pre24 mem-defect=', [$string [$strings:contains $p24 'GiB of memory']],
+                     '] [lin8 exit=', [$string $l8@exit-code], ' named=', [$string [$strings:contains [$text-of $l8] 'GiB of memory']],
+                     '] [lin24 named=', [$string [$strings:contains [$text-of $l24] 'GiB of memory']], ']')]]
+  [?let [= $_o [$io:write-line [$env:stdout] $facts]] $facts]]

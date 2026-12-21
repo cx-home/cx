@@ -1,0 +1,37 @@
+[; reference/connectors/graphql-catalog/package.cxd ⊢ spec/03-approved/xap/xap_schemas/package.cxs
+   — the graphql-catalog manifest DRAFT (reference/connectors/README.md §2.6;
+   RULED: 1430-f, 1430-c, 728-CK-1, CK-5).
+
+   A connector is a feature package (CK-1): kind=feature, the grammar
+   projected from graphql-catalog.feature.cxd, the defs of graphql-catalog.cx
+   as its code entry, and `requires` the cx-connector library. The package
+   ships its operation DOCUMENT (catalog.graphql) and its schema
+   (catalog.sdl) beside the feature, and the gateway names both.
+
+   `[needs [gateways kind=graphql]]` is the install-time CONSENT for what the
+   one gateway opens: one endpoint, dialled over http. The consequence
+   ceiling is `reversible`: add-product is the one act verb.
+
+   hash= and [signature] are absent by design, exactly as crm-rest's: seal
+   fills hash= and sign fills [signature] (distribution §6.1).
+
+   THE SCENARIO is scenario/run.sh against scenario/expected.txt (README §5.1,
+   §5.5): the in-tree mock on loopback, a connection walk, a 200 carrying an
+   error, one mutation, introspection, the ingest of the shipped SDL and the
+   audit read back. ]
+[package name=graphql-catalog version='1.0.0' kind=feature
+ [summary 'A product catalog over GraphQL, as a connector feature: one endpoint, one document, a connection walk, introspection as discovery.']
+ [publisher did=did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j name='cx-home internal']
+ [grammar
+  [verb name=list-products effect=observe consequence=none]
+  [verb name=list-colours effect=observe consequence=none]
+  [verb name=add-product effect=act consequence=reversible]
+  [noun name=product]]
+ [exports
+  [def name=graphql-catalog/apply doc='run one committed act through the connector kit: connector:walk for an observe verb, connector:run for the act, over connector:open']
+  [def name=graphql-catalog/readout doc='the catalog as the last walk read it, folded from the walk the caller hands in']]
+ [requires
+  [require library=cx-connector]]
+ [needs consequence-ceiling=reversible
+  [gateways kind=graphql]]
+ [license-terms ref=internal]]

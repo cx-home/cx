@@ -58,7 +58,7 @@ bisect_batch.cx — which test/fix pair of a batch broke one V test file
   --from=REV     the revision the batch branched from (required; exclusive)
   --to=REV       the branch tip (default HEAD)
   --repo=DIR     the main checkout to make worktrees of
-                 (default /Users/ep/git-repos/cx/cx-private)
+                 (default /home/build/git-repos/cx/cx-private)
   --slot=DIR     the build slot every build and test goes through
                  (default $HOME/git-repos/cx/.build-slot-impl3)
   --keep         leave each temp worktree behind (to look at the failure)
@@ -163,7 +163,7 @@ and runs the one test file, stopping at the FIRST tip whose run fails.
               [flag name="test" type=string default=""]
               [flag name="from" type=string default=""]
               [flag name="to"   type=string default="HEAD"]
-              [flag name="repo" type=string default="/Users/ep/git-repos/cx/cx-private"]
+              [flag name="repo" type=string default="/home/build/git-repos/cx/cx-private"]
               [flag name="slot" type=string default=""]
               [flag name="keep" type=bool]
               [flag name="help" type=bool]]]

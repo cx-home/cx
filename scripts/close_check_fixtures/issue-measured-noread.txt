@@ -1,0 +1,4 @@
+cx-fixture#22: a measured bar (at most 345 B per entry); its card row has provenance but no read= naming the bar read it was copied from.
+
+BAR READ: 300 B per entry against the 345 B bound (box-2, cx-sha eeeeeeeee, runs 3 middle, log STREAMS/state/measure/fx22.log).
+lever: none left above 1.1x; gain 1.0x; cost 0h

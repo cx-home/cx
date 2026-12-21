@@ -1,0 +1,34 @@
+[; reference/connectors/crm-rest/scenario/production-raised.cx — A COPY of
+   ../deploy/production.cx that RAISES a bound, for the scenario to boot and
+   the host to refuse (connector.md §4.6, §8; RULED: 1466-a, KIT4-3).
+
+   It is the production binding with two facts changed: its name, and
+   `[bounds max-pages=80]` on crm-api — ABOVE the feature's own
+   `max-pages=50`. A deployment may lower a bound and never raise one, so the
+   host refuses it at BOOT, CXER6300, naming the bound, and never at the first
+   call. It is no deployment of the package — the package ships two, sandbox
+   and production — and it lives beside the scenario that boots it. ]
+[deployment name=crm-rest-production-raised
+ [runtime
+  [journal url='file://./var/production-raised/acts' stream=acts]
+  [secrets
+   [provider name=crm kind=sealed path='./var/crm-production.sealed' key-from='env:CX_PRODUCTION_MASTER_KEY']]
+  [authz tenant=crm-rest-production
+   [delegation d-crm-production [tenant crm-rest-production] [from [principal crm-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:crm/production'] [assurance :t1] [signature s]]]
+  [connectors
+   [auth-provider name=crm-oauth scheme=client-credentials token-url='https://crm.example.test/oauth/token'
+     doc='the CRM machine grant: client-credentials at the vendor token endpoint (connector.md §2.5a)']
+   [connector feature=crm-rest
+     [gateway name=crm-api base-url='https://crm.example.test'
+       schema-path='/v3/schema'
+       [retry max=6 delay=500ms backoff=exponential jitter=decorrelated]
+       [timeout per-attempt=20s]
+       [budget max=6000 per=1m]
+       [bounds max-pages=80]]
+     [gateway name=crm-events base-url='https://events.example.test']
+     [tenant name=tenant-north
+       [credential gateway=crm-api handle='handle:crm/production/north-client' client-id='crm-north']
+       [credential gateway=crm-events handle='handle:crm/production/north-bearer']
+       [budget gateway=crm-api max=1200 per=1m]]]]]]

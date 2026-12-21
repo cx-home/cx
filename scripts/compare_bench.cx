@@ -48,7 +48,16 @@
 # and three gates at load 4-4.5 read streaming_ms +13-14 % with no runtime
 # change. They are judged only when the reading's load (the greater of its
 # start and end) is under CX_BENCH_QUIET_LOAD, default 4.0 (WBAR-1's quiet
-# bound). Over it they are printed as QUIET, not judged. The other time rows
+# bound). Over it they are printed as QUIET, not judged. The multi-core row's wall
+# (workload.par_map_k8_ms, cx-private#1923 §3) is quiet-only too: k workers beside an all-core
+# neighbour move a parallel wall more than 10 %. Its CPU-per-unit ratio against K = 1
+# (workload.par_map_k8_cpu_ratio) is judged at EVERY load, like a peak (cx-private#2020, owner
+# 2026-11-10 (b)): a load that cannot excuse it keeps a multi-core regression red on the tick that
+# carries it. The ratio also rises when the 1-worker run gets CHEAPER, so (cx-private#2191) it and
+# the 8-worker run's instruction count (_minstr, judged at every load) are a regression only when
+# the CPU seconds at 8 workers, workload.par_map_k8_cpu_s, are over the baseline's as well. The CPU
+# seconds at 1 and at 8 workers are judged on their own on a quiet box. A baseline with no CPU
+# rows has its ratio judged alone, as before. The other time rows
 # keep the bound of 8, and the memory rows are unchanged.
 
 [?lib 'cx-stdlib/io'      as=io]
@@ -120,20 +129,40 @@
     [?if [$present $v] [then [* $v 1.0e0]] [else $fallback]]]]
 
 [; #1884 — the rows a box's load cannot move: a process's peak resident set
-   and the convert row's arena count — unless the CURRENT artifact marks the
+   and the convert row's arena count, and (cx-private#2020, owner 2026-11-10 (b))
+   the multi-core row's CPU-per-unit ratio against K = 1, `_cpu_ratio`, and its instructions, `_minstr`, judged at every load — unless the CURRENT artifact marks the
    row `load_sensitive` (bench-code-streaming: an allocation-heavy process
    whose collector runs beside it reads 817-989 MB at the same load, run to
    run, so its peak is judged on a quiet box only). ]
 [?def load-independent scope=public ($bm $key)
   [and [or [$strings:ends-with $key '_peak_rss_mb'] [$strings:ends-with $key '.peak_rss_mb']
-           [$strings:ends-with $key '_arenas']]
+           [$strings:ends-with $key '_arenas'] [$strings:ends-with $key '_cpu_ratio'] [$strings:ends-with $key '_minstr']]
        [not [= [?else [$map:get [?else [$map:get $bm $key] {}] 'load_sensitive'] false] true]]]]
 
+[; cx-private#2004 (owner 2026-10-21, (b)) — a row the CURRENT artifact marks `recorded` is shown
+   and never judged: the PGO build's fmt peak, which moves with the build's layout (203 or 233 MB by
+   build, each deterministic); its judged twin is tooling.fmt_8k_peak_rss_mb_o2 on the plain cx. ]
+[?def recorded-only scope=public ($bm $key)
+  [= [?else [$map:get [?else [$map:get $bm $key] {}] 'recorded'] false] true]]
+
 [; cx-private#1942 — the time rows judged only on a quiet box (load under
-   CX_BENCH_QUIET_LOAD, default 4.0): streaming.*_ms and code_streaming.*_mbps. ]
+   CX_BENCH_QUIET_LOAD, default 4.0): streaming.*_ms and code_streaming.*_mbps, and
+   (cx-private#1923 §3) the multi-core row's wall, workload.par_map_*_ms (its _cpu_ratio is
+   judged at every load, cx-private#2020). ]
 [?def quiet-only scope=public ($key)
   [or [and [$strings:starts-with $key 'streaming.'] [$strings:ends-with $key '_ms']]
-      [and [$strings:starts-with $key 'code_streaming.'] [$strings:ends-with $key '_mbps']]]]
+      [and [$strings:starts-with $key 'code_streaming.'] [$strings:ends-with $key '_mbps']]
+      [and [$strings:starts-with $key 'workload.par_map_'] [or [$strings:ends-with $key '_ms'] [$strings:ends-with $key '_cpu_s']]]]]
+
+[; cx-private#2191 — true when the row is the multi-core row's ratio or instruction count and both
+   artifacts show the k workers' own CPU seconds, not higher than the baseline's: the parallel run
+   did not get dearer, so the row cannot be a regression. ]
+[?def par-cpu-not-up scope=public ($base-bm $curr-bm $key)
+  [?let [= $stem [?if [$strings:ends-with $key '_cpu_ratio'] [then [$strings:slice $key 0 [- [$strings:length $key] 10]]]
+                   [else [?if [$strings:ends-with $key '_minstr'] [then [$strings:slice $key 0 [- [$strings:length $key] 7]]] [else '']]]]]
+        [= $b [$median-of $base-bm [$cat ($stem, '_cpu_s')]]]
+        [= $c [$median-of $curr-bm [$cat ($stem, '_cpu_s')]]]
+    [and [not [= $stem '']] [$present $b] [$present $c] [<= [* [?else $c 0] 1.0e0] [* [?else $b 0] 1.0e0]]]]]
 
 [?let
   [= $args [?fallback [$env:parse-args ARG_SPEC]
@@ -195,7 +224,7 @@
   [= $_iso2 [?if $mem-only
     [then [$cry [$cat ('bench-compare: ', $current-path, ' was measured at a one-minute load of ',
                        [$fixed1 $curr-load], ', over the bound of ', [$fixed1 $load-bound],
-                       ' (or the baseline was taken over its bound) — the TIME rows are refused (#1450); the peak-RSS and arena rows are judged (#1884).')]]]
+                       ' (or the baseline was taken over its bound) — the TIME rows are refused (#1450); the peak-RSS and arena rows are judged (#1884), and the CPU-ratio rows (cx-private#2020).')]]]
     [else ()]]]
 
   [= $threshold [?if $strict [then 1.10e0] [else 1.30e0]]]
@@ -251,15 +280,19 @@
                   [then [?if [= $cf 0.0e0] [then 1.0e10] [else [/ $bf $cf]]]]
                   [else [?if [= $bf 0.0e0] [then 1.0e10] [else [/ $cf $bf]]]]]]
                 [= $delta [* [- $ratio 1.0e0] 100.0e0]]
-                [= $deferred [and $unquiet [$quiet-only $key]]]
-                [= $badge [?if $deferred [then 'QUIET ']
-                  [else [?if [> $ratio $threshold] [then 'REGRES']
-                    [else [?if [< $ratio 0.9e0] [then 'FASTER'] [else 'OK    ']]]]]]]
+                [= $recorded [$recorded-only $curr-bm $key]]
+                [= $deferred [or $recorded [and $unquiet [$quiet-only $key]]]]
+                [= $cheaper [and [> $ratio $threshold] [$par-cpu-not-up $base-bm $curr-bm $key]]]
+                [= $regres [and [> $ratio $threshold] [not $cheaper]]]
+                [= $badge [?if $recorded [then 'RECORD'] [else [?if $deferred [then 'QUIET ']
+                  [else [?if $regres [then 'REGRES']
+                    [else [?if [< $ratio 0.9e0] [then 'FASTER'] [else 'OK    ']]]]]]]]]
                 [= $_p [$say [$cat ('  ', $key-pad, '  ', $badge,
                                     '  baseline=', [$strings:pad-start [$fixed1 $bf] 7 ' '],
                                     '  current=', [$strings:pad-start [$fixed1 $cf] 7 ' '],
-                                    '  (', [$strings:pad-start [$sfixed1 $delta] 5 ' '], '%)')]]]
-                [?if [and [not $deferred] [> $ratio $threshold]]
+                                    '  (', [$strings:pad-start [$sfixed1 $delta] 5 ' '], '%)',
+                                    [?if $cheaper [then '  the CPU seconds at k workers are not over the baseline (cx-private#2191)'] [else '']])]]]
+                [?if [and [not $deferred] $regres]
                   [then [$cat ($key, ': baseline=', [$numstr $b], [$unit-of $base-bm $key],
                                ' → current=', [$numstr $c], [$unit-of $curr-bm $key],
                                ' (', [$sfixed1 $delta], '%, threshold ', $thr-pct, '%)')]]
@@ -275,7 +308,7 @@
         [$env:exit 1]]]
     [else
       [?if $mem-only
-        [then [?let [= $_ok [$say 'OK: no peak-RSS or arena row regressed past threshold; the time rows were not judged (loaded box, exit 3)']]
+        [then [?let [= $_ok [$say 'OK: no peak-RSS, arena or CPU-ratio row regressed past threshold; the time rows were not judged (loaded box, exit 3)']]
           [$env:exit 3]]]
         [else [?let [= $_ok [$say 'OK: no benchmarks regressed past threshold']]
           [$env:exit 0]]]]]]]

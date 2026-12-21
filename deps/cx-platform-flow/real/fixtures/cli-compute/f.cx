@@ -1,0 +1,4 @@
+[flow name="p"
+  [step name="get" [do 'get' [x "a"]]]
+  [step name="normalize" needs="get" [compute 'norm' [x $steps/get/result/got/@x]]]
+  [step name="lift" needs="normalize" [compute 't/upper' [x $steps/get/result/got/@x]]]]

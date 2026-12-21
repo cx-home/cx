@@ -32,6 +32,7 @@ shift
 DRY=0
 CHANGED_SRC=''
 INFRA_ROWS_SRC=''
+PIN_BASE_SRC=''
 while [ $# -gt 0 ]; do
   case "$1" in
     --dry-run) DRY=1 ;;
@@ -63,6 +64,18 @@ while [ $# -gt 0 ]; do
       case "$INFRA_ROWS_SRC" in
         /*) ;;
         *) INFRA_ROWS_SRC="$(CDPATH= cd -- "$(dirname -- "$INFRA_ROWS_SRC")" && pwd)/$(basename -- "$INFRA_ROWS_SRC")" ;;
+      esac ;;
+    # --pin-base <file> (RING-SCOPED, the operator's 14:3x ET 11-20 order) —
+    # the BASE side's deps.cxd, for a --changed-files run (git mode reads
+    # BASE:deps.cxd itself). It is what lets a deps.cxd change name WHICH pins
+    # moved, so an outer-ring move (store, fabric, flow, …) runs no inner-ring
+    # step. --dry-run only, like --changed-files.
+    --pin-base)
+      shift
+      PIN_BASE_SRC="${1:?--pin-base needs a file}"
+      case "$PIN_BASE_SRC" in
+        /*) ;;
+        *) PIN_BASE_SRC="$(CDPATH= cd -- "$(dirname -- "$PIN_BASE_SRC")" && pwd)/$(basename -- "$PIN_BASE_SRC")" ;;
       esac ;;
     *) echo "test-changed: unknown argument '$1'" >&2; exit 2 ;;
   esac
@@ -157,6 +170,69 @@ fi
 echo "test-changed: ${BASE}..HEAD(+worktree) changes:"
 printf '%s\n' "$CHANGED" | sed 's/^/  /'
 
+# ── RING-SCOPED pin moves (the operator's 14:3x ET 11-20 order) ─────────────
+# "why would we ever run a cx data or cx core test if we're doing a fabric or
+# store fix … when the inner rings are solid we don't have to re-run any of
+# those tests." A deps.cxd change used to be ONE path that every row naming
+# deps.cxd matched, so a store-only pin move ran cx-core-code's whole suite and
+# its in-module tests (~70 min of compile on the merge gate). The rings are
+# data already: registry/repos.cxd's ring= (0 = cx-core-data, 1 = cx-core-code)
+# and the V fork (each [dep] row's v-fork=). When the BASE side of deps.cxd is
+# known (--pin-base, or BASE:deps.cxd in git mode) and every changed line is a
+# [dep] row of a repo that is NOT ring 0/1, with its v-fork= unmoved, the path
+# deps.cxd becomes deps.cxd@outer: every row naming deps.cxd still matches it
+# (`${g}*`) EXCEPT the INNER_RING_STEPS below, and test-vcx-suite narrows to the
+# files whose imports reach a moved module (no testenv binary edge), the files
+# that name a moved module, and cli_umbrella_test.v — the whole-binary guard
+# (its --version resident / code-pages rows: cx-core-code#295 was a layout move
+# exactly there). Anything else — an inner row, a v-fork move, a non-[dep] line,
+# a repo the registry does not know — leaves deps.cxd as it was: everything runs.
+INNER_RING_STEPS='test-vcx-code test-vcx-cx test-vcx-conform test-vcx-timing repr-guard conformance-suites check-conformance-coverage'
+PIN_OUTER=''
+PIN_OUTER_VMODS=''
+PIN_OUTER_NAMES=''
+if printf '%s\n' "$CHANGED" | grep -qx 'deps.cxd'; then
+  if [ -n "$PIN_BASE_SRC" ]; then cp "$PIN_BASE_SRC" "$TC_TMP/pin_base" 2>/dev/null || : > "$TC_TMP/pin_base"
+  elif [ -z "$CHANGED_SRC" ]; then git show "${BASE}:deps.cxd" > "$TC_TMP/pin_base" 2>/dev/null || : > "$TC_TMP/pin_base"
+  else : > "$TC_TMP/pin_base"; fi
+  if [ -s "$TC_TMP/pin_base" ] && [ -f deps.cxd ]; then
+    # dep_row_of <file> <repo> — that repo's [dep] line, or nothing.
+    dep_row_of() { grep -E "^[[:space:]]*\[dep repo=$2 " "$1" 2>/dev/null | head -n 1 || true; }
+    field_of() { printf '%s\n' "$1" | grep -oE " $2=[^ ]+" | head -n 1 | sed "s/^ $2=//" || true; }
+    { grep -vE '^[[:space:]]*\[dep repo=' "$TC_TMP/pin_base" || true; } > "$TC_TMP/pin_base_rest"
+    { grep -vE '^[[:space:]]*\[dep repo=' deps.cxd || true; } > "$TC_TMP/pin_head_rest"
+    pin_scope=outer
+    cmp -s "$TC_TMP/pin_base_rest" "$TC_TMP/pin_head_rest" || pin_scope='inner (a deps.cxd line that is not a [dep] row changed)'
+    pin_moved=''
+    { grep -ohE '^[[:space:]]*\[dep repo=[^ ]+' "$TC_TMP/pin_base" deps.cxd || true; } | sed -E 's/.*repo=//' | sort -u > "$TC_TMP/pin_repos"
+    while IFS= read -r r; do
+      [ -n "$r" ] || continue
+      b=$(dep_row_of "$TC_TMP/pin_base" "$r"); h=$(dep_row_of deps.cxd "$r")
+      [ "$b" = "$h" ] && continue
+      pin_moved="$pin_moved $r"
+      [ "$(field_of "$b" v-fork)" = "$(field_of "$h" v-fork)" ] || pin_scope="inner (the V fork pin of $r moved)"
+      ring=$(grep -oE "\[repo name=$r [^]]*" registry/repos.cxd 2>/dev/null | grep -oE ' ring=[^ ]+' | head -n 1 | sed 's/ ring=//' || true)
+      case "$ring" in
+        none) ;;
+        '') pin_scope="inner ($r has no registry/repos.cxd row)" ;;
+        *) pin_scope="inner ($r is ring $ring)" ;;
+      esac
+      vm=$(grep -oE "\[repo name=$r [^]]*" registry/repos.cxd 2>/dev/null | grep -oE ' vmodule=[^ ]+' | head -n 1 | sed 's/ vmodule=//' || true)
+      [ -n "$vm" ] && PIN_OUTER_VMODS="$PIN_OUTER_VMODS $vm"
+      mods=$(printf '%s\n' "$h" | sed -nE "s/.* module='([^']*)'.*/\1/p; s/.* module=([^ ']+).*/\1/p" | head -n 1)
+      PIN_OUTER_NAMES="$PIN_OUTER_NAMES $mods"
+    done < "$TC_TMP/pin_repos"
+    if [ "$pin_scope" = outer ] && [ -n "$pin_moved" ]; then
+      PIN_OUTER="${pin_moved# }"
+      CHANGED=$(printf '%s\n' "$CHANGED" | sed 's/^deps\.cxd$/deps.cxd@outer/')
+      printf '%s\n' "$CHANGED" > "$TC_TMP/changed"
+      echo "test-changed: RING-SCOPED pin move: $PIN_OUTER (outer ring: cx-core-data, cx-core-code and the V fork unmoved) — no inner-ring step ($INNER_RING_STEPS); test-vcx-suite narrowed to the moved modules' importers + cli_umbrella_test.v"
+    elif [ -n "$pin_moved" ]; then
+      echo "test-changed: pin move:$pin_moved — $pin_scope: every step that reads deps.cxd runs"
+    fi
+  fi
+fi
+
 # Step → input globs (space-separated, bash extended globs via case).
 # A CHANGE anywhere else (unlisted paths) matches the special glob '*'
 # rows only. Rows deliberately over-include:
@@ -210,14 +286,16 @@ RING_EMBED='stdlib/* deps.cxd docs/llm/* VERSION'
 # vcx/tests, vcx/cmd and vcx/cli, and no further.
 RING_LIB="$RING0 $RING_STORE $RING1 $RING_LEAF $RING2"
 
-# PRIVMK-1: a step that flows/private.mk defines carries its row there, as a
-# `<step>.globs := <globs>` line. The rows above never name one. The public
-# tree has no such file, so the lookup answers empty there, which is exactly
-# right: that tree does not list the step either (STEPS below).
-PRIVATE_MK=flows/private.mk
+# PRIVMK-1: a step that flows/private-targets.cxd defines carries its row there,
+# as the globs='<globs>' of its one-line [target name='<step>' …] row (RULING
+# LANG-1-FLOWS: it replaced flows/private.mk's `<step>.globs := ` lines). The
+# rows above never name one. The public tree has no such file, so the lookup
+# answers empty there, which is exactly right: that tree does not list the
+# step either (STEPS below).
+PRIVATE_TARGETS_CXD=flows/private-targets.cxd
 private_globs() {
-  [ -f "$PRIVATE_MK" ] || return 0
-  sed -n "/^$1\\.globs := /{s///p;q;}" "$PRIVATE_MK"
+  [ -f "$PRIVATE_TARGETS_CXD" ] || return 0
+  sed -n "s/^ *\\[target name='$1' .* globs='\\([^']*\\)'.*/\\1/p" "$PRIVATE_TARGETS_CXD"
 }
 
 step_globs() {
@@ -253,6 +331,8 @@ step_globs() {
     test-vcx-suite)                echo "$RING_LIB vcx/tests/* $RING_SUP conformance/* $RING_EMBED ledger/* _gate_evidence/*" ;;
     # #1216: the serial wall-clock step — the binary-driving closure plus its own dir.
     check-conformance-coverage)    echo 'conformance/* scripts/check_conformance_coverage.cx vcx/tests/runners/conformance/*' ;;
+    # cx-platform-xap#34: the xap toolchain stamp against this tree's VERSION.
+    check-contract-revision)       echo 'VERSION deps.cxd' ;;
     # ── THE SERIAL TAIL, narrowed (#1516, RULED: RUN-1) ─────────────────────
     # These two run ALONE after the -j storm drains, so their minutes are
     # wall-clock minutes nothing else overlaps: 660 s for the profile gate,
@@ -281,11 +361,9 @@ step_globs() {
     # point). The row is kept so an explicit `test-changed` over a tree whose
     # Makefile still names it cannot fall through to deny-by-default.
     test-vcx)                      echo 'vcx/* stdlib/* deps.cxd conformance/* third_party/*' ;;
-    test-vcx-columnar)             echo 'vcx/store/store_columnar* vcx/store/stdlib_store.v vcx/arrow/* third_party/*' ;;
-    # the sqlite backend step (#989 wired it into TEST_TARGETS): the gated
-    # store_sqlite_* suites plus the #220/#891 concurrent-writer + shared-open
-    # stress, which drives the daemon dispatch path in stdlib_store.v.
-    test-vcx-sqlite)               echo 'vcx/store/store_sqlite* vcx/store/store_concurrent_writer_test.v vcx/store/stdlib_store.v third_party/*' ;;
+    # deps.cxd: the two files are read from the pinned cx-platform-store, so a
+    # store pin bump is what changes them.
+    test-vcx-columnar)             echo 'vcx/store/store_columnar* vcx/store/stdlib_store.v vcx/arrow/* third_party/* deps.cxd' ;;
     check-no-legacy-try)           echo 'vcx/* conformance/* stdlib/* docs-src/*' ;;
     check-no-infix-range)          echo 'conformance/* stdlib/* docs-src/* examples/*' ;;
     check-no-cxl-token)            echo '*' ;;
@@ -301,6 +379,15 @@ step_globs() {
     # — a whole-tree scan like check-no-consumer-terms above, so any change
     # (including a Makefile/scripts change, which escalates on its own) re-runs it.
     check-no-ai-attribution)       echo '*' ;;
+    # check-no-fallback: the cx pivots corpus under CX_STRICT_FALLBACK=1 — the kernels (vcx/,
+    # third_party/), the corpus, the script, the pins.
+    check-no-fallback)             echo 'vcx/* third_party/* deps.cxd bench/pivots/* scripts/check_no_fallback.cx Makefile' ;;
+    # close-check-selftest / precut-selftest: the two scripts and their fixtures.
+    close-check-selftest)          echo 'scripts/close_check.cx scripts/close_check_fixtures/* Makefile' ;;
+    precut-selftest)               echo 'scripts/precut.cx Makefile' ;;
+    # check-fresh-box-build (cx-private#2066): the front door's build path and the pin whose
+    # vcx/Makefile runs the build helpers.
+    check-fresh-box-build)         echo 'Makefile deps.cxd' ;;
     # #1669: the tool, its own selftest, the tracked expressions it reads by
     # default, and the strip pass it chains onto (its own LAST-pass contract
     # reuses that pass's mirror) — beside check-vcache-soundness-selftest's
@@ -322,7 +409,7 @@ step_globs() {
     guide-snippets-check)          echo 'docs-src/* vcx/* stdlib/* deps.cxd registry/modules.cxd scripts/gen_guide/snippet_check.cx scripts/gen_guide/check_retired_surface.cx scripts/gen_guide/guide.mk' ;;
     # docs-voice-check (RULED: DOCS-43): the served sources it counts, and its
     # allowlist docs-src/site/voice.cxd (under docs-src/*).
-    docs-voice-check)              echo 'docs-src/* scripts/gen_site/docs_voice_check.cx' ;;
+    docs-voice-check)              echo 'docs-src/* scripts/gen_site/docs_voice_check.cx README.md ROADMAP.md RELEASE_NOTES_v0.18.0.md' ;;  # version-literal-ok: a release-notes file name
     # docs-vocabulary-check (RULED: DOCS-51 §1): the same served sources, the
     # playground's page and script, the guide generator (the navigation's
     # labels), and its word list docs-src/site/vocabulary.cxd (under docs-src/*);
@@ -357,7 +444,7 @@ step_globs() {
     # cx-platform-connector pin (RULED: 1430-f): a pin bump is deps.cxd, which
     # $RING_EMBED already carries; the root itself names the pinned paths.
     verify-examples)               echo "examples/* tools/verify-examples.sh stdlib/* deps/cx-platform-connector/reference/connectors/* $RING_LIB $RING_CLI $RING_CMD $RING_SUP $RING_EMBED" ;;
-    verify-playground-examples)    echo 'docs-src/* examples/* vcx/*' ;;
+    verify-playground-examples)    echo 'docs-src/* examples/* vcx/* scripts/gen_guide/* conformance/llm/*' ;;
     # docs-check (#938) regenerates the LLM layer from the templates, the
     # conformance corpus, the spec's directive registry, the stdlib bundle's
     # [module-doc]s and the binary's own --help — so any of those moving can
@@ -367,7 +454,7 @@ step_globs() {
     # And the contributor front door's facts (RULED: K11a): the two registries,
     # the Makefile's step roster (and the files it includes) and the ledger's
     # RS-n statements are projected into docs/llm/contributor-*.md.
-    docs-check)                    echo 'docs-src/* docs/llm/* docs/index.html scripts/gen_site/* scripts/gen_docs/* scripts/gen_guide/playground/* scripts/docs_fragment.cx scripts/deps_pins.cx deps.cxd registry/* Makefile scripts/gen_guide/guide.mk ledger/* conformance/* spec/* stdlib/* vcx/* VERSION' ;;
+    docs-check)                    echo 'docs-src/* docs/llm/* docs/index.html docs/report-card.html scripts/gen_site/* scripts/gen_docs/* scripts/gen_guide/playground/* scripts/docs_fragment.cx scripts/deps_pins.cx deps.cxd registry/* Makefile scripts/gen_guide/guide.mk ledger/* conformance/* spec/* stdlib/* vcx/* VERSION' ;;
     ring-import-gate)              echo 'vcx/* scripts/ring_import_gate* registry/repos.cxd' ;;
     gates-manifest-gate)           echo 'conformance/* packages/* scripts/gates_manifest_gate* scripts/gates_register*' ;;
     advisory-audit)                echo 'conformance/* packages/* reference/* deps.cxd scripts/advisory_audit* VERSION' ;;
@@ -440,6 +527,15 @@ step_globs() {
     # the step or its source moves.
     check-verification-budget)     echo '*' ;;
     premerge-record)               echo "scripts/premerge_record.cx scripts/verification_timings.cx deps.cxd" ;;
+    # cx-private#2154: the refusing read's self-test plants its own scratch pin; it reads the
+    # recorder, the timings writer the recorder calls, and its own source.
+    premerge-gate-selftest)        echo "scripts/premerge_record.cx scripts/verification_timings.cx scripts/premerge_gate_selftest.cx" ;;
+    # cx-private#2154 S3: the table against the pinned repositories (deps.cxd moves them).
+    # cost-shapes-train (cx-private#2167 S1): a pin move (deps.cxd: the moved repository's cost-shapes and
+    # growth) and the step itself. The selftest: the two scripts and the pinned tools (deps.cxd moves cx-tooling).
+    cost-shapes-train)             echo "deps.cxd scripts/cost_shapes_train.cx Makefile" ;;
+    cost-shapes-train-selftest)    echo "scripts/cost_shapes_train.cx scripts/cost_shapes_train_selftest.cx deps.cxd Makefile" ;;
+    check-premerge-gate-manifest)  echo "scripts/premerge_gate.cxd scripts/check_premerge_gate_manifest.cx scripts/check_premerge_gate_manifest_selftest.cx deps.cxd" ;;
     check-verification-budget-selftest) echo "scripts/check_verification_budget.cx scripts/verification_budget_selftest.cx" ;;
     check-perf-settle-selftest) echo "flows/private-acts.cx scripts/perf_settle_selftest.cx" ;;
     # RULED: RUN-2: the keep-going selftest reads the `test:` recipe, its own
@@ -500,9 +596,9 @@ step_globs() {
     # RULED: RFLOW-1 L103 — the release document's fixture: the document, its env,
     # the one public acts module, its simulate tables, the one gate program, and
     # what can move the vocabulary or the subcommands it drives them through.
-    release-flow-gate)             echo 'flows/release.flow.cx flows/release.env.cx flows/ci-acts.cx flows/sim/release/* scripts/ci_flow_gate.cx scripts/r22_profile_gate.cx scripts/r22_profile_load_selftest.cx deps.cxd registry/modules.cxd vcx/cmd/* vcx/code/* vcx/cx/*' ;;
+    release-flow-gate)             echo 'flows/release.flow.cx flows/release.env.cx flows/ci-acts.cx flows/sim/release/* scripts/ci_flow_gate.cx scripts/r22_profile_gate.cx scripts/r22_profile_load_selftest.cx scripts/publish_packages.cx scripts/publish_packages_selftest.cx scripts/release_flow_selftest.cx scripts/tag_release.cx scripts/release_linux.cx scripts/gate_record.cx deps.cxd registry/modules.cxd vcx/cmd/* vcx/code/* vcx/cx/*' ;;
     # The private flow gates' rows (merge-flow-gate, premerge-flow-gate, and
-    # the ones added after them) live in flows/private.mk, beside their
+    # the ones added after them) live in flows/private-targets.cxd, beside their
     # targets (RULED: PRIVMK-1). The catch-all below reads them from there.
     # the pinned flow programs (RS-31, D54c): CX programs run by this tree's
     # binary, so the pin and everything that builds the binary.
@@ -575,8 +671,13 @@ step_globs() {
     # tree's binary (#1689, RULED: RS-12) — a pin bump, and the front door's
     # own vcx/ (testenv and the cx the tests start) and third_party/ (the V
     # compiler both the umbrellas and that cx are built with)
-    test-xap-umbrella)             echo 'deps.cxd registry/modules.cxd vcx/* third_party/*' ;;
-    test-fabric-umbrella)          echo 'deps.cxd registry/modules.cxd vcx/* third_party/*' ;;
+    # — and the outer repo's own vcx/ as the pin checkout's path
+    # (cx-platform-fabric#37): an outer-repo branch takes its own steps from
+    # --changed-files with each path under deps/<repo>/, and a change to the
+    # served code selects the umbrella its own module tests do not reach
+    # (fabric dc71739 landed with vcx/fabric 50/50 and this umbrella red)
+    test-xap-umbrella)             echo 'deps.cxd registry/modules.cxd vcx/* third_party/* deps/cx-platform-xap/vcx/*' ;;
+    test-fabric-umbrella)          echo 'deps.cxd registry/modules.cxd vcx/* third_party/* deps/cx-platform-fabric/vcx/*' ;;
     # #1807, #1753: the pinned mail and net V tests (real sockets), run out of
     # the pin against this tree's cx-dev — the umbrellas' row.
     test-mail-real)                echo 'deps.cxd registry/modules.cxd vcx/* third_party/*' ;;
@@ -641,8 +742,12 @@ step_globs() {
     # the adversarial -usecache proof (scripts/vcache_soundness_gate.sh): it
     # REBUILDS the tree from source under mutated inputs and compares behaviour,
     # so its surface is the whole compiled closure plus the gate itself.
+    # cx-private#2038: the unfaithful-case list, its suite, the check and the
+    # module it calls, and the Linux step that hands the list to the container.
+    unfaithful-check)              echo 'Makefile registry/unfaithful.cxd conformance/unfaithful.cxd scripts/unfaithful.cx scripts/unfaithful_check.cx scripts/linux_suites_docker.cx deps.cxd' ;;
     check-selection-manifest)      echo 'Makefile scripts/test_changed.sh scripts/check_selection_manifest.cx scripts/test_changed_selftest.sh vcx/tests/* conformance/*' ;;
     check-vcache-soundness)        echo "$RING_LIB $RING_CLI $RING_CMD $RING_SUP $RING_EMBED scripts/vcache_soundness_gate.sh scripts/vcache_soundness_memo.cx" ;;
+    test-vcx-sanitize)             echo "$RING_LIB $RING_CLI $RING_CMD $RING_SUP $RING_EMBED deps.cxd third_party/* vcx/tests/soundness/* scripts/concurrency_soundness_gate.sh scripts/sanitize_ignorelist.txt scripts/sanitize_corpus.cx scripts/sanitize_runtime_probe.cx" ;;
     # #1675: the concurrency fixture over the same gate, plus its own script.
     check-vcache-soundness-selftest) echo "$RING_LIB $RING_CLI $RING_CMD $RING_SUP $RING_EMBED scripts/vcache_soundness_gate.sh scripts/vcache_soundness_selftest.sh scripts/vcache_soundness_memo.cx scripts/vcache_soundness_memo_selftest.cx" ;;
     # #1272: the §1.2 normative body it fingerprints, the generated V constant
@@ -728,11 +833,13 @@ step_globs() {
     check-sync-cmd-split)          echo 'vcx/cmd/* deps.cxd scripts/sync_cmd_split_selftest.cx' ;;
     # #1601: devbox run setup's gitconfig rewrite — the program, its self-test, the setup line.
     check-gitconfig-home)          echo 'devbox.json scripts/gitconfig_home.cx scripts/gitconfig_home_selftest.cx' ;;
+    # #2175: the pinned V compiler's freshness guard (content stamp) — the program and its self-test.
+    check-v-pin-fresh)             echo 'scripts/v_pin_fresh.cx scripts/v_pin_fresh_selftest.cx' ;;
     # #1623 (RULED: FIX-1): the bench runners live in the pinned cx-core-code and
     # cx-platform-net and import every V module of the graph, so a pin moving
     # (deps.cxd), a front-door module (vcx/*), the recipe or the V fork selects it.
     check-bench-runners-compile)   echo 'deps.cxd vcx/* Makefile third_party/*' ;;
-    *)                             private_globs "$1" ;; # a flows/private.mk row, else unknown → ALWAYS RUN
+    *)                             private_globs "$1" ;; # a flows/private-targets.cxd row, else unknown → ALWAYS RUN
   esac
 }
 
@@ -993,6 +1100,29 @@ shard_test_for() {
   done
 }
 
+# outer_suite_files — RING-SCOPED: the suite files whose import closure reaches
+# a moved outer module (PIN_OUTER_VMODS) WITHOUT testenv's synthetic edge to the
+# whole binary (that edge is what every file has; the binary-level guard is
+# cli_umbrella_test.v, added by the caller), plus the files that name a moved
+# module (PIN_OUTER_NAMES, deps.cxd's module= of each moved row).
+outer_suite_files() {
+  local t roots cl m saved
+  suite_graph
+  saved=${SUITE_DI_testenv:-}
+  SUITE_DI_testenv=$(module_direct_imports testenv | tr '\n' ' ' || true)
+  for t in $(suite_tests); do
+    roots=$(read_imports "$t" | tr '\n' ' ' || true)
+    cl=" $(module_closure $roots | tr '\n' ' ') "
+    for m in $PIN_OUTER_VMODS; do
+      case "$cl" in *" $m "*) printf '%s\n' "$t"; break ;; esac
+    done
+  done
+  SUITE_DI_testenv=$saved
+  for m in $PIN_OUTER_NAMES; do
+    grep -lF -- "$m" /dev/null $(suite_tests) 2>/dev/null || true
+  done
+}
+
 # suite_files — prints ALL, or the selected vcx/tests/*_test.v paths, or nothing.
 suite_files() {
   local sel='' f m cs corpus t names
@@ -1043,7 +1173,7 @@ suite_files() {
   suite_closure
   # (b) the corpus side, through the one resolver that owns it.
   cs=$(mktemp) || { echo ALL; return 0; }
-  printf '%s\n' "$CHANGED" > "$cs"
+  printf '%s\n' "$CHANGED" | { grep -vx 'deps.cxd@outer' || true; } > "$cs"
   # The resolver is a cx program (CXMACH-1): this tree's build, else a cx on PATH. No cx, or a
   # cx that refuses the program, is ALL — the fail-safe direction, never an empty selection.
   ffb_cx=deps/cx-core-code/vcx/target/cx
@@ -1069,6 +1199,10 @@ suite_files() {
       # `tests` is not in VCX_MODULES.
       "$FRONT_SUITE_DIR"/runners/*)
         ;;
+      # RING-SCOPED (above): an outer-ring pin move selects the files that reach
+      # a moved module, those that name one, and the whole-binary guard.
+      deps.cxd@outer)
+        sel="$sel $(outer_suite_files | tr '\n' ' ') $(pinned_test cli_umbrella_test.v)" ;;
       stdlib/*.cx|vcx/cxnet/stdlib_*.v|vcx/mail/stdlib_*.v|vcx/store/stdlib_*.v|vcx/identity/stdlib_*.v|vcx/fabric/stdlib_*.v|vcx/xap/stdlib_*.v|vcx/code/stdlib_*.v)
         # the corpus side is already in `sel`; this is the NAME clause on top,
         # plus the ring rule for the two V spellings.
@@ -1177,10 +1311,10 @@ done < "$TC_TMP/changed"
 # The authoritative step list comes from the Makefile so the manifest can
 # never silently miss a NEW step (an unlisted step always runs).
 STEPS=$(grep -m1 '^TEST_TARGETS :=' Makefile | sed 's/^TEST_TARGETS := //')
-# ...and the private flow steps flows/private.mk adds with `TEST_TARGETS +=`
+# ...and the private flow steps flows/private-targets.cxd marks test=true
 # (RULED: PRIVMK-1), when this tree carries that file.
-if [ -f "$PRIVATE_MK" ]; then
-  STEPS="$STEPS $(sed -n 's/^TEST_TARGETS += //p' "$PRIVATE_MK" | tr '\n' ' ')"
+if [ -f "$PRIVATE_TARGETS_CXD" ]; then
+  STEPS="$STEPS $(sed -n "s/^ *\\[target name='\\([^']*\\)' test=true .*/\\1/p" "$PRIVATE_TARGETS_CXD" | tr '\n' ' ')"
 fi
 
 # Serial pre-build BEFORE any parallel fan-out — the same guard `make test`
@@ -1352,9 +1486,13 @@ for step in $STEPS; do
     continue
   fi
   hit=0
+  inner=0
+  case " $INNER_RING_STEPS " in *" $step "*) inner=1 ;; esac
   for g in $globs; do
     if [ "$g" = '*' ]; then hit=1; break; fi
     while IFS= read -r f; do
+      # RING-SCOPED: an outer-ring pin move is no input of an inner-ring step.
+      [ $inner -eq 1 ] && [ "$f" = 'deps.cxd@outer' ] && continue
       case "$f" in
         ${g}*|$g) hit=1; break ;;
       esac

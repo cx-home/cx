@@ -82,7 +82,7 @@
       """$ cx home.cx
 [err code=cx-err:CXER0271 message='E_CAP_DENIED: env capability required for env-var; none granted (grant via --allow-env)']
 $ cx --allow-env home.cx
-'/Users/ep'"""]
+'/home/build'"""]
     [body """Reading the clock:"""]
     [example lang=cx
       """[?lib 'cx-stdlib/time']

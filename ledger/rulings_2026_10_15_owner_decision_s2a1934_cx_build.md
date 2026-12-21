@@ -10,7 +10,7 @@
 
 The internal testing build that follows from it (REL-S2A, the same ruling's second line):
 
-> RULING owner 2026-10-15T12:15:24Z (via integrator, REL-S2A: an internal testing release from `cx build`): core's FIRST item after #142 lever 2 at the relaunch = land s2a (S2A-1934 (a)) + a `make release-build-cli PROG=<path>` row in cx-private that runs `cx build` and writes dist/<prog>-v0.18-pre-<head sha>-macos-arm64 (ad-hoc signed; the sha in the name and in the trailer; `OUT --version` prints it), with a one-page dist/README-internal.md: same OS/arch only, files the program reads are not embedded, `xattr -d com.apple.quarantine` after a browser download, not the cut. Bar: OUT built from the landed head runs the program from a fresh directory on dev2 with no cx/V/C install on PATH, exit 0, output equal to `cx PROG.cx`; the startup + size row posted on #1934. The owner distributes the file; I hand the path on #1354 when it exists.
+> RULING owner 2026-10-15T12:15:24Z (via integrator, REL-S2A: an internal testing release from `cx build`): core's FIRST item after #142 lever 2 at the relaunch = land s2a (S2A-1934 (a)) + a `make release-build-cli PROG=<path>` row in cx-private that runs `cx build` and writes dist/<prog>-v0.18-pre-<head sha>-macos-arm64 (ad-hoc signed; the sha in the name and in the trailer; `OUT --version` prints it), with a one-page dist/README-internal.md: same OS/arch only, files the program reads are not embedded, `xattr -d com.apple.quarantine` after a browser download, not the cut. Bar: OUT built from the landed head runs the program from a fresh directory on box-2 with no cx/V/C install on PATH, exit 0, output equal to `cx PROG.cx`; the startup + size row posted on #1934. The owner distributes the file; I hand the path on #1354 when it exists.
 
 **Where it lands:**
 - cx-core-code `vcx/cmd/build_verb.v` is the `build` verb and the CXBLD001 trailer. Its build record names the program and the cx version and commit, and `OUT --version` alone prints it. `vcx/cmd/main.v` runs a payload at start-up. `vcx/tests/cli_umbrella_test.v` holds the four cases.
@@ -20,4 +20,4 @@ The internal testing build that follows from it (REL-S2A, the same ruling's seco
   - `docs-src/llm/primer.md.tmpl` §1 is the primer.
   - `make release-build-cli PROG=<path>` plus `scripts/release_build_cli/README-internal.md.in` produce the internal build and its one-page README.
 
-**The bar:** OUT, built from the landed head, runs the program from a fresh directory on dev2 with no cx, V or C install on PATH. It exits 0, and its output equals `cx PROG.cx`'s. The start-up and size row is posted on #1934.
+**The bar:** OUT, built from the landed head, runs the program from a fresh directory on box-2 with no cx, V or C install on PATH. It exits 0, and its output equals `cx PROG.cx`'s. The start-up and size row is posted on #1934.

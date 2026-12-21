@@ -1,0 +1,1409 @@
+[test-suite name=soap ring=1
+  [doc [#
+Conformance fixtures for cx-stdlib/soap — the Ring 1 PURE SOAP codec
+(spec/03-approved/stdlib/soap.md; issue #1456, RULED: 1430-c, 1430-d, 1430-g).
+
+EVERY CASE IN THIS FILE IS gate=enforced. The corpus was written BEFORE the
+implementation on purpose — the audit #1422, connector #1430, sync #1434 and
+graphql #1429 precedent (RULED: S-2) — and its red list WAS the implementation
+worklist; stdlib/soap.cx and vcx/code/stdlib_soap.v land with this flip
+(#1456), and the module row in conformance/gates.cxd is enforced with them. No
+expectation was re-derived from the implementation: the VALUES below are the
+ones the corpus was authored with. Where an expected rendering was corrected it
+was corrected to the LANGUAGE's own convention (a string in an element body
+renders quoted), and where a probe could not express the fact its own case
+asserts the PROBE was corrected (a plain child step at cardinality one is not a
+node-set, so [$count $x/y] reads y's own child arity); the case ids are named in
+the branch's RESULTS.md and in #1573.
+
+WHAT THIS MODULE IS. A codec: octets and values in, octets and values out. It
+builds a SOAP envelope, reads one back, makes ONE canonical reading of the two
+versions' faults, builds and reads the WS-Addressing header, builds and reads
+the WS-Security header's four members, verifies the signature over the Body
+and answers THE VERIFIED BODY, and reads a WSDL. It is PURE and Ring 1 — no
+socket, no clock, no capability, no handle. The transport is the caller's
+(http through the connector kit's kind=soap adapter, connector.md §3.12).
+
+IT IS NOT A SECOND SIGNER AND NOT A SECOND XML READER. The strict reader is
+saml.md §2.1's, the exclusive canonicalizer is saml.md §5's, the signature and
+digest algorithms are saml.md §6's roster over crypto.md §3.8's primitives.
+This module assembles WS-Security's DETACHED reference over that shipped core
+and implements none of it. The one thing the shipped core does not write today
+is a detached Reference — crypto.md §3.11's signer is enveloped-only — and
+soap.md §1.3 names that as a landing with this module as its consumer.
+
+HERMETIC. No case carries a grant=, a port, a store URL or --manual-clock, and
+none reaches cx-platform/http: every decision this module makes is a function
+of its arguments. A ring=1 case is graded at EVERY profile, the embed profile
+included, which is the second reason no case here touches a transport. Time
+enters as an ARGUMENT: timestamp-check takes $now, which is why a window that
+expired in 2026 grades identically in 2046. No private key appears in this
+file: sign checks the DOCUMENT before it touches the key, so every sign case
+below is a refusal the key cannot change, and the signing direction's
+byte-exact case is minted against an oracle outside this tree when the code
+lands, the crypto:xml-sign precedent.
+
+THE BAND, and why the attack family is FIRST. This is a codec for a protocol
+whose hostile surface is the document itself, so the attack corpus was written
+first and is placed first: soap-001 … 014 are the fourteen attack classes of
+the spec's §5.1. Then soap-020 … 029 the envelope, soap-030 … 039 the fault a
+single reading makes of two versions, soap-040 … 045 WS-Addressing,
+soap-050 … 059 WS-Security's four members, soap-060 … 067 the signature over
+the Body, soap-070 … 077 the WSDL. (conformance/stdlib/graphql.cxd puts its
+attack family last; that file's convention is its own and this one's is
+stated here rather than inherited.)
+
+THE IN-TREE FIXTURE, stated once and never restated. Every expectation below
+is derived from it — one order service, two envelopes, two pages, two faults
+and one WS-Security header. They are real SOAP envelopes and a real WSDL, not
+sketches.
+
+  THE NAMESPACES, in full, because a SOAP reading that matched a PREFIX
+  instead of an expanded name is the first half of every wrapping attack:
+
+    soap  http://schemas.xmlsoap.org/soap/envelope/       SOAP 1.1
+    env   http://www.w3.org/2003/05/soap-envelope         SOAP 1.2
+    wsa   http://www.w3.org/2005/08/addressing            WS-Addressing 1.0
+    wsse  http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd
+    wsu   http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd
+    ds    http://www.w3.org/2000/09/xmldsig#
+    o     urn:orders                                      the service's own
+
+  THE REQUEST, SOAP 1.1, in its canonical one-line form:
+
+    <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/">
+    <soap:Body><o:ListOrders xmlns:o="urn:orders"><o:pageSize>2</o:pageSize>
+    </o:ListOrders></soap:Body></soap:Envelope>
+
+  (written on one line in the cases; the wrap above is this note's, and every
+  wrap below is too.)
+
+  PAGE 1 — the response body: two o:order children with ids o-1 and o-2, and
+  <o:nextCursor>c2</o:nextCursor>. PAGE 2 — o-3 and o-4 and an EMPTY
+  nextCursor, which is the ABSENT continuation the kit stops on.
+
+  THE 1.1 FAULT. Its three children are UNQUALIFIED — faultcode, faultstring
+  and detail are in NO namespace, which is SOAP 1.1's own rule and the trap a
+  reader that looked for them in the envelope namespace falls into:
+
+    <soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"
+    xmlns:o="urn:orders"><soap:Body><soap:Fault><faultcode>soap:Client
+    </faultcode><faultstring>unknown order</faultstring><detail>
+    <o:orderId>o-9</o:orderId></detail></soap:Fault></soap:Body>
+    </soap:Envelope>
+
+  THE 1.2 FAULT. Structured Code/Subcode, a Reason carrying xml:lang text,
+  and no unqualified child anywhere:
+
+    <env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"
+    xmlns:o="urn:orders"><env:Body><env:Fault><env:Code><env:Value>
+    env:Receiver</env:Value><env:Subcode><env:Value>o:ServerBusy</env:Value>
+    </env:Subcode></env:Code><env:Reason><env:Text xml:lang="en">try later
+    </env:Text></env:Reason></env:Fault></env:Body></env:Envelope>
+
+  THE WS-ADDRESSING HEADER: To the service endpoint, Action
+  urn:orders:ListOrders, MessageID urn:uuid:11111111-2222-3333-4444-
+  555555555555, ReplyTo the anonymous address.
+
+  THE WS-SECURITY HEADER: a wsu:Timestamp Created 2026-09-14T10:00:00Z /
+  Expires 2026-09-14T10:05:00Z, and a wsse:UsernameToken for orders-svc. The
+  DIGEST case is pinned byte-exact and its three inputs are stated here:
+  Nonce LKqI6G/AikKCQrN0zqZFlg==, Created 2026-09-14T10:00:00Z, password
+  orders-secret; the PasswordDigest is then Base64 of SHA-1 over the decoded
+  nonce, the created string and the password, which is euF4C/Fg1+vLyjWd1Jn1
+  +VQghKI= and is what soap-052 pins.
+
+  THE CLOCK, as an argument: 2026-09-14T10:02:00Z is inside the timestamp
+  window and 2026-09-14T10:09:00Z is past it.
+
+CODES. Band CXER6600–CXER6699 (governance.md §9.6), allocated 6600–6615.
+#]]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE FOURTEEN ATTACK CLASSES, §5.1 — soap-001 … 014, FIRST in the file
+    because they were written first. SOAP's hostile surface is the document:
+    the reader, the fault, the security header and the signature's SCOPE.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=soap-001-an-external-entity-refuses level=core gate=enforced ring=1
+  [tags soap attack xxe doctype entity reader CXER6600 pure 1456 1430-c]
+  [; ATTACK 1. XML external entity. A SOAP endpoint is reachable by anyone who
+     can reach the host, so the reader refuses a DOCTYPE outright rather than
+     disabling entity resolution inside one — saml.md §2.1's rule, reused and
+     never re-decided. No entity beyond the five predefined ones and numeric
+     character references is ever expanded.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:parse '<!DOCTYPE Envelope [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><o:ListOrders xmlns:o="urn:orders"><o:pageSize>&xxe;</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']
+#]]
+  [out-err [#
+cx-err:CXER6600
+#]]
+ ]
+
+ [case id=soap-002-a-billion-laughs-envelope-refuses level=core gate=enforced ring=1
+  [tags soap attack entity-expansion billion-laughs doctype CXER6600 pure 1456 1430-c]
+  [; ATTACK 2, and the point of stating it beside soap-001: ONE refusal closes
+     both. An internal subset is where entity expansion lives, so refusing the
+     DOCTYPE removes the expansion bomb rather than bounding it. A reader that
+     bounded expansion instead would be a reader with a number to tune.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:parse '<!DOCTYPE Envelope [<!ENTITY a "aaaaaaaaaa"><!ENTITY b "&a;&a;&a;&a;&a;&a;&a;&a;&a;&a;"><!ENTITY c "&b;&b;&b;&b;&b;&b;&b;&b;&b;&b;">]><soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><o:ListOrders xmlns:o="urn:orders"><o:pageSize>&c;</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']
+#]]
+  [out-err [#
+cx-err:CXER6600
+#]]
+ ]
+
+ [case id=soap-003-a-signature-over-the-wrong-node-refuses level=core gate=enforced ring=1
+  [tags soap attack signature wrapping scope CXER6612 pure 1456 1430-c]
+  [; ATTACK 3, XML signature wrapping, and the class this module exists
+     around. The signature is well formed and its Reference names a wsu:Id
+     that is really in the document — but that node is a decoy the attacker
+     added and NOT the Body. The scope check is separate from the signature
+     check and has its own code, because a verifier that answered "valid" for
+     this document would be correct about the cryptography and wrong about
+     the message.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:o="urn:orders"><soap:Header><wsse:Security><o:decoy wsu:Id="signed-1"><o:pageSize>2</o:pageSize></o:decoy><ds:Signature><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#signed-1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>0000</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>0000</ds:SignatureValue></ds:Signature></wsse:Security></soap:Header><soap:Body wsu:Id="body-1"><o:PlaceOrder><o:amount>99999</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+  [$soap:verify $e []]]
+#]]
+  [out-err [#
+cx-err:CXER6612
+#]]
+ ]
+
+ [case id=soap-004-a-reference-that-does-not-cover-the-body-refuses level=core gate=enforced ring=1
+  [tags soap attack signature digest coverage scope CXER6612 pure 1456 1430-c]
+  [; ATTACK 4. The subtler half of soap-003: nothing is duplicated and nothing
+     is a decoy — the signature simply covers a HEADER block and the Body is
+     unsigned. The refusal is the same code for the same reason, and it fires
+     before any digest is computed: coverage is a question about the document,
+     not about the cryptography.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:o="urn:orders"><soap:Header><wsse:Security><wsu:Timestamp wsu:Id="ts-1"><wsu:Created>2026-09-14T10:00:00Z</wsu:Created><wsu:Expires>2026-09-14T10:05:00Z</wsu:Expires></wsu:Timestamp><ds:Signature><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#ts-1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>0000</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>0000</ds:SignatureValue></ds:Signature></wsse:Security></soap:Header><soap:Body wsu:Id="body-1"><o:PlaceOrder><o:amount>99999</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+  [$soap:verify $e [] {require: :body}]]
+#]]
+  [out-err [#
+cx-err:CXER6612
+#]]
+ ]
+
+ [case id=soap-005-a-duplicated-wsu-id-refuses level=core gate=enforced ring=1
+  [tags soap attack signature wrapping duplicate-id CXER6612 pure 1456 1430-c]
+  [; ATTACK 5, the wrapping family's third shape and the one every wrapping
+     paper turns on: TWO nodes carry the same wsu:Id, so "the node the
+     Reference names" is ambiguous and an implementation that picked the first
+     verifies a different node than the one it then consumes. Ambiguity is
+     refused rather than resolved by a rule, because every rule for resolving
+     it is a rule an attacker can aim at.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:o="urn:orders"><soap:Header><wsse:Security><o:copy wsu:Id="body-1"><o:PlaceOrder><o:amount>1</o:amount></o:PlaceOrder></o:copy><ds:Signature><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#body-1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>0000</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>0000</ds:SignatureValue></ds:Signature></wsse:Security></soap:Header><soap:Body wsu:Id="body-1"><o:PlaceOrder><o:amount>99999</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+  [$soap:verify $e []]]
+#]]
+  [out-err [#
+cx-err:CXER6612
+#]]
+ ]
+
+ [case id=soap-006-a-transform-outside-the-pair-refuses level=core gate=enforced ring=1
+  [tags soap attack signature transform xpath CXER6613 pure 1456 1430-c]
+  [; ATTACK 6. A transform algebra is where XML-DSig implementations die: an
+     attacker who can name an arbitrary transform makes the signed octets and
+     the consumed octets differ by construction. saml.md §5 already refuses
+     inclusive C14N, XPath and XSLT; this module admits exclusive C14N alone
+     for a detached Reference and refuses the rest with its own code, because
+     the refusal is about a document this module read and not about a SAML
+     assertion.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:o="urn:orders"><soap:Header><wsse:Security><ds:Signature><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#body-1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/TR/1999/REC-xpath-19991116"><ds:XPath>/soap:Envelope</ds:XPath></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>0000</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>0000</ds:SignatureValue></ds:Signature></wsse:Security></soap:Header><soap:Body wsu:Id="body-1"><o:PlaceOrder><o:amount>1</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+  [$soap:verify $e []]]
+#]]
+  [out-err [#
+cx-err:CXER6613
+#]]
+ ]
+
+ [case id=soap-007-a-timestamp-outside-the-window-refuses level=core gate=enforced ring=1
+  [tags soap attack timestamp replay window CXER6610 pure 1456 1430-c]
+  [; ATTACK 7. A replayed envelope is a valid envelope, so the only thing that
+     makes it stale is its own declared window. $now is an ARGUMENT, which is
+     what keeps this Ring 1 and what makes the case grade identically forever:
+     the window closed at 10:05:00Z and the clock reads 10:09:00Z.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:o="urn:orders"><soap:Header><wsse:Security><wsu:Timestamp wsu:Id="ts-1"><wsu:Created>2026-09-14T10:00:00Z</wsu:Created><wsu:Expires>2026-09-14T10:05:00Z</wsu:Expires></wsu:Timestamp></wsse:Security></soap:Header><soap:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']]
+  [$soap:timestamp-check $e '2026-09-14T10:09:00Z']]
+#]]
+  [out-err [#
+cx-err:CXER6610
+#]]
+ ]
+
+ [case id=soap-008-a-fault-beside-a-result-refuses level=core gate=enforced ring=1
+  [tags soap attack fault body CXER6606 pure 1456 1430-c]
+  [; ATTACK 8, the fault carrying a body. SOAP makes a Fault the Body's ONLY
+     child, so an envelope carrying a Fault beside a result is a message that
+     is both a failure and a success and a caller that read the first child
+     would pick one at random. Refused rather than resolved by document order:
+     the connector kit's classification would otherwise depend on which child
+     the vendor wrote first.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:o="urn:orders"><soap:Body><soap:Fault><faultcode>soap:Client</faultcode><faultstring>unknown order</faultstring></soap:Fault><o:ListOrdersResponse><o:order id="o-1"></o:order></o:ListOrdersResponse></soap:Body></soap:Envelope>']]
+  [$soap:fault $e]]
+#]]
+  [out-err [#
+cx-err:CXER6606
+#]]
+ ]
+
+ [case id=soap-009-a-must-understand-header-nobody-declared-refuses level=core gate=enforced ring=1
+  [tags soap attack must-understand header CXER6604 pure 1456 1430-c]
+  [; ATTACK 9. mustUnderstand is SOAP's own rule and it is a refusal, not a
+     warning: a node that silently ignored a block marked mustUnderstand has
+     processed a message under semantics it did not implement. The caller
+     DECLARES what it understands by expanded name, so a vendor that adds a
+     block cannot quietly change what a running connector agreed to.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:o="urn:orders"><env:Header><o:Billing env:mustUnderstand="true"><o:chargeTo>acct-7</o:chargeTo></o:Billing></env:Header><env:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></env:Body></env:Envelope>']]
+  [$soap:headers $e {understood: ['http://www.w3.org/2005/08/addressing Action', 'http://www.w3.org/2005/08/addressing To']}]]
+#]]
+  [out-err [#
+cx-err:CXER6604
+#]]
+ ]
+
+ [case id=soap-010-two-envelope-namespaces-in-one-document-refuse level=core gate=enforced ring=1
+  [tags soap attack version confusion namespace CXER6602 pure 1456 1430-c]
+  [; ATTACK 10, version confusion. A document whose Envelope is 1.1 and whose
+     Body is 1.2 is a document two readers disagree about, and disagreement is
+     what a fault-code mapping table can be aimed at. One envelope, one
+     version, stated by the expanded name of the document element and held to
+     by every descendant.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:o="urn:orders"><env:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></env:Body></soap:Envelope>']
+#]]
+  [out-err [#
+cx-err:CXER6602
+#]]
+ ]
+
+ [case id=soap-011-a-second-body-refuses level=core gate=enforced ring=1
+  [tags soap attack envelope body CXER6601 pure 1456 1430-c]
+  [; ATTACK 11, and the envelope-level twin of soap-005: two Body elements
+     make "the Body" ambiguous, so a signature over one and a reading of the
+     other is the wrapping attack moved up one level. Refused at parse, before
+     anything can pick.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:o="urn:orders"><soap:Body><o:PlaceOrder><o:amount>1</o:amount></o:PlaceOrder></soap:Body><soap:Body><o:PlaceOrder><o:amount>99999</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']
+#]]
+  [out-err [#
+cx-err:CXER6601
+#]]
+ ]
+
+ [case id=soap-012-two-security-headers-for-one-role-refuse level=core gate=enforced ring=1
+  [tags soap attack security header role CXER6608 pure 1456 1430-c]
+  [; ATTACK 12. WS-Security allows one Security block per ROLE and no more,
+     and two blocks for the same role are two answers to "which token
+     authenticated this message". A reader that merged them would let an
+     attacker append a second block after a legitimate one.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:o="urn:orders"><soap:Header><wsse:Security><wsu:Timestamp><wsu:Created>2026-09-14T10:00:00Z</wsu:Created><wsu:Expires>2026-09-14T10:05:00Z</wsu:Expires></wsu:Timestamp></wsse:Security><wsse:Security><wsu:Timestamp><wsu:Created>2026-09-14T10:00:00Z</wsu:Created><wsu:Expires>2026-09-14T23:00:00Z</wsu:Expires></wsu:Timestamp></wsse:Security></soap:Header><soap:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']
+#]]
+  [out-err [#
+cx-err:CXER6608
+#]]
+ ]
+
+ [case id=soap-013-a-username-token-carrying-both-password-forms-refuses level=core gate=enforced ring=1
+  [tags soap attack username-token password downgrade CXER6609 pure 1456 1430-c]
+  [; ATTACK 13, the downgrade. A token carrying BOTH a PasswordText and a
+     PasswordDigest lets the receiver choose, and a receiver that chose the
+     text has been talked out of the digest by the document. One token, one
+     password form.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:o="urn:orders"><soap:Header><wsse:Security><wsse:UsernameToken><wsse:Username>orders-svc</wsse:Username><wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordText">orders-secret</wsse:Password><wsse:Password Type="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest">euF4C/Fg1+vLyjWd1Jn1+VQghKI=</wsse:Password></wsse:UsernameToken></wsse:Security></soap:Header><soap:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']
+#]]
+  [out-err [#
+cx-err:CXER6609
+#]]
+ ]
+
+ [case id=soap-014-a-wsdl-import-refuses level=core gate=enforced ring=1
+  [tags soap attack wsdl import fetch CXER6614 pure 1456 1430-c]
+  [; ATTACK 14, and the one that makes a build-time transform reach the
+     network. wsdl:import names a location, and a transform that followed it
+     would fetch — at build time, from whatever the document said. Refused,
+     with the same reasoning that makes discovery a build-time read and not a
+     boot-time one CK-4: an author who has an imported document inlines it.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:wsdl '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:o="urn:orders" targetNamespace="urn:orders"><wsdl:import namespace="urn:orders:types" location="https://orders.example.test/types.wsdl"></wsdl:import></wsdl:definitions>']
+#]]
+  [out-err [#
+cx-err:CXER6614
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE ENVELOPE (§2.1, §3.2) — soap-020 … 029. Octets in, an element tree
+    out, and octets back. One representation for both versions, and a
+    canonical form a content address can be taken over.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=soap-020-parse-answers-an-envelope-element level=core gate=enforced ring=1
+  [tags soap parse envelope version body pure 1456 1430-c]
+  [; The document element's EXPANDED name says the version — never the prefix,
+     which a document chooses freely. The body's single child is the operation
+     element, which is what the kind=soap adapter reads to name a call. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><o:ListOrders xmlns:o="urn:orders"><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']]
+  [probe [version $e@version]
+         [headers [$count $e/header/*]]
+         [body [$count $e/body/*]]
+         [op [$first $e/body/*]@name]
+         [ns [$first $e/body/*]@ns]]]
+#]]
+  [out-text [#
+[probe [version :1.1] [headers 0] [body 1] [op ListOrders] [ns urn:orders]]
+#]]
+ ]
+
+ [case id=soap-021-a-1-2-envelope-answers-the-same-shape level=core gate=enforced ring=1
+  [tags soap parse envelope version 1.2 pure 1456 1430-c]
+  [; The whole reason the two versions are one representation: a caller that
+     reads an operation off an envelope writes that code once. Only version=
+     differs, and it differs because the fault vocabulary and the transport
+     binding do. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"><env:Body><o:ListOrders xmlns:o="urn:orders"><o:pageSize>2</o:pageSize></o:ListOrders></env:Body></env:Envelope>']]
+  [probe [version $e@version] [op [$first $e/body/*]@name] [ns [$first $e/body/*]@ns]]]
+#]]
+  [out-text [#
+[probe [version :1.2] [op ListOrders] [ns urn:orders]]
+#]]
+ ]
+
+ [case id=soap-022-a-prefix-is-not-a-name level=core gate=enforced ring=1
+  [tags soap parse namespace prefix expanded-name pure 1456 1430-c]
+  [; The same 1.1 envelope written with a hostile prefix. A reader that matched
+     `soap:` would see no envelope here and a reader that matched `env:` would
+     read this one as 1.2. Both are wrong, and the expanded name is why this
+     case answers exactly what soap-020 answers. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<env:Envelope xmlns:env="http://schemas.xmlsoap.org/soap/envelope/"><env:Body><o:ListOrders xmlns:o="urn:orders"><o:pageSize>2</o:pageSize></o:ListOrders></env:Body></env:Envelope>']]
+  [probe [version $e@version] [op [$first $e/body/*]@name]]]
+#]]
+  [out-text [#
+[probe [version :1.1] [op ListOrders]]
+#]]
+ ]
+
+ [case id=soap-023-envelope-builds-a-1-1-request level=core gate=enforced ring=1
+  [tags soap envelope build emit canonical pure 1456 1430-c]
+  [; The build direction. The caller supplies the operation element and the
+     version; the module writes the Envelope and the Body and nothing else —
+     no encodingStyle, no Header a caller did not ask for. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:emit [$soap:envelope [element name=ListOrders ns='urn:orders' [element name=pageSize ns='urn:orders' '2']] {version: '1.1'}]]
+#]]
+  [out-text [#
+'<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><o:ListOrders xmlns:o="urn:orders"><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>'
+#]]
+ ]
+
+ [case id=soap-024-the-round-trip-is-idempotent level=core gate=enforced ring=1
+  [tags soap emit parse idempotence round-trip canonical pure 1456 1430-c]
+  [; emit of parse of emit of parse is emit of parse, for every document this
+     module parses. A canonical form that moved on the second pass would make
+     an envelope's content address — which the kit's audit record carries
+     (connector.md §3.12.4) — depend on how many times it had been read. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $t '<soap:Envelope  xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" >  <soap:Body><o:ListOrders xmlns:o="urn:orders"><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body>  </soap:Envelope>']
+      [= $once [$soap:emit [$soap:parse $t]]]
+      [= $twice [$soap:emit [$soap:parse $once]]]
+  [= $once $twice]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=soap-025-a-header-block-is-carried-with-its-targeting level=core gate=enforced ring=1
+  [tags soap parse header block role must-understand pure 1456 1430-c]
+  [; A header block this module does not know is carried VERBATIM with its two
+     targeting facts — the expanded name, the role and the mustUnderstand flag
+     — because they are what decides whether this node must process it. An
+     unknown block is not an error and is not dropped. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:o="urn:orders"><env:Header><o:Tracing env:mustUnderstand="false" env:role="http://www.w3.org/2003/05/soap-envelope/role/next"><o:id>t-1</o:id></o:Tracing></env:Header><env:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></env:Body></env:Envelope>']]
+      [= $b [$first $e/header/*]]
+  [probe [name $b@name] [ns $b@ns] [must-understand $b@must-understand] [role $b@role]]]
+#]]
+  [out-text [#
+[probe [name Tracing] [ns urn:orders] [must-understand false] [role http://www.w3.org/2003/05/soap-envelope/role/next]]
+#]]
+ ]
+
+ [case id=soap-026-a-1-1-must-understand-is-the-digit-one level=core gate=enforced ring=1
+  [tags soap parse header must-understand version pure 1456 1430-c]
+  [; The two versions spell mustUnderstand differently — 1.1 writes 1 and 0
+     over the 1.1 namespace, 1.2 writes true and false over its own — and the
+     reading is ONE bool. A caller comparing a string here would be writing the
+     version check this module exists to remove. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:o="urn:orders"><soap:Header><o:Billing soap:mustUnderstand="1" soap:actor="http://schemas.xmlsoap.org/soap/actor/next"><o:chargeTo>acct-7</o:chargeTo></o:Billing></soap:Header><soap:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']]
+  [probe [must-understand [$first $e/header/*]@must-understand]]]
+#]]
+  [out-text [#
+[probe [must-understand true]]
+#]]
+ ]
+
+ [case id=soap-027-headers-admits-a-block-the-caller-declared level=core gate=enforced ring=1
+  [tags soap headers must-understand understood pure 1456 1430-c]
+  [; The positive of soap-009. The caller names the block by EXPANDED name and
+     the block is then admitted and returned; declaring by local name alone
+     would admit any vendor's Billing header. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:o="urn:orders"><env:Header><o:Billing env:mustUnderstand="true"><o:chargeTo>acct-7</o:chargeTo></o:Billing></env:Header><env:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></env:Body></env:Envelope>']]
+      [= $hs [$soap:headers $e {understood: ['urn:orders Billing', 'urn:orders Tracing']}]]
+  [probe [blocks [$count $hs]] [name [$first $hs]@name]]]
+#]]
+  [out-text [#
+[probe [blocks 1] [name Billing]]
+#]]
+ ]
+
+ [case id=soap-028-a-document-that-is-not-an-envelope-refuses level=core gate=enforced ring=1
+  [tags soap parse envelope refusal CXER6601 pure 1456 1430-c]
+  [; A gateway's HTML error page, an XML body that is not SOAP at all, or a
+     bare operation element with no envelope: all one refusal, because a
+     caller reading a proxy's error page as a result is the defect the
+     envelope check exists for. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:parse '<o:ListOrdersResponse xmlns:o="urn:orders"><o:order id="o-1"></o:order></o:ListOrdersResponse>']
+#]]
+  [out-err [#
+cx-err:CXER6601
+#]]
+ ]
+
+ [case id=soap-029-an-envelope-over-the-byte-bound-refuses level=core gate=enforced ring=1
+  [tags soap parse bound bytes CXER6603 pure 1456 1430-c]
+  [; The bound that costs the least to check: the octets, counted BEFORE they
+     are decoded, scanned or copied — saml.md §2.1's rule and its opts key.
+     Tightened to 64 here; 1 MiB by default §5. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><o:ListOrders xmlns:o="urn:orders"><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>' {max-bytes: 64}]
+#]]
+  [out-err [#
+cx-err:CXER6603
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE FAULT (§2.3, §3.4) — soap-030 … 039. Two versions, ONE reading.
+    A Fault becomes an [err] carrying the normalized code, the subcode
+    verbatim, the reason and the detail as a CHILD.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=soap-030-a-1-1-fault-becomes-the-canonical-err level=core gate=enforced ring=1
+  [tags soap fault 1.1 err code reason detail CXER6605 pure 1456 1430-c]
+  [; SOAP 1.1's fault children are UNQUALIFIED — faultcode, faultstring and
+     detail are in NO namespace — and a reader that looked for them in the
+     envelope namespace finds nothing and reports a malformed fault for a
+     perfectly ordinary one. soap:Client normalizes to :sender, which is the
+     1.2 word and therefore the ONE word the kit's classification table reads. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:o="urn:orders"><soap:Body><soap:Fault><faultcode>soap:Client</faultcode><faultstring>unknown order</faultstring><detail><o:orderId>o-9</o:orderId></detail></soap:Fault></soap:Body></soap:Envelope>']]
+      [= $f [$soap:fault $e]]
+  [probe [code [$string $f@code]] [soap-code $f@soap-code] [subcode $f@subcode]
+         [reason $f@reason] [detail [$count $f/detail/*]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6605] [soap-code :sender] [subcode ''] [reason unknown order] [detail 1]]
+#]]
+ ]
+
+ [case id=soap-031-a-1-2-fault-becomes-the-same-err level=core gate=enforced ring=1
+  [tags soap fault 1.2 err code subcode reason CXER6605 pure 1456 1430-c]
+  [; The same reading over 1.2's structured Code and Reason. env:Receiver is
+     already the normalized word; the SUBCODE is the vendor's own and is
+     carried VERBATIM, because it is what the kit's classification table keys
+     a retryable failure on and a module that normalized it would have to know
+     every vendor. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:o="urn:orders"><env:Body><env:Fault><env:Code><env:Value>env:Receiver</env:Value><env:Subcode><env:Value>o:ServerBusy</env:Value></env:Subcode></env:Code><env:Reason><env:Text xml:lang="en">try later</env:Text></env:Reason></env:Fault></env:Body></env:Envelope>']]
+      [= $f [$soap:fault $e]]
+  [probe [soap-code $f@soap-code] [subcode $f@subcode] [reason $f@reason]]]
+#]]
+  [out-text [#
+[probe [soap-code :receiver] [subcode urn:orders ServerBusy] [reason try later]]
+#]]
+ ]
+
+ [case id=soap-032-the-five-fault-codes-normalize level=core gate=enforced ring=1
+  [tags soap fault code normalization version pure 1456 1430-c]
+  [; 1.1's four codes onto 1.2's five words, which is the whole of the mapping
+     and is closed. soap:Server is :receiver — the one pair a reader gets
+     backwards, because Server sounds like the sender's fault and is not. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $client [$soap:fault [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><soap:Fault><faultcode>soap:Client</faultcode><faultstring>x</faultstring></soap:Fault></soap:Body></soap:Envelope>']]]
+      [= $server [$soap:fault [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><soap:Fault><faultcode>soap:Server</faultcode><faultstring>x</faultstring></soap:Fault></soap:Body></soap:Envelope>']]]
+      [= $mu [$soap:fault [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><soap:Fault><faultcode>soap:MustUnderstand</faultcode><faultstring>x</faultstring></soap:Fault></soap:Body></soap:Envelope>']]]
+      [= $vm [$soap:fault [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><soap:Fault><faultcode>soap:VersionMismatch</faultcode><faultstring>x</faultstring></soap:Fault></soap:Body></soap:Envelope>']]]
+  [probe [client $client@soap-code] [server $server@soap-code]
+         [mu $mu@soap-code] [vm $vm@soap-code]]]
+#]]
+  [out-text [#
+[probe [client :sender] [server :receiver] [mu :must-understand] [vm :version-mismatch]]
+#]]
+ ]
+
+ [case id=soap-033-outcome-is-ok-for-a-result level=core gate=enforced ring=1
+  [tags soap outcome ok result pure 1456 1430-c]
+  [; outcome is TOTAL over what parses, and it is a def rather than a test for
+     a Fault child so that a caller asks the question once and the two
+     versions' shapes stay this module's problem. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:o="urn:orders"><soap:Body><o:ListOrdersResponse><o:order id="o-1"></o:order><o:order id="o-2"></o:order><o:nextCursor>c2</o:nextCursor></o:ListOrdersResponse></soap:Body></soap:Envelope>']]
+  [probe [state [$soap:outcome $e]@state]]]
+#]]
+  [out-text [#
+[probe [state :ok]]
+#]]
+ ]
+
+ [case id=soap-034-outcome-is-fault-for-a-fault level=core gate=enforced ring=1
+  [tags soap outcome fault pure 1456 1430-c]
+  [; The other arm, and there are only two: SOAP has no partial. That is the
+     one place this kind is SIMPLER than kind=graphql, and connector.md
+     §3.12.3 says so rather than leaving the reader to notice CXER6330 is
+     missing from this kind's table. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><soap:Fault><faultcode>soap:Server</faultcode><faultstring>busy</faultstring></soap:Fault></soap:Body></soap:Envelope>']]
+  [probe [state [$soap:outcome $e]@state]]]
+#]]
+  [out-text [#
+[probe [state :fault]]
+#]]
+ ]
+
+ [case id=soap-035-the-detail-is-carried-and-never-flattened level=core gate=enforced ring=1
+  [tags soap fault detail element pure 1456 1430-c]
+  [; A fault's detail is the vendor's own vocabulary and is the only part of a
+     fault an author can act on. It is carried as an ELEMENT child, not
+     stringified: 1430-d's "the details stay first-class" read at the codec
+     layer. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:o="urn:orders"><soap:Body><soap:Fault><faultcode>soap:Client</faultcode><faultstring>unknown order</faultstring><detail><o:orderId>o-9</o:orderId><o:hint>check the id</o:hint></detail></soap:Fault></soap:Body></soap:Envelope>']]
+      [= $f [$soap:fault $e]]
+  [probe [children [$count $f/detail/*]] [first [$first $f/detail/*]@name]]]
+#]]
+  [out-text [#
+[probe [children 2] [first orderId]]
+#]]
+ ]
+
+ [case id=soap-036-a-reason-is-chosen-by-language level=core gate=enforced ring=1
+  [tags soap fault reason xml-lang 1.2 pure 1456 1430-c]
+  [; 1.2 admits a Reason in many languages and a reader that took the first
+     hands an operator a message in whichever language the vendor listed
+     first. opts.lang names the wanted one and the first Text is the fallback,
+     stated rather than left to document order. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope"><env:Body><env:Fault><env:Code><env:Value>env:Sender</env:Value></env:Code><env:Reason><env:Text xml:lang="fr">commande inconnue</env:Text><env:Text xml:lang="en">unknown order</env:Text></env:Reason></env:Fault></env:Body></env:Envelope>']]
+  [probe [en [$soap:fault $e {lang: 'en'}]@reason] [default [$soap:fault $e]@reason]]]
+#]]
+  [out-text [#
+[probe [en unknown order] [default commande inconnue]]
+#]]
+ ]
+
+ [case id=soap-037-a-fault-with-no-code-refuses level=core gate=enforced ring=1
+  [tags soap fault refusal CXER6606 pure 1456 1430-c]
+  [; A Fault with no faultcode is a Fault nothing can classify, and answering
+     an err with an empty code would hand the kit a failure it must call not
+     retryable for a reason nobody can read. Refused, and the refusal names
+     the fault rather than the classification. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><soap:Fault><faultstring>something went wrong</faultstring></soap:Fault></soap:Body></soap:Envelope>']]
+  [$soap:fault $e]]
+#]]
+  [out-err [#
+cx-err:CXER6606
+#]]
+ ]
+
+ [case id=soap-038-a-1-2-code-outside-the-five-refuses level=core gate=enforced ring=1
+  [tags soap fault code closed-set 1.2 CXER6606 pure 1456 1430-c]
+  [; 1.2's Code/Value is a CLOSED set of five, and a vendor's own word belongs
+     in the Subcode where this module carries it verbatim. A Value outside the
+     five is a document that will be read differently by every stack, and the
+     vendor's own subcode channel is right there. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:o="urn:orders"><env:Body><env:Fault><env:Code><env:Value>o:Busy</env:Value></env:Code><env:Reason><env:Text xml:lang="en">busy</env:Text></env:Reason></env:Fault></env:Body></env:Envelope>']]
+  [$soap:fault $e]]
+#]]
+  [out-err [#
+cx-err:CXER6606
+#]]
+ ]
+
+ [case id=soap-039-fault-on-a-result-envelope-refuses level=core gate=enforced ring=1
+  [tags soap fault outcome result CXER6606 pure 1456 1430-c]
+  [; Asking for the fault of an envelope that carries none is a caller error
+     and not an empty answer: outcome is the question that has an answer for
+     every envelope, and conflating the two is how a success becomes a silent
+     failure. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:o="urn:orders"><soap:Body><o:ListOrdersResponse><o:nextCursor>c2</o:nextCursor></o:ListOrdersResponse></soap:Body></soap:Envelope>']]
+  [$soap:fault $e]]
+#]]
+  [out-err [#
+cx-err:CXER6606
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    WS-ADDRESSING (§2.4, §3.5) — soap-040 … 045. One header block, built
+    and read in one shape, and the Action the transport header must agree
+    with.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=soap-040-addressing-builds-the-header-block level=core gate=enforced ring=1
+  [tags soap addressing build header wsa pure 1456 1430-c]
+  [; The build direction answers the same shape parse reads, which is what
+     lets one caller write one accessor for both. ReplyTo defaults to the
+     anonymous address, because a request/response binding over http has
+     nowhere else to reply to. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $a [$soap:addressing {to: 'https://orders.example.test/OrderService', action: 'urn:orders:ListOrders', message-id: 'urn:uuid:11111111-2222-3333-4444-555555555555'}]]
+  [probe [to $a@to] [action $a@action] [message-id $a@message-id] [reply-to $a@reply-to]]]
+#]]
+  [out-text [#
+[probe [to https://orders.example.test/OrderService] [action urn:orders:ListOrders] [message-id urn:uuid:11111111-2222-3333-4444-555555555555] [reply-to http://www.w3.org/2005/08/addressing/anonymous]]
+#]]
+ ]
+
+ [case id=soap-041-parse-reads-the-addressing-block level=core gate=enforced ring=1
+  [tags soap addressing parse header wsa pure 1456 1430-c]
+  [; The read direction. WS-Addressing is a block this module KNOWS, so parse
+     answers it in this shape rather than as an opaque block — the same
+     two-directions-one-representation the schema reader states in
+     graphql.md §2.6 for its own two sources. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsa="http://www.w3.org/2005/08/addressing" xmlns:o="urn:orders"><soap:Header><wsa:To>https://orders.example.test/OrderService</wsa:To><wsa:Action>urn:orders:ListOrders</wsa:Action><wsa:MessageID>urn:uuid:11111111-2222-3333-4444-555555555555</wsa:MessageID><wsa:ReplyTo><wsa:Address>http://www.w3.org/2005/08/addressing/anonymous</wsa:Address></wsa:ReplyTo></soap:Header><soap:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']]
+      [= $a [$first $e/header/addressing]]
+  [probe [to $a@to] [action $a@action] [message-id $a@message-id]]]
+#]]
+  [out-text [#
+[probe [to https://orders.example.test/OrderService] [action urn:orders:ListOrders] [message-id urn:uuid:11111111-2222-3333-4444-555555555555]]
+#]]
+ ]
+
+ [case id=soap-042-action-answers-the-one-action level=core gate=enforced ring=1
+  [tags soap action wsa soapaction pure 1456 1430-c]
+  [; A SOAP call carries its action twice — the wsa:Action header and the
+     transport's own SOAPAction or Content-Type action parameter — and `action`
+     is the def that answers THE action so no caller picks. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsa="http://www.w3.org/2005/08/addressing" xmlns:o="urn:orders"><soap:Header><wsa:Action>urn:orders:ListOrders</wsa:Action></soap:Header><soap:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']]
+  [$soap:action $e {soap-action: 'urn:orders:ListOrders'}]]
+#]]
+  [out-text [#
+'urn:orders:ListOrders'
+#]]
+ ]
+
+ [case id=soap-043-a-disagreeing-soapaction-refuses level=core gate=enforced ring=1
+  [tags soap action wsa soapaction disagreement CXER6607 pure 1456 1430-c]
+  [; The two spellings disagreeing is a routed message: a gateway dispatches on
+     the transport header and the service dispatches on the envelope, so a
+     document carrying two different actions is one that two hops read as two
+     different calls. Refused here rather than recorded as one of them. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsa="http://www.w3.org/2005/08/addressing" xmlns:o="urn:orders"><soap:Header><wsa:Action>urn:orders:ListOrders</wsa:Action></soap:Header><soap:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']]
+  [$soap:action $e {soap-action: 'urn:orders:PlaceOrder'}]]
+#]]
+  [out-err [#
+cx-err:CXER6607
+#]]
+ ]
+
+ [case id=soap-044-two-action-headers-refuse level=core gate=enforced ring=1
+  [tags soap addressing action duplicate CXER6607 pure 1456 1430-c]
+  [; WS-Addressing admits exactly one Action, and two is the same ambiguity
+     soap-005 and soap-011 refuse one layer down. Every ambiguity in this
+     module is a refusal and never a choice. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsa="http://www.w3.org/2005/08/addressing" xmlns:o="urn:orders"><soap:Header><wsa:Action>urn:orders:ListOrders</wsa:Action><wsa:Action>urn:orders:PlaceOrder</wsa:Action></soap:Header><soap:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']
+#]]
+  [out-err [#
+cx-err:CXER6607
+#]]
+ ]
+
+ [case id=soap-045-a-message-id-that-is-not-an-iri-refuses level=core gate=enforced ring=1
+  [tags soap addressing message-id iri correlation CXER6607 pure 1456 1430-c]
+  [; The MessageID is what a RelatesTo correlates against and what the kit's
+     audit record carries as the cross-hop correlation (connector.md §3.12.4).
+     A value that is not an absolute IRI correlates with nothing, and CR, LF or
+     NUL in one would reach a log line and a record by the same path a header
+     injection does. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:addressing {to: 'https://orders.example.test/OrderService', action: 'urn:orders:ListOrders', message-id: 'msg-1'}]
+#]]
+  [out-err [#
+cx-err:CXER6607
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    WS-SECURITY, the four members (§2.5, §3.6) — soap-050 … 059. A
+    UsernameToken plain and digest, a Timestamp, an X.509
+    BinarySecurityToken, and the Security block that carries them.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=soap-046-an-emitted-addressing-header-is-well-formed level=core gate=enforced ring=1
+  [tags soap emit addressing namespace well-formed round-trip pure 1736 1456]
+  [; A WS-Addressing header is SEVERAL sibling blocks — To, Action, MessageID,
+     ReplyTo — in one namespace, and a namespace declared on the first of them
+     is in scope for that element alone. emit declares a namespace where it is
+     first used and must declare it again on a sibling, or the octets name a
+     prefix no element in scope binds and no XML reader accepts them —
+     parse refuses its own output CXER6600 (cx-home/cx-core-code#4). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $o [$soap:emit [$soap:envelope [element name=ListOrders ns='urn:orders' [element name=pageSize ns='urn:orders' '2']]
+              {version: '1.1',
+               header: ([$soap:addressing {to: 'https://orders.example.test/OrderService', action: 'urn:orders:ListOrders',
+                                           message-id: 'urn:uuid:11111111-2222-3333-4444-555555555555'}])}]]]
+      [= $e [$soap:parse $o]]
+  [probe [action [$soap:action $e]] [twice [= [$soap:emit $e] $o]]]]
+#]]
+  [out-text [#
+[probe [action urn:orders:ListOrders] [twice true]]
+#]]
+ ]
+
+ [case id=soap-050-a-plain-username-token-builds level=core gate=enforced ring=1
+  [tags soap username-token plain wsse pure 1456 1430-c]
+  [; The plain form: a password on the wire, which is safe only under TLS and
+     is why the spec's §2.5 says so beside this shape rather than in a security
+     note nobody reads. The password enters as an ARGUMENT — the module holds
+     no handle and resolves no credential, which is the kit's (§4.2 there). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $t [$soap:username-token {username: 'orders-svc', password: 'orders-secret', mode: :plain}]]
+  [probe [username $t@username] [mode $t@mode] [type $t@password-type]]]
+#]]
+  [out-text [#
+[probe [username orders-svc] [mode :plain] [type http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordText]]
+#]]
+ ]
+
+ [case id=soap-051-a-digest-token-needs-its-nonce-and-created level=core gate=enforced ring=1
+  [tags soap username-token digest nonce created purity CXER6609 pure 1456 1430-c]
+  [; The digest form needs entropy and a clock, and this module has NEITHER —
+     it is Ring 1 and pure. So the nonce and the created instant are arguments
+     the caller supplies, exactly as saml.md §3.3's emitters require opts.id
+     and opts.issue-instant, and a digest asked for without them is a refusal
+     rather than a value drawn from somewhere. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:username-token {username: 'orders-svc', password: 'orders-secret', mode: :digest}]
+#]]
+  [out-err [#
+cx-err:CXER6609
+#]]
+ ]
+
+ [case id=soap-052-the-password-digest-is-pinned-byte-exact level=core gate=enforced ring=1
+  [tags soap username-token digest sha1 base64 pure 1456 1430-c]
+  [; The one byte-exact case in this family, and the reason it can be: the
+     digest is a pure function of three stated inputs. Base64 of SHA-1 over the
+     DECODED nonce, the created string and the password — decoded, because a
+     digest over the base64 TEXT is the classic interop failure and every
+     receiver computes it over the bytes. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $t [$soap:username-token {username: 'orders-svc', password: 'orders-secret', mode: :digest, nonce: 'LKqI6G/AikKCQrN0zqZFlg==', created: '2026-09-14T10:00:00Z'}]]
+  [probe [digest $t@password-digest] [nonce $t@nonce] [created $t@created]]]
+#]]
+  [out-text [#
+[probe [digest euF4C/Fg1+vLyjWd1Jn1+VQghKI=] [nonce LKqI6G/AikKCQrN0zqZFlg==] [created '2026-09-14T10:00:00Z']]
+#]]
+ ]
+
+ [case id=soap-053-the-digest-token-carries-no-password level=core gate=enforced ring=1
+  [tags soap username-token digest password credential pure 1456 1430-c]
+  [; What the digest form BUYS, stated as a fact the corpus pins rather than a
+     claim the prose makes: the built token carries the digest, the nonce and
+     the created instant and no password anywhere, which is what lets the kit
+     record it without CXER6310 ever being a question. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $t [$soap:username-token {username: 'orders-svc', password: 'orders-secret', mode: :digest, nonce: 'LKqI6G/AikKCQrN0zqZFlg==', created: '2026-09-14T10:00:00Z'}]]
+  [probe [password $t@password] [type $t@password-type]]]
+#]]
+  [out-text [#
+[probe [password ''] [type http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-username-token-profile-1.0#PasswordDigest]]
+#]]
+ ]
+
+ [case id=soap-054-a-timestamp-builds-and-reads level=core gate=enforced ring=1
+  [tags soap timestamp wsu created expires pure 1456 1430-c]
+  [; Created and Expires are arguments for the same reason the nonce is: no
+     clock. What the module owns is the ORDER and the window, not the instant. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $t [$soap:timestamp {created: '2026-09-14T10:00:00Z', expires: '2026-09-14T10:05:00Z'}]]
+  [probe [created $t@created] [expires $t@expires]]]
+#]]
+  [out-text [#
+[probe [created '2026-09-14T10:00:00Z'] [expires '2026-09-14T10:05:00Z']]
+#]]
+ ]
+
+ [case id=soap-055-a-timestamp-inside-the-window-passes level=core gate=enforced ring=1
+  [tags soap timestamp-check window now pure 1456 1430-c]
+  [; The positive of soap-007, and the whole reason $now is an argument: this
+     case grades identically in 2026 and in 2046 because nothing here reads a
+     clock. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:o="urn:orders"><soap:Header><wsse:Security><wsu:Timestamp wsu:Id="ts-1"><wsu:Created>2026-09-14T10:00:00Z</wsu:Created><wsu:Expires>2026-09-14T10:05:00Z</wsu:Expires></wsu:Timestamp></wsse:Security></soap:Header><soap:Body><o:ListOrders><o:pageSize>2</o:pageSize></o:ListOrders></soap:Body></soap:Envelope>']]
+      [= $r [$soap:timestamp-check $e '2026-09-14T10:02:00Z']]
+  [probe [name [$name $r]]]]
+#]]
+  [out-text [#
+[probe [name ok]]
+#]]
+ ]
+
+ [case id=soap-056-created-after-expires-refuses level=core gate=enforced ring=1
+  [tags soap timestamp created expires order CXER6610 pure 1456 1430-c]
+  [; A window that runs backwards is not a window, and a checker that compared
+     only against now would accept it for every instant outside it. The order
+     is checked before the clock is. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:timestamp {created: '2026-09-14T10:05:00Z', expires: '2026-09-14T10:00:00Z'}]
+#]]
+  [out-err [#
+cx-err:CXER6610
+#]]
+ ]
+
+ [case id=soap-057-a-window-over-the-bound-refuses level=core gate=enforced ring=1
+  [tags soap timestamp window bound replay CXER6610 pure 1456 1430-c]
+  [; A very wide window is a replay window, and a receiver that dedups on the
+     nonce must hold an index for exactly as long as the window says. The
+     ceiling is §5's five minutes, tightened here by the caller and never
+     raised — a bound a caller could widen is not a bound. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:timestamp {created: '2026-09-14T10:00:00Z', expires: '2026-09-15T10:00:00Z'}]
+#]]
+  [out-err [#
+cx-err:CXER6610
+#]]
+ ]
+
+ [case id=soap-058-a-binary-security-token-builds level=core gate=enforced ring=1
+  [tags soap binary-security-token x509 wsse pure 1456 1430-c]
+  [; The X.509 token is the certificate the signature's key is published with,
+     and its two URIs are fixed by the profile rather than chosen. The
+     certificate enters as base64 DER or PEM and the module strips the armor —
+     the same normalization saml.md §3.1 does for a KeyDescriptor. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $b [$soap:binary-security-token {certificate: 'MIIBkTCB+wIJAKZ2', id: 'x509-1'}]]
+  [probe [id $b@id] [value-type $b@value-type] [encoding-type $b@encoding-type] [value $b@value]]]
+#]]
+  [out-text [#
+[probe [id x509-1] [value-type http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-x509-token-profile-1.0#X509v3] [encoding-type http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#Base64Binary] [value MIIBkTCB+wIJAKZ2]]
+#]]
+ ]
+
+ [case id=soap-059-security-composes-its-members-in-profile-order level=core gate=enforced ring=1
+  [tags soap security header order profile must-understand pure 1456 1430-c]
+  [; The Security block's children are ORDERED by the profile — a receiver
+     processes them in document order, so the timestamp and the token must
+     precede the signature that covers them. Stating the order here is what
+     makes the emitted octets deterministic and therefore content-addressable. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $ts [$soap:timestamp {created: '2026-09-14T10:00:00Z', expires: '2026-09-14T10:05:00Z'}]]
+      [= $ut [$soap:username-token {username: 'orders-svc', password: 'orders-secret', mode: :digest, nonce: 'LKqI6G/AikKCQrN0zqZFlg==', created: '2026-09-14T10:00:00Z'}]]
+      [= $s [$soap:security [$ut, $ts] {must-understand: true}]]
+  [probe [must-understand $s@must-understand] [members [$count $s/*]] [first [$first $s/*]@name]]]
+#]]
+  [out-text [#
+[probe [must-understand true] [members 2] [first Timestamp]]
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE SIGNATURE OVER THE BODY (§2.6, §3.7) — soap-060 … 067. The
+    verified node IS the consumed node (saml.md §4.1, reused). No private
+    key appears here: every case is a refusal the document decides.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=soap-060-parse-reads-the-signature-block level=core gate=enforced ring=1
+  [tags soap signature parse reference transform detached pure 1456 1430-c]
+  [; What a WS-Security signature IS, read off the document: a DETACHED
+     reference from the Security header to the Body's wsu:Id, canonicalized
+     exclusively, with NO enveloped-signature transform — which is precisely
+     where it differs from the enveloped signature crypto.md §3.11 writes
+     today, and soap.md §1.3 names that difference as a landing. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:o="urn:orders"><soap:Header><wsse:Security><ds:Signature><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#body-1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>0000</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>0000</ds:SignatureValue></ds:Signature></wsse:Security></soap:Header><soap:Body wsu:Id="body-1"><o:PlaceOrder><o:amount>1</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+      [= $s [$first $e/header/security//signature]]
+  [probe [references [$count $s//reference]] [uri [$first $s/reference]@uri]
+         [signature-method $s@signature-method] [covers-body $s@covers-body]]]
+#]]
+  [out-text [#
+[probe [references 1] [uri body-1] [signature-method http://www.w3.org/2001/04/xmldsig-more#rsa-sha256] [covers-body true]]
+#]]
+ ]
+
+ [case id=soap-061-a-body-with-no-wsu-id-cannot-be-signed level=core gate=enforced ring=1
+  [tags soap sign body wsu-id scope CXER6612 pure 1456 1430-c]
+  [; sign checks the DOCUMENT before it touches the key, so this refusal is
+     the same refusal for every key and the case needs none. A Body with no
+     wsu:Id has nothing a Reference can name, and a signer that invented one
+     would be signing a document the caller cannot reproduce. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:o="urn:orders"><soap:Body><o:PlaceOrder><o:amount>1</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+  [$soap:sign $e [rsa-private-key]]]
+#]]
+  [out-err [#
+cx-err:CXER6612
+#]]
+ ]
+
+ [case id=soap-062-a-sha1-digest-is-refused-at-the-signer level=core gate=enforced ring=1
+  [tags soap sign digest sha1 refusal pure 1456 1430-c]
+  [; Minting a NEW SHA-1 signature is a choice nobody has to make, and
+     crypto.md §3.11 already refuses it with CXER3700 and carries no sha1 row
+     at all. The refusal propagates UNCHANGED rather than being re-coded in
+     this band: one refusal, one code, whichever layer counted. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:o="urn:orders"><soap:Body wsu:Id="body-1"><o:PlaceOrder><o:amount>1</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+  [$soap:sign $e [rsa-private-key] {digest: 'sha1'}]]
+#]]
+  [out-err [#
+cx-err:CXER3700
+#]]
+ ]
+
+ [case id=soap-063-a-signature-with-no-reference-refuses level=core gate=enforced ring=1
+  [tags soap verify signature reference scope CXER6612 pure 1456 1430-c]
+  [; A Signature carrying no Reference verifies a SignedInfo that covers
+     nothing, which is a cryptographically valid statement about an empty set.
+     A verifier that answered yes to it would be correct and useless. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:o="urn:orders"><soap:Header><wsse:Security><ds:Signature><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod></ds:SignedInfo><ds:SignatureValue>0000</ds:SignatureValue></ds:Signature></wsse:Security></soap:Header><soap:Body wsu:Id="body-1"><o:PlaceOrder><o:amount>1</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+  [$soap:verify $e []]]
+#]]
+  [out-err [#
+cx-err:CXER6612
+#]]
+ ]
+
+ [case id=soap-064-an-envelope-with-no-signature-refuses-verify level=core gate=enforced ring=1
+  [tags soap verify signature absent CXER6611 pure 1456 1430-c]
+  [; verify has no false answer: it returns the verified Body or it refuses.
+     An unsigned envelope is a refusal and never an empty verdict, because
+     "verified nothing" must not look like "verified" — saml.md §4.1's
+     invariant, reused rather than re-argued. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:o="urn:orders"><soap:Body wsu:Id="body-1"><o:PlaceOrder><o:amount>1</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+  [$soap:verify $e []]]
+#]]
+  [out-err [#
+cx-err:CXER6611
+#]]
+ ]
+
+ [case id=soap-065-an-inclusive-c14n-reference-refuses level=core gate=enforced ring=1
+  [tags soap verify signature c14n inclusive CXER6613 pure 1456 1430-c]
+  [; Inclusive canonicalization over a detached reference makes the signed
+     octets depend on namespace declarations the enclosing document supplies,
+     so an intermediary that re-prefixes the envelope breaks a signature that
+     was correct. saml.md §5 refuses it; this module refuses it here for a
+     detached reference and for the same reason. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:o="urn:orders"><soap:Header><wsse:Security><ds:Signature><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#body-1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/TR/2001/REC-xml-c14n-20010315"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>0000</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>0000</ds:SignatureValue></ds:Signature></wsse:Security></soap:Header><soap:Body wsu:Id="body-1"><o:PlaceOrder><o:amount>1</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+  [$soap:verify $e []]]
+#]]
+  [out-err [#
+cx-err:CXER6613
+#]]
+ ]
+
+ [case id=soap-066-an-str-transform-refuses level=core gate=enforced ring=1
+  [tags soap verify signature str-transform CXER6613 pure 1456 1430-c]
+  [; The STR-Transform dereferences a SecurityTokenReference and canonicalizes
+     whatever it points at, which is an indirection an attacker chooses. It is
+     the one WS-Security transform this module names in its refusal rather
+     than leaving to the catch-all, because an implementer reading the profile
+     will reach for it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:o="urn:orders"><soap:Header><wsse:Security><ds:Signature><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#body-1"><ds:Transforms><ds:Transform Algorithm="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-soap-message-security-1.0#STR-Transform"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>0000</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>0000</ds:SignatureValue></ds:Signature></wsse:Security></soap:Header><soap:Body wsu:Id="body-1"><o:PlaceOrder><o:amount>1</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+  [$soap:verify $e []]]
+#]]
+  [out-err [#
+cx-err:CXER6613
+#]]
+ ]
+
+ [case id=soap-067-two-references-refuse level=core gate=enforced ring=1
+  [tags soap verify signature reference count scope CXER6612 pure 1456 1430-c]
+  [; One Reference, over the Body, and no second one. A second reference is a
+     second statement about what was signed, and a consumer then has to decide
+     which one the message is — the ambiguity every other case in this family
+     refuses, read at the signature's own layer. A deployment that must sign a
+     header as well is a decision with its own consumer, named in §1.3. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $e [$soap:parse '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" xmlns:o="urn:orders"><soap:Header><wsse:Security><wsu:Timestamp wsu:Id="ts-1"><wsu:Created>2026-09-14T10:00:00Z</wsu:Created><wsu:Expires>2026-09-14T10:05:00Z</wsu:Expires></wsu:Timestamp><ds:Signature><ds:SignedInfo><ds:CanonicalizationMethod Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:CanonicalizationMethod><ds:SignatureMethod Algorithm="http://www.w3.org/2001/04/xmldsig-more#rsa-sha256"></ds:SignatureMethod><ds:Reference URI="#body-1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>0000</ds:DigestValue></ds:Reference><ds:Reference URI="#ts-1"><ds:Transforms><ds:Transform Algorithm="http://www.w3.org/2001/10/xml-exc-c14n#"></ds:Transform></ds:Transforms><ds:DigestMethod Algorithm="http://www.w3.org/2001/04/xmlenc#sha256"></ds:DigestMethod><ds:DigestValue>0000</ds:DigestValue></ds:Reference></ds:SignedInfo><ds:SignatureValue>0000</ds:SignatureValue></ds:Signature></wsse:Security></soap:Header><soap:Body wsu:Id="body-1"><o:PlaceOrder><o:amount>1</o:amount></o:PlaceOrder></soap:Body></soap:Envelope>']]
+  [$soap:verify $e []]]
+#]]
+  [out-err [#
+cx-err:CXER6612
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE WSDL (§2.7, §3.8) — soap-070 … 077. The declarative description
+    this kind's ingest reads (connector.md §3.12.9). This module answers
+    the SERVICE; the package skeleton is the kit's.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=soap-070-wsdl-answers-a-service level=core gate=enforced ring=1
+  [tags soap wsdl service port operation pure 1456 1430-c]
+  [; A WSDL is a document a CX program can READ: the ingest names a verb from
+     an operation without a regular expression over text, exactly as the
+     graphql ingest names one from a schema field. The port's binding is what
+     says which SOAP version the service speaks. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $s [$soap:wsdl '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:o="urn:orders" targetNamespace="urn:orders"><wsdl:portType name="OrderPortType"><wsdl:operation name="ListOrders"><wsdl:input message="o:ListOrdersIn"></wsdl:input><wsdl:output message="o:ListOrdersOut"></wsdl:output></wsdl:operation><wsdl:operation name="PlaceOrder"><wsdl:input message="o:PlaceOrderIn"></wsdl:input><wsdl:output message="o:PlaceOrderOut"></wsdl:output></wsdl:operation></wsdl:portType><wsdl:binding name="OrderBinding" type="o:OrderPortType"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"></soap:binding><wsdl:operation name="ListOrders"><soap:operation soapAction="urn:orders:ListOrders"></soap:operation></wsdl:operation><wsdl:operation name="PlaceOrder"><soap:operation soapAction="urn:orders:PlaceOrder"></soap:operation></wsdl:operation></wsdl:binding><wsdl:service name="OrderService"><wsdl:port name="OrderPort" binding="o:OrderBinding"><soap:address location="https://orders.example.test/OrderService"></soap:address></wsdl:port></wsdl:service></wsdl:definitions>']]
+  [probe [name $s@name] [ports [$count $s//port]] [operations [$count $s/operation]]
+         [version [$first $s/port]@version] [style [$first $s/port]@style]]]
+#]]
+  [out-text [#
+[probe [name OrderService] [ports 1] [operations 2] [version :1.1] [style document]]
+#]]
+ ]
+
+ [case id=soap-071-an-operation-carries-its-action-and-its-messages level=core gate=enforced ring=1
+  [tags soap wsdl operation soapaction input output pure 1456 1430-c]
+  [; What the ingest needs from one operation, and all of it: the name that
+     becomes a verb, the soapAction the call carries, and the input and output
+     message names that become the intent's slots and the readout's shape. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $s [$soap:wsdl '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:o="urn:orders" targetNamespace="urn:orders"><wsdl:portType name="OrderPortType"><wsdl:operation name="ListOrders"><wsdl:input message="o:ListOrdersIn"></wsdl:input><wsdl:output message="o:ListOrdersOut"></wsdl:output></wsdl:operation></wsdl:portType><wsdl:binding name="OrderBinding" type="o:OrderPortType"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"></soap:binding><wsdl:operation name="ListOrders"><soap:operation soapAction="urn:orders:ListOrders"></soap:operation></wsdl:operation></wsdl:binding><wsdl:service name="OrderService"><wsdl:port name="OrderPort" binding="o:OrderBinding"><soap:address location="https://orders.example.test/OrderService"></soap:address></wsdl:port></wsdl:service></wsdl:definitions>']]
+      [= $op [$first $s/operation]]
+  [probe [name $op@name] [action $op@action] [input $op@input] [output $op@output]]]
+#]]
+  [out-text [#
+[probe [name ListOrders] [action urn:orders:ListOrders] [input urn:orders ListOrdersIn] [output urn:orders ListOrdersOut]]
+#]]
+ ]
+
+ [case id=soap-072-a-1-2-binding-answers-version-1-2 level=core gate=enforced ring=1
+  [tags soap wsdl binding version 1.2 pure 1456 1430-c]
+  [; The binding namespace is what says the version, and a WSDL 1.1 document
+     describing a SOAP 1.2 service is the ordinary case rather than a
+     contradiction. An ingest that assumed 1.1 from the WSDL version would
+     build a connector that speaks the wrong envelope. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $s [$soap:wsdl '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/" xmlns:o="urn:orders" targetNamespace="urn:orders"><wsdl:portType name="OrderPortType"><wsdl:operation name="ListOrders"><wsdl:input message="o:ListOrdersIn"></wsdl:input><wsdl:output message="o:ListOrdersOut"></wsdl:output></wsdl:operation></wsdl:portType><wsdl:binding name="OrderBinding" type="o:OrderPortType"><soap12:binding style="document" transport="http://www.w3.org/2003/05/soap/bindings/HTTP/"></soap12:binding><wsdl:operation name="ListOrders"><soap12:operation soapAction="urn:orders:ListOrders"></soap12:operation></wsdl:operation></wsdl:binding><wsdl:service name="OrderService"><wsdl:port name="OrderPort" binding="o:OrderBinding"><soap12:address location="https://orders.example.test/OrderService"></soap12:address></wsdl:port></wsdl:service></wsdl:definitions>']]
+  [probe [version [$first $s/port]@version]]]
+#]]
+  [out-text [#
+[probe [version :1.2]]
+#]]
+ ]
+
+ [case id=soap-073-an-rpc-encoded-binding-refuses level=core gate=enforced ring=1
+  [tags soap wsdl binding rpc encoded CXER6614 pure 1456 1430-c]
+  [; SOAP encoding — the rpc/encoded style with its multi-reference graph and
+     its href indirection — is a serialization nobody has interoperated on for
+     twenty years and is a second attack surface for exactly the aliasing this
+     module's other refusals close. document/literal and rpc/literal are read;
+     encoded is refused as a decision, not a gap. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:wsdl '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:o="urn:orders" targetNamespace="urn:orders"><wsdl:portType name="OrderPortType"><wsdl:operation name="ListOrders"><wsdl:input message="o:ListOrdersIn"></wsdl:input></wsdl:operation></wsdl:portType><wsdl:binding name="OrderBinding" type="o:OrderPortType"><soap:binding style="rpc" transport="http://schemas.xmlsoap.org/soap/http"></soap:binding><wsdl:operation name="ListOrders"><soap:operation soapAction="urn:orders:ListOrders"></soap:operation><wsdl:input><soap:body use="encoded" encodingStyle="http://schemas.xmlsoap.org/soap/encoding/"></soap:body></wsdl:input></wsdl:operation></wsdl:binding><wsdl:service name="OrderService"><wsdl:port name="OrderPort" binding="o:OrderBinding"><soap:address location="https://orders.example.test/OrderService"></soap:address></wsdl:port></wsdl:service></wsdl:definitions>']
+#]]
+  [out-err [#
+cx-err:CXER6614
+#]]
+ ]
+
+ [case id=soap-074-a-port-naming-no-binding-refuses level=core gate=enforced ring=1
+  [tags soap wsdl port binding unresolved CXER6614 pure 1456 1430-c]
+  [; A port whose binding attribute names nothing in the document is a service
+     with no operations, and a transform that answered an empty service would
+     hand the ingest a package skeleton with no verbs and no reason why. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:wsdl '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:o="urn:orders" targetNamespace="urn:orders"><wsdl:service name="OrderService"><wsdl:port name="OrderPort" binding="o:MissingBinding"><soap:address location="https://orders.example.test/OrderService"></soap:address></wsdl:port></wsdl:service></wsdl:definitions>']
+#]]
+  [out-err [#
+cx-err:CXER6614
+#]]
+ ]
+
+ [case id=soap-075-a-wsdl-over-the-node-bound-refuses level=core gate=enforced ring=1
+  [tags soap wsdl bound nodes bomb CXER6615 pure 1456 1430-c]
+  [; A discovery document is exactly as untrusted as a response body
+     (connector.md §3.6), so the WSDL carries its own bounds and they are
+     tightened here to 8 nodes to keep the case readable. The ceiling is §5's. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:wsdl '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:o="urn:orders" targetNamespace="urn:orders"><wsdl:portType name="OrderPortType"><wsdl:operation name="ListOrders"><wsdl:input message="o:ListOrdersIn"></wsdl:input><wsdl:output message="o:ListOrdersOut"></wsdl:output></wsdl:operation><wsdl:operation name="PlaceOrder"><wsdl:input message="o:PlaceOrderIn"></wsdl:input><wsdl:output message="o:PlaceOrderOut"></wsdl:output></wsdl:operation></wsdl:portType><wsdl:service name="OrderService"><wsdl:port name="OrderPort" binding="o:OrderBinding"><soap:address location="https://orders.example.test/OrderService"></soap:address></wsdl:port></wsdl:service></wsdl:definitions>' {max-nodes: 8}]
+#]]
+  [out-err [#
+cx-err:CXER6615
+#]]
+ ]
+
+ [case id=soap-076-a-doctype-in-a-wsdl-refuses level=core gate=enforced ring=1
+  [tags soap wsdl doctype xxe reader CXER6600 pure 1456 1430-c]
+  [; The WSDL is read with the SAME reader the envelope is, which is the whole
+     reason this module has one reader: a document fetched from a vendor's URL
+     at build time is attacker-reachable input, and a build-time XXE is worse
+     than a runtime one because it reads the builder's filesystem. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:wsdl '<!DOCTYPE definitions [<!ENTITY xxe SYSTEM "file:///etc/passwd">]><wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:o="urn:orders" targetNamespace="urn:orders"><wsdl:service name="&xxe;"></wsdl:service></wsdl:definitions>']
+#]]
+  [out-err [#
+cx-err:CXER6600
+#]]
+ ]
+
+ [case id=soap-077-a-wsdl-states-no-idempotency level=core gate=enforced ring=1
+  [tags soap wsdl idempotency CK-4b ingest pure 1456 1430-c]
+  [; The fact the ingest rests on, pinned at the source rather than asserted in
+     the kit: a WSDL has no place to say whether an operation is safe to
+     repeat, so the service element carries no idempotency anywhere and the
+     ingest can only ever write an authoring TODO (CK-4b, I-8). A reading that
+     inferred it from the operation NAME would be a guess a person is
+     accountable for. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $s [$soap:wsdl '<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/" xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/" xmlns:o="urn:orders" targetNamespace="urn:orders"><wsdl:portType name="OrderPortType"><wsdl:operation name="PlaceOrder"><wsdl:input message="o:PlaceOrderIn"></wsdl:input><wsdl:output message="o:PlaceOrderOut"></wsdl:output></wsdl:operation></wsdl:portType><wsdl:binding name="OrderBinding" type="o:OrderPortType"><soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"></soap:binding><wsdl:operation name="PlaceOrder"><soap:operation soapAction="urn:orders:PlaceOrder"></soap:operation></wsdl:operation></wsdl:binding><wsdl:service name="OrderService"><wsdl:port name="OrderPort" binding="o:OrderBinding"><soap:address location="https://orders.example.test/OrderService"></soap:address></wsdl:port></wsdl:service></wsdl:definitions>']]
+  [probe [operations [$count $s//operation]] [idempotent [$count $s/operation/@idempotent]]]]
+#]]
+  [out-text [#
+[probe [operations 1] [idempotent 0]]
+#]]
+ ]
+ [case id=soap-078-a-seam-secret-password-digests-as-its-value level=core gate=enforced ring=1
+  [tags soap username-token digest secret seam consume pure 1736 1456]
+  [; A password a deployment binds reaches this module as the secrets seam's
+     SECRET (secrets.md, RULED: SEC-1) — the same marker [?secret] makes —
+     and the digest is computed from the value it carries and from nothing
+     else: the token below is soap-052's, byte for byte. The value is
+     consumed at the digest and never handed back; the token carries no
+     password (soap-053). A digest of the marker's rendering instead of its
+     value is a token every receiver refuses (cx-home/cx-core-code#5). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $plain [$soap:username-token {username: 'orders-svc', password: 'orders-secret', mode: :digest, nonce: 'LKqI6G/AikKCQrN0zqZFlg==', created: '2026-09-14T10:00:00Z'}]]
+      [= $sealed [$soap:username-token {username: 'orders-svc', password: [?secret 'orders-secret'], mode: :digest, nonce: 'LKqI6G/AikKCQrN0zqZFlg==', created: '2026-09-14T10:00:00Z'}]]
+  [probe [same [= $sealed@password-digest $plain@password-digest]] [password $sealed@password]]]
+#]]
+  [out-text [#
+[probe [same true] [password '']]
+#]]
+ ]
+
+ [case id=soap-079-a-user-and-secret-pair-splits-at-the-digest level=core gate=enforced ring=1
+  [tags soap username-token digest secret seam user split pure 1736 1456]
+  [; A binding's credential for a UsernameToken is ONE handle naming the pair
+     `user:password` (connector.md §3.12.6), and the seam answers it as one
+     secret. With no username= given, the pair is split at its first colon
+     where the digest consumes it: the username is the token's public half and
+     the password never leaves the module. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[?let [= $plain [$soap:username-token {username: 'orders-svc', password: 'orders-secret', mode: :digest, nonce: 'LKqI6G/AikKCQrN0zqZFlg==', created: '2026-09-14T10:00:00Z'}]]
+      [= $pair [$soap:username-token {password: [?secret 'orders-svc:orders-secret'], mode: :digest, nonce: 'LKqI6G/AikKCQrN0zqZFlg==', created: '2026-09-14T10:00:00Z'}]]
+  [probe [username $pair@username] [same [= $pair@password-digest $plain@password-digest]]]]
+#]]
+  [out-text [#
+[probe [username orders-svc] [same true]]
+#]]
+ ]
+
+ [case id=soap-080-a-plain-token-from-a-seam-secret-refuses level=core gate=enforced ring=1
+  [tags soap username-token plain secret seam declassify CXER6609 pure 1736 1456]
+  [; The :plain form CARRIES the password, so building one from a seam secret
+     would hand the value back to the program inside the token — a
+     declassification no secret-reveal was asked for (SEC-1). It is refused
+     rather than built; the :digest form carries a digest and is the one a
+     bound credential builds. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:username-token {username: 'orders-svc', password: [?secret 'orders-secret'], mode: :plain}]
+#]]
+  [out-err [#
+cx-err:CXER6609
+#]]
+ ]
+
+ [case id=soap-081-unknown-option-key-refused level=core gate=enforced ring=1
+  [tags soap options unknown-key 1812 gap-172 pure]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [; README §4.1 (RULED: GAPS-1): §4.3's key set is closed per def — a key
+     the def does not read is refused by name, never ignored. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/soap']
+[$soap:timestamp {created: '2026-09-14T10:00:00Z', expires: '2026-09-14T10:05:00Z', nonsense: 1}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+]

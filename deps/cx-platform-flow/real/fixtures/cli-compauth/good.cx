@@ -1,0 +1,3 @@
+[flow name="good"
+  [step name="a" [do 'wh/pack' [line "L"]]]
+  [step name="b" pivot=true [do 'wh/ship' [line "L"]]]]

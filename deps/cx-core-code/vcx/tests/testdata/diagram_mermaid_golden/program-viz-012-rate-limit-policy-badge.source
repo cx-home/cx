@@ -1,0 +1,1 @@
+[?rate-limit rate=10 window=1s name="viz-rl" [call endpoint=$url]]

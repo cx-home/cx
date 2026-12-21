@@ -1,0 +1,34 @@
+# The ACTS of the checkout flow — ordinary command defs (`code.md` §12.2.7).
+#
+# A flow document names an act by its qualified name and resolves it through
+# the module tree of the `--env` program, which is what makes these
+# `orders/<def>` (`platform/flow.md` §4.1).
+#
+# Every act here is a PURE command: `pure` with an EMPTY `[effects]` clause.
+# That combination is deliberate and it is not a loophole — `[effects]` is
+# what makes a def a command (the unit `--env` collects), and an empty
+# effect set is the honest declaration for an act that only computes. It is
+# also what lets this example run with no capability granted at all: a
+# reader can paste the command line and get the same answer.
+#
+# `pure` with a NON-empty `[effects]` is a static contract violation
+# (`cx-err:CXER0239`), so an act that reserves stock or charges a card is
+# `impure [effects [write]]` and needs its grant. The shape is the same;
+# only the declaration and the grant change.
+
+[?def check-order scope=public pure [effects] [returns element]
+  ($sku='' $qty=0)
+  [?if [= $sku '']
+    [then [err code='cx-err:CXER0100' message='check-order: no sku']]
+    [else [?if [<= $qty 0]
+      [then [err code='cx-err:CXER0100'
+             message=[?str "check-order: qty must be positive, got {$qty}"]]]
+      [else [checked sku=$sku qty=$qty]]]]]]
+
+[?def price-order scope=public pure [effects] [returns element]
+  ($qty=0 $unit=0)
+  [priced qty=$qty unit=$unit total=[* $qty $unit]]]
+
+[?def confirm-order scope=public pure [effects] [returns element]
+  ($sku='' $total=0)
+  [confirmation sku=$sku total=$total]]

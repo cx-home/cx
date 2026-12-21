@@ -1,0 +1,1 @@
+[?let [= $f [?async [?sleep 10s mock]]] [= $_ [?cancel $f]] [?await $f]]

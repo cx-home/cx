@@ -1,0 +1,16 @@
+[; db-cdc/mysql/measure.cx [N] — db-cdc's load figures with mysql as the legacy database
+   (cx-home/cx-platform-reference#18): the cycle at N, the reconciliation at $RECONCILE_ROWS rows a table (1 000 000 unless set) and the publish path, with the orders on mysql. `cx migration measure-check` measures this
+   directory as its own project, on the server mysql/services.cxd starts, and the parent's
+   measure.cx does the measuring, run from db-cdc/ with this process's environment (the mysql URL
+   the services exported), its document printed as it prints it. ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/env' as=env]
+
+[?def main impure ($n)
+  [todo about=main why="what `main` answers in the reference app" like=db-cdc]]
+
+[; the size this project is measured at: the parent's (flow.md §4.32.7) ]
+[?const measure-size '1000']
+
+[$r:finish [?fn () [$main [?else [$nth [?to-sequence [$env:argv]] 2] $measure-size]]]]

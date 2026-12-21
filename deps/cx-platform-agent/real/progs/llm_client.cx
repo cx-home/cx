@@ -1,0 +1,8 @@
+# real/progs/llm_client.cx URL — [$llm:complete] composed as a Runnable and
+# invoked through cx-platform/run: [$run:invoke] → a lib-qualified closure →
+# [$llm:complete] → http post → json parse → completion-of.
+[?lib 'cx-platform/llm' as=llm]
+[?lib 'cx-platform/run' as=run]
+[?lib 'cx-stdlib/env'   as=env]
+[?let [= $url [$nth [$env:argv] 2]]
+  [$run:invoke [?fn ($p) [$llm:complete $url "llama3" $p]] "ping"]]

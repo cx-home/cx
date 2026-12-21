@@ -1,0 +1,22 @@
+[; saas-sync/schemas/billing.cxs — THE WAREHOUSE CONTRACT (the pipeline's out=): one record type per
+   Ledgerly resource the pipeline lands, checked by the transform with cx:validate on the typed
+   record wrapped in [billing …]. Inferred from fixtures/ (cx schema infer) and hand-checked against
+   the JSON Schema it replaces; billing.schema.json beside it is its JSON image
+   (cx schema export --to=json-schema), the vendor-facing document. Open: a field the vendor adds
+   that the delta schema admits lands with its record (schema.md §9). ]
+[schema of=billing]
+[billing
+ [elem customer [card "0..*"]]
+ [elem invoice [card "0..*"]]]
+[customer
+ [attr id::string [req] [pattern '^c-[0-9]+$']]
+ [attr name::string [req] [min-length 1]]
+ [attr country::string [req] [pattern '^[A-Z]{2}$']]
+ [attr updated_at::string [req] [min-length 20]]]
+[invoice
+ [attr id::string [req] [pattern '^i-[0-9]+$']]
+ [attr customer::string [req] [pattern '^c-[0-9]+$']]
+ [attr amount::float [req] [min 0]]
+ [attr currency::string [req] [enum EUR USD]]
+ [attr status::string [req] [enum open paid void]]
+ [attr updated_at::string [req] [min-length 20]]]

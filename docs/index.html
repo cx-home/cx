@@ -12,7 +12,7 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400;1,6..72,500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="style.css?v=0.18.0-pre.1">
+<link rel="stylesheet" href="style.css?v=0.18.0">
 <meta name="color-scheme" content="light dark">
 <script>(function(){try{var t=localStorage.getItem('cx-theme');if(t==='light'||t==='dark'){document.documentElement.setAttribute('data-theme',t);}}catch(e){}})();</script>
 </head>
@@ -36,7 +36,7 @@
   <section><h4>Start here</h4><ul>
     <li><a class="active" href="index.html">Home</a></li>
     <li><a href="quickstart.html"><span class="sec-n">0</span> Quickstart — first 5 minutes with CX</a></li>
-    <li><a href="why.html"><span class="sec-n">0a</span> Why CX</a></li>
+    <li><a href="why.html"><span class="sec-n">0a</span> What is CX?</a></li>
     <li><a href="intro.html"><span class="sec-n">1</span> Introduction</a></li>
     <li><a href="rings.html"><span class="sec-n">1a</span> The rings and the platform group</a></li>
     <li><a href="choosing.html"><span class="sec-n">1b</span> Choosing a ring</a></li>
@@ -59,6 +59,8 @@
     <li><a href="runtime-representation.html"><span class="sec-n">6c</span> How a value is represented at runtime</a></li>
     <li><a href="capabilities.html"><span class="sec-n">16</span> Capabilities and permissions</a></li>
     <li><a href="code-tooling.html"><span class="sec-n">16a</span> Code tooling</a></li>
+    <li><a href="interpreted-native.html"><span class="sec-n">16b</span> Interpreted and native</a></li>
+    <li><a href="addresses.html"><span class="sec-n">16c</span> Files at an address</a></li>
   </ul></details>
   <details class="nav-sub"><summary>The platform group</summary><ul>
     <li><a href="operations.html"><span class="sec-n">17</span> Operations</a></li>
@@ -66,11 +68,14 @@
     <li><a href="time.html"><span class="sec-n">18a</span> Time: valid time and transaction time</a></li>
     <li><a href="consistency.html"><span class="sec-n">18b</span> Consistency, in the words we use</a></li>
     <li><a href="event-evolution.html"><span class="sec-n">18c</span> Event evolution</a></li>
+    <li><a href="store-tier.html"><span class="sec-n">18d</span> The store top tier</a></li>
+    <li><a href="sql-tools.html"><span class="sec-n">18e</span> SQL tools over a cx store</a></li>
     <li><a href="ux-capability.html"><span class="sec-n">19a</span> Projected surfaces — the ux capability</a></li>
   </ul></details>
   <details class="nav-sub"><summary>The bindings and ecosystem groups</summary><ul>
     <li><a href="bindings.html"><span class="sec-n">7</span> Bindings</a></li>
     <li><a href="xap-distribution.html"><span class="sec-n">19</span> XAP feature distribution</a></li>
+    <li><a href="saas-platform.html"><span class="sec-n">19b</span> Designing a SaaS platform — features, workflow and the web</a></li>
   </ul></details>
   <details class="nav-sub"><summary>XAP — the application host</summary><ul>
     <li><a href="xap.html">Overview</a></li>
@@ -104,10 +109,12 @@
     <li><a href="lib-did.html">did</a></li>
     <li><a href="lib-email.html">email</a></li>
     <li><a href="lib-env.html">env</a></li>
+    <li><a href="lib-ffi.html">ffi</a></li>
     <li><a href="lib-format.html">format</a></li>
     <li><a href="lib-fp.html">fp</a></li>
     <li><a href="lib-ft.html">ft</a></li>
     <li><a href="lib-geo.html">geo</a></li>
+    <li><a href="lib-graph.html">graph</a></li>
     <li><a href="lib-graphql.html">graphql</a></li>
     <li><a href="lib-hash.html">hash</a></li>
     <li><a href="lib-heap.html">heap</a></li>
@@ -125,8 +132,11 @@
     <li><a href="lib-math.html">math</a></li>
     <li><a href="lib-mime.html">mime</a></li>
     <li><a href="lib-oidc.html">oidc</a></li>
+    <li><a href="lib-openpgp.html">openpgp</a></li>
+    <li><a href="lib-parquet.html">parquet</a></li>
     <li><a href="lib-path.html">path</a></li>
     <li><a href="lib-pdf.html">pdf</a></li>
+    <li><a href="lib-perf.html">perf</a></li>
     <li><a href="lib-process.html">process</a></li>
     <li><a href="lib-prof.html">prof</a></li>
     <li><a href="lib-random.html">random</a></li>
@@ -140,6 +150,7 @@
     <li><a href="lib-soap.html">soap</a></li>
     <li><a href="lib-strings.html">strings</a></li>
     <li><a href="lib-supervise.html">supervise</a></li>
+    <li><a href="lib-table.html">table</a></li>
     <li><a href="lib-tar.html">tar</a></li>
     <li><a href="lib-term.html">term</a></li>
     <li><a href="lib-test.html">test</a></li>
@@ -149,6 +160,7 @@
     <li><a href="lib-validate.html">validate</a></li>
     <li><a href="lib-vc.html">vc</a></li>
     <li><a href="lib-ws.html">ws</a></li>
+    <li><a href="lib-xlsx.html">xlsx</a></li>
     <li><a href="lib-xsp.html">xsp</a></li>
     <li><a href="lib-zip.html">zip</a></li>
   </ul></details>
@@ -170,11 +182,14 @@
     <li><a href="lib-llm.html">llm</a></li>
     <li><a href="lib-mcp.html">mcp</a></li>
     <li><a href="lib-mcp-server.html">mcp-server</a></li>
+    <li><a href="lib-migration.html">migration</a></li>
     <li><a href="lib-net.html">net</a></li>
     <li><a href="lib-run.html">run</a></li>
+    <li><a href="lib-s3.html">s3</a></li>
     <li><a href="lib-secrets.html">secrets</a></li>
     <li><a href="lib-session.html">session</a></li>
     <li><a href="lib-sftp.html">sftp</a></li>
+    <li><a href="lib-shell.html">shell</a></li>
     <li><a href="lib-smtp.html">smtp</a></li>
     <li><a href="lib-sso.html">sso</a></li>
     <li><a href="lib-store.html">store</a></li>
@@ -198,6 +213,7 @@
   </ul></section>
   <section><h4>Repositories</h4><ul>
     <li><a href="enterprise.html"><span class="sec-n">9</span> Assessing CX</a></li>
+    <li><a href="held-to-its-word.html"><span class="sec-n">9a</span> How cx is held to its word</a></li>
   <details class="nav-sub"><summary>All 25 repositories</summary><ul>
     <li><a href="repo-cx.html">cx</a></li>
     <li><a href="repo-cx-core-data.html">cx-core-data</a></li>
@@ -215,7 +231,7 @@
     <li><a href="repo-cx-platform-secrets.html">cx-platform-secrets</a></li>
     <li><a href="repo-cx-platform-sso.html">cx-platform-sso</a></li>
     <li><a href="repo-cx-platform-ux.html">cx-platform-ux</a></li>
-    <li><a href="repo-cx-platform-workbench.html">cx-platform-workbench</a></li>
+    <li><a href="repo-cx-platform-shell.html">cx-platform-shell</a></li>
     <li><a href="repo-cx-platform-agent.html">cx-platform-agent</a></li>
     <li><a href="repo-cx-binding-python.html">cx-binding-python</a></li>
     <li><a href="repo-cx-binding-go.html">cx-binding-go</a></li>
@@ -237,7 +253,7 @@
 </aside>
 <header class="sheet-bar">
   <div class="sb-left"><span class="sb-brand">CX · cxhome.org</span><span class="sb-title">Home</span></div>
-  <div class="sb-right"><a href="playground.html">Playground</a><a href="downloads.html">Downloads</a><a href="about.html">About</a><span class="sb-rev">v0.18.0-pre.1</span></div>
+  <div class="sb-right"><a href="playground.html">Playground</a><a href="downloads.html">Downloads</a><a href="about.html">About</a><span class="sb-rev">v0.18.0</span></div>
   <button type="button" class="sb-theme" data-theme-toggle aria-label="Colour theme: system (follows your device); click to change" title="Colour theme">Theme: system</button>
 </header>
 <main>
@@ -269,7 +285,7 @@
 <div class="home-case">
 <div class="home-beats">
 <h2>What it is</h2>
-<p class="axiom">CX starts from a single axiom: computing is data transformation, nothing more. Languages, frameworks and processes are ceremony around that fact. CX is the principle made a language: transform.</p>
+<p class="axiom">CX began from a single axiom: computing is data transformation, nothing more. Languages, frameworks and processes across time and space are ceremony around that fact. CX is the principle made a language: transform.</p>
 <p>We write the data and the code in one shape, so a query is a pattern over the document — the <code>[user [name $n] [email $e]]</code> you would have parsed into objects is the very form that matches them.</p>
 <div class="fixture">
 <p class="fixture-file"><code>input.cx</code></p>
@@ -305,9 +321,10 @@
 '{"id":1,"jsonrpc":"2.0","method":"tools/call","params":{"arguments":{"location":"NYC"},"name":"get_weather"}}'</code></pre>
 <p class="fixture-src">Fixture <code>mcp-001-call-tool-request-shape</code> in <code>deps/cx-platform-agent/conformance/x/mcp.cxd</code> — replayed against this cx when the page was built.</p>
 </div>
+<p>We hold cx to other tools in the open: every match, with every measurement under it, is on <a href="report-card.html">the report card</a>.</p>
 </div>
 <div class="home-figure">
-<figure class="ring-figure home-rings"><a href="rings.html" aria-label="The rings, page"><svg viewBox="0 0 720 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The two rings of CX and the groups above them, drawn from the registry: 92 modules in 25 repositories, imports pointing inward">
+<figure class="ring-figure home-rings"><a href="rings.html" aria-label="The rings, page"><svg viewBox="0 0 720 720" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="The two rings of CX and the groups above them, drawn from the registry: 102 modules in 25 repositories, imports pointing inward">
   <defs>
     <marker id="rf-arr" markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto">
       <path d="M0,0 L7,3 L0,6 z" fill="#b3400f" style="fill:var(--accent, #b3400f)"/>
@@ -331,347 +348,380 @@
       <line x1="360.0" y1="197.0" x2="360.0" y2="192.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="377.3" y1="197.9" x2="377.9" y2="193.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="375.5" y1="197.7" x2="376.0" y2="192.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="394.5" y1="200.7" x2="395.5" y2="195.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="390.8" y1="199.9" x2="391.8" y2="195.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="411.2" y1="205.2" x2="412.8" y2="200.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="405.9" y1="203.6" x2="407.3" y2="198.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="427.4" y1="211.6" x2="429.4" y2="207.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="420.6" y1="208.7" x2="422.4" y2="204.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="442.7" y1="219.6" x2="445.3" y2="215.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="434.7" y1="215.1" x2="437.0" y2="210.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="457.2" y1="229.2" x2="460.2" y2="225.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="448.1" y1="222.9" x2="450.8" y2="218.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="470.6" y1="240.2" x2="474.0" y2="236.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="460.8" y1="231.9" x2="463.9" y2="227.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="482.7" y1="252.7" x2="486.4" y2="249.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="472.5" y1="242.0" x2="475.9" y2="238.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="493.4" y1="266.3" x2="497.5" y2="263.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="483.2" y1="253.3" x2="487.0" y2="250.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="502.6" y1="281.0" x2="507.0" y2="278.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="492.8" y1="265.5" x2="496.8" y2="262.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="510.2" y1="296.6" x2="514.8" y2="294.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="501.2" y1="278.5" x2="505.5" y2="276.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="516.1" y1="312.9" x2="520.8" y2="311.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="508.3" y1="292.3" x2="512.8" y2="290.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="520.2" y1="329.8" x2="525.1" y2="328.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="514.0" y1="306.7" x2="518.8" y2="305.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="522.5" y1="347.0" x2="527.5" y2="346.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="518.4" y1="321.6" x2="523.3" y2="320.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="522.9" y1="364.3" x2="527.9" y2="364.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="521.3" y1="336.8" x2="526.3" y2="336.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="521.6" y1="381.6" x2="526.5" y2="382.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="522.8" y1="352.2" x2="527.8" y2="352.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="518.3" y1="398.7" x2="523.2" y2="399.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="522.8" y1="367.8" x2="527.8" y2="368.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="513.3" y1="415.3" x2="518.0" y2="417.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="521.3" y1="383.2" x2="526.3" y2="383.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="506.6" y1="431.3" x2="511.1" y2="433.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="518.4" y1="398.4" x2="523.3" y2="399.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="498.2" y1="446.5" x2="502.4" y2="449.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="514.0" y1="413.3" x2="518.8" y2="414.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="488.2" y1="460.7" x2="492.1" y2="463.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="508.3" y1="427.7" x2="512.8" y2="429.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="476.8" y1="473.7" x2="480.4" y2="477.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="501.2" y1="441.5" x2="505.5" y2="444.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="464.0" y1="485.5" x2="467.2" y2="489.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="492.8" y1="454.5" x2="496.8" y2="457.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="450.1" y1="495.8" x2="452.9" y2="500.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="483.2" y1="466.7" x2="487.0" y2="470.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="435.2" y1="504.6" x2="437.5" y2="509.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="472.5" y1="478.0" x2="475.9" y2="481.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="419.4" y1="511.8" x2="421.2" y2="516.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="460.8" y1="488.1" x2="463.9" y2="492.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="402.9" y1="517.3" x2="404.2" y2="522.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="448.1" y1="497.1" x2="450.8" y2="501.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="385.9" y1="520.9" x2="386.7" y2="525.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="434.7" y1="504.9" x2="437.0" y2="509.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="368.7" y1="522.8" x2="368.9" y2="527.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="420.6" y1="511.3" x2="422.4" y2="516.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="351.3" y1="522.8" x2="351.1" y2="527.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="405.9" y1="516.4" x2="407.3" y2="521.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="334.1" y1="520.9" x2="333.3" y2="525.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="390.8" y1="520.1" x2="391.8" y2="525.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="317.1" y1="517.3" x2="315.8" y2="522.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="375.5" y1="522.3" x2="376.0" y2="527.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="300.6" y1="511.8" x2="298.8" y2="516.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="360.0" y1="523.0" x2="360.0" y2="528.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="284.8" y1="504.6" x2="282.5" y2="509.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="344.5" y1="522.3" x2="344.0" y2="527.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="269.9" y1="495.8" x2="267.1" y2="500.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="329.2" y1="520.1" x2="328.2" y2="525.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="256.0" y1="485.5" x2="252.8" y2="489.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="314.1" y1="516.4" x2="312.7" y2="521.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="243.2" y1="473.7" x2="239.6" y2="477.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="299.4" y1="511.3" x2="297.6" y2="516.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="231.8" y1="460.7" x2="227.9" y2="463.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="285.3" y1="504.9" x2="283.0" y2="509.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="221.8" y1="446.5" x2="217.6" y2="449.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="271.9" y1="497.1" x2="269.2" y2="501.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="213.4" y1="431.3" x2="208.9" y2="433.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="259.2" y1="488.1" x2="256.1" y2="492.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="206.7" y1="415.3" x2="202.0" y2="417.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="247.5" y1="478.0" x2="244.1" y2="481.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="201.7" y1="398.7" x2="196.8" y2="399.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="236.8" y1="466.7" x2="233.0" y2="470.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="198.4" y1="381.6" x2="193.5" y2="382.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="227.2" y1="454.5" x2="223.2" y2="457.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="197.1" y1="364.3" x2="192.1" y2="364.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="218.8" y1="441.5" x2="214.5" y2="444.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="197.5" y1="347.0" x2="192.5" y2="346.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="211.7" y1="427.7" x2="207.2" y2="429.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="199.8" y1="329.8" x2="194.9" y2="328.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="206.0" y1="413.3" x2="201.2" y2="414.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="203.9" y1="312.9" x2="199.2" y2="311.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="201.6" y1="398.4" x2="196.7" y2="399.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="209.8" y1="296.6" x2="205.2" y2="294.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="198.7" y1="383.2" x2="193.7" y2="383.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="217.4" y1="281.0" x2="213.0" y2="278.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="197.2" y1="367.8" x2="192.2" y2="368.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="226.6" y1="266.3" x2="222.5" y2="263.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="197.2" y1="352.2" x2="192.2" y2="352.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="237.3" y1="252.7" x2="233.6" y2="249.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="198.7" y1="336.8" x2="193.7" y2="336.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="249.4" y1="240.2" x2="246.0" y2="236.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="201.6" y1="321.6" x2="196.7" y2="320.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="262.8" y1="229.2" x2="259.8" y2="225.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="206.0" y1="306.7" x2="201.2" y2="305.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="277.3" y1="219.6" x2="274.7" y2="215.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="211.7" y1="292.3" x2="207.2" y2="290.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="292.6" y1="211.6" x2="290.6" y2="207.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="218.8" y1="278.5" x2="214.5" y2="276.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="308.8" y1="205.2" x2="307.2" y2="200.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="227.2" y1="265.5" x2="223.2" y2="262.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="325.5" y1="200.7" x2="324.5" y2="195.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="236.8" y1="253.3" x2="233.0" y2="250.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
     <g class="rf-r1">
-      <line x1="342.7" y1="197.9" x2="342.1" y2="193.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="247.5" y1="242.0" x2="244.1" y2="238.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+    </g>
+    <g class="rf-r1">
+      <line x1="259.2" y1="231.9" x2="256.1" y2="227.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+    </g>
+    <g class="rf-r1">
+      <line x1="271.9" y1="222.9" x2="269.2" y2="218.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+    </g>
+    <g class="rf-r1">
+      <line x1="285.3" y1="215.1" x2="283.0" y2="210.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+    </g>
+    <g class="rf-r1">
+      <line x1="299.4" y1="208.7" x2="297.6" y2="204.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+    </g>
+    <g class="rf-r1">
+      <line x1="314.1" y1="203.6" x2="312.7" y2="198.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+    </g>
+    <g class="rf-r1">
+      <line x1="329.2" y1="199.9" x2="328.2" y2="195.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+    </g>
+    <g class="rf-r1">
+      <line x1="344.5" y1="197.7" x2="344.0" y2="192.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
     </g>
   </g>
   <g class="rf-platform-group">
     <g class="rf-platform" data-repo="cx-platform-net">
-      <line x1="348.9" y1="162.3" x2="343.7" y2="70.5" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="349.6" y1="162.3" x2="344.8" y2="70.4" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
         <line x1="360.0" y1="75.0" x2="360.0" y2="70.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="391.9" y1="76.8" x2="392.5" y2="71.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="389.8" y1="76.6" x2="390.3" y2="71.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="423.4" y1="82.1" x2="424.5" y2="77.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="419.3" y1="81.2" x2="420.3" y2="76.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="454.1" y1="91.0" x2="455.8" y2="86.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="448.1" y1="88.9" x2="449.6" y2="84.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      </g>
+      <g class="rf-module">
+        <line x1="475.9" y1="99.6" x2="478.0" y2="95.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-mail">
-      <line x1="455.8" y1="186.7" x2="500.3" y2="106.2" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="467.8" y1="193.9" x2="517.9" y2="116.8" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="511.6" y1="118.7" x2="514.3" y2="114.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="527.5" y1="129.4" x2="530.5" y2="125.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="537.7" y1="137.2" x2="540.8" y2="133.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="550.7" y1="148.2" x2="554.0" y2="144.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-identity">
-      <line x1="507.6" y1="228.1" x2="576.2" y2="166.8" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="513.9" y1="235.4" x2="585.4" y2="177.5" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="582.8" y1="182.3" x2="586.7" y2="179.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="590.6" y1="192.5" x2="594.6" y2="189.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="601.3" y1="208.4" x2="605.6" y2="205.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="606.8" y1="217.5" x2="611.1" y2="215.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="616.8" y1="236.3" x2="621.3" y2="234.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="620.4" y1="244.1" x2="624.9" y2="242.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="629.0" y1="265.9" x2="633.7" y2="264.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="631.1" y1="271.9" x2="635.8" y2="270.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-store">
-      <line x1="555.2" y1="326.8" x2="645.9" y2="311.4" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="555.6" y1="329.0" x2="646.4" y2="314.6" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="643.2" y1="328.1" x2="648.2" y2="327.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="643.4" y1="330.2" x2="648.4" y2="329.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-row">
         <line x1="645.0" y1="360.0" x2="650.0" y2="360.0" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
       </g>
       <g class="rf-row">
-        <line x1="643.2" y1="391.9" x2="648.2" y2="392.5" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
+        <line x1="643.4" y1="389.8" x2="648.4" y2="390.3" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
       </g>
       <g class="rf-module">
-        <line x1="637.9" y1="423.4" x2="642.7" y2="424.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="638.8" y1="419.3" x2="643.7" y2="420.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="629.0" y1="454.1" x2="633.7" y2="455.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="631.1" y1="448.1" x2="635.8" y2="449.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="616.8" y1="483.7" x2="621.3" y2="485.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="620.4" y1="475.9" x2="624.9" y2="478.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-db">
-      <line x1="521.5" y1="474.6" x2="596.5" y2="527.8" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="526.1" y1="467.8" x2="603.2" y2="517.9" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-row">
-        <line x1="582.8" y1="537.7" x2="586.7" y2="540.8" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
+        <line x1="590.6" y1="527.5" x2="594.6" y2="530.5" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
       </g>
       <g class="rf-row">
-        <line x1="561.5" y1="561.5" x2="565.1" y2="565.1" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
+        <line x1="571.8" y1="550.7" x2="575.5" y2="554.0" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
       </g>
       <g class="rf-row">
-        <line x1="537.7" y1="582.8" x2="540.8" y2="586.7" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
+        <line x1="550.7" y1="571.8" x2="554.0" y2="575.5" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-fabric">
-      <line x1="455.8" y1="533.3" x2="500.3" y2="613.8" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="467.8" y1="526.1" x2="517.9" y2="603.2" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="483.7" y1="616.8" x2="485.8" y2="621.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="502.5" y1="606.8" x2="505.0" y2="611.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-xsp">
-      <line x1="414.8" y1="550.3" x2="440.3" y2="638.7" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="431.0" y1="544.8" x2="463.9" y2="630.7" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="423.4" y1="637.9" x2="424.5" y2="642.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="448.1" y1="631.1" x2="449.6" y2="635.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-xap">
-      <line x1="371.1" y1="557.7" x2="376.3" y2="649.5" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="391.0" y1="555.6" x2="405.4" y2="646.4" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="360.0" y1="645.0" x2="360.0" y2="650.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="389.8" y1="643.4" x2="390.3" y2="648.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-row">
-        <line x1="328.1" y1="643.2" x2="327.5" y2="648.2" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
+        <line x1="360.0" y1="645.0" x2="360.0" y2="650.0" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
       </g>
       <g class="rf-row">
-        <line x1="296.6" y1="637.9" x2="295.5" y2="642.7" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
+        <line x1="330.2" y1="643.4" x2="329.7" y2="648.4" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
       </g>
       <g class="rf-row">
-        <line x1="265.9" y1="629.0" x2="264.2" y2="633.7" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
+        <line x1="300.7" y1="638.8" x2="299.7" y2="643.7" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
       </g>
       <g class="rf-row">
-        <line x1="236.3" y1="616.8" x2="234.2" y2="621.3" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
+        <line x1="271.9" y1="631.1" x2="270.4" y2="635.8" stroke="#6e6754" stroke-width="0.6" style="stroke:var(--faint, #6e6754)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-flow">
-      <line x1="245.4" y1="521.5" x2="192.2" y2="596.5" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="270.1" y1="536.4" x2="228.3" y2="618.4" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="182.3" y1="582.8" x2="179.2" y2="586.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="217.5" y1="606.8" x2="215.0" y2="611.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      </g>
+      <g class="rf-module">
+        <line x1="192.5" y1="590.6" x2="189.5" y2="594.6" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-connector">
-      <line x1="212.4" y1="491.9" x2="143.8" y2="553.2" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="220.0" y1="500.0" x2="154.9" y2="565.1" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="137.2" y1="537.7" x2="133.3" y2="540.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="148.2" y1="550.7" x2="144.5" y2="554.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="118.7" y1="511.6" x2="114.4" y2="514.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="129.4" y1="527.5" x2="125.4" y2="530.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-secrets">
-      <line x1="177.1" y1="435.8" x2="92.1" y2="471.0" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="183.6" y1="449.9" x2="101.6" y2="491.7" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="91.0" y1="454.1" x2="86.3" y2="455.8" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="99.6" y1="475.9" x2="95.1" y2="478.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-sso">
-      <line x1="164.8" y1="393.2" x2="74.1" y2="408.6" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="168.7" y1="411.2" x2="79.9" y2="435.1" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="76.8" y1="391.9" x2="71.8" y2="392.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="81.2" y1="419.3" x2="76.3" y2="420.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-ux">
-      <line x1="162.3" y1="348.9" x2="70.5" y2="343.7" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="162.3" y1="370.4" x2="70.4" y2="375.2" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="76.8" y1="328.1" x2="71.8" y2="327.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="75.0" y1="360.0" x2="70.0" y2="360.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="82.1" y1="296.6" x2="77.3" y2="295.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="76.6" y1="330.2" x2="71.6" y2="329.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="91.0" y1="265.9" x2="86.3" y2="264.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="81.2" y1="300.7" x2="76.3" y2="299.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+      </g>
+    </g>
+    <g class="rf-platform" data-repo="cx-platform-shell">
+      <line x1="175.2" y1="289.0" x2="89.3" y2="256.1" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <g class="rf-module">
+        <line x1="99.6" y1="244.1" x2="95.1" y2="242.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
     <g class="rf-platform" data-repo="cx-platform-agent">
-      <line x1="186.7" y1="264.2" x2="106.2" y2="219.7" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
+      <line x1="193.9" y1="252.2" x2="116.8" y2="202.1" stroke="#1a1812" stroke-width="0.5" style="stroke:var(--ink, #1a1812)"/>
       <g class="rf-module">
-        <line x1="118.7" y1="208.4" x2="114.4" y2="205.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="129.4" y1="192.5" x2="125.4" y2="189.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="137.2" y1="182.3" x2="133.3" y2="179.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="148.2" y1="169.3" x2="144.5" y2="166.0" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="158.5" y1="158.5" x2="154.9" y2="154.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="169.3" y1="148.2" x2="166.0" y2="144.5" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="182.3" y1="137.2" x2="179.2" y2="133.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="192.5" y1="129.4" x2="189.5" y2="125.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="208.4" y1="118.7" x2="205.7" y2="114.4" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="217.5" y1="113.2" x2="215.0" y2="108.9" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="236.3" y1="103.2" x2="234.2" y2="98.7" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="244.1" y1="99.6" x2="242.0" y2="95.1" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="265.9" y1="91.0" x2="264.2" y2="86.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="271.9" y1="88.9" x2="270.4" y2="84.2" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
       <g class="rf-module">
-        <line x1="296.6" y1="82.1" x2="295.5" y2="77.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
+        <line x1="300.7" y1="81.2" x2="299.7" y2="76.3" stroke="#1a1812" stroke-width="0.9" style="stroke:var(--ink, #1a1812)"/>
       </g>
     </g>
   </g>
@@ -712,7 +762,7 @@
   <text x="526.2" y="572.8" transform="rotate(-52 526.2 572.8)" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7.5" letter-spacing="1.2" fill="#b3400f" style="fill:var(--accent, #b3400f)">NEVER OUTWARD</text>
   <g transform="rotate(-6 604 668)">
     <rect x="514" y="646" width="180" height="44" fill="#f7f4ea" stroke="#b3400f" stroke-width="1.7" style="fill:var(--paper, #f7f4ea);stroke:var(--accent, #b3400f)"/>
-    <text x="604" y="664" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="2" fill="#b3400f" style="fill:var(--accent, #b3400f)">92 MODULES · 25 REPOSITORIES</text>
+    <text x="604" y="664" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="9.5" font-weight="600" letter-spacing="2" fill="#b3400f" style="fill:var(--accent, #b3400f)">102 MODULES · 25 REPOSITORIES</text>
     <text x="604" y="680" text-anchor="middle" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" letter-spacing="1.2" fill="#b3400f" style="fill:var(--accent, #b3400f)">82 DIRECTIVES · MACHINE-CHECKED IMPORTS</text>
   </g>
   <text x="24" y="700" font-family="IBM Plex Mono, ui-monospace, SFMono-Regular, Menlo, monospace" font-size="7" letter-spacing="1" fill="#6e6754" style="fill:var(--faint, #6e6754)">DRAWN FROM registry/modules.cxd AND registry/repos.cxd WHEN THIS PAGE WAS BUILT</text>
@@ -730,14 +780,14 @@
 <footer class="title-block">
   <div class="tb-cell tb-project"><span>Project</span><b>CX — one language, data format to platform</b></div>
   <div class="tb-cell"><span>Drawing</span><b>Home</b></div>
-  <div class="tb-cell"><span>Rev</span><b>0.18.0-pre.1</b></div>
+  <div class="tb-cell"><span>Rev</span><b>0.18.0</b></div>
   <div class="tb-cell"><span>Checked by</span><b class="tb-accent">The compiler</b></div>
   <div class="tb-cell"><span>Issued</span><b>cxhome.org</b></div>
 </footer>
-<script src="highlight/highlight.js?v=0.18.0-pre.1" defer></script>
-<script src="search-index.js?v=0.18.0-pre.1" defer></script>
-<script src="search/search.js?v=0.18.0-pre.1" defer></script>
-<script src="wasm/cxlib.js?v=0.18.0-pre.1" defer></script>
+<script src="highlight/highlight.js?v=0.18.0" defer></script>
+<script src="search-index.js?v=0.18.0" defer></script>
+<script src="search/search.js?v=0.18.0" defer></script>
+<script src="wasm/cxlib.js?v=0.18.0" defer></script>
 <script>
 // Runs once the deferred scripts above (the engine loader among them) have executed.
 document.addEventListener('DOMContentLoaded', function () {

@@ -1,0 +1,3 @@
+[?lib 'cx-platform/journal' as=journal]
+[?let [= $j [$journal:open "file://@DIR@/j" "cx-flow"]]
+  [$journal:append $j [gate-open] {actor: "op" authority: "cli" stream: "gate"}]]

@@ -1,0 +1,145 @@
+# The acts of the repository's own build/gate flow (platform/flow.md §4.16
+# flow 3). ORDINARY command defs — the flow document names them by
+# qualified name and this module is reached through flows/repo-gate.env.cx's
+# [?lib … as=repo], which is what makes them `repo/<def>` in the resolver
+# (flow.md §4.1; `cx flow --env`).
+#
+# Every act is real work: `make` for the toolchain and for a target, the built
+# binary for the verdict. Nothing here simulates anything — a dogfood flow
+# whose acts pretend would grade nothing.
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/env' as=env]
+
+# cat: the module's own string join over one sequence. $concat is n-ary and
+# refuses a single sequence argument (code.md §6.5), and `cat` is no builtin —
+# every refusal message below called a callable that did not exist, so a red
+# toolchain, target or verdict recorded CXER0136 instead of its own cause, and
+# the -jN argv element was that err (cx-private#1698). The dogfood gate carries
+# the same local def for the same reason.
+[?def cat scope=private pure [returns string] ($parts)
+  [$strings:join [?for [in $p $parts] [yield [$string $p]]] '']]
+
+# make-jobs: the -jN argument, defaulted rather than refused, because the
+# flow's own [args …] declaration types this as a string the caller may
+# leave empty.
+[?def make-jobs scope=private pure [returns string] ($jobs)
+  [?let [= $j [$str-trim [$string $jobs]]]
+    [?if [= $j ''] [then '4'] [else $j]]]]
+
+# ── repo/build-toolchain — the pivot act (§4.7) ──────────────────────────
+# `make build-vcx`. A build is the flow's irreversible point: it replaces
+# the artifacts in vcx/target/ and there is no act that puts the previous
+# bytes back, which is why this step carries pivot=true and no
+# [compensates] pairing exists to declare.
+#
+# `build='no'` is the caller saying the toolchain this rev builds is already
+# in hand — make's `-o`. It is an ARGUMENT rather than a `when=` guard on
+# the step because the step is the PIVOT, and a guarded pivot moves the
+# compensation partition at run time while `validate` still reads it
+# statically (see the document's header).
+[?def build-toolchain scope=public impure [effects [subprocess] [read] [write]]
+  [returns element] ($jobs='' $build='')
+  [?if [= [$str-trim [$string $build]] 'no']
+    [then [built target='build-vcx' ran=false reason='--build=no']]
+    [else [?let [= $r [$process:run ('make', [$cat ('-j', [$make-jobs $jobs])], 'build-vcx')]]
+      [?if [= [$string $r@exit-code] '0']
+        [then [built target='build-vcx' ran=true jobs=[$make-jobs $jobs]]]
+        [else [err code='cx-err:CXER0100'
+               message=[$cat ('make build-vcx failed (exit ',
+                              [$string $r@exit-code], '): ',
+                              [$str-trim [$string $r@stderr]])]]]]]]]]
+
+# ── repo/discover-targets — the target set the gate fans out over ────────
+# The set is DERIVED, never a second copy: with --targets=all the targets are
+# the Makefile's own TEST_TARGETS AS MAKE EXPANDS IT, so a target added to the
+# matrix is a target this flow runs without an edit here. An explicit
+# --targets= is the developer's subset ("just these"), and the literal `none`
+# is the EMPTY set — the toolchain and the verdict alone, which is how the
+# dogfood gate exercises the runner without running the matrix inside the
+# matrix.
+#
+# BOTH ENDS ARE SPELLED, `all` and `none`, and neither is inferred from the
+# empty string (cx-private#1688). The empty string used to mean "all of them",
+# but the runner refuses an EMPTY act field before the act runs — an empty
+# field is the one a PERFORMER supplies (CXER4965) — so `--targets=""` could
+# never reach this def, and a set this consequential must be said out loud
+# anyway. An empty set name reaching the def directly is refused by name.
+#
+# `all` ASKS MAKE (REFUTE-1 d01-d03). Reading the `TEST_TARGETS :=` line by
+# hand dropped a continued row (`\`), a `+=` line and an included makefile's
+# rows, and answered zero targets — `none`'s answer — for a tree with no
+# Makefile or no such row. Make itself is the one reader of a Makefile: a
+# one-rule makefile on stdin prints $(TEST_TARGETS) after the real Makefile is
+# read, so the answer is exactly the set `make` would run. No Makefile, a make
+# that fails, or an EMPTY expansion is refused by name — `all` of nothing is
+# not a gate.
+[?def make-test-targets scope=private impure [returns any] ()
+  [?if [not [$io:is-file 'Makefile']]
+    [then [err code='cx-err:CXER0100'
+               message="repo/discover-targets: --targets=all reads the Makefile's TEST_TARGETS, and there is no Makefile in the working directory (cx-private#1688)"]]
+    [else [?let [= $r [$process:run ('make', '-s', '--no-print-directory', '-f', 'Makefile', '-f', '-', 'repo-gate-print-test-targets')
+                         stdin="repo-gate-print-test-targets:\n\t@echo $(TEST_TARGETS)\n"]]
+      [?if [not [= [$string $r@exit-code] '0']]
+        [then [err code='cx-err:CXER0100'
+                   message=[$cat ('repo/discover-targets: make could not expand TEST_TARGETS (exit ', [$string $r@exit-code], '): ',
+                                  [$str-trim [$string $r@stderr]])]]]
+        [else [?let [= $names [$str-split-whitespace [$string $r@stdout]]]
+          [?if [= [$count $names] 0]
+            [then [err code='cx-err:CXER0100'
+                       message="repo/discover-targets: --targets=all, but the Makefile's TEST_TARGETS is EMPTY — spell 'none' for no targets (cx-private#1688)"]]
+            [else $names]]]]]]]]]
+
+[?def discover-targets scope=public impure [effects [read] [subprocess]]
+  [returns element] ($targets='')
+  [?let [= $given [$str-trim [$string $targets]]]
+    [?if [= $given '']
+      [then [err code='cx-err:CXER0100'
+                 message="repo/discover-targets: the target set is EMPTY — spell it: 'all' (the Makefile's TEST_TARGETS), 'none' (no targets) or the target names (cx-private#1688)"]]
+      [else
+        [?let [= $names [?if [= $given 'none'] [then ()]
+                          [else [?if [= $given 'all'] [then [$make-test-targets]]
+                                  [else [$str-split-whitespace $given]]]]]]
+          [?match $names
+            [case [err$e] $names]
+            [else [?element 'targets' count=[$string [$count $names]]
+                    [?for [in $n $names] [yield [?element 'target' $n]]]]]]]]]]]
+
+# ── repo/target — one target of the matrix ───────────────────────────────
+# One `map` child run per target (§4.12), bounded by the document's
+# max-parallel=. A failed target is an [err …] value, which tolerate=0 turns into
+# the map's failure and the gate's.
+[?def target scope=public impure [effects [subprocess] [read] [write]]
+  [returns element] ($name='' $jobs='')
+  [?let [= $target [$str-trim [$string $name]]]
+    [?if [= $target '']
+      [then [err code='cx-err:CXER0100' message='repo/target: no target name']]
+      [else [?let [= $r [$process:run ('make', [$cat ('-j', [$make-jobs $jobs])], $target)]]
+        [?if [= [$string $r@exit-code] '0']
+          [then [target-passed name=$target]]
+          [else [err code='cx-err:CXER0100'
+                 message=[$cat ('target ', $target, ' failed (exit ',
+                                [$string $r@exit-code], ')')]]]]]]]]]
+
+# ── repo/verdict — the gate's evidence row ───────────────────────────────
+# The rev the gate ran at and the identity of the binary it ran with, read
+# off the artifact rather than asserted: a verdict that names no artifact
+# is a belief. The artifact is the tree's own build, `vcx/target/cx`, where
+# the repository builds one; a repository that ships a PACKAGE builds no
+# binary (this one — cx-platform-flow — among them), and there the binary
+# the gate ran with IS the toolchain the rev was graded by, so the verdict
+# reads the running executable's own path (`env:executable-path`) rather
+# than failing on a file the tree never had (cx-private#1688, measured
+# 2026-09-27: `--targets=none --build=no` failed here once #12 let it run).
+[?def verdict scope=public impure [effects [subprocess] [read] [env]]
+  [returns element] ($rev='')
+  [?let [= $bin [?if [$io:exists 'vcx/target/cx'] [then 'vcx/target/cx'] [else [$env:executable-path]]]]
+        [= $r [$process:run ($bin, '--version')]]
+    [?if [not [= [$string $r@exit-code] '0']]
+      [then [err code='cx-err:CXER0100'
+             message=[$cat ('repo/verdict: ', $bin, ' --version exited ',
+                            [$string $r@exit-code],
+                            ' — there is no artifact to stand behind')]]]
+      [else [verdict rev=[$str-trim [$string $rev]]
+                     cx=[$str-trim [$first [$strings:split [$string $r@stdout] "\n"]]]]]]]]

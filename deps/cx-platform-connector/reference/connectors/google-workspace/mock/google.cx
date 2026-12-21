@@ -1,0 +1,595 @@
+# reference/connectors/google-workspace/mock/google.cx — the network-free lane's
+# Google: Sheets v4, the two Drive v3 calls the Sheets rung needs, and the
+# OAuth token endpoint a service account presents its assertion to
+# (cx-platform-connector#35; owner 2026-10-21, G-2 (a)).
+#
+# Written from Google's published discovery documents (sheets v4, drive v3):
+# the request shapes, the answers' shapes, the error body
+# `{"error": {"code", "message", "status"}}` and the 429 RESOURCE_EXHAUSTED a
+# quota answers (with no Retry-After — Google sends none). The first
+# credentialed run against the CI project records the real answers beside this
+# mock, and the lane replays both; a field this mock got wrong shows up as a
+# diff on that run.
+#
+#   POST /token                                RFC 7523 §2.1: the assertion is
+#                                              VERIFIED under the account's
+#                                              public key (the half of the
+#                                              GW_KEY_FILE it was issued),
+#                                              its aud must be this endpoint and
+#                                              its scope must name spreadsheets
+#   POST /v4/spreadsheets                      spreadsheets.create
+#   GET  /v4/spreadsheets/{id}?includeGridData spreadsheets.get, the grid
+#   POST /v4/spreadsheets/{id}:batchUpdate     updateCells, addSheet
+#   POST /v4/spreadsheets/{id}/values/{r}:append  values.append (RAW, INSERT_ROWS);
+#                                              the FIRST append answers 429
+#   POST /drive/v3/files/{id}/permissions      permissions.create
+#   DELETE /drive/v3/files/{id}                files.delete (204)
+#   POST /upload/drive/v3/files                files.create, uploadType=media: the
+#                                              body's octets, named "Untitled"
+#   PATCH /drive/v3/files/{id}                 files.update: the metadata (name)
+#   GET  /drive/v3/files?q=                    files.list: `name = '…'` and
+#                                              `name contains '…'`, ONE file a
+#                                              page so a walk crosses pages
+#                                              (nextPageToken -> pageToken)
+#   GET  /drive/v3/files/{id}?alt=media        the octets, unchanged
+#   GET  /drive/v3/files/{id}/export           a Sheet as xlsx (cx-stdlib/xlsx's
+#                                              emit over the stored grid)
+#   POST /v1/documents                         documents.create
+#   GET  /v1/documents/{id}                    documents.get: body.content with
+#                                              Google's index layout (a section
+#                                              break at 0, a paragraph its text
+#                                              and newline, a table one for its
+#                                              start, one per row, one per cell
+#                                              and the cell's paragraph)
+#   POST /v1/documents/{id}:batchUpdate        insertText, updateParagraphStyle,
+#                                              insertTable (a newline before it)
+#   GET  /__ping__  /__counts__                readiness; the mints and the appends
+#
+# A cell is stored as the API answers it: userEnteredValue becomes the
+# effectiveValue and userEnteredFormat the effectiveFormat, which is what Sheets
+# does for a literal (no formula is evaluated here, and none is written: text is
+# stringValue). State lives in files under GW_STATE, one JSON document per
+# spreadsheet, because the scenario drives the mock from a second process.
+#
+# Run (scenario/run.sh does this):
+#   GW_PORT=8811 GW_STATE=<dir> GW_KEY_FILE=<json> cx --allow-read \
+#     --allow-write --allow-env --allow-clock --allow-net=127.0.0.1:8811 mock/google.cx
+
+[?lib 'cx-stdlib/io'     as=io]
+[?lib 'cx-stdlib/env'    as=env]
+[?lib 'cx-stdlib/path'   as=path]
+[?lib 'cx-stdlib/bytes'  as=bytes]
+[?lib 'cx-stdlib/json'   as=json]
+[?lib 'cx-stdlib/url'    as=url]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/time'   as=time]
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/xlsx'   as=xlsx]
+[?lib 'cx-stdlib/format' as=format]
+[?lib '../google-workspace.cx' as=gw]
+
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+[?def gw-state scope=private impure [effects [read] [env]] [returns string] ()
+  [?else [$env:var "GW_STATE"] "/tmp/cx-gw-mock"]]
+
+[?def gw-port scope=private impure [effects [read] [env]] [returns int] ()
+  [?let [= $s [?else [$env:var "GW_PORT"] "8811"]]
+    [?match [$str-to-int $s] [case [err] 8811] [else [$str-to-int $s]]]]]
+
+[?def gw-token-url scope=private impure [effects [read] [env]] [returns string] ()
+  [$concat "http://127.0.0.1:" [$concat [$string [$gw-port]] "/token"]]]
+
+[?def gw-count scope=private impure [effects [read] [env]] [returns int] ($name::string)
+  [?let [= $cur [?match [$io:read-file [$path:join [$gw-state] $name]] [case [err] "0"] [else [$io:read-file [$path:join [$gw-state] $name]]]]]
+    [?match [$str-to-int [$str-trim $cur]] [case [err] 0] [else [$str-to-int [$str-trim $cur]]]]]]
+
+[?def gw-bump scope=private impure [effects [read] [write] [env]] [returns int] ($name::string)
+  [?let [= $n [$gw-count $name]]
+        [= $_ [$io:write-file [$path:join [$gw-state] $name] [$string [+ $n 1]]]]
+    $n]]
+
+[?def gw-json scope=private pure [returns element] ($status::int $body::string)
+  [response status=$status
+    [headers [header name="Content-Type" value="application/json; charset=UTF-8"]]
+    [body $body]]]
+
+# The error body of Google's APIs: {"error": {"code", "message", "status"}}.
+[?def gw-error scope=private pure [returns element] ($code::int $status::string $message::string)
+  [$gw-json $code [$json:emit {error: {code: $code, message: $message, status: $status}}]]]
+
+[?def gw-header scope=private pure [returns string] ($req $name::string)
+  [?let [= $want [$strings:lower $name]]
+        [= $hits [?for [in $h $req/headers/*] [where [= [$strings:lower [$string $h@name]] $want]] [yield [$string $h@value]]]]
+    [?if [$exists $hits] [then [$first $hits]] [else ""]]]]
+
+[?def gw-query scope=private pure [returns string] ($req $name::string)
+  [?let [= $hits [?for [in $q $req/query-params/*] [where [= [$name $q] $name]] [yield $q]]]
+    [?if [= [$count $hits] 0] [then ""] [else [$str-trim [$string [$first $hits]]]]]]]
+
+[?def gw-authed scope=private pure [returns bool] ($req)
+  [= [$gw-header $req "Authorization"] "Bearer gw-token"]]
+
+[?def gw-unauthenticated scope=private pure [returns element] ()
+  [$gw-error 401 "UNAUTHENTICATED" "Request had invalid authentication credentials. Expected OAuth 2 access token, login cookie or other valid authentication credential."]]
+
+[?def gw-get scope=private pure [returns any] ($m $k::string)
+  [?if [?match $m [case $q::map true] [else false]]
+    [then [?if [$map-contains $m $k] [then [$map-get $m $k]] [else ()]]] [else ()]]]
+
+# ── the token endpoint: RFC 7523 §2.1, verified ─────────────────────────────
+[?def gw-form scope=private pure [returns map] ($text::string)
+  [?reduce [?to-sequence [$str-split $text "&"]]
+    [using [?fn ($m $kv) [?let [= $p [$str-split $kv "="]]
+                           [?if [< [$count $p] 2] [then $m]
+                             [else [$map-put $m [$url:decode [$first $p]] [$url:decode [$nth $p 2]]]]]]]]
+    [init {}]]]
+
+[?def gw-mint scope=private impure [effects [read] [write] [env] [clock]] [returns element] ($req)
+  [?let [= $f [$gw-form [$body-text $req/body]]]
+        [= $k [$crypto:private-key-from-pem [$string [$map-get [$json:parse [?else [$env:var "GW_KEY_FILE"] "{}"]] "private_key"]]]]
+    [?if [not [= [$gw-get $f "grant_type"] "urn:ietf:params:oauth:grant-type:jwt-bearer"]]
+      [then [$gw-json 400 "{\"error\":\"unsupported_grant_type\",\"error_description\":\"Invalid grant_type: \"}"]]
+      [else [?let [= $c [$crypto:jwt-verify [$string [$gw-get $f "assertion"]] [rsa-public-key n=$k@n e=$k@e] [$time:now] {expected-aud: [$gw-token-url]}]]
+        [?if [?match $c [case [err] true] [else false]]
+          [then [$gw-json 400 "{\"error\":\"invalid_grant\",\"error_description\":\"Invalid JWT Signature.\"}"]]
+          [else [?if [not [$str-contains [$string [$crypto:claim $c "scope"]] "/auth/spreadsheets"]]
+            [then [$gw-json 400 "{\"error\":\"invalid_scope\",\"error_description\":\"The assertion names no Sheets scope.\"}"]]
+            [else [?let [= $_ [$gw-bump "mints"]]
+              [$gw-json 200 "{\"access_token\":\"gw-token\",\"expires_in\":3599,\"token_type\":\"Bearer\"}"]]]]]]]]]]]
+
+# ── spreadsheets as files ───────────────────────────────────────────────────
+[?def gw-file scope=private impure [effects [read] [env]] [returns string] ($id::string)
+  [$path:join [$gw-state] [$concat "sheet-" [$concat $id ".json"]]]]
+
+[?def gw-load scope=private impure [effects [read] [env]] [returns any] ($id::string)
+  [?match [$io:read-file [$gw-file $id]] [case [err] ()] [else [$json:parse [$io:read-file [$gw-file $id]]]]]]
+
+[?def gw-save scope=private impure [effects [read] [write] [env]] [returns any] ($id::string $doc)
+  [$io:write-file [$gw-file $id] [$json:emit $doc]]]
+
+[?def gw-create scope=private impure [effects [read] [write] [env]] [returns element] ($req)
+  [?let [= $in [$json:parse [$body-text $req/body]]]
+        [= $n [$gw-bump "created"]]
+        [= $id [$concat "1gwMock" [$string [+ $n 1]]]]
+        [= $title [?let [= $t [$gw-get [$gw-get $in "properties"] "title"]] [?if [= $t ()] [then "Untitled spreadsheet"] [else $t]]]]
+        [= $doc {spreadsheetId: $id, properties: {title: $title, locale: "en_US", timeZone: "Etc/GMT"},
+                 sheets: ({properties: {sheetId: 0, title: "Sheet1", index: 0, sheetType: "GRID", gridProperties: {rowCount: 1000, columnCount: 26}}, rows: [?to-array ()]}),
+                 spreadsheetUrl: [$concat "https://docs.google.com/spreadsheets/d/" [$concat $id "/edit"]]}]
+        [= $_ [$gw-save $id $doc]]
+    [$gw-json 200 [$json:emit {spreadsheetId: $id, properties: [$map-get $doc "properties"],
+                               sheets: ({properties: {sheetId: 0, title: "Sheet1", index: 0, sheetType: "GRID", gridProperties: {rowCount: 1000, columnCount: 26}}}),
+                               spreadsheetUrl: [$map-get $doc "spreadsheetUrl"]}]]]]
+
+# a cell as stored: the effective value and format the entered ones become
+[?def gw-effective scope=private pure [returns map] ($c)
+  [?let [= $v [$gw-get $c "userEnteredValue"]]
+        [= $f [$gw-get $c "userEnteredFormat"]]
+    [?if [= $v ()] [then {}]
+      [else [?if [= $f ()] [then {userEnteredValue: $v, effectiveValue: $v}]
+        [else {userEnteredValue: $v, effectiveValue: $v, userEnteredFormat: $f, effectiveFormat: $f}]]]]]]
+
+# set-row — row r of $rows (0-based) with $cells written from column c.
+[?def gw-cell-at scope=private pure [returns any] ($row $i::int)
+  [?if [< $i [$count $row]] [then [$nth $row [+ $i 1]]] [else {}]]]
+
+[?def gw-write-row scope=private pure [returns any] ($row $c::int $cells)
+  [?let [= $w [?if [> [+ $c [$count $cells]] [$count $row]] [then [+ $c [$count $cells]]] [else [$count $row]]]]
+    [?to-array [?for [in $i [?to-sequence [$range 0 [- $w 1]]]]
+                 [yield [?if [and [>= $i $c] [< $i [+ $c [$count $cells]]]]
+                          [then [$gw-effective [$nth $cells [+ [- $i $c] 1]]]]
+                          [else [$gw-cell-at $row $i]]]]]]]]
+
+[?def gw-write-rows scope=private pure [returns any] ($rows $r::int $c::int $new)
+  [?let [= $h [?if [> [+ $r [$count $new]] [$count $rows]] [then [+ $r [$count $new]]] [else [$count $rows]]]]
+    [?to-array [?for [in $i [?to-sequence [$range 0 [- $h 1]]]]
+                 [yield [?let [= $old [?if [< $i [$count $rows]] [then [$nth $rows [+ $i 1]]] [else [?to-array ()]]]]
+                   [?if [and [>= $i $r] [< $i [+ $r [$count $new]]]]
+                     [then [$gw-write-row $old $c [?let [= $vs [$gw-get [$nth $new [+ [- $i $r] 1]] "values"]] [?if [= $vs ()] [then [?to-array ()]] [else $vs]]]]]
+                     [else $old]]]]]]]]
+
+[?def gw-sheet-index scope=private pure [returns int] ($doc $sheet-id)
+  [?let [= $hits [?for [in $i [?to-sequence [$range 1 [$count [$map-get $doc "sheets"]]]]]
+                   [where [= [$gw-get [$gw-get [$nth [$map-get $doc "sheets"] $i] "properties"] "sheetId"] $sheet-id]]
+                   [yield $i]]]
+    [?if [= [$count $hits] 0] [then 0] [else [$first $hits]]]]]
+
+[?def gw-put-sheet scope=private pure [returns map] ($doc $i::int $sheet)
+  [$map-put $doc "sheets"
+    [?to-sequence [?for [in $k [?to-sequence [$range 1 [$count [$map-get $doc "sheets"]]]]]
+      [yield [?if [= $k $i] [then $sheet] [else [$nth [$map-get $doc "sheets"] $k]]]]]]]]
+
+# A sheet's grid (gridProperties): Google refuses an updateCells that reaches past it —
+# `Attempting to write row: N, beyond the last requested row of: M` — and an appendDimension
+# grows it, as values.append's INSERT_ROWS does; a new sheet's grid is 1000 rows by 26 columns.
+[?def gw-grid-of scope=private pure [returns any] ($sh $k::string $dflt::int)
+  [?else [$gw-get [$gw-get [$gw-get $sh "properties"] "gridProperties"] $k] $dflt]]
+
+[?def gw-put-grid scope=private pure [returns map] ($sh $rows::int $cols::int)
+  [$map-put $sh "properties" [$map-put [$gw-get $sh "properties"] "gridProperties" {rowCount: $rows, columnCount: $cols}]]]
+
+[?def gw-widest scope=private pure [returns int] ($new)
+  [?reduce [?to-sequence $new] [using [?fn ($m $r) [?let [= $vs [$gw-get $r "values"]] [= $n [?if [= $vs ()] [then 0] [else [$count $vs]]]] [?if [> $n $m] [then $n] [else $m]]]]] [init 0]]]
+
+# one batchUpdate request -> (the document after it, its reply), or {error: text}
+[?def gw-apply-one scope=private pure [returns any] ($doc $rq)
+  [?if [$map-contains $rq "updateCells"]
+    [then [?let [= $u [$map-get $rq "updateCells"]]
+                [= $st [$gw-get $u "start"]]
+                [= $i [$gw-sheet-index $doc [$gw-get $st "sheetId"]]]
+                [= $sh [$nth [$map-get $doc "sheets"] $i]]
+                [= $r0 [?else [$gw-get $st "rowIndex"] 0]]
+                [= $c0 [?else [$gw-get $st "columnIndex"] 0]]
+                [= $new [$gw-get $u "rows"]]
+                [= $gr [$gw-grid-of $sh "rowCount" 1000]]
+                [= $gc [$gw-grid-of $sh "columnCount" 26]]
+      [?if [> [+ $r0 [$count $new]] $gr]
+        [then {error: [$concat "updateCells: Attempting to write row: " [$concat [$string [+ $r0 [- [$count $new] 1]]] [$concat ", beyond the last requested row of: " [$string [- $gr 1]]]]]}]
+        [else [?if [> [+ $c0 [$gw-widest $new]] $gc]
+          [then {error: [$concat "updateCells: Attempting to write column: " [$concat [$string [+ $c0 [- [$gw-widest $new] 1]]] [$concat ", beyond the last requested column of: " [$string [- $gc 1]]]]]}]
+          [else {doc: [$gw-put-sheet $doc $i [$map-put $sh "rows" [$gw-write-rows [$map-get $sh "rows"] $r0 $c0 $new]]], reply: {}}]]]]]]
+    [else [?if [$map-contains $rq "appendDimension"]
+      [then [?let [= $a [$map-get $rq "appendDimension"]]
+                  [= $i [$gw-sheet-index $doc [$gw-get $a "sheetId"]]]
+                  [= $sh [$nth [$map-get $doc "sheets"] $i]]
+                  [= $gr [$gw-grid-of $sh "rowCount" 1000]]
+                  [= $gc [$gw-grid-of $sh "columnCount" 26]]
+                  [= $n [?else [$gw-get $a "length"] 0]]
+                  [= $rowsd [= [$string [$gw-get $a "dimension"]] "ROWS"]]
+        {doc: [$gw-put-sheet $doc $i [$gw-put-grid $sh [?if $rowsd [then [+ $gr $n]] [else $gr]] [?if $rowsd [then $gc] [else [+ $gc $n]]]]], reply: {}}]]
+    [else [?if [$map-contains $rq "addSheet"]
+      [then [?let [= $p [$gw-get [$map-get $rq "addSheet"] "properties"]]
+                  [= $n [$count [$map-get $doc "sheets"]]]
+                  [= $props {sheetId: [* $n 1000], title: [?else [$gw-get $p "title"] [$concat "Sheet" [$string [+ $n 1]]]], index: $n, sheetType: "GRID", gridProperties: {rowCount: 1000, columnCount: 26}}]
+        {doc: [$map-put $doc "sheets" ([?splice [$map-get $doc "sheets"]], {properties: $props, rows: [?to-array ()]})],
+         reply: {addSheet: {properties: $props}}}]]
+      [else {doc: $doc, reply: {}}]]]]]]]
+
+[?def gw-batch-update scope=private impure [effects [read] [write] [env]] [returns element] ($req $id::string)
+  [?let [= $doc [$gw-load $id]]
+    [?if [= $doc ()] [then [$gw-error 404 "NOT_FOUND" "Requested entity was not found."]]
+      [else [?let [= $in [$json:parse [$body-text $req/body]]]
+                  [= $out [?reduce [?to-sequence [$map-get $in "requests"]]
+                            [using [?fn ($acc $rq)
+                              [?if [!= [$map-get $acc "error"] ""] [then $acc]
+                                [else [?let [= $r [$gw-apply-one [$map-get $acc "doc"] $rq]]
+                                  [?if [$map-contains $r "error"]
+                                    [then [$map-put $acc "error" [$concat "Invalid requests[" [$concat [$string [$map-get $acc "at"]] [$concat "]." [$map-get $r "error"]]]]]]
+                                    [else {doc: [$map-get $r "doc"], replies: ([?splice [$map-get $acc "replies"]], [$map-get $r "reply"]),
+                                           error: "", at: [+ [$map-get $acc "at"] 1]}]]]]]]]
+                            [init {doc: $doc, replies: (), error: "", at: 0}]]]
+        [?if [!= [$map-get $out "error"] ""] [then [$gw-error 400 "INVALID_ARGUMENT" [$map-get $out "error"]]]
+          [else [?let [= $_ [$gw-save $id [$map-get $out "doc"]]]
+            [$gw-json 200 [$json:emit {spreadsheetId: $id, replies: [?to-array [$map-get $out "replies"]]}]]]]]]]]]]
+
+# values.append, RAW: a number stays a number, text stays text, a bool a bool
+[?def gw-raw-cell scope=private pure [returns map] ($v)
+  [?match $v
+    [case $b::bool {userEnteredValue: {boolValue: $b}}]
+    [case $s::string {userEnteredValue: {stringValue: $s}}]
+    [case null {}]
+    [else {userEnteredValue: {numberValue: $v}}]]]
+
+[?def gw-append scope=private impure [effects [read] [write] [env]] [returns element] ($req $id::string $range::string)
+  [?let [= $doc [$gw-load $id]]
+    [?if [= $doc ()] [then [$gw-error 404 "NOT_FOUND" "Requested entity was not found."]]
+      [else [?if [< [$gw-bump "appends"] 1]
+        [then [$gw-error 429 "RESOURCE_EXHAUSTED" "Quota exceeded for quota metric 'Write requests' and limit 'Write requests per minute per user' of service 'sheets.googleapis.com'."]]
+        [else [?let [= $in [$json:parse [$body-text $req/body]]]
+                    [= $sh [$nth [$map-get $doc "sheets"] 1]]
+                    [= $at [$count [$map-get $sh "rows"]]]
+                    [= $new [?to-array [?for [in $r [$map-get $in "values"]] [yield {values: [?to-array [?for [in $v $r] [yield [$gw-raw-cell $v]]]]}]]]]
+                    [= $grown [?let [= $h [+ $at [$count $new]]] [= $gr [$gw-grid-of $sh "rowCount" 1000]]
+                                [?if [> $h $gr] [then [$gw-put-grid $sh $h [$gw-grid-of $sh "columnCount" 26]]] [else $sh]]]]
+                    [= $_ [$gw-save $id [$gw-put-sheet $doc 1 [$map-put $grown "rows" [$gw-write-rows [$map-get $sh "rows"] $at 0 $new]]]]]
+          [$gw-json 200 [$json:emit {spreadsheetId: $id, tableRange: $range,
+                                     updates: {spreadsheetId: $id, updatedRows: [$count $new],
+                                               updatedCells: [?reduce [?to-sequence [$map-get $in "values"]] [using [?fn ($m $r) [+ $m [$count $r]]]] [init 0]]}}]]]]]]]]]
+
+# spreadsheets.get with includeGridData: every sheet's title and grid as
+# rowData, each cell its effectiveValue and (when it has one) effectiveFormat
+[?def gw-grid-cell scope=private pure [returns map] ($c)
+  [?let [= $e [$gw-get $c "effectiveValue"]]
+        [= $f [$gw-get $c "effectiveFormat"]]
+    [?if [= $e ()] [then {}]
+      [else [?if [= $f ()] [then {effectiveValue: $e}]
+        [else {effectiveValue: $e, effectiveFormat: $f}]]]]]]
+
+[?def gw-grid-row scope=private pure [returns map] ($r)
+  {values: [?to-array [?for [in $c $r] [yield [$gw-grid-cell $c]]]]}]
+
+# spreadsheets.get answers only the sheets its `ranges=` names (a range's sheet is the part
+# before `!`), and every sheet when it names none — as Google does
+[?def gw-get-grid scope=private impure [effects [read] [env]] [returns element] ($id::string $range::string)
+  [?let [= $doc [$gw-load $id]]
+        [= $want [?if [$str-contains $range "!"] [then [$first [$str-split $range "!"]]] [else $range]]]
+    [?if [= $doc ()] [then [$gw-error 404 "NOT_FOUND" "Requested entity was not found."]]
+      [else [$gw-json 200 [$json:emit {sheets: [?to-array [?for [in $sh [$map-get $doc "sheets"]]
+              [where [or [= $want ""] [= [$string [$map-get [$map-get $sh "properties"] "title"]] $want]]]
+              [yield {properties: {title: [$map-get [$map-get $sh "properties"] "title"]},
+                      data: ({rowData: [?to-array [?for [in $r [$map-get $sh "rows"]] [yield [$gw-grid-row $r]]]]})}]]]}]]]]]]
+
+
+# ── Drive files: an upload's octets and its metadata ────────────────────────
+[?def gw-meta-file scope=private impure [effects [read] [env]] [returns string] ($id::string)
+  [$path:join [$gw-state] [$concat "file-" [$concat $id ".json"]]]]
+
+[?def gw-bin-file scope=private impure [effects [read] [env]] [returns string] ($id::string)
+  [$path:join [$gw-state] [$concat "file-" [$concat $id ".bin"]]]]
+
+[?def gw-meta scope=private impure [effects [read] [env]] [returns any] ($id::string)
+  [?match [$io:read-file [$gw-meta-file $id]] [case [err] ()] [else [$json:parse [$io:read-file [$gw-meta-file $id]]]]]]
+
+[?def gw-upload scope=private impure [effects [read] [write] [env]] [returns element] ($req)
+  [?if [not [$gw-authed $req]] [then [$gw-unauthenticated]]
+    [else [?let [= $n [$gw-bump "uploads"]]
+                [= $id [$concat "1gwFile" [$string [+ $n 1]]]]
+                [= $raw [?if [= [$kind-of $req/body/node()] :bytes] [then $req/body/node()] [else [$bytes:from-string-utf8 [$string $req/body]]]]]
+                [= $_b [$io:write-file-bytes [$gw-bin-file $id] $raw]]
+                [= $meta {id: $id, name: "Untitled", mimeType: "application/octet-stream", size: [$string [$bytes:length $raw]]}]
+                [= $_m [$io:write-file [$gw-meta-file $id] [$json:emit $meta]]]
+      [$gw-json 200 [$json:emit {id: $id, name: "Untitled", size: [$map-get $meta "size"]}]]]]]]
+
+[?def gw-rename scope=private impure [effects [read] [write] [env]] [returns element] ($req $id::string)
+  [?let [= $m [$gw-meta $id]]
+    [?if [= $m ()] [then [$gw-error 404 "NOT_FOUND" [$concat "File not found: " [$concat $id "."]]]]
+      [else [?let [= $in [$json:parse [$body-text $req/body]]]
+                  [= $m2 [$map-put $m "name" [?else [$gw-get $in "name"] [$map-get $m "name"]]]]
+                  [= $_ [$io:write-file [$gw-meta-file $id] [$json:emit $m2]]]
+        [$gw-json 200 [$json:emit {id: $id, name: [$map-get $m2 "name"]}]]]]]]]
+
+# the files a list sees: every upload's metadata, then every spreadsheet, in
+# the state directory's order (an id's order of creation)
+[?def gw-all-files scope=private impure [effects [read] [env]] [returns any] ()
+  [?let [= $names [?match [$io:list-dir [$gw-state]] [case [err] ()] [else [$io:list-dir [$gw-state]]]]]
+        [= $ups [?for [in $f $names] [where [and [$str-starts-with [$string $f] "file-"] [$str-ends-with [$string $f] ".json"]]]
+                  [yield [$json:parse [$io:read-file [$path:join [$gw-state] [$string $f]]]]]]]
+        [= $sheets [?for [in $f $names] [where [$str-starts-with [$string $f] "sheet-"]]
+                     [yield [?let [= $d [$json:parse [$io:read-file [$path:join [$gw-state] [$string $f]]]]]
+                              {id: [$map-get $d "spreadsheetId"], name: [$map-get [$map-get $d "properties"] "title"],
+                               mimeType: "application/vnd.google-apps.spreadsheet"}]]]]
+    ([?splice $ups], [?splice $sheets])]]
+
+[?def gw-matches scope=private pure [returns bool] ($m $q::string)
+  [?if [= $q ""] [then true]
+    [else [?let [= $n [$string [$map-get $m "name"]]]
+      [?if [$str-starts-with $q "name = '"] [then [= $q [$concat "name = '" [$concat $n "'"]]]]
+        [else [?if [$str-starts-with $q "name contains '"]
+          [then [$str-contains $n [$str-trim-chars [$str-replace $q "name contains '" ""] "'"]]]
+          [else true]]]]]]]]
+
+[?def gw-list scope=private impure [effects [read] [env]] [returns element] ($req)
+  [?if [not [$gw-authed $req]] [then [$gw-unauthenticated]]
+    [else [?let [= $q [$gw-query $req "q"]]
+                [= $hits [?to-sequence [?for [in $m [$gw-all-files]] [where [$gw-matches $m $q]] [order-by [$string [$map-get $m "name"]]] [yield $m]]]]
+                [= $at [?let [= $t [$gw-query $req "pageToken"]] [?if [= $t ""] [then 0] [else [$str-to-int $t]]]]]
+                [= $size [?let [= $z [$gw-query $req "pageSize"]] [?if [= $z ""] [then 100] [else [$str-to-int $z]]]]]
+                [= $page [?to-array [?for [in $i [?to-sequence [$range 1 [$count $hits]]]] [where [and [> $i $at] [<= $i [+ $at $size]]]] [yield [$nth $hits $i]]]]]
+      [$gw-json 200 [$json:emit [?if [> [$count $hits] [+ $at $size]]
+                                  [then {files: $page, nextPageToken: [$string [+ $at $size]]}]
+                                  [else {files: $page}]]]]]]]]
+
+# a Sheet's stored grid as a workbook map, emitted as xlsx
+[?def gw-xlsx-of scope=private impure [effects [read] [env]] [returns any] ($doc)
+  [?let [= $sheets [?for [in $sh [$map-get $doc "sheets"]]
+                     [yield {name: [$map-get [$map-get $sh "properties"] "title"],
+                             rows: [?to-sequence [?for [in $row [$gw:rows-of {sheets: ({data: ({rowData: [?to-array [?for [in $r [$map-get $sh "rows"]] [yield [$gw-grid-row $r]]]]})})}]]
+                                     [yield [?to-array [?for [in $v $row] [yield [?match $v [case $n::int [* $n 1.0e0]] [else $v]]]]]]]]}]]]
+    [$xlsx:emit {sheets: [?to-sequence $sheets]}]]]
+
+[?def gw-file-get scope=private impure [effects [read] [env]] [returns element] ($req $segs)
+  [?let [= $id [$first $segs]]
+    [?if [and [= [$count $segs] 2] [= [$nth $segs 2] "export"]]
+      [then [?let [= $doc [$gw-load $id]]
+        [?if [= $doc ()] [then [$gw-error 404 "NOT_FOUND" [$concat "File not found: " [$concat $id "."]]]]
+          [else [?if [not [= [$gw-query $req "mimeType"] [$gw:xlsx-mime]]]
+            [then [$gw-error 400 "INVALID_ARGUMENT" "The requested conversion is not supported."]]
+            [else [response status=200
+                    [headers [header name="Content-Type" value=[$gw:xlsx-mime]]]
+                    [body [$gw-xlsx-of $doc]]]]]]]]]
+      [else [?if [= [$gw-query $req "alt"] "media"]
+        [then [?match [$io:read-file-bytes [$gw-bin-file $id]]
+                [case [err] [$gw-error 404 "NOT_FOUND" [$concat "File not found: " [$concat $id "."]]]]
+                [else [response status=200
+                        [headers [header name="Content-Type" value="application/octet-stream"]]
+                        [body [$io:read-file-bytes [$gw-bin-file $id]]]]]]]
+        [else [?let [= $m [$gw-meta $id]]
+          [?if [= $m ()] [then [$gw-error 404 "NOT_FOUND" [$concat "File not found: " [$concat $id "."]]]]
+            [else [$gw-json 200 [$json:emit $m]]]]]]]]]]]
+
+
+# ── Docs: a document as items, laid out in Google's index space ─────────────
+# An item is {p: text, style: NAMED_STYLE} or {t: rows of cell texts}. Index 0
+# is the section break; a paragraph spans its text and its newline; a table
+# spans 1 (its start) + per row 1 + per cell (1 + the cell paragraph's text and
+# newline).
+[?def gw-doc-file scope=private impure [effects [read] [env]] [returns string] ($id::string)
+  [$path:join [$gw-state] [$concat "doc-" [$concat $id ".json"]]]]
+
+[?def gw-doc-load scope=private impure [effects [read] [env]] [returns any] ($id::string)
+  [?match [$io:read-file [$gw-doc-file $id]] [case [err] ()] [else [$json:parse [$io:read-file [$gw-doc-file $id]]]]]]
+
+[?def gw-doc-save scope=private impure [effects [read] [write] [env]] [returns any] ($id::string $doc)
+  [$io:write-file [$gw-doc-file $id] [$json:emit $doc]]]
+
+[?def gw-cell-len scope=private pure [returns int] ($t) [+ 2 [$str-length [$string $t]]]]
+
+[?def gw-item-len scope=private pure [returns int] ($it)
+  [?if [$map-contains $it "p"] [then [+ 1 [$str-length [$string [$map-get $it "p"]]]]]
+    [else [+ 1 [?reduce [?to-sequence [$map-get $it "t"]]
+                 [using [?fn ($m $row) [+ $m [+ 1 [?reduce [?to-sequence $row] [using [?fn ($a $c) [+ $a [$gw-cell-len $c]]]] [init 0]]]]]]
+                 [init 0]]]]]]
+
+# the start index of each item, in order
+[?def gw-starts scope=private pure [returns any] ($items)
+  [?to-sequence [?for [in $k [?to-sequence [$range 1 [$count $items]]]]
+    [yield [+ 1 [?reduce [?to-sequence [$range 1 [- $k 1]]] [using [?fn ($a $j) [+ $a [$gw-item-len [$nth $items $j]]]]] [init 0]]]]]]]
+
+[?def gw-at scope=private pure [returns int] ($items $i::int)
+  [?let [= $st [$gw-starts $items]]
+        [= $hits [?for [in $k [?to-sequence [$range 1 [$count $items]]]]
+                   [where [and [>= $i [$nth $st $k]] [< $i [+ [$nth $st $k] [$gw-item-len [$nth $items $k]]]]]] [yield $k]]]
+    [?if [= [$count $hits] 0] [then [$count $items]] [else [$first $hits]]]]]
+
+[?def gw-replace scope=private pure [returns any] ($items $k::int $new)
+  [?to-sequence ([?splice [?for [in $j [?to-sequence [$range 1 [- $k 1]]]] [yield [$nth $items $j]]]],
+                 [?splice $new],
+                 [?splice [?for [in $j [?to-sequence [$range [+ $k 1] [$count $items]]]] [yield [$nth $items $j]]]])]]
+
+[?def gw-ins-para scope=private pure [returns any] ($it $o::int $text::string)
+  [?let [= $t [$string [$map-get $it "p"]]]
+        [= $full [$concat [$str-slice $t 0 $o] [$concat $text [$str-slice $t $o [$str-length $t]]]]]
+        [= $parts [?to-sequence [$str-split $full "\n"]]]
+        [= $n [$count $parts]]
+    [?to-sequence [?for [in $j [?to-sequence [$range 1 $n]]]
+      [yield {p: [$nth $parts $j], style: [?if [= $j $n] [then [$map-get $it "style"]] [else "NORMAL_TEXT"]]}]]]]]
+
+# insertText into a table: the cell whose paragraph holds index $i
+[?def gw-ins-cell scope=private pure [returns map] ($it $start::int $i::int $text::string)
+  [?let [= $rows [?to-sequence [$map-get $it "t"]]]
+        [= $cells [?to-sequence [?for [in $r [?to-sequence [$range 1 [$count $rows]]]] [in $c [?to-sequence [$range 1 [$count [?to-sequence [$nth $rows $r]]]]]]
+                     [yield {r: $r, c: $c}]]]]
+        [= $at [?reduce $cells
+                 [using [?fn ($acc $x) [?let [= $pos [$map-get $acc "pos"]]
+                                          [= $pos2 [+ $pos [?if [= [$map-get $x "c"] 1] [then 1] [else 0]]]]
+                                          [= $cs [+ $pos2 1]]
+                                          [= $t [$string [$nth [?to-sequence [$nth $rows [$map-get $x "r"]]] [$map-get $x "c"]]]]
+                     [?if [and [>= $i $cs] [<= $i [+ $cs [$str-length $t]]] [= [$map-get $acc "hit"] ()]]
+                       [then {pos: [+ $pos2 [$gw-cell-len $t]], hit: {r: [$map-get $x "r"], c: [$map-get $x "c"], o: [- $i $cs]}}]
+                       [else {pos: [+ $pos2 [$gw-cell-len $t]], hit: [$map-get $acc "hit"]}]]]]]
+                 [init {pos: [+ $start 1], hit: ()}]]]
+        [= $h [$map-get $at "hit"]]
+    [?if [= $h ()] [then $it]
+      [else {t: [?to-array [?for [in $r [?to-sequence [$range 1 [$count $rows]]]]
+                 [yield [?to-array [?for [in $c [?to-sequence [$range 1 [$count [?to-sequence [$nth $rows $r]]]]]]
+                   [yield [?let [= $t [$string [$nth [?to-sequence [$nth $rows $r]] $c]]]
+                     [?if [and [= $r [$map-get $h "r"]] [= $c [$map-get $h "c"]]]
+                       [then [$concat [$str-slice $t 0 [$map-get $h "o"]] [$concat $text [$str-slice $t [$map-get $h "o"] [$str-length $t]]]]]
+                       [else $t]]]]]]]]]}]]]]
+
+[?def gw-doc-apply scope=private pure [returns any] ($items $rq)
+  [?if [$map-contains $rq "insertText"]
+    [then [?let [= $x [$map-get $rq "insertText"]]
+                [= $i [$map-get [$map-get $x "location"] "index"]]
+                [= $k [$gw-at $items $i]]
+                [= $it [$nth $items $k]]
+                [= $s [$nth [$gw-starts $items] $k]]
+      [?if [$map-contains $it "p"]
+        [then [$gw-replace $items $k [$gw-ins-para $it [- $i $s] [$string [$map-get $x "text"]]]]]
+        [else [$gw-replace $items $k ([$gw-ins-cell $it $s $i [$string [$map-get $x "text"]]])]]]]]
+    [else [?if [$map-contains $rq "updateParagraphStyle"]
+      [then [?let [= $x [$map-get $rq "updateParagraphStyle"]]
+                  [= $k [$gw-at $items [$map-get [$map-get $x "range"] "startIndex"]]]
+                  [= $it [$nth $items $k]]
+        [?if [$map-contains $it "p"]
+          [then [$gw-replace $items $k ({p: [$map-get $it "p"], style: [$map-get [$map-get $x "paragraphStyle"] "namedStyleType"]})]]
+          [else $items]]]]
+      [else [?if [$map-contains $rq "insertTable"]
+        [then [?let [= $x [$map-get $rq "insertTable"]]
+                    [= $i [$map-get [$map-get $x "location"] "index"]]
+                    [= $k [$gw-at $items $i]]
+                    [= $it [$nth $items $k]]
+                    [= $o [- $i [$nth [$gw-starts $items] $k]]]
+                    [= $t [$string [$map-get $it "p"]]]
+                    [= $empty [?to-array [?for [in $r [?to-sequence [$range 1 [$map-get $x "rows"]]]]
+                                [yield [?to-array [?for [in $c [?to-sequence [$range 1 [$map-get $x "columns"]]]] [yield ""]]]]]]]
+          [$gw-replace $items $k ({p: [$str-slice $t 0 $o], style: "NORMAL_TEXT"}, {t: $empty},
+                                  {p: [$str-slice $t $o [$str-length $t]], style: [$map-get $it "style"]})]]]
+        [else $items]]]]]]]
+
+[?def gw-run scope=private pure [returns map] ($t::string $si::int)
+  {startIndex: $si, endIndex: [+ $si [+ 1 [$str-length $t]]], textRun: {content: [$concat $t "\n"], textStyle: {}}}]
+
+[?def gw-doc-json scope=private pure [returns map] ($doc)
+  [?let [= $items [?to-sequence [$map-get $doc "items"]]]
+        [= $st [$gw-starts $items]]
+    {documentId: [$map-get $doc "documentId"], title: [$map-get $doc "title"],
+     body: {content: [?to-array ({startIndex: 0, endIndex: 1, sectionBreak: {}},
+       [?splice [?for [in $k [?to-sequence [$range 1 [$count $items]]]]
+         [yield [?let [= $it [$nth $items $k]] [= $s [$nth $st $k]] [= $e [+ $s [$gw-item-len $it]]]
+           [?if [$map-contains $it "p"]
+             [then {startIndex: $s, endIndex: $e,
+                    paragraph: {elements: ([$gw-run [$string [$map-get $it "p"]] $s]), paragraphStyle: {namedStyleType: [$map-get $it "style"]}}}]
+             [else {startIndex: $s, endIndex: $e,
+                    table: {rows: [$count [?to-sequence [$map-get $it "t"]]],
+                            columns: [$count [?to-sequence [$first [?to-sequence [$map-get $it "t"]]]]],
+                            tableRows: [?to-array [?for [in $r [$map-get $it "t"]]
+                              [yield {tableCells: [?to-array [?for [in $c $r]
+                                [yield {content: ({paragraph: {elements: ([$gw-run [$string $c] 0]), paragraphStyle: {namedStyleType: "NORMAL_TEXT"}}})}]]]}]]]}}]]]]]])]}}]]
+
+[?def gw-doc-create scope=private impure [effects [read] [write] [env]] [returns element] ($req)
+  [?if [not [$gw-authed $req]] [then [$gw-unauthenticated]]
+    [else [?let [= $in [$json:parse [$body-text $req/body]]]
+                [= $n [$gw-bump "docs"]]
+                [= $id [$concat "1gwDoc" [$string [+ $n 1]]]]
+                [= $doc {documentId: $id, title: [?else [$gw-get $in "title"] "Untitled document"], items: ({p: "", style: "NORMAL_TEXT"})}]
+                [= $_ [$gw-doc-save $id $doc]]
+                [= $_m [$io:write-file [$gw-meta-file $id] [$json:emit {id: $id, name: [$map-get $doc "title"], mimeType: "application/vnd.google-apps.document"}]]]
+      [$gw-json 200 [$json:emit [$gw-doc-json $doc]]]]]]]
+
+[?def gw-doc-route scope=private impure [effects [read] [write] [env]] [returns element] ($req $method::string)
+  [?let [= $head [$first [$str-split [$url:decode [$string $req/path-params/_]] "/"]]]
+        [= $id [$str-replace $head ":batchUpdate" ""]]
+        [= $doc [$gw-doc-load $id]]
+    [?if [not [$gw-authed $req]] [then [$gw-unauthenticated]]
+      [else [?if [= $doc ()] [then [$gw-error 404 "NOT_FOUND" "Requested entity was not found."]]
+        [else [?if [= $method "GET"] [then [$gw-json 200 [$json:emit [$gw-doc-json $doc]]]]
+          [else [?let [= $in [$json:parse [$body-text $req/body]]]
+                      [= $items [?reduce [?to-sequence [$map-get $in "requests"]] [using [?fn ($its $rq) [$gw-doc-apply $its $rq]]] [init [?to-sequence [$map-get $doc "items"]]]]]
+                      [= $_ [$gw-doc-save $id [$map-put $doc "items" [?to-array $items]]]]
+            [$gw-json 200 [$json:emit {documentId: $id, replies: [?to-array [?for [in $r [$map-get $in "requests"]] [yield {}]]]}]]]]]]]]]]]
+
+# the greedy route's remainder: "{id}", "{id}:batchUpdate", "{id}/values/{r}:append"
+[?def gw-sheets-route scope=private impure [effects [read] [write] [env]] [returns element] ($req $method::string)
+  [?let [= $rest [$url:decode [$string $req/path-params/_]]]
+        [= $segs [$str-split $rest "/"]]
+        [= $head [$first $segs]]
+    [?if [not [$gw-authed $req]] [then [$gw-unauthenticated]]
+      [else [?if [and [= $method "GET"] [= [$count $segs] 1]] [then [$gw-get-grid $head [$gw-query $req "ranges"]]]
+        [else [?if [and [= $method "POST"] [$str-ends-with $head ":batchUpdate"]]
+          [then [$gw-batch-update $req [$str-replace $head ":batchUpdate" ""]]]
+          [else [?if [and [= $method "POST"] [= [$count $segs] 3] [$str-ends-with [$nth $segs 3] ":append"]]
+            [then [$gw-append $req $head [$str-replace [$nth $segs 3] ":append" ""]]]
+            [else [$gw-error 404 "NOT_FOUND" "Requested entity was not found."]]]]]]]]]]]
+
+[?def gw-drive-route scope=private impure [effects [read] [write] [env]] [returns element] ($req $method::string)
+  [?let [= $segs [$str-split [$url:decode [$string $req/path-params/_]] "/"]]
+        [= $id [$first $segs]]
+    [?if [not [$gw-authed $req]] [then [$gw-unauthenticated]]
+      [else [?if [and [= [$gw-load $id] ()] [= [$gw-meta $id] ()]] [then [$gw-error 404 "NOT_FOUND" [$concat "File not found: " [$concat $id "."]]]]
+        [else [?if [and [= $method "POST"] [= [$count $segs] 2] [= [$nth $segs 2] "permissions"]]
+          [then [?let [= $in [$json:parse [$body-text $req/body]]]
+                      [= $n [$gw-bump "permissions"]]
+            [$gw-json 200 [$json:emit {kind: "drive#permission", id: [$concat "p-" [$string [+ $n 1]]],
+                                       type: [$gw-get $in "type"], role: [$gw-get $in "role"]}]]]]
+          [else [?if [= $method "GET"] [then [$gw-file-get $req $segs]]
+          [else [?if [and [= $method "PATCH"] [= [$count $segs] 1]] [then [$gw-rename $req $id]]
+          [else [?if [and [= $method "DELETE"] [= [$count $segs] 1]]
+            [then [?let [= $_ [?if [= [$gw-load $id] ()] [then null] [else [$io:remove [$gw-file $id]]]]]
+                        [= $_m [?if [= [$gw-meta $id] ()] [then null] [else [$io:remove [$gw-meta-file $id]]]]]
+                        [= $_b [?match [$io:read-file-bytes [$gw-bin-file $id]] [case [err] null] [else [$io:remove [$gw-bin-file $id]]]]]
+                        [= $_d [?if [= [$gw-doc-load $id] ()] [then null] [else [$io:remove [$gw-doc-file $id]]]]]
+                    [response status=204]]]
+            [else [$gw-error 404 "NOT_FOUND" "Requested entity was not found."]]]]]]]]]]]]]]]
+
+[?http-service on=http port=[$gw-port] name="google-workspace-mock"
+  [bind-host "127.0.0.1"]
+  [block true]
+
+  [resource [get "/__ping__"] [$gw-json 200 "{\"ok\":true}"]]
+  [resource [get "/__counts__"] [$gw-json 200 [$json:emit {mints: [$gw-count "mints"], appends: [$gw-count "appends"]}]]]
+  [resource [post "/token"] [$gw-mint $request]]
+  [resource [post "/v4/spreadsheets"]
+    [?if [not [$gw-authed $request]] [then [$gw-unauthenticated]] [else [$gw-create $request]]]]
+  [resource [get "/v4/spreadsheets/*"] [$gw-sheets-route $request "GET"]]
+  [resource [post "/v4/spreadsheets/*"] [$gw-sheets-route $request "POST"]]
+  [resource [post "/drive/v3/files/*"] [$gw-drive-route $request "POST"]]
+  [resource [delete "/drive/v3/files/*"] [$gw-drive-route $request "DELETE"]]
+  [resource [get "/drive/v3/files"] [$gw-list $request]]
+  [resource [get "/drive/v3/files/*"] [?if [not [$gw-authed $request]] [then [$gw-unauthenticated]] [else [$gw-drive-route $request "GET"]]]]
+  [resource [patch "/drive/v3/files/*"] [$gw-drive-route $request "PATCH"]]
+  [resource [post "/upload/drive/v3/files"] [$gw-upload $request]]
+  [resource [post "/v1/documents"] [$gw-doc-create $request]]
+  [resource [get "/v1/documents/*"] [$gw-doc-route $request "GET"]]
+  [resource [post "/v1/documents/*"] [$gw-doc-route $request "POST"]]]

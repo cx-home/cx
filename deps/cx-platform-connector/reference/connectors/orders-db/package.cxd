@@ -1,0 +1,36 @@
+[; reference/connectors/orders-db/package.cxd ⊢ spec/03-approved/xap/xap_schemas/package.cxs
+   — the orders-db manifest DRAFT (reference/connectors/README.md §2.2;
+   RULED: 1430-f, 728-CK-1, CK-5, 1455-a).
+
+   A connector is a feature package (CK-1): kind=feature, the grammar
+   projected from orders-db.feature.cxd, the two defs of orders-db.cx as its
+   code entry, and `requires` the cx-connector library.
+
+   `[needs [gateways kind=db]]` is the install-time CONSENT for what the one
+   gateway opens. For `backend=sqlite` that is a local FILE and no socket
+   (connector.md §3.8.7: `write`, never `net`). Both verbs observe, so the
+   consequence ceiling is `none`.
+
+   hash= and [signature] are absent by design, exactly as crm-rest's: seal
+   fills hash= and sign fills [signature] (distribution §6.1).
+
+   THE SCENARIO is scenario/run.sh against scenario/expected.txt (README §5.1,
+   §5.5): the order book seeded into a sqlite file, two cx-platform/sync
+   capture runs — the second from the watermark the first committed, after
+   the script changes one order — one live read over the adapter stream, and
+   the audit records read back; no port (RULED: SYNC-9, ODB-1). ]
+[package name=orders-db version='1.0.0' kind=feature
+ [summary 'An order book in a database, as a connector feature: a gateway with no base URL, a cursor-column walk, two deployments.']
+ [publisher did=did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j name='cx-home internal']
+ [grammar
+  [verb name=list-orders effect=observe consequence=none]
+  [verb name=count-orders effect=observe consequence=none]
+  [noun name=order]]
+ [exports
+  [def name=orders-db/apply doc='run one committed act through the connector kit: connector:run over connector:open']
+  [def name=orders-db/readout doc='the order entries ingested on the orders-db/orders stream, as valid at an instant']]
+ [requires
+  [require library=cx-connector]]
+ [needs consequence-ceiling=none
+  [gateways kind=db]]
+ [license-terms ref=internal]]

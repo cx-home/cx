@@ -1,0 +1,62 @@
+[; cx-stdlib/graph — triples, joins and bounded traversal (cx-platform-store#41).
+
+   Full public surface per spec/03-approved/stdlib/graph.md §3; the -store
+   verbs (§3.4) are cx-platform-store's (ring 2). A triple is the
+   element [t s=… p=… o=…]; a pattern [t s=? p=? o=?] binds the positions it
+   names. Bodies forward to native primitives (vcx/code/stdlib_graph.v). A
+   malformed pattern, an empty join or a hop bound below 1 is refused
+   CXER0100 naming the slot (§5). ]
+
+[?def match scope=public pure [returns [sequence element]] ($triples::any $pattern::any) [$graph-match $triples $pattern]]
+[?def join scope=public pure [returns [sequence element]] ($triples::any $patterns::any) [$graph-join $triples $patterns]]
+[?def reach scope=public pure [returns [sequence element]] ($triples::any $from::any $edge::any $max::any) [$graph-reach $triples $from $edge $max]]
+[?def match-store scope=public impure [returns [sequence element]] ($store::element $pattern::any) [$graph-match-store $store $pattern]]
+[?def join-store scope=public impure [returns [sequence element]] ($store::element $patterns::any) [$graph-join-store $store $patterns]]
+[?def reach-store scope=public impure [returns [sequence element]] ($store::element $from::any $edge::any $max::any) [$graph-reach-store $store $from $edge $max]]
+
+[fn-doc name=match scope=public purity=pure
+  [sig """-> [sequence element]"""]
+  [summary """The triples [t s= p= o=] of a value whose positions a pattern binds — any one, two, all or none."""]
+  [example [code """[?lib 'cx-stdlib/graph']
+[$count [$graph:match [g [t s=Alice p=knows o=Bob] [t s=Alice p=likes o=tea] [t s=Bob p=knows o=Carol]] [t s=Alice]]]"""] [expect """2"""]]
+]
+[fn-doc name=join scope=public purity=pure
+  [sig """-> [sequence element]"""]
+  [summary """Chains of triples, one per pattern, each object the next subject: [chain t1 … tk] in nested-loop order."""]
+  [example [code """[?lib 'cx-stdlib/graph']
+[$count [$graph:join [g [t s=Alice p=knows o=Bob] [t s=Bob p=likes o=tea]] ([t s=Alice p=knows], [t p=likes])]]"""] [expect """1"""]]
+]
+[fn-doc name=reach scope=public purity=pure
+  [sig """-> [sequence element]"""]
+  [summary """The nodes reachable from a node in 1 to N hops along the triples a pattern admits, each once at its least depth: [node id= depth=]."""]
+  [example [code """[?lib 'cx-stdlib/graph']
+[$count [$graph:reach [g [t s=A p=r o=B] [t s=B p=r o=C] [t s=C p=r o=A]] "A" [t p=r] 2]]"""] [expect """2"""]]
+]
+[fn-doc name=match-store scope=public purity=impure
+  [sig """-> [sequence element]"""]
+  [summary """match over a store's documents in insertion order, from its triple index when it keeps one."""]
+  [example [code """[?lib 'cx-stdlib/graph']
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem:///graph-doc-match"]]
+  [= $_ [$store:put-doc $s [g [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol]]]]
+  [$count [$graph:match-store $s [t p=knows]]]]"""] [expect """2"""]]
+]
+[fn-doc name=join-store scope=public purity=impure
+  [sig """-> [sequence element]"""]
+  [summary """join over a store's documents in insertion order, from its triple index when it keeps one."""]
+  [example [code """[?lib 'cx-stdlib/graph']
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem:///graph-doc-join"]]
+  [= $_ [$store:put-doc $s [g [t s=Alice p=knows o=Bob]]]]
+  [= $_ [$store:put-doc $s [g [t s=Bob p=likes o=tea]]]]
+  [$count [$graph:join-store $s ([t s=Alice], [t p=likes])]]]"""] [expect """1"""]]
+]
+[fn-doc name=reach-store scope=public purity=impure
+  [sig """-> [sequence element]"""]
+  [summary """reach over a store's documents in insertion order, from its triple index when it keeps one."""]
+  [example [code """[?lib 'cx-stdlib/graph']
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem:///graph-doc-reach"]]
+  [= $_ [$store:put-doc $s [g [t s=A p=r o=B] [t s=B p=r o=C]]]]
+  [$count [$graph:reach-store $s "A" [t p=r] 3]]]"""] [expect """2"""]]
+]

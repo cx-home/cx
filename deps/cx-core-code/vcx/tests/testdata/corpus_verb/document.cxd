@@ -1,0 +1,28 @@
+[test-suite name=corpus-verb-document ring=0
+
+ [# A DOCUMENT suite, graded by `cx corpus` (#1631, RULED: RS-16). Every case
+    here is [in-cx …] with no [in-code …]: the document lane's shape, judged by
+    the SAME core the in-tree document runner (conformance_run.v) grades with —
+    parse the input through its codec, compare out-cx / out-ast / out-canonical
+    / out-hash / out-hash-eq. Until #1631 the verb refused this file (exit 2). #]
+
+ [case id=corpus-verb-doc-001 level=core
+  [tags corpus-verb document]
+  [in-cx [#
+[a href=https://example.com/path Click here]
+#]]
+  [out-cx [#
+[a href=https://example.com/path Click here]
+#]]
+ ]
+
+ [case id=corpus-verb-doc-002 level=core
+  [tags corpus-verb document]
+  [in-cx [#
+[input type=text name=q]
+#]]
+  [out-cx [#
+[input type=text name=q]
+#]]
+ ]
+]

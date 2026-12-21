@@ -1,0 +1,40 @@
+[test-suite name=corpus-verb-module-root ring=1
+
+ [# cx-private#1813 §12 (GAPS-1), mirrors cx-home/cx-examples#6: a case's
+    relative `[?lib './x.cx']` resolves against the CORPUS FILE's directory,
+    not the working directory `cx corpus` was started in. The module
+    greet.cx sits beside this file; cli_umbrella_test.v grades this file
+    from another directory, where a working-directory resolution answers
+    MODULE_FILE_NOT_FOUND. A path-form [?lib] charges read (#1539), and
+    a case grants what it names (cx-private#1831), so each carries grant=read. #]
+
+ [case id=corpus-verb-module-root-001-sibling-module level=core grant=read
+  [title [#letter #1813 §12: a relative [?lib] resolves beside the corpus file#]]
+  [tags corpus-verb module-root lib gaps-1 issue-1813]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib './greet.cx' as=g]
+[$g:greet "cx"]
+#]]
+  [out-text [#
+hi-cx
+#]]
+ ]
+
+ [case id=corpus-verb-module-root-002-absent-sibling-refuses level=core grant=read
+  [title [#letter #1813 §12: a relative [?lib] naming no file beside the corpus refuses#]]
+  [tags corpus-verb module-root lib refusal CXER0210 gaps-1 issue-1813]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib './absent.cx' as=a]
+[$a:f]
+#]]
+  [out-err [#
+cx-err:CXER0210
+#]]
+ ]
+]

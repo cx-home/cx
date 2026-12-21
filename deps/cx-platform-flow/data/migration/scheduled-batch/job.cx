@@ -1,0 +1,189 @@
+[; scheduled-batch/job.cx — the operator's side of the daily sales report: the declarations checked,
+   the schedule read back, the day's run read back, the report verified, the job's events mailed.
+   The job RUNS under `cx flow serve runner.cx` (the cron binding); nothing here starts it.
+
+     cx job.cx check     the pipeline and the job as DECLARED (pipeline.decl.cx, job.decl.cx —
+                         flow.md §4.27): pipeline-check and job-check against the flows they name
+     cx job.cx plan      the schedule as BOUND: runner.cx's [on kind=schedule cron=:todo] row — the
+                         job it starts, verified by address — and the next three occurrences
+     cx job.cx status    the day's run as the journal records it: the run the binding derives for
+                         the latest cron occurrence, read through job-readout (each pipeline's
+                         stages by the roles its declaration gives them) and the step results
+     cx job.cx report    the day read back: the join, the DLQ, the provenance record VERIFIED
+                         (every address re-hashed), the hash chains of both journals, the mail
+                         and its attachment, whose decoded octets are re-hashed against the PDF's
+                         address in the provenance record
+     cx job.cx notify    the job's events (`batch.events`) mailed through the declared mail event
+                         sinks (mail-sinks.cx, smtp.md §3.9) to the in-process SMTP test server
+                         (§3.8): each event once; a second pump finds nothing
+
+   The day is $BATCH_DAY (the scenario's business day; the job's own first step records the same). ]
+
+[?lib 'cx-platform/flow' as=flow]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/smtp' as=smtp]
+[?lib 'cx-stdlib/email' as=email]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/time' as=time]
+[?lib './transform.cx' as=t]
+[?lib './batch.cx' as=batch]
+
+[?const data [$env:var-required "BATCH_DATA"]]
+[?const day [$env:var-required "BATCH_DAY"]]
+
+[; the documents ]
+[?def pipeline impure ()
+  [todo about=pipeline why="the documents" like=scheduled-batch]]
+[?def job impure ()
+  [todo about=job why="what `job` answers in the reference app" like=scheduled-batch]]
+[?def runner impure ()
+  [todo about=runner why="what `runner` answers in the reference app" like=scheduled-batch]]
+[; the three pipeline declarations (one per source) pipeline.decl.cx holds ]
+[?def pipeline-decls impure ()
+  [todo about=pipeline-decls why="the three pipeline declarations (one per source) pipeline.decl.cx holds" like=scheduled-batch]]
+[?def pipeline-decl impure ($name)
+  [todo about=pipeline-decl why="what `pipeline-decl` answers in the reference app" like=scheduled-batch]]
+[?def job-decl impure ()
+  [todo about=job-decl why="what `job-decl` answers in the reference app" like=scheduled-batch]]
+[?def binding impure ()
+  [todo about=binding why="what `binding` answers in the reference app" like=scheduled-batch]]
+
+[; the runner's journal (runner.cx's [journal url=]), under the tenant `cx flow serve` writes it as ]
+[?const runs [$journal:open [$string [$first [$batch:runner-doc]/journal]@url] 'cx-flow']]
+
+[; the resolver the checks validate against: batch.cx's acts, each row as `cx flow serve` builds it
+   from the module (compensates=, idempotent= as the defs declare them), and the pipeline document
+   the job's flow= steps name ]
+[; resolver.cxd holds the rows, declared once; each gets its callable by name here ]
+[?def act-row ($a $f)
+  [todo about=act-row why="resolver.cxd holds the rows, declared once; each gets its callable by name here" like=scheduled-batch]]
+
+[?def resolver impure ()
+  [todo about=resolver why="what `resolver` answers in the reference app" like=scheduled-batch]]
+
+[; ---- check: the declarations ------------------------------------------------------------------ ]
+
+[; the schema a source's records are checked against, by content address (the contract step reads it) ]
+[?def schema-address impure ($source)
+  [todo about=schema-address why="the schema a source's records are checked against, by content address (the contract step reads it)" like=scheduled-batch]]
+
+[; an [err …] handed to a def short-circuits the call, so each check is read where it is made. Each
+   [run step=] names its source's pipeline declaration, and each declaration's transform in=/out=
+   are that source's schema ]
+[?def check-cmd impure ()
+  [todo about=check-cmd why="an err … handed to a def short-circuits the call, so each check is read where it is made." like=scheduled-batch]]
+
+[; ---- plan: the schedule as bound ---------------------------------------------------------------- ]
+
+[?def plan-cmd impure ()
+  [todo about=plan-cmd why="---- plan: the schedule as bound ----------------------------------------------------------------" like=scheduled-batch]]
+
+[; ---- status: the run the binding started ------------------------------------------------------- ]
+
+[; the occurrence the runner serves now: the LATEST cron instant at or before the clock (flow.md
+   §4.24), and the run id the binding derives for it — content address over (the job's address,
+   the binder, the occurrence in milliseconds), as `start` derives every id ]
+[?def occurrence impure ()
+  [todo about=occurrence why="the occurrence the runner serves now: the LATEST cron instant at or before the clock (flow.md §4.24), and the run id the binding derives for it — content address over (the job's address, the binder, the occurrence in milliseconds), as `s..." like=scheduled-batch]]
+
+[?def occurrence-run-id impure ()
+  [todo about=occurrence-run-id why="what `occurrence-run-id` answers in the reference app" like=scheduled-batch]]
+
+[; every run of the job document on the runner's journal ]
+[?def job-runs impure ()
+  [todo about=job-runs why="every run of the job document on the runner's journal" like=scheduled-batch]]
+
+[?def result-of ($run $step)
+  [todo about=result-of why="what `result-of` answers in the reference app" like=scheduled-batch]]
+
+[; the step's result when it is the one the act answers (a wound-back step's result is its
+   compensation's) ]
+[?def result-named ($run $step $head)
+  [todo about=result-named why="the step's result when it is the one the act answers (a wound-back step's result is its compensation's)" like=scheduled-batch]]
+
+[; a run's business day, as its `open` step's [do …] recorded it — which survives a wind-back ]
+[?def day-of ($run)
+  [todo about=day-of why="a run's business day, as its `open` step's do … recorded it — which survives a wind-back" like=scheduled-batch]]
+
+[?def stage-row impure ($child $st)
+  [todo about=stage-row why="what `stage-row` answers in the reference app" like=scheduled-batch]]
+
+[; the stages job-readout reports by their declared roles — extract, transform, load, park — each
+   with what its step answered ]
+[?def pipeline-row impure ($p)
+  [todo about=pipeline-row why="the stages job-readout reports by their declared roles — extract, transform, load, park — each with what its step answered" like=scheduled-batch]]
+
+[; where a failed sub-flow step failed: the child run's failed steps, each with its error's code ]
+[?def failed-in impure ($s)
+  [todo about=failed-in why="where a failed sub-flow step failed: the child run's failed steps, each with its error's code" like=scheduled-batch]]
+
+[; the run the binding started for the latest occurrence, read through job-readout; every other run
+   of the job (an operator's start by hand) as one line ]
+[?def status-cmd impure ()
+  [todo about=status-cmd why="the run the binding started for the latest occurrence, read through job-readout; every other run of the job (an operator's start by hand) as one line" like=scheduled-batch]]
+
+[; ---- report: the day read back and verified ------------------------------------------------------ ]
+
+[; the PDF the provenance record names: [output name=<file>.pdf address=<its content address>] ]
+[?def pdf-output ($p)
+  [todo about=pdf-output why="the PDF the provenance record names: output name=<file>.pdf address=<its content address>" like=scheduled-batch]]
+
+[?def verify-provenance impure ($run)
+  [todo about=verify-provenance why="what `verify-provenance` answers in the reference app" like=scheduled-batch]]
+
+[?def chains impure ($j)
+  [todo about=chains why="what `chains` answers in the reference app" like=scheduled-batch]]
+
+[?def report-cmd impure ()
+  [todo about=report-cmd why="what `report-cmd` answers in the reference app" like=scheduled-batch]]
+
+[; ---- notify: the job's events through the mail event sinks ------------------------------------- ]
+
+[; the declared rows (mail-sinks.cx), pointed at the in-process test server: the scenario's own
+   SMTP peer, cleartext on loopback (smtp.md §3.8) ]
+[?def sink-at ($s $url)
+  [todo about=sink-at why="the declared rows (mail-sinks.cx), pointed at the in-process test server: the scenario's own SMTP peer, cleartext on loopback (smtp.md §3.8)" like=scheduled-batch]]
+
+[?def sinks-at impure ($url)
+  [todo about=sinks-at why="what `sinks-at` answers in the reference app" like=scheduled-batch]]
+
+
+[; the day an event mail is about: the body carries the event's canonical text after the line that
+   names its stream, seq, actor and time (smtp.md §3.9) ]
+[?def event-run ($m)
+  [todo about=event-run why="the day an event mail is about: the body carries the event's canonical text after the line that names its stream, seq, actor and time (smtp.md §3.9)" like=scheduled-batch]]
+
+[?def notify-cmd impure ()
+  [todo about=notify-cmd why="what `notify-cmd` answers in the reference app" like=scheduled-batch]]
+
+[; ---- the integration record read against the runs (cx-platform-flow §4.30.4, §4.30.3) -------------
+   integration.cxd's flows over a window of the schedule's own instants: from the latest occurrence
+   of runner.cx's cron at or before now to just past the third, so the window holds three
+   occurrences whatever the day. The runs are read from the runner's journal and the notices from
+   the batch's (its fabric pumps the mail sinks there). The answer is printed without its instants
+   and run ids, which differ every day the scenario runs; the counts, statuses and reason do not. ]
+[?def window impure ()
+  [todo about=window why="---- the integration record read against the runs (cx-platform-flow §4.30.4, §4.30.3) ------------- integration.cxd's flows over a window of the schedule's own instants: from the latest occurrence of runner.cx's cron at or before now to ..." like=scheduled-batch]]
+
+[?def catalog impure ($docs)
+  [todo about=catalog why="what `catalog` answers in the reference app" like=scheduled-batch]]
+
+[?def runs-cmd impure ()
+  [todo about=runs-cmd why="what `runs-cmd` answers in the reference app" like=scheduled-batch]]
+
+[; drift over the same window: empty against this project's declarations; then against a copy whose
+   pipeline.decl.cx renames the sales pipeline's park step, the record's sales row names an address
+   no declaration has, while a declaration of that name is at another — [renamed] ]
+[?def drift-cmd impure ($renamed)
+  [todo about=drift-cmd why="drift over the same window: empty against this project's declarations; then against a copy whose pipeline.decl.cx renames the sales pipeline's park step, the record's sales row names an address no declaration has, while a declaration of ..." like=scheduled-batch]]
+
+[?def main impure ()
+  [todo about=main why="what `main` answers in the reference app" like=scheduled-batch]]
+
+[$main]

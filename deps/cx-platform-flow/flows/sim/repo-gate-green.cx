@@ -1,0 +1,15 @@
+# The green path of flows/repo-gate.flow.cx, as a `simulate` result table
+# (flow.md §3, §4.14): the runner law over SUPPLIED results — a
+# deterministic dry run that needs no journal and no build.
+#
+#   cx flow simulate flows/repo-gate.flow.cx flows/sim/repo-gate-green.cx \
+#     --env flows/repo-gate.env.cx --allow-read=. --rev=r-1 --jobs=4 --targets=none --build=yes
+#
+# The `targets` row is the MAP's own row: a parent carries the map and not its
+# body (§4.12), so a green fan-out is one `:done` on the map.
+[results
+  [step name="toolchain" status=:done [result [built target='build-vcx' jobs='4']]]
+  [step name="discover"  status=:done
+        [result [targets count='2' [target 'test-vcx-suite'] [target 'docs-check']]]]
+  [step name="targets"     status=:done]
+  [step name="verdict"   status=:done [result [verdict rev='r-1' cx='cx 0.18.0']]]]

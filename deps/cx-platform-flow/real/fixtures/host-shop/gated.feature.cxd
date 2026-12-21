@@ -1,0 +1,7 @@
+[feature name=gated version=1.0.0
+ [nouns [noun name=order [field name=order type=text]]]
+ [verbs
+  [verb name=pass effect=act scope=shared consequence=reversible [intent [do :pass [order]]] [writes order]]]
+ [governance [grant verb=pass to=any]]
+ [requirements
+  [requirement kind=functional as=clerk traces=pass [want 'to pass a gated order'] [so 'the order passes only where the run basis conveys shop/gated (RULED: SEED-1)']]]]

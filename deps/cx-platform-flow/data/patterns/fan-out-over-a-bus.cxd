@@ -1,0 +1,100 @@
+[; data/patterns/fan-out-over-a-bus.cxd — the body of composition.md §3.5's pattern,
+   `cx xap scaffold fan-out-over-a-bus`, shipped as DATA (composition.md §3.9: the
+   bodies are data; RULED: AA-1, COMP-1). The scaffold carries no copy of its
+   own: it reads this document, writes each [file] payload byte for byte and
+   builds the README from the metadata rows. Every payload is raw text, whose
+   bytes the reader never touches. ]
+[pattern slug=fan-out-over-a-bus section='§3.5' title='Fan-out over a bus'
+  [need [#One committed act is delivered to consumers that the producer does not name, durably, with each consumer group keeping its own position.#]]
+  [modules [#`fabric` (the delivery layer, both planes), `connector` (the `kind=bus` adapter), `flow` (the publish and the confirmation), `journal` (the durable plane).#]]
+  [seams [#S-3, S-11, S-23, S-24; R-7.#]]
+  [graded [#`order-pipeline` — #1472 (reference/connectors/README.md §2.3, case `order-pipeline-005-bus-round-trip`), which grades one publish and one consume over `kind=bus`. Fan-out across more than one consumer group is graded by `fabric`'s own conformance corpus and by no reference example.#]]
+  [todo [#§3.5 states ONE publish step, not a whole document: the flow around it — its name, its `stall-after`, its arguments and the steps `publish-order` waits on — is yours.#]]
+  [todo [#The gateway declares only the core attributes (`name=`, `kind=`, `priority=`, `auth=`, `rung=`). Everything kind-specific is the ADAPTER's and is declared by it, never hard-coded (RULED: 1430-d).#]]
+  [todo [#WHICH fabric: the deployment binds an embedded fabric in one environment and the bridge in another. That is a binding fact, not a declaration fact.#]]
+  [todo [#Every value in the deployment binding.#]]
+  [file name='fan-out-over-a-bus.deployment.cxd' [#[; fan-out-over-a-bus.deployment.cxd — THE DEPLOYMENT BINDING for composition.md
+   §3.5, emitted by cx xap scaffold fan-out-over-a-bus.
+
+   THE SHAPE IS IN THE FEATURE, THE BINDING IS IN THE DEPLOYMENT. Every row
+   below is a fact about THIS deployment and none is a fact about the system
+   it reaches: the base URL or backend, the credential HANDLE, the budgets and
+   the retry envelope. A feature document carrying one of them could not be
+   installed twice.
+
+   A CREDENTIAL VALUE IS IN NEITHER DOCUMENT. credential is a HANDLE: it names
+   WHERE the value lives, and the value is resolved at the effect point for
+   the duration of one request and is never rendered. A value written here
+   refuses CXER6310 at validate and again at open.
+
+   THE SPELLING IS A PROPOSAL, NOT A SPECIFICATION'S. connector.md §4.6 says
+   WHAT a binding carries and no specification says how it is spelled; the
+   shape below is reference/acme/acme.deployment.cxd's, and
+   deployment-topology.md §2.1 writes the same facts in the reference
+   connectors README proposal. When §4.6 fixes a spelling, follow it.
+
+   EVERY VALUE BELOW IS A TODO. The pattern fixes no URL, no backend, no
+   tenant and no handle — and a scaffold guesses none of them
+   (connector.md §6.3, RULED: 1430-g). ]
+[host tenant='TODO: the tenant this deployment serves'
+ [features
+  [feature-ref name=order-events source='TODO: the path of the bus feature package']]
+ [connector
+  [binding feature=order-events gateway=order-events tenant='TODO: the tenant'
+    fabric='TODO: the fabric this environment binds — an embedded fabric in one, the bridge in another'
+    credential='TODO: the credential handle, never a value']]]
+#]]
+  [file name='fan-out-over-a-bus.feature.cxd' [#[; fan-out-over-a-bus.feature.cxd — the feature and gateway declarations of
+   composition.md §3.5, emitted by cx xap scaffold fan-out-over-a-bus.
+
+   THE NEED. One committed act is delivered to consumers that the producer does not
+   name, durably, with each consumer group keeping its own position.
+
+   SEAMS CROSSED. S-3, S-11, S-23, S-24; R-7.
+
+   WHAT IS DECLARED BELOW is what §3.5 states. What it does not state is
+   a TODO and never a guess — the ingest discipline of connector.md §6.3
+   (RULED: 1430-g). README.md beside this file lists every one of them.
+
+   THE SHAPE IS HERE, THE BINDING IS IN THE DEPLOYMENT. No base-url, no
+   backend handle and no credential value belongs in this document: they are
+   facts about a deployment, and a feature document carrying one could not be
+   installed twice. ]
+[feature name=order-events version="1"
+ [summary 'TODO: one sentence naming what this bus carries.']
+
+ [; TODO: the NOUNS carried on the bus, and the publish and consume VERBS.
+    §3.5 fixes neither. A consume verb that a bounded re-attempt may retry
+    declares idempotent — a person makes that claim, not this scaffold. ]
+
+ [; TODO: order-events is §3.5's example feature name.
+    The gateway declares only the core attributes — name, kind, priority,
+    auth and rung. Everything kind-specific is the ADAPTER's and is declared
+    by it, never hard-coded in the engine (RULED: 1430-d). ]
+ [source
+  [gateway name=order-events kind=bus priority=1 auth=none rung=snapshot-diff
+    doc='the deployment binds an embedded fabric in one environment and the bridge in another']]]
+#]]
+  [file name='fan-out-over-a-bus.flow.cx' [## fan-out-over-a-bus.flow.cx — the flow document of composition.md §3.5,
+# emitted by `cx xap scaffold fan-out-over-a-bus`.
+#
+# THE NEED. One committed act is delivered to consumers that the producer does not
+# name, durably, with each consumer group keeping its own position.
+#
+# SEAMS CROSSED. S-3, S-11, S-23, S-24; R-7.
+#
+# WHAT IS DECLARED BELOW is what §3.5 states. What it does not state is a
+# TODO and never a guess — the ingest discipline of connector.md §6.3
+# (RULED: 1430-g). README.md beside this file lists every one of them.
+#
+# §3.5 states ONE STEP, not a whole document. The [flow] around it is a
+# TODO in every part the pattern does not fix:
+#
+# TODO: stall-after= — the pattern fixes no bound.
+# TODO: [args …] — the arguments this flow starts with.
+# TODO: the steps that precede the publish. needs="approve-large" is §3.5's
+#       example predecessor, kept so the shape is visible; name your own.
+[flow name="fan-out-over-a-bus"
+  [step name="publish-order" needs="approve-large"
+        [do 'order-events/publish' [order $args/order] [tenant $args/tenant]]]]
+#]]]

@@ -1,0 +1,60 @@
+[; The COMPOSITE. This is the reason the other two are separate.
+
+   It joins them over the shared `owner-id` key into a DERIVED noun that
+   exists in neither base — a relationship between two features can only
+   live above both of them.
+
+   THE RULE PLACEMENT IS THE LESSON. 'A thing can only be created for an
+   owner that was registered' is a true statement about this domain, and
+   it may NOT be written in thing.feature.cxd: a base feature naming
+   another feature's verb reaches outside its own grammar, W4 refuses it,
+   and it would mean `thing` could never be enabled alone. It belongs
+   here, because `uses` puts both bases inside this feature's reach.
+
+   Try moving it into thing.feature.cxd and running compose.cx — the
+   refusal is immediate and names the rule. ]
+[feature name=thing-of-owner version="1" kind=composite
+ [summary 'Things joined to their owners — the view neither base can produce alone.']
+
+ [uses features='thing owner']
+
+ [frames [use frame=time]]
+ [keys   [key name=owner-id via=owner]]
+
+ [nouns
+  [noun name=owned-thing derived=true
+   [summary 'One thing with its owner resolved — derived, never sourced.']
+   [field name=thing-id type=text]
+   [field name=owner type=text]
+   [field name=owner-name type=text]
+   [field name=label type=text]
+   [; the JOIN this noun means is prose — [from …] names the SOURCES, and
+      join semantics are deliberately unspecified and uncomputed (#840):
+        thing/thing JOIN owner/owner ON thing/thing.owner = owner/owner.id ]
+   [from 'thing/thing' 'owner/owner']]]
+
+ [verbs
+  [verb name=review effect=observe
+   [intent [do :review]]
+   [reads owned-thing]]
+  [verb name=reassign effect=act scope=shared consequence=reversible
+   [summary 'DERIVED — its authority is its constituents, never its own name.']
+   [intent [do :reassign]]
+   [reads owned-thing]
+   [writes thing]
+   [constituents 'thing/create owner/register']]]
+
+ [rules
+  [rule name=create-after-register kind=ordering verb=thing/create after=owner/register
+   [statement 'A thing can only be created for an owner that was registered.']]]
+
+ [requirements
+  [requirement kind=functional as=operator traces=review
+   [want 'to see things with their owners resolved']
+   [so 'I do not have to join them by hand']
+   [acceptance 'owned-thing is present in the composed grammar as a derived noun']]
+  [requirement kind=functional as=operator traces=reassign
+   [want 'to reassign a thing to another owner']
+   [so 'ownership can be corrected']
+   [acceptance 'reassign derives its effect signature from its constituents']
+   [acceptance 'a principal granted only thing-of-owner/reassign is REFUSED — the denial names the constituent']]]]

@@ -1,0 +1,55 @@
+[; reference/connectors/legacy-soap/legacy-soap.feature.cxd ⊢ feature.cxs —
+   THE SOAP EXAMPLE (reference/connectors/README.md §2.5; connector.md §3.12;
+   RULED: 1430-f, 1430-c, 1430-d, 728-CK-1).
+
+   An order service behind ONE SOAP 1.1 port, read and written through the
+   kit's kind=soap adapter. What only this example teaches is a CODEC kind:
+   the envelope, the fault table and the WS-Security header are the adapter's
+   — built and read by cx-stdlib/soap — and the bytes are still http's. A
+   Fault arrives behind a 500 and is classified by the FAULT: a soap:Client
+   fault is not retried however the transport status reads, and a Receiver
+   fault whose subcode this gateway declares retryable is.
+
+   ONE gateway is ONE port (§3.12.1): `wsdl=` names the description, and
+   `service=`/`port=`/`version=` are checked against it at plan. auth= stays
+   inside the closed set as the kind's own `username-token` scheme, and the
+   token's form is the [security] posture — a :digest token whose password the
+   secrets seam hands to the codec, which consumes it at the digest (SEC-1).
+   The gateway declares a PATH and never an origin (I-2): the endpoint is the
+   deployment's binding, and so is the WSDL's text, which the host reads from
+   the package and binds beside base-url= (§3.12.6). The continuation rides
+   in the BODY (`path=` under the response element, `param=` the element the
+   next request carries it in). ]
+[feature name=legacy-soap version="1"
+ [summary 'An order service behind one SOAP port, read as a connector.']
+
+ [nouns
+  [noun name=order
+   [field name=id type=text]]]
+
+ [verbs
+  [verb name=list-orders effect=observe via=orders-svc operation=ListOrders
+   [summary 'The open orders, oldest first, walked by the cursor the service hands back in the body.']]
+  [verb name=place-order effect=act via=orders-svc operation=PlaceOrder
+   [summary 'Place one order for a customer.']]]
+
+ [; ONE gateway, the kind's own fragment beside the core six: the WSDL, the
+    service and port it fixes, the version its binding states, the
+    WS-Security posture, the envelope bounds beneath the ceiling, the one
+    vendor subcode that says the service did not execute, and the one style
+    this kind registers. ]
+ [source
+  [gateway name=orders-svc kind=soap priority=1 auth=username-token rung=snapshot-diff
+    wsdl='mock/service.wsdl' service=OrderService port=OrderPort path='/OrderService' version='1.1'
+    doc='the order service — one endpoint, one port, one operation per verb'
+    [security username-token=:digest timestamp='5m']
+    [envelope max-bytes=1048576 max-header-blocks=16]
+    [retryable subcode='urn:orders ServerBusy']
+    [paginate style=cursor max-pages=50 path='/nextCursor' param=cursor size-param=pageSize size=2]]]
+
+ [; WHAT EACH VERB IS FOR — one requirement per verb, traced by name. ]
+ [requirements
+  [requirement kind=functional as=operator traces=list-orders
+   [want 'to read the open orders, walked by the body cursor'] [so 'the tenant works from what the service holds']]
+  [requirement kind=functional as=operator traces=place-order
+   [want 'to place one order'] [so 'the service holds what the tenant sold']]]]

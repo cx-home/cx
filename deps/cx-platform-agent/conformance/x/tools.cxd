@@ -1,0 +1,527 @@
+[test-suite name=tools ring=1
+  [doc [#
+Conformance fixtures for cx-x/tools — the agent-tool projection (stream 18,
+#690; letters L138–L146). NB cx-x/tools is an EXPERIMENTAL x/-TIER module
+(D3): bundled + gated but exempt from the frozen-std stability promise.
+Programs name the tier explicitly via [?lib 'cx-platform/tools'].
+
+The module is the PURE projection: command defs ([effects]-bearing [?def]s —
+clause PRESENCE is the discriminator, stream 6) → the ONE tool-descriptor
+model both protocol adapters consume (L141), derived at call time from module
+source text over two lanes: [$cx:ast] (structured defs — params kind/type/
+default-presence, effects, requires, idempotent, returns, Tier-1 def text;
+modules/cx.md §2.2, L146) and [$cx:parse] ([fn-doc] blocks — [summary]
+REQUIRED for projectability, fail-loud L143; [param-doc name=…] →
+per-property descriptions).
+
+Descriptor meta: [source] = Tier-1 address of the def text (cx:hash — the
+L139 trust key the approval binds); [code] = Tier-2 computes-as address
+(cx:computation-id — cache/equivalence only); [input-schema-id]/
+[output-schema-id] = sha2-256 of each schema's JSON emission (the
+adapter-visible bytes — drift detectable at the protocol surface; the CX
+canonical lane is #810-blocked for singleton sequences in map values).
+Annotations are HINTS (L142 lossy-downward): enforcement stays at the CX
+effect point (CXER0271) and the propose boundary regardless of the client.
+
+Every expected output below was re-derived by RUNNING the program against
+the shipped binary (cx <file> — the single oracle).
+
+   Case families:
+     001     the refund-order golden descriptor (the M5 worked example)
+     002     description-required fail-loud negative (L143)
+     003     pure defs excluded; command-free module → ()
+     004     zero-item [effects] IS a command; read-only per the empty set
+     005     rest param: out of properties, additionalProperties opens
+     006     malformed source propagates the cx:ast err (never silent)
+     007     requires + idempotent carriage (cap: refs into [meta])
+     008     type-schema-of carrier conventions (stream-16 alignment)
+#]]
+
+ [# ---- the golden descriptor ---------------------------------------- #]
+
+ [case id=tools-001-refund-order-golden-descriptor level=core
+  [tags tools projection descriptor command effects param-doc stream-18 690 L141 L142 L143]
+  [; R-A1 migration: absence contributes nothing (2026-08-25) ]
+  [meta [#
+note: the M5 worked example — refund-order projected end-to-end: description
+note: from [fn-doc][summary]; properties typed via the stream-16 carriers
+note: (decimal rides a string carrier) and described via [param-doc];
+note: required = the non-defaulted positionals; hints per the L142 table
+note: (net ∈ effects ⇒ open-world; not read-only ⇒ destructive); [meta]
+note: carries the Tier-1 source address, the Tier-2 code address, and the
+note: JSON-emission schema ids.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $src """
+[fn-doc name=refund-order scope=public purity=impure
+  [sig '''($order-id::string $amount::decimal) -> element''']
+  [summary '''Refund an order via the payment provider.''']
+  [param-doc name=order-id '''The order identifier.''']
+  [param-doc name=amount '''The refund amount (decimal string).''']]
+[?def refund-order scope=public impure [effects [write] [net]] [returns element] ($order-id::string $amount::decimal) [refunded $order-id]]
+"""]
+  [$tools:descriptors-of $src]]
+#]]
+  [out-text [#
+[tool name=refund-order [description Refund an order via the payment provider.] [input-schema {type: object, properties: {order-id: {type: string, description: 'The order identifier.'}, amount: {type: string, description: 'The refund amount (decimal string).'}}, required: (order-id, amount), additionalProperties: false}] [output-schema {type: object}] [annotations read-only=false idempotent=false destructive=true open-world=true] [meta [source sha2-256:b4a2a9d50e17200166050c96996ded7dac8bcfe6b61dd38f0c21aeae583da9d3] [code computes-as:sha2-256:81ef3ae6a7561c8c1a9b01d59bcd9c2132e0c2898c0ff7075aff761b5fb700b8] [input-schema-id sha2-256:2b933c24d1c04939b247686c723ac3cbc9194c69f89098dd56355de665a1aa4e] [output-schema-id sha2-256:a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0] [returns-type element] [requires]]]
+#]]
+ ]
+
+ [# ---- fail-loud (L143) ---------------------------------------------- #]
+
+ [case id=tools-002-missing-summary-fails-loud level=core
+  [tags tools projection fail-loud summary stream-18 690 L143]
+  [; R-A1 migration: envelope → spliced children (2026-08-25) ]
+  [meta [#
+note: a command def whose [fn-doc] lacks a [summary] refuses the WHOLE
+note: projection with one [err] naming every undocumented command — never
+note: a partial descriptor list.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[$tools:descriptors-of "[?def undocumented-cmd impure [effects [write]] ($x::string) [w $x]]"]
+#]]
+  [out-text [#
+[err code=missing-summary [missing-summary def=undocumented-cmd]]
+#]]
+ ]
+
+ [# ---- the discriminator ---------------------------------------------- #]
+
+ [case id=tools-003-pure-defs-excluded level=core
+  [tags tools projection discriminator stream-18 690]
+  [meta [#
+note: only [effects]-bearing defs project — a pure def in the same module
+note: contributes nothing; a module with no commands projects ().
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $src """
+[fn-doc name=refund-order scope=public purity=impure [sig '''x'''] [summary '''Refund.''']]
+[?def refund-order scope=public impure [effects [write] [net]] [returns element] ($order-id::string) [refunded $order-id]]
+[fn-doc name=lookup-order scope=public purity=pure [sig '''x'''] [summary '''Look up.''']]
+[?def lookup-order scope=public ($order-id::string) [order $order-id]]
+"""]
+      [= $ds [$tools:descriptors-of $src]]
+      [= $none [$tools:descriptors-of "[?def plain scope=public ($x::string) [p $x]]"]]
+  [?str '{[$count $ds]}|{[$first [?for [in $t $ds] [yield $t@name]]]}|{[$count $none]}']]
+#]]
+  [out-text [#
+'1|refund-order|0'
+#]]
+ ]
+
+ [case id=tools-004-zero-item-effects-is-a-command level=core
+  [tags tools projection discriminator zero-item effects read-only stream-18 690 L142]
+  [; R-A1 migration: absence contributes nothing (2026-08-25) ]
+  [meta [#
+note: clause PRESENCE discriminates (stream 6): [effects] with zero items
+note: still projects — and the empty effect set is trivially inside the
+note: read-only set, so read-only=true and destructive=false (L142).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $src """
+[fn-doc name=touch scope=public purity=impure
+  [sig '''($x::string) -> string''']
+  [summary '''A zero-item-effects command (still a command).''']]
+[?def touch scope=public impure [effects] [returns string] ($x::string) [$x]]
+"""]
+  [$tools:descriptors-of $src]]
+#]]
+  [out-text [#
+[tool name=touch [description A zero-item-effects command (still a command).] [input-schema {type: object, properties: {x: {type: string}}, required: (x), additionalProperties: false}] [output-schema {type: string}] [annotations read-only=true idempotent=false destructive=false open-world=false] [meta [source sha2-256:d47f9b8bb83bc841fcaf99d88bea54f01e13c5a9ae8d84388c973db367142087] [code computes-as:sha2-256:531a5e15748b3545e0f1d8b38efe1e7d9353b597d9468cd6969a1f38a2e619da] [input-schema-id sha2-256:e83d97d3f70736b8f54f426885f1875873cfed9c61cb88656e81dd8a0c534e61] [output-schema-id sha2-256:00404e686415370f1711c4d7acfa2905444d3cf23cef2e10c47d445ebe690f96] [returns-type string] [requires]]]
+#]]
+ ]
+
+ [# ---- params ---------------------------------------------------------- #]
+
+ [case id=tools-005-rest-param-opens-additional-properties level=core
+  [tags tools projection params rest additionalProperties stream-18 690 L142]
+  [; R-A1 migration: absence contributes nothing (2026-08-25) ]
+  [meta [#
+note: a rest param (*$extras) never becomes a named property — it opens
+note: additionalProperties instead; without one the object is CLOSED (a
+note: command's args-map binds the parameter list — the cx:propose basis).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $src """
+[fn-doc name=broadcast scope=public purity=impure
+  [sig '''($chan::string *$extras) -> element''']
+  [summary '''A rest-param command (open args).''']]
+[?def broadcast scope=public impure [effects [read]] [returns element] ($chan::string *$extras) [b $chan]]
+"""]
+  [$tools:descriptors-of $src]]
+#]]
+  [out-text [#
+[tool name=broadcast [description A rest-param command (open args).] [input-schema {type: object, properties: {chan: {type: string}}, required: (chan), additionalProperties: true}] [output-schema {type: object}] [annotations read-only=true idempotent=false destructive=false open-world=false] [meta [source sha2-256:115ac337972e410430ad018c43376c8915efd0c5e6c71df66a0a00e12f412834] [code computes-as:sha2-256:d94623eab2a10919428a10455f786011bd8ae8dbfc771abf30c6d9a1638c84cd] [input-schema-id sha2-256:475f284c5970c054423286360df927bbdb8213d3d9c95f4bd8e14d6ca3d7bdb9] [output-schema-id sha2-256:a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0] [returns-type element] [requires]]]
+#]]
+ ]
+
+ [# ---- errors ----------------------------------------------------------- #]
+
+ [case id=tools-006-malformed-source-propagates level=core
+  [tags tools projection error CXER4100 stream-18 690]
+  [meta [#
+note: a source that does not scan/parse propagates the cx:ast err value —
+note: never a silent empty projection.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[$tools:descriptors-of "[?def broken ($x [oops]"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER4100 message='cx:ast: malformed CX source: MODULE_PARSE: unbalanced `[` starting at position 0' at='2:1']
+#]]
+ ]
+
+ [# ---- clause carriage --------------------------------------------------- #]
+
+ [case id=tools-007-requires-and-idempotent-carriage level=core
+  [tags tools projection requires idempotent meta stream-18 690 L142]
+  [; R-A1 migration: envelope → spliced children (2026-08-25) ]
+  [meta [#
+note: [requires cap:…] projects into [meta][requires] (enforced regardless —
+note: the lossy-downward rule); [idempotent] → idempotent=true EXACT.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $src """
+[fn-doc name=archive-order scope=public purity=impure
+  [sig '''($opts::map {}) -> element''']
+  [summary '''Archive an order (idempotent).''']]
+[?def archive-order scope=public impure [idempotent] [effects [write]] [requires cap:orders/archive] [returns element] ($opts::map {}) [archived]]
+"""]
+  [$tools:descriptors-of $src]]
+#]]
+  [out-text [#
+[tool name=archive-order [description Archive an order (idempotent).] [input-schema {type: object, properties: {opts: {type: object}}, required: (), additionalProperties: false}] [output-schema {type: object}] [annotations read-only=false idempotent=true destructive=true open-world=false] [meta [source sha2-256:2d3b6af4c0f2eb239506bd079174d08eea8cdb19de2382cb203d3ab6b1cfc8cb] [code computes-as:sha2-256:58a3c2bb6aafad54183e012d03a1d69637201a3bb3c6aa551136b6dc012f495b] [input-schema-id sha2-256:70163a54e6531120b453428673522f1c4aa7b411906b19661244fde3a3b44edd] [output-schema-id sha2-256:a2c799262a3ce3c19ef5cdd983bf3d12b43ab3c426227091b909dcb7054738c0] [returns-type element] [requires [cap cap:orders/archive]]]]
+#]]
+ ]
+
+ [# ---- carrier conventions ------------------------------------------------ #]
+
+ [case id=tools-008-type-schema-carrier-conventions level=core
+  [tags tools projection type-schema carriers stream-16 stream-18 690]
+  [meta [#
+note: the stream-16 carrier conventions (schema_export.v): exact numerics
+note: and temporals ride string carriers; bytes ride base64; element maps
+note: to the object envelope.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+([$tools:type-schema-of "decimal"], [$tools:type-schema-of "int"], [$tools:type-schema-of "bytes"], [$tools:type-schema-of "datetime"], [$tools:type-schema-of "element"])
+#]]
+  [out-text [#
+({type: string}, {type: integer}, {type: string, contentEncoding: base64}, {type: string, format: date-time}, {type: object})
+#]]
+ ]
+
+ [case id=tools-009-union-of-commands-and-feature-verbs-in-source-order level=core ring=2
+  [tags tools projection feature verb union source-order issue-1352 issue-1217]
+  [title A string source projects its def commands AND its feature verbs, in source order]
+  [meta [#
+note: RULED 1352-a: "on a string source, descriptors-of answers the UNION —
+note: [?def] command descriptors PLUS one per feature verb, in source order."
+note: The feature is written BEFORE the def so the order proves itself:
+note: quote, set-price, ping — not "defs first". Measured at 03ebabce4: ONE
+note: descriptor (ping), both verbs silently absent — the defect this issue
+note: is about. Only names are pinned here; the descriptor bytes are pinned by
+note: tools-011/012. RULED KIT-2: a lone feature's verb qualifies with its own
+note: feature name (commerce/quote, commerce/set-price) — a command's name
+note: (ping) is untouched.
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $src """
+[feature name=commerce
+  [types [type 'money::decimal' [min 0]]]
+  [nouns [noun name=price [field name=amount type=money] [field name=note type=text]]]
+  [verbs [verb name=quote effect=observe [summary "Quote a price"] [reads price]]
+         [verb name=set-price effect=act [summary "Set the price"] [writes price]]]]
+[fn-doc name=ping scope=public purity=pure [sig '''() -> element'''] [summary '''Ping the shop.''']]
+[?def ping scope=public pure [effects] [returns element] () [pong]]
+"""]
+  [order [?splice [?for [in $t [$tools:descriptors-of $src]] [yield [$string $t@name]]]]]]
+#]]
+  [out-text [#
+[order 'commerce/quote' 'commerce/set-price' 'ping']
+#]]
+ ]
+
+ [case id=tools-010-a-feature-element-projects-the-verb-lane-alone level=core ring=2
+  [tags tools projection feature verb element dispatch issue-1352]
+  [title A feature element passed directly projects its verbs and nothing else — dispatch on the kind of the value, no dual-accept]
+  [meta [#
+note: RULED 1352-a: "a [feature]/[grammar] ELEMENT passed directly projects
+note: the feature lane alone ($source::any, dispatch on the value's kind — no
+note: dual-accept, the ::string signature is replaced)." Measured at
+note: 03ebabce4: the element reached [$cx:ast] and leaked CXER0100 "SOURCE
+note: must be a string". RULED KIT-2: the lone feature's verbs qualify with
+note: its own name (commerce/quote, commerce/set-price).
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $ft [feature name=commerce
+  [types [type 'money::decimal' [min 0]]]
+  [nouns [noun name=price [field name=amount type=money] [field name=note type=text]]]
+  [verbs [verb name=quote effect=observe [summary "Quote a price"] [reads price]]
+         [verb name=set-price effect=act [summary "Set the price"] [writes price]]]]]
+  [order [?splice [?for [in $t [$tools:descriptors-of $ft]] [yield [$string $t@name]]]]]]
+#]]
+  [out-text [#
+[order 'commerce/quote' 'commerce/set-price']
+#]]
+ ]
+
+ [case id=tools-011-an-observe-verb-is-a-read-only-tool level=core ring=2
+  [tags tools projection feature verb observe annotations read-only issue-1352]
+  [title An observe verb projects as a read-only, non-destructive tool; an act verb as its complement]
+  [meta [#
+note: RULED 1352-b (observe verbs project as READ-ONLY tools) and 1352-c
+note: (read-only = (effect = observe), destructive = not read-only,
+note: idempotent = false, open-world = false — the grammar declares
+note: neither). The whole descriptor of the observe verb is pinned, so the
+note: shape (L141: one shape for both lanes) is what this row holds: no
+note: [code] row (a verb is not a computation), [feature] names the grammar,
+note: the read noun types the slots (1352-b as implemented: an observe verb
+note: writes nothing, so its slots are typed from the noun it reads). RULED
+note: KIT-2: the tool name is qualified with the lone feature's own name
+note: (commerce/quote) — the do-form's feature/verb spelling.
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $ft [feature name=commerce
+  [types [type 'money::decimal' [min 0]]]
+  [nouns [noun name=price [field name=amount type=money] [field name=note type=text]]]
+  [verbs [verb name=quote effect=observe [summary "Quote a price"] [reads price]]
+         [verb name=set-price effect=act [summary "Set the price"] [writes price]]]]]
+  [?for [in $t [$tools:descriptors-of $ft]] [where [= [$string $t@name] "commerce/quote"]] [yield $t]]]
+#]]
+  [out-text [#
+[tool name='commerce/quote' [description Quote a price] [input-schema {type: object, properties: {amount: {type: string}, note: {type: string}}, required: (), additionalProperties: false}] [output-schema {}] [annotations read-only=true idempotent=false destructive=false open-world=false] [meta [source sha2-256:cf022b245aa57be8ef16c4ab53d1d314d78ad2803b1621dc66a3600c5fb8b747] [input-schema-id sha2-256:358d8c61d7ceefcfbc417f2ba992db3476f61000da97edbc7539adeba31b54e0] [output-schema-id sha2-256:44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a] [feature commerce] [domain-type slot=amount type=money] [requires]]]
+#]]
+ ]
+
+ [case id=tools-012-a-types-alias-resolves-to-its-base-carrier-and-rides-in-meta level=core ring=2
+  [tags tools projection feature verb types alias domain-type input-schema issue-1352]
+  [title A types alias resolves to the carrier of its base kind in the schema and the domain name rides in meta]
+  [meta [#
+note: RULED 1352-d (properties from the emits-of atom's typed slots,
+note: required: (), additionalProperties: false) and 1352-e (the alias chain
+note: is RESOLVED to its base kind before type-schema-of — money → decimal →
+note: the string carrier; the alias's [min 0] is NOT projected; one [meta] row
+note: carries the domain name). The act verb's slots come from the written
+note: noun's fields in declaration order (no [intent] list — the §6.1
+note: fallback), so amount then note. RULED KIT-2: the tool is looked up by
+note: its qualified name, commerce/set-price.
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $ft [feature name=commerce
+  [types [type 'money::decimal' [min 0]]]
+  [nouns [noun name=price [field name=amount type=money] [field name=note type=text]]]
+  [verbs [verb name=quote effect=observe [summary "Quote a price"] [reads price]]
+         [verb name=set-price effect=act [summary "Set the price"] [writes price]]]]]
+  [?for [in $t [$tools:descriptors-of $ft]] [where [= [$string $t@name] "commerce/set-price"]]
+    [yield [set-price [$first $t/input-schema] [?splice $t/meta/domain-type]]]]]
+#]]
+  [out-text [#
+[set-price {type: object, properties: {amount: {type: string}, note: {type: string}}, required: (), additionalProperties: false} [domain-type slot=amount type=money]]
+#]]
+ ]
+
+ [case id=tools-013-a-source-that-is-neither-text-nor-a-grammar-is-refused level=core
+  [tags tools projection refusal source-unreadable issue-1352 issue-1217]
+  [title A map source answers a tools-owned refusal, not the internal error of the cx:ast helper]
+  [meta [#
+note: RULED 1352-f 6.1(a): "A source that is neither module text nor a
+note: [feature]/[grammar] refuses with a tools-owned refusal in tools.cx's
+note: existing FLAT shape: [err code=source-unreadable [source-unreadable …]].
+note: The guard is EXPLICIT in the body." Measured at 03ebabce4: CXER0100
+note: "cx:ast: SOURCE must be a string" — an internal helper the caller never
+note: called (#1217 row 2's leak, one surface over).
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $m {a: 1}] [$tools:descriptors-of $m]]
+#]]
+  [out-text [#
+[err code=source-unreadable [source-unreadable expected="a module's source text, or one [feature] / [grammar] element"]]
+#]]
+ ]
+
+ [case id=tools-014-missing-summary-names-both-declaration-systems level=core ring=2
+  [tags tools projection fail-loud missing-summary verb L143 issue-1352]
+  [title One missing-summary refusal names the undocumented def AND the undocumented verb]
+  [meta [#
+note: RULED 1352-f 6.2(a): "A projectable verb with no [summary] joins L143's
+note: fail-loud refusal, spelled [missing-summary verb=<name>] beside the
+note: existing def= form, so a caller can tell which declaration system was
+note: short. Never skipped silently." One [err], every shortfall, never a
+note: partial list.
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[$tools:descriptors-of """
+[?def ship scope=public impure [effects [write]] ($order-id::string) [shipped $order-id]]
+[feature name=commerce
+  [nouns [noun name=price [field name=amount type=decimal]]]
+  [verbs [verb name=quote effect=observe [reads price]]
+         [verb name=set-price effect=act [summary "Set the price"] [writes price]]]]
+"""]
+#]]
+  [out-text [#
+[err code=missing-summary [missing-summary def=ship] [missing-summary verb=quote]]
+#]]
+ ]
+
+ [case id=tools-015-a-composed-grammar-element-projects-its-qualified-verbs level=core ring=2
+  [tags tools projection grammar compose qualified verb issue-1352]
+  [title A composed grammar element projects its verbs under their qualified names]
+  [meta [#
+note: RULED 1352-a names both declaration elements: [feature] and the composed
+note: [grammar]. The grammar arm of emits-of heads its atoms with the
+note: qualified string ('board/place'), and the verb's name= is the same
+note: qualified spelling, so the two meet by name. RULED 1352-g: compose
+note: carries [summary]/[doc] onto the composed verb — measured before it,
+note: this exact program answered [err code=missing-summary
+note: [missing-summary verb='board/peek'] [missing-summary verb='board/place']]
+note: because composition dropped the clause. Now the observe verb projects
+note: read-only and the act verb its complement, in the composed grammar's
+note: qualified-name order.
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $ft
+  [feature name=board
+   [nouns [noun name=card [field name=title type=text] [field name=lane type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible [summary "Place a card"]
+      [intent [do :place [title] [lane]]] [writes card]]
+    [verb name=peek effect=observe scope=shared consequence=none [summary "Peek at the board"]
+      [intent [do :peek]] [reads card]]]
+   [requirements
+    [requirement kind=functional as=user traces=place [want 'to place'] [so 'placed']]
+    [requirement kind=functional as=user traces=peek [want 'to peek'] [so 'peeked']]]]]
+  [= $g [$xap:compose $ft]]
+  [composed [?splice [?for [in $t [$tools:descriptors-of $g]] [yield [t [?attr "name" [$string $t@name]] [?attr "read-only" [$string $t/annotations@read-only]]]]]]]]
+#]]
+  [out-text [#
+[composed [t name='board/peek' read-only='true'] [t name='board/place' read-only='false']]
+#]]
+ ]
+
+
+ [case id=tools-016-retired-cx-x-spelling-names-cx-platform level=core gate=enforced
+  [tags tools namespace retired loader CXER0213 RS-4 D45a]
+  [; RULED: RS-4, RS-1 (owner D45a, ledger/rulings_2026_09_23_x_graduation_d45a.md) --
+     `cx-x/tools` left the experimental tier and imports as `cx-platform/tools`.
+     The old spelling is not an alias kept for comfort: it refuses with code.md
+     §12.1's CXER0213, and the sentence names the spelling that replaced it and
+     the command that rewrites every site. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-x/tools' as=m] [; migrate-namespace: keep -- the retired spelling IS this case ]
+[out loaded]
+#]]
+  [out-err [#
+the namespace `cx-x/tools` was retired (RS-4) — import `cx-platform/tools` instead
+#]]
+ ]
+
+ [case id=tools-017-two-features-sharing-a-verb-name-export-two-distinct-tools level=core ring=2
+  [tags tools projection feature verb qualified disambiguation KIT-2]
+  [title Two lone features that each declare a verb of the same name export two distinct, feature-qualified tools]
+  [meta [#
+note: RULED KIT-2 (ledger/rulings_2026_09_26_owner_decisions_designs_l26_l29.md):
+note: a feature verb's tool name is the composition-qualified feature/verb —
+note: the do-form's string (connector.md §12.3's `[do 'acme/list-contacts' …]`)
+note: — and a LONE feature export qualifies with its own feature name, so two
+note: features that happen to declare a verb of the same name (both named
+note: `list` here) export two distinct tools instead of colliding. Rejected:
+note: bare names disambiguated by metadata; `verb@feature`.
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $src """
+[feature name=north
+  [nouns [noun name=item [field name=id type=text]]]
+  [verbs [verb name=list effect=observe [summary "List north's items"] [reads item]]]]
+[feature name=south
+  [nouns [noun name=item [field name=id type=text]]]
+  [verbs [verb name=list effect=observe [summary "List south's items"] [reads item]]]]
+"""]
+  [order [?splice [?for [in $t [$tools:descriptors-of $src]] [yield [$string $t@name]]]]]]
+#]]
+  [out-text [#
+[order 'north/list' 'south/list']
+#]]
+ ]
+ [case id=tools-018-a-call-as-an-attribute-value-still-projects level=core gate=enforced
+  [tags tools projection source-address L139 cx-platform-agent-3]
+  [meta [#
+note: cx-platform-agent#3 — a command whose body builds an element with a CALL
+note: as an attribute value ([ok v=[$concat …]]) is code, not data; hashing its
+note: text parsed as data refused, and the projection dropped the command from
+note: tools/list and cx tools export without a word. [meta][source] is the
+note: tagged sha2-256 of the verbatim def text — the engine's propose/commit
+note: address — so both commands project, and the first's source is exactly
+note: that hash of its text (RULED: STREAM-1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/tools' as=tools]
+[?lib 'cx-stdlib/hash' as=h]
+[?lib 'cx-stdlib/bytes' as=b]
+[?let [= $def "[?def tag scope=public impure [effects [read]] [returns any] ($n::string) [ok v=[$concat 'a' $n]]]"]
+      [= $src [$concat $def "
+[?def plain scope=public impure [effects [read]] [returns any] ($n::string) $n]
+[fn-doc name=tag scope=public purity=impure [summary 'Tag.']]
+[fn-doc name=plain scope=public purity=impure [summary 'Plain.']]
+"]]
+      [= $ds [$tools:descriptors-of $src]]
+  ([?to-sequence [?for [in $d $ds] [yield $d@name]]], [= [$string [$first $ds]/meta/source] [$concat 'sha2-256:' [$h:sha256-hex [$b:from-string-utf8 $def]]]])]
+#]]
+  [out-text [#
+((tag, plain), true)
+#]]
+ ]
+]

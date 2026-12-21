@@ -1,0 +1,5 @@
+[?lib 'cx-platform/journal' as=journal]
+[?let [= $j [$journal:open "file://@DIR@/j" "cx-flow"]]
+  [counts s1=[$count [$journal:since $j 1 "fx:s1"]]
+          s2=[$count [$journal:since $j 1 "fx:s2"]]
+          s3=[$count [$journal:since $j 1 "fx:s3"]]]]

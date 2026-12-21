@@ -1,0 +1,41 @@
+[; share.cx — the place of a function in the kit's order by the built programs that enter it
+   (https://github.com/cx-home/cx-core-code/issues/268: idle memory at parity with the Go twin, 5 %).
+
+   `cx build --native` links every built program in the kit's order, and a built program keeps resident every 16 KB
+   page of code it enters one function of. The order was the union of the training programs' first entries, one
+   program after the other: a function two programs share lay in the block of the program trained first, among
+   functions the second never enters, so the later programs touched the earlier blocks sparsely — the graded
+   reverse-complement entered 10 of the 26 pages of pages 57-82 of the ordered region (a first-touch trace of __TEXT,
+   core main ccb9697ae, box-2 arm64).
+
+   by-share lays the functions out by who enters them. $lists is the programs' first-entry lists, the floor's first
+   (a program that does nothing: every built program enters at least what it enters, in practice):
+     1. the functions every program enters, in the floor's order;
+     2. the rest of the floor's, in its order — the floor's pages stay the front of the order and as few as before;
+     3. the others, the most shared first; the functions of one set of programs side by side (the set's programs
+        named in training order), each set in the order of first entry.
+   A program's own functions come last within their count, so no program pays a page for another's. ]
+
+[?def sig ($js) [$string-join [?to-array [?for [in $j $js] [yield [?str "{[+ 100 $j]}"]]]] "."]]
+
+[; sym -> the indexes (1-based, ascending) of the lists that name it; every list is distinct ]
+[?def who ($lists)
+  [?reduce [$range 1 [$count $lists]]
+    [using [?fn ($acc $j)
+      [?reduce [$nth $lists $j]
+        [using [?fn ($a $s) [$map-put $a $s ([?splice [?if [$map-contains $a $s] [then [$map-get $a $s]] [else ()]]], $j)]]]
+        [init $acc]]]]
+    [init {}]]]
+
+[?def by-share scope=public ($lists)
+  [?let [= $n [$count $lists]]
+        [= $floor [$nth $lists 1]]
+        [= $w [$who $lists]]
+        [= $u [$distinct [?reduce $lists [using [?fn ($acc $a) ([?splice $acc], [?splice $a])]] [init ()]]]]
+        [= $every [?to-array [?for [in $s $floor] [where [= [$count [$map-get $w $s]] $n]] [yield $s]]]]
+        [= $frest [?to-array [?for [in $s $floor] [where [< [$count [$map-get $w $s]] $n]] [yield $s]]]]
+        [= $keyed [?to-array [?for [in $i [$range 1 [$count $u]]] [= $s [$nth $u $i]] [= $js [$map-get $w $s]]
+                    [where [not [= [$nth $js 1] 1]]]
+                    [yield ([- 0 [$count $js]], [$sig $js], $i, $s)]]]]
+        [= $others [?to-array [?for [in $e [$sort $keyed]] [yield [$nth $e 4]]]]]
+    ([?splice $every], [?splice $frest], [?splice $others])]]

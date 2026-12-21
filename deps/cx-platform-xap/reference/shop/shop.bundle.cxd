@@ -1,0 +1,19 @@
+[; shop.bundle.cxd ⊢ spec/03-approved/xap/xap_schemas/bundle.cxs — the suite
+   (§5.3), and the NESTING case. Its [includes] names shop-core by VERSION, so
+   the member set this bundle DEFINES is the transitive closure of its own
+   [members] and shop-core@1's: three members out of two documents, duplicates
+   collapsed on member identity and sorted by it.
+
+   Publishing shop-core version 2 does not widen this suite — growth is a
+   re-issuance policy on the terms, never a runtime effect. A tenant holding a
+   bundle-reference credential over shop@1 enables `orders` because the closure
+   carries it, which is the derivation rule of §5.3; an enumerated-members
+   credential over the same bundle entitles only what it lists. Install stays
+   strictly per-package either way. ]
+[bundle name=shop version='1'
+ [summary 'Shop — the core pack plus the composite that joins it.']
+ [license-terms ref=internal]
+ [includes
+  [include bundle=shop-core version='1']]
+ [members
+  [member package=delayed-shipment versions='0.x']]]

@@ -1,0 +1,10 @@
+[; file-drop/mail.cxd — THE MAIL EVENT SINKS (cx-platform/smtp, smtp.md §3.9), as db-cdc declares
+   them: events reach operations through declared rows, not through code in the job. ops takes every lifecycle event of the
+   job; data-quality every record the pipeline dead-lettered.
+   job.cx's `sinks` reads these rows and adds the submission URL; integration.cxd's [notice sink=]
+   rows name them, and `cx integration check` resolves each one here. ]
+[mail-sinks
+  [mail-sink name="ops" stream="flow-events:file-drop-job"
+             from="file-drop@acme.example" to="ops@acme.example" subject="[file-drop]"]
+  [mail-sink name="data-quality" stream="orders.dlq" pattern="dead-letter"
+             from="file-drop@acme.example" to="data-quality@acme.example" subject="[file-drop dlq]"]]

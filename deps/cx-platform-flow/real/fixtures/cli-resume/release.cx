@@ -1,0 +1,5 @@
+[flow name="release"
+  [args [order::string]]
+  [step name="s1" [do 'fx-one' [order $args/order]]]
+  [step name="s2" pivot=true [do 'fx-two' [order $args/order]]]
+  [step name="s3" [do 'fx-three' [order $args/order]]]]

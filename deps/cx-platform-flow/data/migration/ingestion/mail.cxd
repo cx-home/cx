@@ -1,0 +1,14 @@
+[; ingestion/mail.cxd — THE MAIL EVENT SINKS (cx-platform/smtp, smtp.md §3.9): events reach people
+   through declared rows, never through code in a route.
+
+     data-quality   every newly quarantined document on `documents.quarantine` — its name, type,
+                    source and reason — to the records team's data owners
+
+   server.cx pumps them (`$smtp:pump-sink`, each sink its own consumer group, so an event is
+   mailed once and a failed submission is mailed again by the next pump) at boot and at the end
+   of every request that can publish, into the submission URL the deployment names ($MAIL_URL),
+   or, with none, into cx-platform/smtp's in-process test server, booted with the server.
+   integration.cxd's [notice sink=] row names it, and `cx integration check` resolves it here. ]
+[mail-sinks
+  [mail-sink name="data-quality" stream="documents.quarantine"
+             from="ingestion@acme.example" to="records-data@acme.example" subject="[ingestion quarantine]"]]

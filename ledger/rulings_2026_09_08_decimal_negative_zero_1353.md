@@ -95,7 +95,7 @@ which is close to what happened at `6c6e44edc`.
 | **`out-hash-eq`** | **`true`** | **`false`** |
 
 The old pin's basis, measured on the pre-fix binary
-(`/Users/ep/git-repos/cx/cx-private/vcx/target/cx`, release/0.18 @
+(`/home/build/git-repos/cx/cx-private/vcx/target/cx`, release/0.18 @
 `aa160b22c`) — both inputs share one address because `cx canonical` drops the
 decimal sign:
 

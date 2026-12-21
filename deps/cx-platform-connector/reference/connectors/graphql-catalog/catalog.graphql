@@ -1,0 +1,3 @@
+query Products($first: Int! $after: String) { products(first: $first after: $after) { edges { cursor node { id name price } } pageInfo { hasNextPage endCursor } } }
+query Colours { products(first: 1) { edges { node { colour } } } }
+mutation AddProduct($name: String!) { addProduct(name: $name) { id name } }

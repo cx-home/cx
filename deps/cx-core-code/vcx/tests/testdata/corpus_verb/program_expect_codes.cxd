@@ -1,0 +1,17 @@
+[test-suite name=corpus-verb-program-expect-codes ring=1
+
+ [# #1636 refutation r06 (RULED: REFUTE-1): the refusal names a section the way the FILE spells it — [expect-codes …], not the loader's internal key. #]
+
+ [case id=corpus-verb-spelling-001 level=core
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+  [expect-codes CXER9999]
+ ]
+]

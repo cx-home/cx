@@ -1,0 +1,143 @@
+# real/flow_performer.cx — the PERFORMER AXIS across real processes
+# (flow.md §4.5, §4.6; cx-home/cx-platform-flow#43).
+#
+# The axis in ONE process is conformance/platform/flow.cxd's: validate admits
+# by=/to=/quorum=/[escalate]/[bounds] (flow-005), an offer completes on an
+# admitted act by its performer (flow-090, flow-091, flow-096, flow-098), a
+# budget attenuates an agent (flow-096, flow-097), a quorum counts distinct
+# actors (flow-099), and the ladder fires under a manual clock (flow-100).
+# What is HERE needs processes and a wall clock: a ladder whose rungs are the
+# journal's durable timers, fired by whichever runner process holds the
+# journal next, and one run carried across a runner restart by its journal.
+#
+#   ESCALATE RUN   — `cx flow run` parks a `by=:principal` step on its offer
+#                    and EXITS; the next `cx flow run --stay` over the same
+#                    journal re-arms that run's rung timers and fires them:
+#                    the `[notify]` rung appends `:reminded` naming its
+#                    recipient with `offered-to=` unchanged, then the `[to]`
+#                    rung TRANSFERS the offer (`offered-to=role:finance-lead`).
+#   ESCALATE SERVE — the same ladder under `cx flow serve`: a webhook starts
+#                    the run, it parks on the offer, and the runner's courier
+#                    fires both rungs from the journal's timers.
+#   E2E            — one flow on ONE shared file journal: a code step runs on
+#                    runner A when the webhook starts the run; the run parks
+#                    on an AGENT step offered as a tool under its [bounds]
+#                    delegation; the agent's act at A's reserved path completes
+#                    it and the run parks on the PERSON's decision; runner A
+#                    STOPS; runner B, a second process over the same journal,
+#                    is delivered the person's act, which completes the step
+#                    and drives the run through `publish` to :done. The steps
+#                    complete in order, and each offered step's act is
+#                    attributed to its performer (§4.5: the performer's own
+#                    authority), never to the runner.
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/flow_performer.cx
+[?lib './real/real_kit.cx' as=kit]
+[?lib 'cx-stdlib/strings'   as=strings]
+
+[?def cx-in impure ($dir $args) [$kit:run ([$kit:cx], [?splice $args]) $dir]]
+[?def said pure ($r) [$kit:cat ('exit ', $r@code, ': ', [$kit:out-of $r], ' / ', [$kit:err-of $r])]]
+[?def url impure ($port $p) [$kit:cat ('http://127.0.0.1:', $port, $p)]]
+[?def serve-bg impure ($dir $runner $for $tag)
+  [$kit:spawn ([$kit:cx], 'flow', 'serve', $runner, '--for', $for, '--allow-all') $dir
+              [$kit:path $dir [$kit:cat ($tag, '.out')]] [$kit:path $dir [$kit:cat ($tag, '.err')]]]]
+[?def transitions impure ($dir $id) [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], [$kit:path $dir 'j'], $id)]]]
+[?def status-text impure ($dir $id) [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'status.cx'], [$kit:path $dir 'j'], $id)]]]
+[?def entries impure ($dir $id) [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'basis_probe.cx'], [$kit:path $dir 'j'], $id)]]]
+# at: where $needle first occurs in $s (-1 when absent) — how a case states
+# that one transition was appended BEFORE another.
+[?def at pure [returns int] ($s $needle::string)
+  [?let [= $parts [$strings:split [$string $s] $needle]]
+    [?if [> [$count $parts] 1] [then [$str-length [$first $parts]]] [else -1]]]]
+[?def before pure [returns bool] ($s $a::string $b::string)
+  [and [>= [$at $s $a] 0] [> [$at $s $b] [$at $s $a]]]]
+
+# The two rungs the ladder must leave on the record, in order.
+[?def ladder-checks pure ($what::string $ts)
+  ([$kit:expect [$kit:has $ts 'offered-to=role:finance [do']
+                [$kit:cat ($what, ': the run was not offered to role:finance: ', $ts)]],
+   [$kit:expect [$kit:has $ts 'step=approve status=:reminded to=role:eng-lead rung=1']
+                [$kit:cat ($what, ': the [notify] rung did not append :reminded naming role:eng-lead: ', $ts)]],
+   [$kit:expect [$kit:has $ts 'step=approve status=:pending offered-to=role:finance-lead rung=2']
+                [$kit:cat ($what, ': the [to] rung did not transfer the offer to role:finance-lead: ', $ts)]],
+   [$kit:expect [$before $ts 'status=:reminded' 'offered-to=role:finance-lead']
+                [$kit:cat ($what, ': the rungs did not fire in ladder order (notify, then the transfer): ', $ts)]])]
+
+[?def case-escalate-run impure ()
+  [?let [= $dir [$kit:stage 'performer' {}]]
+        [= $j [$kit:cat ('file://', [$kit:path $dir 'j'])]]
+        [= $r1 [$cx-in $dir ('flow', 'run', 'esc.cx', '--env', 'env.cx', '--journal', $j, '--allow-all', '--order=o-1')]]
+        [= $id [$kit:unquote [$kit:between [$kit:out-of $r1] "id=" " "]]]
+        [= $parked [$transitions $dir $id]]
+        [= $r2 [$cx-in $dir ('flow', 'run', 'esc.cx', '--env', 'env.cx', '--journal', $j, '--allow-all', '--stay', '--for', '4s', '--order=o-2')]]
+        [= $ts [$transitions $dir $id]]
+        [= $st [$status-text $dir $id]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow performer: ESCALATE RUN — a ladder parked by one `cx flow run` fires from the journal timers under the next'
+      ([$kit:expect [$kit:has [$kit:out-of $r1] 'name=approve status=:pending activated=2 offered-to=role:finance'] [$kit:cat ('the first run did not park on its offer — ', [$said $r1])]],
+       [$kit:expect [$kit:starts $id 'flow:sha2-256:'] [$kit:cat ('no run id in the first answer: ', [$kit:out-of $r1])]],
+       [$kit:expect [not [$kit:has $parked ':reminded']] [$kit:cat ('a rung fired before its within= elapsed: ', $parked)]],
+       [$kit:expect [$kit:has [$kit:err-of $r2] 'restore-report'] [$kit:cat ('the second run did not re-arm the journal timers — ', [$said $r2])]],
+       [?splice [$ladder-checks 'cx flow run' $ts]],
+       [$kit:expect [and [$kit:has $st 'status=:running'] [$kit:has $st 'offered-to=role:finance-lead']] [$kit:cat ('the escalated step is not still offered, to the rung target: ', $st)]])]]]
+
+[?def case-escalate-serve impure ()
+  [?let [= $dir [$kit:stage 'performer' {}]]
+        [= $port [$kit:port 0]]
+        [= $_o [$kit:overlay 'performer' $dir {PORT: $port, ESC: [$kit:addr [$kit:path $dir 'flows/esc.cx']]}]]
+        [= $p [$serve-bg $dir 'runner-esc.cx' '4s' 'serve']]
+        [= $bound [$kit:up [$url $port '/'] 200]]
+        [= $d [$kit:post [$url $port '/orders'] '[args [order "o-1"]]']]
+        [= $id [$kit:unquote [$kit:between [$kit:body-of $d] 'id=' ' ']]]
+        [= $_w [$kit:wait $p]]
+        [= $ts [$transitions $dir $id]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow performer: ESCALATE SERVE — the runner courier fires a parked offer rungs from the journal timers'
+      ([$kit:expect $bound [$kit:cat ('the ingress never bound 127.0.0.1:', $port)]],
+       [$kit:expect [and [= [$kit:status-of $d] 200] [$kit:has [$kit:body-of $d] 'name=approve status=:pending']] [$kit:cat ('the run did not park on its offer: ', $d@status, ' ', [$kit:body-of $d])]],
+       [?splice [$ladder-checks 'cx flow serve' $ts]])]]]
+
+[?def case-e2e impure ()
+  [?let [= $dir [$kit:stage 'performer' {}]]
+        [= $pa [$kit:port 1]]
+        [= $pb [$kit:port 2]]
+        [= $_o [$kit:overlay 'performer' $dir {PORTA: $pa, PORTB: $pb, E2E: [$kit:addr [$kit:path $dir 'flows/e2e.cx']]}]]
+        [= $a [$serve-bg $dir 'runner-a.cx' '3s' 'a']]
+        [= $up-a [$kit:up [$url $pa '/'] 200]]
+        [= $d [$kit:post [$url $pa '/releases'] '[args [rel "r-1"]]']]
+        [= $id [$kit:unquote [$kit:between [$kit:body-of $d] 'id=' ' ']]]
+        [= $agent [$kit:post [$url $pa '/.cx/flow/act']
+                    [$kit:cat ('[act run=', $id, ' step=triage actor=ops-1 authority=cap:ops-1 status=:done [result [drafted rel=r-1 by=ops-1]]]')]]]
+        [= $_wa [$kit:wait $a]]
+        [= $mid [$status-text $dir $id]]
+        [= $b [$serve-bg $dir 'runner-b.cx' '3s' 'b']]
+        [= $up-b [$kit:up [$url $pb '/'] 200]]
+        [= $person [$kit:post [$url $pb '/.cx/flow/act']
+                     [$kit:cat ('[act run=', $id, " step=approve actor=dana authority=cap:dana [do 'release-approve' [rel 'r-1'] [decision 'ship it']]]")]]]
+        [= $_wb [$kit:wait $b]]
+        [= $ts [$transitions $dir $id]]
+        [= $st [$status-text $dir $id]]
+        [= $en [$entries $dir $id]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow performer: E2E — a code step, an agent and a person complete one run in order across a runner restart'
+      ([$kit:expect [and $up-a $up-b] [$kit:cat ('a runner never bound — A ', $up-a, ' on ', $pa, ', B ', $up-b, ' on ', $pb)]],
+       [$kit:expect [and [= [$kit:status-of $d] 200] [$kit:has [$kit:body-of $d] 'name=build status=:done'] [$kit:has [$kit:body-of $d] 'name=triage status=:pending']]
+                    [$kit:cat ('runner A did not run the code step and park on the agent offer: ', $d@status, ' ', [$kit:body-of $d])]],
+       [$kit:expect [and [$kit:has [$kit:body-of $d] '[agent ops-1]'] [$kit:has [$kit:body-of $d] '[count 2]'] [$kit:has [$kit:body-of $d] '[attenuates principal:did:key:z6MkHook]']]
+                    [$kit:cat ('the agent offer does not carry its [delegation] to ops-1 under the step [bounds]: ', [$kit:body-of $d])]],
+       [$kit:expect [and [= [$kit:status-of $agent] 200] [$kit:has [$kit:body-of $agent] 'name=triage status=:done'] [$kit:has [$kit:body-of $agent] 'name=approve status=:pending']]
+                    [$kit:cat ('the agent act did not complete its step and park on the person: ', $agent@status, ' ', [$kit:body-of $agent])]],
+       [$kit:expect [and [$kit:has $mid 'status=:running'] [$kit:has $mid 'name=approve status=:pending']]
+                    [$kit:cat ('after runner A stopped the run is not parked on the person in the journal: ', $mid)]],
+       [$kit:expect [and [= [$kit:status-of $person] 200] [$kit:has [$kit:body-of $person] 'name=approve status=:done'] [$kit:has [$kit:body-of $person] 'name=publish status=:done']]
+                    [$kit:cat ('runner B did not complete the person step and drive the run through publish: ', $person@status, ' ', [$kit:body-of $person])]],
+       [$kit:expect [$kit:has $st 'status=:done'] [$kit:cat ('the run is not :done in the shared journal: ', $st)]],
+       [$kit:expect [and [$before $ts 'step=build status=:done' 'step=triage status=:done']
+                         [$before $ts 'step=triage status=:done' 'step=approve status=:done']
+                         [$before $ts 'step=approve status=:done' 'step=publish status=:done']]
+                    [$kit:cat ('the steps did not complete in order build, triage, approve, publish: ', $ts)]],
+       [$kit:expect [and [$kit:has $en 'actor=ops-1 authority=cap:ops-1'] [$kit:has $en 'actor=dana authority=cap:dana']]
+                    [$kit:cat ('the offered steps are not attributed to their performers (ops-1, dana): ', $en)]])]]]
+
+[?let [= $_ [$kit:require-cx 'flow-performer']]
+  [$kit:report 'flow-performer' ([$case-escalate-run], [$case-escalate-serve], [$case-e2e])]]

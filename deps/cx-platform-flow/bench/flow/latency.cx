@@ -1,0 +1,83 @@
+[; bench/flow/latency.cx — §9 rows 3 and 4 (WF-14): `start` → first effect,
+   and `advance` latency at run length 10 / 1 000 / 10 000 (and 100 000 with
+   CX_FLOW_BENCH_LONG=1). The run length is the number of TRANSITIONS in the
+   run's home stream, seeded directly (any capability holder may append a
+   transition — §4.5), so the measurement isolates what §4.11 claims: the
+   record is a FOLD over the stream, and an `advance` pays for reading it.
+   The advance measured at each length is a PARK — the step it finds is
+   already in flight, so the law appends nothing and performs nothing (§4.5)
+   — which is the read cost with no act in it.
+
+   TWO NUMBERS PER LENGTH, since W1-E (RULED: 1265-PC-2). A run seeded here
+   has never been advanced, so it carries no snapshot anchor: its FIRST
+   advance folds from genesis and takes the anchor. That is the COLD row,
+   reported because it is real — it is what the first reader of an
+   un-anchored history pays, once. The §9 row is the SECOND advance: the
+   steady state of a run that is being advanced, which is every run that got
+   long by being advanced. Both are printed; only the anchored one is the
+   flat-latency row. ]
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/env']
+
+[?def bench-undo impure [effects] ($n=0) [undone n=$n]]
+[?def bench-act impure [effects] [compensates bench-undo] ($n=0) [acted n=$n]]
+
+[?def one-step-doc scope=private pure [returns element] ()
+  [$cx:parse "[flow name='one' [args [order::string]] [step name='s1' pivot=true [do 'bench/act' [n 1]]]]"]]
+
+[?def row-start scope=private impure [returns element] ($j $e)
+  [?let [= $doc [$one-step-doc]]
+    [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:c1" nonce: "start" stream: "bench:start"}]
+    [= $t0 [$time-monotonic-now]]
+    [= $r [$flow:start $j $doc [args [order "o"]] $o]]
+    [= $t1 [$time-monotonic-now]]
+    [row name="start-to-first-effect" status=$r@status ns=[- $t1 $t0]]]]
+
+[; the fill is TAIL-RECURSIVE and keeps nothing: a comprehension over
+   `[$range 2 $len]` would hold every appended `[entry …]` alive, which at
+   10⁵ measures the harness's memory rather than the reader. ]
+[?def fill-run scope=private impure [returns int] ($j $id::string $stream::string $i::int $len::int)
+  [?if [> $i $len] [then $len]
+    [else [?let [= $a [$journal:append $j [flow-transition run=$id step="s1" status=:running]
+                        {actor: "did:key:z6Mk" authority: "cap:c1" stream: $stream}]]
+      [$fill-run $j $id $stream [+ $i 1] $len]]]]]
+
+[?def seed-run scope=private impure [returns string] ($j $doc $stream::string $nonce::string $len::int)
+  [?let [= $id [$concat "flow:" [$cx:hash [flow-run-id [flow [$cx:hash $doc]] [actor "did:key:z6Mk"] [nonce $nonce]]]]]
+    [= $t0 [flow-transition run=$id status=:started flow=[$cx:hash $doc] version=1 stream=$stream
+              actor="did:key:z6Mk" authority="cap:c1" [args [order "o"]] [step name="s1" pivot=true]]]
+    [= $a [$journal:append $j $t0 {actor: "did:key:z6Mk" authority: "cap:c1" stream: $stream expect-pos: 0}]]
+    [= $n [$fill-run $j $id $stream 2 $len]]
+    [?if [>= $n 0] [then $id] [else $id]]]]
+
+[?def row-advance scope=private impure [returns element] ($j $e $len::int)
+  [?let [= $doc [$one-step-doc]]
+    [= $stream [$concat "bench:len" [$string $len]]]
+    [= $id [$seed-run $j $doc $stream [$concat "len" [$string $len]] $len]]
+    [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:c1" stream: $stream}]
+    [= $c0 [$time-monotonic-now]]
+    [= $cold [$flow:advance $j $id () $o]]
+    [= $c1 [$time-monotonic-now]]
+    [= $t0 [$time-monotonic-now]]
+    [= $r [$flow:advance $j $id () $o]]
+    [= $t1 [$time-monotonic-now]]
+    [bench [row name="cold-advance-latency" run-length=$len status=$cold@status ns=[- $c1 $c0]]
+           [row name="advance-latency" run-length=$len
+                anchors=[$count [$anchors-in [$journal:since $j 1 $stream]]]
+                status=$r@status ns=[- $t1 $t0]]]]]
+
+[?def anchors-in scope=private pure [returns any] ($es)
+  [?to-sequence [?for [in $en $es] [yield [$cx:select $en "//flow-snapshot"]]]]]
+
+[?def long-rows scope=private impure [returns any] ($j $e)
+  [?if [= [$env:var-or-default "CX_FLOW_BENCH_LONG" "0"] "1"]
+    [then ([$row-advance $j $e 100000])]
+    [else ()]]]
+
+[?let [= $s [$store:open "mem://bench-flow-latency"]]
+[= $j [$journal:attach $s "acme"]]
+[= $e [resolver [act name='bench/act' resolved='sha2-256:11' compensates='bench/undo' [fn $bench-act]]]]
+  [bench [$row-start $j $e] [$row-advance $j $e 10] [$row-advance $j $e 1000]
+         [$row-advance $j $e 10000] [?splice [$long-rows $j $e]]]]

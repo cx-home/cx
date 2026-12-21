@@ -1,0 +1,11 @@
+flowchart TD
+  start([entry])
+  done([exit])
+  lh1{{"for $i :in <lit>"}}
+  lh2{{"for $j :in <lit>"}}
+  lb1["[+ $i $j]"]
+  lb1 --> lh2
+  lh2 -- "binds $j" --> lb1
+  lh1 -- "binds $i" --> lh2
+  start --> lh1
+  lh1 --> done

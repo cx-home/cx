@@ -44,6 +44,8 @@ We speak the agents' protocols as plain values — an MCP request is a CX elemen
 
 {{FIXTURE:mcp-001-call-tool-request-shape}}
 
+We hold cx to other tools in the open: every match, with every measurement under it, is on [the report card](report-card.html).
+
 ```html
 </div>
 <div class="home-figure">

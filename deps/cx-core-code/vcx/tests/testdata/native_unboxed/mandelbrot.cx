@@ -1,0 +1,40 @@
+[; ported by claude-opus-5-5 (agent, 2026-10-05); re-pinned 4e72dbc26 (2026-10-06) ]
+[; mandelbrot — the set over [-1.5-i, 0.5+i] as an N-by-N portable bitmap (P4): a pixel is set
+   when z -> z^2 + c, from z = 0, stays within |z| < 2 for 50 steps. Each row packs its pixels
+   eight to a byte, the first pixel in the high bit, the last byte of a row filled with zeros.
+   The rows are independent and run under [par], as the game's entries split rows among
+   threads. The answer is the bitmap's bytes. ]
+
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+[; does c = CR + i CI stay bounded for 50 steps ]
+[?def inside ($cr $ci)
+  [?loop [= $step 0] [= $zr 0.0e0] [= $zi 0.0e0]
+    [?if [= $step 50]
+      [then [break true]]
+      [else [?let [= $r [+ [- [* $zr $zr] [* $zi $zi]] $cr]]
+                  [= $i [+ [* 2.0e0 $zr $zi] $ci]]
+              [?if [>= [+ [* $r $r] [* $i $i]] 4.0e0]
+                [then [break false]]
+                [else [continue [+ $step 1] $r $i]]]]]]]]
+
+[; one row's bytes: eight pixels to a byte, high bit first, the last byte of the row filled
+   with zeros — each byte summed from its eight pixels, as the game's entries accumulate it ]
+[?def row ($size $y)
+  [?let [= $n [cast $size :float]]
+        [= $ci [- [/ [* 2.0e0 $y] $n] 1.0e0]]
+        [= $packed [?for [in $j [$range 0 [- [$idiv [+ $size 7] 8] 1]]]
+                     [yield [$sum [?for [in $k [$range 0 7]]
+                                    [yield [?let [= $x [+ [* 8 $j] $k]]
+                                             [?if [and [< $x $size] [$inside [- [/ [* 2.0e0 $x] $n] 1.5e0] $ci]]
+                                               [then [$pow 2 [- 7 $k]]]
+                                               [else 0]]]]]]]]]
+    [$bytes:pack [?str "{[$count $packed]}B"] $packed]]]
+
+[; the bytes of rows FROM to TO - 1; the rows are independent and run under [par] ]
+[?def rows scope=public ($size $from $to)
+  [$bytes:concat ([?splice [?map [$range $from [- $to 1]] [using [$row $size _]] [par]]])]]
+
+[; the bitmap: its header, then its rows ]
+[?def main scope=public ($size)
+  [$bytes:concat ([$bytes:from-string-utf8 [?str "P4\n{$size} {$size}\n"]], [$rows $size 0 $size])]]

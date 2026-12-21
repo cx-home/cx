@@ -1,0 +1,1154 @@
+[test-suite name=ftp ring=2
+  [doc [#
+conformance/platform/ftp.cxd — cx-platform/ftp
+(spec/03-approved/platform/ftp.md §7; issue #1458, RULED: 1430-e, 1430-c,
+1430-d, 1430-g, INT-18).
+
+   Auto-run by the sharded module grader
+   (vcx/tests/code_eval_fixtures_shard_<k>_test.v, partitioned by
+   vcx/tests/fixtures_grader/fixture_shards.cxd) and claimed by
+   test-vcx-suite in scripts/check_conformance_coverage.sh.
+
+   ── WRITTEN BEFORE THE IMPLEMENTATION, ENFORCED WITH IT ────────────────
+   The corpus was written first, every case advisory and red by
+   construction, and that red list was the implementation worklist (the
+   audit #1422, connector #1430, sync #1434, graphql #1429 and soap #1456
+   precedent, RULED: S-2). It flips to enforced in the commit that lands
+   stdlib/ftp.cx and vcx/cxnet/stdlib_ftp_notd_wasm32_emcc.v (#1458,
+   RULED: 1430-e). The round trips this file cannot reach — a real FTPS
+   session against the in-process test server on loopback — are
+   vcx/tests/ftp_real_socket_test.v's.
+
+   ── WHAT THIS MODULE IS ───────────────────────────────────────────────
+   A Ring 2 protocol module: an RFC 959 control channel over cx-platform/net
+   with its data connections, and the SEVEN-VERB FILE SURFACE of
+   spec/03-approved/platform/file_surface.md instantiated over it. list,
+   stat, get, put, rename, delete and mkdir mean what that page says they
+   mean; this module maps each one onto FTP commands and maps FTP reply
+   codes onto that page's nine error classes. It states none of the
+   contract again.
+
+   THIS FILE IS conformance/platform/sftp.cxd's TWIN (#1457). The two grade
+   the SAME seven verbs, the SAME resume arithmetic, the SAME three bounds
+   and the SAME bound root against two protocols, so a connector feature
+   written against a drop directory does not care which of the two carries
+   it (RULED: 1430-e). Where a case has a twin, the last two digits of the
+   two ids agree, and the shared contract's own cases — ftp-050 … 055,
+   ftp-060 … 066 — carry the SAME numbers and the SAME answers as their
+   sftp twins.
+
+   WHAT FTP CHANGES, AND WHAT IT DOES NOT. The contract does not move. What
+   changes is that FTP opens a SECOND connection for every transfer and a
+   listing, and the far side says where: a PASV reply is data FROM THE PEER
+   that names an address this client is about to dial, which is a class SFTP
+   does not have at all (ftp-004). And its confidentiality is negotiated
+   rather than inherent: FTPS is explicit AUTH TLS or implicit, both over
+   the same net.md §3.6 upgrade http uses, and a control channel that is
+   protected while its data channel is not is a downgrade with a code of its
+   own (ftp-005, ftp-006).
+
+   ── HERMETIC: no socket, no clock, no capability ──────────────────────
+   Fourteen of the module's twenty-three defs are Ring 1 and PURE (ftp.md
+   §4.2), and every DECISION this module makes lives in that half — the
+   path resolution against the bound root, the reply reading, the listing
+   reading, the data-endpoint check, the TLS posture check, the status
+   classification, the resume arithmetic, the name check and the bound
+   checks. So no case here carries a grant=, a port, a certificate or a
+   store URL, and $now is always an ARGUMENT.
+
+   The nine Ring 2 verbs are present as their CXER0271 capability-denial
+   lane only (the #1028 lesson).
+
+   ── THE ATTACK CORPUS IS FIRST, BECAUSE IT WAS WRITTEN FIRST ──────────
+   ftp-001 … 010 are the ten attack classes of ftp.md §5.1. 58 cases:
+
+     001-010  the ten attack classes (§5.1)
+     020-027  the control channel, the mode and the TLS posture (§2, §3.2)
+     030-043  the file surface, the seven verbs instantiated (§3)
+     050-055  the resumable transfer over REST (§3.8)
+     060-066  the bounds (§5)
+     070-077  FTP reply codes onto the nine error classes (§3.9)
+     080-084  the Ring 2 capability lane (§8)
+
+   ── THE IN-TREE DROP, stated once and never restated ──────────────────
+   The same drop conformance/platform/sftp.cxd states, reached by the other
+   protocol — which is what makes the two files comparable.
+
+     the peer        drop.example.test, control port 21
+     the bound root  /srv/drop
+     the mode        PASSIVE, and the control connection's peer is
+                     198.51.100.7 — the only address a data connection may
+                     be dialed at
+     the posture     tls=:explicit — AUTH TLS on the control channel and
+                     PROT P on the data channel, both required
+     the credential  auth=basic naming the handles `drop-user` and
+                     `drop-password`; anonymous is its own declared scheme
+     the directory   /srv/drop/in — three entries:
+                       orders-1.csv  file  2048 bytes  2026-09-14T09:00:00Z
+                       orders-2.csv  file  4096 bytes  2026-09-14T09:05:00Z
+                       archive       dir            —  2026-09-01T00:00:00Z
+     the listing     MLSD, with an RFC 959 LIST line as the fallback shape
+     the partial     orders-1.csv, 1024 bytes already local, the partial's
+                     content address sha2-256:ab12cd34
+     the bounds      entries per listing 10 000 · bytes per transfer 4 GiB ·
+                     seconds per transfer 3 600 · the stall floor 60 s
+
+   NO CASE NAMES A DOWNSTREAM SYSTEM. The drop above is a fixture.
+#]]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE TEN ATTACK CLASSES (ftp.md §5.1). Four of them are the file
+    surface's and are the same classes sftp grades; three are this
+    protocol's own — the second connection, the negotiated confidentiality
+    and the direction the data connection is opened in.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ftp-001-a-path-escaping-the-bound-root-refuses level=core ring=1
+  [tags ftp attack path escape root traversal CXER6805 pure 1458 1430-e]
+  [; ATTACK 1, and sftp-001's twin: the SAME computation over the SAME root
+     with a different code because the band is this module's. The path is
+     resolved before any command is written, so the refusal is pure and is
+     gradeable with no peer. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:resolve '/srv/drop' 'in/../../etc/shadow']
+#]]
+  [out-err [#
+cx-err:CXER6805
+#]]
+ ]
+
+ [case id=ftp-002-an-absolute-path-outside-the-root-refuses level=core ring=1
+  [tags ftp attack path escape root absolute CWD CXER6805 pure 1458 1430-e]
+  [; ATTACK 1's second shape, and the one FTP makes easy: the protocol has a
+     CURRENT DIRECTORY, so a CWD to an absolute path is a single command
+     that moves the whole session. Every path is resolved against the bound
+     root whatever the peer thinks the current directory is, which is why
+     this module tracks the resolved path itself rather than trusting a
+     server-side cursor. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:resolve '/srv/drop' '/etc/shadow']
+#]]
+  [out-err [#
+cx-err:CXER6805
+#]]
+ ]
+
+ [case id=ftp-003-a-listing-entry-pointing-out-of-the-root-refuses level=core ring=1
+  [tags ftp attack symlink escape root listing CXER6806 pure 1458 1430-e]
+  [; ATTACK 2, sftp-003's twin. FTP has no symlink verb, but a LIST line and
+     an MLSD fact both NAME one, and a CWD through it is a session outside
+     the root. The target is resolved against the root and refused with its
+     own code, because the blame is the peer's filesystem and not the
+     caller's path. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:link-target '/srv/drop'
+  [entry name='in/nightly' kind=:link target='/etc/shadow']]
+#]]
+  [out-err [#
+cx-err:CXER6806
+#]]
+ ]
+
+ [case id=ftp-004-a-pasv-reply-naming-a-third-host-refuses level=core ring=1
+  [tags ftp attack pasv bounce data-connection CXER6802 pure 1458 1430-e]
+  [; ATTACK 3, THE FTP BOUNCE, and the class this protocol exists around.
+     A 227 reply is DATA FROM THE PEER that names an address this client is
+     about to dial — so a compromised or malicious server turns the client
+     into a port scanner, or into a courier delivering the tenant's file to
+     a third party. The data endpoint's HOST must be the control
+     connection's peer; only the PORT comes from the reply. A client that
+     dialed what the reply said is the bounce, and it has been the bounce
+     since 1997. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:check-data-endpoint '198.51.100.7'
+  [reply code=227 text='Entering Passive Mode (203,0,113,9,19,138)']]
+#]]
+  [out-err [#
+cx-err:CXER6802
+#]]
+ ]
+
+ [case id=ftp-005-a-refused-auth-tls-is-not-a-cleartext-fallback level=core ring=1
+  [tags ftp attack tls downgrade explicit CXER6801 pure 1458 1430-e]
+  [; ATTACK 4. A gateway declaring tls=:explicit requires AUTH TLS, and a
+     server answering 502 has not offered a cleartext option — it has failed
+     the session. Falling back in the clear is the downgrade, and it is a
+     downgrade an attacker on the path can force by rewriting one reply, so
+     there is no `tls=:opportunistic` in this module's closed set and there
+     will not be one. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:check-tls [posture tls=:explicit protect-data=true]
+  [observed control=:cleartext data=:cleartext
+    [reply code=502 text='Command not implemented']]]
+#]]
+  [out-err [#
+cx-err:CXER6801
+#]]
+ ]
+
+ [case id=ftp-006-a-clear-data-channel-under-a-protected-control-refuses level=core ring=1
+  [tags ftp attack tls data-channel PROT downgrade CXER6801 pure 1458 1430-e]
+  [; ATTACK 4's second and quieter shape, and the one that looks secure in
+     every log: the control channel is TLS, the password never crosses in
+     the clear, and the FILE does. FTP protects the two connections
+     separately — PROT P is a command of its own — so "the session is
+     encrypted" is not a fact about the bytes. This is refused where the
+     posture is read and not where the transfer starts. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:check-tls [posture tls=:explicit protect-data=true]
+  [observed control=:tls data=:cleartext]]
+#]]
+  [out-err [#
+cx-err:CXER6801
+#]]
+ ]
+
+ [case id=ftp-007-a-listing-over-the-bound-refuses level=core ring=1
+  [tags ftp attack listing bound entries CXER6813 pure 1458 1430-e]
+  [; ATTACK 5, sftp-006's twin, and the SAME numbers: one bound element, one
+     comparison, two protocols. It refuses rather than truncating, because a
+     truncated listing a caller cannot tell from a complete one is the
+     silent half-answer I-6 refuses. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:check-bounds
+  [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+  [observed entries=10001]]
+#]]
+  [out-err [#
+cx-err:CXER6813
+#]]
+ ]
+
+ [case id=ftp-008-a-transfer-that-never-ends-refuses level=core packs=time ring=1
+  [tags ftp attack transfer stall duration CXER6815 pure 1458 1430-e]
+  [; ATTACK 6, sftp-008's twin. FTP makes it worse than SFTP does: a data
+     connection carries no framing at all, so "the file is finished" IS the
+     connection closing, and a peer that never closes is a transfer with no
+     end and no error. The stall floor is what closes it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?lib 'cx-stdlib/time']
+[?let [= $now [$time:datetime 2026 9 14 9 10 0]]
+  [$ftp:check-bounds
+    [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+    [observed bytes=1024 started='2026-09-14T09:00:00Z' progressed='2026-09-14T09:02:00Z']
+    $now]]
+#]]
+  [out-err [#
+cx-err:CXER6815
+#]]
+ ]
+
+ [case id=ftp-009-control-bytes-in-a-filename-refuse level=core ring=1
+  [tags ftp attack name control-bytes CRLF CXER6807 pure 1458 1430-e]
+  [; ATTACK 7, sftp-009's twin with teeth SFTP does not have: FTP's control
+     channel is LINE-ORIENTED, so a CRLF inside a filename is not merely a
+     log-injection risk — it is a second COMMAND on the control connection.
+     A name is refused where it enters, in both directions. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:check-name 'orders-1.csv\r\nDELE /srv/drop/in/orders-2.csv']
+#]]
+  [out-err [#
+cx-err:CXER6807
+#]]
+ ]
+
+ [case id=ftp-010-active-mode-without-a-declared-opt-in-refuses level=core ring=1
+  [tags ftp attack mode active passive opt-in CXER6818 pure 1458 1430-e]
+  [; ATTACK 8. PASSIVE IS THE DEFAULT AND THE ONLY MODE A GATEWAY GETS FOR
+     FREE. Active mode makes the CLIENT listen and the server dial it, which
+     puts a listening socket on the client's side of every firewall for the
+     duration of every transfer — a posture a deployment may want and must
+     therefore DECLARE (mode=:active), never one that arrives because a
+     server asked for it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:check-binding
+  [binding host='drop.example.test' port=21 root='/srv/drop'
+           tls=:explicit auth=basic credential='drop-user'
+           requested-mode=:active]]
+#]]
+  [out-err [#
+cx-err:CXER6818
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE CONTROL CHANNEL, THE MODE AND THE TLS POSTURE (§2, §3.2) — RFC
+    959's replies read once, and the three things a deployment declares.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ftp-020-a-reply-is-a-code-and-its-text level=core ring=1
+  [tags ftp control reply rfc959 pure 1458 1430-e]
+  [; The reply reader, and the whole of what a reply is: a three-digit code
+     and the text beside it. The code is what this module decides on and the
+     text is never parsed for meaning — a client that read the text would be
+     a client one vendor's wording change breaks. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $r [$ftp:read-reply '226 Transfer complete.\r\n']]
+  [probe [code $r@code] [text [$string $r@text]] [lines [$count $r/line]]]]
+#]]
+  [out-text [#
+[probe [code 226] [text Transfer complete.] [lines 1]]
+#]]
+ ]
+
+ [case id=ftp-021-a-multiline-reply-ends-on-its-own-code level=core ring=1
+  [tags ftp control reply multiline rfc959 pure 1458 1430-e]
+  [; RFC 959's multiline form: the first line carries the code and a hyphen,
+     and the reply ends at the line carrying the SAME code and a space. A
+     reader that ended at the first line beginning with three digits ends
+     inside a reply whose text a peer chose — which is how a reply becomes
+     two replies and a client loses count of which command it is reading. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $r [$ftp:read-reply '230-Welcome\r\n230 User logged in.\r\n']]
+  [probe [code $r@code] [lines [$count $r/line]] [text [$string $r@text]]]]
+#]]
+  [out-text [#
+[probe [code 230] [lines 2] [text User logged in.]]
+#]]
+ ]
+
+ [case id=ftp-022-a-reply-that-never-terminates-refuses level=core ring=1
+  [tags ftp control reply multiline unterminated CXER6804 pure 1458 1430-e]
+  [; The bound on ftp-021: a multiline reply whose closing line never
+     arrives is a control channel that never answers, and it is refused
+     rather than read forever. :protocol, not retryable — the peer will say
+     the same thing again. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:read-reply '230-Welcome\r\n230-still welcoming\r\n']
+#]]
+  [out-err [#
+cx-err:CXER6804
+#]]
+ ]
+
+ [case id=ftp-023-the-data-endpoint-takes-only-the-port level=core ring=1
+  [tags ftp control pasv data-connection port pure 1458 1430-e]
+  [; ftp-004's positive shape, and the rule stated as arithmetic: the HOST
+     is the control connection's peer and only the PORT is read out of the
+     reply. 19·256 + 138 = 5002. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $d [$ftp:check-data-endpoint '198.51.100.7'
+              [reply code=227 text='Entering Passive Mode (198,51,100,7,19,138)']]]
+  [probe [host [$string $d@host]] [port $d@port]]]
+#]]
+  [out-text [#
+[probe [host 198.51.100.7] [port 5002]]
+#]]
+ ]
+
+ [case id=ftp-024-epsv-carries-no-host-at-all level=core ring=1
+  [tags ftp control epsv data-connection port pure 1458 1430-e]
+  [; EPSV (RFC 2428) answers a PORT and nothing else, which is the bounce
+     closed at the protocol level rather than by a client's discipline — so
+     this module PREFERS it and falls back to PASV only where a peer refuses
+     it. The fallback is still checked by ftp-004's rule. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $d [$ftp:check-data-endpoint '198.51.100.7'
+              [reply code=229 text='Entering Extended Passive Mode (|||5002|)']]]
+  [probe [host [$string $d@host]] [port $d@port]]]
+#]]
+  [out-text [#
+[probe [host 198.51.100.7] [port 5002]]
+#]]
+ ]
+
+ [case id=ftp-025-explicit-tls-on-both-channels-passes level=core ring=1
+  [tags ftp control tls explicit PROT posture pure 1458 1430-e]
+  [; The positive shape of ftp-005 and ftp-006: AUTH TLS on the control
+     channel and PROT P on the data channel, both observed. The upgrade
+     itself is net.md §3.6's — this module negotiates the FTP commands
+     around it and implements no TLS of its own, exactly as `http` does. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:check-tls [posture tls=:explicit protect-data=true]
+  [observed control=:tls data=:tls]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=ftp-026-implicit-tls-is-a-declared-posture level=core ring=1
+  [tags ftp control tls implicit posture pure 1458 1430-e]
+  [; tls=:implicit is the second member of the closed set — the session is
+     TLS from the first byte and there is no AUTH command, which is the
+     posture a peer on the conventional implicit port expects. It is
+     DECLARED and never discovered: a client that tried one and then the
+     other would be a client whose confidentiality depends on which attempt
+     a middlebox answered. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:check-tls [posture tls=:implicit protect-data=true]
+  [observed control=:tls data=:tls]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=ftp-027-anonymous-is-its-own-declared-scheme level=core ring=1
+  [tags ftp control auth anonymous basic handle pure 1458 1430-e]
+  [; Anonymous access is a SCHEME and not an absent credential: a gateway
+     declares auth=anonymous and binds no handle, which is a fact an
+     operator can read off the declaration. A module that treated "no
+     credential bound" as anonymous would make a forgotten binding
+     indistinguishable from a deliberate one, and CXER6309 unreachable. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $f [$ftp:check-binding
+              [binding host='drop.example.test' port=21 root='/srv/drop'
+                       tls=:explicit auth=anonymous mode=:passive]]]
+  [$count $f/finding]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE FILE SURFACE (file_surface.md §3, §4), INSTANTIATED (ftp.md §3) —
+    the same seven verbs sftp-030 … 043 grade, over FTP's commands.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ftp-030-list-answers-the-contracts-listing level=core ring=1
+  [tags ftp file-surface list MLSD listing entry pure 1458 1430-e]
+  [; sftp-030's twin, and the SAME [listing] element from an MLSD response:
+     one [entry] per member with name, kind, size and modified, and no
+     protocol-specific fifth fact. Two protocols, one answer — which is the
+     whole of what 1430-e asked for. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $l [$ftp:read-listing '/srv/drop' :mlsd
+'type=file;size=2048;modify=20260914090000; orders-1.csv\r\ntype=file;size=4096;modify=20260914090500; orders-2.csv\r\ntype=dir;modify=20260901000000; archive\r\n']]
+  [probe [entries [$count $l/entry]]
+         [first [$string [$first $l/entry]@name]]
+         [kind [$first $l/entry]@kind]
+         [dirs [$count [?for [in $e $l/entry] [where [= $e@kind :dir]] [yield 1]]]]]]
+#]]
+  [out-text [#
+[probe [entries 3] [first orders-1.csv] [kind :file] [dirs 1]]
+#]]
+ ]
+
+ [case id=ftp-031-a-listing-is-complete-or-it-is-a-refusal level=core ring=1
+  [tags ftp file-surface list complete totality pure 1458 1430-e]
+  [; sftp-031's twin. The contract's totality rule does not soften because
+     the listing arrived on a second connection: complete, or a refusal, and
+     no third state in which a caller holds some of a directory. The entries
+     are counted by their yields: `$count` over a one-member node set
+     answers that member's own child count (RULED: #584's reading, PATHU-1),
+     and an [entry] has no children. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $l [$ftp:read-listing '/srv/drop' :mlsd
+'type=file;size=2048;modify=20260914090000; orders-1.csv\r\n']]
+  [probe [complete $l@complete] [entries [$count [?to-sequence [?for [in $e $l/entry] [yield $e]]]]]]]
+#]]
+  [out-text [#
+[probe [complete true] [entries 1]]
+#]]
+ ]
+
+ [case id=ftp-032-an-unreadable-list-format-refuses level=core ring=1
+  [tags ftp file-surface list LIST format CXER6819 pure 1458 1430-e]
+  [; The class SFTP has no equivalent of: RFC 959's LIST output is whatever
+     the server's `ls` prints, so a client that guessed at it would be
+     guessing at a SIZE and a DATE it then writes into a record. MLSD is
+     preferred; a LIST line this module cannot read is refused with its own
+     code and never half-read. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:read-listing '/srv/drop' :list 'total 2\r\n?????????? ? ? ? ? ? orders-1.csv\r\n']
+#]]
+  [out-err [#
+cx-err:CXER6819
+#]]
+ ]
+
+ [case id=ftp-033-stat-answers-one-entry level=core ring=1
+  [tags ftp file-surface stat MLST entry pure 1458 1430-e]
+  [; sftp-033's twin, over MLST: the SAME [entry] element with the same four
+     facts, so a caller reads one shape whichever module carries the drop. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $e [$ftp:read-entry '/srv/drop' 'in/orders-1.csv'
+              'type=file;size=2048;modify=20260914090000; orders-1.csv']]
+  [probe [name [$string $e@name]] [kind $e@kind] [size $e@size]]]
+#]]
+  [out-text [#
+[probe [name orders-1.csv] [kind :file] [size 2048]]
+#]]
+ ]
+
+ [case id=ftp-034-stat-of-a-link-answers-the-link level=core ring=1
+  [tags ftp file-surface stat link kind pure 1458 1430-e]
+  [; sftp-034's twin. `stat` answers what the entry IS, so ftp-003's refusal
+     stays reachable through this verb rather than being resolved away. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $e [$ftp:read-entry '/srv/drop' 'in/nightly'
+              'type=OS.unix=slink:in/orders-1.csv;modify=20260914090000; nightly']]
+  [probe [kind $e@kind] [target [$string $e@target]]]]
+#]]
+  [out-text [#
+[probe [kind :link] [target in/orders-1.csv]]
+#]]
+ ]
+
+ [case id=ftp-035-get-plans-a-whole-transfer level=core ring=1
+  [tags ftp file-surface get transfer offset pure 1458 1430-e]
+  [; sftp-035's twin, with the SAME arithmetic: a fresh transfer is the
+     degenerate resume, so the two paths are one computation here as well. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $t [$ftp:plan-transfer
+              [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+              [partial]]]
+  [probe [offset $t@offset] [remaining $t@remaining] [resumed $t@resumed]]]
+#]]
+  [out-text [#
+[probe [offset 0] [remaining 2048] [resumed false]]
+#]]
+ ]
+
+ [case id=ftp-036-a-transfer-is-binary-and-never-ascii level=core ring=1
+  [tags ftp file-surface get TYPE binary ascii pure 1458 1430-e]
+  [; This kind's one deliberate absence, and the reason it is a case rather
+     than a sentence: FTP's ASCII mode REWRITES line endings in flight, so
+     a file's bytes and its content address differ between two servers for
+     reasons no caller declared. Every transfer is TYPE I, the mode is not a
+     setting, and the address the contract's resume compares is therefore
+     the address of the bytes on both sides. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $t [$ftp:plan-transfer
+              [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+              [partial]]]
+  [probe [type $t@type] [address [$string $t@address]]]]
+#]]
+  [out-text [#
+[probe [type :binary] [address sha2-256:ab12cd34]]
+#]]
+ ]
+
+ [case id=ftp-037-put-plans-an-append-from-the-partial level=core ring=1
+  [tags ftp file-surface put transfer resume APPE REST pure 1458 1430-e]
+  [; sftp-037's twin. FTP's own idiom for it is REST before STOR rather than
+     APPE: APPE appends to whatever the file now holds, which is not the
+     same statement as "continue from byte 1024" and cannot be checked
+     against an address. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $t [$ftp:plan-transfer
+              [request path='out/orders-1.csv' size=2048 address='sha2-256:ab12cd34' direction=:put]
+              [partial bytes=1024 address='sha2-256:ab12cd34']]]
+  [probe [offset $t@offset] [remaining $t@remaining] [command $t@command]]]
+#]]
+  [out-text [#
+[probe [offset 1024] [remaining 1024] [command :rest-stor]]
+#]]
+ ]
+
+ [case id=ftp-038-rename-is-within-the-root-on-both-sides level=core ring=1
+  [tags ftp file-surface rename RNFR RNTO root escape CXER6805 pure 1458 1430-e]
+  [; sftp-038's twin. FTP's rename is TWO commands, RNFR then RNTO, and a
+     module that resolved the first and passed the second through would move
+     a file out of the bound tree in one exchange. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:resolve-pair '/srv/drop' 'in/orders-1.csv' '../../tmp/orders-1.csv']
+#]]
+  [out-err [#
+cx-err:CXER6805
+#]]
+ ]
+
+ [case id=ftp-039-rename-within-the-root-resolves-both level=core ring=1
+  [tags ftp file-surface rename root resolve pure 1458 1430-e]
+  [; sftp-039's twin, and the same two resolved paths. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $p [$ftp:resolve-pair '/srv/drop' 'in/orders-1.csv' 'archive/orders-1.csv']]
+  [probe [from [$string $p@from]] [to [$string $p@to]]]]
+#]]
+  [out-text [#
+[probe [from /srv/drop/in/orders-1.csv] [to /srv/drop/archive/orders-1.csv]]
+#]]
+ ]
+
+ [case id=ftp-040-delete-of-a-non-empty-directory-is-its-own-class level=core ring=1
+  [tags ftp file-surface delete RMD not-empty CXER6811 pure 1458 1430-e]
+  [; sftp-040's twin: :not-empty is its own class because the operator's
+     next action differs from :denied's. There is no recursive delete in
+     this surface either. The reply is the 550 an RMD answered, and it is
+     the kind= the module's own MLST established before it sent RMD — a
+     :dir — that makes it :not-empty, never the reply's text (ftp.md P-5,
+     §3.5: "550 on a delete of a directory with members"). ftp-041 is the
+     same 550 on a path no MLST ever saw. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:classify [reply code=550 verb=delete kind=:dir text='Directory not empty']]
+#]]
+  [out-err [#
+cx-err:CXER6811
+#]]
+ ]
+
+ [case id=ftp-041-delete-of-an-absent-path-is-not-found level=core ring=1
+  [tags ftp file-surface delete DELE not-found CXER6808 pure 1458 1430-e]
+  [; sftp-041's twin, and the place FTP's reply codes are coarsest: 550
+     covers "no such file", "not a directory", "not empty" and "permission
+     denied" in one number, so this module reads the code AND the verb it
+     answered — which is why `classify` takes the verb (§3.9). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:classify [reply code=550 verb=delete text='No such file or directory']]
+#]]
+  [out-err [#
+cx-err:CXER6808
+#]]
+ ]
+
+ [case id=ftp-042-mkdir-of-an-existing-directory-is-its-own-class level=core ring=1
+  [tags ftp file-surface mkdir MKD exists CXER6810 pure 1458 1430-e]
+  [; sftp-042's twin. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:classify [reply code=550 verb=mkdir text='File exists']]
+#]]
+  [out-err [#
+cx-err:CXER6810
+#]]
+ ]
+
+ [case id=ftp-043-mkdir-makes-one-segment-and-not-a-tree level=core ring=1
+  [tags ftp file-surface mkdir MKD segment parents pure 1458 1430-e]
+  [; sftp-043's twin. One MKD, one segment, one resolution that can be
+     refused on its own. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $p [$ftp:resolve '/srv/drop' 'in/2026/09']]
+  [$string $p]]
+#]]
+  [out-text [#
+'/srv/drop/in/2026/09'
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE RESUMABLE TRANSFER (file_surface.md §4, ftp.md §3.8) — THE SAME
+    SIX CASES sftp-050 … 055 grade, with the same inputs and the same
+    answers. The contract is one computation; REST is how this protocol
+    asks for the offset.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ftp-050-a-resume-starts-at-the-partial-length level=core ring=1
+  [tags ftp transfer resume REST offset remaining pure 1458 1430-e]
+  [; sftp-050's twin, byte for byte: offset = the partial's bytes,
+     remaining = size − offset. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $t [$ftp:plan-transfer
+              [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+              [partial bytes=1024 address='sha2-256:ab12cd34']]]
+  [probe [offset $t@offset] [remaining $t@remaining] [resumed $t@resumed]]]
+#]]
+  [out-text [#
+[probe [offset 1024] [remaining 1024] [resumed true]]
+#]]
+ ]
+
+ [case id=ftp-051-a-complete-partial-is-a-no-op-transfer level=core ring=1
+  [tags ftp transfer resume idempotence complete pure 1458 1430-e]
+  [; sftp-051's twin — THE IDEMPOTENCE STATEMENT, and the reason `get` and
+     `put` are safe to repeat after a crash in the window between the last
+     byte and the record of it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $t [$ftp:plan-transfer
+              [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+              [partial bytes=2048 address='sha2-256:ab12cd34']]]
+  [probe [offset $t@offset] [remaining $t@remaining] [complete $t@complete]]]
+#]]
+  [out-text [#
+[probe [offset 2048] [remaining 0] [complete true]]
+#]]
+ ]
+
+ [case id=ftp-052-a-partial-longer-than-the-source-refuses level=core ring=1
+  [tags ftp transfer resume overrun CXER6816 pure 1458 1430-e]
+  [; sftp-052's twin. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:plan-transfer
+  [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+  [partial bytes=4096 address='sha2-256:ab12cd34']]
+#]]
+  [out-err [#
+cx-err:CXER6816
+#]]
+ ]
+
+ [case id=ftp-053-a-server-refusing-rest-is-not-resumable level=core ring=1
+  [tags ftp transfer resume REST unsupported CXER6816 pure 1458 1430-e]
+  [; sftp-053's twin, in this protocol's own terms: a server answering 502
+     to REST cannot resume, and the answer is a refusal and NOT a silent
+     restart from zero — a restart is a second full transfer the caller did
+     not ask for and the budget did not plan. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:plan-transfer
+  [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34'
+    [reply code=502 text='REST not implemented']]
+  [partial bytes=1024 address='sha2-256:ab12cd34']]
+#]]
+  [out-err [#
+cx-err:CXER6816
+#]]
+ ]
+
+ [case id=ftp-054-a-fresh-transfer-needs-no-address level=core ring=1
+  [tags ftp transfer fresh address pure 1458 1430-e]
+  [; sftp-054's twin: with no partial there is nothing to compare, so a
+     source that cannot be addressed is transferred whole. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $t [$ftp:plan-transfer [request path='in/orders-2.csv' size=4096] [partial]]]
+  [probe [offset $t@offset] [remaining $t@remaining] [resumed $t@resumed]]]
+#]]
+  [out-text [#
+[probe [offset 0] [remaining 4096] [resumed false]]
+#]]
+ ]
+
+ [case id=ftp-055-the-plan-carries-no-credential-and-no-bytes level=core ring=1
+  [tags ftp transfer plan credential payload pure 1458 1430-d]
+  [; sftp-055's twin. The plan is a decision, not a payload, which is what
+     makes it safe to record — and the connector kit's audit detail is built
+     from exactly these fields (connector.md §3.14.4). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $t [$ftp:plan-transfer
+              [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+              [partial bytes=1024 address='sha2-256:ab12cd34']]]
+  [probe [path [$string $t@path]] [bytes [$count $t/bytes]] [secrets [$count $t/credential]]]]
+#]]
+  [out-text [#
+[probe [path in/orders-1.csv] [bytes 0] [secrets 0]]
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE BOUNDS (file_surface.md §5, ftp.md §5) — THE SAME SEVEN CASES
+    sftp-060 … 066 grade, with the same numbers and the same answers.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ftp-060-a-listing-at-the-bound-is-inside-it level=core ring=1
+  [tags ftp bounds listing edge inclusive pure 1458 1430-e]
+  [; sftp-060's twin. The bound is INCLUSIVE, and the edge is a case because
+     an off-by-one here is a drop that works for a year. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:check-bounds
+  [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+  [observed entries=10000]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=ftp-061-a-transfer-at-the-byte-bound-is-inside-it level=core ring=1
+  [tags ftp bounds transfer bytes edge inclusive pure 1458 1430-e]
+  [; sftp-061's twin. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:check-bounds
+  [bounds max-entries=10000 max-bytes=2048 max-seconds=3600 stall-seconds=60]
+  [observed bytes=2048]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=ftp-062-a-slow-but-progressing-transfer-is-not-stalled level=core packs=time ring=1
+  [tags ftp bounds transfer stall progress pure 1458 1430-e]
+  [; sftp-062's twin: the floor measures the interval with NO progress, not
+     the rate, so a partner on a bad link is not refused. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?lib 'cx-stdlib/time']
+[?let [= $now [$time:datetime 2026 9 14 9 10 0]]
+  [$ftp:check-bounds
+    [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+    [observed bytes=1024 started='2026-09-14T09:00:00Z' progressed='2026-09-14T09:09:30Z']
+    $now]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=ftp-063-a-transfer-over-the-duration-bound-refuses level=core packs=time ring=1
+  [tags ftp bounds transfer duration CXER6815 pure 1458 1430-e]
+  [; sftp-063's twin. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?lib 'cx-stdlib/time']
+[?let [= $now [$time:datetime 2026 9 14 11 0 0]]
+  [$ftp:check-bounds
+    [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+    [observed bytes=1024 started='2026-09-14T09:00:00Z' progressed='2026-09-14T10:59:59Z']
+    $now]]
+#]]
+  [out-err [#
+cx-err:CXER6815
+#]]
+ ]
+
+ [case id=ftp-064-a-deployment-may-lower-a-bound level=core ring=1
+  [tags ftp bounds deployment tighten pure 1458 1430-e]
+  [; sftp-064's twin: the LOWER of the ceiling and the bound applies. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $b [$ftp:bind-bounds
+              [ceiling max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+              [bounds max-entries=500 max-bytes=1048576]]]
+  [probe [entries $b@max-entries] [bytes $b@max-bytes] [seconds $b@max-seconds]]]
+#]]
+  [out-text [#
+[probe [entries 500] [bytes 1048576] [seconds 3600]]
+#]]
+ ]
+
+ [case id=ftp-065-a-deployment-may-not-raise-a-bound level=core ring=1
+  [tags ftp bounds deployment raise ceiling CXER6813 pure 1458 1430-e]
+  [; sftp-065's twin: a ceiling a deployment could raise is not a ceiling,
+     and the refusal happens at BINDING time. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:bind-bounds
+  [ceiling max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+  [bounds max-entries=1000000]]
+#]]
+  [out-err [#
+cx-err:CXER6813
+#]]
+ ]
+
+ [case id=ftp-066-the-bound-check-is-the-same-for-both-modules level=core ring=1
+  [tags ftp bounds contract instantiation parity pure 1458 1430-e]
+  [; THE CONTRACT'S OWN CASE, asserted here and in sftp-066 with the SAME
+     numbers and the SAME answer. A reviewer comparing the two files is
+     comparing one contract. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $b [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]]
+  [probe [under [$ftp:check-bounds $b [observed entries=9999]]]
+         [at [$ftp:check-bounds $b [observed entries=10000]]]]]
+#]]
+  [out-text [#
+[probe [under true] [at true]]
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE CLASSIFICATION (§3.9) — FTP reply codes onto the contract's NINE
+    error classes. RFC 959's 4xx/5xx split is a HINT and not the
+    classification: the code and the verb together decide, and a code this
+    module does not classify is NOT retryable and never "unknown".
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ftp-070-550-on-a-get-is-not-found level=core ring=1
+  [tags ftp classify reply 550 not-found CXER6808 pure 1458 1430-e]
+  [; sftp-070's twin, and the coarsest reply in the protocol: 550 is "File
+     unavailable" for four different reasons. On a `get` of a path the
+     listing named, :not-found is the reading — and the text is NOT parsed
+     to refine it (ftp-020). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $e [$ftp:classify [reply code=550 verb=get text='File unavailable']]]
+  [probe [code [$string $e@code]] [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6808] [class :not-found] [retryable false]]
+#]]
+ ]
+
+ [case id=ftp-071-530-is-denied level=core ring=1
+  [tags ftp classify reply 530 denied CXER6809 pure 1458 1430-e]
+  [; sftp-071's twin. 530 is "not logged in" and is NOT retryable: the
+     credential is bound, so the same credential fails the same way
+     (connector.md §4.2). A client that retried a 530 would walk a partner's
+     account into a lockout. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $e [$ftp:classify [reply code=530 verb=list text='Not logged in']]]
+  [probe [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [class :denied] [retryable false]]
+#]]
+ ]
+
+ [case id=ftp-072-450-is-busy-and-retryable level=core ring=1
+  [tags ftp classify reply 450 busy retryable CXER6812 pure 1458 1430-e]
+  [; sftp-072's twin. 450 — "file unavailable, e.g. file busy" — is the
+     protocol's own word for "my end could not do it THIS time", and it is
+     the one family whose retry can succeed. This module REPORTS retryable;
+     the kit decides and waits (I-4). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $e [$ftp:classify [reply code=450 verb=get text='File busy']]]
+  [probe [code [$string $e@code]] [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6812] [class :busy] [retryable true]]
+#]]
+ ]
+
+ [case id=ftp-073-421-is-unavailable-and-retryable level=core ring=1
+  [tags ftp classify reply 421 unavailable retryable CXER6800 pure 1458 1430-e]
+  [; sftp-073's twin. 421 is "service not available, closing control
+     connection" — the session is gone, so the operation did not happen,
+     which is exactly what makes a retry safe. `open` is idempotent per
+     binding (§2.1), so the retry re-establishes rather than leaking a
+     second control connection. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $e [$ftp:classify [reply code=421 verb=list text='Service not available']]]
+  [probe [code [$string $e@code]] [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6800] [class :unavailable] [retryable true]]
+#]]
+ ]
+
+ [case id=ftp-074-502-is-protocol level=core ring=1
+  [tags ftp classify reply 502 protocol unsupported CXER6804 pure 1458 1430-e]
+  [; sftp-074's twin. 502 is "command not implemented": a fact about the
+     PEER and not about this call, so :protocol and not :denied — an
+     operator reads "this server cannot do it" rather than "you may not",
+     and acts on the right party. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $e [$ftp:classify [reply code=502 verb=rename text='Command not implemented']]]
+  [probe [code [$string $e@code]] [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6804] [class :protocol] [retryable false]]
+#]]
+ ]
+
+ [case id=ftp-075-an-unclassified-reply-is-not-retryable level=core ring=1
+  [tags ftp classify reply unknown default safe CXER6804 pure 1458 1430-e]
+  [; sftp-075's twin, and the place FTP tempts hardest: the 4xx family is
+     "transient" by RFC 959, so a module could classify every unknown 4xx
+     retryable from the leading digit alone. It does not — connector.md
+     §3.9.3 row 3 is a closed TABLE and not a digit rule, and the safe
+     default is the one that spends nothing. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $e [$ftp:classify [reply code=499 verb=get text='Vendor extension']]]
+  [probe [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [class :protocol] [retryable false]]
+#]]
+ ]
+
+ [case id=ftp-076-226-is-not-a-failure level=core ring=1
+  [tags ftp classify reply 226 completion pure 1458 1430-e]
+  [; sftp-076's twin. 226 is "closing data connection, transfer successful"
+     — a COMPLETION and not an err, and the one reply that classifies to no
+     class at all. It is also the ONLY statement FTP makes that a transfer
+     finished, which is why ftp-008's stall floor exists: without a 226 and
+     without a close, there is nothing else to read. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $c [$ftp:classify [reply code=226 verb=get text='Transfer complete']]]
+  [probe [state $c@state] [errs [$count $c/err]]]]
+#]]
+  [out-text [#
+[probe [state :complete] [errs 0]]
+#]]
+ ]
+
+ [case id=ftp-077-the-classification-carries-no-peer-text level=core ring=1
+  [tags ftp classify text redaction control-bytes CXER6807 pure 1458 1430-e]
+  [; sftp-077's twin, and on this protocol it is not only a log-injection
+     class: the reply text arrives on the same line-oriented channel the
+     commands go out on, so a CRLF in one is a framing defect before it is
+     anything else. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:classify [reply code=450 verb=put text='Busy\r\n226 Transfer complete']]
+#]]
+  [out-err [#
+cx-err:CXER6807
+#]]
+ ]
+
+ [case id=ftp-078-522-is-the-tls-session-reuse-refusal level=core ring=1
+  [tags ftp classify reply 522 tls session-reuse CXER6801 pure net30]
+  [; vsftpd's default require_ssl_reuse=YES answers a data channel whose TLS
+     handshake did not resume the control channel's session with
+     "522 SSL connection failed: session reuse required". It is the TLS
+     posture's code, CXER6801, and names session reuse — never the
+     unclassified CXER6804 (https://github.com/cx-home/cx-platform-net/issues/30). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[?let [= $e [$ftp:classify [reply code=522 verb=get text='SSL connection failed: session reuse required']]]
+  [probe [tls [= [$string $e@code] 'cx-err:CXER6801']] [class $e@class] [retryable $e@retryable] [names-reuse [$str-contains $e@message 'session reuse']]]]
+#]]
+  [out-text [#
+[probe [tls true] [class :protocol] [retryable false] [names-reuse true]]
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE RING 2 CAPABILITY LANE (§8) — the nine impure verbs under the
+    empty grant, sftp-080 … 084's twins.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ftp-080-open-without-net-refuses level=core ring=2
+  [tags ftp capability net denial CXER0271 ring2 1458]
+  [; `open` dials the control connection, so it needs `net`, and the denial
+     is CXER0271 verbatim — a capability refusal is security.md's. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:open [binding host='drop.example.test' port=21 root='/srv/drop'
+                    tls=:explicit auth=basic credential='drop-user' mode=:passive]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=ftp-081-list-without-net-refuses level=core ring=2
+  [tags ftp capability net denial CXER0271 ring2 1458]
+  [; A listing is a SECOND connection on this protocol, and it is denied by
+     the same one capability as the first. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:list [ftp-session] 'in']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=ftp-082-get-without-net-refuses level=core ring=2
+  [tags ftp capability net denial CXER0271 ring2 1458]
+  [; Denied before a data connection is dialed — which is also where
+     ftp-004's endpoint check would run. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:get [ftp-session] 'in/orders-1.csv']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=ftp-083-put-without-net-refuses level=core ring=2
+  [tags ftp capability net denial CXER0271 ring2 1458]
+  [; The write half. The bytes go to the PEER, so this module needs no local
+     `write` and asks for none (§8). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:put [ftp-session] 'out/orders-1.csv' [source path='in/orders-1.csv']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=ftp-084-delete-without-net-refuses level=core ring=2
+  [tags ftp capability net denial CXER0271 ring2 1458]
+  [; The most destructive verb of the seven, denied by the same one code as
+     the least. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/ftp']
+[$ftp:delete [ftp-session] 'in/orders-1.csv']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+]

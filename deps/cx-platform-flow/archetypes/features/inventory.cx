@@ -1,0 +1,17 @@
+# archetypes/features/inventory.cx — the `inventory/…` acts the flow archetypes bind (flow.md §4.29).
+# A STAND-IN for the standard feature set's inventory verbs: the set is authored and
+# published elsewhere (xap_feature_distribution_market.md §9 item 10), so the
+# archetypes are graded here against this act surface — the same names, fields
+# and [compensates]/[idempotent] declarations a tenant's composed grammar
+# carries. Each act answers its record; nothing here reaches a real system.
+
+[?def reserve scope=public impure [effects [write]] [compensates release] [returns element]
+  ($sku::string $qty::int)
+  [reserved sku=$sku qty=$qty]]
+
+[?def release scope=public impure [effects [write]] [returns element]
+  ($sku::string $qty::int)
+  [released sku=$sku qty=$qty]]
+
+[fn-doc name=reserve scope=public purity=impure [summary """Reserve qty units of a sku for an order; compensated by release."""]]
+[fn-doc name=release scope=public purity=impure [summary """Release a reservation reserve made (the compensator of inventory/reserve)."""]]

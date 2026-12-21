@@ -1,0 +1,92 @@
+# reference/connectors/order-pipeline/scenario/audit.cx BINDING TENANT — WHAT
+# THE HOST RECORDED, read back from the deployment's own journal after the
+# host has exited (audit.md §2.6, §3; connector.md §3.18, §4.4; secrets.md
+# §3.3; RULED: OPXAP-1, KIT4-1).
+#
+# The host bound everything on the ONE journal the binding's `[runtime
+# [journal url=…]]` names — a `file://` chain, so it outlives the process: the
+# acts it committed through its PEP on the bound stream (`acts`), the bus's
+# messages on the durable fabric stream the order-events gateway binds
+# (`orders` — the embedded fabric is composed over that same journal), and
+# every connector record of all three kinds with every credential the seam
+# resolved on the audit stream (`cx:audit`). This program opens that chain
+# once for the host's tenant and prints what a transcript may pin: each
+# committed act by its verb and the order it names; each message by its
+# subject, its order and — for a tombstone — the sequence it compensates; and
+# each audit record by module, verb, kind and the kind's detail. Never an
+# instant, a token or a hash (README §5.2).
+
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/env'       as=env]
+[?lib 'cx-platform/journal' as=journal]
+
+# field-of — one field of an act as a string, '' when absent.
+[?def field-of scope=private pure [returns string] ($el $nm::string)
+  [?let [= $xs [?for [in $x $el/*] [where [= [$name $x] $nm]] [yield $x]]]
+    [?if [= [$count $xs] 0] [then ''] [else [$string [$first $xs]]]]]]
+
+# act-line — one act the host committed: its sequence, verb and order.
+[?def act-line scope=private pure [returns element] ($e)
+  [?let [= $d [$first [?for [in $x $e//do] [yield $x]]]]
+    [?element "act"
+      [?attr "seq" $e@seq]
+      [?attr "verb" [$string [$first $d/node()]]]
+      [?attr [?if [= [$field-of $d 'order'] ''] [then ()] [else "order"]] [$field-of $d 'order']]
+      [?attr [?if [= [$field-of $d 'event'] ''] [then ()] [else "event"]] [$field-of $d 'event']]]]]
+
+# bus-line — one message on the order stream.
+[?def bus-line scope=private pure [returns element] ($e)
+  [?let [= $d [$first [?for [in $x $e/event] [in $y $x/do] [yield $y]]]]
+        [= $c [?for [in $x $d/compensates] [yield $x]]]
+    [?element "message"
+      [?attr "seq" $e@seq]
+      [?attr "subject" [$string [$first $d/node()]]]
+      [?attr "order" [$string [$first $d/order]]]
+      [?attr [?if [$present $c] [then "compensates"] [else ()]] [?if [$present $c] [then [$string [$first $c]@seq]] [else '']]]
+      [?attr [?if [$present $c] [then "supersedes"] [else ()]] [?if [$present $c] [then [$present $d/supersedes]] [else false]]]]]]
+
+# record-line — one audit record: which module and action, and for the
+# connector's own records which verb, which kind and the kind's detail — the
+# counts and codes, never the traffic. A record another module wrote on the
+# same stream (the secrets seam resolving a handle for the kit, a handle and
+# never a value) is shown by its module, action, decision and subject.
+[?def record-line scope=private pure [returns element] ($n::int $rec)
+  [?let [= $a [$first [?for [in $x $rec/event] [in $y $x/audit] [yield $y]]]]
+        [= $os [?for [in $x $a//outbound] [yield $x]]]
+    [?if [not [$present $os]]
+      [then [?element "record" [?attr "n" $n] [?attr "module" [$string $a@module]]
+              [?attr "action" [$string $a@action]] [?attr "decision" [$string $a@decision]]
+              [?element "subject" [$string $a@subject]]]]
+      [else [?let [= $o [$first $os]]
+                  [= $k [$first [?for [in $x $o/*] [yield $x]]]]
+        [?element "record"
+          [?attr "n" $n]
+          [?attr "module" [$string $a@module]]
+          [?attr "verb" [$string $o@verb]]
+          [?attr "tenant" [$string $o@tenant]]
+          [?attr "kind" [$name $k]]
+          [?attr [?if [$present $k@method] [then "method"] [else ()]] [$string $k@method]]
+          [?attr [?if [$present $k@status] [then "status"] [else ()]] [$string $k@status]]
+          [?attr [?if [$present $k@statement] [then "statement"] [else ()]] [$string $k@statement]]
+          [?attr [?if [$present $k@rows] [then "rows"] [else ()]] [$string $k@rows]]
+          [?attr [?if [$present $k@direction] [then "direction"] [else ()]] [$string $k@direction]]
+          [?attr [?if [$present $k@messages] [then "messages"] [else ()]] [$string $k@messages]]
+          [?attr "attempts" [$string $o@attempts]]
+          [?element "subject" [$string $a@subject]]]]]]]]
+
+[?let [= $argv [$env:argv]]
+      [= $d [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//deployment"]]]
+      [= $b [$first [?for [in $x $d/runtime/journal] [yield $x]]]]
+      [= $g [$first [?for [in $c $d/runtime/connectors/connector] [where [= [$string $c@feature] 'order-events']]
+                          [in $x $c/gateway] [yield $x]]]]
+      [= $j [$journal:open [$string $b@url] [$nth $argv 3] {}]]
+      [= $acts [$journal:since $j 1 [$string $b@stream]]]
+      [= $bus [$journal:since $j 1 [$string $g@stream]]]
+      [= $recs [$journal:since $j 1 'cx:audit']]
+  [scenario-audit deployment=[$string $d@name] tenant=[$nth $argv 3]
+    [acts stream=[$string $b@stream] committed=[$count $acts]
+      [?splice [?for [in $e $acts] [yield [$act-line $e]]]]]
+    [bus stream=[$string $g@stream] messages=[$count $bus]
+      [?splice [?for [in $e $bus] [yield [$bus-line $e]]]]]
+    [audit stream='cx:audit' records=[$count $recs]
+      [?splice [?for [in $i [$range 1 [$count $recs]]] [yield [$record-line $i [$nth $recs $i]]]]]]]]

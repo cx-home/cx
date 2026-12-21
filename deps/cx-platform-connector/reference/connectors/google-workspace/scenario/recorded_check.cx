@@ -1,0 +1,54 @@
+[; reference/connectors/google-workspace/scenario/recorded_check.cx — what may be committed from
+   a recorded live run (cx-platform-connector#34). Two uses:
+
+     cx --allow-read --allow-write --allow-env recorded_check.cx DIR
+         every recording DIR/*.jsonl and DIR/expected.txt is refused, by file and line, when it
+         holds an access token (ya29.), a private key (private_key, -----BEGIN), or an address
+         other than the two placeholders exchange.cx writes (reviewer@example.com and
+         gw-ci@gw-ci.iam.gserviceaccount.com). Only the line and the address's domain are
+         printed, never the value. Exit 0 when nothing is refused, 1 otherwise.
+
+     cx --allow-read --allow-write --allow-env recorded_check.cx --redact IN OUT
+         OUT is IN under exchange.cx's redaction (the share address, the Shared Drive's id, a
+         service account's address), the way live.sh writes the lane's expected.txt. ]
+
+[?lib '../mock/exchange.cx' as=ex]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?def say impure ($s) [?let [= $h [$env:stdout]] [= $w [$io:write-string $h [$concat $s "\n"]]] [$io:flush $h]]]
+
+[?def allowed ($a) [or [= $a [$ex:share-address]] [= $a [$ex:account-address]]]]
+
+[; the refusals of one line: (why, …) ]
+[?def refusals ($l)
+  [?let [= $addrs [$re:find-all-text [$re:compile "[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}"] $l]]
+    ([?splice [?if [$str:contains $l "ya29."] [then ("an access token (ya29.)",)] [else ()]]],
+     [?splice [?if [or [$str:contains $l "private_key"] [$str:contains $l "-----BEGIN"]] [then ("a private key",)] [else ()]]],
+     [?splice [?for [in $a $addrs] [where [not [$allowed $a]]]
+                [yield [$concat "an address at " [$nth [$str:split $a "@"] 2]]]]])]]
+
+[?def check impure ($dir)
+  [?let [= $files [$sort [?for [in $n [$io:list-dir $dir]] [where [or [$str:ends-with $n ".jsonl"] [= $n "expected.txt"]]] [yield $n]]]]
+        [= $found [?to-sequence [?for [in $f $files]
+                                  [= $lines [$io:read-file-lines [$path:join $dir $f]]]
+                                  [in ($i, $l) [?to-sequence [?zip [$range 1 [$count $lines]] $lines]]]
+                                  [in $why [$refusals $l]]
+                                  [yield [$concat $f [$concat ":" [$concat [$string $i] [$concat ": " $why]]]]]]]]
+        [= $said [?for [in $x $found] [yield [$say [$concat "recorded-check: refused " $x]]]]]
+        [= $ok [$say [?if [= [$count $found] 0]
+                                            [then [$concat "recorded-check: " [$concat [$string [$count $files]] " file(s), nothing refused"]]]
+                                            [else [$concat "recorded-check: " [$concat [$string [$count $found]] " refusal(s)"]]]]]]
+    [$env:exit [?if [= [$count $found] 0] [then 0] [else 1]]]]]
+
+[?def redact-file impure ($in $out)
+  [$io:write-file $out [$ex:redact [$io:read-file $in]]]]
+
+[?let [= $a [?to-sequence [?for [in ($i, $x) [?to-sequence [?zip [$range 1 [$count [$env:argv]]] [$env:argv]]]] [where [> $i 1]] [yield $x]]]]
+  [?if [and [= [$count $a] 3] [= [$first $a] "--redact"]]
+    [then [?let [= $w [$redact-file [$nth $a 2] [$nth $a 3]]] [$env:exit 0]]]
+    [else [?if [= [$count $a] 1] [then [$check [$first $a]]]
+      [else [$env:exit 2]]]]]]

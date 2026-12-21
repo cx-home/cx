@@ -1,0 +1,31 @@
+[; scripts/pgo/order.cx — the link order of the release build (cx-private#1977). It reads
+   the text form of a clang instrumentation profile (`llvm-profdata merge --text`) and writes
+   a linker order file (`-Wl,-order_file`): every function the profiled run entered, most
+   entered first, so the code a typical program runs sits together at the front of __text
+   instead of spread over the segment's 16 KB pages. A function local to one C file (its
+   profile name carries the file, `path;name`) cannot be named in an order file and is left
+   where the compiler put it.
+
+   `cx --allow-read --allow-write scripts/pgo/order.cx PROFILE.txt OUT.order` ]
+
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?let [= $in [$nth [$env:argv] 2]]
+      [= $out [$nth [$env:argv] 3]]
+      [= $lines [$str:split-lines [$io:read-file $in]]]
+      [= $n [$count $lines]]
+      [; a record: NAME, "# Func Hash:", HASH, "# Num Counters:", N, "# Counter Values:", the
+         function's entry count, the rest of its counters ]
+      [= $entered [?to-sequence
+                    [?for [in $i [$range 1 [- $n 6]]]
+                      [where [= [$nth $lines [+ $i 1]] "# Func Hash:"]]
+                      [= $name [$nth $lines $i]]
+                      [= $calls [cast [$nth $lines [+ $i 6]] :int]]
+                      [where [and [> $calls 0] [not [$str:contains $name ";"]]]]
+                      [yield ([- 0 $calls], $name)]]]]
+      [= $order [?for [in $e [$sort $entered]] [yield [$str:format "_{}" ([$nth $e 2])]]]]
+  [?do [$io:write-file $out [$str:join $order "\n"]]
+       [$env:write-line [$str:format "pgo order: {} functions" ([$count $order])]]
+       [$env:exit 0]]]

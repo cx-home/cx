@@ -1,0 +1,131 @@
+[; spec/03-approved/xap/demos/oriel/surface.cx — ORIEL's composition document (P0-24).
+
+   THE ROUTES DECIDE WHAT IS ON A PAGE. The projection decides what it looks
+   like. Nothing in this file, and nothing in serve.cx, says what a control
+   looks like — that is the claim the whole campaign is under.
+
+   The `[card …]` specs are route-level presentation picks and live here on
+   purpose (P0-24, deliberately unshared): the NOUN says what a product has,
+   this says which of those a card shows and what acting on it means. ]
+
+[surface oriel
+  theme=@oriel
+
+  [nav
+    [nav-item href="/"           label="ORIEL"]
+    [nav-item href="/c/kitchen"  label="Kitchen"]
+    [nav-item href="/c/outdoor"  label="Outdoor"]
+    [nav-item href="/c/audio"    label="Audio"]
+    [nav-item href="/c/home"     label="Home"]
+    [nav-item href="/c/desk"     label="Desk"]
+    [nav-item href="/c/coffee"   label="Coffee"]]
+
+  [; WHAT A ROUTE OFFERS IS DECLARED (W16, audit H6, drafted under DP2's
+     letter precedent — see design/787/w16/README.md). `[offer verb=…]` is the
+     route's own statement of which invokable verbs a customer can reach from
+     it, in a state where the verb's subject exists — the verb-coverage
+     instrument drives each route into such a state and refuses any declared
+     offer the rendered tree does not carry as a control (ux-verb-uncovered).
+     Equivalence proves agreement; THIS is what says the page offered enough
+     (register L5). A route with no [offer] is a reading page and asserts
+     nothing. ]
+  [route path="/"
+    [feature xap=oriel as=home]
+    [; the home region's own fragment endpoint (W26): what the layout feed's
+       listener refetches when a layout command commits — a READ of the same
+       region, rendered for the requesting session (edit stamps and all). ]
+    [fragment path="/home/body"]]
+
+  [; the card spec that used to sit here was VESTIGIAL — the department page
+     builds category cards by hand and never consults it, so it advertised a
+     buy control the route does not make (noticed by the W16 instrument work,
+     removed in the W20 sweep). A spec nothing reads is a claim nothing
+     checks. ]
+  [; the editor's door (W27): reachable from any page, so entering edit mode
+     never depends on remembering where the sign-in lives. ]
+  [route path="/edit"
+    [feature xap=oriel as=editdoor]]
+
+  [; the merchant's desk — domain data, its own capability (XD-2) ]
+  [route path="/admin/catalog" [feature xap=oriel as=admin]]
+
+  [; the fleet endpoints (ux.md §19.3): what an adopter runs before shipping a
+     release to their clients — the preflight, then the pin move. The preflight
+     is TWO KINDS OF ANSWER, split by ownership (VC-8): the arrangements and the
+     field registry are documents the vendor shipped, so a client's commands
+     against them are REPLAYED onto the candidate; the catalog is the client's
+     own content, so it is COMPARED against the candidate and never replayed. ]
+  [; the XAP map, for the studio's Map panel ]
+  [route path="/map" [feature xap=oriel as=map]]
+  [; the map as a page — the surface, navigable ]
+  [route path="/map/view" [feature xap=oriel as=map]]
+  [; the map, drawn — embedded by /map/view as an image ]
+  [route path="/map/diagram.svg" [feature xap=oriel as=map]]
+  [; the page's own edit history, for the studio's History panel ]
+  [route path="/history" [feature xap=oriel as=history]]
+  [route path="/fleet/preflight" [feature xap=oriel as=fleet]]
+  [route path="/fleet/adopt"     [feature xap=oriel as=fleet]]
+
+  [route path="/c/:dept"
+    [feature xap=oriel as=department]]
+
+  [route path="/c/:dept/:cat"
+    [feature xap=oriel as=browse]
+    [offer verb=add-to-basket]
+    [card noun=product key=sku detail="/p"
+          media=art alt=alt title=name subtitle=brand
+          shows="price rating promise" stock=stock
+          action=add-to-basket action-label="Add to basket" affects="shell#/shell/nav/basket"]]
+
+  [route path="/search"
+    [feature xap=oriel as=search]
+    [offer verb=add-to-basket]
+    [card noun=product key=sku detail="/p"
+          media=art alt=alt title=name subtitle=brand
+          shows="price rating promise" stock=stock
+          action=add-to-basket action-label="Add to basket" affects="shell#/shell/nav/basket"]]
+
+  [route path="/p/:sku"
+    [feature xap=oriel as=product]
+    [offer verb=add-to-basket] [offer verb=subscribe] [offer verb=write-review]]
+
+  [; the basket, checkout and the order book. EVERY MEANINGFUL STATE HAS A URL
+     (P0-78) and the composition document is where they are enumerated — a
+     route that is served but not composed, or composed but not served, is a
+     page outside the composition and `[$ux:check-surface]` refuses both ways. ]
+  [route path="/basket"
+    [feature xap=oriel as=basket]
+    [offer verb=set-quantity] [offer verb=remove-line] [offer verb=empty-basket]]
+  [; the aside fragment (W24, P0-44): what an open aside refetches when the
+     basket feed speaks — a READ of the same basket, rendered for the
+     requesting page's own route. Offers the same acts the aside carries. ]
+  [route path="/basket/aside"
+    [feature xap=oriel as=basket]
+    [offer verb=set-quantity] [offer verb=remove-line]]
+  [route path="/basket/empty"
+    [feature xap=oriel as=confirm]
+    [offer verb=empty-basket]]
+  [route path="/checkout/:step"
+    [feature xap=oriel as=checkout]
+    [offer verb=set-address] [offer verb=choose-shipping]
+    [offer verb=choose-payment] [offer verb=place-order]]
+  [route path="/orders"       [feature xap=oriel as=orders]]
+  [route path="/orders/:id"
+    [feature xap=oriel as=order]
+    [offer verb=cancel-order] [offer verb=request-return]]
+  [; W25 — after the sale: the account holds the schedules and the returns;
+     stopping a schedule confirms at its own URL (P0-67). ]
+  [route path="/account"
+    [feature xap=oriel as=account]
+    [offer verb=change-subscription] [offer verb=cancel-subscription]]
+  [route path="/subscriptions/:id/cancel"
+    [feature xap=oriel as=confirm-sub]
+    [offer verb=cancel-subscription]]
+  [route path="/orders/:id/cancel"
+    [feature xap=oriel as=confirm-cancel]
+    [offer verb=cancel-order]]
+
+  [; W25 retired the last five [not-offered] declarations: every act verb the
+     feature declares is now OFFERED somewhere on this surface — 14 of 14.
+     The declaration mechanism stays (W16): the day a verb arrives without a
+     flow, its honest absence goes here, with its why. ]]

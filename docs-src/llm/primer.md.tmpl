@@ -143,6 +143,8 @@ cx build --native prog.cx -o prog   # compiled, hot pure defs as machine code
 cx primer                        # this document, for the installed binary
 ```
 
+Run interpreted (`cx PROG.cx`) while you write. Build native (`cx build --native PROG.cx -o OUT`) to deploy: the same source and the same answers, faster and in less memory.
+
 Exit codes: `0` success, `1` the program produced an error value (or a check
 found findings), `2` a usage error. Unknown flags are hard errors — nothing
 is silently ignored.
@@ -181,8 +183,7 @@ The same rule inside a sequence:
 
 ### `1.5` is a decimal, not a float
 
-Worth stopping on, because almost every language you know reads a bare
-fraction as a binary float and CX does not.
+Most languages read a bare fraction as a binary float. CX does not.
 
 | Kind | How you get one |
 |---|---|
@@ -432,7 +433,7 @@ program instead of computing something from absent operands:
 {{EXAMPLE:program-match-single-026-destructure-or-refuse-refuses block}}
 
 Reach for `[?match]` when you are taking a value *apart*, and for the
-multi-arm form when you genuinely have several shapes to tell apart. **On
+multi-arm form when you have several shapes to tell apart. **On
 cost:** a structural single-arm destructure runs at parity with the
 hand-written bind chain, and so do bind-free multi-arm arms (scalar literals,
 the wildcard) against a flat `[?if]` chain — neither is worth rewriting for
@@ -470,7 +471,7 @@ That buys three things a hand-rolled dispatch cannot have:
 1. **`cx lint` reports coverage by name.** Drop the `:pending` arm and it says
    *misses :pending*. Misspell one — `[case :not-fuond …]` — and it says
    *arm :not-fuond is not a member of status — unreachable*. That second class
-   used to fail in perfect silence, because a misspelled atom simply never
+   used to fail in perfect silence, because a misspelled atom never
    matches. Under `--strict` both become load-time refusals.
 2. **An out-of-set value refuses at the boundary, loudly**, carrying the S-code
    and the value in canonical spelling. This is what makes the coverage claim
@@ -489,7 +490,7 @@ pinned-older match refuses at the `[of]` boundary — the protobuf unknown-value
 problem, answered loudly and by name instead of with a silent default.
 
 **Closed KEY sets, too.** `[keys …]` closes the key domain of a map — the
-honest `Record`/`EnumMap`. `[keys [enum …]]` alone is subset-closed; add
+CX `Record`/`EnumMap`. `[keys [enum …]]` alone is subset-closed; add
 `[req]` and every member must be present — `S021` names the absent member
 (`schema.md` §7.2):
 
@@ -699,6 +700,18 @@ template dialect.
 
 {{EXAMPLE:program-do-001-yields-unit block}}
 
+### Run work at once: `[par]`, workers and channels
+
+`[par]` on a `[?map]` or `[?reduce]` runs it across cores; the fold must be
+associative:
+
+{{EXAMPLE:program-reduce-001-par-associative block}}
+
+A worker is a named body that runs beside the program. A channel carries
+values between workers. `[?wait-for]` answers a worker's result:
+
+{{EXAMPLE:program-conc-019-producer-consumer-pattern block}}
+
 ### The builtins you will reach for without a `[?lib]`
 
 `[$concat]`, `[$count]`, `[$distinct]`, `[$first]`, `[$nth]`, `[$string]`,
@@ -884,6 +897,12 @@ count codepoints, and case folding follows the Unicode tables:
 
 {{EXAMPLE:strings-004-length-char block}}
 
+`split` and `join` take the separator last:
+
+{{EXAMPLE:strings-034-split block}}
+
+{{EXAMPLE:strings-041-join block}}
+
 `re` is RE2-backed: linear time, and therefore **no lookaround and no
 backreferences**. Those are refused at compile time rather than silently
 mis-executed, which matters when you are porting a PCRE pattern:
@@ -909,6 +928,20 @@ first-class, which is what lets `cx table` project it to Parquet/Arrow without
 guessing at your intent:
 
 {{EXAMPLE:tab-001-typed-columns block}}
+
+### cx pivots over a CSV — `$data`
+
+A CSV read with typed columns is a list of records, and a cx pivots query is a
+`[?for]` over it: group, sum, filter and order by the columns. The playground's
+dataset box binds a sample table, or a CSV you paste, as `$data`; natively the
+same two lines bind it — `$csv:parse-with-schema` with each integer column `:int`
+and each decimal column `:decimal`, so money sums keep their digits:
+
+{{EXAMPLE:pivots-data-people-by-dept block}}
+
+A filter and an order over the same table:
+
+{{EXAMPLE:pivots-data-people-filter-order block}}
 
 ## 9. Anti-patterns
 

@@ -1,0 +1,5 @@
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?let [= $j [$journal:open "file://@DIR@/j" "cx-flow"]]
+  [$journal:append $j [args [sku "55"] [qty 5] [order "o-intent"]]
+    {actor: "u" authority: "g" stream: "orders/submitted"}]]

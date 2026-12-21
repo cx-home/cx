@@ -1,0 +1,22 @@
+[; The WIRING for ingestion. server.cx composes the features listed here; the documents' bytes
+   are the store's (cx-platform-store, a file:// root), the record of who handed in what is the
+   XAP's journal. ]
+[xap name=ingestion version="1"
+ [summary 'Document ingestion: uploads and an inbox, validated, stored once, searchable, quarantined with the reason.']
+
+ [features
+  [feature name=intake package='./features/intake.feature.cxd']]
+
+ [principals
+  [role name=ingest authority=self features='intake' doc='Hands in documents: uploads, and scans the inbox.']
+  [role name=reader authority=self features='*' doc='Reads and searches stored documents.']
+  [role name=steward authority=self features='intake' doc='Sees the quarantine and deletes documents.']]
+
+ [deployment model=in-process role=app]
+
+ [governance [authority role=steward]]
+
+ [requirements
+  [requirement kind=domain level=must
+   [statement 'The same bytes are stored once; a document that fails validation is kept apart with the reason.']
+   [acceptance 'ingestion acceptance/upload.hurl: the same bytes under another name; quarantine.hurl']]]]

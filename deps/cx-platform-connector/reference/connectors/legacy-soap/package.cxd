@@ -1,0 +1,36 @@
+[; reference/connectors/legacy-soap/package.cxd ⊢ spec/03-approved/xap/xap_schemas/package.cxs
+   — the legacy-soap manifest DRAFT (reference/connectors/README.md §2.5;
+   RULED: 1430-f, 1430-c, 728-CK-1, CK-5).
+
+   A connector is a feature package (CK-1): kind=feature, the grammar
+   projected from legacy-soap.feature.cxd, the defs of legacy-soap.cx as its
+   code entry, and `requires` the cx-connector library. The service's WSDL
+   ships beside the mock (mock/service.wsdl) and the gateway names it.
+
+   `[needs [gateways kind=soap]]` is the install-time CONSENT for what the one
+   gateway opens: one endpoint, dialled over http. The consequence ceiling is
+   `reversible`: place-order is the one act verb.
+
+   hash= and [signature] are absent by design, exactly as crm-rest's: seal
+   fills hash= and sign fills [signature] (distribution §6.1).
+
+   THE SCENARIO is scenario/run.sh against scenario/expected.txt (README §5.1,
+   §5.5): the in-tree service on loopback, a body-cursor walk authenticated by
+   a digest UsernameToken built from a sealed credential, a Fault behind a 500
+   that is NOT retried, WSDL discovery, the WSDL ingest and the audit read
+   back. ]
+[package name=legacy-soap version='1.0.0' kind=feature
+ [summary 'An order service over SOAP 1.1, as a connector feature: a codec kind, a WS-Security UsernameToken, faults classified by the fault and never the 500.']
+ [publisher did=did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j name='cx-home internal']
+ [grammar
+  [verb name=list-orders effect=observe consequence=none]
+  [verb name=place-order effect=act consequence=reversible]
+  [noun name=order]]
+ [exports
+  [def name=legacy-soap/apply doc='run one committed act through the connector kit: connector:walk for the observe verb, connector:run for the act, over connector:open']
+  [def name=legacy-soap/readout doc='the open orders as the last walk read them, folded from the walk the caller hands in']]
+ [requires
+  [require library=cx-connector]]
+ [needs consequence-ceiling=reversible
+  [gateways kind=soap]]
+ [license-terms ref=internal]]

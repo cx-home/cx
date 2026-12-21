@@ -1,0 +1,1043 @@
+# scripts/sso_interop/idp.cx — THE IN-TREE IDENTITY PROVIDER (#1403 S2).
+#
+# A REAL identity provider, served over a real socket by [?http-service].
+# examples/platform/sso/mock-idp/idp.cx is the OFFLINE half of the same
+# idea — it answers as data, binds nothing, and so reaches every check
+# that is pure by construction. This file is the other half: the two legs
+# that genuinely need a network — discovery's metadata GET and the token
+# endpoint's POST — plus the authorize redirect that carries the code
+# between them. Nothing in the tree graded those, which is what #1403 is.
+#
+# STATELESS BY CONSTRUCTION. There is no session table, no code store and
+# no refresh-token store, because a server that remembers is a server that
+# needs a lifecycle, and this one must be safe to kill at any point in a
+# lane. An authorization code IS a JWT signed with the IdP's own key
+# (`typ: "code"`), and the token endpoint redeems it by VERIFYING it with
+# the IdP's own public key. A refresh token is the same trick with
+# `typ: "refresh"`. Replay protection is therefore `exp` alone — correct
+# for a lane, and stated here rather than left to be discovered.
+#
+# KEY MATERIAL — NONE OF IT GENERATED HERE.
+#   ec-1  RFC 7515 Appendix A.3's P-256 key, the same pair
+#         examples/platform/sso/mock-idp/idp.cx already uses.
+#   ec-2  RFC 8037 Appendix A.1's Ed25519 key, for the rotation row: two
+#         kids in one JWKS, signed with different algorithms, so the
+#         relying party has to select by `kid` rather than by luck.
+#   jwt-client's public key is the P-256 pair of stdlib/crypto.cx's
+#         jwt-sign fn-doc (lines 286-296) — a published example key, so
+#         private_key_jwt can be graded without a credential in the tree.
+#
+# SAML, TWO WAYS. `/saml/response` and `/saml/jwks` serve the two
+# published FIXTURE documents over the wire — a recording, pinned to a
+# 2026-09 `now` the relying party has to be told. `/saml/sso` MINTS: a
+# fresh Response+Assertion per profile, dated seconds ago, addressed to
+# this service provider, answering the request id the caller names, signed
+# with `crypto:xml-sign` (sso.md §9.4 step 3, RULED: 1394-b). That is what
+# closes §9.4's admission that the ACS accept path was graded only
+# offline. `/saml/metadata` serves this provider's own IDPSSODescriptor
+# with the signing certificate, so a relying party configures from
+# metadata rather than from a pasted PEM.
+#
+# THE ACS POST BINDING IS NOW GRADED (sso.md §9.4 step 4). The deployment
+# routes landed on #1394's branch, so scripts/sso_interop/deploy_drive.cx
+# parks a request at `/saml/login`, asks `/saml/sso?profile=local&sp=…` for
+# an assertion ADDRESSED TO THAT DEPLOYMENT, and POSTs it as a real
+# application/x-www-form-urlencoded body with the RelayState it was given —
+# `deploy-acs`. The rp_drive.cx rows keep driving verify → assertion →
+# validate over a GET, which is the library half and a different statement.
+#
+# Run (from the repo root):
+#   vcx/target/cx --allow-net --allow-clock --allow-read --allow-random \
+#     --allow-env scripts/sso_interop/idp.cx --port 8793
+#
+# [block true] parks the evaluator in the service loop — without it the
+# program prints the service handle and EXITS.
+
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/hash']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/url']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/env']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/random']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-platform/store']
+
+[; ── key material ─────────────────────────────────────────────────── ]
+
+[?def ec1-private [returns element] ()
+  [ec-private-key crv="P-256"
+    [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+
+[; RFC 8037 A.1's Ed25519 seed. jwt-sign takes the 32-byte seed directly
+   (crypto_ed25519_seed accepts raw bytes), so no new key shape here. ]
+[?def ec2-private [returns bytes] ()
+  [$bytes:from-base64-url "nWGxne_9WmC6hEr0kuwsxERJxWl7MmkZcDusAxyuf2A"]]
+
+[; The public half of both, as the JWKS the relying party fetches. ]
+[?def jwks-json [returns string] ()
+  [$concat '{"keys":['
+    '{"kid":"ec-1","kty":"EC","crv":"P-256","alg":"ES256",'
+    '"x":"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8",'
+    '"y":"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU"},'
+    '{"kid":"ec-2","kty":"OKP","crv":"Ed25519","alg":"EdDSA",'
+    '"x":"11qYAYKxCrfVS_7TyWQHOg7hcvPapiMlrwIaaPcHURo"}'
+    ']}']]
+
+[?def idp-jwks [returns element] () [$crypto:jwks-parse [$jwks-json]]]
+
+[; ── THE ROTATION TENANT (#1405, RULED: 1405-a §3) ────────────────────
+   The `rotation` row above proves a relying party SELECTS by `kid` when
+   both keys are already in one JWKS. It cannot prove the other half:
+   what happens when the identity provider publishes a key the relying
+   party's stored provider value has never seen — which is what an actual
+   rotation looks like from the outside, and which broke every login
+   until `oidc.md` §5.1's one bounded re-fetch landed.
+
+   Grading that needs a provider that serves TWO SUCCESSIVE key sets, so
+   this tenant does: `/rot/jwks` publishes ec-1 alone until `POST
+   /rot/rotate` is called, and both keys afterwards. The state is one
+   alias in a `mem://` store opened ONCE beside the service and closed
+   over by both handlers — capability-free, process-local, and gone when
+   the lane's process exits. `rot-client`'s ID tokens are signed with
+   ec-2, so a login through this tenant BEFORE the rotation is the
+   bounded refusal (one re-fetch, still unknown, `CXER3714` unchanged)
+   and the same login AFTER it is the recovery. ]
+[?def rot-jwks-json [returns string] ()
+  [$concat '{"keys":['
+    '{"kid":"ec-1","kty":"EC","crv":"P-256","alg":"ES256",'
+    '"x":"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8",'
+    '"y":"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU"}'
+    ']}']]
+
+[?def rot-rotated impure [returns bool] ($rot::element)
+  [not [= [$string [$store:get-alias $rot 'rotated']] '']]]
+
+[?def rot-published impure [returns string] ($rot::element)
+  [?if [$rot-rotated $rot] [then [$jwks-json]] [else [$rot-jwks-json]]]]
+
+[; The rotation tenant's discovery document. Its own issuer, because RFC
+   9207 puts the `iss` on the callback and `complete` refuses one that
+   names a tenant the relying party was not configured for. ]
+[?def rot-json [returns string] ($iss::string)
+  [$concat '{'
+    '"issuer":"' $iss '/rot",'
+    '"authorization_endpoint":"' $iss '/rot/authorize",'
+    '"token_endpoint":"' $iss '/rot/token",'
+    '"jwks_uri":"' $iss '/rot/jwks",'
+    '"userinfo_endpoint":"' $iss '/userinfo",'
+    '"response_types_supported":["code"],'
+    '"grant_types_supported":["authorization_code","refresh_token"],'
+    '"subject_types_supported":["public"],'
+    '"scopes_supported":["openid","profile"],'
+    '"token_endpoint_auth_methods_supported":["none"],'
+    '"code_challenge_methods_supported":["S256"],'
+    '"authorization_response_iss_parameter_supported":true,'
+    '"id_token_signing_alg_values_supported":["ES256","EdDSA"]'
+    '}']]
+
+[; jwt-client's registered public key — stdlib/crypto.cx:293. ]
+[?def jwt-client-public [returns element] ()
+  [ec-public-key crv="P-256"
+    [x [$bytes:from-hex "e0c83536ab21a881b5db66713c0838e91a2b72e25ade65dc638535f9e445798f"]]
+    [y [$bytes:from-hex "5c646af734c3666d0c8951ec1b5fb5afcacaa730a0187cf0129dbb7934654065"]]]]
+
+[; ── the client registry ──────────────────────────────────────────── ]
+[;
+   auth=  how this client authenticates at the token endpoint:
+            none              public client, PKCE is the whole proof
+            secret            client_secret_basic OR client_secret_post
+            private-key-jwt   an RFC 7523 assertion, ES256 over a key
+            secret-jwt        an RFC 7523 §2.2 assertion, HS256 over the
+                              registered secret — what Okta and Ping
+                              commonly default a confidential client to
+                              (RULED: 1409-a)
+   kid/alg  which key its ID tokens are signed with — rot-client is the
+            rotation row, and it is the ONLY reason ec-2 exists. ]
+[; deploy-client is the ONE client registered to a redirect that answers:
+   the in-tree relying party of examples/platform/sso/deployment/, which
+   #1394's rows drive over real sockets. Every other client above points at
+   a dead port on purpose — those rows read the authorization response out
+   of the 302 and never follow it. The registration is read from the
+   environment so the lane can move the deployment's port without editing
+   this file, which is why `clients` is impure here (RULED: 1394-a). ]
+[?def clients impure [returns element] ()
+  [registry
+    [client id='deploy-client' auth='none'          secret=''           kid='ec-1' alg='ES256'
+            redirect=[$env:var-or-default 'CX_SSO_RP_REDIRECT' 'http://127.0.0.1:8795/auth/callback']]
+    [client id='pub-client'  auth='none'            secret=''           kid='ec-1' alg='ES256' redirect='http://127.0.0.1:1/cb']
+    [client id='conf-client' auth='secret'          secret='s3cret'     kid='ec-1' alg='ES256' redirect='http://127.0.0.1:1/cb']
+    [client id='jwt-client'  auth='private-key-jwt' secret=''           kid='ec-1' alg='ES256' redirect='http://127.0.0.1:1/cb']
+    [client id='jwt-secret-client' auth='secret-jwt' secret='jwt-s3cret' kid='ec-1' alg='ES256' redirect='http://127.0.0.1:1/cb']
+    [client id='rot-client'  auth='none'            secret=''           kid='ec-2' alg='EdDSA' redirect='http://127.0.0.1:1/cb']]]
+
+[?def client-hits impure [returns any] ($id::string)
+  [?let [= $r [$clients]]
+    [?for [in $c $r/*] [where [= [$string $c@id] $id]] [yield $c]]]]
+
+[?def known-client impure [returns bool] ($id::string) [$exists [$client-hits $id]]]
+[?def client-of impure [returns any] ($id::string) [$first [$client-hits $id]]]
+
+[; ── request readers ──────────────────────────────────────────────── ]
+
+[?def name-of ($n::any) [$name $n]]
+
+[?def str-or ($v::any $dflt::string)
+  [?if [$exists $v] [then [$string $v]] [else $dflt]]]
+
+[; a query parameter, '' when absent. ]
+[?def q [returns string] ($req::any $name::string)
+  [?let [= $hits [?for [in $p $req/query-params/*]
+                   [where [= [$name-of $p] $name]] [yield $p]]]
+    [?if [$exists $hits] [then [$string [$first $hits]]] [else '']]]]
+
+[; a request header, case-insensitively, '' when absent. ]
+[?def hdr [returns string] ($req::any $name::string)
+  [?let [= $want [$strings:lower $name]]
+        [= $hits [?for [in $h $req/headers/*]
+                   [where [= [$strings:lower [$string $h@name]] $want]]
+                   [yield [$string $h@value]]]]
+    [?if [$exists $hits] [then [$first $hits]] [else '']]]]
+
+[; a form field out of an already-parsed application/x-www-form-urlencoded
+   body, '' when absent. ]
+[?def f [returns string] ($form::map $name::string)
+  [?if [$map:contains $form $name]
+    [then [$string [$map:get $form $name]]]
+    [else '']]]
+
+[; ── responses ────────────────────────────────────────────────────── ]
+
+[?def json-response ($status::int $body::string)
+  [response status=$status
+    [headers [header name='Content-Type' value='application/json']
+             [header name='Cache-Control' value='no-store']]
+    [body $body]]]
+
+[?def oauth-error ($status::int $code::string $desc::string)
+  [$json-response $status
+    [$concat '{"error":"' $code '","error_description":"' $desc '"}']]]
+
+[?def throttled ($retry-after::string)
+  [response status=429
+    [headers [header name='Content-Type' value='application/json']
+             [header name='Retry-After' value=$retry-after]
+             [header name='Cache-Control' value='no-store']]
+    [body '{"error":"slow_down","error_description":"the lane asked to be throttled"}']]]
+
+[?def redirect-to ($loc::string)
+  [response status=302
+    [headers [header name='Location' value=$loc]]
+    [body '']]]
+
+[; An authorization error that the RP is meant to read off its own
+   callback: RFC 6749 §4.1.2.1 puts it on the redirect, not in a body. ]
+[?def redirect-error ($ruri::string $code::string $desc::string $state::string)
+  [$redirect-to [$concat $ruri '?error=' [$url:encode $code]
+                         '&error_description=' [$url:encode $desc]
+                         '&state=' [$url:encode $state]]]]
+
+[; ── the documents ────────────────────────────────────────────────── ]
+
+[?def discovery-json [returns string] ($iss::string)
+  [$concat '{'
+    '"issuer":"' $iss '",'
+    '"authorization_endpoint":"' $iss '/authorize",'
+    '"token_endpoint":"' $iss '/token",'
+    '"jwks_uri":"' $iss '/jwks",'
+    '"userinfo_endpoint":"' $iss '/userinfo",'
+    '"end_session_endpoint":"' $iss '/logout",'
+    '"response_types_supported":["code"],'
+    '"grant_types_supported":["authorization_code","refresh_token","client_credentials"],'
+    '"subject_types_supported":["public"],'
+    '"scopes_supported":["openid","profile","invoices.read"],'
+    '"token_endpoint_auth_methods_supported":["client_secret_basic","client_secret_post","private_key_jwt","client_secret_jwt","none"],'
+    '"code_challenge_methods_supported":["S256"],'
+    '"authorization_response_iss_parameter_supported":true,'
+    '"id_token_signing_alg_values_supported":["ES256","EdDSA"]'
+    '}']]
+
+[; THE MIX-UP DOCUMENT. Same shape, one changed field: the `issuer` names
+   somewhere the caller did not ask about. An attacker who can steer the
+   well-known URL must not be able to steer the identity the tokens are
+   then validated against, and `discover` is a verb rather than a fetch
+   precisely so this is refused (CXER5301). ]
+[?def mixup-json [returns string] ($iss::string)
+  [$concat '{'
+    '"issuer":"' $iss '/somewhere-else",'
+    '"authorization_endpoint":"' $iss '/authorize",'
+    '"token_endpoint":"' $iss '/token",'
+    '"jwks_uri":"' $iss '/jwks"'
+    '}']]
+
+[; THE REDIRECTING TOKEN ENDPOINT (RULED: 1396-a §5). Same provider,
+   one changed field: the token endpoint is a 302 to the real one. A
+   client that followed it would re-POST the authorization code AND the
+   client secret to wherever the Location named — which is exactly why
+   §5 forces follow-redirects off on the token POST regardless of what
+   the transport map says. The relying party asks for a redirect-
+   following transport on purpose, so the row proves it cannot be had. ]
+[; Its authorize endpoint is the TENANT's own, because RFC 9207 makes the
+   `iss` on the callback part of the answer: a relying party configured for
+   `<base>/redirect-token` must be told THAT issuer, not the server's
+   default one, or `complete` refuses the callback before it ever reaches
+   the token POST this row exists to grade. ]
+[?def redirect-token-json [returns string] ($iss::string)
+  [$concat '{'
+    '"issuer":"' $iss '/redirect-token",'
+    '"authorization_endpoint":"' $iss '/redirect-token/authorize",'
+    '"token_endpoint":"' $iss '/token-redirect",'
+    '"jwks_uri":"' $iss '/jwks"'
+    '}']]
+
+[; THE HOSTILE TENANT (cx-home/cx-platform-sso#1). oidc.md §3.2 carries two
+   MUSTs only a live provider can feed: a refresh's ID token nonce, if
+   present, MUST equal the original's (else CXER5305), and the UserInfo
+   `sub` MUST equal the ID token's (else CXER5308). An honest provider never
+   breaks either, so this tenant does: its refresh answers an ID token whose
+   nonce is NOT the one the session began with, and its userinfo answers
+   about another subject. Its own issuer, authorize and token endpoints
+   (RFC 9207 puts the `iss` on the callback); the one key set. ]
+[?def hostile-json [returns string] ($iss::string)
+  [$concat '{'
+    '"issuer":"' $iss '/hostile",'
+    '"authorization_endpoint":"' $iss '/hostile/authorize",'
+    '"token_endpoint":"' $iss '/hostile/token",'
+    '"jwks_uri":"' $iss '/jwks",'
+    '"userinfo_endpoint":"' $iss '/hostile/userinfo",'
+    '"response_types_supported":["code"],'
+    '"grant_types_supported":["authorization_code","refresh_token"],'
+    '"subject_types_supported":["public"],'
+    '"scopes_supported":["openid","profile"],'
+    '"token_endpoint_auth_methods_supported":["none","client_secret_basic","client_secret_post"],'
+    '"code_challenge_methods_supported":["S256"],'
+    '"authorization_response_iss_parameter_supported":true,'
+    '"id_token_signing_alg_values_supported":["ES256","EdDSA"]'
+    '}']]
+
+[; ── minting ──────────────────────────────────────────────────────── ]
+
+[?def now-secs impure [returns int] () [$time:to-unix [$time:now]]]
+
+[?def sign-with ($claims::map $kid::string $alg::string)
+  [?if [= $kid 'ec-2']
+    [then [$crypto:jwt-sign $claims [$ec2-private] {alg: 'EdDSA', kid: 'ec-2'}]]
+    [else [$crypto:jwt-sign $claims [$ec1-private] {alg: 'ES256', kid: 'ec-1'}]]]]
+
+[; The IdP's own tokens — codes, refresh tokens, access tokens — are
+   always ec-1/ES256: they are redeemed by THIS server, and only the ID
+   token's key is a client-visible choice. ]
+[?def sign-internal ($claims::map)
+  [$crypto:jwt-sign $claims [$ec1-private] {alg: 'ES256', kid: 'ec-1'}]]
+
+[?def verify-internal impure ($token::string)
+  [$crypto:jwt-verify $token [$idp-jwks] [$time:now] {}]]
+
+[; OIDC Core §3.1.3.6 — base64url of the LEFT HALF of the digest, with
+   the digest chosen by the ID token's own alg (EdDSA uses SHA-512).
+   Computed here from hash+bytes rather than from the relying party's own
+   helper, so a bug in that helper cannot cancel itself out. ]
+[?def at-hash [returns string] ($access::string $alg::string)
+  [?if [= $alg 'EdDSA']
+    [then [$bytes:to-base64-url [$bytes:head [$hash:sha512 [$bytes:from-string-utf8 $access]] 32]]]
+    [else [$bytes:to-base64-url [$bytes:head [$hash:sha256-string $access] 16]]]]]
+
+[?def pkce-s256 [returns string] ($verifier::string)
+  [$bytes:to-base64-url [$hash:sha256-string $verifier]]]
+
+[?def mint-access impure [returns string] ($iss::string $cid::string $now::int)
+  [$sign-internal {typ: 'access', iss: $iss, sub: 'alice', aud: $cid,
+                   iat: $now, exp: [+ $now 3600]}]]
+
+[?def mint-refresh impure [returns string] ($cid::string $nonce::string $gen::int $now::int)
+  [$sign-internal {typ: 'refresh', sub: 'alice', nonce: $nonce, client_id: $cid,
+                   gen: $gen, iat: $now, exp: [+ $now 86400]}]]
+
+[?def mint-id-token impure [returns string]
+    ($iss::string $c::any $nonce::string $access::string $now::int)
+  [?let [= $alg [$string $c@alg]]
+    [$sign-with {iss: $iss, sub: 'alice', aud: [$string $c@id],
+                 iat: $now, exp: [+ $now 3600], nonce: $nonce,
+                 at_hash: [$at-hash $access $alg]}
+                [$string $c@kid] $alg]]]
+
+[?def token-success impure [returns any]
+    ($iss::string $c::any $nonce::string $gen::int)
+  [?let [= $now [$now-secs]]
+        [= $access [$mint-access $iss [$string $c@id] $now]]
+    [$json-response 200
+      [$concat '{"access_token":"' $access '",'
+               '"token_type":"Bearer",'
+               '"expires_in":3600,'
+               '"refresh_token":"' [$mint-refresh [$string $c@id] $nonce $gen $now] '",'
+               '"id_token":"' [$mint-id-token $iss $c $nonce $access $now] '"}']]]]
+
+[; ── /authorize ───────────────────────────────────────────────────── ]
+
+[; Everything the authorization request carried that is not one of the
+   parameters the flow itself owns, echoed back into the code so the
+   token endpoint (and a test) can see the IdP received it. ]
+[?def extras-of [returns map] ($req::any)
+  [?let [= $known ',response_type,client_id,redirect_uri,state,nonce,code_challenge,code_challenge_method,scope,']
+        [= $hits [?for [in $p $req/query-params/*]
+                   [where [not [$strings:contains $known
+                                 [$concat ',' [$name-of $p] ',']]]]
+                   [yield [$map:entry [$name-of $p] [$string $p]]]]]
+    [?if [$exists $hits] [then [$map:merge $hits]] [else {}]]]]
+
+[?def authorize impure ($req::any $iss::string)
+  [?let
+    [= $rt    [$q $req 'response_type']]
+    [= $cid   [$q $req 'client_id']]
+    [= $ruri  [$q $req 'redirect_uri']]
+    [= $state [$q $req 'state']]
+    [= $nonce [$q $req 'nonce']]
+    [= $chal  [$q $req 'code_challenge']]
+    [= $cm    [$q $req 'code_challenge_method']]
+    [?if [= $ruri '']
+      [then [$oauth-error 400 'invalid_request' 'redirect_uri is required']]
+      [else [?if [not [$known-client $cid]]
+        [then [$redirect-error $ruri 'unauthorized_client'
+                [$concat 'no client is registered as "' $cid '"'] $state]]
+        [else [?if [not [= $ruri [$string [$client-of $cid]@redirect]]]
+          [; NEVER redirect to an unregistered URI — that is the open
+             redirector this check exists to prevent, so the refusal is a
+             body and not a Location. ]
+          [then [$oauth-error 400 'invalid_request'
+                  'redirect_uri does not match the registration']]
+          [else [?if [not [= $rt 'code']]
+            [then [$redirect-error $ruri 'unsupported_response_type'
+                    'only response_type=code is supported' $state]]
+            [else [?if [or [= $chal ''] [not [= $cm 'S256']]]
+              [then [$redirect-error $ruri 'invalid_request'
+                      'code_challenge with code_challenge_method=S256 is required' $state]]
+              [else [?if [or [= $state ''] [= $nonce '']]
+                [then [$redirect-error $ruri 'invalid_request'
+                        'state and nonce are required' $state]]
+                [else
+                  [?let [= $now [$now-secs]]
+                        [= $code [$sign-internal
+                                   {typ: 'code', client_id: $cid, redirect_uri: $ruri,
+                                    nonce: $nonce, code_challenge: $chal,
+                                    sub: 'alice', iat: $now, exp: [+ $now 600],
+                                    extras: [$extras-of $req]}]]
+                    [; RFC 9207: `iss` on the authorization response, so a
+                       relying party with several IdPs can tell which one
+                       answered before it spends the code. ]
+                    [$redirect-to [$concat $ruri '?code=' [$url:encode $code]
+                                           '&state=' [$url:encode $state]
+                                           '&iss=' [$url:encode $iss]]]]]]]]]]]]]]]]]]
+
+[; ── client authentication ────────────────────────────────────────── ]
+
+[; RFC 6749 §2.3.1 form-urlencodes both halves BEFORE base64, so both
+   halves are decoded here. ]
+[?def basic-parts [returns any] ($req::any)
+  [?let [= $h [$hdr $req 'authorization']]
+    [?if [$strings:starts-with $h 'Basic ']
+      [then [$strings:split
+              [$bytes:to-string-utf8
+                [$bytes:from-base64 [$strings:replace-first $h 'Basic ' '']]]
+              ':']]
+      [else [$strings:split '' ':']]]]]
+
+[?def basic-id [returns string] ($req::any)
+  [?let [= $p [$basic-parts $req]]
+    [?if [> [$count $p] 1] [then [$url:decode [$first $p]]] [else '']]]]
+
+[?def basic-secret [returns string] ($req::any)
+  [?let [= $p [$basic-parts $req]]
+    [?if [> [$count $p] 1] [then [$url:decode [$nth $p 2]]] [else '']]]]
+
+[; Who is this request claiming to be? Basic wins, then the form field. ]
+[?def claimed-id [returns string] ($req::any $form::map)
+  [?let [= $b [$basic-id $req]]
+    [?if [= $b ''] [then [$f $form 'client_id']] [else $b]]]]
+
+[?def assertion-ok impure [returns bool] ($form::map $cid::string $te::string)
+  [?fallback
+    [?let [= $cl [$crypto:jwt-verify [$f $form 'client_assertion']
+                   [$jwt-client-public] [$time:now] {}]]
+      [and [= [$string [$crypto:claim $cl 'aud']] $te]
+           [and [= [$string [$crypto:claim $cl 'iss']] $cid]
+                [= [$string [$crypto:claim $cl 'sub']] $cid]]]]
+    [recover-with false]]]
+
+[?def secret-ok [returns bool] ($req::any $form::map $c::any)
+  [?let [= $want [$string $c@secret]]
+    [or [and [not [= [$basic-secret $req] '']] [= [$basic-secret $req] $want]]
+        [and [not [= [$f $form 'client_secret'] '']]
+             [= [$f $form 'client_secret'] $want]]]]]
+
+[; RFC 7523 §2.2 — client_secret_jwt, verified the way an identity
+   provider has to verify it and NOT with crypto:jwt-verify, which
+   permanently refuses HS* (crypto.md §3.10 J-4). The signature is
+   recomputed with crypto:hmac-verify over the signing input, which is
+   what J-4's own refusal message points a shared-secret holder at. That
+   the identity provider needs a different verb than the relying party
+   uses is exactly the shape of the exception RULED: 1409-a granted: the
+   relying party SIGNS one of these and verifies none. ]
+[?def secret-jwt-ok impure [returns bool] ($form::map $c::any $te::string)
+  [?fallback
+    [?let [= $parts [$strings:split [$f $form 'client_assertion'] '.']]
+          [= $si    [$concat [$first $parts] '.' [$nth $parts 2]]]
+          [= $sig   [$bytes:from-base64-url [$nth $parts 3]]]
+          [= $hdr   [$json:parse [$bytes:to-string-utf8 [$bytes:from-base64-url [$first $parts]]]]]
+          [= $cl    [$json:parse [$bytes:to-string-utf8 [$bytes:from-base64-url [$nth $parts 2]]]]]
+      [and [= [$string [$map:get $hdr 'alg']] 'HS256']
+        [and [$crypto:hmac-verify 'sha256'
+               [$bytes:from-string-utf8 [$string $c@secret]]
+               [$bytes:from-string-utf8 $si] $sig]
+          [and [= [$string [$map:get $cl 'aud']] $te]
+            [and [= [$string [$map:get $cl 'iss']] [$string $c@id]]
+                 [= [$string [$map:get $cl 'sub']] [$string $c@id]]]]]]]
+    [recover-with false]]]
+
+[?def client-auth-ok impure [returns bool] ($req::any $form::map $c::any $te::string)
+  [?let [= $mode [$string $c@auth]]
+    [?if [= $mode 'none']
+      [then [; a public client authenticates by PKCE alone, and MUST NOT
+               present a secret it does not have ]
+            [and [= [$basic-secret $req] ''] [= [$f $form 'client_secret'] '']]]
+      [else [?if [= $mode 'secret']
+        [then [$secret-ok $req $form $c]]
+        [else [?if [= $mode 'secret-jwt']
+          [then [$secret-jwt-ok $form $c $te]]
+          [else [$assertion-ok $form [$string $c@id] $te]]]]]]]]]
+
+[; ── /token ───────────────────────────────────────────────────────── ]
+
+[?def grant-code impure ($req::any $form::map $c::any $iss::string)
+  [?fallback
+    [?let [= $cl [$verify-internal [$f $form 'code']]]
+          [= $typ [$string [$crypto:claim $cl 'typ']]]
+          [= $for [$string [$crypto:claim $cl 'client_id']]]
+          [= $ruri [$string [$crypto:claim $cl 'redirect_uri']]]
+          [= $chal [$string [$crypto:claim $cl 'code_challenge']]]
+          [= $nonce [$string [$crypto:claim $cl 'nonce']]]
+      [?if [not [= $typ 'code']]
+        [then [$oauth-error 400 'invalid_grant' 'that token is not an authorization code']]
+        [else [?if [not [= $for [$string $c@id]]]
+          [then [$oauth-error 400 'invalid_grant' 'the code was issued to another client']]
+          [else [?if [not [= $ruri [$f $form 'redirect_uri']]]
+            [then [$oauth-error 400 'invalid_grant' 'redirect_uri does not match the authorization request']]
+            [else [?if [not [= $chal [$pkce-s256 [$f $form 'code_verifier']]]]
+              [then [$oauth-error 400 'invalid_grant' 'PKCE verification failed']]
+              [else [$token-success $iss $c $nonce 1]]]]]]]]]]
+    [recover-with [$oauth-error 400 'invalid_grant' 'the authorization code did not verify']]]]
+
+[; ROTATION, the way Entra does it: the answer carries a NEW refresh
+   token, and the new ID token carries the ORIGINAL nonce — the one from
+   the authorization request the session began with, not a fresh one. A
+   relying party that keeps the old refresh token loses the session at the
+   next refresh, which is why `refresh` returns the new one. ]
+[?def grant-refresh impure ($form::map $c::any $iss::string)
+  [?fallback
+    [?let [= $cl [$verify-internal [$f $form 'refresh_token']]]
+          [= $typ [$string [$crypto:claim $cl 'typ']]]
+          [= $for [$string [$crypto:claim $cl 'client_id']]]
+          [= $nonce [$string [$crypto:claim $cl 'nonce']]]
+          [= $gen [$crypto:claim $cl 'gen']]
+          [; the hostile tenant answers with a nonce the session never
+             used (cx-platform-sso#1); every other tenant keeps the original ]
+          [= $id-nonce [?if [$strings:ends-with $iss '/hostile']
+                         [then [$concat $nonce '-not-the-original']] [else $nonce]]]
+      [?if [not [= $typ 'refresh']]
+        [then [$oauth-error 400 'invalid_grant' 'that token is not a refresh token']]
+        [else [?if [not [= $for [$string $c@id]]]
+          [then [$oauth-error 400 'invalid_grant' 'the refresh token was issued to another client']]
+          [else [$token-success $iss $c $id-nonce [+ $gen 1]]]]]]]
+    [recover-with [$oauth-error 400 'invalid_grant' 'the refresh token did not verify']]]]
+
+[; The machine grant: no user, so no ID token and no refresh token. ]
+[?def grant-client-credentials impure ($form::map $c::any $iss::string)
+  [?let [= $now [$now-secs]]
+        [= $scope [?if [= [$f $form 'scope'] '']
+                    [then 'invoices.read'] [else [$f $form 'scope']]]]
+    [$json-response 200
+      [$concat '{"access_token":"' [$mint-access $iss [$string $c@id] $now] '",'
+               '"token_type":"Bearer",'
+               '"expires_in":3600,'
+               '"scope":"' $scope '"}']]]]
+
+[?def token impure ($req::any $iss::string)
+  [?let [= $form [$url:query-parse [$str-or $req/body '']]]
+        [= $cid  [$claimed-id $req $form]]
+        [= $te   [$concat $iss '/token']]
+    [?if [not [$known-client $cid]]
+      [then [$json-response 401 '{"error":"invalid_client"}']]
+      [else [?let [= $c [$client-of $cid]]
+        [?if [not [$client-auth-ok $req $form $c $te]]
+          [then [$json-response 401 '{"error":"invalid_client"}']]
+          [else [?let [= $gt [$f $form 'grant_type']]
+            [?if [= $gt 'authorization_code'] [then [$grant-code $req $form $c $iss]]
+            [else [?if [= $gt 'refresh_token'] [then [$grant-refresh $form $c $iss]]
+            [else [?if [= $gt 'client_credentials'] [then [$grant-client-credentials $form $c $iss]]
+            [else [$oauth-error 400 'unsupported_grant_type'
+                    [$concat 'grant_type "' $gt '" is not supported']]]]]]]]]]]]]]]]
+
+[; ── /userinfo (OIDC Core §5.3; RULED: 1409-b) ────────────────────── ]
+[;
+   THE THIN-ID-TOKEN TENANT. The ID tokens above carry `sub` and nothing
+   else a product needs; `email` and `name` live only here, which is
+   Okta's default shape and the reason the verb exists. The `sub` this
+   answers with is the access token's own, so the relying party's §5.3.2
+   check has something real to compare. ]
+[?def userinfo impure ($req::any)
+  [?fallback
+    [?let [= $h   [$hdr $req 'authorization']]
+          [= $tok [$strings:replace-first $h 'Bearer ' '']]
+          [= $cl  [$verify-internal $tok]]
+      [?if [not [= [$string [$crypto:claim $cl 'typ']] 'access']]
+        [then [$json-response 401 '{"error":"invalid_token","error_description":"that token is not an access token"}']]
+        [else [$json-response 200
+                [$concat '{"sub":"' [$string [$crypto:claim $cl 'sub']] '",'
+                         '"email":"alice@corp.example",'
+                         '"email_verified":true,'
+                         '"name":"Alice Example"}']]]]]
+    [recover-with [$json-response 401 '{"error":"invalid_token","error_description":"the bearer token did not verify"}']]]]
+
+[; The hostile tenant's userinfo (cx-platform-sso#1): the bearer verifies,
+   and the answer is about ANOTHER subject than the ID token's — the
+   substitution OIDC Core §5.3.2 says a relying party MUST refuse. ]
+[?def userinfo-hostile impure ($req::any)
+  [?fallback
+    [?let [= $tok [$strings:replace-first [$hdr $req 'authorization'] 'Bearer ' '']]
+          [= $cl  [$verify-internal $tok]]
+      [?if [not [= [$string [$crypto:claim $cl 'typ']] 'access']]
+        [then [$json-response 401 '{"error":"invalid_token","error_description":"that token is not an access token"}']]
+        [else [$json-response 200
+                '{"sub":"mallory","email":"mallory@corp.example","email_verified":true,"name":"Mallory Example"}']]]]
+    [recover-with [$json-response 401 '{"error":"invalid_token","error_description":"the bearer token did not verify"}']]]]
+
+[; ── SAML, over the wire ──────────────────────────────────────────── ]
+[;
+   The two published fixture documents, served as bytes. This is the
+   fetch half of the SAML path — a service provider that holds the IdP's
+   metadata already has these; one that discovers them fetches them, and
+   nothing graded that fetch. The ACS POST binding (and RelayState) is
+   S7/S14's, #1394 / #1402b, and is deliberately absent here. ]
+[?def saml-file impure ($rel::string $ctype::string)
+  [?fallback
+    [response status=200
+      [headers [header name='Content-Type' value=$ctype]]
+      [body [$io:read-file-bytes [$concat 'examples/platform/sso/mock-idp/saml/' $rel]]]]
+    [recover-with [$oauth-error 500 'server_error'
+                    'the SAML fixture is not readable — run the lane from the repo root']]]]
+
+[; ── SAML with the assertion ENCRYPTED (#1400, RULED: 1400-a) ─────── ]
+[;
+   ADFS and Entra tenants under a security policy will not send a
+   plaintext assertion at all, so this leg is the one an enterprise
+   procurement actually meets first. The identity provider draws a fresh
+   AES-256 content key per request, encrypts the PUBLISHED signed
+   assertion with it, and wraps the key under the service provider's
+   public half with RSA-OAEP-MGF1P — the default every named identity
+   provider uses.
+
+   Both halves are ours, and that is deliberate: `cbc-encrypt` and
+   `rsa-encrypt` exist so this round trip is graded per commit rather
+   than against a fixture we also wrote. The independent grading — the
+   ciphertext an OTHER implementation produces — lives in
+   conformance/stdlib/saml.cxd against OpenSSL 3.6.2 output.
+
+   The service provider's key pair is a TEST VECTOR published in both
+   halves: the public half here, the private half in rp_drive.cx. It
+   authenticates nothing. ]
+[?def saml-encrypted impure ()
+  [?fallback
+    [?let [= $plain [$io:read-file-bytes 'examples/platform/sso/mock-idp/saml/idp-assertion.xml']]
+          [= $ck [$random:crypto-bytes 32]]
+          [= $c  [$crypto:cbc-encrypt 'aes-256-cbc' $ck $plain {}]]
+          [= $wk [$crypto:rsa-encrypt
+                   [rsa-public-key
+                     [n [$bytes:from-hex "a0bd273ec9b6cbce2e72d3a74b374b1aa1b374451bd4fb73eaadb81bc437c17fed6c319dbc4d7276230afa1131035a3407bb0c4667242d4641dadd1566c8e48823f844b122915f4c2c50166fee5934ab5762e0121e7d9ac4db7887a25c5ecdcc399257aca6d8ee5454eb78cd0d907ee72c1f940f03815474d7554564abeb7f877bd0d6f37b23142a2451c22109547e11800610297bfc0019755b2ca8a7f2169edc0c23b361d7fe6434a7b74135ddeb37b48c78750db305fc40a465ef31250ad7d555778210787c2821aa347cf44951610bda5d80452cebe2be0217bc6e09733ee17e105be46d468e9195752f4cc36c7bd65b7988ccf45708d45ced8cf702d175"]]
+                     [e [$bytes:from-hex "010001"]]]
+                   $ck {hash: 'sha1'}]]
+          [= $cv [$bytes:to-base64 [$bytes:concat ($c@iv, $c@ciphertext)]]]
+          [= $kv [$bytes:to-base64 $wk]]
+      [response status=200
+        [headers [header name='Content-Type' value='application/samlassertion+xml']]
+        [body [$concat
+          '<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_r-storefront-enc-1" Version="2.0" IssueInstant="2026-09-04T12:00:00Z" Destination="https://rp.example/acs" InResponseTo="_req-1"><samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status><saml:EncryptedAssertion><xenc:EncryptedData xmlns:xenc="http://www.w3.org/2001/04/xmlenc#" Type="http://www.w3.org/2001/04/xmlenc#Element"><xenc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#aes256-cbc"/><ds:KeyInfo xmlns:ds="http://www.w3.org/2000/09/xmldsig#"><xenc:EncryptedKey><xenc:EncryptionMethod Algorithm="http://www.w3.org/2001/04/xmlenc#rsa-oaep-mgf1p"/><xenc:CipherData><xenc:CipherValue>'
+          $kv
+          '</xenc:CipherValue></xenc:CipherData></xenc:EncryptedKey></ds:KeyInfo><xenc:CipherData><xenc:CipherValue>'
+          $cv
+          '</xenc:CipherValue></xenc:CipherData></xenc:EncryptedData></saml:EncryptedAssertion></samlp:Response>']]]]
+    [recover-with [$oauth-error 500 'server_error'
+                    'the SAML assertion fixture is not readable — run the lane from the repo root']]]]
+
+[; ── SAML, MINTED LIVE (sso.md §9.4 step 3, RULED: 1394-b) ────────── ]
+[;
+   THE FIXTURE FILES ABOVE ARE A RECORDING; THIS IS THE THING ITSELF.
+   `/saml/response` serves a document signed in 2026-09 with a `now` the
+   relying party has to be told; nothing about it can go stale and nothing
+   about it can be wrong, which is another way of saying it grades very
+   little. What an ACS actually receives is an assertion minted SECONDS
+   ago, addressed to this service provider, answering a request this
+   service provider sent — and until `crypto:xml-sign` existed nothing in
+   the tree could produce one. That is what sso.md §9.4 called "the plan,
+   not an admission", and this section is step 3 of it.
+
+   FOUR PROFILES, and the differences are the ones a verify core can see
+   (sso.md §3.15): which element is signed, which key family signs it, and
+   what shape the NameID takes. Entra signs the ASSERTION ONLY, which is
+   what most identity providers do and the shape §4.2 exists for; Okta's
+   row signs the whole RESPONSE, the other admitted position, so both are
+   graded over a socket rather than one being graded twice; Ping's row
+   signs with an EC key, because PingFederate deployments configured with
+   an elliptic-curve signing key are the arm an RSA-only lane never
+   reaches; ADFS's row carries a TRANSIENT NameID and a SessionIndex.
+
+   WHAT THIS SECTION DELIBERATELY DOES NOT MINT IS A SHA-1 SIGNATURE.
+   saml.md §6 gives SHA-1 a per-deployment VERIFY-side opt-in (RULED:
+   1410-a) for ADFS tenants that still emit it, and crypto.md §3.11 refuses
+   to MINT one as a decision — `digest: "sha1"` is CXER3700 and the roster
+   has no SHA-1 row. So the ADFS allow-sha1 arm stays graded where it
+   already is, offline in conformance/stdlib/saml.cxd, and the live ADFS
+   row here is SHA-256. Minting a new SHA-1 signature to grade a reader
+   that accepts one would be building the thing the decision refused.
+
+   KEY MATERIAL comes from the example tree —
+   examples/platform/sso/mock-idp/saml/idp-live-key.json — and its private
+   halves ARE committed, unlike the fixture key's. The difference is what
+   each is for: the fixture is a fixed test vector a service provider is
+   configured with, so only its public half is material; this one has to
+   MINT, and a minting key that is not in the tree is a lane nobody can
+   run. It authenticates nothing and names only reserved example hosts. ]
+
+[?def saml-key-material impure [returns any] ()
+  [$json:parse [$bytes:to-string-utf8
+    [$io:read-file-bytes 'examples/platform/sso/mock-idp/saml/idp-live-key.json']]]]
+
+[?def saml-rsa-key [returns element] ($km::any)
+  [?let [= $r [$map:get $km 'rsa']]
+    [rsa-private-key
+      [n [$bytes:from-hex [$string [$map:get $r 'n_hex']]]]
+      [e [$bytes:from-hex [$string [$map:get $r 'e_hex']]]]
+      [d [$bytes:from-hex [$string [$map:get $r 'd_hex']]]]]]]
+
+[?def saml-ec-key [returns element] ($km::any)
+  [?let [= $r [$map:get $km 'ec']]
+    [ec-private-key crv="P-256"
+      [d [$bytes:from-hex [$string [$map:get $r 'd_hex']]]]]]]
+
+[?def saml-cert [returns string] ($km::any $fam::string)
+  [$string [$map:get [$map:get $km $fam] 'x509']]]
+
+[; THE JWKS THIS PROVIDER SERVES carries the recording's public key AND the
+   public half of the key /saml/sso MINTS with. A provider that signs with a
+   key it does not publish is a provider no relying party can verify, and
+   examples/platform/sso/deployment/ configures its `saml-keys` from this
+   document and from nothing else — so without this the deployment's ACS
+   could only ever refuse (sso.md §9.4 step 4).
+   The FIXTURE FILE is left byte for byte as it is: it is the material a
+   service provider is handed for the recording, two examples read it off
+   disk, and its own README says its private half is deliberately absent.
+   The extra key is spliced into the served document instead, at the one
+   place a JWKS has an array. ]
+[?def saml-live-jwk impure [returns string] ()
+  [?let [= $r [$map:get [$saml-key-material] 'rsa']]
+    [$json:emit {kty: 'RSA', use: 'sig', alg: 'RS256',
+                 kid: [$string [$map:get $r 'kid']],
+                 n: [$bytes:to-base64-url [$bytes:from-hex [$string [$map:get $r 'n_hex']]]],
+                 e: [$bytes:to-base64-url [$bytes:from-hex [$string [$map:get $r 'e_hex']]]]}]]]
+
+[?def saml-jwks-doc impure [returns string] ()
+  [?let [= $txt [$bytes:to-string-utf8
+                  [$io:read-file-bytes 'examples/platform/sso/mock-idp/saml/idp-jwks.json']]]
+    [$strings:replace-first $txt '"keys":['
+      [$concat '"keys":[' [$saml-live-jwk] ',']]]]
+
+[; xs:dateTime to the SECOND, which is what every identity provider emits
+   and what saml:validate compares against. The clock is read once per
+   response so IssueInstant, NotBefore and AuthnInstant agree. ]
+[?def xs [returns string] ($dt::any) [$time:format-iso8601 $dt]]
+
+[?def now-sec impure [returns datetime] ()
+  [?let [= $n [$time:now]]
+    [$time:datetime [$time:year $n] [$time:month $n] [$time:day $n]
+                    [$time:hour $n] [$time:minute $n] [$time:second $n]]]]
+
+[; THE PROFILES. `signs` names the element the signature goes on — the whole
+   point of §4.2 — and `key` the family.
+
+   The first four are the vendors. The fifth, `local`, is THIS provider
+   answering the in-tree deployment rather than a vendor: its `issuer` is
+   empty, which resolves to the provider's own entityID (the port it was
+   booted on), because that is what examples/platform/sso/deployment/
+   configures as its SAML issuer. A vendor issuer would have made the
+   deployment's ACS refuse on §4.4's issuer check, and pinning the
+   deployment to a vendor string instead would have been the template
+   describing the harness. ]
+[?def saml-profiles [returns element] ()
+  [profiles
+    [profile name='local' signs='assertion' key='rsa'
+      issuer=''
+      name-id-format='urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress'
+      name-id='alice@example.com']
+    [profile name='entra' signs='assertion' key='rsa'
+      issuer='https://sts.windows.net/11111111-2222-3333-4444-555555555555/'
+      name-id-format='urn:oasis:names:tc:SAML:2.0:nameid-format:persistent'
+      name-id='alice@example.com']
+    [profile name='okta' signs='response' key='rsa'
+      issuer='https://example.okta.com'
+      name-id-format='urn:oasis:names:tc:SAML:1.1:nameid-format:emailAddress'
+      name-id='alice@example.com']
+    [profile name='ping' signs='assertion' key='ec'
+      issuer='https://ping.example/idp'
+      name-id-format='urn:oasis:names:tc:SAML:2.0:nameid-format:persistent'
+      name-id='alice@example.com']
+    [profile name='adfs' signs='assertion' key='rsa'
+      issuer='http://adfs.corp.example/adfs/services/trust'
+      name-id-format='urn:oasis:names:tc:SAML:2.0:nameid-format:transient'
+      name-id='_transient-alice-1']]]
+
+[?def saml-profile-hits [returns any] ($want::string)
+  [?let [= $r [$saml-profiles]]
+    [?for [in $p $r/*] [where [= [$string $p@name] $want]] [yield $p]]]]
+
+[?def known-saml-profile [returns bool] ($want::string) [$exists [$saml-profile-hits $want]]]
+[?def saml-profile-of [returns any] ($want::string) [$first [$saml-profile-hits $want]]]
+
+[; The service provider this identity provider answers BY DEFAULT: one
+   audience, one assertion-consumer URL. Both are what the relying party
+   checks, so they are named once here and once in rp_drive.cx and nowhere
+   else. `/saml/sso?sp=…` names a DIFFERENT service provider — the in-tree
+   deployment, which is reachable at a loopback port and cannot be the
+   reserved example host — and the two defaults keep every existing row
+   addressed exactly as it was. ]
+[?def saml-audience [returns string] () 'https://rp.example']
+[?def saml-acs      [returns string] () 'https://rp.example/saml/acs']
+
+[; The provider's own entityID: the origin it is serving on. The boot [?let]
+   builds the same string from the same flag; this def is what the profile
+   table (which is pure, and has no port) reaches it through. ]
+[?def idp-self-issuer impure [returns string] ()
+  [?let [= $a [$env:parse-args [argspec [flag name=port type=int default=8793]]]]
+    [$concat 'http://127.0.0.1:' [$string [$env:flag $a 'port']]]]]
+
+[?def profile-issuer impure [returns string] ($p::any)
+  [?let [= $i [$string $p@issuer]]
+    [?if [= $i ''] [then [$idp-self-issuer]] [else $i]]]]
+
+[; The document, minted. Every date comes from ONE clock read; the
+   InResponseTo is the request id the caller sent, so the assertion answers
+   THIS login and not a replayed one; and `$aud`/`$acs` are the service
+   provider it is ADDRESSED to, which is what §4.4's audience and recipient
+   checks read. ]
+[?def saml-mint impure [returns string] ($p::any $irt::string $aud::string $acs::string)
+  [?let [= $km  [$saml-key-material]]
+        [= $now [$now-sec]]
+        [= $nb  [$time:add-minutes $now -1]]
+        [= $na  [$time:add-minutes $now 5]]
+        [= $iss [$profile-issuer $p]]
+        [= $pn  [$string $p@name]]
+        [= $rid [$concat '_r-' $pn '-1']]
+        [= $aid [$concat '_a-' $pn '-1']]
+        [= $doc [$concat
+          '<samlp:Response xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="' $rid
+          '" Version="2.0" IssueInstant="' [$xs $now] '" Destination="' $acs '" InResponseTo="' $irt '">'
+          '<saml:Issuer>' $iss '</saml:Issuer>'
+          '<samlp:Status><samlp:StatusCode Value="urn:oasis:names:tc:SAML:2.0:status:Success"/></samlp:Status>'
+          '<saml:Assertion ID="' $aid '" Version="2.0" IssueInstant="' [$xs $now] '">'
+          '<saml:Issuer>' $iss '</saml:Issuer>'
+          '<saml:Subject><saml:NameID Format="' [$string $p@name-id-format] '">' [$string $p@name-id] '</saml:NameID>'
+          '<saml:SubjectConfirmation Method="urn:oasis:names:tc:SAML:2.0:cm:bearer">'
+          '<saml:SubjectConfirmationData NotOnOrAfter="' [$xs $na] '" Recipient="' $acs '" InResponseTo="' $irt '"/>'
+          '</saml:SubjectConfirmation></saml:Subject>'
+          '<saml:Conditions NotBefore="' [$xs $nb] '" NotOnOrAfter="' [$xs $na] '">'
+          '<saml:AudienceRestriction><saml:Audience>' $aud '</saml:Audience></saml:AudienceRestriction>'
+          '</saml:Conditions>'
+          '<saml:AuthnStatement AuthnInstant="' [$xs $now] '" SessionIndex="_s-' $pn '-1">'
+          '<saml:AuthnContext><saml:AuthnContextClassRef>urn:oasis:names:tc:SAML:2.0:ac:classes:PasswordProtectedTransport</saml:AuthnContextClassRef></saml:AuthnContext>'
+          '</saml:AuthnStatement>'
+          '<saml:AttributeStatement><saml:Attribute Name="http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress">'
+          '<saml:AttributeValue>alice@example.com</saml:AttributeValue></saml:Attribute></saml:AttributeStatement>'
+          '</saml:Assertion></samlp:Response>']]
+        [= $id [?if [= [$string $p@signs] 'response'] [then $rid] [else $aid]]]
+        [= $key [?if [= [$string $p@key] 'ec']
+                  [then [$saml-ec-key $km]] [else [$saml-rsa-key $km]]]]
+        [= $crt [?if [= [$string $p@key] 'ec']
+                  [then [$saml-cert $km 'ec']] [else [$saml-cert $km 'rsa']]]]
+    [$crypto:xml-sign $doc $key {id: $id, key-info: :x509, certificate: $crt}]]]
+
+[?def saml-sso impure ($req::any)
+  [?let [= $pn [$q $req 'profile']]
+    [?if [not [$known-saml-profile $pn]]
+      [then [$oauth-error 400 'invalid_request'
+              [$concat 'unknown SAML profile "' $pn '" — the five are local, entra, okta, ping, adfs']]]
+      [else
+        [?fallback
+          [?let [= $irt [?if [= [$q $req 'in-response-to'] '']
+                          [then '_lane-authn-1'] [else [$q $req 'in-response-to']]]]
+                [; `sp` names the service provider the assertion is ADDRESSED
+                   to. Absent, it is the reserved example host every existing
+                   row checks against; present, it is the in-tree deployment
+                   on its loopback port, and the Audience, the Recipient and
+                   the Destination all move together — three halves of one
+                   address, and a document that moved only one of them would
+                   be refused by §4.4 for the wrong reason. ]
+                [= $sp  [?if [= [$q $req 'sp'] ''] [then [$saml-audience]] [else [$q $req 'sp']]]]
+                [= $xml [$saml-mint [$saml-profile-of $pn] $irt $sp [$concat $sp '/saml/acs']]]
+            [response status=200
+              [headers [header name='Content-Type' value='application/samlassertion+xml']
+                       [header name='Cache-Control' value='no-store']]
+              [body $xml]]]
+          [recover-with [$oauth-error 500 'server_error'
+            [$concat 'the assertion did not mint: ' [$string $err/@message]]]]]]]]]
+
+[; The identity provider's OWN metadata, carrying the signing certificate
+   the relying party configures from. An IDPSSODescriptor, not the
+   SPSSODescriptor saml:sp-metadata emits — this end is the identity
+   provider, and reading it is how a deployment gets the key without
+   anybody pasting a PEM into a config file. ]
+[?def saml-idp-metadata impure ($req::any)
+  [?let [= $pn [$q $req 'profile']]
+    [?if [not [$known-saml-profile $pn]]
+      [then [$oauth-error 400 'invalid_request'
+              [$concat 'unknown SAML profile "' $pn '"']]]
+      [else
+        [?fallback
+          [?let [= $p  [$saml-profile-of $pn]]
+                [= $km [$saml-key-material]]
+                [= $crt [?if [= [$string $p@key] 'ec']
+                          [then [$saml-cert $km 'ec']] [else [$saml-cert $km 'rsa']]]]
+                [= $xml [$concat
+                  '<md:EntityDescriptor xmlns:md="urn:oasis:names:tc:SAML:2.0:metadata" xmlns:ds="http://www.w3.org/2000/09/xmldsig#" entityID="'
+                  [$profile-issuer $p] '">'
+                  '<md:IDPSSODescriptor WantAuthnRequestsSigned="false" protocolSupportEnumeration="urn:oasis:names:tc:SAML:2.0:protocol">'
+                  '<md:KeyDescriptor use="signing"><ds:KeyInfo><ds:X509Data><ds:X509Certificate>'
+                  $crt
+                  '</ds:X509Certificate></ds:X509Data></ds:KeyInfo></md:KeyDescriptor>'
+                  '<md:NameIDFormat>' [$string $p@name-id-format] '</md:NameIDFormat>'
+                  '<md:SingleSignOnService Binding="urn:oasis:names:tc:SAML:2.0:bindings:HTTP-Redirect" Location="'
+                  [$profile-issuer $p] '/sso"/>'
+                  '</md:IDPSSODescriptor></md:EntityDescriptor>']]
+            [response status=200
+              [headers [header name='Content-Type' value='application/samlmetadata+xml']]
+              [body $xml]]]
+          [recover-with [$oauth-error 500 'server_error'
+            'the identity provider metadata is not readable — run the lane from the repo root']]]]]]]
+
+[; ── the service ──────────────────────────────────────────────────── ]
+
+[?let
+  [= $args [$env:parse-args [argspec [flag name=port type=int default=8793]]]]
+  [= $port [$env:flag $args 'port']]
+  [= $iss  [$concat 'http://127.0.0.1:' [$string $port]]]
+  [; the rotation tenant's ONE piece of state (see rot-jwks-json). Opened
+     here, once, and closed over by /rot/jwks and /rot/rotate: `mem://`
+     needs no capability and lives exactly as long as this process. ]
+  [= $rot  [$store:open 'mem://sso-idp-rotation']]
+  [= $_b   [$env:write-line [$concat 'sso-idp: issuer ' $iss]]]
+  [= $svc
+    [?http-service on=http port=$port name=sso-idp
+      [bind-host '127.0.0.1']
+      [block true]
+
+      [resource [get '/health'] produces='text/plain'
+        [response status=200 [body 'ok']]]
+
+      [resource [get '/.well-known/openid-configuration'] produces='application/json'
+        [$json-response 200 [$discovery-json $iss]]]
+
+      [resource [get '/mixup/.well-known/openid-configuration'] produces='application/json'
+        [$json-response 200 [$mixup-json $iss]]]
+
+      [; RULED: 1396-a §6 — the two wire spellings of Retry-After. The
+         relying party reads the seconds off the `retry-after` attribute
+         of the refusal; NOTHING here or in the library sleeps on it. ]
+      [resource [get '/throttled/.well-known/openid-configuration'] produces='application/json'
+        [$throttled '120']]
+
+      [resource [get '/throttled-date/.well-known/openid-configuration'] produces='application/json'
+        [$throttled 'Sat, 01 Jan 2050 00:00:00 GMT']]
+
+      [resource [get '/redirect-token/.well-known/openid-configuration'] produces='application/json'
+        [$json-response 200 [$redirect-token-json $iss]]]
+
+      [resource [post '/token-redirect'] produces='application/json'
+        [$redirect-to [$concat $iss '/token']]]
+
+      [resource [get '/jwks'] produces='application/json'
+        [$json-response 200 [$jwks-json]]]
+
+      [; ── the rotation tenant (#1405 §3) ──────────────────────────── ]
+      [resource [get '/rot/.well-known/openid-configuration'] produces='application/json'
+        [$json-response 200 [$rot-json $iss]]]
+
+      [resource [get '/rot/jwks'] produces='application/json'
+        [$json-response 200 [$rot-published $rot]]]
+
+      [; The identity provider rotates its signing key. Everything the
+         relying party holds from its earlier `discover` is now stale in
+         exactly one respect: the key set. ]
+      [resource [post '/rot/rotate'] produces='application/json'
+        [?let [= $h [$store:put-doc-text $rot 'rotated' {}]]
+              [= $_ [$store:set-alias $rot 'rotated' $h]]
+          [$json-response 200 '{"rotated":true}']]]
+
+      [resource [get '/rot/authorize'] produces='text/plain'
+        [$authorize $request [$concat $iss '/rot']]]
+
+      [resource [post '/rot/token'] consumes='application/x-www-form-urlencoded'
+                                    produces='application/json'
+        [$token $request [$concat $iss '/rot']]]
+
+      [resource [get '/authorize'] produces='text/plain'
+        [$authorize $request $iss]]
+
+      [; the redirect-token tenant's own authorize leg — same code, its
+         own issuer on the RFC 9207 `iss` it puts on the callback. ]
+      [resource [get '/redirect-token/authorize'] produces='text/plain'
+        [$authorize $request [$concat $iss '/redirect-token']]]
+
+      [resource [get '/userinfo'] produces='application/json'
+        [$userinfo $request]]
+
+      [; ── the hostile tenant (cx-platform-sso#1) ─────────────────── ]
+      [resource [get '/hostile/.well-known/openid-configuration'] produces='application/json'
+        [$json-response 200 [$hostile-json $iss]]]
+
+      [resource [get '/hostile/authorize'] produces='text/plain'
+        [$authorize $request [$concat $iss '/hostile']]]
+
+      [resource [post '/hostile/token'] consumes='application/x-www-form-urlencoded'
+                                        produces='application/json'
+        [$token $request [$concat $iss '/hostile']]]
+
+      [resource [get '/hostile/userinfo'] produces='application/json'
+        [$userinfo-hostile $request]]
+
+      [resource [post '/token'] consumes='application/x-www-form-urlencoded'
+                                produces='application/json'
+        [$token $request $iss]]
+
+      [resource [get '/saml/response'] produces='application/samlassertion+xml'
+        [$saml-file 'idp-response.xml' 'application/samlassertion+xml']]
+
+      [resource [get '/saml/jwks'] produces='application/json'
+        [?fallback
+          [response status=200
+            [headers [header name='Content-Type' value='application/json']]
+            [body [$saml-jwks-doc]]]
+          [recover-with [$oauth-error 500 'server_error'
+            'the SAML key material is not readable — run the lane from the repo root']]]]
+
+      [resource [get '/saml/response-encrypted'] produces='application/samlassertion+xml'
+        [$saml-encrypted]]
+
+      [; LIVE MINTING (sso.md §9.4 step 3). /saml/sso?profile=…&InResponseTo=…
+         answers a Response+Assertion dated SECONDS ago, addressed to this
+         service provider, answering the request id the caller names — the
+         document an ACS actually receives, which no fixture can be. ]
+      [resource [get '/saml/sso'] produces='application/samlassertion+xml'
+        [$saml-sso $request]]
+
+      [resource [get '/saml/metadata'] produces='application/samlmetadata+xml'
+        [$saml-idp-metadata $request]]]]
+  $svc]

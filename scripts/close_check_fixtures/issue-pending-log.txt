@@ -1,0 +1,1 @@
+Fixture issue 3: q3 met; cell log logs/box-p-fx3.log, 3 rounds.

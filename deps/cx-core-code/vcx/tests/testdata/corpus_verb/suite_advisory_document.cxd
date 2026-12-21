@@ -1,0 +1,27 @@
+[test-suite name=corpus-verb-suite-advisory-document ring=0 gate=advisory issue='example/fixture#1' reason='the corpus-verb fixture for an ADVISORY suite graded in the DOCUMENT lane (D49a): the element status reaches both lanes through the one loader they share'
+
+ [# The document lane (#1631) reads its cases through the same loader as the
+    program lane, so a [test-suite] element's gate=advisory reaches a document
+    case too (D49a, #1633): case 002's broken expectation is ADVISORY-RED and
+    the verb exits 0. #]
+
+ [case id=corpus-verb-adv-doc-001 level=core
+  [tags corpus-verb document suite-gate]
+  [in-cx [#
+[a href=https://example.com/path Click here]
+#]]
+  [out-cx [#
+[a href=https://example.com/path Click here]
+#]]
+ ]
+
+ [case id=corpus-verb-adv-doc-002 level=core
+  [tags corpus-verb document suite-gate]
+  [in-cx [#
+[input type=text name=q]
+#]]
+  [out-cx [#
+[input type=text name=BROKEN]
+#]]
+ ]
+]

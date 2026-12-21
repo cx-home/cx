@@ -1,0 +1,12 @@
+ingestion: our acceptance suite
+  upload.hurl
+  quarantine.hurl
+  search.hurl
+  inbox.hurl
+  errors.hurl
+  spreadsheet.hurl
+  mail.hurl
+hurl exit=0
+ingestion: after a restart on the same store
+  durable.hurl
+hurl exit=0

@@ -1,0 +1,263 @@
+# tooling/group_faults.cx — the replication group's fault harness
+# (cx-platform-store#18 §4): one command, one .cxd table, one row per run.
+# Written in CX (AGENTS.md rule 6).
+#
+#   cx --allow-all tooling/group_faults.cx --front DIR [--part sim]
+#        [--seeds N] [--seed S] [--scenario NAME] [--out FILE]
+#
+# --front   a cx-private checkout with its V and its build (the front door the
+#           store's V tests compile with, as `make test-v`); else $CX_FRONT
+# --part    sim (the deterministic in-process simulation, the default), proc
+#           (three `cx store-serve` daemons behind a fault proxy,
+#           vcx/tests/store_group_proc_test.v: proc-leaseholder-kill,
+#           proc-partition, proc-leaseholder-transfer, proc-zone-loss,
+#           proc-region-loss, proc-rolling-upgrade (from the N-1 build
+#           --n1-bin names), proc-pitr-restore, proc-rebalance-under-load
+#           (four daemons, the rebalancer under a placed writer),
+#           proc-ownership-move (six daemons, an aggregate of
+#           $CX_GROUP_FAULTS_MOVE_PRE entries, 1,000 unless set, moved
+#           between two groups under a placed writer, #784 M2),
+#           proc-index-build-under-load (a range index added by config-reload
+#           under a writer), proc-txn-commit-latency (200 two-group
+#           transfers one after another, distributed_store.md §5.3); it
+#           builds the front door's cx-dev with this store first), or all
+# --proc-seeds  seeds 1..N of the multi-process part (3 unless given)
+# --n1-bin  the N-1 build of cx proc-rolling-upgrade starts the daemons on
+#           (without it, or --n1-store, that row fails, naming the flag)
+# --n1-store a store commit (the previous store pin): builds the N-1 cx from
+#           it in the front door first (<out>.rows.n1-cx), then this checkout
+# --seeds   seeds 1..N per scenario (100 unless given)
+# --seed    one seed only: replays a printed row exactly
+# --scenario chaos | leaseholder-kill | reads-under-faults (the consensus
+#           cores, store_group_core_test.v) | host-chaos | host-leaseholder-kill
+#           | host-partition | host-skew | host-reads | host-learner
+#           | host-leaseholder-transfer | host-zone-loss | host-region-loss
+#           | host-txn-offset-past-bound (the whole group host: its drain,
+#           group log, waiters, read barrier and clock on a simulated disk
+#           that can lose the power mid-append, store_group_host_sim_test.v)
+#           | host-txn-bank | host-txn-offset-in-bound | host-txn-abandoned
+#           | host-txn-deadlock (transactions over the groups: the real apply,
+#           reads at T, pushes and recovery, every history through
+#           tooling/txncheck.cx, store_group_txn_sim_test.v)
+#           (all unless given)
+# --out     the table's file (group-faults.cxd unless given)
+#
+# Each row: [run part= scenario= seed= voters= sim-ms= proposals= acked=
+# committed= worst-failover-ms= … result=pass|fail why=]. Checked on every
+# run: election and lease safety at every step, every acknowledged proposal
+# committed at its index, every voter applying the same entries, a
+# leaseholder after healing, failover under 1 s, and (reads-under-faults)
+# linearizable reads by tooling/lincheck.cx; the host rows also check that
+# every waiter got its own entry's result and that every live node's state
+# machine applied every committed entry after a restart from a torn log, and
+# (host-txn-offset-past-bound, distributed_store.md §5.3) that a node whose
+# wall clock jumps past max-offset stops serving within the monitor interval,
+# holds no lease while past it, serves again once back, and that no node
+# within the bound is ever fenced.
+#
+# Exit codes: 0 every run passed; 1 a run failed (its row names the seed);
+# 2 the harness could not run (no front door, a build or test-runner error).
+# Run from this repository's root.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=private impure ($s) [$io:write-line [$env:stderr] $s]]
+
+[?def flag-value scope=private pure [returns string] ($argv $name::string $d::string)
+  [?let [= $n [$count $argv]]
+        [= $hits [?for [in $i [$range 1 $n]]
+                   [where [= [$nth $argv $i] [$concat "--" $name]]]
+                   [where [< $i $n]]
+                   [yield [$nth $argv [+ $i 1]]]]]
+    [?if [= [$count $hits] 0] [then $d] [else [$first $hits]]]]]
+
+[?def run scope=private impure ($argv)
+  [?let [= $r [$process:run [?for [in $a $argv] [yield $a]]]]
+    [r exit=[$string $r@exit-code] out=[$string $r@stdout] err=[$string $r@stderr]]]]
+
+[?def line-of scope=private impure [returns string] ($argv)
+  [?let [= $r [$run $argv]]
+    [?if [= [$string $r@exit] "0"] [then [$strings:trim [$string $r@out]]] [else ""]]]]
+
+# the failover times (ms) of every row of `sc`: each row lists them as failovers='…'
+[?def failovers scope=private pure ($rows $sc)
+  [?to-sequence [?for [in $l $rows]
+                  [where [$strings:contains $l [$concat " scenario=" $sc " "]]]
+                  [where [$strings:contains $l "failovers='"]]
+                  [in $v [$strings:split-whitespace [$first [$strings:split [$nth [$strings:split $l "failovers='"] 2] "'"]]]]
+                  [yield [$strings:to-int $v]]]]]
+
+# the O2 bar (cx-private#2036, #784 §7): a rolling upgrade of 3 nodes under
+# load — zero failed writes, and the appends' p99 across it under the bound
+# its rows print (bar-ms=, the test's gp_upgrade_p99_bound_ms): the worst
+# run's upgrade-p99-ms against it
+[?def row-int scope=private pure ($l $key)
+  [$strings:to-int [$first [$strings:split [$nth [$strings:split $l [$concat " " $key "="]] 2] " "]]]]
+
+[?def upgrade-bar-row scope=private pure ($rows)
+  [?let [= $us [?to-sequence [?for [in $l $rows]
+                                [where [$strings:contains $l " scenario=proc-rolling-upgrade "]]
+                                [where [$strings:contains $l " upgrade-p99-ms="]]
+                                [yield $l]]]]
+        [= $n [$count $us]]
+    [?if [= $n 0] [then ""]
+      [else
+        [?let [= $p99s [$sort [?to-sequence [?for [in $l $us] [yield [$row-int $l "upgrade-p99-ms"]]]]]]
+              [= $worst [$nth $p99s $n]]
+              [= $bound [$row-int [$first $us] "bar-ms"]]
+              [= $nfailed [$count [?for [in $l $us] [where [not [$strings:contains $l " failed=0 "]]] [yield $l]]]]
+          [$concat "[bar scenario=proc-rolling-upgrade runs=" [$string $n] " runs-with-failed-writes=" [$string $nfailed]
+                   " p99-ms=" [$string $worst] " bar-ms=" [$string $bound] " result="
+                   [?if [and [= $nfailed 0] [< $worst $bound]] [then "pass"] [else "fail"]] "]"]]]]]]
+
+# the bar (cx-private#784 M3, store#18 §6): a new leaseholder accepts writes at
+# p99 < 1 s after the fault, over every failover of the scenario in the table
+[?def bar-row scope=private pure ($rows $sc)
+  [?if [= $sc "proc-rolling-upgrade"] [then [$upgrade-bar-row $rows]] [else
+  [?let [= $vs [$sort [$failovers $rows $sc]]]
+        [= $n [$count $vs]]
+        [= $k [- $n [$idiv $n 100]]]
+        [= $p99 [?if [= $n 0] [then 0] [else [$nth $vs $k]]]]
+        [= $max [?if [= $n 0] [then 0] [else [$nth $vs $n]]]]
+    [?if [= $n 0] [then ""]
+      [else [$concat "[bar scenario=" $sc " failovers=" [$string $n] " p99-ms=" [$string $p99]
+                     " max-ms=" [$string $max] " bar-ms=1000 result=" [?if [< $p99 1000] [then "pass"] [else "fail"]] "]"]]]]]]]
+
+# the N-1 build proc-rolling-upgrade starts its daemons on (cx-private#2036
+# O2): --n1-bin names a built cx; else --n1-store <commit> builds one, the
+# front door's cx-dev with this store's checkout at that commit (a detached
+# worktree in a temp directory, removed after), copied to <out>.rows.n1-cx.
+# The door's cx-dev is removed before and after that build, so neither it nor
+# the run's own build of this checkout finds the other's binary current.
+# Answers [r exit= out= err= bin=]; bin is "" when neither flag is given.
+[?def n1-build scope=private impure ($front $store $n1 $sha $rowfile)
+  [?if [not [= $n1 ""]] [then [r exit="0" out="" err="" bin=$n1]] [else
+  [?if [= $sha ""] [then [r exit="0" out="" err="" bin=""]] [else
+    [?let [= $tmp [$line-of ("mktemp", "-d")]]
+          [= $wt [$concat $tmp "/n1-store"]]
+          [= $bin [$concat $rowfile ".n1-cx"]]
+          [= $dev [$concat $front "/deps/cx-core-code/vcx/target/cx-dev"]]
+          [= $c0 [$run ("rm", "-f", $bin, $dev)]]
+          [= $w [$run ("git", "-C", $store, "worktree", "add", "-q", "--detach", $wt, $sha)]]
+          [= $b [?if [= [$string $w@exit] "0"]
+                  [then [$run ("make", "-s", "--no-print-directory", "-C", $front, "-f", "Makefile",
+                               "-f", [$concat $wt "/tooling/test_v.mk"], "build-vcx-dev", [$concat "STORE_DIR=" $wt])]]
+                  [else $w]]]
+          [= $cp [?if [= [$string $b@exit] "0"] [then [$run ("cp", $dev, $bin)]] [else $b]]]
+          [= $c1 [$run ("rm", "-f", $dev)]]
+          [= $c2 [$run ("git", "-C", $store, "worktree", "remove", "--force", $wt)]]
+          [= $c3 [$run ("rm", "-rf", $tmp)]]
+      [r exit=[$string $cp@exit] out=[$string $cp@out]
+         err=[$concat "group_faults: the N-1 build (--n1-store " $sha "): " [$string $cp@err]] bin=$bin]]]]]]]
+
+# the VFLAGS the front door compiles this module with (tooling/test_v.mk)
+[?def vflags scope=private impure [returns string] ($front::string $store::string)
+  [?let [= $r [$run ("make", "-s", "--no-print-directory", "-C", $front, "-f", "Makefile",
+                     "-f", [$concat $store "/tooling/test_v.mk"], "-p", [$concat "STORE_DIR=" $store])]]
+        [= $ls [?for [in $l [$strings:split [$string $r@out] "\n"]]
+                 [where [$strings:starts-with $l "VFLAGS := "]]
+                 [yield [$strings:replace $l "VFLAGS := " ""]]]]
+    [?if [= [$count $ls] 0] [then ""] [else [$first $ls]]]]]
+
+[?def main impure ()
+  [?let
+    [= $argv [?to-sequence [$env:argv]]]
+    [= $front [$flag-value $argv "front" [$env:var-or-default "CX_FRONT" ""]]]
+    [= $part [$flag-value $argv "part" "sim"]]
+    [= $pseeds [$flag-value $argv "proc-seeds" "3"]]
+    [= $n1 [$flag-value $argv "n1-bin" ""]]
+    [= $n1store [$flag-value $argv "n1-store" ""]]
+    [= $seeds [$flag-value $argv "seeds" "100"]]
+    [= $seed [$flag-value $argv "seed" "0"]]
+    [= $scenario [$flag-value $argv "scenario" ""]]
+    [= $out [$flag-value $argv "out" "group-faults.cxd"]]
+    [= $store [$line-of ("pwd",)]]
+    [?match true
+      [when [not [?if [= $part "sim"] [then true] [else [?if [= $part "proc"] [then true] [else [= $part "all"]]]]]]
+        [?let [= $c [$cry [$concat "group_faults: --part " $part ": sim, proc or all"]]] 2]]
+      [when [= $front ""]
+        [?let [= $c [$cry "group_faults: no front door: --front DIR or CX_FRONT (a cx-private checkout with its build)"]] 2]]
+      [else
+        [?let
+          [= $vf [$vflags $front $store]]
+          [= $v [$concat $front "/third_party/v/v"]]
+          [= $rowfile [?if [$strings:starts-with $out "/"] [then [$concat $out ".rows"]] [else [$concat $store "/" $out ".rows"]]]]
+          [= $hostfile [$concat $rowfile ".host"]]
+          [= $procfile [$concat $rowfile ".proc"]]
+          [= $txnfile [$concat $rowfile ".txn"]]
+          [= $rm [$run ("rm", "-f", $rowfile, $hostfile, $procfile, $txnfile)]]
+          [= $sim [not [= $part "proc"]]]
+          [= $core [?if $sim [then [?if [= $scenario ""] [then true] [else [not [?if [$strings:starts-with $scenario "host-"] [then true] [else [$strings:starts-with $scenario "proc-"]]]]]]] [else false]]]
+          [= $host [?if $sim [then [?if [= $scenario ""] [then true] [else [$strings:starts-with $scenario "host-"]]]] [else false]]]
+          [= $proc [?if [= $part "sim"] [then false] [else [?if [= $scenario ""] [then true] [else [$strings:starts-with $scenario "proc-"]]]]]]
+          [= $t [?if $core
+                  [then [$run ("env", [$concat "VFLAGS=" $vf], "CX_GROUP_FAULTS=1", [$concat "CX_GROUP_FAULTS_OUT=" $rowfile],
+                       [$concat "CX_GROUP_FAULTS_SEEDS=" $seeds], [$concat "CX_GROUP_FAULTS_SEED=" $seed],
+                       [$concat "CX_GROUP_FAULTS_SCENARIO=" $scenario],
+                       $v, "-cc", "cc", "-gc", "e", "-d", "cx_db_sqlite", "-d", "cx_db_redis",
+                       "test", [$concat $store "/vcx/store/store_group_core_test.v"])]]
+                  [else [r exit="0" out="" err=""]]]]
+          [= $th [?if $host
+                  [then [$run ("env", [$concat "VFLAGS=" $vf], "CX_GROUP_FAULTS=1", [$concat "CX_GROUP_FAULTS_HOST_OUT=" $hostfile],
+                       [$concat "CX_GROUP_FAULTS_SEEDS=" $seeds], [$concat "CX_GROUP_FAULTS_SEED=" $seed],
+                       [$concat "CX_GROUP_FAULTS_SCENARIO=" $scenario],
+                       $v, "-cc", "cc", "-gc", "e", "-d", "cx_db_sqlite", "-d", "cx_db_redis",
+                       "test", [$concat $store "/vcx/store/store_group_host_sim_test.v"])]]
+                  [else [r exit="0" out="" err=""]]]]
+          [= $tt [?if $host
+                  [then [$run ("env", [$concat "VFLAGS=" $vf], "CX_GROUP_FAULTS=1", [$concat "CX_GROUP_FAULTS_TXN_OUT=" $txnfile],
+                       [$concat "CX_GROUP_FAULTS_SEEDS=" $seeds], [$concat "CX_GROUP_FAULTS_SEED=" $seed],
+                       [$concat "CX_GROUP_FAULTS_SCENARIO=" $scenario],
+                       $v, "-cc", "cc", "-gc", "e", "-d", "cx_db_sqlite", "-d", "cx_db_redis",
+                       "test", [$concat $store "/vcx/store/store_group_txn_sim_test.v"])]]
+                  [else [r exit="0" out="" err=""]]]]
+          [= $tp [?if $proc
+                  [then [?let [= $nb [?if [$strings:contains $scenario "rolling-upgrade"] [then [$n1-build $front $store $n1 $n1store $rowfile]]
+                                       [else [?if [= $scenario ""] [then [$n1-build $front $store $n1 $n1store $rowfile]]
+                                         [else [r exit="0" out="" err="" bin=$n1]]]]]]
+                              [= $b [?if [not [= [$string $nb@exit] "0"]] [then $nb]
+                                      [else [$run ("make", "-s", "--no-print-directory", "-C", $front, "-f", "Makefile",
+                                          "-f", [$concat $store "/tooling/test_v.mk"], "build-vcx-dev", [$concat "STORE_DIR=" $store])]]]]
+                          [?if [not [= [$string $b@exit] "0"]] [then $b]
+                            [else [$run ("env", [$concat "VFLAGS=" $vf], "CX_GROUP_FAULTS_PROC=1", [$concat "CX_GROUP_FAULTS_PROC_OUT=" $procfile],
+                                         [$concat "CX_GROUP_N1_BIN=" [$string $nb@bin]],
+                                         [$concat "CX_GROUP_FAULTS_SEEDS=" $pseeds], [$concat "CX_GROUP_FAULTS_SEED=" $seed],
+                                         [$concat "CX_GROUP_FAULTS_SCENARIO=" $scenario],
+                                         $v, "-cc", "cc", "-gc", "e", "-d", "cx_db_sqlite", "-d", "cx_db_redis",
+                                         "test", [$concat $store "/vcx/tests/store_group_proc_test.v"])]]]]]
+                  [else [r exit="0" out="" err=""]]]]
+          [= $all [$strings:split [$concat [?if [$io:exists $rowfile] [then [$io:read-file $rowfile]] [else ""]]
+                                           [?if [$io:exists $hostfile] [then [$io:read-file $hostfile]] [else ""]]
+                                           [?if [$io:exists $txnfile] [then [$io:read-file $txnfile]] [else ""]]
+                                           [?if [$io:exists $procfile] [then [$io:read-file $procfile]] [else ""]]] "\n"]]
+          [= $rows [?for [in $l $all] [where [$strings:starts-with [$strings:trim $l] "[run part="]] [yield [$strings:trim $l]]]]
+          [= $partdoc [?if [= $part "all"] [then "sim+proc"] [else $part]]]
+          [= $bars [?to-sequence [?for [in $sc ("leaseholder-kill", "host-leaseholder-kill", "host-partition", "host-skew",
+                                                "proc-leaseholder-kill", "proc-partition", "proc-rolling-upgrade")]
+                                    [where [not [= [$bar-row $rows $sc] ""]]]
+                                    [yield [$bar-row $rows $sc]]]]]
+          [= $nbad [+ [$count [?for [in $l $rows] [where [$strings:contains $l " result=fail"]] [yield $l]]]
+                      [$count [?for [in $l $bars] [where [$strings:contains $l " result=fail"]] [yield $l]]]]]
+          [= $doc [$concat
+                    "[group-faults at=" [$line-of ("date", "-u", "+%Y-%m-%dT%H:%M:%SZ")]
+                    " box='" [$line-of ("uname", "-srm")] "'"
+                    " store=" [$line-of ("git", "-C", $store, "rev-parse", "--short=9", "HEAD")]
+                    " front=" [$line-of ("git", "-C", $front, "rev-parse", "--short=9", "HEAD")]
+                    [?if [= $n1store ""] [then ""] [else [$concat " n1-store=" $n1store]]]
+                    " part=" $partdoc " runs=" [$string [$count $rows]] " failed=" [$string $nbad] "\n"
+                    [$strings:join $rows "\n"]
+                    [?if [= [$count $bars] 0] [then ""] [else [$concat "\n" [$strings:join $bars "\n"]]]]
+                    "]\n"]]
+          [= $w [$io:write-file $out $doc]]
+          [= $s [$say $doc]]
+          [?match true
+            [when [= [$count $rows] 0]
+              [?let [= $c [$cry [$concat "group_faults: the simulation printed no rows (exit " [$string $t@exit] " / " [$string $th@exit] " / " [$string $tp@exit] " / " [$string $tt@exit] "):\n" [$string $t@err] [$string $th@err] [$string $tt@err] [$string $tp@err] [$string $tp@out]]]] 2]]
+            [when [> $nbad 0] 1]
+            [else 0]]]]]]]
+
+[$env:exit [$main]]

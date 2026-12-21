@@ -1,0 +1,1296 @@
+[test-suite name=xml ring=0
+  [doc [#
+# CX Conformance — XML Input Tests
+# Version: 1.0 — 2026-04-19
+# Covers: XML → AST → CX/XML round-trip for all core node types.
+#]]
+
+ [case id=001-element-empty level=core
+  [tags xml element]
+  [in-xml [#
+<root/>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [{"type": "Element", "name": "root"}]
+}
+#]]
+  [out-xml [#
+<root/>
+#]]
+  [out-cx [#
+[root]
+#]]
+ ]
+
+ [case id=002-element-text level=core
+  [tags xml element text]
+  [in-xml [#
+<greeting>Hello</greeting>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "greeting",
+      "items": [{"type": "Text", "value": "Hello"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<greeting>Hello</greeting>
+#]]
+  [out-cx [#
+[greeting Hello]
+#]]
+ ]
+
+ [case id=003-element-attrs level=core
+  [tags xml element attrs]
+  [in-xml [#
+<a href="https://example.com" class="link">Click</a>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "a",
+      "attrs": [
+        {"name": "href",  "value": "https://example.com"},
+        {"name": "class", "value": "link"}
+      ],
+      "items": [{"type": "Text", "value": "Click"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<a href="https://example.com" class="link">Click</a>
+#]]
+  [out-cx [#
+[a href=https://example.com class=link Click]
+#]]
+ ]
+
+ [case id=004-nested-elements level=core
+  [tags xml nested]
+  [in-xml [#
+<html>
+  <body>
+    <p>Hello</p>
+  </body>
+</html>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "html",
+      "items": [
+        {
+          "type": "Element",
+          "name": "body",
+          "items": [
+            {
+              "type": "Element",
+              "name": "p",
+              "items": [{"type": "Text", "value": "Hello"}]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<html>
+  <body>
+    <p>Hello</p>
+  </body>
+</html>
+#]]
+  [out-cx [#
+[html
+  [body
+    [p Hello]
+  ]
+]
+#]]
+ ]
+
+ [case id=005-comment level=core
+  [tags xml comment]
+  [in-xml [#
+<!--a comment-->
+<root/>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "prolog": [{"type": "Comment", "value": "a comment"}],
+  "elements": [{"type": "Element", "name": "root"}]
+}
+#]]
+  [out-xml [#
+<!--a comment-->
+<root/>
+#]]
+  [out-cx [#
+[;a comment]
+[root]
+#]]
+ ]
+
+ [case id=006-xmldecl level=core
+  [tags xml xmldecl]
+  [in-xml [#
+<?xml version="1.0" encoding="UTF-8"?>
+<root/>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "prolog": [{"type": "XMLDecl", "version": "1.0", "encoding": "UTF-8"}],
+  "elements": [{"type": "Element", "name": "root"}]
+}
+#]]
+  [out-xml [#
+<?xml version="1.0" encoding="UTF-8"?>
+<root/>
+#]]
+  [out-cx [#
+[?xml version=1.0 encoding=UTF-8]
+[root]
+#]]
+ ]
+
+ [case id=007-pi level=core
+  [tags xml pi]
+  [in-xml [#
+<?php return 42?>
+<root/>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "prolog": [{"type": "PI", "target": "php", "data": "return 42"}],
+  "elements": [{"type": "Element", "name": "root"}]
+}
+#]]
+  [out-xml [#
+<?php return 42?>
+<root/>
+#]]
+  [out-cx [#
+[?php return 42]
+[root]
+#]]
+ ]
+
+ [case id=008-cdata level=core
+  [tags xml cdata rawtext]
+  [in-xml [#
+<script><![CDATA[ if (x < y) { return [1,2]; } ]]></script>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "script",
+      "items": [{"type": "RawText", "value": " if (x < y) { return [1,2]; } "}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<script><![CDATA[ if (x < y) { return [1,2]; } ]]></script>
+#]]
+  [out-cx [#
+[script [# if (x < y) { return [1,2]; } ##][#]]
+#]]
+ ]
+
+ # RE-PINNED for #1107 (audit F5): the §4.6 predefined entities are
+ # CHARACTERS by definition — XML import decodes them into the text run
+ # exactly like numeric char refs (the old EntityRef-node image fed the
+ # #878/ENT-1 emitter rider and injected spaces into imported content).
+ # EntityRefNode remains the image of CUSTOM entities only (case 018b).
+ # The XML round trip stays byte-identical: the emitter re-escapes & < >.
+ [case id=009-entity-ref level=core
+  [tags xml entity entityref issue-1107]
+  [in-xml [#
+<p>&amp; &lt; &gt;</p>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [
+        {"type": "Text", "value": "& < >"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<p>&amp; &lt; &gt;</p>
+#]]
+  [out-cx [#
+[p '& < >']
+#]]
+ ]
+
+ [case id=010-mixed-content level=core
+  [tags xml mixed]
+  [in-xml [#
+<p>text <b>bold</b> more</p>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [
+        {"type": "Text", "value": "text "},
+        {
+          "type": "Element",
+          "name": "b",
+          "items": [{"type": "Text", "value": "bold"}]
+        },
+        {"type": "Text", "value": " more"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<p>text <b>bold</b> more</p>
+#]]
+  [out-cx [#
+[p 'text ' [b bold] ' more']
+#]]
+ ]
+
+ [case id=011-namespace-attrs level=core
+  [tags xml namespaces]
+  [in-xml [#
+<doc xmlns="urn:doc" xmlns:xl="http://www.w3.org/1999/xlink">
+  <xl:a href="https://example.com">Link</xl:a>
+</doc>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "doc",
+      "attrs": [
+        {"name": "xmlns", "value": "urn:doc"},
+        {"name": "xmlns:xl", "value": "http://www.w3.org/1999/xlink"}
+      ],
+      "items": [
+        {
+          "type": "Element",
+          "name": "xl:a",
+          "attrs": [{"name": "href", "value": "https://example.com"}],
+          "items": [{"type": "Text", "value": "Link"}]
+        }
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<doc xmlns="urn:doc" xmlns:xl="http://www.w3.org/1999/xlink">
+  <xl:a href="https://example.com">Link</xl:a>
+</doc>
+#]]
+  [out-cx [#
+[doc xmlns=urn:doc xmlns:xl=http://www.w3.org/1999/xlink
+  [xl:a href=https://example.com Link]
+]
+#]]
+ ]
+
+ [case id=012-cx-type-int level=extended
+  [tags xml scalar cx:type]
+  [in-xml [#
+<age cx:type="int">30</age>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "age",
+      "dataType": "int",
+      "items": [{"type": "Scalar", "dataType": "int", "value": 30}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<age cx:type="int">30</age>
+#]]
+  [out-cx [#
+[age::int 30]
+#]]
+ ]
+
+ [case id=013-cx-type-array level=extended
+  [tags xml scalar cx:type array]
+  [in-xml [#
+<tags cx:type="string[]"><cx:item>admin</cx:item><cx:item>user</cx:item></tags>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "tags",
+      "dataType": "string[]",
+      "items": [
+        {"type": "Scalar", "dataType": "string", "value": "admin"},
+        {"type": "Scalar", "dataType": "string", "value": "user"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<tags cx:type="string[]"><cx:item>admin</cx:item><cx:item>user</cx:item></tags>
+#]]
+  [out-cx [#
+[tags::string[] admin user]
+#]]
+ ]
+
+ [case id=014-cx-anchor-merge level=extended
+  [tags xml anchor merge cx:anchor cx:merge]
+  [in-xml [#
+<defaults cx:anchor="def" timeout="30"/>
+<production cx:merge="def" host="prod.example.com"/>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "defaults",
+      "anchor": "def",
+      "attrs": [{"name": "timeout", "value": 30, "dataType": "int"}]
+    },
+    {
+      "type": "Element",
+      "name": "production",
+      "merge": "def",
+      "attrs": [{"name": "host", "value": "prod.example.com"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<defaults cx:anchor="def" timeout="30"/>
+<production cx:merge="def" host="prod.example.com"/>
+#]]
+  [out-cx [#
+[defaults &def timeout=30]
+[production *def host=prod.example.com]
+#]]
+ ]
+
+ [case id=015-cx-alias level=extended
+  [tags xml alias]
+  [in-xml [#
+<defaults cx:anchor="def" timeout="30"/>
+<cx:alias name="def"/>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "defaults",
+      "anchor": "def",
+      "attrs": [{"name": "timeout", "value": 30, "dataType": "int"}]
+    },
+    {"type": "Alias", "name": "def"}
+  ]
+}
+#]]
+  [out-xml [#
+<defaults cx:anchor="def" timeout="30"/>
+<cx:alias name="def"/>
+#]]
+  [out-cx [#
+[defaults &def timeout=30]
+[*def]
+#]]
+ ]
+
+ [case id=016-entity-decl level=core
+  [tags xml entity decl]
+  [in-xml [#
+<!DOCTYPE doc [
+  <!ENTITY greeting "Hello World">
+]>
+<doc>&greeting;</doc>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "doctype": {
+    "type": "DoctypeDecl",
+    "name": "doc",
+    "intSubset": [
+      {"type": "EntityDecl", "kind": "GE", "name": "greeting", "def": "Hello World"}
+    ]
+  },
+  "elements": [
+    {
+      "type": "Element",
+      "name": "doc",
+      "items": [{"type": "EntityRef", "name": "greeting"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<!DOCTYPE doc [
+  <!ENTITY greeting "Hello World">
+]>
+<doc>&greeting;</doc>
+#]]
+  [out-cx [#
+[!DOCTYPE doc [
+  [!ENTITY greeting 'Hello World']
+]]
+[doc &greeting;]
+#]]
+ ]
+
+ [case id=017-multidoc level=extended
+  [tags xml multidoc]
+  [in-xml [#
+<doc1>
+  <item>a</item>
+</doc1>
+---
+<doc2>
+  <item>b</item>
+</doc2>
+#]]
+  [out-ast [#
+[
+  {
+    "type": "Document",
+    "elements": [
+      {
+        "type": "Element",
+        "name": "doc1",
+        "items": [
+          {"type": "Element", "name": "item", "items": [{"type": "Text", "value": "a"}]}
+        ]
+      }
+    ]
+  },
+  {
+    "type": "Document",
+    "elements": [
+      {
+        "type": "Element",
+        "name": "doc2",
+        "items": [
+          {"type": "Element", "name": "item", "items": [{"type": "Text", "value": "b"}]}
+        ]
+      }
+    ]
+  }
+]
+#]]
+  [out-xml [#
+<doc1>
+  <item>a</item>
+</doc1>
+---
+<doc2>
+  <item>b</item>
+</doc2>
+#]]
+  [out-cx [#
+[doc1
+  [item a]
+]
+---
+[doc2
+  [item b]
+]
+#]]
+ ]
+
+ # RE-PINNED for #1107 (audit F5): predefined entities decode into ONE text
+ # run on import — content is `a & b`, not three nodes whose re-emit the
+ # ENT-1 rider space-pads. The XML round trip stays byte-identical.
+ [case id=018-entity-ref-preserved level=core
+  [tags xml entity-ref regression issue-1107]
+  [in-xml [#
+<p>a &amp; b</p>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [
+        {"type": "Text", "value": "a & b"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[p 'a & b']
+#]]
+  [out-xml [#
+<p>a &amp; b</p>
+#]]
+ ]
+
+ # #1107 companion: a CUSTOM entity keeps the EntityRefNode image — entity
+ # non-expansion is the deliberate policy (limits.md §3), and the NameID
+ # comment/entity truncation attack classes stay expressible as nodes.
+ [case id=018b-custom-entity-ref-preserved level=core
+  [tags xml entity-ref custom issue-1107]
+  [in-xml [#
+<p>a &custom; b</p>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [
+        {"type": "Text", "value": "a "},
+        {"type": "EntityRef", "name": "custom"},
+        {"type": "Text", "value": " b"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<p>a &custom; b</p>
+#]]
+ ]
+
+ [case id=019-whitespace-stripped level=core
+  [tags xml whitespace ignorable regression]
+  [in-xml [#
+<ul>
+  <li>a</li>
+  <li>b</li>
+</ul>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "ul",
+      "items": [
+        {"type": "Element", "name": "li", "items": [{"type": "Text", "value": "a"}]},
+        {"type": "Element", "name": "li", "items": [{"type": "Text", "value": "b"}]}
+      ]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[ul
+  [li a]
+  [li b]
+]
+#]]
+  [out-xml [#
+<ul>
+  <li>a</li>
+  <li>b</li>
+</ul>
+#]]
+ ]
+
+ [case id=020-cx-alias-document-level level=extended
+  [tags xml cx-alias document-level regression]
+  [in-xml [#
+<cx:alias name="foo"/>
+<p>bar</p>
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {"type": "Alias", "name": "foo"},
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "Text", "value": "bar"}]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[*foo]
+[p bar]
+#]]
+ ]
+
+ [; conversions.md §2.1 collection-carrier import — the exact inverse of the
+    emit mapping (#392): cx:arr/cx:item decodes to an Array, cx:map/cx:entry
+    to a Map (cx:key-type restores non-string keys), cx:seq/cx:item to a
+    Sequence. Before this the carriers imported as LITERAL elements named
+    cx:arr / cx:item, so the documented round-trip was broken. ]
+
+ [case id=021-cx-arr-carrier-imports-as-array level=core
+  [tags xml import collection-carrier array issue-392]
+  [in-xml [#
+<tags><cx:arr><cx:item>web</cx:item><cx:item>api</cx:item></cx:arr></tags>
+#]]
+  [out-cx [#
+[tags ['web', 'api']]
+#]]
+ ]
+
+ [case id=022-cx-arr-item-values-autotype level=core
+  [tags xml import collection-carrier array autotype issue-392]
+  [in-xml [#
+<xs><cx:arr><cx:item>1</cx:item><cx:item>2</cx:item><cx:item>3</cx:item></cx:arr></xs>
+#]]
+  [out-cx [#
+[xs [1, 2, 3]]
+#]]
+ ]
+
+ [case id=023-cx-map-carrier-imports-as-map level=core
+  [tags xml import collection-carrier map issue-392]
+  [in-xml [#
+<m><cx:map><cx:entry cx:key="a">1</cx:entry><cx:entry cx:key="b">x</cx:entry></cx:map></m>
+#]]
+  [out-cx [#
+[m {a: 1, b: x}]
+#]]
+ ]
+
+ [; #878 (ENT-1 rider): adjacent bare body items are whitespace-SEPARATED
+    in CX source (whitespace is structure between items), and the XML
+    emitter must print that separator back — 'Cheese &amp; Pepper' used
+    to emit as 'Cheese&amp;Pepper'. The separator is inserted only when
+    neither side already carries boundary whitespace, so XML-parsed
+    TextNodes (which preserve their spaces) never double up — cases
+    013/018 pin that half. ]
+
+ [case id=026-bare-items-entity-ref-separator level=core
+  [tags xml entity-ref separator issue-878]
+  [in-cx [#
+[note Cheese &amp; Pepper]
+#]]
+  [out-xml [#
+<note>Cheese &amp; Pepper</note>
+#]]
+ ]
+
+ [case id=024-cx-arr-round-trip-emit-import level=core
+  [tags xml round-trip collection-carrier issue-392]
+  [in-cx [#
+[tags ['web', 'api']]
+#]]
+  [out-xml [#
+<tags><cx:arr><cx:item>web</cx:item><cx:item>api</cx:item></cx:arr></tags>
+#]]
+  [out-cx [#
+[tags ['web', 'api']]
+#]]
+ ]
+
+ [; conversions.md §2.1 [table] block XML image (#413): a table-bearing
+    element emits its declared columns in the reserved `cx:cols` sidecar
+    attribute and each row as a reserved `<cx:row>` of `<cx:cell>` children.
+    Before this the XML emitter dropped the TableData payload entirely
+    (the pooled `table` field is not in `items`), so CX→XML→CX lost every
+    row — even under --lossless. ]
+
+ [case id=025-table-block-emits-rows level=core
+  [tags xml table emit cx:row cx:cell issue-413]
+  [in-cx [#
+[users [table[name::string age::int active::bool]]
+  alice 30 true
+  bob 25 false
+]
+#]]
+  [out-xml [#
+<users cx:type="table" cx:cols="name::string age::int active::bool">
+  <cx:row><cx:cell>alice</cx:cell><cx:cell>30</cx:cell><cx:cell>true</cx:cell></cx:row>
+  <cx:row><cx:cell>bob</cx:cell><cx:cell>25</cx:cell><cx:cell>false</cx:cell></cx:row>
+</users>
+#]]
+  [out-cx [#
+[users [table[name::string age::int active::bool]]
+  alice 30 true
+  bob 25 false
+]
+#]]
+ ]
+
+ [case id=026-table-xml-imports-as-table level=core
+  [tags xml table import cx:row cx:cell issue-413]
+  [in-xml [#
+<users cx:type="table" cx:cols="name::string age::int active::bool">
+  <cx:row><cx:cell>alice</cx:cell><cx:cell>30</cx:cell><cx:cell>true</cx:cell></cx:row>
+  <cx:row><cx:cell>bob</cx:cell><cx:cell>25</cx:cell><cx:cell>false</cx:cell></cx:row>
+</users>
+#]]
+  [out-cx [#
+[users [table[name::string age::int active::bool]]
+  alice 30 true
+  bob 25 false
+]
+#]]
+ ]
+
+ [case id=027-table-quoted-null-empty-cells level=core
+  [tags xml table round-trip null empty-string issue-413]
+  [in-cx [#
+[t [table[name::string score::float ok::bool note::string]]
+  'Ada Lovelace' 99.5 true ''
+  bob 12.5 false null
+]
+#]]
+  [out-xml [#
+<t cx:type="table" cx:cols="name::string score::float ok::bool note::string">
+  <cx:row><cx:cell>Ada Lovelace</cx:cell><cx:cell>9.95e1</cx:cell><cx:cell>true</cx:cell><cx:cell/></cx:row>
+  <cx:row><cx:cell>bob</cx:cell><cx:cell>1.25e1</cx:cell><cx:cell>false</cx:cell><cx:cell><cx:null/></cx:cell></cx:row>
+</t>
+#]]
+  [out-cx [#
+[t [table[name::string score::float ok::bool note::string]]
+  'Ada Lovelace' 9.95e1 true ''
+  bob 1.25e1 false null
+]
+#]]
+ ]
+
+ [case id=028-table-collection-cells level=core
+  [tags xml table round-trip collection-cells issue-413]
+  [in-cx [#
+[t [table[name tags]]
+  a ['x', 'y']
+  b {k: 1}
+]
+#]]
+  [out-xml [#
+<t cx:type="table" cx:cols="name tags">
+  <cx:row><cx:cell>a</cx:cell><cx:cell><cx:arr><cx:item>x</cx:item><cx:item>y</cx:item></cx:arr></cx:cell></cx:row>
+  <cx:row><cx:cell>b</cx:cell><cx:cell><cx:map><cx:entry cx:key="k">1</cx:entry></cx:map></cx:cell></cx:row>
+</t>
+#]]
+  [out-cx [#
+[t [table[name tags]]
+  a ['x', 'y']
+  b {k: 1}
+]
+#]]
+ ]
+
+ [case id=029-table-header-only level=core
+  [tags xml table zero-rows issue-413]
+  [in-cx [#
+[empty [table[a::int b::string]]]
+#]]
+  [out-xml [#
+<empty cx:type="table" cx:cols="a::int b::string"/>
+#]]
+  [out-cx [#
+[empty [table[a::int b::string]]]
+#]]
+ ]
+
+ [case id=030-table-string-cell-in-typed-column level=core
+  [tags xml table cx:string carrier issue-413]
+  [in-cx [#
+[t [table[n::int]]
+  '12'
+]
+#]]
+  [out-xml [#
+<t cx:type="table" cx:cols="n::int">
+  <cx:row><cx:cell><cx:string>12</cx:string></cx:cell></cx:row>
+</t>
+#]]
+  [out-cx [#
+[t [table[n::int]]
+  '12'
+]
+#]]
+ ]
+
+ [; #1108 (audit F7): a comment or PI beside a TEXT run vanished on emit while
+    the same node beside ELEMENT siblings round-tripped — loss conditioned on
+    what a node's siblings are. conversions.md §2.1 is unqualified:
+    "Comments, PIs, XMLDecl … These are all preserved." ]
+
+ [case id=031-inline-comment-and-pi-survive-mixed-content level=core
+  [tags xml comment pi mixed-content issue-1108 1159]
+  [title a comment and a PI in MIXED content survive both emit lanes]
+  [meta [#
+note: #1159 re-blessed the out-cx: `text` was BARE here, and that form
+note: does not round-trip. A bare body run adjacent to a PI absorbs the
+note: separator on re-read, so `[r [; keep ] [?php echo 1] text]` parses
+note: back with the text ' text', not 'text' — the golden encoded a
+note: corruption of the very projection it exists to pin. Measured:
+note:   [r a [?pi data] b]  --parse+canonical-->  [r 'a ' [?pi data] ' b']
+note: The quoted form IS a fixpoint. A comment contributes no separator
+note: (measured), which is why only the PI-adjacent run quotes.
+#]]
+  [in-xml [#
+<r><!-- keep --><?php echo 1?>text</r>
+#]]
+  [out-xml [#
+<r><!-- keep --><?php echo 1?>text</r>
+#]]
+  [out-cx [#
+[r [; keep ] [?php echo 1] 'text']
+#]]
+ ]
+
+ [case id=032-pi-inside-a-text-run-survives level=core
+  [tags xml pi mixed-content issue-1108]
+  [title a PI between two text runs survives — it used to be dropped by the inline lane only]
+  [in-xml [#
+<r>a<?pi data?>b</r>
+#]]
+  [out-xml [#
+<r>a<?pi data?>b</r>
+#]]
+  [out-cx [#
+[r 'a' [?pi data] 'b']
+#]]
+ ]
+
+ [; #1122 (RULED: TF-4 = c). The W-6 layout strip STANDS as the default — it is
+    right for the data documents that dominate this lane. What it gains is two
+    EXPLICIT escapes. This is the first: `xml:space` (XML 1.0 §2.10), honored
+    in EVERY lane, attribute-scoped and inherited. It is the document's own
+    instruction about its own whitespace, which is why it beats the layout
+    presumption — TF-4 rejected INFERRING document-ness from shape (the classic
+    infoset heuristic fails `<p><b>x</b> <i>y</i></p>`, the very case), and a
+    declaration is the opposite of an inference. The second escape is the
+    `whitespace: :preserve` opt (#1121, conformance/xml_codec.cxd). ]
+
+ [case id=033-xml-space-preserve-honored level=core
+  [tags xml whitespace xml-space mixed-content issue-1122]
+  [title `xml:space="preserve"` keeps the significant space between inline elements — in the DEFAULT lane, no opts]
+  [in-xml [#
+<p xml:space="preserve"><b>x</b> <i>y</i></p>
+#]]
+  [out-xml [#
+<p xml:space="preserve"><b>x</b> <i>y</i></p>
+#]]
+ ]
+
+ [case id=034-xml-space-absent-still-strips level=core
+  [tags xml whitespace xml-space issue-1122]
+  [title without the declaration the W-6 strip is unchanged — the default is not what moved]
+  [in-xml [#
+<p><b>x</b> <i>y</i></p>
+#]]
+  [out-xml [#
+<p>
+  <b>x</b>
+  <i>y</i>
+</p>
+#]]
+ ]
+
+ [case id=035-xml-space-inherits level=core
+  [tags xml whitespace xml-space inheritance issue-1122]
+  [title the declaration is INHERITED by descendants (§2.10), and emit injects no indentation into a preserved subtree]
+  [in-xml [#
+<doc xml:space="preserve"><p><b>x</b> <i>y</i></p></doc>
+#]]
+  [out-xml [#
+<doc xml:space="preserve"><p><b>x</b> <i>y</i></p></doc>
+#]]
+ ]
+
+ [case id=036-xml-space-default-restores-the-strip level=core
+  [tags xml whitespace xml-space inheritance issue-1122]
+  [title `xml:space="default"` restores the strip for ITS subtree while a sibling keeps the inherited preservation]
+  [in-xml [#
+<doc xml:space="preserve"><p xml:space="default"><b>x</b> <i>y</i></p><q><b>x</b> <i>y</i></q></doc>
+#]]
+  [out-xml [#
+<doc xml:space="preserve"><p xml:space="default">
+  <b>x</b>
+  <i>y</i>
+</p><q><b>x</b> <i>y</i></q></doc>
+#]]
+ ]
+
+ # ── SPECINV-1: RawText CDATA split and the table import shape (ast.md RawText, conversions.md 2.1) ──
+
+ [case id=037-cdata-split-on-the-close-sequence level=core
+  [tags xml rawtext cdata emit specinv]
+  # ast.md RawText: a value holding the close sequence is split across adjacent CDATA sections on XML emit
+  [in-cx [#
+[r [# a]]>b ##][#]]
+#]]
+  [out-xml [#
+<r><![CDATA[ a]]><![CDATA[>b ]]></r>
+#]]
+ ]
+
+ [case id=038-table-import-row-cell-count-mismatch-refuses level=core
+  [tags xml table import cx:row cx:cell negative specinv]
+  # conversions.md 2.1: on xml_to_cx every row carries one cell per declared column; a short row is a reserved-shape import error
+  [in-xml [#
+<users cx:type="table" cx:cols="name age"><cx:row><cx:cell>alice</cx:cell></cx:row></users>
+#]]
+  [out-err [#
+cx:cols declares 2 columns
+#]]
+ ]
+
+ [case id=039-table-import-non-row-child-refuses level=core
+  [tags xml table import cx:row negative specinv]
+  # conversions.md 2.1: on xml_to_cx every non-whitespace child of a table element is a row; any other child is a reserved-shape import error
+  [in-xml [#
+<users cx:type="table" cx:cols="name age"><cx:row><cx:cell>alice</cx:cell><cx:cell>30</cx:cell></cx:row><other/></users>
+#]]
+  [out-err [#
+must contain only <cx:row> children
+#]]
+ ]
+
+ # ── cx-core-code#40: a string scalar's text is character data — XML-escaped in every position ──
+
+ [case id=040-string-scalar-text-is-escaped level=core
+  [tags xml emit escape string-scalar issue-cx-core-code-40]
+  [title a quoted sole body (read as text in the data lane) is escaped — the control beside 043/044, green on main e57d89da0]
+  [in-cx [#
+[r 'a < b & c > d']
+#]]
+  [out-xml [#
+<r>a &lt; b &amp; c &gt; d</r>
+#]]
+ ]
+
+ [case id=041-string-scalar-script-text-stays-text level=core
+  [tags xml emit escape string-scalar security issue-cx-core-code-40]
+  [title a string carrying markup emits as text, never as a live element (cx-private#1764) — the data-lane control, green on main; the program-lane value is cx-core-code stdlib/xml.cxd]
+  [in-cx [#
+[r 'x <script>alert(1)</script> & y']
+#]]
+  [out-xml [#
+<r>x &lt;script&gt;alert(1)&lt;/script&gt; &amp; y</r>
+#]]
+ ]
+
+ [case id=042-escaped-text-reads-back-to-the-same-document level=core
+  [tags xml import escape round-trip issue-cx-core-code-40]
+  [title the round trip: 041's emitted XML reads back to the string it came from and re-emits byte-identical]
+  [in-xml [#
+<r>x &lt;script&gt;alert(1)&lt;/script&gt; &amp; y</r>
+#]]
+  [out-xml [#
+<r>x &lt;script&gt;alert(1)&lt;/script&gt; &amp; y</r>
+#]]
+  [out-cx [#
+[r 'x <script>alert(1)</script> & y']
+#]]
+ ]
+
+ [case id=043-string-scalar-in-mixed-content-is-escaped level=core
+  [tags xml emit escape string-scalar mixed issue-cx-core-code-40]
+  [title a string scalar beside a child element is escaped too (the inline path)]
+  [in-cx [#
+[p 'a < b' [i x] ' & c']
+#]]
+  [out-xml [#
+<p>a &lt; b<i>x</i> &amp; c</p>
+#]]
+ ]
+
+ [case id=044-string-scalar-in-array-and-map-carriers-is-escaped level=core
+  [tags xml emit escape string-scalar array map issue-cx-core-code-40]
+  [title a string scalar inside a `cx:item` or `cx:entry` carrier is escaped]
+  [in-cx [#
+[r ['a<b', 'c&d'] {k: 'e>f'}]
+#]]
+  [out-xml [#
+<r><cx:arr><cx:item>a&lt;b</cx:item><cx:item>c&amp;d</cx:item></cx:arr><cx:map><cx:entry cx:key="k">e&gt;f</cx:entry></cx:map></r>
+#]]
+ ]
+
+ [case id=045-attribute-values-escape-and-round-trip level=core
+  [tags xml emit escape attribute round-trip issue-cx-core-code-40]
+  [title an attribute value escapes `&`, `<` and `"` (double-quoted, so `'` stays literal and `>` is legal) and reads back unchanged]
+  [in-cx [#
+[r q='say "hi" & <b>' s="it's" x]
+#]]
+  [out-xml [#
+<r q="say &quot;hi&quot; &amp; &lt;b>" s="it's">x</r>
+#]]
+  [out-cx [#
+[r q='say "hi" & <b>' s="it's" x]
+#]]
+ ]
+
+ [case id=046-a-comment-holding-the-close-sequence-is-not-live-markup level=core
+  [tags xml emit comment escape security refute-1]
+  [title a comment whose text holds `-->` emits a live `<s/>` element today; XML 1.0 has no escape inside a comment, so the emit refuses (cx-core-data#35, the CORE3 adversarial reader)]
+  [; Measured RED on cx-core-data 75a01e5cf: <r><!-- x--><s/><!-- -->y</r>, a live <s/> element. A program
+     case: the document lane grades parse refusals only, and this is the emitter's ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[?lib 'cx-stdlib/cx' as=cx]
+[$xml:emit [$cx:parse '[r [; x--><s/><!-- ] y]']]
+#]]
+  [out-err [#
+xml emit: a comment whose text holds
+#]]
+ ]
+
+ [case id=047-a-pi-holding-its-close-sequence-is-refused level=core
+  [tags xml emit pi escape security refute-1 issue-cx-core-data-35]
+  [title a processing instruction whose data holds `?>` has no XML image — XML 1.0 ends the PI at the first `?>` — so the emit refuses, naming the PI (cx-core-data#35)]
+  [; Measured RED on cx-core-data 75a01e5cf: <?pi a ?><s/>?> — a live <s/> element ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[?lib 'cx-stdlib/cx' as=cx]
+[$xml:emit [$cx:parse '[?pi a ?><s/>] [r]']]
+#]]
+  [out-err [#
+xml emit: a processing instruction whose data holds
+#]]
+ ]
+
+ [case id=048-a-comment-holding-a-double-hyphen-is-refused level=core
+  [tags xml emit comment escape refute-1 issue-cx-core-data-35]
+  [title XML 1.0 §2.5 admits no `--` inside a comment and no comment ending in `-`: each is refused at emit, never written as an ill-formed comment (cx-core-data#35)]
+  [; Measured RED on cx-core-data 75a01e5cf: <!--a--b--> and <!--x---> — ill-formed XML ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[?lib 'cx-stdlib/cx' as=cx]
+[?def emitted ($src) [?match [$xml:emit [$cx:parse $src]] [case [err] 'refused'] [case $x 'written']]]
+([$emitted '[r [; a--b ]]'], [$emitted '[r [s [;x-]]]'], [$emitted '[r [; a-b ] y]'])
+#]]
+  [out-text [#
+(refused, refused, written)
+#]]
+ ]
+
+ [case id=049-a-comment-and-pi-xml-can-carry-are-written level=core
+  [tags xml emit comment pi issue-cx-core-data-35]
+  [title the refusal is exact: a single hyphen, a lone `?` and a `>` stay writable (cx-core-data#35)]
+  [in-cx [#
+[?pi a ? b > c]
+[r [; a-b > c ] y]
+#]]
+  [out-xml [#
+<?pi a ? b > c?>
+<r><!-- a-b > c -->y</r>
+#]]
+ ]
+ [; ── cx-core-data#88: a typed column's bare-text <cx:cell> is its type's spelling, as a CX table cell is
+    (core.cxd 097–102) — xml_recover_bare_cell coerced leniently: `+` in a ::bool column was false, `abc` in
+    ::int 0, at rc 0. ── ]
+
+ [case id=050-a-bool-cell-refuses-the-retired-sigil level=core
+  [tags xml table import cx:cell ascription error CXER0290 issue-88]
+  [in-xml [#
+<t cx:type="table" cx:cols="name ok::bool"><cx:row><cx:cell>alice</cx:cell><cx:cell>+</cx:cell></cx:row></t>
+#]]
+  [out-err [#
+cannot coerce `+` to bool
+#]]
+ ]
+
+ [case id=051-a-bool-cell-refuses-a-word-that-is-not-true-or-false level=core
+  [tags xml table import cx:cell ascription error CXER0290 issue-88]
+  [in-xml [#
+<t cx:type="table" cx:cols="ok::bool"><cx:row><cx:cell>yes</cx:cell></cx:row></t>
+#]]
+  [out-err [#
+cannot coerce `yes` to bool
+#]]
+ ]
+
+ [case id=052-an-int-cell-refuses-text-that-is-not-an-int level=core
+  [tags xml table import cx:cell ascription error CXER0290 issue-88]
+  [in-xml [#
+<t cx:type="table" cx:cols="n::int"><cx:row><cx:cell>abc</cx:cell></cx:row></t>
+#]]
+  [out-err [#
+cannot coerce `abc` to int
+#]]
+ ]
+
+ [case id=053-a-float-cell-refuses-text-that-is-not-a-float level=core
+  [tags xml table import cx:cell ascription error CXER0290 issue-88]
+  [in-xml [#
+<t cx:type="table" cx:cols="x::float"><cx:row><cx:cell>abc</cx:cell></cx:row></t>
+#]]
+  [out-err [#
+cannot coerce `abc` to float
+#]]
+ ]
+
+ [case id=054-a-decimal-cell-refuses-an-exponent level=core
+  [tags xml table import cx:cell ascription error CXER0290 issue-88]
+  [in-xml [#
+<t cx:type="table" cx:cols="d::decimal"><cx:row><cx:cell>1e5</cx:cell></cx:row></t>
+#]]
+  [out-err [#
+cannot coerce `1e5` to decimal
+#]]
+ ]
+
+ [case id=055-typed-bare-cells-of-their-type-s-spelling-import-as-before level=core
+  [tags xml table import cx:cell canonical issue-88]
+  [; the guard on the other side: cells of their type's spelling, and the null carrier, import as they did ]
+  [in-xml [#
+<t cx:type="table" cx:cols="n::int ok::bool x::float d::decimal"><cx:row><cx:cell>1000</cx:cell><cx:cell>true</cx:cell><cx:cell>2.5e0</cx:cell><cx:cell>1.50</cx:cell></cx:row><cx:row><cx:cell><cx:null/></cx:cell><cx:cell>false</cx:cell><cx:cell>-3.0e0</cx:cell><cx:cell><cx:null/></cx:cell></cx:row></t>
+#]]
+  [out-cx [#
+[t [table[n::int ok::bool x::float d::decimal]]
+  1000 true 2.5e0 '1.50'
+  null false -3.0e0 null
+]
+#]]
+ ]
+ [; ── cx-core-data#88: a typed XML carrier's text is its type's spelling (parser-rules-for-cx-meaning
+    line 67: <cx:T>s</cx:T> ⇒ Scalar{T, parse_T(s)}, parse_T fail ⇒ CXER0290) — the <cx:TYPE> carrier, an
+    element's explicit cx:type, a typed array's whitespace tokens and its <cx:item>s, and a cx:entry's
+    cx:key-type key. Each coerced leniently: `abc` under int was 0, `soon` a duration, at rc 0. ── ]
+
+ [case id=056-an-int-carrier-refuses-text-that-is-not-an-int level=core
+  [tags xml import carrier int ascription error CXER0290 issue-88]
+  [in-xml [#
+<a><cx:int>abc</cx:int></a>
+#]]
+  [out-err [#
+cannot coerce `abc` to int
+#]]
+ ]
+
+ [case id=057-a-bool-carrier-refuses-a-word-that-is-not-true-or-false level=core
+  [tags xml import carrier bool ascription error CXER0290 issue-88]
+  [in-xml [#
+<a><cx:bool>yes</cx:bool></a>
+#]]
+  [out-err [#
+cannot coerce `yes` to bool
+#]]
+ ]
+
+ [case id=058-a-duration-carrier-refuses-text-that-is-not-an-iso-duration level=core
+  [tags xml import carrier duration ascription error CXER0290 issue-88]
+  [in-xml [#
+<a><cx:duration>soon</cx:duration></a>
+#]]
+  [out-err [#
+cannot coerce `soon` to duration
+#]]
+ ]
+
+ [case id=059-an-explicit-cx-type-refuses-text-it-cannot-form level=core
+  [tags xml import cx:type float ascription error CXER0290 issue-88]
+  [in-xml [#
+<n cx:type="float">abc</n>
+#]]
+  [out-err [#
+cannot coerce `abc` to float
+#]]
+ ]
+
+ [case id=060-a-typed-array-token-refuses-text-that-is-not-its-type level=core
+  [tags xml import cx:type array int ascription error CXER0290 issue-88]
+  [in-xml [#
+<xs cx:type="int[]">1 two 3</xs>
+#]]
+  [out-err [#
+cannot coerce `two` to int
+#]]
+ ]
+
+ [case id=061-a-typed-array-item-refuses-text-that-is-not-its-type level=core
+  [tags xml import cx:type array cx:item int ascription error CXER0290 issue-88]
+  [in-xml [#
+<xs cx:type="int[]"><cx:item>1</cx:item><cx:item>x</cx:item></xs>
+#]]
+  [out-err [#
+cannot coerce `x` to int
+#]]
+ ]
+
+ [case id=062-a-typed-map-key-refuses-text-that-is-not-its-type level=core
+  [tags xml import cx:map cx:key-type int ascription error CXER0290 issue-88]
+  [in-xml [#
+<cx:map><cx:entry cx:key="k" cx:key-type="int">a</cx:entry></cx:map>
+#]]
+  [out-err [#
+cannot coerce `k` to int
+#]]
+ ]
+
+ [case id=063-typed-carriers-of-their-type-s-spelling-import-as-before level=core
+  [tags xml import carrier cx:type array cx:map canonical issue-88]
+  [; the guard on the other side: each path above with text of its type's spelling imports as it did ]
+  [in-xml [#
+<r><a><cx:int>42</cx:int><cx:float>2.5e0</cx:float><cx:bool>true</cx:bool><cx:date>2026-01-02</cx:date><cx:duration>PT1H</cx:duration></a><n cx:type="float">2.5e0</n><xs cx:type="int[]"><cx:item>1</cx:item><cx:item>2</cx:item></xs><ys cx:type="int[]">3 4</ys><cx:map><cx:entry cx:key="1" cx:key-type="int">a</cx:entry></cx:map></r>
+#]]
+  [out-cx [#
+[r
+  [a 42 2.5e0 true 2026-01-02 1h]
+  [n::float 2.5e0]
+  [xs::int[] 1 2]
+  [ys::int[] 3 4]
+  {1: a}
+]
+#]]
+ ]
+]

@@ -1,0 +1,406 @@
+[schema of=feature mode=open]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# XAP feature-spec schema (DRAFT).
+#
+# One `*.feature.cxd` = one `[feature …]` document capturing a feature's
+# REQUIREMENTS → GRAMMAR (verbs · nouns · rules) + the FRAMES/KEYS it registers onto,
+# its per-verb GOVERNANCE defaults, and its swappable data SOURCE.
+#
+# Derived from the first real instance (own-ship). Mode is `open`: families add
+# tags freely; tighten to `strict` once the vocabulary settles. Destined to ship
+# with the cx toolchain (referenced, not copied, per the authoring process).
+# ─────────────────────────────────────────────────────────────────────────────
+
+[feature
+ # One SEGMENT: `/` is refused (§2; RULED: 1191-a). A qualified name is
+ # `<feature>/<member>`, so a `/` on either side makes the composed
+ # grammar's own names un-parseable — nothing can split `pb/store/seal`
+ # without already knowing the feature set. Publisher qualification uses
+ # `.`: `acme.store`. Compose refuses the feature half as a :w1 conflict too,
+ # for a [feature] value that never met this schema.
+ [attr name::string [req] [pattern '^[A-Za-z0-9][A-Za-z0-9._-]*$']]
+ [attr version::string [opt]]
+ [attr kind::string [default base] [enum base composite schema-as-data]]   # composite = built by joining other features; schema-as-data = one noun's fields are tenant records (xap_schema_as_data.md)
+ [elem summary    [card "0..1"]]
+ [elem uses       [card "0..1"]]   # composite features: the features they join over
+ [elem frames     [card "0..1"]]
+ [elem keys       [card "0..1"]]
+ [elem types      [card "0..1"]]   # named types the nouns' fields resolve through (§4.6)
+ [elem nouns      [card "1..1"]]
+ [elem verbs      [card "1..1"]]
+ [elem rules      [card "0..1"]]
+ [elem governance [card "0..1"]]
+ [elem requirements [card "1..1"]]
+ [elem source     [card "0..1"]]
+ [elem simulation [card "0..1"]]    # the feature's built-in mock-data generator (dev/demo)
+ # ── FULFILMENT claims (composition spec §4.3b; RULED: 1359-a). A feature
+ # package that implements ANOTHER feature's contract carries one [fulfils …]
+ # row per kit feature it stands behind. It is declared on [feature] because a
+ # fulfilment IS a feature (a connector is a feature, RULED: #728 CK-2) — the
+ # kit ↔ fulfilment binding adds no package kind and no kit construct. ──
+ [elem fulfils [card "0..*"]]
+ # ── Instantiation output (composition spec §4.3/§4.3a). An EFFECTIVE feature
+ # document — the result of [$xap:instantiate] — is an ordinary feature that
+ # additionally carries what the binding decided and where it came from. Both
+ # are declared here because compose receives the effective document as an
+ # ordinary feature, and [selection] is NORMATIVE (RULED: AD-1), not a hint. ──
+ [elem selection         [card "0..1"]]
+ [elem instantiated-from [card "0..1"]]]
+
+[type summary::string]
+
+# ── simulation — a feature "knows how to present reasonable mock data" at a
+# controllable cadence, with feature-specific knobs. Lives WITH the feature
+# (N-CLIENT-2 keeps rendering out of the XAP, but the data generator is the
+# feature's own concern). The client builds its simulation-settings panel from
+# this; runtime control is via set-sim / set-sim-rate / set-sim-param intents. ──
+[simulation
+ [attr default-interval-ms::int [opt]]   # default refresh cadence (the client's hx-trigger)
+ [attr enabled::string          [opt]]   # default on/off
+ [attr doc::string              [opt]]
+ [elem param [card "0..*"]]]
+[param
+ [attr name::string    [req]]
+ [attr type::string    [opt]]
+ [attr default::string [opt]]
+ [attr min::string     [opt]]
+ [attr max::string     [opt]]
+ [attr doc::string     [opt]]]
+
+# ── uses — cross-feature references (composite features) ──
+[uses [attr features::string [req]]]   # space-separated names of the features this one composes
+
+# ── frames & keys — the shared rulers this feature joins over ──
+[frames [elem use [card "0..*"]]]
+[use
+ [attr frame::string [req] [enum geo time value]]   # frame family
+ [attr via::string   [opt]]]   # the noun-field carrying the coordinate (base features set it;
+                               # composites join over the frame across their used features)
+
+[keys [elem key [card "0..*"]]]
+[key
+ [attr name::string [req]]
+ [attr via::string  [req]]
+ # the declared vocabulary this key MEANS (composition spec §4.14; RULED:
+ # STREAM-1, cx-private#1199): pkg:<vocabulary>[@<version>][#<manifest-hash>].
+ # Two registrations citing different vocabularies are a :w16 conflict.
+ [attr from::string [opt] [pattern '^pkg:[A-Za-z0-9][A-Za-z0-9._-]*(@[^#]+)?(#.+)?$']]]
+
+# ── types — the feature's NAMED types (xap_grammar_composition.md §4.6, RULED:
+# 1308-CG-3). Children are core/schema.md type declarations VERBATIM —
+# `[type money::decimal [min 0] [unit currency]]` — so the type language a
+# feature speaks is the one CX already has, not a second one. The `[type …]`
+# child's own shape is schema.md's and is deliberately NOT re-declared here
+# (its head collides with the schema vocabulary's own `[type …]` form; this
+# schema is `mode=open`, and W11 in the gate is where a type declaration is
+# actually checked). `[unit F]` is a GRAMMAR clause — W11 checks F is a field
+# of every noun whose field carries the type — and is dropped from the schema
+# text generated for validation. ──
+[types [elem type [card "0..*"]]]
+
+# The CLOSED grammar scalar set and its schema base (§4.6). A `[field type=T]`
+# resolves to a member of this set, a SIBLING noun, or a name in [types];
+# anything else is a W11 conflict. Written down HERE so the mapping is one
+# table rather than a constant scattered through an implementation:
+#
+#   text       → string     a short scalar string — a name, an id, a code
+#   prose      → string     text meant to be READ (§4.8) — a role of text
+#   int        → int
+#   decimal    → decimal    exact, never a float
+#   bool       → bool
+#   instant    → datetime   ISO 8601 instant — the `time` frame's coordinate
+#   interval   → duration   a span — the `time` frame's other coordinate
+#   geo-point  → [lat::decimal, lon::decimal]   the `geo` frame's coordinate
+#   ref        → string     the identity (§4.8) of a record of another noun
+
+# ── nouns — the read-model ──
+[nouns [elem noun [card "1..*"]]]
+[noun
+ [attr name::string    [req] [pattern '^[A-Za-z0-9][A-Za-z0-9._-]*$']]   # one segment (§2)
+ [attr singular::bool  [opt]]
+ [attr derived::bool   [opt]]   # true = computed by a join over used features, not sourced
+ [attr tenant-fields::bool [opt]]   # the SUBJECT of a kind=schema-as-data feature: exactly one per such feature (xap_schema_as_data.md §2.2)
+ # §4.8 (RULED: 1308-CG-7) — what a surface needs beyond the fields. `identity`
+ # names the field a record is addressed by (defaults from the sole key
+ # registration onto this noun); `known-by` names the field shown when a
+ # surface must show ONE. Both name a field of THIS noun (W15).
+ #
+ # NOT `label`: that attribute is the noun's DISPLAY NAME — what §4.3's
+ # `[rename noun=N label='Review']` writes onto the effective document, and
+ # what `label` means on `[field]` below. One attribute, one meaning.
+ [attr identity::string    [opt]]
+ [attr known-by::string    [opt]]
+ [attr label::string       [opt]]   # display name (§4.3 [rename noun=…])
+ [elem summary [card "0..1"]]
+ [elem field   [card "1..*"]]
+ [elem from    [card "0..1"]]   # how a derived noun is computed (the join)
+ # §4.12 (RULED: 1308-CG-5) — a derived noun's OWN producer: a planar
+ # comprehension over its [from …] sources, carried as SOURCE for the same
+ # reason a [check] is. A derived noun carrying one needs no bound [deriver]
+ # (run assembly stops refusing CXER4875 for it); a [deriver] bound in the
+ # wiring still overrides it. W13.
+ [elem fold    [card "0..1"]]
+ [elem views   [card "0..1"]]]  # what the query clauses may do over this noun (§4.5, RULED: VG-1)
+[field
+ [attr name::string [req]]
+ [attr type::string [req]]    # §4.6 (RULED: 1308-CG-3): a member of the closed scalar
+                              # set above, a SIBLING NOUN's name (sub-noun typing — a
+                              # §4.4 noun↔noun edge), or a name declared in [types].
+                              # Anything else is W11.
+ [attr repeats::bool [opt]]   # sub-noun typing: this field holds MANY of that noun
+ [attr label::string [opt]]
+ # §4.7 (RULED: 1308-CG-6) — the valid-time axis. An `axis=` field is
+ # instant-typed; a noun declares at most one field per axis value and never
+ # half a pair (W14). Half-open [from, to), open end = the field ABSENT.
+ [attr axis::string [opt] [enum valid-from valid-to]]
+ [attr doc::string  [opt]]]
+[type from::string]
+[type fold::string]
+
+# ── views — the noun's declaration of what sorting, faceting, ordering and a
+# default projection may do over it (xap_grammar_composition.md §4.5; RULED:
+# VG-1). Sort/filter/facet/page are CLAUSES of the comprehension, never verbs;
+# this is where a noun says which of its fields they may name. Every child
+# names one field of THIS noun (W8). Presentation only — capability-driven
+# visibility (ux.md P0-47) is decided elsewhere. ──
+[views
+ [elem sort          [card "0..*"]]   # in declaration order = the order a surface offers them
+ [elem facet         [card "0..*"]]   # a scalar field only — a facet is over values, not sub-nouns
+ [elem default-order [card "0..1"]]   # its field must also be [sort]-declared
+ [elem hidden        [card "0..*"]]]  # omitted from a default projection; hints may un-hide
+[sort          [attr field::string [req]]]
+[facet         [attr field::string [req]]]
+[default-order [attr field::string [req]] [attr dir::string [default asc] [enum asc desc]]]
+[hidden        [attr field::string [req]]]
+
+# ── verbs — intents with their effect signature. A composite's DERIVED verb
+# declares the constituent verbs it invokes ([constituents <qualified> …]) —
+# the signature floor derives from them and they are the N-COMPOSE-2 grant set
+# (xap_grammar_composition.md §6). A declared signature may strengthen but
+# never weaken the derived floor. ──
+[verbs [elem verb [card "1..*"]]]
+[verb
+ [attr name::string        [req] [pattern '^[A-Za-z0-9][A-Za-z0-9._-]*$']]   # one segment (§2)
+ [attr effect::string      [req] [enum observe act arrange]]
+ [attr scope::string       [default local] [enum shared local]]
+ [attr consequence::string [default none]  [enum none reversible irreversible]]
+ # §4.8 (RULED: 1308-CG-7) — the verb that answers "what are the rules here"
+ # for this feature: at most one per feature, and an `observe` verb (reading
+ # the law changes nothing). W15.
+ [attr answers::string     [opt] [enum law]]
+ # ── the command-def face of a verb (RULED: #728 CK-2, CK-3). A feature package loaded
+ # as a module projects ONE command def per verb (distribution spec §1.2); these carry
+ # onto that def as its [idempotent] / [compensates NAME] clauses — without them every
+ # connector verb is retry-unsafe and flow.md's attempts= refuses on it (WF-26). compensates= was
+ # ruled first by PW-1 (2026-09-04, rulings_2026_09_04_flow_w3_performers_1265.md) — compose-gated,
+ # read by flow's XAP-face resolver; its edit-map row is executed here. ──
+ [attr via::string         [opt]]   # the [gateway name=] this verb's effect travels through (the analog of [sensor via=])
+ [attr idempotent::bool    [opt]]   # → the projected def's [idempotent] clause (commands_effects.md §3).
+                                    #   NAMED LANDING: its consumer, flow's attempts= gate (WF-26), lands with the
+                                    #   round-2 vocabulary packet — until then the attribute is live and unconsumed.
+ [attr compensates::string [opt]]   # → the projected def's [compensates NAME] clause; a sibling verb's name.
+                                    #   NAMED LANDING: the compose-gate refusal of a target that is not an act verb of
+                                    #   the same composition (RULED: 1265-PW-1) and flow §4.7's CXER4954 consumer land
+                                    #   with W3 — until then the target is UNCHECKED at the XAP face. On the program
+                                    #   face the SHIPPED command_compensates_check (command_contract.v, CXER0239) WILL
+                                    #   cover the projected def once CK-3's projection lands — the projection is unimplemented.
+ [elem intent       [card "1..1"]]
+ [elem reads        [card "0..*"]]
+ [elem writes       [card "0..*"]]
+ [elem constituents [card "0..1"]]   # derived verbs: space-separated qualified verbs invoked
+ # §4.11 (RULED: 1308-CG-4) — the state change this verb IS. `field` names an
+ # enum-typed field of a noun the verb [writes]; `from` is a space-separated
+ # set of source states (omitted = any, including a new record); `to` is the
+ # one target state, WRITTEN BY THE RUNTIME onto the committed record. W12.
+ [elem transition   [card "0..*"]]
+ [elem paginate     [card "0..1"]]   # overrides the via= gateway's [paginate] for this verb (RULED: #728 CK-9)
+ [elem capture      [card "0..1"]]   # overrides the via= gateway's [capture] for this verb (RULED: SYNC-3; sync.md §2.1, CK-9's rule)
+ [elem summary      [card "0..1"]]]
+[transition
+ [attr field::string [req]]
+ [attr from::string  [opt]]
+ [attr to::string    [req]]]
+[type intent::any]
+[type reads::string]
+[type writes::string]
+[type constituents::string]
+
+# ── rules — domain validity, mandates, constraints. A rule opts into the
+# compose-time static checks (W4, xap_grammar_composition.md §4) by declaring
+# structured targets alongside its prose statement: verb=/when= for
+# mandate/exclusion coverage, after= for ordering, requires= for dependency.
+# Prose-only rules are runtime-class (the envelope validator). ──
+[rules [elem rule [card "0..*"]]]
+[rule
+ [attr name::string     [req]]
+ [attr kind::string     [req] [enum validity mandate exclusion ordering cardinality dependency]]
+ [attr guardian::bool   [opt]]
+ [attr verb::string     [opt]]   # covered qualified verb (mandate/exclusion/ordering)
+ [attr when::string     [opt]]   # condition tag (mandate/exclusion)
+ [attr after::string    [opt]]   # ordering: this rule's verb runs after this qualified verb
+ [attr requires::string [opt]]   # dependency target (qualified verb/noun/feature)
+ [attr nouns::string    [opt]]   # validity: the nouns the rule spans (space-separated, §4.4 —
+                                 # the floor/ceiling edge declaration; existence-checked when declared)
+ # §4.10 (RULED: 1308-CG-1) — a kind=cardinality rule's group: `of=` names the
+ # alternative FIELDS of the single noun in `nouns=`, and min/max bound how
+ # many of them one record may fill. A cardinality rule WITHOUT them is W9 —
+ # the enum member no longer means "declared and unenforced".
+ [attr of::string  [opt]]
+ [attr min::int    [opt]]
+ [attr max::int    [opt]]
+ # §4.9a (RULED: 1308-CG-2) — the rule's evaluation scope. `row` sees $intent
+ # and $row; `fold` additionally sees $slice and is priced as one slice read
+ # per admitted intent touching the noun.
+ [attr scope::string [default row] [enum row fold]]
+ [attr bound::string   [opt]]   # a [check]'s deployment-tightenable ceiling: bound=NAME binds $bound (§4.9b)
+ [attr ceiling::int    [opt]]   # the declared value of that ceiling
+ [elem statement [card "1..1"]]
+ # §4.9a — the law itself: a PURE cx predicate over $intent / $row / $slice,
+ # carried as SOURCE (the treatment a [?def] body already gets) because an
+ # unquoted expression is content in a document and evaluated on the spot in a
+ # program literal. Purity is W10; a false answer refuses CXER4865 at the one
+ # pre-commit point. `nouns=` is REQUIRED beside it.
+ [elem check     [card "0..1"]]]
+[type statement::string]
+[type check::string]
+
+# ── governance — per-verb grant defaults (finer than the feature) ──
+[governance [elem grant [card "0..*"]]]
+[grant
+ [attr verb::string     [req]]
+ [attr to::string       [req]]
+ [attr dial-min::string [opt]]]
+
+# ── requirements — a FIRST-CLASS part of the feature spec (the source of the
+# grammar). Three orthogonal axes: kind (functional: as/want/so | quality |
+# domain: statement), level (RFC-2119 obligation), status (authored lifecycle).
+# implemented/verified are DERIVED from traces + acceptance, never hand-tagged.
+# Every requirement traces to a verb or rule and carries acceptance criteria
+# (which become the conformance fixtures). ──
+[requirements [elem requirement [card "1..*"]]]
+[requirement
+ [attr kind::string   [req] [enum functional quality domain]]
+ [attr level::string  [default must] [enum must must-not should should-not may]]
+ [attr status::string [default proposed] [enum proposed accepted deferred rejected obsolete]]
+ [attr as::string     [opt]]    # role — functional / user-story form only
+ [attr traces::string [opt]]    # space-separated verb/rule names
+ [elem want       [card "0..1"]]   # functional (user-story): the goal
+ [elem so         [card "0..1"]]   # functional: the benefit
+ [elem statement  [card "0..1"]]   # quality / domain: the assertion
+ [elem acceptance [card "0..*"]]]  # testable condition(s) -> conformance
+[type want::string]
+[type so::string]
+[type acceptance::string]
+
+# ── source — the layered, swappable adapter stack behind the nouns ──
+# Additive by design: data may arrive through one or more GATEWAYS (transport/protocol —
+# vendor-a, vendor-b, wire-protocol, api, sim …; `kind` is deliberately NOT enum'd, so a new
+# gateway plugs in with zero schema change), and each noun-field (READING) may be fed by a
+# prioritised set of SENSORS with failover. The simple single-source `adapter` form is
+# retained for features that don't need the stack — old and new forms coexist (future-proof).
+[source
+ [attr maps-to::string [opt]]
+ [elem gateway [card "0..*"]]
+ [elem reading [card "0..*"]]
+ [elem adapter [card "0..*"]]]
+[gateway
+ [attr name::string  [req]]
+ [attr kind::string  [req]]    # transport/protocol — open, no enum (future-proof); http sftp amqp cdc …
+ [attr priority::int [opt]]    # lower = preferred; gateways may be redundant
+ [attr doc::string   [opt]]
+ # ── connector NEEDS (RULED: #728 CK-2). The SHAPE lives here; the BINDING
+ # (this deployment's base URL, this tenant's credential) is deployment data
+ # (distribution spec §6.3.1). A connector is a feature; its transports are
+ # these rows — never a separate [connector] block, never a feature per transport. ──
+ [attr auth::string       [opt]]   # scheme naming a secret-handle CAPABILITY, never a value: api-key-header basic bearer client-credentials hmac …
+ [attr signing::string    [opt]]   # declarative request signing scheme (sigv4 shopify-hmac …)
+ [attr rung::string       [opt]]   # the live ladder atom what this gateway INGESTS declares: complete-ordered coalesced-rescan snapshot-diff (live.md §8)
+ [elem paginate [card "0..1"]]     # the gateway's default walk (RULED: #728 CK-9); a [verb] may carry its own
+ [elem capture  [card "0..1"]]]    # the gateway's default capture (RULED: SYNC-3; sync.md §2.1); a [verb] may carry its own
+# ── paginate — four styles, ONE stop rule (RULED: #728 CK-9). Stop when the continuation is
+# ABSENT (null/empty cursor, no rel="next") OR the page is EMPTY OR max-pages= is reached (then
+# an [err … pages=] on the failure channel, never a silent truncation). max-pages= is REQUIRED
+# for the reason attempts= is mandatory on until (WF-18): an unbounded walk over a vendor API is
+# a runaway. Replaces the earlier `pagination=` attribute — a style NAME cannot carry the path and
+# parameter facts the styles need. ──
+[paginate
+ [attr style::string      [req] [enum cursor page offset link]]
+ [attr max-pages::int     [req]]
+ [attr path::string       [opt]]   # cursor: CXPath over the response body yielding the next cursor
+ [attr param::string      [opt]]   # cursor: the query parameter carrying it · page/offset: the page/offset parameter
+ [attr start::int         [opt]]   # page: first page number, 0 or 1 (default 1)
+ [attr size-param::string [opt]]   # page/offset: the page-size parameter
+ [attr size::int          [opt]]]  # page/offset: the page size sent
+# ── capture — one source's incrementality, declared once (RULED: SYNC-3, 1434-b;
+# sync.md §2.1). ONE core element, the same for every gateway kind, on [gateway]
+# (the default) and on [verb] (that verb's override, CK-9's rule). mode=, kind= and
+# key= are required, the rest optional, and the four enums are closed. What a schema
+# row cannot state stays sync:validate's: the conditional requirements (cursor-path=
+# on provider-delta, overlap= on kind=instant, log= on mode=log), the rung agreement,
+# and the closed attribute SET under this document's mode=open (an attribute §2.1
+# does not name refuses CXER6400 there, a cadence CXER6416). overlap= is a duration
+# on kind=instant and a count on kind=ordinal, so its kind is any. A capture names no
+# cadence, no budget and no endpoint. ──
+[capture
+ [attr mode::string        [req] [enum polling-diff provider-delta log]]
+ [attr kind::string        [req] [enum opaque instant ordinal content]]
+ [attr key::string         [req]]   # CXPath over one decoded record: its identity
+ [attr version::string     [opt]]   # CXPath: the record's own version stamp
+ [attr since-param::string [opt]]   # the [intent] slot the watermark's cursor is carried in
+ [attr cursor-path::string [opt]]   # CXPath over the response: the provider's delta token
+ [attr epoch-path::string  [opt]]   # CXPath over the response: the source's identity epoch
+ [attr identities::string  [opt] [enum stable epoch-scoped]]
+ [attr overlap::any        [opt]]
+ [attr log::string         [opt]]   # the backend log surface a mode=log capture reads
+ [attr deletes::string     [default unobservable] [enum observable unobservable]]
+ [attr doc::string         [opt]]]
+[reading
+ [attr field::string    [req]]    # the noun-field this feeds
+ [attr failover::string [opt]]    # on-stale | on-fail | none
+ [elem sensor [card "1..*"]]]
+[sensor
+ [attr name::string  [req]]
+ [attr priority::int [opt]]    # lower = preferred
+ [attr via::string   [opt]]    # the gateway this sensor's data arrives through
+ [attr doc::string   [opt]]]
+[adapter
+ [attr name::string [req]]
+ [attr doc::string  [opt]]]
+
+# ── §4.3a SELECT, carried onto the effective document. A not-offered verb stays
+# in [verbs] (provenance recomputable, the W-gate still sees it) and is refused
+# at ρ with CXER4864 carrying `why=` — so every face inherits the answer through
+# the one PEP. `why` is REQUIRED: a reasoned absence is a state a deployment can
+# be held to; an unreasoned one is the hole with a label on it (the W16-b rule). ──
+[selection
+ [elem offer       [card "0..*"]]
+ [elem not-offered [card "0..*"]]]
+[offer
+ [attr verb::string [req]]]
+[not-offered
+ [attr verb::string [req]]
+ [attr why::string  [req]]]
+
+# ── §4.3 item 5 — provenance rides the effective document; recomputable from
+# the (archetype, binding) pair, and what the re-bless discipline reads. ──
+[instantiated-from
+ [attr archetype::string [req]]
+ [attr binding::string   [req]]]
+
+# ── §4.3b `[fulfils …]` — the fulfilment's claim (RULED: 1359-a). A KIT is N
+# feature documents in one [features] block, and their [verb]s with their
+# [intent], [reads]/[writes], consequences and [readout]s ARE the contract: a
+# kit declares nothing new. A FULFILMENT is a feature package carrying one row
+# per kit feature it implements — `feature` the kit feature's NAME, `revision`
+# the Tier-1 content address of the kit feature DOCUMENT the row was written
+# against. That pin is the one [instance of=] carries and it is load-bearing
+# for the same reason (§4.3 item 1, RULED: 1161-Q1a): it names the DOCUMENT,
+# never the package subtree, and a fulfilment is written against an EXACT
+# contract rather than whatever the kit ships today. A row is a CLAIM; the
+# compose gate checks it — four checks, four codes — before any runtime boots
+# (composition spec §4.3b), and the DEPLOYMENT, not this document, decides
+# which claim is selected ([fulfilment package= features=], xap.cxs). ──
+[fulfils
+ [attr feature::string  [req]]
+ [attr revision::string [req]]]

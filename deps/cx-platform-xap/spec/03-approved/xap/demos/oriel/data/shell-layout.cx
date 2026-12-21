@@ -1,0 +1,34 @@
+[; spec/03-approved/xap/demos/oriel/data/shell-layout.cx — the SHELL's
+   arrangement (DS-1a, W27): the chrome every route shares, as data. The nav
+   is a container of placed nav-links (so a menu item is addable, renamable
+   and draggable — and the search can be dragged INTO the bar, beside
+   Account); the badge stays a fixed placed element because every buy
+   control's `affects=` names it. The base fold of this document must
+   project the semantic tree the shell always had — the equivalence lanes
+   pin that.
+
+   THE DEFAULT ARRANGEMENT PUTS THE SEARCH BESIDE THE MENU (owner review W27).
+   The search cannot go INSIDE the nav — the nav accepts menu items and the
+   basket badge and nothing else, and nesting a search control in a list of
+   links is what produced garbage before `accepts=` refused it. Beside is the
+   right answer, and beside is a WIDTH: eight columns of the shell's grid for
+   the menu, four for the search — four because a search is an input AND a
+   button, and three columns could not hold both. Shipping it as the default means a designer
+   who wants it elsewhere moves it, rather than a designer who wants it here
+   having to discover the grid first. ]
+
+[ux:layout
+  [placed id=nav component=nav
+    [hint name=span value="8"]
+    [placed id=nl-brand   component=nav-link [param name=label value="ORIEL"]   [param name=href value="/"]]
+    [placed id=nl-kitchen component=nav-link [param name=label value="Kitchen"] [param name=href value="/c/kitchen"]]
+    [placed id=nl-outdoor component=nav-link [param name=label value="Outdoor"] [param name=href value="/c/outdoor"]]
+    [placed id=nl-audio   component=nav-link [param name=label value="Audio"]   [param name=href value="/c/audio"]]
+    [placed id=nl-home    component=nav-link [param name=label value="Home"]    [param name=href value="/c/home"]]
+    [placed id=nl-desk    component=nav-link [param name=label value="Desk"]    [param name=href value="/c/desk"]]
+    [placed id=nl-coffee  component=nav-link [param name=label value="Coffee"]  [param name=href value="/c/coffee"]]
+    [placed id=nl-account component=nav-link [param name=label value="Account"] [param name=href value="/account"]]
+    [placed id=basket component=badge]]
+  [placed id=search component=search
+    [hint name=span value="4"]
+    [hint name=span-narrow value="12"]]]

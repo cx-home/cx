@@ -1,0 +1,31 @@
+[test-suite name=corpus-verb-lanes-mixed ring=0
+
+ [# One file carrying cases of TWO lanes — a `cx diff` pair and a `cx lint`
+    input. Each lane owns a whole file (the fmt lane grades an [in-cx …] /
+    [out-err …] case the document core would read differently), so a file
+    whose cases name two lanes is REFUSED by name, exit 2, never split
+    silently (RULED: RS-31, D55c). #]
+
+ [case id=corpus-verb-mixed-lanes-001 level=core
+  [tags corpus-verb diff]
+  [in-a [#
+[server host=localhost]
+#]]
+  [in-b [#
+[server host=localhost]
+#]]
+  [expected-summary [#
+no changes
+#]]
+ ]
+
+ [case id=corpus-verb-mixed-lanes-002 level=core
+  [tags corpus-verb lint]
+  [in-cx [#
+[count 0]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+]

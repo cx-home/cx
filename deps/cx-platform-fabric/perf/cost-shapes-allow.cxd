@@ -1,0 +1,5 @@
+# cost-shapes allow-list: the instances of cx-private 2167-2170 in this repository,
+# keyed by rule, file and def. It may only shrink: a fix lowers or removes its row
+# in the same merge (tooling/cost_shapes.cx of cx-tooling, cx-private#2126 check C).
+[cost-shapes-allow
+  [allow rule=R6 file='tooling/cxfabric/nats-bridge.cx' def='pump-out' n=1 issue='https://github.com/cx-home/cx-private/issues/2168' reason='one a page, right: one PUB a message, and one ack a lane at its highest sequence' measured='counted run (main b396300, a stand-in NATS server counting lines, STREAMS/state/measure/pat-own2/fabric/pump.log): 16, 32 and 64 published events (17, 33, 65 entries on the lane) give 17, 33 and 65 PUB lines and 2, 3 and 5 PING-then-ack rounds of at most 16, one PUB an entry']]

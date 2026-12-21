@@ -1,0 +1,40 @@
+# The headless service gives every pod its stable name
+# <release>-<ordinal>.<release>-hl.<namespace>.svc.cluster.local, which the
+# pods' configs name their voters by. Not-ready pods are published so a
+# joiner reaches pod 0 while it starts.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}-hl
+  labels:
+    app.kubernetes.io/name: cxstore
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app.kubernetes.io/name: cxstore
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: {{ .Values.ports.http }}
+    - name: xsp
+      port: {{ .Values.ports.xsp }}
+---
+# Clients reach any ready node; a node redirects to a group's leaseholder.
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: cxstore
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  selector:
+    app.kubernetes.io/name: cxstore
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: {{ .Values.ports.http }}
+    - name: xsp
+      port: {{ .Values.ports.xsp }}

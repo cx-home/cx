@@ -1,0 +1,39 @@
+# drive-report-test.cx — the drive names its failure (cx-platform-xap#35).
+#
+# No server. It hands step 53 the bodies a run would read when the request to
+# /fleet/preflight passes the client's whole-request timeout, and asks two
+# things of what the step prints:
+#
+#   1. the error code and the request are named;
+#   2. the sub-checks that failed are named — the five that read the
+#      preflight, and no other.
+#
+# It also holds the green side still: a step that passes prints exactly the
+# element it printed before this file existed.
+#
+# Run from the estate root:
+#   cx --allow-read --allow-write spec/03-approved/xap/demos/oriel/drive-report-test.cx
+# Prints `drive-report: 2 of 2 named, green unchanged` when all three hold.
+
+[?lib './spec/03-approved/xap/demos/oriel/drive-report.cx' as=rep]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+
+[?let
+  [= $pre  [$rep:err-body "cx-err:CXER4534" "GET /fleet/preflight?to=next"]]
+  [= $ha   "<h1>ACME Supply</h1>"]
+  [= $hb   "<div class=\"ux-grid-compact\"></div>"]
+  [= $hd   "<h1>Oriel</h1>"]
+  [= $bad  [$cx:canonical [$rep:step53 $ha $hb $hd $pre "adopted tenant=acme"]]]
+  [= $good-pre "tenant=acme pinned=shipped commands=2 clean=1 refused=1\nneeds a decision: ux:move featured\ntenant=borough pinned=shipped commands=1 clean=1 refused=0"]
+  [= $good [$cx:canonical [$rep:step53 $ha $hb $hd $good-pre "adopted tenant=acme"]]]
+  [= $n1 [and [$contains $bad "ok=FAIL"]
+           [and [$contains $bad "CXER4534"] [$contains $bad "GET /fleet/preflight?to=next"]]]]
+  [= $n2 [and [$contains $bad "preflight lists acme; preflight refuses one acme command; preflight names acme's move as the decision; preflight lists borough; preflight reports borough clean"]
+           [and [not [$contains $bad "acme's deployment shows"]] [not [$contains $bad "adoption answered"]]]]]
+  [= $g  [= $good [$cx:canonical [step name="53 the fleet: per-client customizations, and a release preflighted before it ships" ok="PASS" detail="two clients' customizations live in their own streams and render only on their own deployments; the candidate release's preflight reported acme's move of a retired element as the one decision needed and borough as clean; adoption journaled the pin"]]]]
+  [= $n [+ [?if $n1 [then 1] [else 0]] [?if $n2 [then 1] [else 0]]]]
+  [$io:write-line [$env:stdout]
+    [$concat $bad "\n"
+      "drive-report: " [$string $n] " of 2 named, green "
+      [?if $g [then "unchanged"] [else "CHANGED"]]]]]

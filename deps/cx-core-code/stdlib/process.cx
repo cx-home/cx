@@ -1,0 +1,281 @@
+[; cx-stdlib/process — subprocess spawn / capture / pipelines / signals /
+   process-groups / pseudo-terminal control (spec/03-approved/stdlib/process.md).
+
+   COMMAND MODEL — argv-array ONLY (§1.1): there is no shell-string form.
+   run / spawn / each pipeline stage takes argv::[sequence string];
+   argv[0] is the executable, argv[1..] are literal args passed verbatim
+   to exec. The structural command-injection defense.
+
+   Tier-B, necessarily impure: every public function is impure and EVERY
+   one operates on a spawned child, so EVERY effect point is gated on the
+   single subprocess capability (§7). Under the deny-by-default empty set
+   each raises cx-err:CXER0271. Bodies forward to native primitives
+   (vcx/code/stdlib_process.v) since process effects are not expressible
+   in pure CX. ]
+
+[; §3.1 one-shot run.
+   $capture carries §3.2's FULL per-stream disposition vocabulary (#1023,
+   RULED: CO-16): :pipe (capture), :inherit, :discard, or a file path, per
+   stream via {stdout: …, stderr: …}. The four shipped atoms :both / :stdout /
+   :stderr / :none are abbreviations for pairs of those. Only a captured
+   (:pipe) stream reaches the [proc-result …] or is decoded by $encoding. ]
+[?def run scope=public impure [returns element]
+  ($argv::[sequence string]
+   $env=null $env-clear=false $cwd=null $stdin=null
+   $timeout-ms=null $kill-on-timeout=true $capture=:both
+   $encoding="utf-8" $search-path=true $new-process-group=false
+   $check=false $limits=null $usage=false)
+  [$process-run $argv $env $env-clear $cwd $stdin $timeout-ms $kill-on-timeout $capture $encoding $search-path $new-process-group $check $limits $usage]]
+
+[; §3.2 streaming spawn + handle lifecycle.
+
+   $stdin / $stdout / $stderr are the PER-STREAM stdio disposition (§3.2,
+   §4.3): :pipe (a pipe of ours — the only one with a stdio handle, and the
+   default, so this is byte-for-byte the old all-pipes behavior), :inherit
+   (the child writes to OUR descriptor), :discard (the null device), or a
+   string file path. `:discard` is NOT spelled `:null` because `:null` is a
+   reserved atom literal in CX. A :pipe nobody drains fills at the OS pipe
+   capacity (64 KiB, bisected) and stops the child dead, so a stream the
+   caller will not read must be given one of the other three. ]
+[?def spawn scope=public impure [returns element]
+  ($argv::[sequence string]
+   $env=null $env-clear=false $cwd=null
+   $encoding="utf-8" $search-path=true $new-process-group=false
+   $stdin=:pipe $stdout=:pipe $stderr=:pipe $limits=null)
+  [$process-spawn $argv $env $env-clear $cwd $encoding $search-path $new-process-group
+                  $stdin $stdout $stderr $limits]]
+
+[?def stdin        scope=public impure [returns element]       ($handle::element) [$process-stdin $handle]]
+[?def stdout       scope=public impure [returns element]       ($handle::element) [$process-stdout $handle]]
+[?def stderr       scope=public impure [returns element]       ($handle::element) [$process-stderr $handle]]
+[?def pid          scope=public impure [returns int]           ($handle::element) [$process-pid $handle]]
+[?def wait         scope=public impure [returns int]           ($handle::element) [$process-wait $handle]]
+[?def wait-timeout scope=public impure [returns [or int [sequence int]]] ($handle::element $ms::int) [$process-wait-timeout $handle $ms]]
+[?def poll         scope=public impure [returns [or int [sequence int]]] ($handle::element) [$process-poll $handle]]
+[?def close        scope=public impure [returns null]          ($handle::element) [$process-close $handle]]
+
+[; §3.2 a child's cost (cx-private#1949): usage is the reaped child's CPU time, peak resident
+   set and wall time as {user-ns, sys-ns, peak-rss, wall-ns} (absence while it runs; a closed
+   handle still answers, close reaps); rss is a RUNNING child's resident set now, in bytes
+   (absence once it exited), so a caller stops a child past a memory cap without `ps`. ]
+[?def usage        scope=public impure [returns [or map [sequence map]]] ($handle::element) [$process-usage $handle]]
+[?def rss          scope=public impure [returns [or int [sequence int]]] ($handle::element) [$process-rss $handle]]
+
+[; §3.7 a pid this program did not spawn (cx-private#1706): is it alive, and
+   what does it run — the stale-lock probe (`kill -0`, its command line). ]
+[?def pid-alive    scope=public impure [returns bool]          ($pid::int) [$process-pid-alive $pid]]
+[?def pid-command  scope=public impure [returns [or string [sequence string]]] ($pid::int) [$process-pid-command $pid]]
+
+[; §3.8 this process's own resource limits (cx-core-code#143): read them, set one; a child spawned
+   after inherits them, as from a shell's `ulimit`. One child's own limits are run's, spawn's and
+   pipeline's $limits option (a map from a limit name to soft, or {soft, hard}), applied in the
+   child between fork and exec, so this process's never move. ]
+[?def limits       scope=public impure [returns map]           () [$process-limits]]
+[?def set-limit    scope=public impure [returns map]           ($name::atom $soft::any $hard::any null) [$process-set-limit $name $soft $hard]]
+
+[; §3.3 pipelines.
+
+   The pipeline OWNS all three of every stage's streams — $stdin and
+   $capture are not per-stage keys — so §4.3's drain obligation is the
+   pipeline's, not the caller's, and it is met on every stage: stdout
+   chains into the next stage, stderr is captured and reported on that
+   stage's [proc-result …] row. $timeout-ms bounds the WHOLE pipeline
+   (one deadline, not one per stage); whichever stage is alive when it
+   passes is killed per §4.5 and carries timed-out=true, and no later
+   stage starts.
+
+   $env / $env-clear / $cwd shape each exec and are applied to EVERY
+   stage (§4.2); a missing $cwd is CXER4001 before any stage spawns.
+   $encoding shapes what comes back — the returned stdout and every
+   stage's stderr row — so it is resolved once (§4.7), and only
+   "utf-8" / :bytes are accepted.
+
+   A stage may carry [opts cwd=… env-clear=… search-path=… [env {…}]],
+   each overriding its pipeline-level counterpart for that stage alone
+   and per KEY. env is a CHILD ELEMENT carrying a map, not an attribute
+   (an attribute is scalar-only), and it OVERLAYS the pipeline's $env
+   rather than replacing it: env-clear picks the base, $env lands on
+   every stage, the stage's own [env {…}] lands last — POSIX's
+   FOO=1 cmd1 | BAR=2 cmd2. Every other run key inside [opts …] is
+   REFUSED by name (CXER0100), because a per-stage form would
+   contradict a rule stated elsewhere in the spec — see §3.3's table. ]
+[?def pipeline scope=public impure [returns element]
+  ($stages::[sequence element]
+   $stdin=null $timeout-ms=null $kill-on-timeout=true
+   $encoding="utf-8" $env=null $env-clear=false $cwd=null
+   $check=false $limits=null $usage=false)
+  [$process-pipeline $stages $stdin $timeout-ms $kill-on-timeout $encoding $env $env-clear $cwd $check $limits $usage]]
+
+[; §3.4 signals ]
+[?def send-signal scope=public impure [returns null] ($handle::element $sig::atom) [$process-send-signal $handle $sig]]
+[?def terminate   scope=public impure [returns null] ($handle::element)            [$process-terminate $handle]]
+[?def kill        scope=public impure [returns null] ($handle::element)            [$process-kill $handle]]
+
+[; §3.5 process groups ]
+[?def kill-group  scope=public impure [returns null] ($handle::element $sig::atom) [$process-kill-group $handle $sig]]
+
+[; §3.6 pseudo-terminal ]
+[?def spawn-pty scope=public impure [returns element]
+  ($argv::[sequence string]
+   $env=null $env-clear=false $cwd=null
+   $encoding="utf-8" $search-path=true $new-process-group=false
+   $rows=24 $cols=80 $term="xterm-256color")
+  [$process-spawn-pty $argv $env $env-clear $cwd $encoding $search-path $new-process-group $rows $cols $term]]
+
+[?def pty             scope=public impure [returns element] ($handle::element) [$process-pty $handle]]
+[?def window-size     scope=public impure [returns element] ($handle::element) [$process-window-size $handle]]
+[?def set-window-size scope=public impure [returns null]    ($handle::element $rows::int $cols::int) [$process-set-window-size $handle $rows $cols]]
+
+[; co-located docs (seeded — refine in place). ]
+[module-doc name=process
+  [scope """Run child processes: spawn them, capture their output, stream their stdio, connect them into pipelines, deliver signals, manage process groups, and drive pseudo-terminals. Every command is an argv array of strings — there is no shell-string form anywhere, which structurally rules out command injection. Child stdio reuses the io handle model, and a child's environment is set per-call rather than globally."""]]
+[fn-doc name=run scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Spawn an argv command, run it to completion, and return a proc-result with captured stdout, stderr, and exit code."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hello")]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=spawn scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Start an argv command and return a proc handle for streaming its stdio and managing its lifecycle. Each of stdin/stdout/stderr is independently :pipe (default), :inherit, :discard, or a file path — a piped stream nobody drains fills at the OS pipe capacity and stops the child."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:spawn ("tail", "-f", "/var/log/app.log") stderr=:inherit]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=stdin scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Return the child's writable stdin handle; closing it signals EOF to the child."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:stdin [$process:spawn ("cat")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=stdout scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Return the child's readable stdout handle for incremental consumption."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:stdout [$process:spawn ("echo", "hi")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=stderr scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Return the child's readable stderr handle for incremental consumption."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:stderr [$process:spawn ("echo", "hi")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=pid scope=public purity=impure
+  [sig """-> int"""]
+  [summary """Return the child's operating-system process id."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:pid [$process:spawn ("sleep", "30")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=wait scope=public purity=impure
+  [sig """-> int"""]
+  [summary """Block until the child exits, reap it, and return its exit code."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:wait [$process:spawn ("echo", "hi")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=wait-timeout scope=public purity=impure
+  [sig """-> [or int [sequence int]]"""]
+  [summary """Block up to ms for the child to exit, returning its exit code or absence if still running."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:wait-timeout [$process:spawn ("sleep", "30")] 100]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=poll scope=public purity=impure
+  [sig """-> [or int [sequence int]]"""]
+  [summary """Check without blocking, returning the child's exit code or absence if it is still running."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:poll [$process:spawn ("sleep", "30")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=usage scope=public purity=impure
+  [sig """-> [or map [sequence map]]"""]
+  [summary """The finished child's resource use as {user-ns, sys-ns, peak-rss, wall-ns}: CPU time in user and kernel mode and wall time in nanoseconds, peak resident set in bytes, all from the reap; absence while the child still runs. A closed handle still answers."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:usage [$process:spawn ("echo", "hi")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=rss scope=public purity=impure
+  [sig """-> [or int [sequence int]]"""]
+  [summary """A running child's resident set size now, in bytes, or absence once it has exited -- what a caller reads to stop a child past a memory cap."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:rss [$process:spawn ("sleep", "30")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=pid-alive scope=public purity=impure
+  [sig """-> bool"""]
+  [summary """Whether a process with this pid exists — any pid, not only one this program spawned (kill -0: a process owned by another user is alive)."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:pid-alive 1]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=pid-command scope=public purity=impure
+  [sig """-> [or string [sequence string]]"""]
+  [summary """The command line of a running process by pid, or absence when no such process runs."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:pid-command 1]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=limits scope=public purity=impure
+  [sig """-> map"""]
+  [summary """This process's resource limits, each as {soft: n, hard: n} (:unlimited for none): nofile, core, cpu, data, fsize, stack, nproc, as -- those the platform has."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:limits]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=set-limit scope=public purity=impure
+  [sig """-> map"""]
+  [summary """Set one of this process's limits (the soft value, and the hard one when given) and answer the {soft, hard} now in force; every child spawned after inherits it, as from `ulimit`. The OS refusing (a soft above the hard, a hard raised without privilege) raises CXER4010. For one child only, give run, spawn or pipeline a limits option instead."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:set-limit :nofile 4096]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=close scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Release the handle, closing open stdio and reaping the child; idempotent and does not kill a running child."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:close [$process:spawn ("echo", "hi")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=pipeline scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Connect stages end-to-end and return a pipeline-result with a pipefail-aggregate exit code."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "printf" "a\nb\nERR\n"]], [stage [argv "grep" "ERR"]])]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=send-signal scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Deliver the named signal atom to the child; a no-op if it has already exited."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:send-signal [$process:spawn ("sleep", "30")] :hup]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=terminate scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Deliver SIGTERM to the child for polite, catchable termination."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:terminate [$process:spawn ("sleep", "30")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=kill scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Deliver SIGKILL to the child for forced termination."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:kill [$process:spawn ("sleep", "30")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=kill-group scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Signal the child's whole process group, reaching it and every descendant as a unit."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:kill-group [$process:spawn ("./serve.sh") new-process-group=true] :term]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=spawn-pty scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Start a command attached to a fresh pseudo-terminal so it sees a real tty."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:spawn-pty ("vi", "notes.txt")]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=pty scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Return the pty master, one bidirectional io handle for the child's combined stdio."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:pty [$process:spawn-pty ("vi", "notes.txt")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=window-size scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Return the pty's current window size as a size element with rows and cols."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:window-size [$process:spawn-pty ("vi", "notes.txt")]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=set-window-size scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Resize the pty's window and deliver SIGWINCH to the child."""]
+  [example [code """[?lib 'cx-stdlib/process']
+[$process:set-window-size [$process:spawn-pty ("vi", "notes.txt")] 40 120]"""] [expect """cx-err:CXER0271"""]]
+]

@@ -1,0 +1,9 @@
+[feature name=ship version=1.0.0
+ [nouns [noun name=shipment [field name=order type=text]]]
+ [verbs
+  [verb name=confirm effect=act scope=shared consequence=reversible [intent [do :confirm [order]]] [writes shipment]]
+  [verb name=pack effect=act scope=shared consequence=reversible [intent [do :pack [order]]] [writes shipment]]]
+ [governance [grant verb=confirm to=partner] [grant verb=pack to=any]]
+ [requirements
+  [requirement kind=functional as=partner traces=confirm [want 'to have an order shipped'] [so 'the carrier confirms it and says so, signed']]
+  [requirement kind=functional as=clerk traces=pack [want 'to pack a confirmed order'] [so 'it leaves the dock']]]]

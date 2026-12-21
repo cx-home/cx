@@ -1,0 +1,12 @@
+[xap name=acme
+  [features [feature name=shop package='shop']]
+  [runtime
+    [journal url='file://@DIR@/j-acme' stream=acts]
+    [trust-domains [domain '@TRUSTED@']]]
+  [host-auth
+    [identity did='@ACME@' seed-env=ACME_SEED]
+    [policy mode=mutual]
+    [public [route "/orders"] [route "/features"]]]
+  [docs url='file://@DIR@/acme-flows']
+  [courier every=150ms]
+  [on kind=webhook path="/orders" start="@ORDER@" as=principal:did:key:z6MkAcmeClerk]]

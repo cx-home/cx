@@ -1,0 +1,89 @@
+# spec/03-approved/xap/demos/oriel/session.cx — the visitor seam (#787 spec §11).
+#
+# THE RULING, IN CODE. A visitor is a SESSION at the deployment's anonymous
+# floor (P0-68); the visitor's basket is a JOURNAL STREAM keyed by a derived,
+# non-reversible visitor key (P0-69/P0-70); nothing about the scope is ever
+# supplied by the client (P0-75).
+#
+# ── THE GAP, STATED RATHER THAN WORKED AROUND ───────────────────────────────
+#
+# `cx-platform/session` ships three attach transports and every one of them
+# requires a proof: a verified Bearer token, a DID signature, or a completed
+# XSP-AUTH handshake. There is no transport that establishes a session for a
+# principal that proves NOTHING — which is exactly what a shopper is before
+# they log in, and exactly what `xap_identity_model.md` §4.7 already calls the
+# anonymous floor.
+#
+# That is filed as cx-home/cx-private#857 (prio:high). Until it lands, this
+# file carries `guest-attach` — ONE function, named as the gap, deleted the day
+# the primitive arrives. P0-76 forbids minting a second cookie *model* beside
+# the session module's, and this does not: same cookie name, same
+# `HttpOnly; Secure; SameSite=Lax` posture, same opaque-id-is-the-cookie-value
+# shape (N-SESSION-5), same remint-on-privilege-transition contract. What it
+# cannot do yet is register with the session registry, so `[$session:of]` does
+# not see it. That is the whole of the shim and the whole of the debt.
+#
+# SameSite is **Lax and not Strict**, deliberately: a customer following a
+# shared or emailed product link must arrive holding the basket they left.
+# Strict discards it, and discards it silently.
+
+[?lib 'cx-platform/ux' as=ux]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/random' as=random]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def cookie-name scope=public pure [returns string] () "__Host-oriel-sid"]
+
+# session-id-of — the request's session id, or "" if it has none. The cookie
+# VALUE is the session id (N-SESSION-5: the cookie never carries a token, it
+# carries the id), which is precisely why the id must not reach a durable
+# record — see `visitor-key`.
+[?def session-id-of scope=public pure [returns string] ($req::any)
+  [?let
+    [= $hs [?for [in $h $req//header] [where [= [$lower [$string $h@name]] "cookie"]] [yield [$string $h@value]]]]
+    [?if [$ux:absent $hs]
+      [then ""]
+      [else [$cookie-value [$first $hs] [$cookie-name]]]]]]
+
+[?def cookie-value pure [returns string] ($jar::string $name::string)
+  [?let
+    [= $parts [$strings:split $jar ";"]]
+    [= $hits [?for [in $p $parts]
+               [= $kv [$strings:split [$strings:trim $p] "="]]
+               [where [and [>= [$count $kv] 2] [= [$nth $kv 1] $name]]]
+               [yield [$nth $kv 2]]]]
+    [?if [$ux:absent $hits] [then ""] [else [$first $hits]]]]]
+
+# guest-attach — THE SHIM. Mint an opaque session id for a visitor who has
+# proved nothing. 256 bits of CSPRNG, hex, because the id IS the cookie value
+# and is therefore bearer material.
+[?def guest-attach scope=public impure [returns string] ()
+  [$hash:sha256-hex [$hash:sha256-string
+    [$concat [$string [$random:next-int]] ":" [$string [$random:next-int]]
+             ":" [$string [$random:next-int]] ":" [$string [$random:next-int]]]]]]
+
+[?def set-cookie scope=public pure [returns string] ($sid::string)
+  [$concat [$cookie-name] "=" $sid "; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=2592000"]]
+
+# ── the visitor key ─────────────────────────────────────────────────────────
+#
+# visitor-key = first 32 hex of sha2-256( deployment-secret ‖ session-id )
+#
+# THE SESSION ID NEVER LANDS IN A DURABLE RECORD (P0-70). A journal is durable,
+# exportable, and frequently handed to an analyst; a stream key rides the
+# hashed preimage of every entry in it. Writing the session id there would
+# write LIVE BEARER MATERIAL into the permanent audit record, where it survives
+# logout and outlives the session it authenticates. The salt makes the
+# derivation non-invertible even against someone holding the journal and a list
+# of candidate ids.
+#
+# Same discipline as P0-11 (the DOM id is a derived rendering of the fragment
+# address, never a second identity): a one-way spelling of a key, defined once,
+# with the readable original deliberately not carried.
+
+[?def visitor-key scope=public pure [returns string] ($secret::string $sid::string)
+  [?if [= $sid ""]
+    [then ""]
+    [else [$strings:slice [$hash:sha256-hex [$hash:sha256-string [$concat $secret "|" $sid]]] 1 32]]]]
+
+[?def cart-stream scope=public pure [returns string] ($vk::string) [$concat "cart:" $vk]]

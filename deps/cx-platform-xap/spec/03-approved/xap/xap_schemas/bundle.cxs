@@ -1,0 +1,73 @@
+[schema of=bundle mode=open]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Market bundle schema (DRAFT).
+#
+# One `*.bundle.cxd` = one `[bundle …]` document: a CATALOG OBJECT, never a
+# feature. A bundle is a commercial grouping — a named, versioned MEMBER SET
+# with its own listing and terms — and nothing about it exists at runtime
+# (distribution spec §5.3). It MUST NOT be modeled as a composite feature:
+# composites join grammars, bundles join price tags.
+#
+# Two member kinds, each spelled with the vocabulary the tree already has:
+#   • a PACKAGE PIN — `package=` + `versions=` (+ `publisher=`), the attribute
+#     spellings `[require …]` and `[dependency …]` carry in package.cxs;
+#   • an INSTANCE BINDING — `name=` + `of=`, the two identifying attributes of
+#     an `[instance …]` document (instance.cxs): the instance's own feature
+#     name and the Tier-1 archetype pin it derives from.
+# A member carries `package=` or `of=`, never both.
+#
+# `[includes]` is the nesting: a bundle may include bundles, and the member set
+# a bundle DEFINES is the transitive closure of its own members and those of
+# every bundle it includes. The closure is computed by
+# `[$xap:bundle-members STORE BUNDLE-REF OPTS?]`; an include cycle refuses
+# there with `CXER4880`, an included bundle absent from the store with
+# `CXER4886`. A schema cannot express either rule — the `.cxs` clause
+# vocabulary is closed and neither reachability nor a cycle is a local
+# constraint — so validation here grades the DOCUMENT and the closure function
+# grades the graph.
+#
+# Terms are `[license-terms ref=…]`, package.cxs's element unchanged: the terms
+# entitlement VCs are issued under. A bundle carries no price — price is a
+# market property of a listing, not a property of the object (§5.1).
+#
+# Spec: spec/03-approved/xap/xap_feature_distribution_market.md §5.3.
+# Open mode; destined to ship with the cx toolchain alongside package.cxs.
+# ─────────────────────────────────────────────────────────────────────────────
+
+[bundle
+ [attr name::string    [req]]
+ [attr version::string [req]]    # a released (name, version) is immutable at a market;
+                                 # adding or removing a member is a NEW bundle version
+ [elem summary       [card "0..1"]]
+ [elem license-terms [card "0..1"]]
+ [elem includes      [card "0..1"]]
+ [elem members       [card "0..1"]]]
+[type summary::string]
+
+# ── license-terms — package.cxs's block, verbatim: the terms entitlement VCs
+# are issued under. Never a price. ──
+[license-terms
+ [attr ref::string [req]]     # reference (store URI / SPDX id / market terms id)
+ [attr doc::string [opt]]]
+
+# ── includes — the nesting. Each entry names a bundle VERSION: a bundle
+# reference is version-bound exactly as a bundle-reference entitlement is, so
+# "the suite as it grows" stays a re-issuance policy and never a silent
+# expansion of someone else's closure. ──
+[includes [elem include [card "1..*"]]]
+[include
+ [attr bundle::string  [req]]
+ [attr version::string [req]]]
+
+# ── members — the enumerated set this bundle contributes to its own closure.
+# A bundle with [includes] and no [members] is legal (a pure regrouping). ──
+[members [elem member [card "1..*"]]]
+[member
+ # a PACKAGE PIN (package.cxs's [require]/[dependency] spellings)
+ [attr package::string    [opt]]
+ [attr versions::string   [opt]]   # version range; omitted = any
+ [attr publisher::string  [opt]]   # pin to a publisher DID (supply-chain narrowing)
+ # an INSTANCE BINDING (instance.cxs's own two identifying attributes)
+ [attr name::string       [opt]]   # the instance's feature name
+ [attr of::string         [opt]]]  # 'sha2-256:<hex>' — the archetype pin

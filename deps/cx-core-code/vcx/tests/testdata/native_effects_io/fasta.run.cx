@@ -1,0 +1,7 @@
+[; fasta as the game runs it (cx-examples benchmarks/fasta/run.cx): `cx fasta.run.cx N` writes fasta's output for N
+   a line at a time through the impure `write` ]
+[?lib './fasta.cx' as=s]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?do [$s:write "/dev/stdout" [$str:to-int [$nth [$env:argv] 2]]]
+     [$env:exit 0]]

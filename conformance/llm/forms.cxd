@@ -1,0 +1,103 @@
+[test-suite name=llm-forms ring=1
+  [doc [#
+# One program, two forms (cx-private#2117)
+
+The examples of the guide page "Interpreted and native"
+(docs-src/canonical/sections/16b-interpreted-native.cxd). Each case is a whole program that is
+run in both forms and must print the same answer in each:
+
+    interpreted   cx [--data=input.cx] prog.cx
+    one file      cx build [--data=input.cx] prog.cx -o OUT, then OUT   (the interpreted form, packed)
+    native        cx build --native [--data=input.cx] prog.cx -o OUT, then OUT
+
+Every program carries a def that is called often enough in the build's training run to be
+compiled, so the native form of the case is native code and not the interpreted form in a file.
+No case needs a capability grant.
+
+Format as conformance/llm/antipatterns.cxd: `[out-text]` is the byte-exact stdout of the
+interpreted run, replayed by scripts/gen_docs/primer_build.cx when the guide is built
+(`make guide`). The second form is run by scripts/gen_guide/forms_check.cx
+(`make verify-playground-examples`), which holds the native run and the one-file run to the same
+`[out-text]` and the same exit code.
+#]]
+
+ [case id=forms-compute-collatz level=core
+  [title [#a pure def in a loop: the same answer interpreted and native#]]
+  [tags forms native interpreted loop def 2117]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def steps ($n)
+  [?loop [= $x $n] [= $k 0]
+    [?if [= $x 1]
+      [then [break $k]]
+      [else [continue [?if [= [% $x 2] 0] [then [$idiv $x 2]] [else [+ [* 3 $x] 1]]]
+                      [+ $k 1]]]]]]
+
+[?let [= $all [?for [in $n [$range 1 20000]] [yield [$steps $n]]]]
+  {numbers: [$count $all], longest: [$max $all], total: [$sum $all]}]
+#]]
+  [out-text [#
+{numbers: 20000, longest: 278, total: 1834634}
+#]]
+  [exit-code [#0#]]
+ ]
+
+ [case id=forms-data-orders level=core
+  [title [#a query over a document, exact decimals: the same answer interpreted and native#]]
+  [tags forms native interpreted data group-by decimal 2117]
+  [in-cx [#
+[orders
+  [order region=north item=lamp  qty=2 price=19.90]
+  [order region=south item=desk  qty=1 price=249.00]
+  [order region=north item=chair qty=4 price=59.50]
+  [order region=east  item=lamp  qty=3 price=19.90]
+  [order region=south item=chair qty=2 price=59.50]
+  [order region=north item=desk  qty=1 price=249.00]]
+#]]
+  [in-code [#
+[?def line-total ($o) [* $o@qty $o@price]]
+
+[?for [in $o $doc//order]
+  [= $t [$line-total $o]]
+  [group-by $o@region] [order-by $key]
+  [yield {region: $key, orders: $count, revenue: [$sum $group/t]}]]
+#]]
+  [out-text [#
+{region: east, orders: 1, revenue: 59.70}
+{region: north, orders: 3, revenue: 526.80}
+{region: south, orders: 2, revenue: 368.00}
+#]]
+  [exit-code [#0#]]
+ ]
+
+ [case id=forms-par-primes level=core
+  [title [#eight blocks counted on every core: the same answer interpreted and native#]]
+  [tags forms native interpreted par map 2117]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def prime ($n)
+  [?if [< $n 2]
+    [then false]
+    [else [?loop [= $d 2]
+            [?if [> [* $d $d] $n]
+              [then [break true]]
+              [else [?if [= [% $n $d] 0] [then [break false]] [else [continue [+ $d 1]]]]]]]]]]
+
+[?def primes-in ($from $to)
+  [$count [?for [in $n [$range $from $to]] [where [$prime $n]] [yield $n]]]]
+
+[?let [= $blocks [?to-array [?map [$range 0 7]
+                   [using [?fn ($b) [$primes-in [+ [* $b 25000] 1] [* [+ $b 1] 25000]]]]
+                   [par]]]]
+  {blocks: $blocks, primes: [$sum $blocks]}]
+#]]
+  [out-text [#
+{blocks: [2762, 2371, 2260, 2199, 2142, 2114, 2068, 2068], primes: 17984}
+#]]
+  [exit-code [#0#]]
+ ]
+]

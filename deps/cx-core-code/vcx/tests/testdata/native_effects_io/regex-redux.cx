@@ -1,0 +1,24 @@
+[; cx-examples benchmarks/regex-redux/regex-redux.cx at a279459a (cx-private#2047 family A's fixture) ]
+[; regex-redux — the fasta input loses its headers and newlines; each of nine variant patterns
+   counts its matches in what is left (independent, so under [par], as the game's entries
+   count them on a pool); then five substitutions run in order over the sequence. The report
+   is the counts, then the input's length, the cleaned length and the substituted length.
+   cx-stdlib/re is RE2, linear in the input. ]
+
+[?lib 'cx-stdlib/re' as=re]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const variants ('agggtaaa|tttaccct', '[cgt]gggtaaa|tttaccc[acg]', 'a[act]ggtaaa|tttacc[agt]t',
+                  'ag[act]gtaaa|tttac[agt]ct', 'agg[act]taaa|ttta[agt]cct', 'aggg[acg]aaa|ttt[cgt]ccct',
+                  'agggt[cgt]aa|tt[acg]accct', 'agggta[cgt]a|t[acg]taccct', 'agggtaa[cgt]|[acg]ttaccct')]
+
+[?const substitutions (('tHa[Nt]', '<4>'), ('aND|caN|Ha[DS]|WaS', '<3>'), ('a[NSt]|BY', '<2>'),
+                       ('<[^>]*>', '|'), ('\\|[^|][^|]*\\|', '-'))]
+
+[?def main scope=public ($fasta)
+  [?let [= $dna [$re:replace [$re:compile ">.*\n|\n"] $fasta '']]
+        [= $counts [?map $variants [using [?fn ($v) [?str "{$v} {[$count [$re:find-all [$re:compile $v] $dna]]}\n"]]] [par]]]
+        [= $substituted [?reduce $substitutions
+                          [using [?fn ($s $pair) [$re:replace [$re:compile [$nth $pair 1]] $s [$nth $pair 2]]]]
+                          [init $dna]]]
+    [?str "{[$str:join $counts '']}\n{[$str:length $fasta]}\n{[$str:length $dna]}\n{[$str:length $substituted]}\n"]]]

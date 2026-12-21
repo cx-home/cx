@@ -1,0 +1,9 @@
+# The Rust toolchain this repository builds and checks with (cx-binding-rust#2).
+# rustup reads this file in every directory below the repository root, so
+# `make check`'s lanes run on exactly this compiler on every box: a fresh box
+# installs it on first use; box-2 carries it as the reference install
+# (rustc 1.99.0 b940084d7 2026-09-28, cargo 1.99.0 5f94df478 2026-08-27,
+# rustup 1.29.0 from the devbox profile, RUSTUP_HOME per cx's devbox.json).
+[toolchain]
+channel = "1.99.0"
+profile = "minimal"

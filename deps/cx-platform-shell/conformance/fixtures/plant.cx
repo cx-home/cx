@@ -1,0 +1,54 @@
+# conformance/fixtures/plant.cx — the shell corpus's planted registry
+# (spec/03-approved/platform/shell.md §9.3). A case opens a mem:// store, makes one
+# publisher key, and seals and signs feature packages into it; each package
+# answers the pins a bundle row carries. Nothing here imports the shell.
+
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?lib 'cx-stdlib/strings' as=strings]
+
+# HELLO — the fixture feature's code entry: one documented command def.
+[?def HELLO scope=public pure [returns string] ()
+  """[?def greet scope=public [effects] ($who::string) [hello who=$who]]
+[fn-doc name=greet scope=public [summary 'Greet someone by name.'] [param-doc name=who 'who to greet']]
+"""]
+
+# HELLO-SPEC — the fixture feature's spec layer, so a host can compose it.
+[?def HELLO-SPEC scope=public pure [returns string] ()
+  "[feature name=hello version='1' [summary 'Greets people by name.'] [nouns [noun name=greeting [field name=who type=text]]] [verbs [verb name=greet effect=observe [intent [do :greet]] [reads greeting]]] [requirements [requirement kind=functional as=owner traces=greet [want 'to greet someone'] [so 'they are greeted'] [acceptance 'greet answers a greeting']]]]"]
+
+# registry — a fresh planted registry under a mem:// name: {store, private, did}.
+[?def registry scope=public impure [returns map] ($name::string)
+  [$registry-at [$strings:join ('mem://', $name) '']]]
+
+# registry-at — a planted registry over any store URL (real/ uses file://).
+[?def registry-at scope=public impure [returns map] ($url::string)
+  [?let [= $kp [$crypto:ed25519-keypair]]
+    {store: [$store:open $url], private: $kp@private, did: [$did:key-create $kp@public]}]]
+
+# package — seal a feature package NAME@VERSION whose tree carries ENTRIES
+# (a sequence of [entry path=… content]) and EXPORTS (def names) into the
+# registry; SIGNED false leaves the manifest unsigned. Answers the bundle row
+# that pins it: [feature name= version= manifest= hash=].
+[?def package scope=public impure [returns element] ($reg::map $name::string $version::string $entries::any $exports::any $signed::bool true)
+  [?let [= $s $reg.store]
+        [= $tree [$xap:pkg-tree $entries]]
+        [= $draft [?element "package" [?attr "name" $name] [?attr "version" $version] [?attr "kind" "feature"]
+                    [?element "publisher" [?attr "did" $reg.did]]
+                    [?splice [?if [= [$count $exports] 0] [then ()]
+                      [else ([?element "exports" [?splice [?for [in $e $exports] [yield [?element "def" [?attr "name" $e]]]]]],)]]]]]
+        [= $sealed [$xap:pkg-seal $s $tree $draft]]
+        [= $m [$store:get-doc $s $sealed@manifest]]
+        [= $mh [?if $signed [then [$store:put-doc $s [$xap:pkg-sign $m $reg.private]]] [else $sealed@manifest]]]
+        [= $h $sealed@hash]
+    [feature name=$name version=$version manifest=$mh hash=$h]]]
+
+# hello — the fixture feature, signed, as its bundle row.
+[?def hello scope=public impure [returns element] ($reg::map)
+  [$package $reg 'hello' '0.1.0' ([entry path='hello.cx' [$HELLO]], [entry path='hello.feature.cxd' [$HELLO-SPEC]]) ('greet',)]]
+
+# bundle — a shell bundle over ROWS (and optional extra [features] children).
+[?def bundle scope=public pure [returns element] ($rows::any)
+  [xap name=shell version='1' [features [?splice $rows]]]]

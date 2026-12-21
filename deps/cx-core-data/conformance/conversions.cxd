@@ -1,0 +1,1489 @@
+[test-suite name=conversions ring=0
+  [doc [#
+# CX Conformance — conversions.md §0.2 typed-lane tests (#444 / #458)
+# Version: 1.0 — 2026-07-15
+# Covers: the per-type per-format rows of spec/03-approved/core/conversions.md §0.2 —
+#   JSON default (idiomatic, lossy) and lossless (`cx:type` sidecar),
+#   YAML default (`!!cx:T` tags for atom/decimal/bigint, native dates,
+#   `!!binary` bytes) and lossless (+ sized / temporal tags),
+#   TOML default (lossy string images), and the YAML import inverses.
+#
+# Sections:
+#   in_cx  + out_json / out_json_lossless : default vs sidecar emit
+#   in_cx  + out_yaml / out_yaml_lossless : default vs tagged emit
+#   in_cx  + out_toml                     : lossy TOML row
+#   in_yaml + out_cx / out_json           : tag / native import inverses
+#   in_json + out_cx / out_json           : JSON import, graded natively
+#   in_html + out_cx / out_err            : HTML import + the nesting guard
+#   in_url  + out_cx / out_json / out_err : URL import + a coded refusal
+#
+# The JSON IMPORT lane is graded here, in the corpus, by the same cx-only
+# runner as every other format (RULED: CR-4, #1127). It reads json through
+# the ONE registry, because the strict JSON reader is Ring-0 by contract
+# (RULED: CR-1, #1126) instead of arriving through a runtime overlay
+# populated by the `code` layer. Until that move there were no [in-json ...]
+# cases at all, and the runner's hand-written input map had no json branch,
+# so a json case would have passed VACUOUSLY rather than failed - which is
+# how the hole was found. vcx/tests/conversion_lossless_test.v keeps its
+# V-level sidecar tests; they are no longer the only json-import grading.
+#]]
+
+ [case id=conv-001-typed-map-json-sidecar level=core
+  [tags conversion lossless json sidecar typing]
+  [title JSON lossless — typed map fields emit idiomatic values plus one cx:type sidecar]
+  [in-cx [#
+{status: :ok, when: 2023-01-15, at: 2023-01-15T10:00:00Z, wait: 1h30m, big: 99999999999999999999}
+#]]
+  [out-json [#
+{"status": ":ok", "when": "2023-01-15", "at": "2023-01-15T10:00:00Z", "wait": "1h30m", "big": "99999999999999999999"}
+#]]
+  [out-json-lossless [#
+{"status": ":ok", "when": "2023-01-15", "at": "2023-01-15T10:00:00Z", "wait": "1h30m", "big": "99999999999999999999", "cx:type": {"status": "atom", "when": "date", "at": "datetime", "wait": "duration", "big": "bigint"}}
+#]]
+ ]
+
+ [case id=conv-002-typed-map-yaml-tags level=core
+  [tags conversion lossless yaml tags typing]
+  [title YAML — atom/decimal/bigint tag in BOTH modes, dates stay native, temporal spans tag in lossless mode only]
+  [in-cx [#
+{status: :ok, when: 2023-01-15, at: 2023-01-15T10:00:00Z, wait: 1h30m, big: 99999999999999999999}
+#]]
+  [out-yaml [#
+status: !!cx:atom "ok"
+when: 2023-01-15
+at: 2023-01-15T10:00:00Z
+wait: 1h30m
+big: !!cx:bigint "99999999999999999999"
+#]]
+  [out-yaml-lossless [#
+status: !!cx:atom "ok"
+when: 2023-01-15
+at: 2023-01-15T10:00:00Z
+wait: !!cx:duration "1h30m"
+big: !!cx:bigint "99999999999999999999"
+#]]
+ ]
+
+ [case id=conv-003-decimal-element level=core
+  [tags conversion lossless decimal]
+  [title decimal — JSON string + sidecar, YAML !!cx:decimal in both modes, TOML lossy string]
+  [in-cx [#
+[score::decimal 3.14]
+#]]
+  [out-json [#
+{"score": "3.14"}
+#]]
+  [; lossless = the #475 `$tag` structure envelope (conversions.md §2.2.1):
+     the element shape survives, the decimal child rides the per-item
+     carrier / native tag ]
+  [out-json-lossless [#
+{"$tag": "score", "$type": "decimal", "$children": [{"cx:decimal": "3.14"}]}
+#]]
+  [out-yaml [#
+score: !!cx:decimal "3.14"
+#]]
+  [out-yaml-lossless [#
+$tag: score
+$type: decimal
+$children:
+  - !!cx:decimal "3.14"
+#]]
+  [out-toml [#
+score = "3.14"
+#]]
+ ]
+
+ [case id=conv-004-sized-numeric level=core
+  [tags conversion lossless sized typing]
+  [title sized numerics — native number by default; sidecar / !!cx:u16 tag preserve the width name in lossless mode]
+  [in-cx [#
+[port::u16 8080]
+#]]
+  [out-json [#
+{"port": 8080}
+#]]
+  [; lossless: the width name rides the envelope's `$type`; the child value
+     stays the native number in both lanes ]
+  [out-json-lossless [#
+{"$tag": "port", "$type": "u16", "$children": [8080]}
+#]]
+  [out-yaml [#
+port: 8080
+#]]
+  [out-yaml-lossless [#
+$tag: port
+$type: u16
+$children:
+  - 8080
+#]]
+  [out-toml [#
+port = 8080
+#]]
+ ]
+
+ [case id=conv-005-typed-attrs-sidecar level=core
+  [tags conversion lossless json attribute envelope]
+  [title typed attributes — the envelope's $attr-types names them (the JSON image of XML's cx:attr-types); values keep idiomatic images]
+  [in-cx [#
+[event kind=:click when::date=2023-01-15]
+#]]
+  [out-json-lossless [#
+{"$tag": "event", "$attrs": {"kind": "click", "when": "2023-01-15"}, "$attr-types": {"kind": "atom", "when": "date"}}
+#]]
+ ]
+
+ [case id=conv-006-yaml-tag-import-inverse level=core
+  [tags conversion lossless yaml tags import]
+  [title YAML import inverse — !!cx:T tags reconstruct the typed scalars (the exact lossless-emit output re-imports)]
+  [in-yaml [#
+status: !!cx:atom "ok"
+when: 2023-01-15
+at: 2023-01-15T10:00:00Z
+wait: !!cx:duration "1h30m"
+big: !!cx:bigint "99999999999999999999"
+score: !!cx:decimal "3.14"
+width: !!cx:u16 "8080"
+#]]
+  [; out-cx asserts the CX-text image for the kinds canonical text can carry
+    in map-value position; `score` re-renders through YAML (below) because a
+    decimal keeps its type in the VALUE MODEL but canonical map-value text has
+    no decimal spelling (it prints as 3.14 — same emitter limit as strings,
+    see the issue filed off this wave); `width` collapses to int per
+    scalar_type_from_name's documented sized-name collapse. ]
+  [out-cx [#
+{status: :ok, when: 2023-01-15, at: 2023-01-15T10:00:00Z, wait: 1h30m, big: 99999999999999999999, score: 3.14, width: 8080}
+#]]
+  [out-yaml [#
+status: !!cx:atom "ok"
+when: 2023-01-15
+at: 2023-01-15T10:00:00Z
+wait: 1h30m
+big: !!cx:bigint "99999999999999999999"
+score: !!cx:decimal "3.14"
+width: 8080
+#]]
+ ]
+
+ [case id=conv-007-yaml-native-autotyping level=core
+  [tags conversion yaml import typing]
+  [title YAML import auto-typing per §5.1 — dates/datetimes native, temporal spans, over-i64 bigint promotion]
+  [in-yaml [#
+when: 2023-01-15
+at: 2023-01-15T10:00:00Z
+wait: 1h30m
+big: 99999999999999999999
+#]]
+  [out-yaml [#
+when: 2023-01-15
+at: 2023-01-15T10:00:00Z
+wait: 1h30m
+big: !!cx:bigint "99999999999999999999"
+#]]
+ ]
+
+ [; TF-2 fixture flip (#1111): this case used to pin `odd: !!python/none
+    whatever` round-tripping as the STRING '!!python/none whatever' —
+    "unknown tags preserved verbatim". Under the ruled CX YAML subset a
+    foreign tag is REFUSED (unsupported), because carrying a tagged value
+    through as text is exactly the silent mistyping conversions.md §6.1
+    forbids. The subset reads `!!cx:<type>` and `!!binary`, nothing else. ]
+
+ [case id=conv-007a-yaml-foreign-tag-refused level=core
+  [tags conversion yaml import refusal unsupported tag]
+  [title a tag outside the lossless envelope refuses as UNSUPPORTED rather than importing as text]
+  [in-yaml [#
+odd: !!python/none whatever
+#]]
+  [out-err [#
+unsupported: the tag `!!python/none`
+#]]
+ ]
+
+ [case id=conv-008-string-shape-protection level=core
+  [tags conversion yaml emit quoting typing]
+  [title plain STRINGS shaped like typed scalars quote on YAML emit so the round trip keeps them strings]
+  [in-cx [#
+{s1: '2023-01-15', s2: '1h30m', s3: '99999999999999999999'}
+#]]
+  [out-yaml [#
+s1: "2023-01-15"
+s2: "1h30m"
+s3: "99999999999999999999"
+#]]
+  [out-json [#
+{"s1": "2023-01-15", "s2": "1h30m", "s3": "99999999999999999999"}
+#]]
+ ]
+
+ [; #458 — bytes text-lane contract (conversions.md §0.2 bytes row): JSON and
+    TOML default = base64 string ("no padding-stripping", §2.2); JSON lossless
+    adds the cx:type sidecar; YAML = string with !!binary tag (both modes);
+    MD = base64 text (one-way — MD has no type protocol, so the base64 text
+    re-imports as a plain string; import gap noted on the issue). The XML lane
+    (cx:type="bytes" + hex text) already conformed and is untouched.
+    0x48656c6c6f is "Hello" — base64 SGVsbG8=. ]
+
+ [case id=conv-010-bytes-default-lanes level=core
+  [tags conversion bytes base64]
+  [title bytes emit base64 across the text lanes — never the bare 0x hex image]
+  [in-cx [#
+[hash::bytes 0x48656c6c6f]
+#]]
+  [out-json [#
+{"hash": "SGVsbG8="}
+#]]
+  [out-json-lossless [#
+{"$tag": "hash", "$type": "bytes", "$children": [{"cx:bytes": "SGVsbG8="}]}
+#]]
+  [out-yaml [#
+hash: !!binary "SGVsbG8="
+#]]
+  [out-yaml-lossless [#
+$tag: hash
+$type: bytes
+$children:
+  - !!binary "SGVsbG8="
+#]]
+  [out-toml [#
+hash = "SGVsbG8="
+#]]
+  [out-md [#
+<!-- [hash SGVsbG8=] -->
+#]]
+ ]
+
+ [case id=conv-011-binary-tag-import-inverse level=core
+  [tags conversion bytes yaml import]
+  [title YAML !!binary import inverse — the tagged base64 payload reconstructs the bytes scalar (re-emits tagged)]
+  [in-yaml [#
+hash: !!binary "SGVsbG8="
+raw: !!binary bm90LXBhZGRlZA==
+#]]
+  [out-yaml [#
+hash: !!binary "SGVsbG8="
+raw: !!binary "bm90LXBhZGRlZA=="
+#]]
+  [out-json [#
+{"hash": "SGVsbG8=", "raw": "bm90LXBhZGRlZA=="}
+#]]
+ ]
+
+ [case id=conv-012-bytes-attr level=core
+  [tags conversion bytes attribute envelope]
+  [title bytes-typed attribute rides the same lanes ($attr-types names it in lossless JSON; value is base64)]
+  [in-cx [#
+[blob sum::bytes=0x00ff10]
+#]]
+  [out-json-lossless [#
+{"$tag": "blob", "$attrs": {"sum": "AP8Q"}, "$attr-types": {"sum": "bytes"}}
+#]]
+  [out-yaml [#
+blob:
+  sum: !!binary "AP8Q"
+#]]
+ ]
+
+ [case id=conv-009-table-payload-not-dropped level=core
+  [tags conversion lossless table envelope]
+  [title a :table payload rides $cols/$rows in the lossless lanes — header text, row order and cell types all recoverable (§2.2.1)]
+  [in-cx [#
+[users [table[name::string age::int]]
+  alice 30
+  bob 25
+]
+#]]
+  [out-json-lossless [#
+{"$tag": "users", "$type": "table", "$cols": ["name::string", "age::int"], "$rows": [["alice", 30], ["bob", 25]]}
+#]]
+  [out-yaml-lossless [#
+$tag: users
+$type: table
+$cols:
+  - name::string
+  - age::int
+$rows:
+  - - alice
+    - 30
+  - - bob
+    - 25
+#]]
+ ]
+
+ [; #473 — the CX-text mirror of conv-008: a STRING map value whose bare
+    image would auto-type (number / bool / null / atom / date / datetime /
+    duration / period / bigint shapes) quotes on CX emit, so the canonical
+    text re-imports the same string — no silent type flip through the CX
+    text lane. The imported YAML quoted scalars are plain strings in the
+    value model (conv-008 proved the YAML emit side; this pins the CX emit
+    side). Typed values are NOT affected: conv-006 keeps `wait: 1h30m` /
+    `big: 9…9` bare for genuine duration/bigint scalars. ]
+
+ [case id=conv-013-map-value-string-shape-cx-lane level=core
+  [tags conversion emit quoting typing cx issue-473]
+  [title type-shaped STRING map values quote on CX emit so the text lane re-imports them as strings]
+  [in-yaml [#
+i: "1937"
+f: "3.14"
+b: "true"
+n: "null"
+a: ":click"
+d: "2023-01-15"
+t: "2023-01-15T10:00:00Z"
+w: "1h30m"
+p: "3mo"
+big: "99999999999999999999"
+h: "0x1F"
+#]]
+  [out-cx [#
+{i: '1937', f: '3.14', b: 'true', n: 'null', a: ':click', d: '2023-01-15', t: '2023-01-15T10:00:00Z', w: '1h30m', p: '3mo', big: '99999999999999999999', h: '0x1F'}
+#]]
+  [out-json [#
+{"i": "1937", "f": "3.14", "b": "true", "n": "null", "a": ":click", "d": "2023-01-15", "t": "2023-01-15T10:00:00Z", "w": "1h30m", "p": "3mo", "big": "99999999999999999999", "h": "0x1F"}
+#]]
+ ]
+
+ [; #475 — the `$tag` structure envelope (conversions.md §2.2.1/§2.3.1):
+    element documents emit a reserved-key envelope in lossless mode so the
+    element-vs-map shape, attr-vs-child distinction, mixed-content order and
+    element metadata all survive CX→json|yaml→CX byte-identically
+    (strict-canonical eq). The JSON import inverse lives in
+    vcx/tests/conversion_lossless_test.v (the strict JSON parser is
+    registered from the `code` layer this runner cannot import); the YAML
+    import inverse is pinned here (conv-015/conv-016). The examples/*.cx
+    corpus round-trips end-to-end in
+    vcx/tests/lossless_examples_matrix_test.v. ]
+
+ [case id=conv-014-envelope-mixed-content level=core
+  [tags conversion lossless envelope mixed-content issue-475]
+  [title mixed content keeps its run order in the envelope — text runs are plain strings, inline elements nest]
+  [in-cx [#
+[p 'seen ' [em twice] ' today']
+#]]
+  [out-json-lossless [#
+{"$tag": "p", "$children": ["seen ", {"$tag": "em", "$children": ["twice"]}, " today"]}
+#]]
+  [out-yaml-lossless [#
+$tag: p
+$children:
+  - "seen "
+  - $tag: em
+    $children:
+      - twice
+  - " today"
+#]]
+ ]
+
+ [case id=conv-015-envelope-yaml-import-inverse level=core
+  [tags conversion lossless envelope yaml import issue-475]
+  [title YAML envelope import inverse — the exact lossless-emit output reconstructs the element document]
+  [in-yaml [#
+$tag: p
+$children:
+  - "seen "
+  - $tag: em
+    $children:
+      - twice
+  - " today"
+#]]
+  [out-cx [#
+[p 'seen ' [em twice] ' today']
+#]]
+ ]
+
+ [case id=conv-016-envelope-doc-meta-yaml-import level=core
+  [tags conversion lossless envelope yaml import meta issue-475]
+  [title $doc multi-root wrapper + $anchor/$merge meta reconstruct on YAML import]
+  [in-yaml [#
+$doc:
+  - $tag: defaults
+    $anchor: base
+    $attrs:
+      host: x
+  - $tag: dev
+    $merge: base
+#]]
+  [out-cx [#
+[defaults &base host=x]
+[dev *base]
+#]]
+ ]
+
+ [case id=conv-017-envelope-reserved-key-escape level=core
+  [tags conversion lossless envelope escaping issue-475]
+  [title a user map key that looks reserved escapes behind cx:k: on lossless emit and unescapes on import]
+  [in-cx [#
+[m {'$tag': weird}]
+#]]
+  [out-json-lossless [#
+{"$tag": "m", "$children": [{"cx:k:$tag": "weird"}]}
+#]]
+  [out-yaml-lossless [#
+$tag: m
+$children:
+  - cx:k:$tag: weird
+#]]
+ ]
+
+ [case id=conv-018-envelope-escape-yaml-import level=core
+  [tags conversion lossless envelope escaping yaml import issue-475]
+  [title cx:k: escape import inverse — the escaped key comes back as an ordinary map key and never reads as protocol]
+  [in-yaml [#
+$tag: m
+$children:
+  - cx:k:$tag: weird
+#]]
+  [out-cx [#
+[m {'$tag': weird}]
+#]]
+ ]
+
+# ── TOML import lane (corpus audit G7, pre-I2) ───────────────────────────
+# The import surface shipped (parser_toml.v, --from=toml) with emit-only
+# fixtures; these pin the import inverse. Both halves of #738 are now
+# closed: the native date/datetime mapping (conv-023..026, which §6.1's
+# table had already ruled — only the impl was behind) and the STRICT
+# READER (conv-027..033, RULED 738-2a — malformed input is refused with
+# CXER0100 instead of guessed into a best-effort tree).
+
+ [case id=conv-019-toml-import-scalars level=core
+  [tags conversion toml import]
+  [title TOML import — string/int/float/bool scalars map to CX kinds (float keeps the e0 image)]
+  [in-toml [#
+status = "shipped"
+qty = 3
+total = 9.99
+express = true
+#]]
+  [out-cx [#
+{status: shipped, qty: 3, total: 9.99e0, express: true}
+#]]
+ ]
+
+ [case id=conv-020-toml-import-nested-tables level=core
+  [tags conversion toml import]
+  [title TOML import — dotted table headers nest as CX maps]
+  [in-toml [#
+sku = "WIDGET-1"
+
+[customer]
+name = "Acme Retail"
+tier = "gold"
+
+[customer.address]
+city = "Springfield"
+#]]
+  [out-cx [#
+{sku: WIDGET-1, customer: {name: 'Acme Retail', tier: gold, address: {city: Springfield}}}
+#]]
+ ]
+
+ [case id=conv-021-toml-import-array-of-tables level=core
+  [tags conversion toml import]
+  [title TOML import — [[array-of-tables]] rows become a CX array of maps]
+  [in-toml [#
+[[items]]
+sku = "WIDGET-1"
+qty = 2
+
+[[items]]
+sku = "GADGET-7"
+qty = 1
+#]]
+  [out-cx [#
+{items: [{sku: WIDGET-1, qty: 2}, {sku: GADGET-7, qty: 1}]}
+#]]
+ ]
+
+ [case id=conv-022-toml-import-to-json level=core
+  [tags conversion toml import json cross-format]
+  [title TOML import cross-format — TOML source through the registry to idiomatic JSON]
+  [in-toml [#
+order = 7001
+tags = ["priority", "gift"]
+#]]
+  [out-json [#
+{
+  "order": 7001,
+  "tags": [
+    "priority",
+    "gift"
+  ]
+}
+#]]
+ ]
+
+ [case id=conv-023-toml-import-date-native level=core
+  [tags conversion toml import date issue-738]
+  [title TOML date value imports as a native CX date — the §6.1 mapping table, not a string]
+  [meta [#
+note: RE-BLESSED (issue-738). This case pinned the SHIPPED string image
+note: `{placed: '2026-08-01'}` while §6.1's mapping table already read
+note: "TOML date → ScalarNode with `date` type" and §0.2 said dates stay
+note: native — so the pin was recording an impl that sat below its own
+note: approved table. The impl rose; the pin follows it.
+note:
+note: The classifiers are the SAME is_date / is_datetime the YAML import
+note: lane and the CX data scanner use (one temporal grammar, [L24]), so
+note: a value that is a date in one reading cannot be a string in
+note: another — which is exactly the divergence this fixture used to pin.
+#]]
+  [in-toml [#
+placed = 2026-08-01
+#]]
+  [out-cx [#
+{placed: 2026-08-01}
+#]]
+ ]
+
+ [case id=conv-024-toml-import-datetime-native level=core
+  [tags conversion toml import datetime issue-738]
+  [title TOML offset datetime imports as a native CX datetime (§6.1)]
+  [in-toml [#
+placed = 2026-08-01T07:32:00Z
+#]]
+  [out-cx [#
+{placed: 2026-08-01T07:32:00Z}
+#]]
+ ]
+
+ [case id=conv-025-toml-import-invalid-calendar-refused level=core
+  [tags conversion toml import date negative strict CXER0100 issue-738 issue-1875]
+  [title A date-SHAPED TOML value with an impossible calendar date is refused, not read as text]
+  [meta [#
+note: TOML 1.0.0 has no bare string: a value the grammar does not spell is
+note: refused (conversions.md §6.1, cx-private#1875 §1; toml-test
+note: invalid/datetime/month-over, mday-over). Before #1875 the reader kept
+note: `2026-13-45` as the text of the rest of the line — the guess §6.1's
+note: strict paragraph rules out.
+#]]
+  [in-toml [#
+placed = 2026-13-45
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: TOML — 1:10: `2026-13-45` is not a TOML date, time or date-time
+#]]
+ ]
+ [case id=conv-026-toml-import-date-parity-with-yaml level=core
+  [tags conversion toml import date yaml parity issue-738]
+  [title TOML and YAML import the same date to the same CX value]
+  [meta [#
+note: the point of issue-738's date half: two import lanes into ONE value
+note: model must not disagree about what a date is. The YAML lane already
+note: mapped natively; this pins that the TOML lane now agrees, so the
+note: fixture fails if either lane drifts.
+#]]
+  [in-toml [#
+placed = 2026-08-01
+shipped = 2026-08-02T09:15:00Z
+#]]
+  [out-cx [#
+{placed: 2026-08-01, shipped: 2026-08-02T09:15:00Z}
+#]]
+ ]
+
+ [case id=conv-027-toml-import-unterminated-inline-array-refused level=core
+  [tags conversion toml import negative strict CXER0100 issue-738]
+  [title TOML strict reader — an unterminated inline array is refused, not guessed]
+  [meta [#
+note: RULED 738-2a. This IS issue-738's repro. The old reader folded the
+note: open bracket and the stray token into `{qty: [1, '2 bad']}` at rc=0
+note: — it could not fail at all: every level ended in `or { continue }`
+note: and every reader returned unconditionally.
+#]]
+  [in-toml [#
+qty = [1, 2
+bad
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: TOML — 2:1: `b` after an array value; a `,` or the closing `]` must follow it
+#]]
+ ]
+
+ [case id=conv-028-toml-import-unterminated-inline-table-refused level=core
+  [tags conversion toml import negative strict CXER0100 issue-738]
+  [title TOML strict reader — an unterminated inline table is refused]
+  [in-toml [#
+a = {x = 1
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: TOML — 1:11: an inline table must close on its line (no newlines between its braces)
+#]]
+ ]
+
+ [case id=conv-029-toml-import-stray-line-refused level=core
+  [tags conversion toml import negative strict CXER0100 issue-738]
+  [title TOML strict reader — a line that is neither comment, header, nor pair is refused]
+  [in-toml [#
+a = 1
+bad
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: TOML — 2:4: key `bad` is not followed by `=`
+#]]
+ ]
+
+ [case id=conv-030-toml-import-unterminated-table-header-refused level=core
+  [tags conversion toml import negative strict CXER0100 issue-738]
+  [title TOML strict reader — an unterminated table header is refused]
+  [in-toml [#
+[server
+port = 8080
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: TOML — 1:8: table header `[server` is not closed by `]`
+#]]
+ ]
+
+ [case id=conv-031-toml-import-unterminated-string-refused level=core
+  [tags conversion toml import negative strict CXER0100 issue-738]
+  [title TOML strict reader — an unterminated quoted string is refused]
+  [in-toml [#
+a = "oops
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: TOML — 1:10: unterminated basic string
+#]]
+ ]
+
+ [case id=conv-032-toml-import-duplicate-key-refused level=core
+  [tags conversion toml import negative strict duplicate-key CXER0100 issue-738]
+  [title TOML strict reader — a duplicate key in one table is refused]
+  [meta [#
+note: silently taking the LAST value is the failure mode this refusal
+note: exists for: a config whose two `a =` lines disagree has no single
+note: correct reading, so the reader must not pick one.
+#]]
+  [in-toml [#
+a = 1
+a = 2
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: TOML — 2:1: key `a` is defined twice
+#]]
+ ]
+
+ [case id=conv-033-toml-import-repeated-key-across-aot-entries-is-legal level=core
+  [tags conversion toml import strict duplicate-key array-of-tables issue-738]
+  [title TOML strict reader — the SAME key in two array-of-tables entries is legal, not a duplicate]
+  [meta [#
+note: the boundary of the duplicate-key refusal, and the reason the scope
+note: key carries the array-of-tables ORDINAL: `sku` in two successive
+note: `[[items]]` entries are two different keys, while `sku` twice inside
+note: ONE entry is a duplicate. Without this pin the strictness would
+note: reject ordinary TOML.
+#]]
+  [in-toml [#
+[[items]]
+sku = "WIDGET-1"
+
+[[items]]
+sku = "GADGET-7"
+#]]
+  [out-cx [#
+{items: [{sku: WIDGET-1}, {sku: GADGET-7}]}
+#]]
+ ]
+
+# ── XML strict reader (#1105, audit F1) ─────────────────────────────────
+# The XML import lane refuses what it cannot read — the same conversions.md
+# §6.1 rule the TOML reader above pins. Before #1105 all five of these
+# parsed with RC=0: document-level garbage skipped byte-by-byte, truncation
+# broke out of the content loop at EOF (and the EOF flush was the ONLY
+# reachable autotype path, so a truncated `<c>42` yielded int where the
+# well-formed `<c>42</c>` yields string), and trailing junk vanished.
+
+ [case id=conv-034-xml-import-garbage-refused level=core
+  [tags conversion xml import negative strict CXER0100 issue-1105]
+  [title XML strict reader — document-level character data is refused, not skipped]
+  [in-xml [#
+complete garbage, no angle brackets
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=conv-035-xml-import-truncated-element-refused level=core
+  [tags conversion xml import negative strict truncation CXER0100 issue-1105]
+  [title XML strict reader — EOF inside an element (missing end tag) is refused]
+  [in-xml [#
+<c>42
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=conv-036-xml-import-trailing-garbage-refused level=core
+  [tags conversion xml import negative strict CXER0100 issue-1105]
+  [title XML strict reader — character data after the root element is refused]
+  [in-xml [#
+<r/>trailing garbage
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=conv-037-xml-import-no-root-refused level=core
+  [tags conversion xml import negative strict CXER0100 issue-1105]
+  [title XML strict reader — a document with no root element is refused]
+  [in-xml [#
+<?xml version="1.0"?><!-- prolog only -->
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=conv-038-xml-import-unterminated-end-tag-refused level=core
+  [tags conversion xml import negative strict truncation CXER0100 issue-1105]
+  [title XML strict reader — EOF inside the end tag itself is refused]
+  [in-xml [#
+<c>42</c
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+# ── XML entity / char-ref fidelity (#1107, audit F4+F5) ─────────────────
+# XML 1.0 §3.3.3: attribute values get reference decoding at parse; the five
+# predefined entities and character references in TEXT decode to characters
+# exactly like numeric refs already did. Before #1107 the attr value stayed
+# raw (and double-escaped on re-emit — value CHANGED), and predefined text
+# entities became EntityRefNodes that the #878/ENT-1 emitter rider then
+# space-padded (content CHANGED). Custom `&name;` in TEXT stays an
+# EntityRefNode (entity non-expansion is the deliberate policy, limits.md
+# §3); in an ATTRIBUTE value an undeclared entity is ill-formed → refused.
+
+ [case id=conv-039-xml-import-attr-refs-decode level=core
+  [tags conversion xml import attribute entity char-ref round-trip issue-1107]
+  [title XML attr normalization — char refs and predefined entities decode; round-trip is byte-identical]
+  [in-xml [#
+<r a="q&quot;x&#10;y&lt;z"/>
+#]]
+  [out-cx [#
+[r a='q"x\ny<z']
+#]]
+  [out-xml [#
+<r a="q&quot;x&#10;y&lt;z"/>
+#]]
+ ]
+
+ [case id=conv-040-xml-import-text-predefined-entities-decode level=core
+  [tags conversion xml import text entity char-ref issue-1107]
+  [title XML text content — predefined entities decode to characters, one text run, no injected spaces]
+  [in-xml [#
+<r>q&quot;x&#10;y&lt;z&amp;w</r>
+#]]
+  [out-cx [#
+[r 'q"x\ny<z&w']
+#]]
+ ]
+
+ [case id=conv-041-xml-import-attr-undeclared-entity-refused level=core
+  [tags conversion xml import attribute negative strict CXER0100 issue-1107]
+  [title XML attr normalization — an undeclared entity in an attribute value is refused]
+  [in-xml [#
+<r a="&custom;"/>
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=conv-042-xml-import-attr-bare-ampersand-refused level=core
+  [tags conversion xml import attribute negative strict CXER0100 issue-1107]
+  [title XML attr normalization — a bare `&` in an attribute value is refused (use &amp;)]
+  [in-xml [#
+<r a="a&b"/>
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=conv-043-xml-import-attr-ws-normalizes level=core
+  [tags conversion xml import attribute whitespace issue-1107]
+  [title XML attr normalization — literal tab in an attribute value normalizes to a space (§3.3.3); &#9; stays a tab]
+  [in-xml [#
+<r a="a	b" c="a&#9;b"/>
+#]]
+  [out-cx [#
+[r a='a b' c='a\tb']
+#]]
+ ]
+
+ [; #1112 (audit F11): TOML date and datetime are NATIVE per §0.2's TOML
+    column. The emitter wrote them as quoted strings, so a config laundered
+    through CX downgraded every timestamp's TYPE — parse read it correctly and
+    emit threw it away. ]
+
+ [case id=conv-044-toml-datetime-emits-native level=core
+  [tags conversion toml emit datetime issue-1112]
+  [title offset / local / date / fractional-second temporal values re-emit as TOML literals, not strings]
+  [in-toml [#
+dt = 2024-01-15T10:00:00Z
+date = 2024-01-15
+local = 2024-01-15T10:00:00
+off = 2024-01-15T10:00:00+05:30
+frac = 2024-01-15T10:00:00.123Z
+#]]
+  [out-toml [#
+dt = 2024-01-15T10:00:00Z
+date = 2024-01-15
+local = 2024-01-15T10:00:00
+off = 2024-01-15T10:00:00+05:30
+frac = 2024-01-15T10:00:00.123Z
+#]]
+ ]
+
+ [case id=conv-045-toml-date-shaped-string-stays-a-string level=core
+  [tags conversion toml emit datetime typing issue-1112]
+  [title a STRING that looks like a date keeps its quotes — the native form is for typed values only]
+  [in-toml [#
+s = "2024-01-15"
+#]]
+  [out-toml [#
+s = "2024-01-15"
+#]]
+ ]
+
+ [; #1113 (audit F9): CX floats are finite-only (json.md §4.4). A literal whose
+    magnitude overflows f64 used to import as `+inf.0` at RC=0 — a value CX's
+    own arithmetic says cannot exist. The refusal is the same invariant in
+    every lane; only the code differs (json has its own band). ]
+
+ [case id=conv-046-yaml-float-overflow-refuses level=core
+  [tags conversion yaml import refusal float issue-1113]
+  [title a YAML literal past the finite float range refuses instead of importing as +inf.0]
+  [in-yaml [#
+y: 1e400
+#]]
+  [out-err [#
+outside the finite float range
+#]]
+ ]
+
+ [case id=conv-047-toml-float-overflow-refuses level=core
+  [tags conversion toml import refusal float issue-1113]
+  [title a TOML literal past the finite float range refuses instead of importing as +inf.0]
+  [in-toml [#
+y = 1e400
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: TOML — 1:5: `1e400` is outside the finite float range
+#]]
+ ]
+
+ [; #1120 (audit F13), the ruling-free half: every text codec's CLI refusal now
+    carries a `cx-err:` CODE and a named CLASS. json was the only lane hiding
+    its code — it raises an err VALUE and the value→`!` adapter returned the
+    message alone, dropping the code one frame from the surface — and the XML
+    reader was inconsistent with ITSELF, answering with a code for the #1105
+    refusals and a bare `line:col` for the older ones. Whether the CSV
+    shape becomes the normative codec-contract shape (codec.md §3) is the spec
+    question this does NOT decide. ]
+
+ [case id=conv-049-xml-refusal-shape-is-uniform level=core
+  [tags conversion xml error taxonomy issue-1120]
+  [title the end-tag-mismatch refusal carries code + class + position, the same shape as the truncation refusal]
+  [in-xml [#
+<r><a></r>
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: XML
+#]]
+ ]
+
+ [; #1128 (RULED: CR-5 = a): the LOCATION leg of codec.md §3.1 invariant 4.
+    The TOML reader carried a code and a named class but tracked only a byte
+    offset into the source, so its refusals could not say WHERE — a caller
+    multiplexing formats over one `--from=` surface could point a human at
+    the offending line in three of five lanes. The reader now tracks
+    `line`/`col` the way the XML and YAML readers do, and every refusal it
+    raises prints them. The cases below pin the position, not just the code:
+    a refusal that names line 1 for a fault on line 3 is a regression the
+    old `cx-err:CXER0100`-only pins could not see. ]
+
+ [case id=conv-050-toml-refusal-carries-line-col level=core
+  [tags conversion toml error taxonomy position issue-1128]
+  [title the TOML refusal names the LINE and COLUMN of the fault, several lines in]
+  [meta [#
+note: the fault is on line 3 of 4 — the case a byte offset (or a reader
+note: that always reported the start of the document) gets wrong. `bad`
+note: is a key with no `=` after it; the fault is reported at 3:4, where
+note: the `=` should be (TOML 1.0.0 reader, cx-private#1875).
+#]]
+  [in-toml [#
+[server]
+port = 8080
+bad
+host = "x"
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: TOML — 3:4: key `bad` is not followed by `=`
+#]]
+ ]
+
+ [case id=conv-051-toml-refusal-position-inside-a-multiline-value level=core
+  [tags conversion toml error taxonomy position multiline issue-1128]
+  [title a refusal inside a multi-line array names the CONTINUATION line, not the line the value opened on]
+  [meta [#
+note: the reader joins a bracketed value's continuation lines into one
+note: logical line. It now joins them WITH their newlines and without
+note: trimming, so the absorbed bytes keep their document coordinates:
+note: the unterminated array is reported at 4:4 — one past `  2` on line
+note: 4 — and not at line 2 where `v = [` opened.
+#]]
+  [in-toml [#
+[t]
+v = [
+  1,
+  2
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: TOML — 4:4: unterminated array (no closing `]`)
+#]]
+ ]
+
+ [; #1127 (RULED: CR-4 = a) — the FIRST `[in-json …]` cases in the corpus.
+    Their absence was not an oversight anyone chose: the runner's input map
+    had no json branch and its `else` returned an empty failure list, which
+    the runner counts as a PASS, so a json case could not have been graded
+    even if someone had written one. The map is gone — `in-<fmt>` now
+    resolves through `cx.codec_lookup`, and a section naming no registered
+    text parser fails the case loudly. What made THAT possible is CR-1
+    (#1126): the strict JSON reader is Ring-0, so this cx-only runner reads
+    json through the same registry the CLI and the C ABI read.
+
+    These cases are also the corpus floor D21 states
+    (ledger/matrix_2026_08_30_format_surface.md): every codec with a text
+    parse half carries at least one `in-<fmt>` case. And they fire the
+    extraction gate's `in_json` ABI battery (cx_json_to_cx / _xml / _ast /
+    _json / _yaml / _toml) for the first time — the battery existed and had
+    never had an input, which is the other half of how #1126 stayed
+    invisible. ]
+
+ [case id=conv-052-json-import-value-model level=core
+  [tags conversion json import value-model issue-1127]
+  [title JSON import — the strict reader maps objects, arrays, and every scalar kind onto the CX value model, and the tree emits back as the same JSON]
+  [in-json [#
+{"name": "helm", "port": 8080, "tls": true, "tags": ["a", "b"], "n": null}
+#]]
+  [out-cx [#
+{name: helm, port: 8080, tls: true, tags: ['a', 'b'], n: null}
+#]]
+  [out-json [#
+{"name": "helm", "port": 8080, "tls": true, "tags": ["a", "b"], "n": null}
+#]]
+ ]
+
+ [case id=conv-053-json-refusal-carries-line-col level=core
+  [tags conversion json error taxonomy position issue-1127 issue-1128]
+  [title the JSON refusal names the LINE and COLUMN of the fault, several lines in]
+  [meta [#
+note: the fault is on line 3 — the case a reader that tracked only a byte
+note: offset, or that always reported the start of the document, gets
+note: wrong. `x` is not the start of any JSON value and sits at 3:8.
+#]]
+  [in-json [#
+{
+  "a": 1,
+  "b": x
+}
+#]]
+  [out-err [#
+cx-err:CXER3100 E_JSON_MALFORMED: 3:8: unexpected character "x"
+#]]
+ ]
+
+ [case id=conv-054-json-import-duplicate-key-refused level=core
+  [tags conversion json error duplicate-key position issue-1127]
+  [title a repeated object key is REFUSED with its own code and the position of the SECOND key]
+  [in-json [#
+{
+  "a": 1,
+  "a": 2
+}
+#]]
+  [out-err [#
+cx-err:CXER3106 E_JSON_DUPLICATE_KEY: 3:9: a
+#]]
+ ]
+
+ [case id=conv-055-json-lossless-envelope-import level=core
+  [tags conversion json import lossless envelope sidecar issue-1127]
+  [title the lossless `$tag` envelope imports back to the ELEMENT it came from, sized attribute type included, and re-emits byte-for-byte]
+  [in-json [#
+{"$tag": "server", "$attrs": {"host": "localhost", "port": "8080"}, "$attr-types": {"port": "u16"}, "$children": [{"$tag": "route", "$attrs": {"path": "/a"}}]}
+#]]
+  [out-cx [#
+[server host=localhost port::u16=8080
+  [route path=/a]
+]
+#]]
+  [out-json-lossless [#
+{"$tag": "server", "$attrs": {"host": "localhost", "port": "8080"}, "$attr-types": {"port": "u16"}, "$children": [{"$tag": "route", "$attrs": {"path": "/a"}}]}
+#]]
+ ]
+
+ [; #1126/#1130 (RULED: CR-1, CR-3) — the FIRST `[in-html …]` and `[in-url …]`
+    cases in the corpus, and the last two cells of the D21 floor
+    (ledger/matrix_2026_08_30_format_surface.md): every codec with a text parse
+    half carries at least one `in-<fmt>` case. Like the json cases above they
+    were not merely unwritten — they were unwritable. Both cores lived in the
+    `code` layer and reached the one registry through a runtime OVERLAY, so this
+    cx-only runner (which links `cx` alone) had no html or url parser to grade
+    them with, and the runner's hand-written input map named neither. Both cores
+    are Ring-0 now and both sections resolve through `cx.codec_lookup`.
+
+    ABI-LANE NOTE (updated by #1133, RULED: CR-8): these cases WERE intentional
+    exclusions from the extraction gate's C-ABI probe — include/cx.h exposed no
+    cx_html_*/cx_url_* conversion family, exactly as it exposes no md family, so
+    there was nothing for the battery to call, and their cross-artifact
+    assertion rested on `cx_codec_inventory` (#1130) alone. CR-8 gave the ABI
+    ONE registry-generic entry (`cx_convert`, from-name + to-name + payload),
+    so these inputs now ride the cmp'd transcript like every other format's:
+    the probe converts each to cx and to json through the same registry path
+    the CLI uses. The bespoke families stay frozen and are never extended — the
+    exclusion closed by ADDING the registry-shaped surface, not a tenth family.
+    The extraction gate's ABI-excluded count is 0 as of that wave. ]
+
+ [case id=conv-056-html-import-value-model level=core
+  [tags conversion html import value-model issue-1126 issue-1130]
+  [title HTML import — the tree builder projects the document onto elements, attributes, and mixed content in document order]
+  [meta [#
+note: `html-document` is the synthetic root (html.md §2); attributes become
+note: CX attributes; a `<p>` with text around a child element keeps both, in
+note: order, as the element's items.
+#]]
+  [in-html [#
+<html><body><h1>Helm</h1><p class="lead">Steer <em>true</em>.</p></body></html>
+#]]
+  [out-cx [#
+[html-document
+  [html
+    [body
+      [h1 Helm]
+      [p class=lead 'Steer ' [em 'true'] '.']
+    ]
+  ]
+]
+#]]
+ ]
+
+ [case id=conv-057-html-nesting-guard-refuses level=core
+  [tags conversion html error taxonomy nesting-guard limits issue-1106 issue-1126]
+  [title element nesting past the shared 64 bound is REFUSED in the html error band, not accepted into a tree that overflows its consumers]
+  [meta [#
+note: 65 nested elements — one past the shared bound (#1106). The guard sits
+note: in the READER, at the frame push, because the tokenizer is a byte loop
+note: and the tree builder keeps an explicit stack: nothing overflows while
+note: PARSING. What overflows is every recursive CONSUMER of the tree (the
+note: cx/json/html emitters), and `--from=html` is the untrusted-input
+note: surface. Measured pre-guard on this exact shape: SIGSEGV.
+note: The refusal is band-local (CXER3900, html's own band) like json's depth
+note: refusal, not the CXER0100 `PARSE_ERROR: <FMT>` form xml/yaml/toml take.
+#]]
+  [in-html [#
+<x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x><x>y</x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x></x>
+#]]
+  [out-err [#
+cx-err:CXER3900 E_HTML_PARSE_FAILED: element nesting exceeds limit (64)
+#]]
+ ]
+
+ [case id=conv-058-url-import-component-model level=core
+  [tags conversion url import value-model issue-1126 issue-1130]
+  [title URL import — every present component becomes a named child of the url element, in canonical field order, and absent components are omitted]
+  [in-url [#
+https://user@helm.example.com:8443/a/b?q=1&r=2#frag
+#]]
+  [out-cx [#
+[url
+  [scheme https]
+  [userinfo user]
+  [host helm.example.com]
+  [port '8443']
+  [path /a/b]
+  [query 'q=1&r=2']
+  [fragment frag]
+]
+#]]
+  [out-json [#
+{
+  "url": {
+    "scheme": "https",
+    "userinfo": "user",
+    "host": "helm.example.com",
+    "port": "8443",
+    "path": "/a/b",
+    "query": "q=1&r=2",
+    "fragment": "frag"
+  }
+}
+#]]
+ ]
+
+ [case id=conv-059-url-refusal-carries-its-code level=core
+  [tags conversion url error taxonomy issue-1120 issue-1126]
+  [title a malformed URL refusal reaches the `--from=url` surface with its CXER14xx code intact]
+  [meta [#
+note: the pin that matters is the CODE, not just the message. The url core's
+note: old registry adapter unpacked an err VALUE back into a `!` and returned
+note: the MESSAGE alone, dropping `cx-err:CXER1400` one frame from the surface
+note: — the #1120 shape json exhibited. One conversion, one direction
+note: (RULED: CR-2) makes that structurally impossible; this case is what
+note: notices if it comes back.
+#]]
+  [in-url [#
+http://
+#]]
+  [out-err [#
+cx-err:CXER1400 E_URL_MALFORMED: empty host for scheme http
+#]]
+ ]
+
+ [; #1104: XML 1.0 §3.1 `WFC: Unique Att Spec` is a WELL-FORMEDNESS
+    constraint — "No attribute name may appear more than once in the same
+    start-tag or empty-element tag" — so a conforming processor reports a
+    FATAL error. The reader used to keep BOTH bindings and exit 0, which
+    left two consumers of one document free to disagree about the value
+    (whichever binding their iteration reaches first), and made anything
+    content-addressed over that document inherit the ambiguity. It is also
+    the substrate of the duplicate-`ID` signature-wrapping class #1091's
+    corpus pins as S-8.
+
+    Classification: MALFORMED, not unsupported (#1100) — the input is not
+    XML, so there is nothing for a policy option to turn on. The refusal
+    therefore carries the reader's ONE shape (code + named class + position,
+    the TF-9 contract) and names the repeated attribute.
+
+    BOUNDARY, stated once for the whole family: uniqueness here is per
+    attribute NAME AS WRITTEN, which is the whole of XML 1.0 §3.1. An
+    EXPANDED-name collision reached through two prefixes bound to the same
+    URI (`xmlns:a="u" xmlns:b="u" a:x="1" b:x="2"`) is a Namespaces-in-XML
+    constraint, NOT an XML 1.0 one; this reader resolves namespaces in a
+    post-parse pass, so it is not judged at this position and that input
+    still parses. conv-062 pins that it still parses, so the boundary is a
+    fixture and not a comment. ]
+
+ [case id=conv-060-xml-duplicate-attribute-refused level=core
+  [tags conversion xml error taxonomy well-formedness issue-1104 issue-1091]
+  [title a repeated attribute NAME is a fatal parse error naming the attribute and its position]
+  [meta [#
+note: the fault is on line 3 of 4 — a reader that always named the start of
+note: the document, or the position of the offending VALUE's closing quote,
+note: gets this wrong. The duplicate `y` name starts at 3:14.
+#]]
+  [in-xml [#
+<root>
+  <ok x="1"/>
+  <bad y="1" y="2"/>
+</root>
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: XML — 3:14: duplicate attribute `y` on <bad> (XML 1.0 §3.1 WFC: Unique Att Spec — an attribute name may appear at most once per tag)
+#]]
+ ]
+
+ [case id=conv-061-xml-duplicate-reserved-attribute-refused level=core
+  [tags conversion xml error taxonomy well-formedness reserved issue-1104]
+  [title the RESERVED `cx:`/`xml:` attribute names are covered by the same rule]
+  [meta [#
+note: these names are CONSUMED into element fields rather than pushed onto
+note: the attribute list, so no `find_attr_value` scan over the surviving
+note: attributes could ever have caught a repeat of one. The uniqueness set
+note: is built from the names as READ, before that dispatch.
+#]]
+  [in-xml [#
+<r cx:type="int" cx:type="string">1</r>
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: XML — 1:18: duplicate attribute `cx:type` on <r> (XML 1.0 §3.1 WFC: Unique Att Spec — an attribute name may appear at most once per tag)
+#]]
+ ]
+
+ [case id=conv-062-xml-namespace-expanded-name-collision-still-parses level=core
+  [tags conversion xml namespaces well-formedness boundary issue-1104]
+  [title two prefixes bound to one URI carrying the same local name is NOT the §3.1 rule — it parses]
+  [in-xml [#
+<r xmlns:a="u" xmlns:b="u" a:x="1" b:x="2"/>
+#]]
+  [out-cx [#
+[r xmlns:a=u xmlns:b=u a:x=1 b:x=2]
+#]]
+ ]
+
+ # RULED: SIDEC-1 (L147 = (a), #1585) — the `cx:attr-types` sidecar carries an
+ # entry for an attribute exactly when its image would NOT re-type to its own
+ # type under the XML import's auto-typer (`try_autotype`; an atom image is
+ # never re-typed there), for every type alike. So `100` as a decimal keeps its
+ # entry (it re-reads as an int), `1.50` and `3.0` do not (they re-read as
+ # decimals), a u16 keeps its entry, a duration `5m` and the string `007` do
+ # not, the string `true` and the atom `ok` do; 064 is the round trip — the
+ # omitted entries come back as the types they were. No CX image moves.
+
+ [case id=conv-063-xml-sidecar-carries-only-the-entries-the-auto-typer-needs level=core
+  [tags conversion xml export attr-types sidecar decimal issue-1585 RULED-SIDEC-1]
+  [title the cx:attr-types sidecar names only the attributes whose image would not re-type to their own type]
+  [in-cx [#
+[r a::decimal=100 b::decimal=1.50 c::decimal=3.0 n::u16=7 i=5 s='007' t='true' d=2024-01-15 f=1.5e0 z=:ok w=5m]
+#]]
+  [out-xml [#
+<r a="100" b="1.50" c="3.0" n="7" i="5" s="007" t="true" d="2024-01-15" f="1.5e0" z="ok" w="5m" cx:attr-types="a=decimal n=u16 t=string z=atom"/>
+#]]
+ ]
+
+ [case id=conv-064-xml-sidecar-omitted-entries-round-trip level=core
+  [tags conversion xml import attr-types sidecar round-trip issue-1585 RULED-SIDEC-1]
+  [title the attributes the sidecar no longer names re-read as the types they were]
+  [in-xml [#
+<r a="100" b="1.50" c="3.0" n="7" i="5" s="007" t="true" d="2024-01-15" f="1.5e0" z="ok" w="5m" cx:attr-types="a=decimal n=u16 t=string z=atom"/>
+#]]
+  [out-cx [#
+[r a::decimal=100 b=1.50 c=3.0 n::u16=7 i=5 s='007' t='true' d=2024-01-15 f=1.5e0 z=:ok w::duration=5m]
+#]]
+ ]
+
+ # ── SPECINV-1: declaration-only entries, the lossless flag, source encoding and element-object order ──
+
+ [case id=conv-065-declaration-only-entry-xml-image level=core
+  [tags conversion xml map-decl mss-4 specinv]
+  [title a declaration-only entry rides XML as a cx:entry carrying its declared kind and no value content]
+  [in-cx [#
+[r {k: ::int, j: 1}]
+#]]
+  [out-xml [#
+<r><cx:map><cx:entry cx:key="k" cx:decl-kind="int"/><cx:entry cx:key="j">1</cx:entry></cx:map></r>
+#]]
+ ]
+
+ [case id=conv-066-declaration-only-entry-lossy-json-refuses level=core
+  [tags conversion json lossy map-decl mss-4 specinv]
+  [title lossy JSON has no image for an absent value, so a document holding a declaration-only entry is refused]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [$cx:parse "[r {k: ::int}]"] "json"]
+#]]
+  [out-err [#
+declaration-only map entry `k (::int)` has no lossy json image
+#]]
+ ]
+
+ [case id=conv-067-declaration-only-entry-lossy-yaml-refuses level=core
+  [tags conversion yaml lossy map-decl mss-4 specinv]
+  [title lossy YAML refuses a declaration-only entry the same way]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [$cx:parse "[r {k: ::int}]"] "yaml"]
+#]]
+  [out-err [#
+declaration-only map entry `k (::int)` has no lossy yaml image
+#]]
+ ]
+
+ [case id=conv-068-declaration-only-entry-toml-refuses level=core
+  [tags conversion toml lossy map-decl mss-4 specinv]
+  [title TOML, a lossy-only target, refuses a declaration-only entry]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [$cx:parse "[r {k: ::int}]"] "toml"]
+#]]
+  [out-err [#
+declaration-only map entry `k (::int)` has no lossy toml image
+#]]
+ ]
+
+ [case id=conv-069-lossless-request-to-toml-refuses level=core
+  [tags conversion toml lossless flag fail-loud specinv]
+  [title a lossless request against an emitter that cannot honor it is refused, never a silent no-op]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$toml-emit-with-opts [r a=1] {lossless: true}]
+#]]
+  [out-err [#
+cx-err:CXER0100 message='E_OPERAND_KIND: toml:emit-with-opts does not accept the option `lossless`
+#]]
+ ]
+
+ [case id=conv-070-invalid-utf8-source-refuses level=core
+  [tags conversion encoding utf-8 parse-error specinv]
+  [title CX source is UTF-8; an invalid byte is a parse error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$cx-parse-bytes [$bytes:from-hex "5b6120ff5d"]]
+#]]
+  [out-err [#
+cx-err:CXER0100 message='invalid UTF-8
+#]]
+ ]
+
+ [case id=conv-071-utf16-bom-source-refuses level=core
+  [tags conversion encoding utf-16 bom parse-error specinv]
+  [title a leading UTF-16 byte-order mark is refused as a parse error — the rest of the stream is not UTF-8]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$cx-parse-bytes [$bytes:from-hex "fffe5b0061005d00"]]
+#]]
+  [out-err [#
+cx-err:CXER0100 message='invalid UTF-8
+#]]
+ ]
+
+ [case id=conv-072-utf32-bom-source-refuses level=core
+  [tags conversion encoding utf-32 bom parse-error specinv]
+  [title a leading UTF-32 byte-order mark is refused as a parse error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$cx-parse-bytes [$bytes:from-hex "0000feff0000005b000000610000005d"]]
+#]]
+  [out-err [#
+cx-err:CXER0100 message='invalid UTF-8
+#]]
+ ]
+
+ [case id=conv-073-bom-inside-content-refuses level=core
+  [tags conversion encoding bom parse-error specinv]
+  [title a UTF-8 byte-order mark anywhere but the first bytes of the file is a parse error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$cx-parse-bytes [$bytes:from-hex "5b6120efbbbf785d"]]
+#]]
+  [out-err [#
+cx-err:CXER0100 message='1:8: byte-order mark
+#]]
+ ]
+
+ [case id=conv-074-element-derived-json-object-keeps-source-order level=core
+  [tags conversion json emit key-order element specinv]
+  [title an element-derived JSON object keeps attributes then children in source order, never sorted]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [$cx:parse "[r z=1 a=2 [y 1] [b 2]]"] "json"]
+#]]
+  [out-text [#
+'{\n  "r": {\n    "z": 1,\n    "a": 2,\n    "y": 1,\n    "b": 2\n  }\n}'
+#]]
+ ]
+ [case id=conv-075-compound-key-refuses-at-the-text-boundary level=core
+  [tags conversion json yaml xml toml map-key compound boundary refusal CKEY-1]
+  [title a map holding a compound key refuses by name on every projection whose keys are text — json, yaml, xml, toml — naming the map's path and the key — cx:to-format answers its not-representable CXER4104 carrying E_COMPOUND_KEY_AT_BOUNDARY; cx carries it (CKEY-1)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$cx:to-format {(1, 2): 'a'} "json"]@code, [?match [$cx:to-format {k: {[1, 2]: 'a'}} "json"] [case [err message=$m] ([$present [$str:find $m 'E_COMPOUND_KEY_AT_BOUNDARY']], [$present [$str:find $m '/k']], [$present [$str:find $m '[1, 2]']])] [else 'no refusal']], [$cx:to-format {(1, 2): 'a'} "yaml"]@code, [$cx:to-format {(1, 2): 'a'} "xml"]@code, [$cx:to-format {(1, 2): 'a'} "toml"]@code, [$present [$str:find [$cx:to-format {(1, 2): 'a'} "cx"] '(1, 2): a']])
+#]]
+  [out-text [#
+('cx-err:CXER4104', (true, true, true), 'cx-err:CXER4104', 'cx-err:CXER4104', 'cx-err:CXER4104', true)
+#]]
+ ]
+
+ [case id=conv-076-time-exports-per-format level=core
+  [tags conversion json yaml toml export time issue-1876]
+  [title [#a time of day exports as its hh:mm:ss image — a JSON string (sidecar `time` lossless), a `!!cx:time` YAML scalar (YAML has no time type, cx-private#1890), a TOML local time — and a time-shaped string quotes in YAML and TOML#]]
+  [in-cx [#
+{opens: 09:30:00, at: 23:59:59.5, s: '07:32:00'}
+#]]
+  [out-json [#
+{"opens": "09:30:00", "at": "23:59:59.5", "s": "07:32:00"}
+#]]
+  [out-json-lossless [#
+{"opens": "09:30:00", "at": "23:59:59.5", "s": "07:32:00", "cx:type": {"opens": "time", "at": "time"}}
+#]]
+  [out-yaml [#
+opens: !!cx:time "09:30:00"
+at: !!cx:time "23:59:59.5"
+s: "07:32:00"
+#]]
+  [out-toml [#
+opens = 09:30:00
+at = 23:59:59.5
+s = "07:32:00"
+#]]
+ ]
+ [case id=conv-077-toml-local-time-imports-as-time level=core
+  [tags conversion toml import time issue-1875 issue-1876]
+  [title a TOML local time imports as the time kind — cx-private#1876; it was a string under cx-private#1875 §13 ruling b]
+  [in-toml [#
+t = 07:32:00
+f = 00:32:00.999999
+#]]
+  [out-cx [#
+{t: 07:32:00, f: 00:32:00.999999}
+#]]
+ ]
+ [case id=conv-078-toml-leap-second-local-time-refused level=core
+  [tags conversion toml import time negative strict CXER0100 issue-1876]
+  [title a TOML local time at second 60 is refused — the cx clock has no leap second, as a date-time has none]
+  [in-toml [#
+t = 07:32:60
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: TOML — 1:5: `07:32:60` is not a TOML date, time or date-time
+#]]
+ ]
+ [case id=conv-079-yaml-plain-time-stays-a-string level=core issue='cx-home/cx-private#1890'
+  [tags conversion yaml import time issue-1876 issue-1890]
+  [title [#a plain YAML `hh:mm:ss` stays a string — YAML 1.2's core schema has no time type (cx-private#1890 ruling (a); it read as a time after #1876, YAML Test Suite U9NS); `!!cx:time` reads as the time kind, and a malformed `!!cx:time` payload is refused#]]
+  [in-yaml [#
+a: 07:32:00
+b: "07:32:00"
+c: 7:32:00
+d: !!cx:time "07:32:00"
+e: !!cx:time 23:59:59.5
+#]]
+  [out-cx [#
+{a: '07:32:00', b: '07:32:00', c: '7:32:00', d: 07:32:00, e: 23:59:59.5}
+#]]
+ ]
+ [case id=conv-080-yaml-time-round-trips level=core issue='cx-home/cx-private#1890'
+  [tags conversion yaml import export time issue-1890]
+  [title a cx time and a time-shaped string both survive CX → YAML → CX: the time as `!!cx:time`, the string quoted]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $v {t: 20:03:20, s: '20:03:20'}] ([$cx:to-format $v "yaml"], [= [$cx:from-format [$cx:to-format $v "yaml"] "yaml"] $v])]
+#]]
+  [out-text [#
+('t: !!cx:time "20:03:20"\ns: "20:03:20"', true)
+#]]
+ ]
+ [case id=conv-081-yaml-time-tag-malformed level=core issue='cx-home/cx-private#1890'
+  [tags conversion yaml import time negative issue-1890]
+  [title `!!cx:time` over a payload that is not a time of day is refused, not carried as an unreadable time]
+  [in-yaml [#
+t: !!cx:time "25:00:00"
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: YAML — 1:4: malformed: `!!cx:time` payload `25:00:00` is not a time of day hh:mm:ss[.f]
+#]]
+ ]
+]

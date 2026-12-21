@@ -1,0 +1,135 @@
+# reference/connectors/google-workspace/mock/replay.cx — the replayer of the
+# recorded-responses lane (cx-platform-connector#34). It answers a program's
+# requests from scenario/recorded/<program>.jsonl, in recorded order, with no
+# network: the unit lane "against recorded responses" the umbrella asks for.
+#
+# A request must equal the next exchange in method, path, query and body
+# (exchange.cx's request side, redacted the same way). One that differs is
+# answered 599 with the exchange's number and the first field that differs,
+# and the lane fails on the program's own refusal; /__end__ then says so too.
+#
+#   GET  /__begin__?program=sheets   load sheets.jsonl, the cursor at its first exchange
+#   GET  /__end__                    {program, consumed, total, mismatch}: the lane
+#                                    requires consumed = total and no mismatch
+#   POST /token                      the grant (RFC 7523 §2.1): an assertion is
+#                                    required, its grant_type checked; the answer is
+#                                    a fixed token every API request must carry
+#   GET  /__ping__                   readiness
+#
+# The token exchange is never recorded: at record time it goes to Google
+# directly (the assertion's audience is Google's token URL), and its signature
+# is the run's own key. The mock lane (mock/google.cx) is where an assertion
+# is verified.
+#
+# Run (scenario/replay.sh does this):
+#   GW_PORT=8813 GW_STATE=<dir> GW_RECORD_DIR=scenario/recorded cx --allow-read \
+#     --allow-write --allow-env --allow-net=127.0.0.1:8813 mock/replay.cx
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/json'    as=json]
+[?lib 'cx-stdlib/url'     as=url]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib './exchange.cx'     as=ex]
+
+[?def p-port scope=private impure [effects [env]] [returns int] ()
+  [?let [= $s [?else [$env:var "GW_PORT"] "8813"]]
+    [?match [$str-to-int $s] [case [err] 8813] [else [$str-to-int $s]]]]]
+
+[?def p-state scope=private impure [effects [env]] [returns string] ()
+  [?else [$env:var "GW_STATE"] "/tmp/cx-gw-replay"]]
+
+[?def p-dir scope=private impure [effects [env]] [returns string] ()
+  [?else [$env:var "GW_RECORD_DIR"] "./recorded"]]
+
+[?def p-token scope=private pure [returns string] () "gw-replay-token"]
+
+[?def p-json scope=private pure [returns element] ($status::int $body::string)
+  [response status=$status [headers [header name="Content-Type" value="application/json; charset=UTF-8"]] [body $body]]]
+
+[?def p-read scope=private impure [effects [read] [env]] [returns string] ($name::string $default::string)
+  [?match [$io:read-file [$path:join [$p-state] $name]] [case [err] $default] [else [$str-trim [$io:read-file [$path:join [$p-state] $name]]]]]]
+
+[?def p-int scope=private impure [effects [read] [env]] [returns int] ($name::string)
+  [?match [$str-to-int [$p-read $name "0"]] [case [err] 0] [else [$str-to-int [$p-read $name "0"]]]]]
+
+[?def p-put scope=private impure [effects [write] [env]] [returns null] ($name::string $value::string)
+  [$io:write-file [$path:join [$p-state] $name] $value]]
+
+[?def p-lines scope=private impure [effects [read] [env]] [returns any] ($program::string)
+  [?match [$io:read-file-lines [$path:join [$p-dir] [$concat $program ".jsonl"]]]
+    [case [err] ()]
+    [else [?to-sequence [?for [in $l [$io:read-file-lines [$path:join [$p-dir] [$concat $program ".jsonl"]]]]
+                          [where [not [= [$str-trim $l] ""]]] [yield $l]]]]]]
+
+[?def p-begin scope=private impure [effects [read] [write] [env]] [returns element] ($req)
+  [?let [= $p [$str-trim [$string $req/query-params/program]]]
+        [= $n [$count [$p-lines $p]]]
+    [?if [or [= $p ""] [= $n 0]]
+      [then [$p-json 404 [$json:emit {error: [$concat "no recording for program " $p]}]]]
+      [else [?let [= $_p [$p-put "program" $p]]
+                  [= $_c [$p-put "cursor" "0"]]
+                  [= $_m [$p-put "mismatch" ""]]
+              [$p-json 200 [$json:emit {program: $p, total: $n}]]]]]]]
+
+[?def p-end scope=private impure [effects [read] [env]] [returns element] ()
+  [?let [= $p [$p-read "program" ""]]
+    [$p-json 200 [$json:emit {program: $p, consumed: [$p-int "cursor"], total: [$count [$p-lines $p]], mismatch: [$p-read "mismatch" ""]}]]]]
+
+[?def p-form scope=private pure [returns map] ($text::string)
+  [?reduce [?to-sequence [$str-split $text "&"]]
+    [using [?fn ($m $kv) [?let [= $q [$str-split $kv "="]]
+                           [?if [< [$count $q] 2] [then $m]
+                             [else [$map-put $m [$url:decode [$first $q]] [$url:decode [$nth $q 2]]]]]]]]
+    [init {}]]]
+
+[?def p-mint scope=private pure [returns element] ($req)
+  [?let [= $f [$p-form [$string [$ex:request-body $req]]]]
+    [?if [not [= [?if [$map-contains $f "grant_type"] [then [$map-get $f "grant_type"]] [else ""]] "urn:ietf:params:oauth:grant-type:jwt-bearer"]]
+      [then [$p-json 400 "{\"error\":\"unsupported_grant_type\"}"]]
+      [else [?if [= [?if [$map-contains $f "assertion"] [then [$map-get $f "assertion"]] [else ""]] ""]
+        [then [$p-json 400 "{\"error\":\"invalid_request\",\"error_description\":\"no assertion\"}"]]
+        [else [$p-json 200 [$json:emit {access_token: [$p-token], expires_in: 3599, token_type: "Bearer"}]]]]]]]]
+
+[?def p-authed scope=private pure [returns bool] ($req)
+  [$exists [?for [in $h $req/headers/*]
+             [where [and [= [$strings:lower [$string $h@name]] "authorization"] [= [$string $h@value] [$concat "Bearer " [$p-token]]]]]
+             [yield $h]]]]
+
+[; the first mismatch is the one kept: what follows it is the program reacting to the refusal ]
+[?def p-miss scope=private impure [effects [read] [write] [env]] [returns null] ($why::string)
+  [?if [= [$p-read "mismatch" ""] ""] [then [$p-put "mismatch" $why]] [else null]]]
+
+[?def p-answer scope=private impure [effects [read] [write] [env]] [returns element] ($req)
+  [?let [= $p [$p-read "program" ""]]
+        [= $lines [$p-lines $p]]
+        [= $i [$p-int "cursor"]]
+    [?if [= $p ""] [then [$p-json 599 "{\"error\":\"no program begun (GET /__begin__?program=…)\"}"]]
+      [else [?if [not [$p-authed $req]]
+        [then [$p-json 401 "{\"error\":{\"code\":401,\"message\":\"the replayed token is absent\",\"status\":\"UNAUTHENTICATED\"}}"]]
+        [else [?if [>= $i [$count $lines]]
+          [then [?let [= $why [$concat "exchange " [$concat [$string [+ $i 1]] " is past the recording"]]]
+                      [= $_ [$p-miss $why]]
+                  [$p-json 599 [$json:emit {error: $why}]]]]
+          [else [?let [= $x [$json:parse [$nth $lines [+ $i 1]]]]
+                      [= $field [$ex:differs $x [$ex:request-of $req]]]
+                  [?if [= $field ""]
+                    [then [?let [= $_ [$p-put "cursor" [$string [+ $i 1]]]] [$ex:response-of $x]]]
+                    [else [?let [= $why [$concat "exchange " [$concat [$string [$map-get $x "n"]] [$concat " differs in " $field]]]]
+                                [= $_ [$p-miss $why]]
+                            [$p-json 599 [$json:emit {error: $why}]]]]]]]]]]]]]]
+
+[?http-service on=http port=[$p-port] name="google-workspace-replay"
+  [bind-host "127.0.0.1"]
+  [block true]
+
+  [resource [get "/__ping__"] [$p-json 200 "{\"ok\":true}"]]
+  [resource [get "/__begin__"] [$p-begin $request]]
+  [resource [get "/__end__"] [$p-end]]
+  [resource [post "/token"] [$p-mint $request]]
+  [resource [get "/*"] [$p-answer $request]]
+  [resource [post "/*"] [$p-answer $request]]
+  [resource [patch "/*"] [$p-answer $request]]
+  [resource [put "/*"] [$p-answer $request]]
+  [resource [delete "/*"] [$p-answer $request]]]

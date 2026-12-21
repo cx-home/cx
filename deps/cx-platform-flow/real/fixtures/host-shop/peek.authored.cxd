@@ -1,0 +1,6 @@
+[xap name=shop-host
+  [features [feature name=peek package='peek']]
+  [runtime [journal url='file://@DIR@/j-host-peek' stream=acts]]
+  [docs url='file://@DIR@/flows-peek']
+  [courier every=150ms]
+  [on kind=webhook path="/peek" start="@ADDR@" as=@BINDER@]]

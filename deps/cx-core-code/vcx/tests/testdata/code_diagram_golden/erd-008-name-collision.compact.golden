@@ -1,0 +1,17 @@
+erDiagram
+  team ||--|| user : has
+  project ||--|| user : has
+  org ||--|| team : has
+  org ||--|| project : has
+  org {
+  }
+  team {
+    string name "e.g. alpha"
+  }
+  user {
+    int id "e.g. 1"
+    string name "e.g. alice"
+  }
+  project {
+    string name "e.g. beta"
+  }

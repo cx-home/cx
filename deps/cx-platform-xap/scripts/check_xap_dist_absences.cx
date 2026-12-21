@@ -1,0 +1,129 @@
+# scripts/check_xap_dist_absences.cx — distribution-spec §9 checkable absences.
+#
+# The feature-distribution engine (vcx/xap/stdlib_xap_dist.v) must
+# introduce NO parallel primitive (spec/02-working/
+# xap_feature_distribution_market.md §9, fixture §11.8): every store
+# interaction goes through the store's public dispatcher, signing/verification
+# through crypto/did/vc, and the feature install gate IS the one W1-W6 compose
+# gate. This checker asserts those absences structurally:
+#
+#   1. REQUIRED call surfaces present: store_stdlib_builtin,
+#      xap_compose_builtin, crypto_stdlib_builtin('crypto-ed25519-sign'),
+#      did_stdlib_builtin('did-verify-control'), vc_stdlib_builtin('vc-verify'),
+#      module_loader_scan_directives (the loader's own pass-1 scanner).
+#   2. FORBIDDEN parallel primitives absent: no direct sha256/ed25519 library
+#      imports, no private hashing (cx_text_hash is reached only through the
+#      store's store_doc_hash), no archive formats (zip/tar), no direct
+#      alias-map access (ms.aliases) — aliases go through the store surface.
+#
+# Exit 0 clean; 1 with findings. Wired into the make gate beside the other
+# check_* gates. Run from the repo root:
+#   vcx/target/cx --allow-read --allow-write scripts/check_xap_dist_absences.cx
+# (or: make check-xap-dist-absences)
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/fp'      as=fp]
+
+[?def cat scope=public ($parts) [$strings:join $parts '']]
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def matched scope=public ($m) [> [?else $m@start -1] -1]]
+[?def in-list scope=public ($xs $x)
+  [> [$count [?for [in $y $xs] [where [= $y $x]] [yield $y]]] 0]]
+
+[?let
+  [= $target "vcx/xap/stdlib_xap_dist.v"]
+  [= $src [$io:read-file $target]]
+  [= $lines [$strings:split-lines $src]]
+
+  # Every store op through the guarded dispatcher; the ONE compose gate
+  # (§9 absence 6); signing/verification/attestation = the crypto/did/vc
+  # modules' primitives; def scan = the loader's own pass 1.
+  [= $required (
+    "store_stdlib_builtin",
+    "xap_compose_builtin",
+    "'crypto-ed25519-sign'",
+    "'did-verify-control'",
+    "'vc-verify'",
+    "module_loader_scan_directives")]
+
+  [= $forbidden (
+    [rule pat="import\\s+crypto\\."
+          why="direct crypto library import — sign/verify must go through crypto/did dispatchers"],
+    [rule pat="import\\s+hash"
+          why="direct hash import — content addressing is the store's"],
+    [rule pat="sha256|blake2|keccak"
+          why="inline hash primitive — content addressing is the store's"],
+    [rule pat="\\bzip\\b|\\btarball\\b|\\barchive\\b"
+          why="archive format — a package IS a store subtree (§9 absence 1)"],
+    [rule pat="ms\\.aliases"
+          why="direct alias-map access — aliases go through store-set/get-alias"],
+    [rule pat="\\bnet\\.|http\\.get|socket"
+          why="transport code — distribution introduces no transport (§9 absence 2)"])]
+
+  [= $missing
+    [?for [in $n $required]
+      [where [not [$strings:contains $src $n]]]
+      [yield [$cat ("MISSING required call surface: ", $n)]]]]
+
+  # First match per forbidden pattern, reported at its line (whole-file
+  # prescan first so a clean pattern costs one RE2 pass, not one per line).
+  [= $forb-hits
+    [$fp:flat-map $forbidden [?fn ($r)
+      [?let [= $rx [$re:compile [$string $r@pat]]]
+        [?if [not [$matched [$re:find $rx $src]]]
+          [then ()]
+          [else
+            [?for [in $i [$range 1 [$count $lines]]]
+              [= $m [$re:find $rx $lines[$i]]]
+              [where [$matched $m]]
+              [take 1]
+              [yield [$cat ("FORBIDDEN at stdlib_xap_dist.v:", [$string $i],
+                            ": '", [$re:group $m 0], "' — ", [$string $r@why])]]]]]]]]]
+
+  # §9 absence 10 — NO first-party feature library in this repository. The
+  # standard feature set is authored and published elsewhere, under its own
+  # publisher DID (#1189/SF-1); market/ is §5's worked case and is exactly
+  # three features. Two ways the absence can quietly stop holding, both
+  # checked here: a features/ tree appearing at the root, and a fourth feature
+  # spec appearing under market/ — which would make market/ the de-facto
+  # standard set without anyone deciding that it should be. The three are also
+  # asserted PRESENT: conformance xap-dist 039-044 read them BY PATH, so
+  # removing one deletes the evidence that the market composes through the one
+  # W-gate.
+  [= $market-expected ("catalog.feature.cxd", "commerce.feature.cxd", "entitlement.feature.cxd")]
+  [= $market-actual [?for [in $f [$io:list-dir "market"]]
+                      [where [$strings:ends-with $f ".feature.cxd"]]
+                      [yield $f]]]
+  [= $lib-tree
+    [?if [$io:is-directory "features"]
+      [then ([$cat ("FORBIDDEN: a features/ tree at the repo root — the standard ",
+                    "feature set is published from its own repository under its own ",
+                    "publisher DID (§9 absence 10); this spec ships the mechanism")])]
+      [else ()]]]
+  [= $market-extra
+    [?for [in $f $market-actual]
+      [where [not [$in-list $market-expected $f]]]
+      [yield [$cat ("FORBIDDEN: market/", $f, " — market/ is §5's worked case ",
+                    "(catalog, commerce, entitlement) and is not the standard ",
+                    "feature set (§9 absence 10)")]]]]
+  [= $market-gone
+    [?for [in $f $market-expected]
+      [where [not [$in-list $market-actual $f]]]
+      [yield [$cat ("MISSING: market/", $f, " — §5's worked case; conformance ",
+                    "xap-dist 039-044 read it BY PATH from the repo root")]]]]
+
+  [= $findings [$fp:flat-map ($missing, $forb-hits, $lib-tree, $market-extra, $market-gone)
+                 [?fn ($x) $x]]]
+
+  [?if [> [$count $findings] 0]
+    [then
+      [?let [= $_h [$say [$cat ("check_xap_dist_absences: ",
+                                [$string [$count $findings]], " finding(s)")]]]
+            [= $_l [?for [in $f $findings] [yield [$say [$cat ("  ", $f)]]]]]
+        [$env:exit 1]]]
+    [else
+      [?let [= $_ok [$say "check_xap_dist_absences: clean (§9 absences hold)"]]
+        [$env:exit 0]]]]]

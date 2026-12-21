@@ -1,0 +1,12 @@
+# scenario/describe.cx — discovery is INTROSPECTION, an ordinary operation
+# against the same endpoint, read by the codec's schema reader and bounded by
+# §8 (connector.md §3.11.5). It informs; it never changes the grammar.
+[?lib 'cx-platform/connector' as=connector]
+[?lib '../mock/catalog-host.cx' as=ch]
+[?let [= $h [$ch:host '..' './var' 'http://127.0.0.1:8831']]
+      [= $c [$connector:open $h 'graphql-catalog']]
+      [= $s [$connector:describe $c 'catalog']]
+  [?match $s
+    [case [err @code=$e] [describe refused=[$string $e]]]
+    [else [describe source=$s@source empty=$s@empty types=[$count [?to-sequence $s/type]]
+            [?splice [?for [in $t $s/type] [yield [type name=[$string $t@name] fields=[$count [?to-sequence $t/field]]]]]]]]]]

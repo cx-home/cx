@@ -1,0 +1,152 @@
+[; bench/rowset/guard.cx — row-set performance regression guards
+   (#1080 re compile reuse, #1081 order-by sort, #1082 group-by partition).
+
+   Asserts SCALING SHAPES via in-run ratios, never absolute times, so the
+   guard holds on loaded machines and slow hardware. Each check compares a
+   measured ratio against a bound with wide headroom over the fixed
+   behavior and far under the defect it guards against:
+
+   (a) re:replace — same-length subjects, 0 vs 200 matches: per-call ratio
+       bounded (the defect was ~135x: one full RE2 compile PER MATCH;
+       fixed measures ~8x, the inherent per-match span work);
+       short-subject 0 vs 8 matches bounded near 1x (fixed ~1.0x, defect ~4x).
+   (b) order-by — n=1000 → n=8000 (8x rows): time ratio bounded (the defect
+       was an O(n^2) insertion sort: ~24-30x; merge sort measures ~2-4x).
+   (c) group-by, mostly-distinct keys — same 8x row growth: time ratio
+       bounded (the defect was an O(n*k) linear key scan: ~20x; the
+       hash-assisted partition measures ~4-8x).
+   (d) sigma placement (#1250, RULED 1250-b) — the SAME comprehension with
+       its filter written AFTER a generator it does not need, against the
+       hand-hoisted spelling, at n = 1k / 4k / 16k rows over a 20-item
+       inner source. The two spell the same relation, so the ratio is the
+       cost of building the product the filter throws away: without the
+       placement pass it is the inner source's cardinality (~20x), with it
+       ~1x. Bounded at 4x, which no unplaced run can reach and every
+       placed run clears. Clause order follows READING order, not
+       dependency order, which is why this is the shape that matters and
+       a two-generator equality join is not: a join predicate depends on
+       both generators, so the dependency floor stops it — correctly.
+
+   Run: cx --allow-clock bench/rowset/guard.cx
+   Last value is [guards ...]; any failed guard is an [err] child, which
+   propagates out of the constructed element → exit 1 (errors are values). ]
+
+[?lib 'cx-stdlib/re' as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/math' as=math]
+
+[?const non-digits-re [$re:compile '[^0-9]']]
+
+[?def ratio ($a::decimal $b::decimal)
+  [; floor the denominator at 0.5 ms so clock jitter on a near-zero base
+     can never fabricate a huge ratio ]
+  [?let [= $floored [?if [< $b 0.5] [then 0.5] [else $b]]]
+    [$math:div-decimal $a $floored {precision: 4, mode: :half-up}]]]
+
+[?def guard ($name::string $r::decimal $bound::decimal)
+  [?if [< $r $bound]
+    [then [guard name=$name ok=true ratio=$r bound=$bound]]
+    [else [err code=cx-err:CXER9999
+               message='bench guard FAILED: ratio exceeded bound'
+               [guard name=$name ok=false ratio=$r bound=$bound]]]]]
+
+[?def make-rows ($n)
+  [?for [in $i [$range 0 $n]]
+    [yield {k: [% [+ [* $i 7919] 13] $n], v: $i}]]]
+
+[; sigma-placement pair (#1250): one relation, two clause orders. The key
+   modulus is FIXED so selectivity does not drift with n. ]
+[?def sigma-rows ($n)
+  [?to-array [?for [in $i [$range 0 $n]] [yield {k: [% $i 97], v: $i}]]]]
+
+[?def sigma-late ($rows $inner)
+  [$count [?for [in $r $rows] [in $s $inner] [where [= $r.k 5]] [yield $r.v]]]]
+
+[?def sigma-early ($rows $inner)
+  [$count [?for [in $r $rows] [where [= $r.k 5]] [in $s $inner] [yield $r.v]]]]
+
+[?def run impure ()
+  [?let
+    [= $n-re 400]
+    [= $letters [$strings:repeat 'abcdefghij' 20]]
+    [= $digits  [$strings:repeat '0123456789' 20]]
+    [; warmup — compile cache + heap ]
+    [= $_w1 [$re:replace $non-digits-re $letters '']]
+    [= $rows-small [$make-rows 1000]]
+    [= $rows-big   [$make-rows 8000]]
+    [= $_w2 [$count [?for [in $row $rows-small] [order-by $row.k] [yield $row]]]]
+
+    [= $t0 [$time:instant-now]]
+    [= $a1 [$count [?for [in $i [$range 0 $n-re]] [yield [$re:replace $non-digits-re $digits '']]]]]
+    [= $t1 [$time:instant-now]]
+    [= $a2 [$count [?for [in $i [$range 0 $n-re]] [yield [$re:replace $non-digits-re $letters '']]]]]
+    [= $t2 [$time:instant-now]]
+    [= $a3 [$count [?for [in $i [$range 0 $n-re]] [yield [$re:replace $non-digits-re '12345678' '']]]]]
+    [= $t3 [$time:instant-now]]
+    [= $a4 [$count [?for [in $i [$range 0 $n-re]] [yield [$re:replace $non-digits-re 'abcdefgh' '']]]]]
+    [= $t4 [$time:instant-now]]
+    [= $re-long-0   [/ [- $t1 $t0] 1000000.0]]
+    [= $re-long-200 [/ [- $t2 $t1] 1000000.0]]
+    [= $re-short-0  [/ [- $t3 $t2] 1000000.0]]
+    [= $re-short-8  [/ [- $t4 $t3] 1000000.0]]
+
+    [= $s0 [$time:instant-now]]
+    [= $b1 [$count [?for [in $row $rows-small] [order-by $row.k] [yield $row]]]]
+    [= $s1 [$time:instant-now]]
+    [= $b2 [$count [?for [in $row $rows-big] [order-by $row.k] [yield $row]]]]
+    [= $s2 [$time:instant-now]]
+    [= $sort-small [/ [- $s1 $s0] 1000000.0]]
+    [= $sort-big   [/ [- $s2 $s1] 1000000.0]]
+
+    [= $g0 [$time:instant-now]]
+    [= $c1 [$count [?for [in $row $rows-small] [group-by $row.k] [yield $key]]]]
+    [= $g1 [$time:instant-now]]
+    [= $c2 [$count [?for [in $row $rows-big] [group-by $row.k] [yield $key]]]]
+    [= $g2 [$time:instant-now]]
+    [= $group-small [/ [- $g1 $g0] 1000000.0]]
+    [= $group-big   [/ [- $g2 $g1] 1000000.0]]
+
+    [; (d) sigma placement — late vs hand-hoisted, same relation. ]
+    [= $sig-inner [?to-array [?for [in $i [$range 1 20]] [yield $i]]]]
+    [= $sig-1k  [$sigma-rows 1000]]
+    [= $sig-4k  [$sigma-rows 4000]]
+    [= $sig-16k [$sigma-rows 16000]]
+    [= $_w3 [$sigma-early $sig-1k $sig-inner]]
+
+    [= $q0 [$time:instant-now]]
+    [= $late-1k  [$sigma-late  $sig-1k  $sig-inner]]
+    [= $q1 [$time:instant-now]]
+    [= $early-1k [$sigma-early $sig-1k  $sig-inner]]
+    [= $q2 [$time:instant-now]]
+    [= $late-4k  [$sigma-late  $sig-4k  $sig-inner]]
+    [= $q3 [$time:instant-now]]
+    [= $early-4k [$sigma-early $sig-4k  $sig-inner]]
+    [= $q4 [$time:instant-now]]
+    [= $late-16k  [$sigma-late  $sig-16k $sig-inner]]
+    [= $q5 [$time:instant-now]]
+    [= $early-16k [$sigma-early $sig-16k $sig-inner]]
+    [= $q6 [$time:instant-now]]
+    [= $sig-late-1k   [/ [- $q1 $q0] 1000000.0]]
+    [= $sig-early-1k  [/ [- $q2 $q1] 1000000.0]]
+    [= $sig-late-4k   [/ [- $q3 $q2] 1000000.0]]
+    [= $sig-early-4k  [/ [- $q4 $q3] 1000000.0]]
+    [= $sig-late-16k  [/ [- $q5 $q4] 1000000.0]]
+    [= $sig-early-16k [/ [- $q6 $q5] 1000000.0]]
+
+    [guards
+      [$guard 're-replace-matchcount-200-long' [$ratio $re-long-200 $re-long-0] 25.0]
+      [$guard 're-replace-matchcount-8-short'  [$ratio $re-short-8 $re-short-0] 5.0]
+      [$guard 'order-by-8x-rows'               [$ratio $sort-big $sort-small] 24.0]
+      [$guard 'group-by-8x-distinct-keys'      [$ratio $group-big $group-small] 24.0]
+      [$guard 'sigma-placement-late-vs-hoisted-1k'  [$ratio $sig-late-1k  $sig-early-1k]  4.0]
+      [$guard 'sigma-placement-late-vs-hoisted-4k'  [$ratio $sig-late-4k  $sig-early-4k]  4.0]
+      [$guard 'sigma-placement-late-vs-hoisted-16k' [$ratio $sig-late-16k $sig-early-16k] 4.0]
+      [sigma-answers n1k-late=$late-1k n1k-early=$early-1k
+                     n4k-late=$late-4k n4k-early=$early-4k
+                     n16k-late=$late-16k n16k-early=$early-16k]
+      [sigma-ms n1k-late=$sig-late-1k n1k-early=$sig-early-1k
+                n4k-late=$sig-late-4k n4k-early=$sig-early-4k
+                n16k-late=$sig-late-16k n16k-early=$sig-early-16k]]]]
+
+[$run]

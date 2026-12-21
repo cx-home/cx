@@ -1,0 +1,197 @@
+[; cx-stdlib/scim — SCIM 2.0 provisioning semantics
+   (spec/03-approved/stdlib/scim.md; RULED: C-0…C-8 plus C-2a/C-3a/C-8a, #1092).
+
+   Bodies bottom out in native scim-* primitives (vcx/code/stdlib_scim.v).
+
+   This is the SEMANTICS half, not a mounted service (C-1, confirmed by
+   the owner before implementation). Routing /Users and /Groups is a short
+   [?http-service] and it is where a deployment wants control — its auth,
+   its tenancy, its paths. What every SaaS built on CX would otherwise
+   reimplement subtly wrong is RFC 7644 §3.5.2 PATCH over multi-valued
+   attributes with value-filter paths, the §3.4.2.2 filter grammar, and
+   the canonical resource shapes. That is what is here, and nothing else.
+
+   Every verb is PURE: no I/O, no clock, no capability. Bearer-token auth
+   is crypto §3.10 plus session (C-5), not a second door to the same room.
+
+   Resources are ordinary CX maps and multi-valued attributes are ARRAYS,
+   because that is exactly what cx-stdlib/json `parse` yields — so a
+   feature translates NOTHING between the wire and these verbs. ]
+
+[; §5 the filter grammar — the WHOLE of RFC 7644 §3.4.2.2 (C-4) ]
+[?def parse-filter scope=public pure [returns element] ($filter::string)                            [$scim-parse-filter $filter]]
+[?def match-filter scope=public pure [returns bool]    ($resource::map $filter::element $opts::map {}) [$scim-match-filter $resource $filter $opts]]
+[?def parse-path   scope=public pure [returns element] ($path::string)                              [$scim-parse-path $path]]
+
+[; §4 PATCH — the crown jewel (C-3); the whole request body, not a bare
+   operation list (C-3a) ]
+[?def apply-patch scope=public pure [returns map] ($resource::map $patch::map $opts::map {}) [$scim-apply-patch $resource $patch $opts]]
+
+[; §3 validate returns the VALIDATED RESOURCE, never a boolean (C-8a) ]
+[?def validate scope=public pure [returns map] ($resource::map $opts::map {}) [$scim-validate $resource $opts]]
+
+[; §6 discovery — schemas are DATA (C-6) ]
+[?def schemas                 scope=public pure [returns [sequence map]] ($opts::map {}) [$scim-schemas $opts]]
+[?def resource-types          scope=public pure [returns [sequence map]] ($opts::map {}) [$scim-resource-types $opts]]
+[?def service-provider-config scope=public pure [returns map]            ($opts::map {}) [$scim-service-provider-config $opts]]
+
+[; §3.9 attribute projection — the `returned` characteristic decides what a
+   request may narrow, and `never` is not narrowable in either direction
+   (RULED: 1103-a) ]
+[?def project scope=public pure [returns map] ($resource::map $opts::map {}) [$scim-project $resource $opts]]
+
+[; §7.1 envelopes — the shapes SCIM already specifies (C-8) ]
+[?def list-response scope=public pure [returns map] ($resources::[sequence map] $opts::map {}) [$scim-list-response $resources $opts]]
+[?def error         scope=public pure [returns map] ($code::string $detail::string)                [$scim-error $code $detail]]
+
+[; §5 `meta` — `version` is the canonical resource's content hash, quoted
+   per RFC 7232, and the RFC 7232 preconditions are answered at the VERB
+   level so the mount owns only the 412/304 status (RULED: 1406-b) ]
+[?def version      scope=public pure [returns string] ($resource::map)                  [$scim-version $resource]]
+[?def stamp        scope=public pure [returns map]    ($resource::map $opts::map {})    [$scim-stamp $resource $opts]]
+[?def precondition scope=public pure [returns map]    ($resource::map $opts::map {})    [$scim-precondition $resource $opts]]
+
+[; §5 DELETE is ANSWERED — hard delete is not offered in v0.18 and
+   `active: false` is the deprovisioning semantic (RULED: 1406-a) ]
+[?def delete scope=public pure [returns map] ($opts::map {}) [$scim-delete $opts]]
+
+[; co-located docs. Every example below is a conformance case in
+   conformance/stdlib/scim.cxd — guide-check enforces that verbatim. ]
+[module-doc name=scim
+  [scope """SCIM 2.0 provisioning semantics — the PROVISIONING half of enterprise SSO, counterpart to cx-stdlib/oidc's login half. It is a pure semantics module, not a mounted service: a feature routes /Users and /Groups itself, with its own bearer check and its own tenancy, and calls these verbs for the part that is identical everywhere and hard everywhere. apply-patch is RFC 7644 section 3.5.2 in full — add appends to a multi-valued attribute and replaces a single-valued one, replace with no path merges, a path may carry a value filter, attribute names and op verbs fold case, removing what is absent is a no-op. parse-filter covers the whole section 3.4.2.2 grammar and returns a walkable element tree rather than a predicate, so a deployment can push a filter into its own store. validate returns the validated resource rather than a boolean beside it. Resources are ordinary CX maps and multi-valued attributes are arrays — exactly what cx-stdlib/json parse yields — so nothing is translated between the wire and these verbs. project narrows a response per RFC 7644 section 3.9, and each attribute's schema returned characteristic outranks the request in both directions — always survives any exclusion, and never leaves no response whatever was asked for, which is why the core password attribute cannot ride a patched echo back to the IdP; list-response projects every member of a page for the same reason. Schemas are VALUES: supplying a custom extension schema in opts is the entire cost of supporting it, projection included. Every verb is pure, so a whole provisioning exchange replays in a fixture."""]]
+[fn-doc name=parse-filter scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Parse an RFC 7644 section 3.4.2.2 filter into a walkable element tree; raises CXER5601 on a malformed filter."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?let [= $f [$scim:parse-filter 'userName eq "bjensen"']]
+  [$concat $f/compare/@op "|" $f/compare/path/@name "|" $f/compare/value]]"""] [expect """'eq|userName|bjensen'"""]]
+]
+[fn-doc name=match-filter scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Answer whether a resource satisfies a parsed filter, honouring each attribute's schema caseExact."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$scim:match-filter [$json:parse '{"userName":"BJensen"}']
+                    [$scim:parse-filter 'userName eq "bjensen"'] {}]"""] [expect """true"""]]
+]
+[fn-doc name=parse-path scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Parse an RFC 7644 section 3.5.2 PATCH path — bare, dotted, or value-filtered — into the same element vocabulary filters use."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[$concat [$scim:parse-path 'userName']/path/@name "|"
+         [$scim:parse-path 'name.familyName']/path/@name "|"
+         [$scim:parse-path 'name.familyName']/path/@sub]"""] [expect """'userName|name|familyName'"""]]
+]
+[fn-doc name=apply-patch scope=public purity=pure
+  [sig """-> map"""]
+  [summary """Apply a whole RFC 7644 PatchOp request to a resource, purely — add appends to a multi-valued attribute and replaces a single-valued one."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:parse '{"userName":"bj","emails":[{"value":"a@x.com","type":"work"}]}']]
+      [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"add","path":"emails","value":[{"value":"b@x.com","type":"home"}]}]}']]
+  [$json:emit [$scim:apply-patch $r $p]]]"""] [expect """'{"emails":[{"type":"work","value":"a@x.com"},{"type":"home","value":"b@x.com"}],"userName":"bj"}'"""]]
+]
+[fn-doc name=validate scope=public purity=pure
+  [sig """-> map"""]
+  [summary """Check a resource against the schemas it declares and return the VALIDATED resource — never a boolean beside an unchecked one."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:validate
+  [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bj","active":true}'] {}]]"""] [expect """'{"active":true,"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bj"}'"""]]
+]
+[fn-doc name=schemas scope=public purity=pure
+  [sig """-> [sequence map]"""]
+  [summary """The RFC 7643 schema resources this module ships — core User, core Group and the enterprise-user extension — as the values everything schema-driven reads."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/strings']
+[$strings:join [?for [in $s [$scim:schemas {}]] [yield [$map:get $s 'id']]] " "]"""] [expect """'urn:ietf:params:scim:schemas:core:2.0:User urn:ietf:params:scim:schemas:core:2.0:Group urn:ietf:params:scim:schemas:extension:enterprise:2.0:User'"""]]
+]
+[fn-doc name=resource-types scope=public purity=pure
+  [sig """-> [sequence map]"""]
+  [summary """The /ResourceTypes discovery documents for User and Group, naming each endpoint and its schema extensions."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/strings']
+[$strings:join [?for [in $t [$scim:resource-types {}]]
+  [yield [$concat [$map:get $t 'id'] "=" [$map:get $t 'endpoint']]]] " "]"""] [expect """'User=/Users Group=/Groups'"""]]
+]
+[fn-doc name=service-provider-config scope=public purity=pure
+  [sig """-> map"""]
+  [summary """The /ServiceProviderConfig document, telling the truth about this module: patch and filter supported, bulk and sort not."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/map']
+[?let [= $c [$scim:service-provider-config {}]]
+  ([$map:get [$map:get $c 'patch'] 'supported'],
+   [$map:get [$map:get $c 'filter'] 'supported'],
+   [$map:get [$map:get $c 'bulk'] 'supported'],
+   [$map:get [$map:get $c 'sort'] 'supported'])]"""] [expect """(true, true, false, false)"""]]
+]
+[fn-doc name=project scope=public purity=pure
+  [sig """-> map"""]
+  [summary """Narrow a response per RFC 7644 section 3.9 — `attributes:` or `excluded-attributes:` in opts — with each attribute's schema `returned` outranking the request: `always` survives any exclusion and `never` leaves no response, whatever was asked for."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $p [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"password","value":"t1meMa$heen"}]}']]
+      [= $r [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2819c223","userName":"bjensen"}']]
+  [$json:emit [$scim:project [$scim:apply-patch $r $p] {}]]]"""] [expect """'{"id":"2819c223","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bjensen"}'"""]]
+]
+[fn-doc name=list-response scope=public purity=pure
+  [sig """-> map"""]
+  [summary """Wrap a page of resources in the SCIM ListResponse envelope, reporting the store's own total rather than the page length."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:list-response ([$json:parse '{"id":"1"}'], [$json:parse '{"id":"2"}']) {}]]"""] [expect """'{"Resources":[{"id":"1"},{"id":"2"}],"itemsPerPage":2,"schemas":["urn:ietf:params:scim:api:messages:2.0:ListResponse"],"startIndex":1,"totalResults":2}'"""]]
+]
+[fn-doc name=version scope=public purity=pure
+  [sig """-> string"""]
+  [summary """The resource's strong entity-tag per RFC 7232 — the canonical content's hash, quoted — so equal content is one version whatever order the keys arrived in and a changed attribute is a different one."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $a [$json:parse '{"userName":"bj","active":true}']]
+      [= $b [$json:parse '{"active":true,"userName":"bj"}']]
+      [= $c [$json:parse '{"userName":"bj","active":false}']]
+  ([= [$scim:version $a] [$scim:version $b]], [= [$scim:version $a] [$scim:version $c]])]"""] [expect """(true, false)"""]]
+]
+[fn-doc name=stamp scope=public purity=pure
+  [sig """-> map"""]
+  [summary """Complete a resource's `meta` — `resourceType`, `location`, `created`/`lastModified` FROM THE STORE RECORD (this module has no clock), and `version` as the strong ETag."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/map']
+[?let [= $r [$json:parse '{"id":"2819c223","userName":"bjensen"}']]
+      [= $s [$scim:stamp $r {'resource-type': 'User', 'base-url': 'https://x.example/scim/v2',
+                             'created': '2026-01-01T00:00:00Z', 'last-modified': '2026-01-02T00:00:00Z'}]]
+      [= $m [$map:get $s 'meta']]
+  ([= [$map:get $m 'resourceType'] 'User'],
+   [= [$map:get $m 'location'] 'https://x.example/scim/v2/Users/2819c223'],
+   [= [$map:get $m 'created'] '2026-01-01T00:00:00Z'],
+   [= [$map:get $m 'lastModified'] '2026-01-02T00:00:00Z'],
+   [= [$map:get $m 'version'] [$scim:version $s]])]"""] [expect """(true, true, true, true, true)"""]]
+]
+[fn-doc name=precondition scope=public purity=pure
+  [sig """-> map"""]
+  [summary """Answer the RFC 7232 preconditions over a resource: `If-Match` refuses a mismatch with CXER5608, `If-None-Match` answers `unchanged`, and a weak validator is declined — the 412/304 status is the mount's."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/map']
+[?let [= $r [$json:parse '{"id":"1","userName":"bj"}']]
+      [= $v [$scim:version $r]]
+      [= $p [$scim:precondition $r {'If-Match': $v}]]
+  ([$map:get $p 'unchanged'], [= [$map:get $p 'version'] $v])]"""] [expect """(false, true)"""]]
+]
+[fn-doc name=delete scope=public purity=pure
+  [sig """-> map"""]
+  [summary """The module's answer to DELETE: a refusal naming `active: false`, because hard delete is not offered in v0.18 and mapping DELETE onto the soft one would make a later GET of a supposedly deleted resource a lie."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?let [= $e [$scim:delete {}]]
+  [$json:emit [$scim:error $e@code $e@message]]]"""] [expect """'{"detail":"scim/delete: DELETE is not offered - deprovision by setting active: false (RFC 7644; RULED: 1406-a)","schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"status":"501"}'"""]]
+]
+[fn-doc name=error scope=public purity=pure
+  [sig """-> map"""]
+  [summary """Project one of this module's errs into the RFC 7644 error object, with the scimType and the STRING status the RFC assigns."""]
+  [example [code """[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[$json:emit [$scim:error 'cx-err:CXER5602' 'no such attribute']]"""] [expect """'{"detail":"no such attribute","schemas":["urn:ietf:params:scim:api:messages:2.0:Error"],"scimType":"invalidPath","status":"400"}'"""]]
+]

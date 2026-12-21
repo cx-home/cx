@@ -645,7 +645,7 @@
 [?def tldr-ids scope=public impure ()
   [?for [in $c [$tldr-clauses]] [yield [$string $c@fixture]]]]
 
-# tldr-md: the axiom (AXIOM-1, the owner's text, verbatim), the lead, the
+# tldr-md: the axiom (AXIOM-1 + AXIOM-2, the owner's text, verbatim), the lead, the
 # standard, then one bullet per clause citing its case.
 [?def tldr-md scope=public impure ()
   [$strings:join (
@@ -946,7 +946,7 @@
       [where [= [?else [$name $k] ""] "site"]] [yield [$string $k@base]]] ""]]
   [= $root [$strings:join [?for [in $k $manifest/*]
       [where [= [?else [$name $k] ""] "site"]] [yield [$string $k@root]]] ""]]
-  [; llms.txt's summary opens on the axiom (AXIOM-1: the owner's text,
+  [; llms.txt's summary opens on the axiom (AXIOM-1 + AXIOM-2: the owner's text,
      verbatim, from docs-src/site/tldr.cxd) and then the manifest's tagline. ]
   [= $tagline [$concat [$tldr-part "axiom"] " "
       [$strings:join [?for [in $k $manifest/*]

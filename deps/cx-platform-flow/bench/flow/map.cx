@@ -1,0 +1,89 @@
+[; bench/flow/map.cx — §9 row 5 (WF-14): a `map` of N items with
+   `max-parallel` 10 — wall time, and what the PARENT stream carries. The
+   parent's cost per item is the quantity §4.12 makes a claim about, so this
+   row reports it as a COUNT and as BYTES: transitions per item and serialized
+   bytes per item, both of which are machine-independent and therefore the
+   half of this step that can be ratcheted. The set comes from a prior step's
+   recorded result, which is how a set enters a run (§4.4).
+
+   SINCE W1-E (RULED: 1265-PC-2) the parent stream also carries the run's
+   SNAPSHOT ANCHORS (§4.11). An anchor is not a per-item cost — there is one
+   every `snapshot-every` positions, whatever N is — so the per-item COUNT
+   rows are computed over the entries that carry transitions, and the
+   anchors are reported beside them as their own count and their own bytes.
+   Folding them into "bytes per item" would make a fixed overhead look like
+   a per-child one, which is the exact confusion §4.12's claim is about. ]
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/env']
+
+[?def bench-unlines impure [effects] ($n=0) [lines-released]]
+[?def bench-lines impure [effects] [compensates bench-unlines] ($n=0)
+  [lines [?splice [?for [in $i [$range 1 $n]]
+    [yield [line [?splice ([$concat "l" [$string $i]])]]]]]]]
+[?def bench-unpick impure [effects] ($line='') [unpicked line=[$string $line]]]
+[?def bench-pick impure [effects] [compensates bench-unpick] ($line='') [picked line=[$string $line]]]
+[?def bench-ship impure [effects] ($order='') [shipped order=[$string $order]]]
+
+[?def map-doc scope=private pure [returns element] ()
+  [$cx:parse "[flow name='batch' [args [order::string] [n::int]] [step name='fetch' [do 'bench/lines' [n $args/n]]] [map name='per-line' over='$steps/fetch/result/lines/line' max-parallel=10 [step name='pick' [do 'bench/pick' [line $item]]]] [step name='ship' pivot=true [do 'bench/ship' [order $args/order]]]]"]]
+
+[?def transition-entries scope=private pure [returns any] ($ens)
+  [?to-sequence [?for [in $en $ens]
+    [where [> [$count [$cx:select $en "//flow-transition"]] 0]]
+    [yield $en]]]]
+
+[?def anchor-entries scope=private pure [returns any] ($ens)
+  [?to-sequence [?for [in $en $ens]
+    [where [> [$count [$cx:select $en "//flow-snapshot"]] 0]]
+    [yield $en]]]]
+
+[?def transitions-in scope=private pure [returns any] ($ens)
+  [?to-sequence [?for [in $en $ens] [yield [$cx:select $en "//flow-transition"]]]]]
+
+[?def bytes-of scope=private pure [returns int] ($acc::int $ens)
+  [?if [$empty $ens] [then $acc]
+    [else [$bytes-of [+ $acc [$str-length [$cx:serialize [$first $ens]]]] [$tail $ens]]]]]
+
+[?def map-rows scope=private impure [returns any] ($e $items::int)
+  [?let [= $s [$store:open [$concat "mem://bench-flow-map-" [$string $items]]]]
+    [= $j [$journal:attach $s "acme"]]
+    [= $doc [$map-doc]]
+    [= $stream [$concat "bench:map" [$string $items]]]
+    [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:c1"
+           nonce: [$concat "map" [$string $items]] stream: $stream}]
+    [= $t0 [$time-monotonic-now]]
+    [= $r [$flow:start $j $doc [args [order "o"] [n $items]] $o]]
+    [= $t1 [$time-monotonic-now]]
+    [= $ens [$journal:since $j 1 $stream]]
+    [= $tens [$transition-entries $ens]]
+    [= $aens [$anchor-entries $ens]]
+    [= $pts [$count [$transitions-in $tens]]]
+    [= $pbytes [$bytes-of 0 $tens]]
+    [bench [row name="map-wall-time" items=$items max-parallel=10 status=$r@status
+                done=[$string [$first $r/map/@done]] ns=[- $t1 $t0]]
+           [row name="map-parent-stream" items=$items transitions=$pts
+                entries=[$count $tens]
+                bytes=$pbytes
+                anchors=[$count $aens] anchor-bytes=[$bytes-of 0 $aens]
+                transitions-per-item=[$div $pts $items] bytes-per-item=[$div $pbytes $items]]]]]
+
+[; §11's 1 000-item map is W1-E's EXIT ROW (RULED: 1265-PC-2) and it is
+   REACHED — 574 s on the first measurement of the anchored reader, against a
+   cold-read extrapolation near half an hour
+   (ledger/bench_flow_w1e_anchored_reader_2026_09_06.md). Ten minutes is too
+   long for the step a developer runs, so it is opt-in behind
+   CX_FLOW_BENCH_LONG=1, exactly as latency.cx's 10⁵ row is. Opt-in is not
+   unmeasured: the ledger carries the number and the ratchet carries its
+   ceiling. ]
+[?def long-rows scope=private impure [returns any] ($e)
+  [?if [= [$env:var-or-default "CX_FLOW_BENCH_LONG" "0"] "1"]
+    [then ([$map-rows $e 1000 ])]
+    [else ()]]]
+
+[?let [= $e [resolver
+  [act name='bench/lines' resolved='sha2-256:11' compensates='bench/unlines' [fn $bench-lines]]
+  [act name='bench/pick'  resolved='sha2-256:22' compensates='bench/unpick'  [fn $bench-pick]]
+  [act name='bench/ship'  resolved='sha2-256:33' [fn $bench-ship]]]]
+  [bench [$map-rows $e 40] [$map-rows $e 200] [?splice [$long-rows $e]]]]

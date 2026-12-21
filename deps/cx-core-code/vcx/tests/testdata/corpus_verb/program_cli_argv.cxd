@@ -1,0 +1,42 @@
+[test-suite name=corpus-verb-program-cli-argv ring=1
+
+ [# #1636 (RULED: D70 (a1), cx-core-data#47): a PROGRAM case carrying
+    [cli-argv …] (the argv the cx binary runs with, %CODE% bound to the
+    case's [in-code …]) and [exit-code …] (the status it must exit with).
+    The program lane runs the binary and asserts both beside [out-text …];
+    the interim refused the file. The second case is a plain program case. #]
+
+ [case id=corpus-verb-cli-argv-001 level=core
+  [tags corpus-verb cli-argv 1636]
+  [why [#
+Prose for the reader — commentary every lane ignores, never a refusal.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[+ 1 2]
+#]]
+  [cli-argv [#
+-e
+%CODE%
+#]]
+  [out-text [#
+3
+#]]
+  [exit-code [#0#]]
+ ]
+
+ [case id=corpus-verb-cli-argv-002 level=core
+  [tags corpus-verb 1636]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[+ 2 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+]

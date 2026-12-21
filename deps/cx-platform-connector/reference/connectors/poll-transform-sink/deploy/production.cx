@@ -1,0 +1,31 @@
+[; reference/connectors/poll-transform-sink/deploy/production.cx — THE
+   DISTRIBUTED SHAPE (deployment-topology.md §2, §2.1; connector.md §4.6;
+   RULED: COMP-2, 1466-a).
+
+   The declarations are byte-identical to the sandbox's — the same two
+   feature documents, the same flow document, every `[gateway]` DECLARATION
+   unchanged. What moves is a URL, a handle and a carrier: the journal and
+   the store are dialed at a store daemon over XSP (`xsp-seed-env=` names an
+   env var, never a value), the CRM at its production base URL, and the sink
+   at the production order book's handle. The flow runner is `cx flow serve`
+   in its own process (deployment-topology.md §2), which this document does
+   not spell: where the runner runs is not what the flow says. ]
+[deployment name=poll-transform-sink-production
+ [runtime
+  [journal url='cx-store://store.example.test:8443/poll-transform-sink/' stream=acts]
+  [store url='cx-store://store.example.test:8443/poll-transform-sink/'
+         xsp-did='did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j' xsp-seed-env=POLL_TRANSFORM_SINK_SEED]
+  [connectors
+   [connector feature=crm-rest
+     [gateway name=crm-api base-url='https://crm.example.test'
+       [retry max=6 delay=500ms backoff=exponential jitter=decorrelated]
+       [timeout per-attempt=20s]]
+     [tenant name=tenant-north
+       [credential gateway=crm-api handle='handle:crm/production/north-client']]]
+   [connector feature=contact-lines
+     [gateway name=line-store schema=main
+       [retry max=3 delay=250ms backoff=exponential jitter=full]
+       [budget max=1200 per=1m]]
+     [tenant name=tenant-north
+       [credential gateway=line-store handle='handle:orders/production/store']
+       [budget gateway=line-store max=240 per=1m]]]]]]

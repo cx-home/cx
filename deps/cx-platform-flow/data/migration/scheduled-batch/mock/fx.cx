@@ -1,0 +1,21 @@
+[; scheduled-batch/mock/fx.cx — "Ratesly", the fictional FX-rates API the batch reads: an in-tree
+   mock on 127.0.0.1:$FX_PORT. One route, GET /v1/rates?base=EUR, answered only to the bearer
+   API key the batch's deployment holds as a secrets HANDLE (the vendor's own record of it is
+   below). The rates are fixed: the batch's report is reproducible to the byte. ]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?def header-of ($req $name)
+  [todo about=header-of why="what `header-of` answers in the reference app" like=scheduled-batch]]
+
+[?def json-response ($status $text)
+  [todo about=json-response why="what `json-response` answers in the reference app" like=scheduled-batch]]
+
+[?http-service on=http port=[$str:to-int [$env:var-required 'FX_PORT']] name=ratesly
+  [bind-host '127.0.0.1']
+  [block true]
+  [resource [get '/__ping__'] [$json-response 200 '{"ok":true}']]
+  [resource [get '/v1/rates']
+    [?if [not [= [$header-of $request 'Authorization'] 'Bearer rk-acme-0f3c9a']]
+      [then [$json-response 401 '{"error":"invalid_api_key"}']]
+      [else [$json-response 200 '{"items":[{"currency":"EUR","per_eur":1.0,"date":"2026-10-06"},{"currency":"USD","per_eur":1.1,"date":"2026-10-06"},{"currency":"GBP","per_eur":0.85,"date":"2026-10-06"}]}']]]]]

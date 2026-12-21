@@ -1,0 +1,362 @@
+[; cx-platform/smtp — ESMTP submission client and receive server core
+   (spec/03-approved/platform/smtp.md; RULED: 1085-a, 1085-b, #1085).
+
+   Bodies bottom out in native smtp-* primitives: the PURE half in
+   vcx/code/stdlib_smtp.v + stdlib_smtp_server.v, the impure half in
+   vcx/platform/stdlib_smtp_wire.v.
+
+   BOTH HALVES OF ESMTP ON ONE WIRE GRAMMAR — the submission client a CX
+   program sends mail with (RFC 6409) and the receive server core it
+   accepts mail with (RFC 5321 §4). Owning both is the point, not a
+   convenience: a client and a server written against two separate
+   readings of RFC 5321 disagree at exactly the places that matter —
+   line-length limits, dot-stuffing, bare LF, the enhanced-status grammar
+   — and the disagreement is invisible until a third party's mail is
+   silently corrupted. Here there is ONE command/response codec and ONE
+   strictness policy, and #1417's two-process lane drives our client
+   against our server so the agreement is measured per commit.
+
+   Everything that decides MEANING is pure (§3.4, §3.5): what a reply line
+   means, whether a command is well-formed, where a body ends. Everything
+   that touches a socket is impure and does nothing but move octets. That
+   is what makes conformance/platform/smtp.cxd possible — every hostile
+   input in it is a `bytes` argument to `server-step` or `parse-reply`,
+   with no listener, no port and no capability.
+
+   The message is cx-stdlib/email's `[message]`, unchanged and never
+   re-shaped, in BOTH directions; the credential and the SASL framing are
+   cx-stdlib/sasl's. This module introduces no second message value and no
+   authentication element of its own.
+
+   It is NOT a relay: there is no forwarding path at all, so there is
+   nothing to misconfigure into an open relay. `serve` delivers to its
+   handler and the handler is the only onward route (#1414 owns the
+   queue). ]
+
+[; §3.1 — the composite client path. ONE call on purpose: the common way
+   an SMTP client is broken is a FORGOTTEN step — EHLO not re-issued after
+   STARTTLS, AUTH attempted before the upgrade, the SIZE advertisement not
+   checked, QUIT never sent so the server counts a dropped connection
+   against the sender's reputation. $auth is OPTIONAL because MX-to-MX
+   delivery on port 25 never authenticates. ]
+[?def submit scope=public impure [returns element] ($url::string $envelope::element $msg $auth::element {} $opts::map {})
+  [$smtp-submit $url $envelope $msg $auth $opts]]
+
+[; §3.2 — the session path, for a caller sending many messages to one host
+   (#1414's queue drain, a newsletter). There is deliberately NO starttls
+   verb and NO auth verb: a verb a caller can forget to call is a
+   downgrade with a public API, so the upgrade is connect's and
+   authentication is an ARGUMENT to connect, evaluated after it. ]
+[?def connect      scope=public impure [returns element] ($url::string $auth::element {} $opts::map {})          [$smtp-connect $url $auth $opts]]
+[?def send         scope=public impure [returns element] ($session::element $envelope::element $msg $opts::map {}) [$smtp-send $session $envelope $msg $opts]]
+[?def reset        scope=public impure [returns null]    ($session::element)                                      [$smtp-reset $session]]
+[?def quit         scope=public impure [returns null]    ($session::element)                                      [$smtp-quit $session]]
+[?def capabilities scope=public pure   [returns element] ($session::element)                                      [$smtp-capabilities $session]]
+
+[; §3.4 — the pure codec. dot-stuff / dot-unstuff are public deliberately:
+   RFC 5321 §4.5.2 transparency is one of the two places (with CRLF) where
+   a client and a server disagree fatally, so §9 pins the transformation
+   directly rather than only through a session. ]
+[?def parse-reply     scope=public pure [returns element] ($bytes::bytes)                      [$smtp-parse-reply $bytes]]
+[?def format-command  scope=public pure [returns bytes]   ($verb::string $arg::string $opts::map {}) [$smtp-format-command $verb $arg $opts]]
+[?def parse-ehlo      scope=public pure [returns element] ($reply::element)                     [$smtp-parse-ehlo $reply]]
+[?def enhanced-status scope=public pure [returns element] ($reply::element)                     [$smtp-enhanced-status $reply]]
+[?def dot-stuff       scope=public pure [returns bytes]   ($body::bytes)                        [$smtp-dot-stuff $body]]
+[?def dot-unstuff     scope=public pure [returns bytes]   ($body::bytes)                        [$smtp-dot-unstuff $body]]
+
+[; §3.5 — the pure state machine, the module's centre of gravity. Every
+   property §5 asserts is a property of these two functions: the command
+   grammar, the state ordering, the bounds, the strictness, the pipelining
+   discipline. They read no clock (opts.now when a policy needs one),
+   touch no socket and need no capability. ]
+[?def server-init scope=public pure [returns element] ($policy::element $opts::map {}) [$smtp-server-init $policy $opts]]
+[?def server-step scope=public pure [returns element] ($state::element $octets::bytes) [$smtp-server-step $state $octets]]
+
+[; §3.6 — the serve loop, shaped exactly as http.md §3.5's, because a CX
+   programmer who has written an HTTP service should not have to learn a
+   second server idiom. Bind URLs are NET transport URLs (tcp://, tls://),
+   never smtp://: a client URL names a service and a bind URL names a
+   socket. Handler-output validation is FAIL-CLOSED to a 451 defer, never
+   an accept — a permanent failure destroys the message while a temporary
+   one asks the sender to try again, and a handler crash is not evidence
+   that the mail is undeliverable. ]
+[?def serve             scope=public impure [returns element]            ($url::string $handler $opts::map {}) [$smtp-serve $url $handler $opts]]
+[?def listen            scope=public impure [returns element]            ($url::string $opts::map {})          [$smtp-listen $url $opts]]
+[?def accept-iter       scope=public impure [returns [iterator element]] ($server::element)                    [$smtp-accept-iter $server]]
+[?def exchange-delivery scope=public impure [returns element]            ($exchange::element)                  [$smtp-exchange-delivery $exchange]]
+[?def respond           scope=public impure [returns null]               ($exchange::element $verdict::element) [$smtp-respond $exchange $verdict]]
+[?def stop              scope=public impure [returns null]               ($server::element)                    [$smtp-stop $server]]
+
+[; §3.8 the in-process test server (cx-platform-mail#7): loopback, a port the
+   OS picks, cleartext, every message accepted and recorded — what a scenario
+   asserts its mail against, as sftp's and ftp's test servers are. ]
+[?def test-server          scope=public impure [returns element]          ()                   [$smtp-test-server]]
+[?def test-server-messages scope=public impure [returns [sequence element]] ($server::element) [$smtp-test-server-messages $server]]
+[?def test-server-stop     scope=public impure [returns null]             ($server::element)  [$smtp-test-server-stop $server]]
+
+[; §3.9 the mail event sink (cx-platform-mail#7). A [mail-sink …] row names a
+   fabric stream, the events on it to mail (pattern=, the subscription
+   vocabulary), the envelope and the submission URL; pump-sink drains what
+   arrived since the last pump — a consumer group per sink, so each event is
+   mailed once and an outage redelivers rather than loses — renders each to a
+   message, submits it, records a [mail-sent …] entry on the sink's record
+   stream, and acks. A failed submission stops the pump WITHOUT acking, so
+   the event is mailed on the next pump (at-least-once, the fabric
+   contract). Credentials are opts.auth, a [sasl-auth …] whose secret may be
+   a [?secret] handle (sasl.md §2); nothing here stores one. A sched timer or
+   a runner binding is what pumps; the sink is a declared row, not code. ]
+[?def sink--attr pure [returns string] ($el $a::string)
+  [$string [$first [$cx:select $el [$concat "@" $a]]]]]
+
+[; the recipient (cx-platform-mail#10): to= is the row's one address, or
+   `to="@ATTR"` — the address the EVENT names in its attribute ATTR, so an
+   event that concerns a person (a reminder naming the hire's manager, a
+   decision naming its requester) reaches that person through the declared
+   row. A reading, not a mapping: the attribute's value is the address, and
+   an event that carries none is not mailed (sink--to answers ""). ]
+[?def sink--event pure [returns any] ($e)
+  [$first [?to-sequence [?for [in $x $e/event/*] [yield $x]]]]]
+
+[?def sink--to pure [returns string] ($sink $e)
+  [?let [= $to [$sink--attr $sink "to"]]
+    [?if [not [$str-starts-with $to "@"]] [then $to]
+      [else [?let [= $ev [$sink--event $e]]
+              [= $vs [$cx:select $ev $to]]
+        [?if [$exists $vs] [then [$string [$first $vs]]] [else ""]]]]]]]
+
+[?def sink--render pure [returns bytes] ($sink $e $to::string)
+  [?let [= $ev [$sink--event $e]]
+        [= $subj [$concat [$sink--attr $sink "subject"] " — " [$name $ev] " (" [$sink--attr $sink "stream"] " #" [$string $e@seq] ")"]]
+    [$bytes-from-string-utf8
+      [$concat "From: " [$sink--attr $sink "from"] "\r\nTo: " $to
+               "\r\nSubject: " $subj "\r\n\r\n"
+               "stream " [$sink--attr $sink "stream"] " seq " [$string $e@seq]
+               " actor " [$string $e@actor] " at " [$string $e@ts] "\r\n\r\n"
+               [$str-replace [$str-replace [$cx:serialize $ev] "\r\n" "\n"] "\n" "\r\n"] "\r\n"]]]]
+
+[?def pump-sink scope=public impure [returns [sequence element]] ($fabric::element $sink::element $opts::map {})
+  [?let [= $name [$sink--attr $sink "name"]]
+        [= $stream [$sink--attr $sink "stream"]]
+        [= $record [?if [$map-contains $opts "record-stream"] [then [$string [$map-get $opts "record-stream"]]] [else [$concat "mail-sink." $name]]]]
+        [= $who {actor: [$concat "mail-sink:" $name] authority: [?if [$map-contains $opts "authority"] [then [$string [$map-get $opts "authority"]]] [else "mail-sink"]]}]
+        [= $pat [?if [= [$sink--attr $sink "pattern"] ""] [then [?fn ($m) true]] [else [$first [$cx:select $sink "@pattern"]]]]]
+        [= $sub [$fabric-subscribe $fabric $stream $pat {group: [$concat "mail-sink:" $name]}]]
+        [= $max [?if [$map-contains $opts "max"] [then [$map-get $opts "max"]] [else 100]]]
+        [= $es [?receive from=$sub max=$max deadline=0]]
+        [= $auth [?if [$map-contains $opts "auth"] [then [$map-get $opts "auth"]] [else {}]]]
+        [= $sopts [?if [$map-contains $opts "submit"] [then [$map-get $opts "submit"]] [else {}]]]
+    [?reduce $es
+      [using [?fn ($acc $e)
+        [?if [?to-sequence [?for [in $a $acc] [where [= [$name $a] "mail-failed"]] [yield $a]]]
+          [then $acc]
+          [else [?let [= $to [$sink--to $sink $e]]
+            [?if [= $to ""]
+              [then [?let [= $rec [mail-skipped sink=$name stream=$stream seq=$e@seq reason=:no-recipient to=[$sink--attr $sink "to"]]]
+                          [= $_p [$fabric-publish $fabric $record $rec $who]]
+                          [= $_a [$fabric-ack $sub $e@seq]]
+                [?to-sequence [?concat $acc ($rec)]]]]
+              [else [?let [= $r [$smtp-submit [$sink--attr $sink "url"]
+                              [envelope [mail-from [$sink--attr $sink "from"]] [rcpt-to $to]]
+                              [$sink--render $sink $e $to] $auth $sopts]]
+            [?match $r
+              [case [err @code=$c @message=$m]
+                [?to-sequence [?concat $acc ([mail-failed sink=$name stream=$stream seq=$e@seq code=$c message=$m])]]]
+              [else [?if [not [= [$string $r@accepted] "true"]]
+                [then [?to-sequence [?concat $acc ([mail-failed sink=$name stream=$stream seq=$e@seq code="not-accepted"])]]]
+                [else [?let [= $rec [mail-sent sink=$name stream=$stream seq=$e@seq to=$to]]
+                            [= $_p [$fabric-publish $fabric $record $rec $who]]
+                            [= $_a [$fabric-ack $sub $e@seq]]
+                  [?to-sequence [?concat $acc ($rec)]]]]]]]]]]]]]]]
+      [init ()]]]]
+
+[; co-located docs. Every example below is a conformance case in
+   conformance/platform/smtp.cxd — guide-check enforces that, which is what
+   makes a documented example transitively an example that runs green. ]
+[module-doc name=smtp
+  [scope """Both halves of ESMTP on one wire grammar: the submission client a CX program sends mail with (RFC 6409) and the receive server core it accepts mail with (RFC 5321 §4). submit is the supported client path and is one call on purpose, because the common way an SMTP client is broken is a forgotten step — EHLO not re-issued after STARTTLS, AUTH attempted before the upgrade, the SIZE advertisement not checked, QUIT never sent. serve drives a pure ESMTP state machine per connection and hands a handler the parsed envelope and body, taking back accept / defer / reject, with handler faults fail-closed to a temporary 451 rather than an accept. Everything that decides meaning is pure — parse-reply, parse-ehlo, format-command, enhanced-status, dot-stuff, dot-unstuff, server-init, server-step — so an entire hostile SMTP session replays in a fixture with no listener, no port and no capability; everything that touches a socket is impure by net and by nothing else. TLS 1.2+ is required by default and the opt-out is spelled in the policy value, never a boolean; AUTH never crosses an unprotected connection under any setting; bare LF is refused in both directions rather than normalized, because normalizing is how a sender and a receiver come to disagree about where a message ends. The module carries cx-stdlib/email's [message] unchanged and cx-stdlib/sasl's [sasl-auth] credential unchanged, adds exactly one Received: header and modifies nothing else, and has no forwarding path at all — so there is nothing to misconfigure into an open relay."""]]
+
+[fn-doc name=test-server scope=public purity=impure
+  [sig """() -> element"""]
+  [summary """An in-process SMTP server for tests (smtp.md §3.8): loopback, a port the OS picks, cleartext (submit to its url= with {policy: [smtp-policy tls=:none]}), every message accepted (250, id test-N) and recorded. Answers [smtp-test-server handle= port= url=]."""]]
+[fn-doc name=test-server-messages scope=public purity=impure
+  [sig """($server::element) -> [sequence element]"""]
+  [summary """The [delivery …] of every message the test server accepted, in arrival order (smtp.md §3.8)."""]]
+[fn-doc name=test-server-stop scope=public purity=impure
+  [sig """($server::element) -> null"""]
+  [summary """Stop the test server: drain in-flight exchanges and close its listener (smtp.md §3.8)."""]]
+[fn-doc name=pump-sink scope=public purity=impure
+  [sig """($fabric::element $sink::element $opts::map) -> [sequence element]"""]
+  [summary """Drain a [mail-sink name= stream= pattern= from= to= subject= url=] (smtp.md §3.9): the events on its stream since the last pump (a consumer group per sink) are each rendered to a message, submitted, recorded as [mail-sent …] on the sink's record stream and acked; a failed submission answers [mail-failed …], stops the pump and is not acked, so the next pump mails it again. opts: auth (a [sasl-auth …]), submit (submit opts), max, record-stream, authority."""]]
+[fn-doc name=submit scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Dial, greet, EHLO, upgrade, authenticate, send and QUIT in one call, returning [smtp-result accepted= [reply …] [envelope …]] with a per-recipient row for every recipient. Partial acceptance is a value, not an exception."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$smtp:submit "tcp://mx.example:25" [envelope [mail-from "a@b.example"] [rcpt-to "c@d.example"]] [$bytes:from-string-utf8 "Subject: hi\r\n\r\nhello\r\n"]]]
+  [?match $r [case [err] [$string $r@code]] [else "SUBMITTED"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]
+
+[fn-doc name=connect scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Open a session: dial, greeting, EHLO, STARTTLS and the second EHLO, then AUTH when a credential is supplied. There is no starttls verb and no auth verb, so neither can be forgotten."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:connect "tcp://mx.example:25"]]
+  [?match $r [case [err] [$string $r@code]] [else "CONNECTED"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]
+
+[fn-doc name=send scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Send one message on an open session, with a RSET before it so the previous transaction's recipients cannot leak into this one."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$smtp:send [smtp-session handle="0"] [envelope [mail-from "a@b.example"] [rcpt-to "c@d.example"]] [$bytes:from-string-utf8 "x"]]]
+  [?match $r [case [err] [$string $r@code]] [else "SENT"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]
+
+[fn-doc name=reset scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Abort the current transaction on a session with RSET, returning it to the post-EHLO state."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:reset [smtp-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "RESET"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]
+
+[fn-doc name=quit scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Send QUIT and close. Sending it matters: a client that drops the TCP connection instead has the server count it against the sender's reputation."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:quit [smtp-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "CLOSED"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]
+
+[fn-doc name=capabilities scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read the [smtp-caps] a session learned at EHLO time. Pure: a caller branching on PIPELINING does not touch the socket to ask, and cannot hold a second capability list for one connection."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:capabilities [not-a-session]]]
+  [?match $r [case [err] [$string $r@code]] [else "READ"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]
+
+[fn-doc name=parse-reply scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read exactly one complete reply — a single line or a multiline group — out of exactly the octets given. More than one reply, less than one, a mid-group code change or a bare LF are each refused, because each shifts a pipelined group's alignment by one."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$smtp:parse-reply [$bytes:from-string-utf8 "250-mx.example\r\n250 OK queued as ABC\r\n"]]]
+  [probe [code [$string $r@code]] [lines [$strings:join [?for [in $l $r/line] [yield [$string $l]]] "|"]]]]"""] [expect """[probe [code '250'] [lines mx.example|OK queued as ABC]]"""]]
+]
+
+[fn-doc name=format-command scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Build one CRLF-terminated command line, ordering ESMTP parameters deterministically (SIZE, BODY, SMTPUTF8, RET, ENVID on MAIL; NOTIFY, ORCPT on RCPT; then caller extras in input order) so an equal envelope yields byte-identical octets. A CR, LF or NUL in any input is refused rather than escaped."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[probe [ehlo [$bytes:to-string-utf8 [$smtp:format-command "EHLO" "client.example"]]]
+       [quit [$bytes:to-string-utf8 [$smtp:format-command "QUIT" ""]]]
+       [rset [$bytes:to-string-utf8 [$smtp:format-command "RSET" ""]]]
+       [data [$bytes:to-string-utf8 [$smtp:format-command "DATA" ""]]]]"""] [expect """[probe [ehlo 'EHLO client.example\r\n'] [quit 'QUIT\r\n'] [rset 'RSET\r\n'] [data 'DATA\r\n']]"""]]
+]
+
+[fn-doc name=parse-ehlo scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read a 250 EHLO group into [smtp-caps domain= size= [ext name=… …] …]. An extension this module has never heard of is carried verbatim rather than filtered, because filtering is how a client quietly loses the mechanism it should have picked."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $caps [$smtp:parse-ehlo [$smtp:parse-reply [$bytes:from-string-utf8 "250-mx.example\r\n250-size 1000\r\n250 STARTTLS\r\n"]]]]
+  [probe [size [$string $caps@size]] [exts [$strings:join [?for [in $e $caps/ext] [yield [$string $e@name]]] ","]]]]"""] [expect """[probe [size '1000'] [exts 'SIZE,STARTTLS']]"""]]
+]
+
+[fn-doc name=enhanced-status scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Lift RFC 3463's class.subject.detail out of a reply's first text word, or yield the absence channel. 550 5.1.1 (no such user) and 550 5.7.1 (policy) are the same three digits and completely different operational answers."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$smtp:parse-reply [$bytes:from-string-utf8 "550 5.1.1 <c@d.example>: Recipient address rejected: User unknown\r\n"]]]
+      [= $e [$smtp:enhanced-status $r]]
+  [probe [code [$string $e@code]] [class [$string $e@class]] [subject [$string $e@subject]] [detail [$string $e@detail]]
+         [line [$string [$first $r/line]]]]]"""] [expect """[probe [code 5.1.1] [class '5'] [subject '1'] [detail '1'] [line 5.1.1 <c@d.example>: Recipient address rejected: User unknown]]"""]]
+]
+
+[fn-doc name=dot-stuff scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Apply RFC 5321 §4.5.2 transparency: prepend exactly one dot to every line that already begins with one, so a body line that is "." cannot end the message. A bare CR or LF is refused rather than normalized."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$smtp:dot-stuff [$bytes:from-string-utf8 "a\r\n.\r\nb\r\n"]]]"""] [expect """'a\r\n..\r\nb\r\n'"""]]
+]
+
+[fn-doc name=dot-unstuff scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """The exact inverse: remove exactly one leading dot from every line that begins with one. Exactness is the point — a client and a server that disagree about transparency corrupt every message with a dot-led line, silently."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$smtp:dot-unstuff [$bytes:from-string-utf8 "...\r\n....\r\n..x\r\n"]]]"""] [expect """'..\r\n...\r\n.x\r\n'"""]]
+]
+
+[fn-doc name=server-init scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Open a receive session over a [smtp-policy], resolving every bound to its default and rendering them back onto the state so the wall that refuses a peer is readable off the value."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+  [probe [phase [$string $st@phase]] [max-rcpt [$string [$first $st/policy]@max-rcpt]]]]"""] [expect """[probe [phase greeting] [max-rcpt '100']]"""]]
+]
+
+[fn-doc name=server-step scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Fold received octets into the session and return [smtp-step [state …] [reply …] [emit …] [delivery …] action=…]: the new state, the replies to write, their octets, a completed delivery when DATA ended, and the one thing a pure function cannot do — upgrade the socket or close it. Octets may split a line, a literal or a CRLF pair."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none pipelining=false smtputf8=false chunking=false dsn=false]]]
+      [= $r [$smtp:server-step $st [$bytes:from-string-utf8 "HELO client.example\r\n"]]]
+  [probe [action [$string $r@action]] [emit [$bytes:to-string-utf8 $r/emit]]]]"""] [expect """[probe [action continue] [emit '220 mx.test ESMTP ready\r\n250 mx.test\r\n']]"""]]
+]
+
+[fn-doc name=serve scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Bind a listener, drive the pure state machine per connection, and call the handler with each completed [delivery], taking back an [smtp-verdict]. A returned err, a panic, a non-verdict or a code outside its disposition's class all produce 451 4.3.0 and the message is NOT delivered."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:serve "smtp://0.0.0.0:25" [?fn ($d) [smtp-verdict disposition=:accept id="x"]] {block: false}]]
+  [?match $r [case [err] [$string $r@code]] [else "SERVING"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]
+
+[fn-doc name=listen scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Bind a listener and return [smtp-server …] for the low-level loop. Bind URLs are net transport URLs — tcp://0.0.0.0:25 for the MX port, tls://0.0.0.0:465 for implicit-TLS submission."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:listen "smtps://0.0.0.0:465"]]
+  [?match $r [case [err] [$string $r@code]] [else "BOUND"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]
+
+[fn-doc name=accept-iter scope=public purity=impure
+  [sig """-> [iterator element]"""]
+  [summary """Yield one [smtp-exchange] per completed DATA — not per connection, because a connection can carry several messages. Consume it with [?for]; it is a server loop, never fully materialised."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:accept-iter [smtp-server handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "ITERATOR"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]
+
+[fn-doc name=exchange-delivery scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Read the [delivery] off one exchange — the same value serve hands its handler: the peer, the TLS parameters, the authenticated identity, the envelope, the one Received: header, the parsed [message] (email:parse's element, parsed once here) and the raw [body] octets it arrived as."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:exchange-delivery [smtp-exchange handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "READ"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]
+
+[fn-doc name=respond scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Write one verdict and mark the exchange answered. A second respond on one exchange is refused: two answers to one message is a desynchronized pipeline, and it is the caller's fault."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:respond [smtp-exchange handle="0"] [smtp-verdict disposition=:accept id="q1"]]]
+  [?match $r [case [err] [$string $r@code]] [else "ANSWERED"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]
+
+[fn-doc name=stop scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Drain and close: existing sessions finish their current transaction, new connections are answered 421 4.3.2 Service shutting down and closed — which tells a sender to retry elsewhere rather than looking like a network fault."""]
+  [example [code """[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:stop [smtp-server handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "STOPPED"]]]"""] [expect """'cx-err:CXER5710'"""]]
+]

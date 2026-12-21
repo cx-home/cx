@@ -1,0 +1,2 @@
+cx store-operator: E_OPERATOR: CX_STORE_RELEASE (the CxStoreCluster and StatefulSet name) is unset
+exit=2

@@ -1,0 +1,1197 @@
+[test-suite name=random ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/random (spec/03-approved/stdlib/random.md §6).
+
+   Each program imports the bundled module via [?lib 'cx-stdlib/random']
+   (resolver MUST be quoted) then calls [$random:fn args] in the qualified
+ postfix-paren call form. The LAST expression is the rendered
+   result. Determinism: assertions pin only SEEDED outputs (random/from-seed
+   + the -with mirrors, or random/seed + process-global), or structural
+   properties (range membership via a degenerate range, sequence length,
+   error codes). Unseeded / global RNG values are never asserted by literal
+   value.
+
+   The seeded golden values below are produced by xoshiro256++ (§4.1) from
+   the SplitMix64 seed-expansion of the given seed; they are the pinned
+   cross-version / cross-binding reproducibility vector (§6).
+#]]
+
+ [case id=random-001-from-seed-next-int-golden level=core
+  [tags random prng from-seed golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:next-int-with [$random:from-seed 42]]] $r/value]
+#]]
+  [out-text [#
+7510639304993616975
+#]]
+ ]
+
+ [case id=random-002-from-seed-next-int-second level=core
+  [tags random prng from-seed thread golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r1 [$random:next-int-with [$random:from-seed 42]]] [?let [= $r2 [$random:next-int-with $r1/next-generator]] $r2/value]]
+#]]
+  [out-text [#
+2940605065665682376
+#]]
+ ]
+
+ [case id=random-003-from-seed-next-float-golden level=core
+  [tags random prng from-seed float golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:next-float-with [$random:from-seed 42]]] $r/value]
+#]]
+  [out-text [#
+8.143051451229099e-1
+#]]
+ ]
+
+ [case id=random-004-from-seed-next-bool-golden level=core
+  [tags random prng from-seed bool golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:next-bool-with [$random:from-seed 42]]] $r/value]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=random-005-seeded-global-reproducible grant='random' level=core
+  [tags random prng seed global reproducible]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $a [$random:seed 42]] [$random:next-int]]
+#]]
+  [out-text [#
+7510639304993616975
+#]]
+ ]
+
+ [case id=random-006-int-range-degenerate grant='random' level=core
+  [tags random prng int-range edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:int-range 5 5]
+#]]
+  [out-text [#
+5
+#]]
+ ]
+
+ [case id=random-007-int-range-with-degenerate level=core
+  [tags random prng int-range-with edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:int-range-with [$random:from-seed 7] 9 9]] $r/value]
+#]]
+  [out-text [#
+9
+#]]
+ ]
+
+ [case id=random-008-int-range-invalid grant='random' level=core
+  [tags random prng int-range CXER1901]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:int-range 10 5]
+#]]
+  [out-err [#
+cx-err:CXER1901
+#]]
+ ]
+
+ [case id=random-009-int-range-with-invalid level=core
+  [tags random prng int-range-with CXER1901]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:int-range-with [$random:from-seed 1] 10 5]
+#]]
+  [out-err [#
+cx-err:CXER1901
+#]]
+ ]
+
+ [case id=random-010-float-range-degenerate grant='random' level=core
+  [tags random prng float-range edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:float-range 2.5e0 2.5e0]
+#]]
+  [out-text [#
+2.5e0
+#]]
+ ]
+
+ [case id=random-011-choose-singleton grant='random' level=core
+  [tags random prng choose]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:choose ("only")]
+#]]
+  [out-text [#
+only
+#]]
+ ]
+
+ [case id=random-012-choose-empty grant='random' level=core
+  [tags random prng choose CXER1902]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:choose ()]
+#]]
+  [out-err [#
+cx-err:CXER1902
+#]]
+ ]
+
+ [case id=random-013-choose-with-singleton level=core
+  [tags random prng choose-with]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:choose-with [$random:from-seed 3] ("solo")]] $r/value]
+#]]
+  [out-text [#
+solo
+#]]
+ ]
+
+ [case id=random-014-sample-zero grant='random' level=core
+  [tags random prng sample edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:sample (1, 2, 3) 0]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=random-015-sample-too-large grant='random' level=core
+  [tags random prng sample CXER1903]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:sample (1, 2) 5]
+#]]
+  [out-err [#
+cx-err:CXER1903
+#]]
+ ]
+
+ [case id=random-016-shuffle-singleton grant='random' level=core
+  [tags random prng shuffle]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:shuffle (42)]
+#]]
+  [out-text [#
+(42)
+#]]
+ ]
+
+ [case id=random-017-shuffle-with-deterministic level=core
+  [tags random prng shuffle-with deterministic golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:shuffle-with [$random:from-seed 42] (1, 2, 3, 4, 5)]] $r/value]
+#]]
+  [out-text [#
+(4, 3, 1, 5, 2)
+#]]
+ ]
+
+ [case id=random-018-sample-with-deterministic level=core
+  [tags random prng sample-with deterministic golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:sample-with [$random:from-seed 42] (10, 20, 30, 40, 50) 3]] $r/value]
+#]]
+  [out-text [#
+(40, 30, 10)
+#]]
+ ]
+
+ [case id=random-019-crypto-hex-length level=core
+  [tags random crypto crypto-hex length]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$string-length [$random:crypto-hex 8]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=random-020-crypto-hex-length-16 level=core
+  [tags random crypto crypto-hex length]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$string-length [$random:crypto-hex 16]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=random-021-crypto-base64-url-no-padding level=core
+  [tags random crypto crypto-base64-url padding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$contains [$random:crypto-base64-url 32] "="]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=random-022-crypto-int-degenerate level=core
+  [tags random crypto crypto-int edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:crypto-int 7 7]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=random-023-crypto-int-invalid level=core
+  [tags random crypto crypto-int CXER1901]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:crypto-int 9 2]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=random-024-crypto-bytes-negative level=core
+  [tags random crypto crypto-bytes CXER1905]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:crypto-bytes -1]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=random-025-gaussian-zero-stddev grant='random' level=core
+  [tags random distribution gaussian edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gaussian 5.0e0 0.0e0]
+#]]
+  [out-text [#
+5.0e0
+#]]
+ ]
+
+ [case id=random-026-gaussian-with-zero-stddev level=core
+  [tags random distribution gaussian-with edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:gaussian-with [$random:from-seed 11] 3.0e0 0.0e0]] $r/value]
+#]]
+  [out-text [#
+3.0e0
+#]]
+ ]
+
+ [case id=random-027-gaussian-negative-stddev grant='random' level=core
+  [tags random distribution gaussian CXER1905]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gaussian 0.0e0 -1.0e0]
+#]]
+  [out-err [#
+cx-err:CXER1905
+#]]
+ ]
+
+ [case id=random-028-exponential-nonpositive-lambda grant='random' level=core
+  [tags random distribution exponential CXER1905]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:exponential 0.0e0]
+#]]
+  [out-err [#
+cx-err:CXER1905
+#]]
+ ]
+
+ [case id=random-029-poisson-nonpositive-lambda grant='random' level=core
+  [tags random distribution poisson CXER1905]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:poisson -2.0e0]
+#]]
+  [out-err [#
+cx-err:CXER1905
+#]]
+ ]
+
+ [case id=random-030-exponential-with-deterministic level=core
+  [tags random distribution exponential-with golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:exponential-with [$random:from-seed 42] 1.0e0]] $r/value]
+#]]
+  [out-text [#
+1.683650517646569e0
+#]]
+ ]
+
+ [case id=random-031-poisson-with-deterministic level=core
+  [tags random distribution poisson-with golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:poisson-with [$random:from-seed 42] 4.0e0]] $r/value]
+#]]
+  [out-text [#
+6
+#]]
+ ]
+
+ [case id=random-032-choose-weighted-zero-weight-skipped level=core
+  [tags random weighted choose-weighted-with zero-weight]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:choose-weighted-with [$random:from-seed 5] ("a", "b") (0.0e0, 1.0e0)]] $r/value]
+#]]
+  [out-text [#
+b
+#]]
+ ]
+
+ [case id=random-033-choose-weighted-mismatch grant='random' level=core
+  [tags random weighted choose-weighted CXER1904]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:choose-weighted ("a", "b") (1.0e0)]
+#]]
+  [out-err [#
+cx-err:CXER1904
+#]]
+ ]
+
+ [case id=random-034-choose-weighted-negative grant='random' level=core
+  [tags random weighted choose-weighted CXER1905]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:choose-weighted ("a") (-1.0e0)]
+#]]
+  [out-err [#
+cx-err:CXER1905
+#]]
+ ]
+
+ [case id=random-035-choose-weighted-all-zero grant='random' level=core
+  [tags random weighted choose-weighted CXER1905]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:choose-weighted ("a", "b") (0.0e0, 0.0e0)]
+#]]
+  [out-err [#
+cx-err:CXER1905
+#]]
+ ]
+
+ [case id=random-036-sample-weighted-too-large grant='random' level=core
+  [tags random weighted sample-weighted CXER1903]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:sample-weighted ("a", "b") (1.0e0, 0.0e0) 2]
+#]]
+  [out-err [#
+cx-err:CXER1903
+#]]
+ ]
+
+ [case id=random-037-next-floats-shape grant='random' level=core
+  [tags random vectorized next-floats length]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$count [$random:next-floats 5]]
+#]]
+  [out-text [#
+5
+#]]
+ ]
+
+ [case id=random-038-next-ints-shape grant='random' level=core
+  [tags random vectorized next-ints length]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$count [$random:next-ints 7]]
+#]]
+  [out-text [#
+7
+#]]
+ ]
+
+ [case id=random-039-next-floats-empty grant='random' level=core
+  [tags random vectorized next-floats edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:next-floats 0]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=random-040-next-floats-negative grant='random' level=core
+  [tags random vectorized next-floats CXER1905]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:next-floats -1]
+#]]
+  [out-err [#
+cx-err:CXER1905
+#]]
+ ]
+
+ [case id=random-041-next-ints-negative grant='random' level=core
+  [tags random vectorized next-ints CXER1905]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:next-ints -3]
+#]]
+  [out-err [#
+cx-err:CXER1905
+#]]
+ ]
+
+ [case id=random-042-vectorized-equals-scalar level=core
+  [tags random vectorized next-floats-with parity golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:next-floats-with [$random:from-seed 42] 3]] $r/value]
+#]]
+  [out-text [#
+(8.143051451229099e-1, 3.188210400616611e-1, 9.838941681774888e-1)
+#]]
+ ]
+
+ [case id=random-043-next-ints-with-deterministic level=core
+  [tags random vectorized next-ints-with golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:next-ints-with [$random:from-seed 42] 3]] $r/value]
+#]]
+  [out-text [#
+(7510639304993616975, 2940605065665682376, 9074821957992740550)
+#]]
+ ]
+
+ [case id=random-044-shuffle-with-preserves-count level=core
+  [tags random prng shuffle-with permutation]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:shuffle-with [$random:from-seed 99] (1, 2, 3)]] [$count $r/value]]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=random-045-sample-weighted-with-count level=core
+  [tags random weighted sample-weighted-with]
+  [doc [# The weights are floats (weights::[sequence float]); written 1.0 they were decimals,
+the verb refused them, and the old reading of $r/value over that err as () counted 0 —
+the count case passed on a refusal (cx-core-code#56). #]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:sample-weighted-with [$random:from-seed 42] ("a", "b", "c") (1.0e0, 1.0e0, 1.0e0) 2]] [$count $r/value]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=random-046-crypto-token-urlsafe-no-padding level=core
+  [tags random crypto crypto-token-urlsafe padding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$contains [$random:crypto-token-urlsafe 32] "="]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=random-047-crypto-token-urlsafe-negative level=core
+  [tags random crypto crypto-token-urlsafe CXER1905]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:crypto-token-urlsafe -1]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=random-048-float-range-with-degenerate level=core
+  [tags random prng float-range-with edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $r [$random:float-range-with [$random:from-seed 7] 2.5e0 2.5e0]] $r/value]
+#]]
+  [out-text [#
+2.5e0
+#]]
+ ]
+
+ # TODO(spec pinned; impl pending): §5 now names all four range builtins
+ # (int-range, int-range-with, float-range, float-range-with) plus crypto-int
+ # for CXER1901 on lo > hi. This case asserts that now-required error for
+ # float-range-with; gate stays advisory until the (currently unimplemented)
+ # module raises it.
+ [case id=random-049-float-range-with-invalid level=core
+  [tags random prng float-range-with CXER1901]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:float-range-with [$random:from-seed 1] 9.0e0 2.0e0]
+#]]
+  [out-err [#
+cx-err:CXER1901
+#]]
+ ]
+
+ # random-050 pins the STRICTNESS rule and is correct: `0.0` is a decimal
+ # literal, and ordered comparison refuses to mix it with the float
+ # next-float returns. Keeping it — that refusal is worth a fixture.
+ #
+ # What was wrong (#998's sweep) is that stdlib/random.cx's fn-doc for
+ # next-float showed THIS code and advertised `true`. It does not print `true`;
+ # it raises. The doc-backing gate passed it anyway, because that gate only
+ # requires the [expect] text to appear VERBATIM somewhere in this file — and
+ # `true` appears all over it. So the example was backed by a row that pins the
+ # OPPOSITE outcome. The range property the doc means to show is random-050a
+ # below, with float literals on both sides, and the fn-doc points there now.
+ [case id=random-050-next-float-range grant='random' level=core
+  [tags random prng next-float range property seeded]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $a [$random:seed 42]] [= $f [$random:next-float]] [and [>= $f 0.0] [< $f 1.0]]]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='[>=] operand is not a single numeric scalar (got a decimal-typed scalar); ordered comparison is strict — convert with [cast $s :int] / [cast $s :float]' at='2:65']
+#]]
+ ]
+
+ [case id=random-050a-next-float-range-float-literals grant='random' level=core
+  [tags random prng next-float range property seeded fn-doc-backing]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $a [$random:seed 42]] [= $f [$random:next-float]] [and [>= $f 0.0e0] [< $f 1.0e0]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=random-051-next-bool-is-bool grant='random' level=core
+  [tags random prng next-bool property seeded]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $a [$random:seed 42]] [= $b [$random:next-bool]] [or [= $b true] [= $b false]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+ [case id=random-052-crypto-hex-length-granted level=core gate=enforced grant='random'
+  [tags random crypto-hex length granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$string-length [$random:crypto-hex 8]]
+#]]
+  [out-text [#
+16
+#]]
+ ]
+
+ [case id=random-053-crypto-bytes-length-granted level=core gate=enforced grant='random'
+  [tags random crypto-bytes length granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$random:crypto-bytes 16]]
+#]]
+  [out-text [#
+16
+#]]
+ ]
+
+ [case id=random-054-crypto-int-singleton-granted level=core gate=enforced grant='random'
+  [tags random crypto-int range granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:crypto-int 7 7]
+#]]
+  [out-text [#
+7
+#]]
+ ]
+
+ [case id=random-055-crypto-base64-url-unpadded-granted level=core gate=enforced grant='random'
+  [tags random crypto-base64-url padding granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$contains [$random:crypto-base64-url 32] "="]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=random-056-crypto-token-urlsafe-unpadded-granted level=core gate=enforced grant='random'
+  [tags random crypto-token-urlsafe padding granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$contains [$random:crypto-token-urlsafe 32] "="]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=random-057-handle-gen-int-golden level=core
+  [tags random prng handle new gen-int golden]
+  [doc [# §3.7 parity invariant: [$random:new 42] + gen-int computes the SAME
+     golden value as from-seed(42) + next-int-with — one seed→sequence mapping
+     across all three generator forms. #]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-int [$random:new 42]]
+#]]
+  [out-text [#
+7510639304993616975
+#]]
+ ]
+
+ [case id=random-058-handle-streams-are-independent level=core
+  [tags random prng handle independence]
+  [doc [# two handles from one seed advance independently: interleaved draws on
+     $a never perturb $b's sequence (the #625 worker-corpus failure mode). #]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $a [$random:new 7]]
+      [= $b [$random:new 7]]
+      [= $a1 [$random:gen-int $a]]
+      [= $a2 [$random:gen-int $a]]
+      [= $b1 [$random:gen-int $b]]
+  [and [= $a1 $b1] [not [= $a1 $a2]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=random-059-thread-seed-then-draw-golden grant='random' level=core
+  [tags random prng seed thread-stream golden]
+  [doc [# §2: [$random:seed] seeds the CALLING THREAD's stream — seed-then-draw
+     is deterministic within a thread and yields the pinned §4.1 vector. #]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $s [$random:seed 42]] [$random:next-int]]
+#]]
+  [out-text [#
+7510639304993616975
+#]]
+ ]
+
+ [case id=random-060-gen-float-golden level=core
+  [tags random prng handle gen-float golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-float [$random:new 42]]
+#]]
+  [out-text [#
+8.143051451229099e-1
+#]]
+ ]
+
+ [case id=random-061-gen-bool-golden level=core
+  [tags random prng handle gen-bool golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-bool [$random:new 42]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=random-062-gen-int-range-degenerate level=core
+  [tags random prng handle gen-int-range edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-int-range [$random:new 7] 9 9]
+#]]
+  [out-text [#
+9
+#]]
+ ]
+
+ [case id=random-063-gen-float-range-degenerate level=core
+  [tags random prng handle gen-float-range edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-float-range [$random:new 7] 2.5e0 2.5e0]
+#]]
+  [out-text [#
+2.5e0
+#]]
+ ]
+
+ [case id=random-064-gen-shuffle-deterministic level=core
+  [tags random prng handle gen-shuffle deterministic golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-shuffle [$random:new 42] (1, 2, 3, 4, 5)]
+#]]
+  [out-text [#
+(4, 3, 1, 5, 2)
+#]]
+ ]
+
+ [case id=random-065-gen-choose-singleton level=core
+  [tags random prng handle gen-choose]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-choose [$random:new 3] ("solo")]
+#]]
+  [out-text [#
+solo
+#]]
+ ]
+
+ [case id=random-066-gen-sample-zero level=core
+  [tags random prng handle gen-sample edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-sample [$random:new 1] (1, 2, 3) 0]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=random-067-gen-gaussian-zero-stddev level=core
+  [tags random distribution handle gen-gaussian edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-gaussian [$random:new 1] 5.0e0 0.0e0]
+#]]
+  [out-text [#
+5.0e0
+#]]
+ ]
+
+ [case id=random-068-gen-exponential-deterministic level=core
+  [tags random distribution handle gen-exponential golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-exponential [$random:new 42] 1.0e0]
+#]]
+  [out-text [#
+1.683650517646569e0
+#]]
+ ]
+
+ [case id=random-069-gen-poisson-deterministic level=core
+  [tags random distribution handle gen-poisson golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-poisson [$random:new 42] 4.0e0]
+#]]
+  [out-text [#
+6
+#]]
+ ]
+
+ [case id=random-070-gen-choose-weighted-zero-weight level=core
+  [tags random weighted handle gen-choose-weighted zero-weight]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-choose-weighted [$random:new 5] ("a", "b") (0.0e0, 1.0e0)]
+#]]
+  [out-text [#
+b
+#]]
+ ]
+
+ [case id=random-071-gen-sample-weighted-zero level=core
+  [tags random weighted handle gen-sample-weighted edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-sample-weighted [$random:new 5] ("a", "b") (1.0e0, 1.0e0) 0]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=random-072-gen-floats-zero level=core
+  [tags random prng handle gen-floats edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-floats [$random:new 1] 0]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=random-073-gen-ints-golden level=core
+  [tags random prng handle gen-ints golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[$random:gen-ints [$random:new 42] 1]
+#]]
+  [out-text [#
+(7510639304993616975)
+#]]
+ ]
+
+ [case id=random-074-gen-draw-after-free-refuses level=core
+  [tags random prng handle free CXER1906]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $g [$random:new 7]] [= $f [$random:free $g]] [$random:gen-int $g]]
+#]]
+  [out-err [#
+cx-err:CXER1906
+#]]
+ ]
+
+ # ── SPECINV-1 ──
+ [case id=random-075-int-range-has-no-modulo-bias grant='random' level=core
+  [tags random prng int-range int-range-with unbiased rejection-sampling specinv]
+  [meta [#
+note: §4.1: int-range and int-range-with reduce without modulo bias. The span
+note: here is 3 * 2^62 (lo = -2^62, hi = 2^63 - 1), the span where a plain
+note: 64-bit modulo is maximally biased: the low quarter of the 64-bit draw
+note: maps twice, so a biased reduction lands below zero half the time, an
+note: unbiased one a third of the time. 3000 seeded draws per verb; the band
+note: 850..1150 is about six standard deviations around 1000 either side and
+note: excludes 1500. Seeded, so the count is deterministic for a given
+note: unbiased reduction.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?def lo () -4611686018427387904]
+[?def hi () 9223372036854775807]
+[?let [= $_s [$random:seed 7]]
+      [= $global [$count [?for [in $i [$range 1 3000]] [where [< [$random:int-range [$lo] [$hi]] 0]] [yield 1]]]]
+      [= $with [?reduce [$range 1 3000]
+                 [using [?fn ($acc $i)
+                   [?let [= $r [$random:int-range-with $acc.g [$lo] [$hi]]]
+                     {g: [$first $r/next-generator/*], n: [+ $acc.n [?if [< $r/value 0] [then 1] [else 0]]]}]]]
+                 [init {g: [$random:from-seed 7], n: 0}]]]
+  [unbiased int-range=[and [> $global 850] [< $global 1150]] int-range-with=[and [> $with.n 850] [< $with.n 1150]]]]
+#]]
+  [out-text [#
+[unbiased int-range=true int-range-with=true]
+#]]
+ ]
+
+ [; GAPS-1 (cx-private#1809 §17): every draw from the process-global PRNG —
+    the per-thread stream entropy-seeded at its first draw — charges the
+    `random` capability as the crypto draws do; `seed` itself draws nothing
+    and stays ungated, and the program-seeded generators (from-seed + the
+    -with mirrors, new + the gen-* handle draws) stay ungated. ]
+ [case id=random-076-prng-needs-grant level=core gate=enforced grant='read'
+  [tags random prng capability CXER0271 issue-1809]
+  [title [#gap-117-prng-needs-grant (cx-private#1809 §17): the process-global PRNG refuses without --allow-random#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random' as=random]
+[$random:next-int]
+#]]
+  [out-err [#CXER0271#]]
+ ]
+
+ [case id=random-077-every-global-draw-needs-grant level=core gate=enforced grant='read'
+  [tags random prng capability CXER0271 seed issue-1809]
+  [title [#gap-117-prng-needs-grant (cx-private#1809 §17): every process-global draw refuses without the random grant, after a seed too; seed itself is ungated#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $s [$random:seed 42]]
+  ([$random:next-int]@code, [$random:next-bool]@code, [$random:int-range 1 6]@code, [$random:float-range 0.0e0 1.0e0]@code, [$random:choose (1, 2)]@code, [$random:shuffle (1, 2)]@code, [$random:sample (1, 2) 1]@code, [$random:gaussian 0.0e0 1.0e0]@code, [$random:choose-weighted (1, 2) (1.0e0, 1.0e0)]@code, [$random:next-ints 2]@code)]
+#]]
+  [out-text [#
+('cx-err:CXER0271', 'cx-err:CXER0271', 'cx-err:CXER0271', 'cx-err:CXER0271', 'cx-err:CXER0271', 'cx-err:CXER0271', 'cx-err:CXER0271', 'cx-err:CXER0271', 'cx-err:CXER0271', 'cx-err:CXER0271')
+#]]
+ ]
+
+ [case id=random-078-program-seeded-generators-ungated level=core gate=enforced grant='read'
+  [tags random prng capability from-seed handle issue-1809]
+  [title [#gap-117-prng-needs-grant (cx-private#1809 §17): a program-seeded generator (from-seed + -with, new + gen-*) draws with no random grant#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+([?let [= $r [$random:next-int-with [$random:from-seed 42]]] $r/value], [$random:gen-int [$random:new 42]])
+#]]
+  [out-text [#
+(7510639304993616975, 7510639304993616975)
+#]]
+ ]
+
+ [case id=random-079-global-draw-with-grant level=core gate=enforced grant='random'
+  [tags random prng capability seed granted issue-1809]
+  [title [#gap-117-prng-needs-grant (cx-private#1809 §17): granted random, seed-then-draw on the process-global stream is the pinned golden value#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/random']
+[?let [= $s [$random:seed 42]] [= $v [$random:next-int]] $v]
+#]]
+  [out-text [#
+7510639304993616975
+#]]
+ ]
+]

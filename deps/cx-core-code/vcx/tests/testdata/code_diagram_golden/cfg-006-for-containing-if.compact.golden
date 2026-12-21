@@ -1,0 +1,14 @@
+flowchart TD
+  start([entry])
+  done([exit])
+  lh1{{"for $u :in /users/user"}}
+  i{"if $u@active"}
+  t["$u"]
+  i -- "true" --> t
+  t --> lh1
+  e["'skip'"]
+  i -- "false" --> e
+  e --> lh1
+  lh1 -- "binds $u" --> i
+  start --> lh1
+  lh1 --> done

@@ -1,0 +1,17 @@
+# What `cx deps sync` fetches. Never tracked: a pin is a sha in deps.cxd, and a
+# checked-in copy of a dependency is the stale-copy class #1589's Risks names.
+deps/
+
+# Build output and scratch.
+*.log
+*.o
+*.dSYM/
+.DS_Store
+
+# Editor tooling build artifacts (moved with the editor surface from cx-private's
+# .gitignore): `npm ci && npm run package` in tooling/vscode or tooling/lsp.
+tooling/lsp/node_modules/
+tooling/lsp/out/
+tooling/vscode/node_modules/
+tooling/vscode/out/
+tooling/vscode/*.vsix

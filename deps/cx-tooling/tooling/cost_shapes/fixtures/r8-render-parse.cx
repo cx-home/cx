@@ -1,0 +1,4 @@
+# R8 RENDER-PARSE: a value rendered to text and parsed again in one expression.
+[?def copy-of ($v)
+  [$cx:parse [$string $v]]]
+[$copy-of [rec a=1]]

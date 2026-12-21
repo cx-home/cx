@@ -1,0 +1,12 @@
+# real/progs/entries.cx JDIR ID — the raw `[entry seq= ts= hash= …]` rows in
+# run ID's home stream over the `file://JDIR` journal, envelopes INCLUDED
+# (unlike transitions.cx, which strips seq/ts/hash on purpose). CLOCK-1
+# (flow.md §4.15; RULED: FW-1, WF-7) reads this twice over the SAME journal
+# to prove a replay is byte-identical — the appended `ts` is data the second
+# read gets back, never a clock the second read re-samples.
+[?lib 'cx-platform/store'   as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/env'       as=env]
+[?let [= $j [$journal:open [$concat "file://" [$nth [$env:argv] 2]] "cx-flow"]]
+      [= $id [$nth [$env:argv] 3]]
+  [entries [?splice [?for [in $e [$journal:since $j 1 $id]] [yield $e]]]]]

@@ -1,0 +1,83 @@
+# scripts/check_premerge_gate_manifest_selftest.cx (cx-private#2154 S3) — scripts/check_premerge_gate_manifest.cx,
+# proved on a planted root: deps/<repo>/Makefile with a `check:` target for every row of this tree's
+# scripts/premerge_gate.cxd, and a copy of the table. Everything is under one temporary directory.
+#
+# THE PROPERTIES
+#   1. the planted root with the table as it is: exit 0, 'OK — N rows' (N = the table's rows)
+#   2. the table with cx-platform-flow's row removed: exit 1, 'no row: cx-platform-flow'
+#   3. a planted deps/zz-new with a check: target and no row: exit 1, 'no row: zz-new'
+#   4. a row whose repository is not pinned (deps/cx-platform-ux removed): exit 1, 'no pinned repository: cx-platform-ux'
+#   5. a row with tier=later and one with seconds=12s: exit 1, 'tier: cx-platform-net later' and 'seconds: cx-platform-mail 12s'
+#
+#   cx --allow-all scripts/check_premerge_gate_manifest_selftest.cx      (or: make check-premerge-gate-manifest)
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/re'      as=re]
+
+[?def cat scope=private pure ($parts) [$strings:join $parts '']]
+[?def say scope=private impure ($s) [$env:write-line $s]]
+[?def has scope=private pure ($s $n) [$strings:contains $s $n]]
+[?const ROW-RX [$re:compile "\\[row repo=(\\S+)\\s"]]
+
+# run — the check on (root, table): both streams into one log; a map {rc, out}
+[?def run scope=private impure ($t $check $root $table)
+  [?let [= $log [$cat ($t, '/.run.log')]] [= $_c [$io:write-file $log '']]
+        [= $r [$process:run ([$env:executable-path], '--allow-read', $check, $root, $table) cwd=$t capture={stdout: {append: $log}, stderr: :stdout}]]
+    {rc: [?match $r [case [err$e] 127] [else $r@exit-code]], out: [?else [$io:read-file $log] '']}]]
+
+# plant — <dir>/deps/<name>/Makefile with a check: target
+[?def plant scope=private impure ($dir $name)
+  [?let [= $d [$cat ($dir, '/deps/', $name)]] [= $_m [$io:make-dirs $d]]
+    [$io:write-file [$cat ($d, '/Makefile')] "deps:\n\t@true\n\ncheck:\n\t@true\n"]]]
+
+# edit-row — the table text with <from> replaced by <to> on the line of one repository's row
+[?def edit-row scope=private pure ($text $repo $from $to)
+  [$strings:join [?to-array [?for [in $l [$strings:split $text "\n"]]
+                   [yield [?if [$strings:contains $l [$cat ('[row repo=', $repo, ' ')]] [then [$strings:replace $l $from $to]] [else $l]]]]] "\n"]]
+# without — the table text with the line of one repository's row dropped
+[?def without scope=private pure ($text $repo)
+  [$strings:join [?to-array [?for [in $l [$strings:split $text "\n"]] [where [not [$strings:contains $l [$cat ('[row repo=', $repo, ' ')]]]] [yield $l]]] "\n"]]
+
+[?let [= $self [$path:absolute [$nth [$env:argv] 1]]]
+      [= $repo [$path:dirname [$path:dirname $self]]]
+      [= $check [$cat ($repo, '/scripts/check_premerge_gate_manifest.cx')]]
+      [= $text [$io:read-file [$cat ($repo, '/scripts/premerge_gate.cxd')]]]
+      [= $names [?to-array [?for [in $m [$re:find-all ROW-RX $text]] [yield [$re:group $m 1]]]]]
+      [= $t [$io:temp-dir 'cx-premerge-manifest.']]
+      [= $root [$cat ($t, '/root')]]
+      [= $_p [?to-array [?for [in $n $names] [yield [$plant $root $n]]]]]
+      [= $tab [?fn ($k $body) [?let [= $f [$cat ($t, '/table-', $k, '.cxd')]] [= $_w [$io:write-file $f $body]] $f]]]
+      [= $r1 [$run $t $check $root [$tab '1' $text]]]
+      [= $r2 [$run $t $check $root [$tab '2' [$without $text 'cx-platform-flow']]]]
+      [= $_z [$plant $root 'zz-new']]
+      [= $r3 [$run $t $check $root [$tab '3' $text]]]
+      [= $_u [$io:remove-tree [$cat ($root, '/deps/zz-new')]]]
+      [= $_x [$io:remove-tree [$cat ($root, '/deps/cx-platform-ux')]]]
+      [= $r4 [$run $t $check $root [$tab '4' $text]]]
+      [= $_y [$plant $root 'cx-platform-ux']]
+      [= $bad5 [$edit-row [$edit-row $text 'cx-platform-net' 'tier=gate' 'tier=later'] 'cx-platform-mail' 'seconds=9 ' 'seconds=12s ']]
+      [= $r5 [$run $t $check $root [$tab '5' $bad5]]]
+      [= $n [$string [$count $names]]]
+      [= $checks ({n: 1, ok: [and [= $r1/rc 0] [$has $r1/out [$cat ('OK — ', $n, ' rows')]]],
+                   what: [$cat ('the table as it is: exit 0, OK — ', $n, ' rows')], rc: $r1/rc, out: $r1/out},
+                  {n: 2, ok: [and [= $r2/rc 1] [$has $r2/out 'no row: cx-platform-flow']],
+                   what: "a removed row (cx-platform-flow): exit 1, 'no row: cx-platform-flow'", rc: $r2/rc, out: $r2/out},
+                  {n: 3, ok: [and [= $r3/rc 1] [$has $r3/out 'no row: zz-new']],
+                   what: "a planted deps/zz-new with a check: target and no row: exit 1, 'no row: zz-new'", rc: $r3/rc, out: $r3/out},
+                  {n: 4, ok: [and [= $r4/rc 1] [$has $r4/out 'no pinned repository: cx-platform-ux']],
+                   what: "a row whose repository is not pinned: exit 1, 'no pinned repository: cx-platform-ux'", rc: $r4/rc, out: $r4/out},
+                  {n: 5, ok: [and [= $r5/rc 1] [$has $r5/out 'tier: cx-platform-net later'] [$has $r5/out 'seconds: cx-platform-mail 12s']],
+                   what: "tier=later and seconds=12s: exit 1, each named", rc: $r5/rc, out: $r5/out})]
+      [= $_o [?to-array [?for [in $c $checks]
+               [yield [?if $c/ok [then [$say [$cat ('  ok   ', [$string $c/n], '. ', $c/what)]]]
+                        [else [?do [$say [$cat ('  FAIL ', [$string $c/n], '. ', $c/what, ' — exit ', [$string $c/rc], ', output:')]]
+                                   [$say $c/out]]]]]]]]
+      [= $bad [$sum [?to-array [?for [in $c $checks] [yield [?if $c/ok [then 0] [else 1]]]]]]]
+      [= $_rm [?else [$io:remove-tree $t] null]]
+  [?if [> $bad 0]
+    [then [?do [$say [$cat ('check-premerge-gate-manifest self-test: ', [$string $bad], ' failure(s)')]] [$env:exit 1]]]
+    [else [?do [$say [$cat ('check-premerge-gate-manifest self-test OK — 5 properties on a planted root of ', $n, ' pinned repositories')]] [$env:exit 0]]]]]

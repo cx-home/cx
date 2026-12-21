@@ -1,0 +1,18 @@
+[; scheduled-batch/report-mail.feature.cxd — THE MAIL LOADER: the report delivered as a connector
+   SINK (cx-platform/connector kind=smtp over cx-platform/smtp, connector.md §3.17). One verb, one
+   delivery: the envelope is explicit on the call, the sender is the one this gateway is entitled
+   to, at most five recipients, TLS required, the SMTP login a sealed secrets HANDLE. ]
+[feature name=report-mail version="1"
+ [summary 'The daily sales report, mailed to finance.']
+ [verbs
+  [verb name=send-report effect=act via=finance-mail
+   [summary 'Deliver one report.']
+   [intent [do :send-report]]]]
+ [source
+  [gateway name=finance-mail kind=:todo auth=:todo envelope-from='reports@acme.example'
+    max-rcpt=5 defer-wait='1m' tls=required
+    [paginate style=delivery max-pages=1]
+    [limits max-message-bytes=1048576]]]
+ [requirements
+  [requirement kind=functional as=finance traces=send-report
+   [want 'the report in the mailbox every morning'] [so 'finance reads it without asking']]]]

@@ -1,0 +1,37 @@
+[; cx-platform/vc-revocation — revoking a verifiable credential
+   (spec/03-approved/platform/vc-revocation.md). RULED: RS-14.
+
+   `issue` / `verify` / `valid` / `present` are signature arithmetic over CX
+   values and hold offline, so `cx-stdlib/vc` is Ring 1. A REVOCATION is not:
+   it is a fact that must outlive the process and be visible to a second
+   party, so it is an append to a journal and a fold over one — Ring 2 by the
+   membership test (cx_partition.md §10), and its own module rather than two
+   verbs inside a Ring-1 one that resolve only when the platform module
+   happens to be linked.
+
+   The seam between the halves is DATA, not a call: `[$vc:verify]` and
+   `[$vc:valid]` take the revoked set through `opts.revoked` (vc.md §5), so
+   the Ring-1 half is never the thing that asks. This module is where that set
+   comes from when a deployment keeps one. Bodies bottom out in the
+   vc-revocation-* native primitives (vcx/platform/stdlib_vc_revocation.v). ]
+
+[; revoke: append an attributed [revoke vc-id=…] event to a journal. $opts
+   carries the journal attribution {actor, authority} — the revoker must be
+   attributed, because the journal forbids an anonymous append. ]
+[?def revoke      scope=public impure [returns element] ($journal::element $vc-id::string $opts::map {}) [$vc-revocation-revoke $journal $vc-id $opts]]
+
+[; revoked-set: fold the journal's revoke events into [revoked-set [id …]…],
+   the value `[$vc:verify]`/`[$vc:valid]` read through opts.revoked. ]
+[?def revoked-set scope=public impure [returns element] ($journal::element) [$vc-revocation-revoked-set $journal]]
+
+[; co-located docs. ]
+[module-doc name=vc-revocation
+  [scope """The durable half of credential lifecycle: recording that a verifiable credential is revoked, and reading back the set of revoked ids. A revocation is an attributed append to a journal and a fold over that journal's events, so it outlives the process and a second party can see it — which is what puts it above the rings while issuing, verifying and presenting a credential stay pure in cx-stdlib/vc. The two halves meet as data: the folded set is handed to a verifier through opts.revoked, never fetched by it."""]]
+[fn-doc name=revoke scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Append an attributed revoke event for the given credential id to a revocation journal; the attribution {actor, authority} is required because the journal forbids an anonymous append."""]
+]
+[fn-doc name=revoked-set scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Fold a revocation journal's events into the current set of revoked credential ids, the value a verifier reads through opts.revoked."""]
+]

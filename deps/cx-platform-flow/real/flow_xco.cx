@@ -1,0 +1,173 @@
+# real/flow_xco.cx — CROSS-COMPANY on the deployment host: both halves of a
+# delegated step, two hosts, one real socket between them (RULED: XCO-1 … XCO-5;
+# flow.md §4.12b; xsp.md §6; xap_identity_model.md §4.12).
+#
+# What needs PROCESSES here, and so is a real-process program rather than a `.cxd` case: two
+# deployment hosts, each booted from its own document with its own journal and
+# its own identity; a did:web domain publishing the counterparty's document over
+# TLS; an XSP-AUTH attach and a delegated intent crossing a socket between them.
+#
+#   XCO           — acme (did:key, seed-env) delegates `ship/confirm` to the
+#                   carrier (did:web, its key held by HANDLE in a sealed
+#                   keystore — XCO-5). acme's host resolves the carrier's
+#                   did:web through its [trust-domains], attaches over XSP-AUTH
+#                   offering `flow`, and presents the session to its runner as
+#                   the [peer] row (XCO-4); the runner emits the delegated
+#                   intent through it; the carrier admits it from its session
+#                   principal at ITS PEP, commits it on the stream its
+#                   [on kind=intent] row names, and answers a :t1 step-ack
+#                   signed by its handle-held key (XCO-3); acme's law verifies
+#                   the ack under the key the attach resolved and records kid=
+#                   and doc-hash= (XCO-1); the run completes, and the carrier's
+#                   own flow starts from the committed act.
+#   UNPINNED      — the same acme with no [trust-domains] row naming the
+#                   carrier's domain dials nothing, holds no session, and the
+#                   delegated step is refused at validation (CXER4962).
+#
+# `cx flow run` and `cx flow serve` hold no session and still refuse a DID peer
+# CXER4962 — flow_cli.cx's PEER case.
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/flow_xco.cx
+[?lib './real/real_kit.cx' as=kit]
+[?lib 'cx-stdlib/process'     as=process]
+[?lib 'cx-stdlib/io'          as=io]
+[?lib 'cx-stdlib/strings'     as=strings]
+[?lib 'cx-stdlib/http-client' as=hc]
+
+# the two identities: acme is did:key (RFC 8032 test 1, its seed in ACME_SEED);
+# the carrier is did:web, its seed (RFC 8032 test 2, the key its document
+# publishes) sealed into its keystore and never in its deployment document.
+[?def acme-did pure () "did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw"]
+[?def acme-seed pure () "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]
+[?def carrier-seed pure () "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]
+[?def sealed-key pure () "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"]
+
+[?def said pure ($r) [$kit:cat ('exit ', $r@code, ': ', [$kit:out-of $r], ' / ', [$kit:err-of $r])]]
+[?def url pure ($port $p) [$kit:cat ('http://127.0.0.1:', $port, $p)]]
+[?def reg-env impure ($dir) {CX_REGISTRY: [$kit:cat ('file://', [$kit:path $dir 'registry'])]}]
+[?def cx-in impure ($dir $args $env) [$kit:run ([$kit:cx], [?splice $args]) $dir env=$env]]
+[?def spawn-in impure ($dir $args $env $tag)
+  [$process:spawn ([$kit:cx], [?splice $args]) cwd=$dir stdin=:discard env=$env
+                  stdout=[$kit:path $dir [$kit:cat ($tag, '.out')]] stderr=[$kit:path $dir [$kit:cat ($tag, '.err')]]]]
+
+# up-tls: the did:web domain answers its document within $n tries.
+[?def up-tls impure [returns bool] ($url::string $ca::string $n::int)
+  [?reduce [$range 1 $n]
+    [using [?fn ($ok $i)
+      [?if $ok [then true]
+        [else [?match [$hc:get $url {timeout: 1s, tls: {ca: $ca}}]
+          [case [err] [?let [= $_ [?sleep 50ms]] false]]
+          [else true]]]]]]
+    [init false]]]
+
+[?def streams impure ($dir $jdir $tenant)
+  [?to-sequence [?for [in $l [$strings:split [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'streams.cx'], $jdir, $tenant) {}]] "\n"]]
+    [where [$kit:starts $l 'flow:']] [yield [$strings:trim $l]]]]]
+[?def transitions impure ($dir $jdir $id $tenant)
+  [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], $jdir, $id, $tenant) {}]]]
+
+# stage-xco: the fixture, both packages published into the case's registry, the
+# two flow documents' addresses filled into the two authored documents, the
+# carrier's seed sealed and both documents installed.
+[?def stage-xco impure ($dport $rport $aport $trusted::string)
+  [?let [= $dir [$kit:stage 'xco' {DPORT: $dport, RPORT: $rport, ACME: [$acme-did]}]]
+        [= $_m [$io:make-dirs [$kit:path $dir 'registry']]]
+        [= $_p1 [$cx-in $dir ('--allow-all', 'publish.cx', 'ship') {}]]
+        [= $_p2 [$cx-in $dir ('--allow-all', 'publish.cx', 'shop') {}]]
+        [= $order [$kit:addr [$kit:path $dir 'acme-flows/order.cx']]]
+        [= $fulfil [$kit:addr [$kit:path $dir 'carrier-flows/fulfil.cx']]]
+        [= $_a [$kit:write $dir 'acme.authored.cxd'
+                 [$strings:replace [$strings:replace [$io:read-file [$kit:path $dir 'acme.authored.cxd']] '@ORDER@' $order] '@TRUSTED@' $trusted]]]
+        [= $_c [$kit:write $dir 'carrier.authored.cxd' [$strings:replace [$io:read-file [$kit:path $dir 'carrier.authored.cxd']] '@FULFIL@' $fulfil]]]
+        [= $_s [$cx-in $dir ('--allow-all', 'seal.cx', [$kit:path $dir 'carrier.authored.cxd'])
+                 {CARRIER_SEED: [$carrier-seed], CARRIER_SEALED_KEY: [$sealed-key]}]]
+        [= $_i1 [$cx-in $dir ('--allow-all', 'install.cx', 'ship', [$kit:path $dir 'carrier.authored.cxd'], [$kit:path $dir 'carrier.xap.cxd']) [$reg-env $dir]]]
+        [= $_i2 [$cx-in $dir ('--allow-all', 'install.cx', 'shop', [$kit:path $dir 'acme.authored.cxd'], [$kit:path $dir 'acme.xap.cxd']) [$reg-env $dir]]]
+        [= $_t [$cx-in $dir ('--allow-all', 'trust.cx') {}]]
+    [staged dir=$dir order=$order fulfil=$fulfil
+      [steps [?splice [?for [in $r ($_p1, $_p2, $_s, $_i1, $_i2, $_t)] [where [not [= [$kit:code-of $r] 0]]] [yield [bad [$said $r]]]]]]]]]
+
+# the three processes of a case: the domain, the counterparty host, the initiator host.
+[?def domain-bg impure ($dir $dport $secs)
+  [$spawn-in $dir ('--allow-all', 'didserve.cx', [$string $dport], [$string $secs]) {} 'domain']]
+[?def carrier-bg impure ($dir $rport $secs)
+  [$spawn-in $dir ('--allow-all', 'host.cx', [$kit:path $dir 'carrier.xap.cxd'], [$kit:path $dir 'carrier-store'], [$string $rport], 'carrier', [$string $secs])
+    {CX_REGISTRY: [$kit:cat ('file://', [$kit:path $dir 'registry'])], CARRIER_SEALED_KEY: [$sealed-key]} 'carrier']]
+[?def acme-bg impure ($dir $aport $secs)
+  [$spawn-in $dir ('--allow-all', 'host.cx', [$kit:path $dir 'acme.xap.cxd'], [$kit:path $dir 'acme-store'], [$string $aport], 'acme', [$string $secs])
+    {CX_REGISTRY: [$kit:cat ('file://', [$kit:path $dir 'registry'])], ACME_SEED: [$acme-seed],
+     SSL_CERT_FILE: [$kit:path $dir 'domain-ca.crt']} 'acme']]
+
+# ── XCO: both halves of a delegated step, across a real socket ──────────────
+[?def case-xco impure ()
+  [?let [= $dport [$kit:port 1]]
+        [= $rport [$kit:port 2]]
+        [= $aport [$kit:port 3]]
+        [= $st [$stage-xco $dport $rport $aport [$kit:cat ('127.0.0.1%3A', $dport)]]]
+        [= $dir [$string $st@dir]]
+        [= $web [$kit:cat ('did:web:127.0.0.1%3A', $dport)]]
+        [= $d [$domain-bg $dir $dport 14]]
+        [= $dup [$up-tls [$kit:cat ('https://127.0.0.1:', $dport, '/.well-known/did.json')] [$io:read-file [$kit:path $dir 'domain-ca.crt']] 100]]
+        [= $c [$carrier-bg $dir $rport 12]]
+        [= $cup [$kit:up [$url $rport '/features'] 200]]
+        [= $a [$acme-bg $dir $aport 7]]
+        [= $aup [$kit:up [$url $aport '/features'] 200]]
+        [= $hw [$kit:post [$url $aport '/orders'] '[args [order "o-xco"]]']]
+        [= $_aw [$kit:wait $a]]
+        [= $_cw [$kit:wait $c]]
+        [= $_dw [$kit:wait $d]]
+        [= $aid [$streams $dir [$kit:path $dir 'j-acme'] 'acme']]
+        [= $t [?if [= [$count $aid] 1] [then [$transitions $dir [$kit:path $dir 'j-acme'] [$first $aid] 'acme']] [else '']]]
+        [= $acts [$kit:out-of [$cx-in $dir ('--allow-all', 'acts.cx', [$kit:path $dir 'j-carrier'], 'carrier') {}]]]
+        [= $cid [$streams $dir [$kit:path $dir 'j-carrier'] 'carrier']]
+        [= $ct [?if [= [$count $cid] 1] [then [$transitions $dir [$kit:path $dir 'j-carrier'] [$first $cid] 'carrier']] [else '']]]
+        [= $aerr [$kit:read-or-empty [$kit:path $dir 'acme.err']]]
+        [= $cerr [$kit:read-or-empty [$kit:path $dir 'carrier.err']]]
+        [= $derr [$kit:read-or-empty [$kit:path $dir 'domain.err']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow xco: XCO — a did:web counterparty host answers a delegated intent over a real XSP-AUTH session and the initiator host\'s run completes on its signed step-ack, verified under the key the attach resolved'
+      ([$kit:expect [$empty $st/steps/bad] [$kit:cat ('staging the case failed — ', [$strings:join [?to-sequence [?for [in $b $st/steps/bad] [yield [$string [$text $b]]]]] ' || '])]],
+       [$kit:expect $dup [$kit:cat ('the did:web domain never served its document on 127.0.0.1:', $dport, ' — ', $derr)]],
+       [$kit:expect $cup [$kit:cat ('the carrier host never bound 127.0.0.1:', $rport, ' — ', $cerr)]],
+       [$kit:expect $aup [$kit:cat ('the acme host never bound 127.0.0.1:', $aport, ' — ', $aerr)]],
+       [$kit:expect [$kit:has $aerr [$kit:cat ('attached to ', $web)]] [$kit:cat ('the acme host did not attach to the carrier: ', $aerr)]],
+       [$kit:expect [= [$kit:status-of $hw] 202] [$kit:cat ('the acme host did not accept the webhook: ', $hw@status, ' ', [$kit:body-of $hw])]],
+       [$kit:expect [= [$count $aid] 1] [$kit:cat ('acme holds ', [$count $aid], ' runs, not the one the webhook started — ', $aerr)]],
+       [$kit:expect [and [$kit:has $t 'step=reserve status=:done'] [$kit:has $t "[applied verb='shop/reserve'"]] [$kit:cat ('acme\'s own step did not run: ', $t)]],
+       [$kit:expect [$kit:has $t 'step=ship status=:pending [acted-on'] [$kit:cat ('acme did not record the emission of the delegated intent: ', $t)]],
+       [$kit:expect [and [$kit:has $t 'step=ship status=:done'] [$kit:has $t [$kit:cat ("kid='", $web, "#key-1'")]] [$kit:has $t 'doc-hash=']] [$kit:cat ('acme\'s delegated step did not complete on an ack verified under the resolved key (kid=, doc-hash=): ', $t, ' — ', $aerr)]],
+       [$kit:expect [and [$kit:has $t [$kit:cat ('[by ', $web, ']')]] [$kit:has $t '[tier :t1]'] [$kit:has $t '[signature suite=ed25519']] [$kit:cat ('the recorded ack is not the carrier\'s signed :t1 claim: ', $t)]],
+       [$kit:expect [$kit:has $t 'status=:done]'] [$kit:cat ('acme\'s run did not complete: ', $t)]],
+       [$kit:expect [and [$kit:has $acts [$kit:cat ('actor=', [$acme-did])]] [$kit:has $acts "[do 'ship/confirm'"]] [$kit:cat ('the carrier did not commit the delegated act as acme\'s at its own PEP: ', $acts, ' — ', $cerr)]],
+       [$kit:expect [and [$kit:has $ct "[applied verb='ship/pack'"] [$kit:has $ct 'status=:done]']] [$kit:cat ('the carrier\'s own flow did not start from the committed act and complete: ', $ct, ' — ', $cerr)]])]]]
+
+# ── UNPINNED: an initiator dials only the domains it pins ───────────────────
+[?def case-unpinned impure ()
+  [?let [= $dport [$kit:port 4]]
+        [= $rport [$kit:port 5]]
+        [= $aport [$kit:port 6]]
+        [= $st [$stage-xco $dport $rport $aport 'carrier.example']]
+        [= $dir [$string $st@dir]]
+        [= $d [$domain-bg $dir $dport 10]]
+        [= $dup [$up-tls [$kit:cat ('https://127.0.0.1:', $dport, '/.well-known/did.json')] [$io:read-file [$kit:path $dir 'domain-ca.crt']] 100]]
+        [= $c [$carrier-bg $dir $rport 8]]
+        [= $cup [$kit:up [$url $rport '/features'] 200]]
+        [= $a [$acme-bg $dir $aport 5]]
+        [= $aup [$kit:up [$url $aport '/features'] 200]]
+        [= $hw [$kit:post [$url $aport '/orders'] '[args [order "o-unpinned"]]']]
+        [= $_aw [$kit:wait $a]]
+        [= $_cw [$kit:wait $c]]
+        [= $_dw [$kit:wait $d]]
+        [= $aid [$streams $dir [$kit:path $dir 'j-acme'] 'acme']]
+        [= $acts [$kit:out-of [$cx-in $dir ('--allow-all', 'acts.cx', [$kit:path $dir 'j-carrier'], 'carrier') {}]]]
+        [= $aerr [$kit:read-or-empty [$kit:path $dir 'acme.err']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow xco: UNPINNED — a did:web counterparty whose domain is not on the initiator\'s [trust-domains] is never dialed, and the delegated step is refused at validation'
+      ([$kit:expect [$empty $st/steps/bad] [$kit:cat ('staging the case failed — ', [$strings:join [?to-sequence [?for [in $b $st/steps/bad] [yield [$string [$text $b]]]]] ' || '])]],
+       [$kit:expect [and $dup $cup $aup] [$kit:cat ('a process never came up: domain=', $dup, ' carrier=', $cup, ' acme=', $aup, ' — ', $aerr)]],
+       [$kit:expect [and [$kit:has $aerr 'no session with did:web:127.0.0.1%3A'] [$kit:has $aerr 'trust-domains']] [$kit:cat ('the acme host did not say why it holds no session: ', $aerr)]],
+       [$kit:expect [= [$count $aid] 0] [$kit:cat ('acme started a run whose delegated step names a counterparty it holds no session with — validation refuses it before anything is appended (CXER4962): ', [$strings:join $aid ' '])]],
+       [$kit:expect [not [$kit:has $acts 'ship/confirm']] [$kit:cat ('the carrier was reached anyway: ', $acts)]])]]]
+
+[?let [= $_ [$kit:require-cx 'flow-xco']]
+  [$kit:report 'flow-xco' ([$case-xco], [$case-unpinned])]]

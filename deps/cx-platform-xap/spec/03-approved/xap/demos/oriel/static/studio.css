@@ -1,0 +1,665 @@
+/* studio.css — the CX STUDIO's chrome (ux.md P0-110, #787 W26/W27).
+ *
+ * The studio DECORATES the page and never restyles it: every rule is scoped
+ * under the reserved #cx-studio root, or to the studio-owned body markers the
+ * emitter writes in edit mode (data-cx-edit*, data-cx-studio-viewport). The
+ * page's own stylesheet is untouched, which is why what a designer sees while
+ * editing is exactly what a visitor gets.
+ *
+ * The look is deliberate: a quiet dark instrument beside a lit canvas, system
+ * type for labels (mono only for addresses and ids), one 4px rhythm, and no
+ * decoration that competes with the work being done. */
+
+#cx-studio {
+  --s-bg: #17161a;
+  --s-bg-2: #1f1e24;
+  --s-bg-3: #2a2830;
+  --s-fg: #f4f3f6;
+  --s-dim: #a5a1ae;
+  --s-faint: #6f6b78;
+  --s-line: #34313c;
+  --s-accent: #ffb224;
+  --s-accent-dim: rgba(255, 178, 36, 0.16);
+  --s-ok: #4ade80;
+  --s-bad: #fb7185;
+  --s-rail: 340px;
+  --s-bar: 44px;
+  --s-1: 4px;
+  --s-2: 8px;
+  --s-3: 12px;
+  --s-4: 16px;
+  --s-5: 24px;
+  color: var(--s-fg);
+  font: 13px/1.5 ui-sans-serif, -apple-system, "Segoe UI", Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+
+#cx-studio .mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+}
+
+/* ── the canvas ──────────────────────────────────────────────────────────── */
+
+body[data-cx-edit] {
+  margin-right: 340px;
+  padding-bottom: 52px;
+}
+
+body[data-cx-studio-viewport='tablet'],
+body[data-cx-studio-viewport='phone'] {
+  box-shadow: 0 0 0 1px #34313c;
+  margin-left: auto;
+  transition: max-width 160ms ease;
+}
+body[data-cx-studio-viewport='tablet'] { max-width: 820px; }
+body[data-cx-studio-viewport='phone'] { max-width: 420px; }
+
+/* ── selection, hover, gestures ──────────────────────────────────────────── */
+
+#cx-studio .ov {
+  border: 2px solid var(--s-accent);
+  border-radius: 6px;
+  box-shadow: 0 0 0 5px var(--s-accent-dim);
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  transition: left 90ms ease, top 90ms ease, width 90ms ease, height 90ms ease;
+  z-index: 90;
+}
+
+#cx-studio .ov-tag {
+  background: var(--s-accent);
+  border-radius: 4px 4px 0 0;
+  color: #17161a;
+  font-size: 10px;
+  font-weight: 700;
+  left: -2px;
+  letter-spacing: 0.04em;
+  padding: 1px 7px;
+  pointer-events: none;
+  position: absolute;
+  text-transform: uppercase;
+  top: -17px;
+  white-space: nowrap;
+}
+
+#cx-studio .grip {
+  align-items: center;
+  background: var(--s-accent);
+  border: 2px solid #17161a;
+  border-radius: 8px;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.45);
+  color: #17161a;
+  cursor: ew-resize;
+  display: flex;
+  font-size: 12px;
+  font-weight: 700;
+  height: 46px;
+  justify-content: center;
+  pointer-events: auto;
+  position: absolute;
+  right: -11px;
+  top: calc(50% - 23px);
+  width: 20px;
+}
+
+#cx-studio .hover {
+  border: 1px dashed var(--s-accent);
+  border-radius: 6px;
+  display: none;
+  opacity: 0.65;
+  pointer-events: none;
+  position: absolute;
+  z-index: 80;
+}
+
+#cx-studio .guides {
+  background: repeating-linear-gradient(to right,
+    var(--s-accent-dim) 0, var(--s-accent-dim) var(--colw),
+    transparent var(--colw), transparent calc(var(--colw) + var(--colgap)));
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  z-index: 85;
+}
+
+#cx-studio .drop {
+  background: var(--s-accent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 3px var(--s-accent-dim);
+  display: none;
+  pointer-events: none;
+  position: absolute;
+  z-index: 95;
+}
+
+#cx-studio .tip {
+  background: #17161a;
+  border: 1px solid var(--s-accent);
+  border-radius: 6px;
+  color: var(--s-accent);
+  display: none;
+  padding: 2px 9px;
+  pointer-events: none;
+  position: absolute;
+  z-index: 110;
+}
+
+#cx-studio .plus {
+  align-items: center;
+  background: var(--s-accent);
+  border: none;
+  border-radius: 999px;
+  color: #17161a;
+  cursor: pointer;
+  display: flex;
+  font: 700 15px/1 ui-sans-serif, sans-serif;
+  height: 22px;
+  justify-content: center;
+  opacity: 0.55;
+  pointer-events: auto;
+  position: absolute;
+  transition: opacity 120ms ease, transform 120ms ease;
+  width: 22px;
+  z-index: 96;
+}
+#cx-studio .plus:hover { opacity: 1; transform: scale(1.2); }
+
+/* ── the rail ────────────────────────────────────────────────────────────── */
+
+#cx-studio .rail {
+  background: var(--s-bg);
+  border-left: 1px solid var(--s-line);
+  bottom: 44px;
+  color: var(--s-fg);
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  right: 0;
+  top: 0;
+  width: 340px;
+  z-index: 100;
+}
+
+#cx-studio .tabs {
+  border-bottom: 1px solid var(--s-line);
+  display: flex;
+  flex: none;
+  flex-wrap: wrap;
+  gap: 1px;
+  padding: var(--s-2) var(--s-2) 0;
+}
+
+#cx-studio .tab {
+  background: transparent;
+  border: none;
+  border-radius: 6px 6px 0 0;
+  color: var(--s-dim);
+  cursor: pointer;
+  font: 600 12px/1 inherit;
+  padding: var(--s-2) 9px;
+}
+#cx-studio .tab:hover { color: var(--s-fg); }
+#cx-studio .tab[aria-selected='true'] {
+  background: var(--s-bg-2);
+  color: var(--s-accent);
+}
+
+#cx-studio .body {
+  flex: 1;
+  overflow-y: auto;
+  padding: var(--s-4);
+}
+
+#cx-studio h4 {
+  color: var(--s-faint);
+  font: 700 10px/1 inherit;
+  letter-spacing: 0.1em;
+  margin: var(--s-5) 0 var(--s-3);
+  text-transform: uppercase;
+}
+#cx-studio h4:first-child { margin-top: 0; }
+
+#cx-studio .sel-head {
+  align-items: baseline;
+  display: flex;
+  gap: var(--s-2);
+  margin-bottom: var(--s-1);
+}
+#cx-studio .sel-name { font-weight: 700; }
+#cx-studio .sel-kind {
+  background: var(--s-bg-3);
+  border-radius: 999px;
+  color: var(--s-dim);
+  font-size: 11px;
+  padding: 1px 8px;
+}
+#cx-studio .sel-path { color: var(--s-faint); margin-bottom: var(--s-3); }
+#cx-studio .sel-path button {
+  background: none;
+  border: none;
+  color: var(--s-faint);
+  cursor: pointer;
+  font: inherit;
+  padding: 0;
+  text-decoration: underline;
+}
+#cx-studio .sel-path button:hover { color: var(--s-accent); }
+
+#cx-studio .field { margin-bottom: var(--s-3); }
+#cx-studio .field > label {
+  color: var(--s-dim);
+  display: block;
+  font-size: 11px;
+  margin-bottom: var(--s-1);
+}
+
+#cx-studio input[type='text'],
+#cx-studio textarea {
+  background: var(--s-bg-2);
+  border: 1px solid var(--s-line);
+  border-radius: 6px;
+  color: var(--s-fg);
+  font: inherit;
+  padding: 6px 9px;
+  width: 100%;
+}
+#cx-studio textarea { min-height: 62px; resize: vertical; }
+#cx-studio input[type='text']:focus,
+#cx-studio textarea:focus {
+  border-color: var(--s-accent);
+  outline: none;
+}
+
+#cx-studio .seg {
+  background: var(--s-bg-2);
+  border: 1px solid var(--s-line);
+  border-radius: 7px;
+  display: flex;
+  overflow: hidden;
+}
+#cx-studio .seg button {
+  background: transparent;
+  border: none;
+  border-right: 1px solid var(--s-line);
+  color: var(--s-dim);
+  cursor: pointer;
+  flex: 1;
+  font: 500 11px/1 inherit;
+  padding: 6px 4px;
+  white-space: nowrap;
+}
+#cx-studio .seg button:last-child { border-right: none; }
+#cx-studio .seg button:hover:not(:disabled) { background: var(--s-bg-3); color: var(--s-fg); }
+#cx-studio .seg button[aria-pressed='true'] {
+  background: var(--s-accent);
+  color: #17161a;
+  font-weight: 700;
+}
+#cx-studio .seg button:disabled { cursor: not-allowed; opacity: 0.35; }
+
+#cx-studio .step { align-items: center; display: flex; gap: var(--s-2); }
+#cx-studio .step .val {
+  font-variant-numeric: tabular-nums;
+  min-width: 4em;
+  text-align: center;
+}
+
+#cx-studio .acts { display: flex; flex-wrap: wrap; gap: var(--s-2); }
+
+#cx-studio button.btn {
+  background: var(--s-bg-2);
+  border: 1px solid var(--s-line);
+  border-radius: 7px;
+  color: var(--s-fg);
+  cursor: pointer;
+  font: 500 12px/1 inherit;
+  padding: 7px 11px;
+}
+#cx-studio button.btn:hover:not(:disabled) { border-color: var(--s-accent); color: var(--s-accent); }
+#cx-studio button.btn:disabled { cursor: not-allowed; opacity: 0.35; }
+#cx-studio button.btn.primary {
+  background: var(--s-accent);
+  border-color: var(--s-accent);
+  color: #17161a;
+  font-weight: 700;
+}
+#cx-studio button.btn.danger:hover:not(:disabled) { border-color: var(--s-bad); color: var(--s-bad); }
+
+#cx-studio .cat { display: grid; gap: var(--s-2); }
+#cx-studio .cat button {
+  background: var(--s-bg-2);
+  border: 1px solid var(--s-line);
+  border-radius: 8px;
+  color: var(--s-fg);
+  cursor: pointer;
+  display: block;
+  font: inherit;
+  padding: var(--s-2) var(--s-3);
+  text-align: left;
+  transition: border-color 120ms ease, transform 120ms ease;
+  width: 100%;
+}
+#cx-studio .cat button:hover { border-color: var(--s-accent); transform: translateX(2px); }
+#cx-studio .cat .n { display: block; font-weight: 600; }
+#cx-studio .cat .d { color: var(--s-faint); display: block; font-size: 11px; }
+
+#cx-studio .sw { align-items: center; display: flex; gap: var(--s-2); }
+#cx-studio input[type='color'] {
+  background: transparent;
+  border: 1px solid var(--s-line);
+  border-radius: 6px;
+  height: 30px;
+  padding: 2px;
+  width: 46px;
+}
+
+#cx-studio .row {
+  align-items: center;
+  border-radius: 6px;
+  cursor: pointer;
+  display: flex;
+  gap: var(--s-2);
+  padding: 5px 7px;
+}
+#cx-studio .row:hover { background: var(--s-bg-3); }
+#cx-studio .row.on { background: var(--s-accent-dim); color: var(--s-accent); }
+#cx-studio .row .kind { color: var(--s-faint); font-size: 11px; margin-left: auto; }
+#cx-studio .row.locked { color: var(--s-faint); cursor: default; }
+#cx-studio .row.locked:hover { background: transparent; }
+
+#cx-studio .note { color: var(--s-faint); font-size: 11px; margin: var(--s-2) 0; }
+#cx-studio .warn { color: var(--s-accent); }
+/* the Release report's own indentation, kept (VC-8): its catalog and registry
+   lines belong UNDER the client whose report they are, and a flat list of
+   trimmed lines loses which client an orphaned edit belongs to. */
+#cx-studio .note.sub { margin-left: var(--s-4); }
+/* drift is not a refusal — the edit survives, meaning something else — so it
+   reads as emphasis rather than as alarm. */
+#cx-studio .drift { color: var(--s-fg); }
+#cx-studio .empty {
+  border: 1px dashed var(--s-line);
+  border-radius: 8px;
+  color: var(--s-faint);
+  padding: var(--s-4);
+  text-align: center;
+}
+
+#cx-studio .map-route {
+  background: var(--s-bg-2);
+  border: 1px solid var(--s-line);
+  border-radius: 8px;
+  margin-bottom: var(--s-2);
+  overflow: hidden;
+}
+#cx-studio .map-route > header {
+  align-items: center;
+  background: var(--s-bg-3);
+  cursor: pointer;
+  display: flex;
+  gap: var(--s-2);
+  padding: 6px 9px;
+}
+#cx-studio .map-route > header:hover { color: var(--s-accent); }
+#cx-studio .map-route .path { font-weight: 600; }
+#cx-studio .map-route .badge {
+  background: var(--s-accent-dim);
+  border-radius: 999px;
+  color: var(--s-accent);
+  font-size: 10px;
+  margin-left: auto;
+  padding: 1px 7px;
+}
+#cx-studio .map-blocks { display: grid; gap: 2px; padding: var(--s-2); }
+#cx-studio .map-blocks button {
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+  color: var(--s-dim);
+  cursor: pointer;
+  font: inherit;
+  padding: 3px 7px;
+  text-align: left;
+}
+#cx-studio .map-blocks button:hover { border-color: var(--s-line); color: var(--s-fg); }
+
+/* ── the bar ─────────────────────────────────────────────────────────────── */
+
+#cx-studio .bar {
+  align-items: center;
+  background: var(--s-bg);
+  border-top: 1px solid var(--s-line);
+  bottom: 0;
+  color: var(--s-fg);
+  display: flex;
+  gap: var(--s-3);
+  height: 44px;
+  left: 0;
+  padding: 0 var(--s-4);
+  position: fixed;
+  right: 0;
+  z-index: 101;
+}
+
+#cx-studio .mark {
+  color: var(--s-accent);
+  font: 700 12px/1 inherit;
+  letter-spacing: 0.14em;
+}
+
+#cx-studio .chip {
+  border: 1px solid var(--s-line);
+  border-radius: 999px;
+  color: var(--s-dim);
+  font-size: 11px;
+  padding: 2px 9px;
+}
+#cx-studio .chip.client { border-color: var(--s-accent); color: var(--s-accent); }
+
+#cx-studio .bar .right { align-items: center; display: flex; gap: var(--s-2); margin-left: auto; }
+
+#cx-studio .vp { display: flex; }
+#cx-studio .vp button {
+  background: transparent;
+  border: 1px solid var(--s-line);
+  color: var(--s-dim);
+  cursor: pointer;
+  font: 500 11px/1 inherit;
+  padding: 6px 9px;
+}
+#cx-studio .vp button:first-child { border-radius: 6px 0 0 6px; }
+#cx-studio .vp button:last-child { border-radius: 0 6px 6px 0; }
+#cx-studio .vp button + button { border-left: none; }
+#cx-studio .vp button[aria-pressed='true'] { background: var(--s-bg-3); color: var(--s-accent); }
+
+#cx-studio .switch { align-items: center; color: var(--s-dim); display: inline-flex; font-size: 12px; gap: 5px; }
+
+#cx-studio .toasts {
+  bottom: 56px;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  left: 16px;
+  pointer-events: none;
+  position: fixed;
+  z-index: 120;
+}
+#cx-studio .toast {
+  animation: cxs-in 140ms ease;
+  background: var(--s-bg-2);
+  border: 1px solid var(--s-line);
+  border-left: 3px solid var(--s-ok);
+  border-radius: 8px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.45);
+  color: var(--s-fg);
+  max-width: 34em;
+  padding: var(--s-2) var(--s-3);
+}
+#cx-studio .toast.bad { border-left-color: var(--s-bad); }
+#cx-studio .toast .t { font-weight: 600; }
+#cx-studio .toast .m { color: var(--s-dim); font-size: 12px; }
+
+@keyframes cxs-in {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+
+#cx-studio .scrim {
+  align-items: flex-start;
+  background: rgba(10, 9, 12, 0.55);
+  display: flex;
+  inset: 0;
+  justify-content: center;
+  padding-top: 12vh;
+  position: fixed;
+  z-index: 130;
+}
+#cx-studio .palette {
+  background: var(--s-bg);
+  border: 1px solid var(--s-line);
+  border-radius: 12px;
+  box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
+  /* the palette hangs off the studio ROOT, not the rail, so it does not
+     inherit the rail's colour — without this its labels took the PAGE's ink
+     and every unselected row read as blank on the dark panel. */
+  color: var(--s-fg);
+  overflow: hidden;
+  width: min(520px, 92vw);
+}
+#cx-studio .palette input {
+  background: var(--s-bg-2);
+  border: none;
+  border-bottom: 1px solid var(--s-line);
+  border-radius: 0;
+  color: var(--s-fg);
+  font: 15px/1.4 inherit;
+  padding: var(--s-3) var(--s-4);
+  width: 100%;
+}
+#cx-studio .palette input:focus { outline: none; }
+#cx-studio .palette .hits { max-height: 46vh; overflow-y: auto; padding: var(--s-2); }
+#cx-studio .palette .hit {
+  align-items: center;
+  border-radius: 7px;
+  cursor: pointer;
+  display: flex;
+  gap: var(--s-2);
+  padding: 8px 10px;
+}
+#cx-studio .palette .hit.on { background: var(--s-accent-dim); color: var(--s-accent); }
+#cx-studio .palette .hit .grp { color: var(--s-faint); font-size: 11px; margin-left: auto; }
+
+#cx-studio .keys { display: grid; gap: 6px; grid-template-columns: auto 1fr; }
+#cx-studio .keys kbd {
+  background: var(--s-bg-3);
+  border: 1px solid var(--s-line);
+  border-radius: 5px;
+  font: 600 11px/1 ui-monospace, monospace;
+  padding: 3px 6px;
+}
+
+/* the inline content editor — a studio input laid over the carrier it edits */
+#cx-studio input.inline {
+  background: #17161a;
+  border: 2px solid var(--s-accent);
+  border-radius: 6px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  color: var(--s-fg);
+  display: none;
+  font: 14px/1.35 inherit;
+  padding: 5px 8px;
+  position: absolute;
+  z-index: 115;
+}
+
+#cx-studio .bar .status {
+  color: var(--s-faint);
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+#cx-studio .chip.busy { border-color: var(--s-accent); color: var(--s-accent); }
+
+#cx-studio .presets { display: grid; gap: var(--s-2); grid-template-columns: 1fr 1fr; }
+#cx-studio .presets button {
+  background: var(--s-bg-2);
+  border: 1px solid var(--s-line);
+  border-radius: 8px;
+  color: var(--s-fg);
+  cursor: pointer;
+  font: 600 12px/1.3 inherit;
+  overflow: hidden;
+  padding: 0;
+  text-align: left;
+}
+#cx-studio .presets button:hover { border-color: var(--s-accent); }
+#cx-studio .presets .bandsr { display: flex; height: 22px; }
+#cx-studio .presets .bandsr i { flex: 1; }
+#cx-studio .presets .nm { display: block; padding: 5px 8px; }
+
+/* ── EMPTY CONTAINERS ARE DROP ZONES (owner review W27) ────────────────────
+ * A container with nothing in it renders as a zero-height box: invisible, so
+ * unclickable, so unselectable — and "add something to a column" was
+ * therefore impossible even though the command wire accepted it perfectly.
+ * In edit mode an empty container states what it is and offers its own space.
+ * This changes nothing a visitor sees: the element it decorates is empty. */
+body[data-cx-edit] [data-cx-sel-container='true']:empty {
+  align-items: center;
+  border: 2px dashed #b9b2a5;
+  border-radius: 10px;
+  display: flex;
+  justify-content: center;
+  min-height: 92px;
+  opacity: 0.85;
+}
+body[data-cx-edit] [data-cx-sel-container='true']:empty::after {
+  content: 'Empty — click to select it, then Add inside · or drag a block in';
+  font: 500 12px/1.4 ui-sans-serif, -apple-system, sans-serif;
+  letter-spacing: 0.01em;
+  opacity: 0.75;
+  padding: 0 12px;
+  text-align: center;
+}
+
+/* ── THE MAP, FULL SIZE (owner review W27) ─────────────────────────────────
+ * A 307px-wide thumbnail of a 960×1610 drawing is not a map, it is a rumour of
+ * one. The map opens over the whole viewport, with the drawing INLINED (so its
+ * nodes are clickable rather than a picture of clickable things) and a zoom
+ * that can fit the entire surface on one screen. */
+#cx-studio .mapfull {
+  background: var(--s-bg);
+  display: flex;
+  flex-direction: column;
+  inset: 0;
+  position: fixed;
+  z-index: 140;
+}
+#cx-studio .mapfull > header {
+  align-items: center;
+  background: var(--s-bg-2);
+  border-bottom: 1px solid var(--s-line);
+  display: flex;
+  flex: none;
+  gap: var(--s-3);
+  padding: var(--s-2) var(--s-4);
+}
+#cx-studio .mapfull > header .mark { margin-right: var(--s-2); }
+#cx-studio .mapfull > header .right { margin-left: auto; }
+#cx-studio .mapfull .canvas {
+  background: var(--s-bg);
+  flex: 1;
+  overflow: auto;
+  padding: var(--s-4);
+}
+#cx-studio .mapfull .canvas svg {
+  display: block;
+  height: auto;
+  transform-origin: 0 0;
+}
+#cx-studio .mapfull .hint {
+  color: var(--s-faint);
+  font-size: 12px;
+}

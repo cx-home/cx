@@ -21,6 +21,7 @@
       [tr [td 'embed CX somewhere that must not run code'] [td 'Ring 0']]
       [tr [td 'query, transform, or generate with programs'] [td 'Ring 1']]
       [tr [td 'run a program with controlled access to files or the network'] [td 'Ring 1']]
+      [tr [td 'ship a program that runs fast in little memory'] [td 'Ring 1 — the same source, built native ([[interpreted-native]])']]
       [tr [td 'store data, keep history, or serve it'] [td 'the platform group']]
       [tr [td 'host an XAP feature'] [td 'the platform group']]
       [tr [td 'publish, discover, or install a feature'] [td 'the bindings and ecosystem groups']]
@@ -91,6 +92,9 @@
       [item """[[computation-identity]] and [[commands-effects]] — what
               makes results cacheable and effects auditable."""]
       [item """[[tour-programs]] — fifty worked program recipes."""]
+      [item """[[interpreted-native]] — run it interpreted while you
+              write it, build it native for what you deploy: one source,
+              the same answers."""]
       [item """[[store]] and [[xap-distribution]] — when your program
               becomes a feature others install: authoring, hosting, and
               distribution."""]]

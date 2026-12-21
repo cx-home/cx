@@ -1,0 +1,9 @@
+# real/progs/ollama_mock.cx PORT — an Ollama-shaped /api/chat endpoint that
+# answers every POST with one canned completion. The llm program's server half:
+# it stands in for a model so the CLIENT's composition is what is graded.
+[?lib 'cx-platform/http' as=http]
+[?lib 'cx-stdlib/env'    as=env]
+[?def handler ($req::element)
+  [response status=200
+    [body '{"model":"llama3","message":{"role":"assistant","content":"pong-42"},"done":true}']]]
+[$http:serve [$concat "tcp://127.0.0.1:" [$nth [$env:argv] 2]] $handler {block: true}]

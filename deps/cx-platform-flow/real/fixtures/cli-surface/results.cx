@@ -1,0 +1,4 @@
+[results
+  [step name="reserve" status=:done [result [reserved sku="88"]]]
+  [step name="place" status=:done [result [placed order="o-1"]]]
+  [step name="notify" status=:done [result [notified]]]]

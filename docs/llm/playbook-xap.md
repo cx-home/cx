@@ -1,8 +1,8 @@
-# Playbook: building a production XAP — v0.18.0-pre.1
+# Playbook: building a production XAP — v0.18.0
 
 > **GENERATED.** Source: `docs-src/llm/playbook-xap.md.tmpl` + the conformance
 > corpus. Every code block is a fixture and every output was re-recorded from
-> the `cx` v0.18.0-pre.1 binary at generation time. Where a claim is backed by a
+> the `cx` v0.18.0 binary at generation time. Where a claim is backed by a
 > file in the repository rather than a fixture, the file and line are cited and
 > **the citation is the evidence** — nothing here is invented. Read `primer.md`
 > first; this document assumes the language.
@@ -322,7 +322,7 @@ $ cx prog.cx
 [compose-report ok=false [conflict code=':empty' at='(no features)' detail='composition has no features — a gate over the empty set verifies nothing (§3.1 identity)']]
 ```
 
-**If your feature files were renamed, moved, or not yet written, your
+**If your feature files were renamed, moved, or unwritten, your
 composition refuses.** It does not congratulate you.
 
 ### Bare terms resolve, or say they cannot
@@ -542,7 +542,7 @@ true
 ```
 
 **Derived nouns are deriver-reserved.** No grammar verb may `[writes]` one —
-the only producer is the declared deriver:
+its one producer is the declared deriver:
 
 `prog.cx`
 ```cx
@@ -1140,9 +1140,9 @@ boot that refuses after run assembly consumed nothing, therefore acked
 nothing, so every entry stays redeliverable to the next boot.
 `spec/…market.md:651-667`.
 
-> **Honest gap.** No `[runtime]` block is instantiated anywhere in this
+> **Gap.** No `[runtime]` block is instantiated anywhere in this
 > repository today — the schema (`xap.cxs:90-118`) and the spec example above
-> are the only spellings, and `reference/shop/shop.xap.cxd` carries none.
+> are its two spellings, and `reference/shop/shop.xap.cxd` carries none.
 > Yours will be the first. Treat the schema as normative and the example as
 > the shape.
 
@@ -1320,7 +1320,7 @@ sign-in, and carries the basket forward by an **explicit journaled adoption** �
    contract surface, keyed by the composed grammar's qualified verbs.
 5. **serve** — the standard surface: `GET /grammar`, `GET /features`,
    `GET /surface` + `GET /surface/<f>`, `POST /intent`, `GET /stream`.
-6. **extend** — OPTS registers what is genuinely deployment-specific: extra
+6. **extend** — OPTS registers what is deployment-specific: extra
    routes, ingest workers, sim cadence. **Adapters register onto the host;
    they never fork it.** Adapter routes are consulted *before* the standard
    surface, so a deployment may enrich a standard route without forking.
@@ -1334,7 +1334,7 @@ A XAP with no custom transport is therefore **zero server code**: deployment
 document + published packages + a client. Deploying one more feature is
 publish, add a pinned row, re-pin, restart.
 
-> **Honest gap.** `[$xap:host]` has no live call site in this repository —
+> **Gap.** `[$xap:host]` has no live call site in this repository —
 > every occurrence is specification or schema. The nearest working programs
 > use the direct `compose` + `run` path and say so:
 > `reference/shop-web-client/serve.cx:36`, with `[$xap:compose]` at `:131` and
@@ -1719,6 +1719,13 @@ $ cx prog.cx
 [list 'hx-get' 'hx-post' 'hx-target' 'hx-swap' 'hx-swap-oob' 'hx-trigger' 'hx-include' 'hx-indicator' 'hx-ext' 'sse-connect' 'sse-swap' true false false]
 ```
 
+This is the default for the whole product, and a rich client component is the
+named exception inside one screen. When the product is a platform that many
+clients each customize, read the guide page "Designing a SaaS platform —
+features, workflow and the web" (`saas-platform.html`) before you design a
+screen: a client varies the composed features and the flow documents, and the
+screens follow.
+
 `hx-on` is excluded **permanently** — it is what would force `unsafe-inline`
 into `script-src`. Enforcement is two-sided: a name gate at authorship, and a
 re-scan of the *serialized bytes* so a path that bypassed the constructor
@@ -2032,7 +2039,7 @@ work says so.
 **No error-as-silent-data.** An externalizing effect refuses to carry an
 `[err]` out of the program unless you wrote `errs=:permit`. This closes the
 `written=0 errors=25`, exit 0 class and the render-`[err]`-into-HTML class at
-the boundary, which is the only honest place. See `primer.md` §6.
+the boundary, where it belongs. See `primer.md` §6.
 
 `prog.cx`
 ```cx

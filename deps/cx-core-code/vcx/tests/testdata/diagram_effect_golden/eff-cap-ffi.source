@@ -1,0 +1,1 @@
+[$ffi:open "libc.so.6"]

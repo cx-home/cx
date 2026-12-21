@@ -51,7 +51,7 @@ the product compiles from (RULED: RS-24).
 | `cx-platform-net` | platform | none | binary | `cxnet` | `cx-core-code` | extracted | sockets, TLS, the HTTP server, the XSP transport bindings, ftp, sftp, file_surface |
 | `cx-platform-mail` | platform | none | binary | `mail` | `cx-platform-net` | extracted | SMTP and IMAP, server and client cores |
 | `cx-platform-identity` | platform | none | binary | `identity` | `cx-platform-store` `cx-platform-net` `cx-platform-xsp` | extracted | sessions, did:web, authz-store, vc-revocation |
-| `cx-platform-store` | platform | none | binary | `store` | `cx-core-code` `cx-platform-net` `cx-platform-xsp` | extracted | the storage engine, its substrates, journal/live/audit, and the store server |
+| `cx-platform-store` | platform | none | binary | `store` | `cx-core-code` `cx-platform-db` `cx-platform-net` `cx-platform-xsp` | extracted | the storage engine, its substrates, journal/live/audit, and the store server |
 | `cx-platform-db` | platform | none | binary | `cxdb` | `cx-core-code` | extracted | external database access: $sql-*, $redis-*, the drivers |
 | `cx-platform-fabric` | platform | none | binary | `fabric` | `cx-platform-store` `cx-platform-identity` `cx-platform-net` `cx-platform-xsp` | extracted | messaging and fabric-serve |
 | `cx-platform-xsp` | platform | none | binary | `xsp` | `cx-core-code` | extracted | the XAP Stream Protocol: the XSP-AUTH handshake, the protocol pages |
@@ -61,7 +61,7 @@ the product compiles from (RULED: RS-24).
 | `cx-platform-secrets` | platform | none | package | — | `cx-core-code` `cx-platform-connector` `cx-platform-store` | extracted | the minimal keystore: one handle grammar, one internal resolve seam, the PEP and the audit record, custody that rises by a provider row |
 | `cx-platform-sso` | platform | none | package | — | `cx-core-code` `cx-platform-identity` `cx-platform-net` `cx-platform-store` | extracted | enterprise sign-on and its interop step |
 | `cx-platform-ux` | platform | none | package | — | `cx-core-code` `cx-platform-flow` | extracted | the web and terminal surfaces |
-| `cx-platform-workbench` | platform | none | package | — | `cx-core-code` | created | the document workbench — open, browse, comment on and safely modify a CX document |
+| `cx-platform-shell` | platform | none | package | — | `cx-core-code` | created | the shell — one cx executable that hosts features loaded by pin, its first the editor: open, browse, comment on and safely modify a CX document |
 | `cx-platform-agent` | platform | none | package | — | `cx-core-code` `cx-platform-store` `cx-platform-xap` | extracted | tools, mcp, mcp-server, a2a, a2a-xap, llm, run, adjudicate |
 | `cx-binding-python` | binding | none | pypi | — | — | extracted | cxlib for Python |
 | `cx-binding-go` | binding | none | go-module | — | — | extracted | cxlib for Go |
@@ -85,11 +85,11 @@ the product compiles from (RULED: RS-24).
 |---|---|---|---|
 | `cx-platform-agent` | 8 | no | `cx-platform/tools` `cx-platform/mcp` `cx-platform/mcp-server` `cx-platform/a2a` `cx-platform/a2a-xap` `cx-platform/llm` `cx-platform/run` `cx-platform/adjudicate` |
 | `cx-platform-ux` | 3 | no | `cx-platform/ux` `cx-platform/ux-web` `cx-platform/ux-tui` |
-| `cx-platform-workbench` | 1 | no | `cx-platform/workbench` |
+| `cx-platform-shell` | 1 | no | `cx-platform/shell` |
 | `cx-platform-sso` | 1 | no | `cx-platform/sso` |
-| `cx-platform-flow` | 1 | no | `cx-platform/flow` |
+| `cx-platform-flow` | 2 | no | `cx-platform/flow` `cx-platform/migration` |
 | `cx-core-data` | 1 | yes | `cx-core-data` |
-| `cx-core-code` | 57 | yes | `cx-stdlib/array` `cx-stdlib/authz` `cx-stdlib/bus` `cx-stdlib/bytes` `cx-stdlib/crypto` `cx-stdlib/csv` `cx-stdlib/cx` `cx-stdlib/diagram` `cx-stdlib/did` `cx-stdlib/email` `cx-stdlib/env` `cx-stdlib/format` `cx-stdlib/fp` `cx-stdlib/ft` `cx-stdlib/geo` `cx-stdlib/graphql` `cx-stdlib/hash` `cx-stdlib/html` `cx-stdlib/http-client` `cx-stdlib/i18n` `cx-stdlib/io` `cx-stdlib/json` `cx-stdlib/jsonrpc` `cx-stdlib/jsonschema` `cx-stdlib/locale` `cx-stdlib/log` `cx-stdlib/map` `cx-stdlib/math` `cx-stdlib/mime` `cx-stdlib/oidc` `cx-stdlib/path` `cx-stdlib/process` `cx-stdlib/prof` `cx-stdlib/random` `cx-stdlib/re` `cx-stdlib/saml` `cx-stdlib/sasl` `cx-stdlib/sched` `cx-stdlib/scim` `cx-stdlib/set` `cx-stdlib/similar` `cx-stdlib/soap` `cx-stdlib/strings` `cx-stdlib/supervise` `cx-stdlib/tar` `cx-stdlib/term` `cx-stdlib/test` `cx-stdlib/time` `cx-stdlib/url` `cx-stdlib/uuid` `cx-stdlib/validate` `cx-stdlib/vc` `cx-stdlib/ws` `cx-stdlib/xml` `cx-stdlib/xsp` `cx-stdlib/zip` `term` |
+| `cx-core-code` | 59 | yes | `cx-stdlib/array` `cx-stdlib/authz` `cx-stdlib/bus` `cx-stdlib/bytes` `cx-stdlib/crypto` `cx-stdlib/csv` `cx-stdlib/cx` `cx-stdlib/diagram` `cx-stdlib/did` `cx-stdlib/email` `cx-stdlib/env` `cx-stdlib/ffi` `cx-stdlib/format` `cx-stdlib/fp` `cx-stdlib/ft` `cx-stdlib/geo` `cx-stdlib/graph` `cx-stdlib/graphql` `cx-stdlib/hash` `cx-stdlib/html` `cx-stdlib/http-client` `cx-stdlib/i18n` `cx-stdlib/io` `cx-stdlib/json` `cx-stdlib/jsonrpc` `cx-stdlib/jsonschema` `cx-stdlib/locale` `cx-stdlib/log` `cx-stdlib/map` `cx-stdlib/math` `cx-stdlib/mime` `cx-stdlib/oidc` `cx-stdlib/path` `cx-stdlib/process` `cx-stdlib/prof` `cx-stdlib/random` `cx-stdlib/re` `cx-stdlib/saml` `cx-stdlib/sasl` `cx-stdlib/sched` `cx-stdlib/scim` `cx-stdlib/set` `cx-stdlib/similar` `cx-stdlib/soap` `cx-stdlib/strings` `cx-stdlib/supervise` `cx-stdlib/tar` `cx-stdlib/term` `cx-stdlib/test` `cx-stdlib/time` `cx-stdlib/url` `cx-stdlib/uuid` `cx-stdlib/validate` `cx-stdlib/vc` `cx-stdlib/ws` `cx-stdlib/xml` `cx-stdlib/xsp` `cx-stdlib/zip` `term` |
 | `cx-platform-db` | 3 | yes | `db` `sql` `redis` |
 | `cx-platform-net` | 4 | yes | `cx-platform/net` `cx-platform/http` `cx-platform/ftp` `cx-platform/sftp` |
 | `cx-platform-mail` | 2 | yes | `cx-platform/imap` `cx-platform/smtp` |

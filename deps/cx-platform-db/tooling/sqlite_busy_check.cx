@@ -1,0 +1,32 @@
+# sqlite_busy_check.cx — cx-platform-db#9, run by `make real` (real time and a
+# real file, so it is not a corpus case: the corpus runs --manual-clock).
+# Two connections to one file under [par 2]: the first holds BEGIN EXCLUSIVE
+# over 3,000 INSERTs, the second SELECTs 300 times meanwhile. With the engine's
+# default busy timeout (5,000 ms, Python's sqlite3 figure) every SELECT waits
+# for the lock and answers its row: (held, waited). Before it, the SELECT (or the
+# BEGIN, when the reader got there first) answered 'database is locked (5)' at
+# once: RED 5/5 on the pre-fix engine, GREEN 5/5 after (box-2, 10-13).
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?def cat scope=private ($parts) [$strings:join [?to-sequence [?for [in $p $parts] [yield [$string $p]]]] '']]
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=private impure ($s) [$io:write-line [$env:stderr] $s]]
+
+[?let [= $path [$cat ('/tmp/cx-sqlite-busy-', [$env:pid], '.db')]]
+      [= $f [$cat ('sqlite://', $path)]]
+      [= $s [$sql-open $f]] [= $_m [$sql-exec $s 'PRAGMA journal_mode=DELETE']]
+      [= $_c [$sql-exec $s 'CREATE TABLE IF NOT EXISTS t(x)']] [= $_d [$sql-exec $s 'DELETE FROM t']] [= $_z [$sql-close $s]]
+      [= $out [?to-sequence [?for [in $w (1, 2)] [par 2] [yield [?if [= $w 1]
+        [then [?let [= $a [$sql-open $f]] [= $_b [$sql-exec $a 'BEGIN EXCLUSIVE']]
+                    [= $_n [?to-sequence [?for [in $i [range 1 3000]] [yield [$sql-exec $a 'INSERT INTO t VALUES (1)']]]]]
+                    [= $_e [$sql-exec $a 'COMMIT']] [= $_x [$sql-close $a]] 'held']]
+        [else [?let [= $b [$sql-open $f]]
+                    [= $rs [?to-sequence [?for [in $i [range 1 300]] [yield [?match [$sql-query $b 'SELECT count(*) AS n FROM t'] [case [rows] 'ok'] [else 'locked']]]]]]
+                    [= $_x [$sql-close $b]]
+                    [?if [> [$count [?to-sequence [?for [in $x $rs] [where [= $x 'locked']] [yield $x]]]] 0] [then 'locked'] [else 'waited']]]]]]]]]
+      [= $got [$strings:join [?to-sequence [?for [in $p $out] [yield [$string $p]]]] ', ']]
+  [?if [= $got 'held, waited']
+    [then [$say 'sqlite-busy-check OK — a second connection waited for the first one’s BEGIN EXCLUSIVE and answered every SELECT (cx-platform-db#9)']]
+    [else [?let [= $_c [$cry [$cat ('sqlite-busy-check FAILED — expected (held, waited), got ', $got, ' (cx-platform-db#9: the engine must wait for the lock)')]]]
+                [= $_x [$env:exit 1]] null]]]]

@@ -1,0 +1,174 @@
+$ cx job.cx skeleton                       # the OpenAPI document, ingested by the kit
+[skeleton
+  [verb name=list-customers path=/v1/customers in-feature=true todos=1]
+  [verb name=list-invoices path=/v1/invoices in-feature=true todos=1]
+]
+exit=0
+
+$ RUN=sync-1 cx job.cx run                 # the baseline
+[job run=sync-1 status=:done
+  [pipeline item=1 resource=customers status=:done extract=:done transform=:done load=:done park=:done
+    [sync pages=2 created=3 changed=0 suppressed=0]
+    [transform valid=3 rejected=0]
+    [load new=3 changed=0 duplicates=0]
+  ]
+  [pipeline item=2 resource=invoices status=:done extract=:done transform=:done load=:done park=:done
+    [sync pages=3 created=5 changed=0 suppressed=0]
+    [transform valid=5 rejected=0]
+    [load new=5 changed=0 duplicates=0]
+  ]
+  [revenue run=sync-1 customers=3 published=3]
+  [mail
+    [pumped sink=finance mailed=1]
+    [pumped sink=data-quality mailed=0]
+  ]
+]
+exit=0
+
+$ curl -X POST /__changes__               # the vendor's day: i-2 paid; i-6, i-7, i-8 new; po on i-6, i-8
+{"applied":4}
+
+$ cx job.cx adopt schemas/delta-po.cxs    # the invoice gains an optional po: in= moves, nothing else
+[adopted verdict=derivable
+  [change class=additive-optional field=invoice/po]
+  [pipeline in-from=sha2-256:f39458b9419d7ffd08b0e47f7969c5efc3e0556a8a3526c0d819266d5621be2c in-to=sha2-256:7214d2b6ae12b0fbbd32c0c12f9cb73aceb16198ac0e8c63f136569aefd5a627]
+  [job pipeline-from=sha2-256:c5d5661fa782eeba05561dfa43f85260eedd52a5c7fe6725cf20b2cecb424131 pipeline-to=sha2-256:0fb12dcac4b996eef34287ccea7e88cad8d2eaeff7b97990528516a369737348]
+]
+exit=0
+
+$ RUN=sync-2 cx job.cx run                 # crashes inside the invoices loader
+exit=3
+
+$ RUN=sync-2 cx job.cx run                 # the restart: the same run resumes
+[job run=sync-2 status=:done
+  [pipeline item=1 resource=customers status=:done extract=:done transform=:done load=:done park=:done
+    [sync pages=1 created=0 changed=0 suppressed=1]
+    [transform valid=0 rejected=0]
+    [load new=0 changed=0 duplicates=0]
+  ]
+  [pipeline item=2 resource=invoices status=:done extract=:done transform=:done load=:done park=:done
+    [sync pages=3 created=3 changed=1 suppressed=1]
+    [transform valid=3 rejected=1]
+    [load new=2 changed=0 duplicates=1]
+    [park new=1]
+  ]
+  [revenue run=sync-2 customers=3 published=3]
+  [mail
+    [pumped sink=finance mailed=1]
+    [pumped sink=data-quality mailed=1]
+  ]
+]
+exit=0
+
+$ RUN=sync-2 cx job.cx run                 # started again: done, nothing landed twice
+[job run=sync-2 status=:done
+  [pipeline item=1 resource=customers status=:done extract=:done transform=:done load=:done park=:done
+    [sync pages=1 created=0 changed=0 suppressed=1]
+    [transform valid=0 rejected=0]
+    [load new=0 changed=0 duplicates=0]
+  ]
+  [pipeline item=2 resource=invoices status=:done extract=:done transform=:done load=:done park=:done
+    [sync pages=3 created=3 changed=1 suppressed=1]
+    [transform valid=3 rejected=1]
+    [load new=2 changed=0 duplicates=1]
+    [park new=1]
+  ]
+  [revenue run=sync-2 customers=3 published=3]
+  [mail
+    [pumped sink=finance mailed=0]
+    [pumped sink=data-quality mailed=0]
+  ]
+]
+exit=0
+
+$ RUN=sync-3 cx job.cx run                 # nothing changed at the vendor
+[job run=sync-3 status=:done
+  [pipeline item=1 resource=customers status=:done extract=:done transform=:done load=:done park=:done
+    [sync pages=1 created=0 changed=0 suppressed=1]
+    [transform valid=0 rejected=0]
+    [load new=0 changed=0 duplicates=0]
+  ]
+  [pipeline item=2 resource=invoices status=:done extract=:done transform=:done load=:done park=:done
+    [sync pages=1 created=0 changed=0 suppressed=1]
+    [transform valid=0 rejected=0]
+    [load new=0 changed=0 duplicates=0]
+  ]
+  [revenue run=sync-3 customers=3 published=3]
+  [mail
+    [pumped sink=finance mailed=1]
+    [pumped sink=data-quality mailed=0]
+  ]
+]
+exit=0
+
+$ cx job.cx serve; curl /api/revenue      # the view, served from the XAP's state
+{
+  "run": "sync-3",
+  "revenue": [
+    {
+      "customer": "c-1",
+      "name": "Acme Tools",
+      "invoices": 2,
+      "open": "none",
+      "paid": "EUR 1540.50"
+    },
+    {
+      "customer": "c-2",
+      "name": "Borealis Foods",
+      "invoices": 2,
+      "open": "EUR 760.00",
+      "paid": "EUR 99.90"
+    },
+    {
+      "customer": "c-3",
+      "name": "Cobalt Labs",
+      "invoices": 2,
+      "open": "USD 4710.00",
+      "paid": "none"
+    }
+  ]
+}
+
+$ cx job.cx report
+[report
+  [declared
+    [pipeline name=ledgerly extract=1 transform=1 load=1 park=1]
+    [job name=ledgerly-sync runs=1]
+  ]
+  [warehouse customers=3 invoices=7 encoding=parquet file=PAR1]
+  [log resource=customers entries=3 distinct-versions=3]
+  [log resource=invoices entries=8 distinct-versions=8]
+  [dlq
+    [parked resource=invoices id=i-7 reasons="attribute 'amount' on <invoice>: value -5.0e0 below :range min 0; attribute 'currency' on <invoice>: value 'GBP' not in [enum 'EUR' 'USD']"]
+  ]
+  [extract calls=6 pages=11 attempts=13
+    [call verb=list-customers pages=2 attempts=2]
+    [call verb=list-invoices pages=3 attempts=4]
+    [call verb=list-customers pages=1 attempts=2]
+    [call verb=list-invoices pages=3 attempts=3]
+    [call verb=list-customers pages=1 attempts=1]
+    [call verb=list-invoices pages=1 attempts=1]
+  ]
+  [chain streams=29 valid=true]
+  [lifecycle
+    [stream name=flow-events:ledgerly-pipeline entries=12]
+    [stream name=flow-events:ledgerly-sync-job entries=6]
+    [stream name=flow-events:per-resource entries=12]
+  ]
+  [mail
+    [message subject='[ledgerly] — sync-finished (billing.events #1)'
+      [sync-finished run=sync-1 customers=3 invoices=5 parked=0]
+    ]
+    [message subject='[ledgerly] — sync-finished (billing.events #2)'
+      [sync-finished run=sync-2 customers=3 invoices=7 parked=1]
+    ]
+    [message subject='[ledgerly dlq] — parked (billing.dlq #1)'
+      [parked resource=invoices id=i-7 reasons="attribute 'amount' on <invoice>: value -5.0e0 below :range min 0; attribute 'currency' on <invoice>: value 'GBP' not in [enum 'EUR' 'USD']" record='{"amount":-5.0,"currency":"GBP","customer":"c-9","id":"i-7","status":"open","updated_at":"2026-10-05T10:10:00Z"}']
+    ]
+    [message subject='[ledgerly] — sync-finished (billing.events #3)'
+      [sync-finished run=sync-3 customers=3 invoices=7 parked=1]
+    ]
+  ]
+]
+exit=0
+

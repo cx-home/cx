@@ -1,0 +1,3539 @@
+[test-suite name=audit ring=2
+  [doc [#
+conformance/platform/audit.cxd — cx-platform/audit (spec/03-approved/platform/audit.md §9).
+
+   Auto-run by vcx/tests/code_eval_fixtures_test.v :: test_stdlib_module_fixtures
+   (every conformance/stdlib/*.cxd, no whitelist) and claimed by
+   test-vcx-suite in scripts/check_conformance_coverage.sh.
+
+   ── WRITTEN BEFORE THE IMPLEMENTATION ─────────────────────────────────
+   This corpus was written while there was no stdlib/audit.cx and no
+   vcx/platform/stdlib_audit.v — EVERY case was RED by construction, and that
+   red list WAS the implementation worklist (audit.md §9; the `zip`
+   hostile-container and `saml` XSW precedent, RULED: S-2; the order 1085-a
+   and #1413 restate). The module row in conformance/gates.cxd flipped from
+   `advisory` to `enforced` in the commit that landed the code.
+
+   Every expected value here is derived from audit.md's own normative text
+   and its worked examples — never from running the binary, which does not
+   exist. Where audit.md does not fix a value, the case carries a
+   `# TODO(spec-ambiguous)` line naming what the owner still has to decide,
+   per conformance/stdlib/AUTHORING.md. Nothing is invented silently.
+
+   ── EVERY CASE DECLARES ITS OWN DEPLOYMENT ────────────────────────────
+   The stdlib fixtures run in ONE process, and two pieces of state outlive a
+   case: the `mem://` store registry (keyed by URL) and audit's own PROCESS
+   binding (§2.6 — there is exactly one per process, which is the point).
+   Measured: without isolation a later case read every earlier case's records
+   (`total 50`) and `bind` refused with the invariant-2 CXER6204 it was never
+   meant to raise. So every case here
+     - opens its OWN store URL (`mem://a<case>-<name>`), and
+     - starts `[?let [= $fresh [$audit:unbind]] …]` where it touches the
+       binding at all — a case says what deployment it is running in rather
+       than inheriting one.
+   Ring 1 cases (`record` / `validate` / `fold-records`) touch neither and
+   carry neither.
+
+   ── THE RESERVATION (RULED: 1422-b) ───────────────────────────────────
+   `journal` RESERVES `cx:audit` (journal.md §2.11): a direct append there
+   refuses CXER4623, the twin of `cx:erasure`'s CXER4622, and `audit:emit` is
+   the stream's one writer. audit-120…123 grade that. The `[foreign]` row
+   (audit-055…058) is what the reservation cannot reach — an entry that
+   PREDATES it, or one on the deployment-named alternate reserved stream §5.1
+   admits — so those cases ride `cx:audit-secondary`, which journal does not
+   reserve by name.
+
+   ── HERMETIC: no capability, no port, no clock ────────────────────────
+   The Ring 1 half (`record` / `validate` / `fold-records`) is pure by
+   construction. Every Ring 2 case rides a `mem://` journal, which is
+   capability-free and deterministic (store.md §9, journal.md §5), so the
+   whole corpus — the attack classes and the cross-stream folds included —
+   runs under the EMPTY capability set: no `grant=` attribute anywhere.
+
+   NO CASE NEEDS `--manual-clock`, and that is a property of the module
+   rather than an omission: audit.md §6.1 says this module never reads a
+   clock. `at=` is always the emitter's, supplied by the case; the commit
+   `ts` is journal's own synthetic monotonic counter on `mem://`
+   (journal.cxd's doc block). The one value that would read a clock is
+   `[audit-sink bound-at=…]`, and no case pins it — see the TODO on
+   audit-040.
+
+   ── NO CASE PINS A CHAIN HASH ─────────────────────────────────────────
+   audit.md §9: the hashed bytes are journal's and journal-079 pins them.
+   A case here that pinned one would be grading journal's preimage through
+   this module and would move for a reason that has nothing to do with
+   audit. Cases project through a `[probe …]` over what THIS document
+   fixes: the core members, the decision, the counts, the order, the
+   refusal code.
+
+   ── TWO COUNTING IDIOMS, AND WHY THEY LOOK VERBOSE ────────────────────
+   `[$count $res/foreign]` does NOT count the node-set: a path step that
+   selects exactly ONE element collapses to that element, and `$count` then
+   counts the ELEMENT'S CHILDREN — 0 for a childless `[foreign …]`, and 1 for
+   an `[audit …]` that happens to carry one `[detail]`. Both readings are
+   wrong and one of them is wrong while looking right. Every count here is
+   therefore materialized first:
+       [$count [?for [in $q $res/foreign] [yield $q]]]
+   The same applies to splicing an attribute: `[?splice $res/audit/@action]`
+   yields attribute NODES (`[action :login]`), not values, so every such probe
+   is written
+       [?splice [?for [in $q $res/audit] [yield $q@action]]]
+   Measured against the shipped binary while this corpus was being made to
+   run; both idioms are the ones other stdlib corpora should prefer.
+
+   ── THE PROBE CONVENTION ──────────────────────────────────────────────
+   A string rides `[$string …]` or `[$name …]` so it lands in element-BODY
+   position and is single-quoted by the production renderer in every case;
+   the pin then cannot drift on an attribute-quoting rule. An atom rides
+   bare (`:announced`). A count rides the `total=` / `n=` attribute the
+   spec itself fixes. An err rides `[code [$string $r@code]]` under a
+   `[?match … [case [err] …]]`, the sasl.cxd pattern.
+
+   ── ID RANGES (audit.md §9's table, one family per block) ─────────────
+     001-019  the record — `record` constructs, `validate` finds, the core
+              is closed, `at` needs an offset, the detail is moved
+              verbatim, `fold-records` filters and orders (Ring 1)
+     020-039  the attack corpus (§7's eight classes, written first):
+              identifier injection, detail bombs, erasure-vocabulary
+              smuggling, decision and module forgery
+     040-059  `bind` / `emit` / the receipt / the reserved stream / the
+              re-bind refusal / the `[foreign]` row
+     060-079  `query` — by actor, subject, authority, module, decision,
+              valid-time window, transaction window, cross-stream, order,
+              windowing, the pinned read
+     080-089  `summary`, the operator view's six filters, `record-read`
+     090-099  `require` — the boot refusal unbound, satisfied when bound,
+              the message naming the spec sentence
+     100-109  the unbound fallback — the `audit:` channel line, the
+              `[audit-receipt bound=false]` value, and the BYTE-COMPATIBILITY
+              of smtp's and imap's existing lines
+     110-119  `verify` (the finding), retention behind a signed snapshot,
+              `export` re-derivation and offline verification
+
+   ── THE FALLBACK LINES ARE PINNED HERE FOR THE FIRST TIME ─────────────
+   audit.md §2.7 and §11 require smtp's and imap's three existing
+   `effects_trace_note('audit', …)` lines to survive byte-identically when
+   they become `audit:emit` calls. A sweep at this commit found NO pin of
+   those three lines anywhere — not in smtp.cxd, not in imap.cxd, not in a
+   V test. audit-105…108 are therefore the first baseline, transcribed
+   from the three shipped call sites (vcx/platform/stdlib_smtp_wire.v:402,
+   vcx/platform/stdlib_imap_wire.v:441 and :1762) rather than from a
+   specification sentence, and they are the cases that would catch the
+   rewrite changing them.
+#]]
+
+# ══════════════════════════════════════════════════════════════════════
+# §2 THE RECORD — Ring 1, pure: no journal, no binding, no capability
+# ══════════════════════════════════════════════════════════════════════
+
+ [case id=audit-001-record-constructs-the-closed-core level=core
+  [tags audit record ring1 pure core 1422 1422-a]
+  [; audit.md §2.1's own worked example, constructed through the Ring 1
+     constructor rather than written as a literal — the constructor is
+     what an emitting module calls (§5.5). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $r [$audit:record {module: smtp action: :tls-policy actor: "service:mta-1"
+                            authority: "boot" subject: "tcp://0.0.0.0:25"
+                            decision: :announced at: "2026-09-12T04:10:00Z"}
+                           [tls-downgrade setting=:none bind="tcp://0.0.0.0:25"]]]
+  [probe [head [$name $r]] [module [$string $r@module]] [action $r@action]
+         [decision $r@decision]]]
+#]]
+  [out-text [#
+[probe [head audit] [module smtp] [action :tls-policy] [decision :announced]]
+#]]
+ ]
+
+ [case id=audit-002-record-carries-all-seven-core-members level=core
+  [tags audit record core closed seven 1422-a]
+  [; §2.1: seven attributes, all mandatory. RULED: 1422-a names five;
+     `action` and `authority` complete them. This case is the one that
+     fails if a later reader "simplifies" the core back to five. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $r [$audit:record {module: sso action: :break-glass
+                            actor: "principal:acme-admin" authority: "d-breakglass-4"
+                            subject: "/sso/acme/local-login" decision: :permit
+                            at: "2026-09-12T03:02:11Z"}
+                           [break-glass reason="idp-outage" expires-at="2026-09-12T04:02:11Z"]]]
+  [probe [module [$string $r@module]] [action $r@action]
+         [actor [$string $r@actor]] [authority [$string $r@authority]]
+         [subject [$string $r@subject]] [decision $r@decision]
+         [at [$string $r@at]]]]
+#]]
+  [out-text [#
+[probe [module sso] [action :break-glass] [actor principal:acme-admin] [authority d-breakglass-4] [subject /sso/acme/local-login] [decision :permit] [at '2026-09-12T03:02:11Z']]
+#]]
+ ]
+
+ [case id=audit-003-detail-is-moved-verbatim level=core
+  [tags audit record detail verbatim envelope 1422-a]
+  [; §2.3: audit stores the [detail]'s element child VERBATIM and never
+     parses, validates, normalizes, re-orders or content-negotiates it.
+     The probe reads the child back out by name and by attribute — if the
+     module ever normalized the cargo, one of the two would move. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $r [$audit:record {module: mailbox action: :label actor: "agent:triage-1"
+                            authority: "cap:sha2-256:9a" subject: "/mail/acme/dana@acme.example/message/9416"
+                            decision: :applied at: "2026-09-08T09:14:02Z"}
+                           [labelled name="$agent-triage-bulk" count=1]]]
+  [probe [detail-head [$name [$first $r/detail/*]]]
+         [label [$string [$first $r/detail/*]@name]]
+         [count [$first $r/detail/*]@count]]]
+#]]
+  [out-text [#
+[probe [detail-head labelled] [label '$agent-triage-bulk'] [count 1]]
+#]]
+ ]
+
+ [case id=audit-004-validate-reports-a-finding-on-a-well-formed-record level=core
+  [tags audit validate finding sap1 ring1 pure]
+  [; §5.5: the CONSTRUCTOR refuses and the CHECKER reports. `validate`
+     answers a present [audit-check] value, never an [err] — SAP §1. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $r [$audit:record {module: authz action: :check actor: "principal:dana"
+                            authority: "d-1" subject: "/mail/acme/dana@acme.example"
+                            decision: :permit at: "2026-09-08T09:00:00Z"}
+                           [authz-decision verdict=:permit]]]
+  [probe [head [$name [$audit:validate $r]]] [valid [$audit:validate $r]@valid]]]
+#]]
+  [out-text [#
+[probe [head audit-check] [valid true]]
+#]]
+ ]
+
+ [case id=audit-005-missing-core-member-refused level=core
+  [tags audit record core mandatory CXER6200]
+  [; §2.1: all seven are mandatory. `authority` omitted — journal refuses
+     an unattributed append at all (journal.md §3.2), so the refusal has
+     to be here, before the append, not there. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: smtp action: :tls-policy actor: "service:mta-1"
+                subject: "tcp://0.0.0.0:25" decision: :announced
+                at: "2026-09-12T04:10:00Z"}
+               [tls-downgrade setting=:none]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-006-unknown-core-attribute-refused level=core
+  [tags audit record core closed CXER6200]
+  [; §2.1: "these seven attributes … no others admitted". A core that
+     accepted an extra member is a core a query cannot close over. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: smtp action: :tls-policy actor: "service:mta-1"
+                authority: "boot" subject: "tcp://0.0.0.0:25"
+                decision: :announced at: "2026-09-12T04:10:00Z"
+                severity: :high}
+               [tls-downgrade setting=:none]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-007-actor-outside-the-three-shapes-refused level=core
+  [tags audit record actor principal shape CXER6200]
+  [; §2.1: `principal:<id>` / `service:<id>` / `agent:<id>` and nothing
+     else. "A principal shape invented per deployment is one an
+     authorization rule and a query both fail to name." ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: sso action: :login actor: "user:dana"
+                authority: "d-1" subject: "/sso/acme/login"
+                decision: :permit at: "2026-09-12T03:00:00Z"}
+               [login method=:saml]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-008-at-without-an-offset-refused level=core
+  [tags audit record at rfc3339 offset floating-local CXER6200]
+  [; §2.4: "`at` MUST carry an explicit offset (Z or ±HH:MM). A floating
+     local time is CXER6200: an audit record whose hour depends on where
+     it is read is not evidence." ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: sso action: :login actor: "principal:dana"
+                authority: "d-1" subject: "/sso/acme/login"
+                decision: :permit at: "2026-09-12T03:00:00"}
+               [login method=:saml]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-009-zero-detail-children-refused level=core
+  [tags audit record detail cardinality CXER6200]
+  [; §2.1: EXACTLY one [detail] child. Zero is refused — a record with no
+     cargo is a row an operator reads as "something happened". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:validate [audit module=sso action=:login actor='principal:dana'
+                    authority='d-1' subject='/sso/acme/login'
+                    decision=:permit at='2026-09-12T03:00:00Z']]
+#]]
+  [out-text [#
+[audit-check valid=false reason=:detail-cardinality member=detail]
+#]]
+ ]
+
+ [case id=audit-010-two-detail-children-refused level=core
+  [tags audit record detail cardinality CXER6200]
+  [; §2.1 again, from the other side, and through `emit`'s own validator
+     rather than the checker — the constructor REFUSES where the checker
+     REPORTS (§5.5). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [$audit:emit [audit module=sso action=:login actor='principal:dana'
+                authority='d-1' subject='/sso/acme/login'
+                decision=:permit at='2026-09-12T03:00:00Z'
+                [detail [login method=:saml]] [detail [login method=:oidc]]]]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-011-the-closed-five-decisions-are-accepted level=core
+  [tags audit decision closed-five ring1 pure 1422-a]
+  [; §2.2's table, all five, one fold. Five and not two: :permit/:deny
+     alone cannot record a key rotation, a TLS downgrade or an autologout,
+     and a sink that can only record authority decisions is one
+     smtp.md §6.2 cannot use. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-stdlib/map']
+[?let [= $core {module: authz action: :check actor: "principal:dana"
+                authority: "d-1" subject: "/r/1" at: "2026-09-08T09:00:00Z"}]
+      [= $d [authz-decision verdict=:permit]]
+  [probe [permit [$audit:record [$map:put $core decision :permit] $d]@decision]
+         [deny [$audit:record [$map:put $core decision :deny] $d]@decision]
+         [applied [$audit:record [$map:put $core decision :applied] $d]@decision]
+         [refused [$audit:record [$map:put $core decision :refused] $d]@decision]
+         [announced [$audit:record [$map:put $core decision :announced] $d]@decision]]]
+#]]
+  [out-text [#
+[probe [permit :permit] [deny :deny] [applied :applied] [refused :refused] [announced :announced]]
+#]]
+ ]
+
+ [case id=audit-012-an-unknown-decision-is-refused-never-recorded level=core
+  [tags audit decision CXER6203 fail-closed]
+  [; §2.2: an unknown spelling is CXER6203, refused at `record` AND at
+     `emit` and NEVER recorded — its own code and not 6200, because it is
+     the one member whose typo would silently change a COUNT rather than
+     obviously break a row. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: authz action: :check actor: "principal:dana"
+                authority: "d-1" subject: "/r/1" decision: :permitted
+                at: "2026-09-08T09:00:00Z"}
+               [authz-decision verdict=:permit]]
+#]]
+  [out-err [#
+cx-err:CXER6203
+#]]
+ ]
+
+ [case id=audit-013-validate-finds-the-unknown-decision-as-a-value level=core
+  [tags audit validate decision finding sap1]
+  [; The discriminator for §5.5's pair: the SAME malformed record that
+     makes `record` raise makes `validate` answer a finding. Both halves
+     are needed — one for the emitter, one for a reader triaging a
+     [foreign] row (§2.5). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $c [$audit:validate [audit module=authz action=:check actor='principal:dana'
+                                authority='d-1' subject='/r/1' decision=:permitted
+                                at='2026-09-08T09:00:00Z' [detail [authz-decision]]]]]
+  [probe [valid $c@valid] [reason $c@reason] [member $c@member]]]
+#]]
+  [out-text [#
+[probe [valid false] [reason :decision-unknown] [member decision]]
+#]]
+ ]
+
+ [case id=audit-014-a-scalar-detail-child-is-refused level=core
+  [tags audit detail element-only CXER6200]
+  [; §2.3 rule 1: the child is an ELEMENT, never a scalar or a sequence.
+     A free-text record is the shape §1.2 invariant 1 exists to refuse. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [$audit:emit [audit module=smtp action=:tls-policy actor='service:mta-1'
+                authority=boot subject='tcp://0.0.0.0:25' decision=:announced
+                at='2026-09-12T04:10:00Z' [detail 'TLS is off']]]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-015-a-sequence-detail-child-is-refused level=core
+  [tags audit detail element-only sequence CXER6200]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [$audit:emit [audit module=smtp action=:tls-policy actor='service:mta-1'
+                authority=boot subject='tcp://0.0.0.0:25' decision=:announced
+                at='2026-09-12T04:10:00Z' [detail (a, b, c)]]]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-016-the-detail-subtree-keeps-its-depth-and-its-order level=core
+  [tags audit detail verbatim order depth envelope]
+  [; §2.3: "never … re-orders". Two children with the same name and
+     different attributes, read back positionally — a module that
+     canonicalized its cargo would swap them. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $r [$audit:record {module: mailbox action: :move actor: "agent:triage-1"
+                            authority: "cap:1" subject: "/mail/acme/dana@acme.example/message/9416"
+                            decision: :applied at: "2026-09-08T09:14:02Z"}
+                           [moved [from box='INBOX'] [to box='Archive']]]]
+  [probe [order [?splice [?for [in $q $r/detail/moved/*] [yield $q@box]]]]]]
+#]]
+  [out-text [#
+[probe [order 'INBOX' 'Archive']]
+#]]
+ ]
+
+ [case id=audit-017-fold-records-filters-by-decision level=core
+  [tags audit fold-records ring1 pure filter decision]
+  [; §6.3: `query` ≡ read-then-fold-pure, so the ENTIRE filtering surface
+     is gradeable with no journal at all. This is the case that makes
+     that claim true rather than asserted. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $a [audit module=authz action=:check actor='principal:dana' authority='d-1'
+               subject='/r/1' decision=:permit at='2026-09-08T09:00:00Z' [detail [authz-decision]]]]
+      [= $b [audit module=authz action=:check actor='principal:dana' authority='d-1'
+               subject='/r/2' decision=:deny at='2026-09-08T09:01:00Z' [detail [authz-decision]]]]
+      [= $c [audit module=imap action=:autologout actor='service:imapd' authority=boot
+               subject='tcp://0.0.0.0:143' decision=:refused at='2026-09-08T09:02:00Z' [detail [autologout]]]]
+      [= $res [$audit:fold-records ($a, $b, $c) {decision: :deny}]]
+  [probe [head [$name $res]] [total $res@total] [subject [?splice [?for [in $q $res/audit] [yield $q@subject]]]]]]
+#]]
+  [out-text [#
+[probe [head audit-result] [total 1] [subject /r/2]]
+#]]
+ ]
+
+ [case id=audit-018-fold-records-orders-by-at-then-stream-then-seq level=core
+  [tags audit fold-records order total-order 6.2]
+  [; §6.2: ordered by (at, stream, seq) ASCENDING. Offered out of order,
+     answered in order. Ring 1 has no stream and no seq, so this case
+     grades the `at` axis alone; audit-076 grades the stream tiebreak. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $late [audit module=sso action=:logout actor='principal:dana' authority='d-1'
+                  subject='/sso/acme/session/7' decision=:applied at='2026-09-08T17:00:00Z' [detail [logout]]]]
+      [= $early [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                   subject='/sso/acme/session/7' decision=:permit at='2026-09-08T09:00:00Z' [detail [login]]]]
+      [= $res [$audit:fold-records ($late, $early) {}]]
+  [probe [order [?splice [?for [in $q $res/audit] [yield $q@action]]]]]]
+#]]
+  [out-text [#
+[probe [order :login :logout]]
+#]]
+ ]
+
+ [case id=audit-019-an-unknown-filter-key-is-refused-in-ring-1-too level=core
+  [tags audit fold-records filter closed-set CXER6208]
+  [; §5.3: the filter keys are a CLOSED set — an unknown key is CXER6208,
+     never ignored, "because a silently dropped filter answers a narrower
+     question than the caller asked while looking like the answer". §6.3
+     makes the Ring 1 and Ring 2 filtering semantics IDENTICAL, so the
+     refusal is owed here as well as at `query` (audit-071). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:fold-records () {actorr: "principal:dana"}]
+#]]
+  [out-err [#
+cx-err:CXER6208
+#]]
+ ]
+
+# ══════════════════════════════════════════════════════════════════════
+# §7 THE ATTACK CORPUS — the eight classes, written before the module
+# ══════════════════════════════════════════════════════════════════════
+# Class 1: identifier injection (020-024). Refused where the value is
+# ACCEPTED, not where it is rendered, and in BOTH directions — audit.md
+# §2.1, mailbox.md §1.2 invariant 5, imap.md §8's rule for the same class.
+
+ [case id=audit-020-cr-in-actor-refused level=core
+  [tags audit attack injection actor CR CXER6200]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: sso action: :login actor: "principal:dana\rprincipal:root"
+                authority: "d-1" subject: "/sso/acme/login" decision: :permit
+                at: "2026-09-12T03:00:00Z"}
+               [login method=:saml]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-021-lf-in-authority-refused level=core
+  [tags audit attack injection authority LF CXER6200]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: sso action: :login actor: "principal:dana"
+                authority: "d-1\nd-root" subject: "/sso/acme/login"
+                decision: :permit at: "2026-09-12T03:00:00Z"}
+               [login method=:saml]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-022-nul-in-subject-refused level=core
+  [tags audit attack injection subject NUL CXER6200]
+  [; The NUL is BUILT rather than typed - `2f722f31 00 2f722f32` is
+     "/r/1" NUL "/r/2" - because a literal NUL in a fixture source is a
+     byte a text tool silently eats, and a fixture whose attack payload
+     can be lost in transit grades nothing. imap.cxd takes the same care
+     with the same class. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-stdlib/bytes']
+[$audit:record {module: mailbox action: :move actor: "agent:triage-1"
+                authority: "cap:1"
+                subject: [$bytes:to-string-utf8 [$bytes:from-hex "2f722f31002f722f32"]]
+                decision: :applied at: "2026-09-12T03:00:00Z"}
+               [moved]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-023-a-subject-engineered-to-forge-a-second-row-refused level=core
+  [tags audit attack injection forgery text-view CXER6200]
+  [; §7 class 1's second half: "a record engineered so its RENDERING forges
+     a second row in a text view". The payload is a whole plausible line —
+     the refusal has to land on the accepted VALUE, because a renderer
+     that never saw the record cannot defend itself. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: authz action: :check actor: "principal:dana"
+                authority: "d-1"
+                subject: "/r/1\n[audit module=authz action=:check actor='principal:root' decision=:permit]"
+                decision: :deny at: "2026-09-12T03:00:00Z"}
+               [authz-decision verdict=:deny]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-024-cr-in-action-refused level=core
+  [tags audit attack injection action CR CXER6200]
+  [; `action` is a symbol, but a symbol built from a hostile string still
+     has to be refused — the injection class covers every identifier the
+     record carries, not just the three §7 names as bounds. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [$audit:emit [audit module=sso action='login\rlogout' actor='principal:dana'
+                authority='d-1' subject='/sso/acme/login' decision=:permit
+                at='2026-09-12T03:00:00Z' [detail [login]]]]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+# Class 2: detail bombs (025-029). Refused at the announcement of the
+# value, BEFORE the append — "a detail bomb costs one refusal and not a
+# commit; the chain head does not move and nothing is stored" (§2.3).
+
+ [case id=audit-025-detail-deeper-than-the-bound-refused level=core
+  [tags audit attack detail-bomb depth CXER6206]
+  [; §7: max-detail-depth 16. The fixture nests seventeen. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: smtp action: :tls-policy actor: "service:mta-1"
+                authority: "boot" subject: "tcp://0.0.0.0:25" decision: :announced
+                at: "2026-09-12T04:10:00Z"}
+               [d1 [d2 [d3 [d4 [d5 [d6 [d7 [d8 [d9 [d10 [d11 [d12 [d13 [d14 [d15 [d16 [d17]]]]]]]]]]]]]]]]]]
+#]]
+  [out-err [#
+cx-err:CXER6206
+#]]
+ ]
+
+ [case id=audit-026-an-oversized-actor-is-refused level=core
+  [tags audit attack bound identifier max-identifier-bytes CXER6206]
+  [; §7: max-identifier-bytes 1 KiB each. 2048 'a' after the `principal:`
+     prefix is over it by construction. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-stdlib/strings']
+[$audit:record {module: sso action: :login
+                actor: [$concat "principal:" [$strings:repeat "a" 2048]]
+                authority: "d-1" subject: "/sso/acme/login" decision: :permit
+                at: "2026-09-12T03:00:00Z"}
+               [login method=:saml]]
+#]]
+  [out-err [#
+cx-err:CXER6206
+#]]
+ ]
+
+ [case id=audit-027-an-oversized-action-is-refused level=core
+  [tags audit attack bound action max-action-bytes CXER6206]
+  [; §7: max-action-bytes 256. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-stdlib/strings']
+[$audit:record {module: sso action: [$strings:repeat "x" 512]
+                actor: "principal:dana" authority: "d-1" subject: "/sso/acme/login"
+                decision: :permit at: "2026-09-12T03:00:00Z"}
+               [login method=:saml]]
+#]]
+  [out-err [#
+cx-err:CXER6206
+#]]
+ ]
+
+ [case id=audit-028-a-detail-over-the-byte-bound-is-refused level=core
+  [tags audit attack detail-bomb max-detail-bytes CXER6206]
+  [; §7: max-detail-bytes 64 KiB of CANONICAL bytes. 128 KiB of scalar in
+     one attribute is over it whatever the rest of the subtree costs. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-stdlib/strings']
+[$audit:record {module: smtp action: :tls-policy actor: "service:mta-1"
+                authority: "boot" subject: "tcp://0.0.0.0:25" decision: :announced
+                at: "2026-09-12T04:10:00Z"}
+               [tls-downgrade note=[$strings:repeat "z" 131072]]]
+#]]
+  [out-err [#
+cx-err:CXER6206
+#]]
+ ]
+
+ [case id=audit-029-a-refused-bomb-does-not-move-the-chain-head level=core
+  [tags audit attack detail-bomb chain-head before-the-append 2.3]
+  [; THE POINT OF CLASS 2, and the case that would catch a validator moved
+     to after the append: bind, read the head, throw the bomb, read the
+     head again. §2.3: "checked AT `emit` BEFORE the append … the chain
+     head does not move and nothing is stored." ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/strings']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a029-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $before [$audit:sink]@head-seq]
+      [= $boom [?match [$audit:emit [audit module=smtp action=:tls-policy actor='service:mta-1'
+                                       authority=boot subject='tcp://0.0.0.0:25' decision=:announced
+                                       at='2026-09-12T04:10:00Z'
+                                       [detail [tls-downgrade note=[$strings:repeat "z" 131072]]]]]
+                 [case [err] [refused]] [else [committed]]]]
+      [= $after [$audit:sink]@head-seq]
+  [probe [outcome [$name $boom]] [before $before] [after $after]]]
+#]]
+  [out-text [#
+[probe [outcome refused] [before 0] [after 0]]
+#]]
+ ]
+
+# Class 3: erasure-vocabulary smuggling (030-034). §3.5 — "an audit record
+# that can be crypto-shredded is not an audit record".
+
+ [case id=audit-030-a-detail-declaring-subject-is-refused level=core
+  [tags audit attack erasure subject smuggling CXER6205]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: mailbox action: :append actor: "service:mda"
+                authority: "boot" subject: "/mail/acme/dana@acme.example/message/1"
+                decision: :applied at: "2026-09-12T03:00:00Z"}
+               [appended subject="principal:dana"]]
+#]]
+  [out-err [#
+cx-err:CXER6205
+#]]
+ ]
+
+ [case id=audit-031-a-detail-declaring-nonce-is-refused level=core
+  [tags audit attack erasure nonce smuggling CXER6205]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: mailbox action: :append actor: "service:mda"
+                authority: "boot" subject: "/mail/acme/dana@acme.example/message/1"
+                decision: :applied at: "2026-09-12T03:00:00Z"}
+               [appended nonce="9f2c"]]
+#]]
+  [out-err [#
+cx-err:CXER6205
+#]]
+ ]
+
+ [case id=audit-032-erasure-vocabulary-nested-deep-is-still-refused level=core
+  [tags audit attack erasure nested any-depth CXER6205]
+  [; §2.3: "anywhere in its subtree". A check that only read the top
+     child would pass this and is the bug the case exists to catch. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: mailbox action: :append actor: "service:mda"
+                authority: "boot" subject: "/mail/acme/dana@acme.example/message/1"
+                decision: :applied at: "2026-09-12T03:00:00Z"}
+               [appended [envelope [recipient [ref subject="principal:dana"]]]]]
+#]]
+  [out-err [#
+cx-err:CXER6205
+#]]
+ ]
+
+ [case id=audit-033-an-erasure-pointer-detail-is-lawful level=core
+  [tags audit erasure shred-pointer integration-map 11]
+  [; §11's erasure_compliance row: it emits `:erase-subject` carrying a
+     POINTER to the cx:erasure record, never a copy of it. The pointer
+     names a stream and a seq and declares no erasure vocabulary, so it is
+     exactly what §3.5 permits — the positive half of class 3, without
+     which the refusals could be satisfied by refusing everything. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $r [$audit:record {module: erasure-compliance action: :erase-subject
+                            actor: "principal:acme-dpo" authority: "d-dpo-1"
+                            subject: "/erasure/acme/request/41" decision: :applied
+                            at: "2026-09-12T03:00:00Z"}
+                           [shred-pointer stream="cx:erasure" seq=12]]]
+  [probe [decision $r@decision] [pointer [$string [$first $r/detail/*]@stream]]]]
+#]]
+  [out-text [#
+[probe [decision :applied] [pointer cx:erasure]]
+#]]
+ ]
+
+ [case id=audit-034-the-core-subject-attribute-is-a-resource-and-is-lawful level=core
+  [tags audit erasure subject-free resource 3.5]
+  [; §1.2 invariant 4 / §3.5: `subject=` ON THE [audit] ELEMENT names a
+     RESOURCE, never subject content, and is mandatory. The refusal in
+     audit-030 is about the DETAIL's vocabulary, and a module that
+     conflated the two would refuse every record it is asked to write. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $r [$audit:record {module: mailbox action: :append actor: "service:mda"
+                            authority: "boot"
+                            subject: "/mail/acme/dana@acme.example/message/1"
+                            decision: :applied at: "2026-09-12T03:00:00Z"}
+                           [appended size=4096]]]
+  [probe [subject [$string $r@subject]] [valid [$audit:validate $r]@valid]]]
+#]]
+  [out-text [#
+[probe [subject /mail/acme/dana@acme.example/message/1] [valid true]]
+#]]
+ ]
+
+# Class 4: decision and module forgery (035-039). "Each refused, none
+# coerced to a nearest neighbor."
+
+ [case id=audit-035-a-near-miss-decision-is-not-coerced level=core
+  [tags audit attack forgery decision CXER6203]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [$audit:emit [audit module=authz action=:check actor='principal:dana' authority='d-1'
+                subject='/r/1' decision=:permitted at='2026-09-12T03:00:00Z'
+                [detail [authz-decision]]]]]
+#]]
+  [out-err [#
+cx-err:CXER6203
+#]]
+ ]
+
+ [case id=audit-036-a-synonym-decision-is-not-coerced level=core
+  [tags audit attack forgery decision synonym CXER6203]
+  [; `:allow` is what a deployment writes when it means `:permit`, and
+     coercing it is how a count comes to include rows nobody audited. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [$audit:emit [audit module=authz action=:check actor='principal:dana' authority='d-1'
+                subject='/r/1' decision=:allow at='2026-09-12T03:00:00Z'
+                [detail [authz-decision]]]]]
+#]]
+  [out-err [#
+cx-err:CXER6203
+#]]
+ ]
+
+ [case id=audit-037-an-unregistered-module-is-refused level=core
+  [tags audit attack forgery module registry CXER6201 fail-closed]
+  [; §2.1 / §11: `module=` comes from the CLOSED §11 registry.
+     "A name nobody registered is a record nobody can query" — the
+     security.md §6 C2 E_CAP_UNKNOWN posture applied to the record. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: telemetry action: :sample actor: "service:collector"
+                authority: "boot" subject: "/metrics/acme" decision: :applied
+                at: "2026-09-12T03:00:00Z"}
+               [sampled n=1]]
+#]]
+  [out-err [#
+cx-err:CXER6201
+#]]
+ ]
+
+ [case id=audit-038-a-detail-name-the-module-row-does-not-declare-is-refused level=core
+  [tags audit attack forgery detail registry CXER6201]
+  [; §2.3 rule 2: the detail's node name is a single name from the
+     EMITTING MODULE's row in §11. `smtp`'s row declares
+     [tls-downgrade] and nothing else; [tls-upgrade] is not a typo the
+     module gets to accept. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[$audit:record {module: smtp action: :tls-policy actor: "service:mta-1"
+                authority: "boot" subject: "tcp://0.0.0.0:25" decision: :announced
+                at: "2026-09-12T04:10:00Z"}
+               [tls-upgrade setting=:none]]
+#]]
+  [out-err [#
+cx-err:CXER6201
+#]]
+ ]
+
+ [case id=audit-039-an-invented-principal-scheme-is-refused-at-emit level=core
+  [tags audit attack forgery actor shape CXER6200]
+  [; The `emit` twin of audit-007: a record that reached the sink through
+     a path that skipped the constructor is still refused before the
+     append. §1.2 invariant 1 — there is no back door into the record. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a039-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+  [$audit:emit [audit module=sso action=:login actor='robot:dana' authority='d-1'
+                  subject='/sso/acme/login' decision=:permit at='2026-09-12T03:00:00Z'
+                  [detail [login method=:saml]]]]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+# ══════════════════════════════════════════════════════════════════════
+# §2.5-§2.6 THE SINK — bind, emit, the receipt, the reserved stream
+# ══════════════════════════════════════════════════════════════════════
+
+ [case id=audit-040-bind-installs-the-deployment-sink level=core
+  [tags audit bind sink reserved-stream mem 2.6]
+  [; §2.6: `bind` takes an already-open [journal] HANDLE, never a URL —
+     RULED: 1395-a's reason, restated: a second open is a second store
+     handle with its own capability charge and its own chance to point
+     somewhere else.
+     # TODO(spec-ambiguous): §2.6's [audit-sink] carries `bound-at=`,
+     # which is a CLOCK READ, while §6.1 states this module "never reads a
+     # clock". No case pins `bound-at` until the owner resolves which is
+     # normative. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a040-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+  [probe [head [$name $s]] [tenant [$string $s@tenant]] [stream [$string $s@stream]]
+         [state [$string $s@state]] [head-seq $s@head-seq]]]
+#]]
+  [out-text [#
+[probe [head audit-sink] [tenant acme] [stream cx:audit] [state bound] [head-seq 0]]
+#]]
+ ]
+
+ [case id=audit-041-sink-before-bind-is-the-absence-channel level=core
+  [tags audit sink absence empty-node-set invariant-7]
+  [; §1.2 invariant 7 / §5.1: "or ABSENCE (the empty node-set) when
+     unbound, never null". code.md §9.1.2's four-channel model, and the
+     null/absence conflation gate's own class. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [probe [present [$present [$audit:sink]]] [count [$count [$audit:sink]]]]]
+#]]
+  [out-text [#
+[probe [present false] [count 0]]
+#]]
+ ]
+
+ [case id=audit-042-sink-after-bind-answers-the-same-value level=core
+  [tags audit sink bind idempotent-read]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a042-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+  [probe [present [$present [$audit:sink]]] [stream [$string [$audit:sink]@stream]]]]
+#]]
+  [out-text [#
+[probe [present true] [stream cx:audit]]
+#]]
+ ]
+
+ [case id=audit-043-emit-returns-one-receipt-shape-bound-true level=core
+  [tags audit emit receipt bound one-shape 5.2]
+  [; §5.2: "returns ONE shape … whose `bound=` discriminates. One shape
+     and not two, and never null — a caller that must know whether the
+     record is durable reads one ATTRIBUTE rather than matching on the
+     shape it got back." The chain hash is NOT pinned (§9). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a043-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $rc [$audit:emit [audit module=sso action=:break-glass actor='principal:acme-admin'
+                             authority='d-breakglass-4' subject='/sso/acme/local-login'
+                             decision=:permit at='2026-09-12T03:02:11Z'
+                             [detail [break-glass reason='idp-outage']]]]]
+  [probe [head [$name $rc]] [bound $rc@bound] [stream [$string $rc@stream]]
+         [tenant [$string $rc@tenant]] [seq $rc@seq]]]
+#]]
+  [out-text [#
+[probe [head audit-receipt] [bound true] [stream cx:audit] [tenant acme] [seq 1]]
+#]]
+ ]
+
+ [case id=audit-044-the-sink-has-its-own-dense-per-stream-seq level=core
+  [tags audit emit seq per-stream journal-2.1.1]
+  [; §2.5: the sink is one aggregate in journal's §2.1.1 model — its own
+     dense, gap-free, 1-based seq. Two emits, 1 then 2. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a044-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $r1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/7' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $r2 [$audit:emit [audit module=sso action=:logout actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/7' decision=:applied
+                             at='2026-09-12T03:30:00Z' [detail [logout]]]]]
+  [probe [first $r1@seq] [second $r2@seq] [head [$audit:sink]@head-seq]]]
+#]]
+  [out-text [#
+[probe [first 1] [second 2] [head 2]]
+#]]
+ ]
+
+ [case id=audit-045-a-tenant-mismatch-at-bind-is-refused level=core
+  [tags audit bind tenant multi-tenant CXER6204 3.6]
+  [; §3.6: "a sink pointed at the wrong tenant's chain is a cross-tenant
+     leak that every subsequent read would repeat" — refused at BOOT. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a045-acme" "acme"]]
+  [$audit:bind $j {tenant: "globex"}]]
+#]]
+  [out-err [#
+cx-err:CXER6204
+#]]
+ ]
+
+ [case id=audit-046-a-stream-outside-the-reserved-namespace-is-refused level=core
+  [tags audit bind stream reserved cx-prefix CXER6204]
+  [; §5.1: "any value not beginning `cx:` is CXER6204, because an audit
+     sink on an ordinary aggregate would contend with a module's own
+     appends". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a046-acme" "acme"]]
+  [$audit:bind $j {tenant: "acme" stream: "mail:acme:dana@acme.example"}]]
+#]]
+  [out-err [#
+cx-err:CXER6204
+#]]
+ ]
+
+ [case id=audit-047-a-deployment-may-name-another-reserved-stream level=core
+  [tags audit bind stream reserved opts]
+  [; §5.1: `stream` defaults to "cx:audit" and a deployment MAY name a
+     different RESERVED stream. The positive half of audit-046. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a047-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme" stream: "cx:audit-secondary"}]]
+  [probe [stream [$string $s@stream]] [state [$string $s@state]]]]
+#]]
+  [out-text [#
+[probe [stream cx:audit-secondary] [state bound]]
+#]]
+ ]
+
+ [case id=audit-048-one-tenant-one-sink-no-cross-tenant-surface level=core
+  [tags audit multi-tenant partition 3.6 no-surface]
+  [; §3.6: "not by a runtime check but by the ABSENCE of any surface"
+     (journal.md §4.1). Two journals, two tenants; the second binding's
+     query sees its own record and nothing of the first's. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $ja [$journal:open "mem://a048-acme" "acme"]]
+      [= $sa [$audit:bind $ja {tenant: "acme"}]]
+      [= $ra [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/login' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $u [$audit:unbind]]
+      [= $jb [$journal:open "mem://a048-globex" "globex"]]
+      [= $sb [$audit:bind $jb {tenant: "globex"}]]
+      [= $res [$audit:query {}]]
+  [probe [tenant [$string $res@tenant]] [total $res@total]]]
+#]]
+  [out-text [#
+[probe [tenant globex] [total 0]]
+#]]
+ ]
+
+ [case id=audit-049-unbind-releases-the-binding-and-not-the-journal level=core
+  [tags audit unbind lifecycle caller-owns-handle]
+  [; §5.1: `unbind` answers null and "does NOT close the journal, which is
+     the caller's". The journal stays readable afterwards — the case that
+     would catch an over-eager close. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a049-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $u [$audit:unbind]]
+  [probe [unbind-result [$present $u]] [sink-present [$present [$audit:sink]]]
+         [journal-open [= [$string $j@state] "open"]]]]
+#]]
+  [out-text [#
+[probe [unbind-result true] [sink-present false] [journal-open true]]
+#]]
+ ]
+
+ [case id=audit-050-a-second-bind-to-the-same-journal-is-idempotent level=core
+  [tags audit bind idempotent invariant-2]
+  [; §2.6: "a second `bind` naming the SAME journal is idempotent and
+     returns the same value". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a050-acme" "acme"]]
+      [= $s1 [$audit:bind $j {tenant: "acme"}]]
+      [= $s2 [$audit:bind $j {tenant: "acme"}]]
+  [probe [same [= $s1 $s2]] [stream [$string $s2@stream]]]]
+#]]
+  [out-text [#
+[probe [same true] [stream cx:audit]]
+#]]
+ ]
+
+ [case id=audit-051-a-rebind-to-a-different-journal-after-a-record-is-refused level=core
+  [tags audit bind rebind invariant-2 CXER6204]
+  [; §1.2 invariant 2: "a record split across two sinks is a record with
+     two orders, and two orders over one estate is no order". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j1 [$journal:open "mem://a051-acme-a" "acme"]]
+      [= $s1 [$audit:bind $j1 {tenant: "acme"}]]
+      [= $rc [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/login' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $j2 [$journal:open "mem://a051-acme-b" "acme"]]
+  [$audit:bind $j2 {tenant: "acme"}]]
+#]]
+  [out-err [#
+cx-err:CXER6204
+#]]
+ ]
+
+ [case id=audit-052-a-rebind-before-any-record-is-permitted level=core
+  [tags audit bind rebind boot-configuration]
+  [; §2.6 says the refusal is "after any record has been EMITTED" — a
+     deployment still configuring itself at boot may repoint its sink.
+     The negative twin of audit-051, and the case that stops the invariant
+     being read as "one bind call, ever". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j1 [$journal:open "mem://a052-acme-a" "acme"]]
+      [= $s1 [$audit:bind $j1 {tenant: "acme"}]]
+      [= $j2 [$journal:open "mem://a052-acme-b" "acme"]]
+      [= $s2 [$audit:bind $j2 {tenant: "acme"}]]
+  [probe [journal [$string $s2@journal]] [state [$string $s2@state]]]]
+#]]
+  [out-text [#
+[probe [journal mem://a052-acme-b] [state bound]]
+#]]
+ ]
+
+ [case id=audit-053-bind-over-a-closed-journal-is-journals-own-code level=core
+  [tags audit bind closed CXER4612 reused-never-recoded]
+  [; §8: "Reused, never re-coded." A closed journal is CXER4612 VERBATIM —
+     re-coding it into a CXER62xx would hide which layer failed. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a053-acme" "acme"]]
+      [= $c [$journal:close $j]]
+  [$audit:bind $j {tenant: "acme"}]]
+#]]
+  [out-err [#
+cx-err:CXER4612
+#]]
+ ]
+
+ [case id=audit-054-emit-after-unbind-falls-back-rather-than-failing level=core
+  [tags audit emit unbind fallback 2.7 availability]
+  [; §2.7 / §1.2 invariant 6: `emit` never becomes the act's failure. An
+     unbind mid-process leaves the fallback, not an [err]. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a054-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $u [$audit:unbind]]
+      [= $rc [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/login' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+  [probe [head [$name $rc]] [bound $rc@bound] [channel [$string $rc@channel]]]]
+#]]
+  [out-text [#
+[probe [head audit-receipt] [bound false] [channel audit:]]
+#]]
+ ]
+
+ [case id=audit-055-a-hand-authored-entry-on-a-reserved-stream-reads-as-foreign level=core
+  [tags audit foreign reserved-stream fallback 2.5 1422-b]
+  [; §2.5 as RULED: 1422-b leaves it. `journal` now RESERVES `cx:audit` and
+     REFUSES a direct append there (CXER4623 — audit-120), so the [foreign]
+     row is no longer the primary behavior: it is the refusal's FALLBACK, the
+     honest reading of what the reservation cannot cover — an entry that
+     PREDATES it, or one on the deployment-named ALTERNATE reserved stream
+     §5.1 admits, which journal does not reserve by name. Surfaced, never
+     dropped, never counted as a record, never silently rendered as one:
+     "a gap that is visible in every read is a gap that cannot be traded on". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a055-acme" "acme"]]
+      [= $forged [$journal:append $j [not-a-record x=1]
+                   {actor: "ops" authority: "d-77" stream: "cx:audit-secondary"}]]
+      [= $s [$audit:bind $j {tenant: "acme" stream: "cx:audit-secondary"}]]
+      [= $res [$audit:query {}]]
+  [probe [total $res@total] [foreign [$count [?for [in $q $res/foreign] [yield $q]]]]
+         [reason [?splice [?for [in $q $res/foreign] [yield $q@reason]]]]]]
+#]]
+  [out-text [#
+[probe [total 0] [foreign 1] [reason :not-a-record]]
+#]]
+ ]
+ [case id=audit-056-a-foreign-row-is-never-counted-as-a-record level=core
+  [tags audit foreign total count honesty 2.5]
+  [; §2.5: "never dropped, never counted as a record, never silently rendered
+     as one". One forged entry and one real record on the same reserved
+     stream: `total` is 1, and the forged row is still visible beside it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a056-acme" "acme"]]
+      [= $forged [$journal:append $j [not-a-record x=1]
+                   {actor: "ops" authority: "d-77" stream: "cx:audit-secondary"}]]
+      [= $s [$audit:bind $j {tenant: "acme" stream: "cx:audit-secondary"}]]
+      [= $rc [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/login' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $res [$audit:query {}]]
+  [probe [total $res@total] [records [$count [?for [in $q $res/audit] [yield $q]]]]
+         [foreign [$count [?for [in $q $res/foreign] [yield $q]]]]]]
+#]]
+  [out-text [#
+[probe [total 1] [records 1] [foreign 1]]
+#]]
+ ]
+ [case id=audit-057-include-foreign-false-still-reports-the-omission level=core
+  [tags audit foreign include-foreign opts honesty 5.3]
+  [; §5.3: "setting it `false` is an explicit, recorded choice to look away,
+     and the result's `foreign-omitted=` count still says how many". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a057-acme" "acme"]]
+      [= $forged [$journal:append $j [not-a-record x=1]
+                   {actor: "ops" authority: "d-77" stream: "cx:audit-secondary"}]]
+      [= $s [$audit:bind $j {tenant: "acme" stream: "cx:audit-secondary"}]]
+      [= $res [$audit:query {} {include-foreign: false}]]
+  [probe [foreign [$count [?for [in $q $res/foreign] [yield $q]]]] [omitted $res@foreign-omitted]]]
+#]]
+  [out-text [#
+[probe [foreign 0] [omitted 1]]
+#]]
+ ]
+ [case id=audit-058-verify-names-the-foreign-row-in-its-finding level=core
+  [tags audit verify foreign finding 5.4 2.5]
+  [; §5.4's own worked example carries a [foreign] child on a valid=true
+     verification: a well-formed CHAIN holding an entry that is not a record
+     is intact and still has to be reported. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a058-acme" "acme"]]
+      [= $forged [$journal:append $j [not-a-record x=1]
+                   {actor: "ops" authority: "d-77" stream: "cx:audit-secondary"}]]
+      [= $s [$audit:bind $j {tenant: "acme" stream: "cx:audit-secondary"}]]
+      [= $v [$audit:verify]]
+  [probe [head [$name $v]] [valid $v@valid]
+         [foreign [$count [?for [in $q $v/foreign] [yield $q]]]]
+         [seq [?splice [?for [in $q $v/foreign] [yield $q@seq]]]]]]
+#]]
+  [out-text [#
+[probe [head audit-verification] [valid true] [foreign 1] [seq 1]]
+#]]
+ ]
+ [case id=audit-059-a-capability-denial-is-never-read-as-an-absence level=core
+  [tags audit capability CXER0271 invariant-7 verbatim 10]
+  [; §1.2 invariant 7 and §10: a denial arrives from JOURNAL's store
+     effect point VERBATIM — never remapped into a CXER62xx and never
+     collapsed into "nothing was recorded". "A capability denial read as
+     an absence is a deployment that believes nothing happened."
+     The `file://` journal is the deny lane; the corpus grants nothing. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[$journal:open "file:///tmp/cx-audit-denied" "acme"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+# ══════════════════════════════════════════════════════════════════════
+# §5.3 QUERY — the one fold the module exists to give
+# ══════════════════════════════════════════════════════════════════════
+# A shared six-record corpus is built inline by each case rather than by a
+# fixture-wide helper, because the eval runner evaluates one program per
+# case and there is no cross-case state.
+
+ [case id=audit-060-query-by-actor level=core
+  [tags audit query actor operator-view 3.7]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a060-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/7' decision=:permit
+                             at='2026-09-08T09:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=sso action=:login actor='principal:sam' authority='d-2'
+                             subject='/sso/acme/session/8' decision=:permit
+                             at='2026-09-08T09:05:00Z' [detail [login method=:saml]]]]]
+      [= $res [$audit:query {actor: "principal:dana"}]]
+  [probe [head [$name $res]] [total $res@total] [subject [?splice [?for [in $q $res/audit] [yield $q@subject]]]]]]
+#]]
+  [out-text [#
+[probe [head audit-result] [total 1] [subject /sso/acme/session/7]]
+#]]
+ ]
+
+ [case id=audit-061-query-by-subject-answers-what-happened-to-this-resource level=core
+  [tags audit query subject operator-view 3.7]
+  [; §3.7 row 1, and the property §2.1 calls out: a STABLE subject string
+     is what makes "everything that happened to X" a fold rather than a
+     search. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a061-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=mailbox action=:append actor='service:mda' authority=boot
+                             subject='/mail/acme/dana@acme.example/message/9416' decision=:applied
+                             at='2026-09-08T09:00:00Z' [detail [appended size=4096]]]]]
+      [= $e2 [$audit:emit [audit module=mailbox action=:label actor='agent:triage-1' authority='cap:1'
+                             subject='/mail/acme/dana@acme.example/message/9416' decision=:applied
+                             at='2026-09-08T09:14:02Z' [detail [labelled name='$agent-triage-bulk' count=1]]]]]
+      [= $e3 [$audit:emit [audit module=mailbox action=:append actor='service:mda' authority=boot
+                             subject='/mail/acme/dana@acme.example/message/9417' decision=:applied
+                             at='2026-09-08T09:20:00Z' [detail [appended size=512]]]]]
+      [= $res [$audit:query {subject: "/mail/acme/dana@acme.example/message/9416"}]]
+  [probe [total $res@total] [order [?splice [?for [in $q $res/audit] [yield $q@action]]]]]]
+#]]
+  [out-text [#
+[probe [total 2] [order :append :label]]
+#]]
+ ]
+
+ [case id=audit-062-query-by-module level=core
+  [tags audit query module operator-view 3.7]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a062-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/7' decision=:permit
+                             at='2026-09-08T09:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=scim action=:provision actor='service:scim' authority=boot
+                             subject='/scim/acme/Users/41' decision=:applied
+                             at='2026-09-08T09:05:00Z' [detail [provisioned]]]]]
+      [= $res [$audit:query {module: sso}]]
+  [probe [total $res@total] [module [?splice [?for [in $q $res/audit] [yield $q@module]]]]]]
+#]]
+  [out-text [#
+[probe [total 1] [module sso]]
+#]]
+ ]
+
+ [case id=audit-063-query-by-authority-is-everything-done-under-one-grant level=core
+  [tags audit query authority grant agent 4.1]
+  [; §5.3's `authority` row in as many words: "everything done under this
+     grant". §4.1: the WHO and the UNDER WHOSE AUTHORITY are on one row
+     and never in two places that can disagree. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a063-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=mailbox action=:label actor='agent:triage-1'
+                             authority='cap:sha2-256:9a' subject='/mail/acme/dana@acme.example/message/1'
+                             decision=:applied at='2026-09-08T09:00:00Z' [detail [labelled count=1]]]]]
+      [= $e2 [$audit:emit [audit module=mailbox action=:label actor='agent:triage-1'
+                             authority='cap:sha2-256:9a' subject='/mail/acme/dana@acme.example/message/2'
+                             decision=:applied at='2026-09-08T09:01:00Z' [detail [labelled count=1]]]]]
+      [= $e3 [$audit:emit [audit module=mailbox action=:move actor='agent:triage-1'
+                             authority='cap:sha2-256:7b' subject='/mail/acme/dana@acme.example/message/3'
+                             decision=:applied at='2026-09-08T09:02:00Z' [detail [moved]]]]]
+      [= $res [$audit:query {authority: "cap:sha2-256:9a"}]]
+  [probe [total $res@total] [action [?splice [?for [in $q $res/audit] [yield $q@action]]]]]]
+#]]
+  [out-text [#
+[probe [total 2] [action :label :label]]
+#]]
+ ]
+
+ [case id=audit-064-the-valid-time-window-is-half-open level=core
+  [tags audit query from to valid-time bitemporal 2.4]
+  [; §5.3: the valid-time window is half-open — `from` is included and
+     `to` is excluded. That boundary is the one a report of "Tuesday" gets
+     wrong when the window is closed at both ends. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a064-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='agent:triage-1' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:permit
+                             at='2026-09-08T00:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=sso action=:login actor='agent:triage-1' authority='d-1'
+                             subject='/sso/acme/session/2' decision=:permit
+                             at='2026-09-09T00:00:00Z' [detail [login method=:saml]]]]]
+      [= $res [$audit:query {actor: "agent:triage-1"
+                             from: "2026-09-08T00:00:00Z" to: "2026-09-09T00:00:00Z"}]]
+  [probe [total $res@total] [subject [?splice [?for [in $q $res/audit] [yield $q@subject]]]]]]
+#]]
+  [out-text [#
+[probe [total 1] [subject /sso/acme/session/1]]
+#]]
+ ]
+
+ [case id=audit-065-an-approval-act-reads-as-one-fold level=core
+  [tags audit query approval propose approve commit 4.3 xap-22.4]
+  [; §4.3's table, and the reason the three records share ONE subject —
+     the proposal's Tier-1 address. The human's identity is on the middle
+     row, which is what a supervisor is actually reading for. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a065-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $p [$audit:emit [audit module=authz action=:propose actor='agent:triage-1' authority='d-1'
+                            subject='sha2-256:pr41' decision=:applied
+                            at='2026-09-08T09:00:00Z' [detail [proposal]]]]]
+      [= $a [$audit:emit [audit module=authz action=:approve actor='principal:dana' authority='d-1'
+                            subject='sha2-256:pr41' decision=:permit
+                            at='2026-09-08T09:05:00Z' [detail [approval]]]]]
+      [= $c [$audit:emit [audit module=authz action=:commit actor='agent:triage-1' authority='d-1'
+                            subject='sha2-256:pr41' decision=:applied
+                            at='2026-09-08T09:06:00Z' [detail [proposal]]]]]
+      [= $res [$audit:query {subject: "sha2-256:pr41"}]]
+  [probe [total $res@total] [order [?splice [?for [in $q $res/audit] [yield $q@action]]]]
+         [actors [?splice [?for [in $q $res/audit] [yield $q@actor]]]]]]
+#]]
+  [out-text [#
+[probe [total 3] [order :propose :approve :commit] [actors 'agent:triage-1' 'principal:dana' 'agent:triage-1']]
+#]]
+ ]
+
+ [case id=audit-066-a-refused-proposal-has-a-middle-row-and-no-third level=core
+  [tags audit query approval deny supervisor 4.3]
+  [; §4.3: "'what did the agent ask for that a person refused' is also one
+     fold, which is the question a supervisor actually asks first." ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a066-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $p [$audit:emit [audit module=authz action=:propose actor='agent:triage-1' authority='d-1'
+                            subject='sha2-256:pr42' decision=:applied
+                            at='2026-09-08T09:00:00Z' [detail [proposal]]]]]
+      [= $a [$audit:emit [audit module=authz action=:approve actor='principal:dana' authority='d-1'
+                            subject='sha2-256:pr42' decision=:deny
+                            at='2026-09-08T09:05:00Z' [detail [approval]]]]]
+      [= $res [$audit:query {subject: "sha2-256:pr42"}]]
+  [probe [total $res@total] [order [?splice [?for [in $q $res/audit] [yield $q@action]]]]
+         [decisions [?splice [?for [in $q $res/audit] [yield $q@decision]]]]]]
+#]]
+  [out-text [#
+[probe [total 2] [order :propose :approve] [decisions :applied :deny]]
+#]]
+ ]
+
+ [case id=audit-067-deny-does-not-include-refused level=core
+  [tags audit query decision deny refused countable 2.2]
+  [; §2.2's whole reason for splitting them: "how many denials last week
+     must not be inflated by every rate-limited connection". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a067-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $d [$audit:emit [audit module=authz action=:check actor='principal:dana' authority='d-1'
+                            subject='/r/1' decision=:deny
+                            at='2026-09-08T09:00:00Z' [detail [authz-decision]]]]]
+      [= $r [$audit:emit [audit module=imap action=:autologout actor='service:imapd' authority=boot
+                            subject='tcp://0.0.0.0:143' decision=:refused
+                            at='2026-09-08T09:01:00Z' [detail [autologout]]]]]
+      [= $res [$audit:query {decision: :deny}]]
+  [probe [total $res@total] [module [?splice [?for [in $q $res/audit] [yield $q@module]]]]]]
+#]]
+  [out-text [#
+[probe [total 1] [module authz]]
+#]]
+ ]
+
+ [case id=audit-068-refused-is-its-own-countable-answer level=core
+  [tags audit query decision refused policy-bound 2.2]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a068-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $d [$audit:emit [audit module=authz action=:check actor='principal:dana' authority='d-1'
+                            subject='/r/1' decision=:deny
+                            at='2026-09-08T09:00:00Z' [detail [authz-decision]]]]]
+      [= $r [$audit:emit [audit module=imap action=:autologout actor='service:imapd' authority=boot
+                            subject='tcp://0.0.0.0:143' decision=:refused
+                            at='2026-09-08T09:01:00Z' [detail [autologout]]]]]
+      [= $res [$audit:query {decision: :refused}]]
+  [probe [total $res@total] [module [?splice [?for [in $q $res/audit] [yield $q@module]]]]]]
+#]]
+  [out-text [#
+[probe [total 1] [module imap]]
+#]]
+ ]
+
+ [case id=audit-069-what-did-the-agent-do-and-under-whose-grant level=core
+  [tags audit query agent one-fold 4.2 1413-b]
+  [; §4.2, and the sentence RULED: 1413-b named as the failure mode this
+     module exists to close: "each module defers correctly, the sum is
+     unowned." The sum is this verb. One call, one window — not eleven
+     per-module queries a person has to join. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a069-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=mailbox action=:label actor='agent:triage-1'
+                             authority='cap:sha2-256:9a' subject='/mail/acme/dana@acme.example/message/9416'
+                             decision=:applied at='2026-09-08T09:14:02Z' [detail [labelled count=1]]]]]
+      [= $e2 [$audit:emit [audit module=smtp action=:tls-policy actor='agent:triage-1'
+                             authority='cap:sha2-256:9a' subject='tcp://0.0.0.0:25'
+                             decision=:announced at='2026-09-08T09:15:00Z' [detail [tls-downgrade setting=:none]]]]]
+      [= $e3 [$audit:emit [audit module=mailbox action=:label actor='agent:triage-2'
+                             authority='cap:sha2-256:7b' subject='/mail/acme/sam@acme.example/message/3'
+                             decision=:applied at='2026-09-08T09:16:00Z' [detail [labelled count=1]]]]]
+      [= $res [$audit:query {actor: "agent:triage-1"
+                             from: "2026-09-08T00:00:00Z" to: "2026-09-09T00:00:00Z"}]]
+  [probe [total $res@total] [modules [?splice [?for [in $q $res/audit] [yield $q@module]]]]
+         [authorities [?splice [?for [in $q $res/audit] [yield $q@authority]]]]]]
+#]]
+  [out-text [#
+[probe [total 2] [modules 'mailbox' 'smtp'] [authorities 'cap:sha2-256:9a' 'cap:sha2-256:9a']]
+#]]
+ ]
+
+ [case id=audit-070-a-module-stream-is-read-across-never-copied level=core
+  [tags audit query cross-stream streams 6.6 mailbox]
+  [; §6.6: a record lives on EXACTLY ONE stream. `mailbox` journals its
+     mutations on `mail:<tenant>:<account>` (mailbox.md §2.14) and `query`
+     reads ACROSS — it never copies, because "copying would create two
+     records of one fact, on two chains, with two positions, and the
+     moment retention prunes one of them they disagree". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a070-acme" "acme"]]
+      [= $own [$journal:append $j [audit module=mailbox action=:move actor='agent:triage-1'
+                                     authority='cap:1' subject='/mail/acme/dana@acme.example/message/3'
+                                     decision=:applied at='2026-09-08T09:00:00Z' [detail [moved]]]
+                {actor: "agent:triage-1" authority: "cap:1" stream: "mail:acme:dana@acme.example"}]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $res [$audit:query {actor: "agent:triage-1"}
+                            {streams: :all}]]
+  [probe [total $res@total] [sink-head [$audit:sink]@head-seq]
+         [streams [$string $res@at-head-set]]]]
+#]]
+  [out-text [#
+[probe [total 1] [sink-head 0] [streams 'cx:audit=0,mail:acme:dana@acme.example=1']]
+#]]
+  [; The sink head stays 0: the record was READ from mailbox's stream and
+     never copied into cx:audit. That zero IS the no-copy property. ]
+ ]
+
+ [case id=audit-071-an-unknown-filter-key-is-refused-never-ignored level=core
+  [tags audit query filter closed-set evasion CXER6208]
+  [; §7 class 6 (query evasion): "a silently narrowed filter answers a
+     different question while looking like the answer". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a071-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+  [$audit:query {principal: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER6208
+#]]
+ ]
+
+ [case id=audit-072-from-after-to-is-refused level=core
+  [tags audit query window from to CXER6208 evasion]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a072-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+  [$audit:query {from: "2026-09-09T00:00:00Z" to: "2026-09-08T00:00:00Z"}]]
+#]]
+  [out-err [#
+cx-err:CXER6208
+#]]
+ ]
+
+ [case id=audit-073-a-limit-over-the-bound-is-refused level=core
+  [tags audit query limit max-query-limit CXER6208 7]
+  [; §7: max-query-limit 1 000 (default limit 200). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a073-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+  [$audit:query {} {limit: 5000}]]
+#]]
+  [out-err [#
+cx-err:CXER6208
+#]]
+ ]
+
+ [case id=audit-074-a-stream-the-journal-does-not-hold-is-refused level=core
+  [tags audit query streams CXER6208 6.6 not-an-absence]
+  [; §6.6: "never an empty result, because 'no records' and 'you asked for
+     a stream that isn't here' are different answers and only one of them
+     is an operator's mistake." ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a074-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+  [$audit:query {streams: "mail:globex:sam@globex.example"}]]
+#]]
+  [out-err [#
+cx-err:CXER6208
+#]]
+ ]
+
+ [case id=audit-075-the-order-is-at-then-stream-then-seq level=core
+  [tags audit query order total-order 6.2]
+  [; §6.2 on one stream: `at` ascending, and the seq tiebreak within it.
+     Emitted late-then-early; answered early-then-late. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a075-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $late [$audit:emit [audit module=sso action=:logout actor='principal:dana' authority='d-1'
+                               subject='/sso/acme/session/7' decision=:applied
+                               at='2026-09-08T17:00:00Z' [detail [logout]]]]]
+      [= $early [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                                subject='/sso/acme/session/7' decision=:permit
+                                at='2026-09-08T09:00:00Z' [detail [login method=:saml]]]]]
+      [= $res [$audit:query {subject: "/sso/acme/session/7"}]]
+  [probe [order [?splice [?for [in $q $res/audit] [yield $q@action]]]]]]
+#]]
+  [out-text [#
+[probe [order :login :logout]]
+#]]
+ ]
+
+ [case id=audit-076-equal-at-across-two-streams-breaks-by-stream-name level=core
+  [tags audit query order presentation not-a-linearization 6.2]
+  [; §6.2, and the sentence the case exists to keep honest: the tiebreak
+     is a PRESENTATION decision, "not a claim about which happened first".
+     journal.md §2.1.1 gives no global cross-stream seq, so `at-head-set`
+     is the verifiable coordinate and the order is not a linearization. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a076-acme" "acme"]]
+      [= $m [$journal:append $j [audit module=mailbox action=:move actor='agent:triage-1'
+                                   authority='cap:1' subject='/mail/acme/dana@acme.example/message/3'
+                                   decision=:applied at='2026-09-08T09:00:00Z' [detail [moved]]]
+              {actor: "agent:triage-1" authority: "cap:1" stream: "mail:acme:dana@acme.example"}]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $a [$audit:emit [audit module=sso action=:login actor='agent:triage-1' authority='cap:1'
+                            subject='/sso/acme/session/7' decision=:permit
+                            at='2026-09-08T09:00:00Z' [detail [login method=:saml]]]]]
+      [= $res [$audit:query {actor: "agent:triage-1"} {streams: :all}]]
+  [probe [order [?splice [?for [in $q $res/audit] [yield $q@module]]]]]]
+#]]
+  [out-text [#
+[probe [order 'sso' 'mailbox']]
+#]]
+  [; 'cx:audit' sorts before 'mail:acme:dana@acme.example' by canonical
+     string, so the sso record (on the sink) leads. ]
+ ]
+
+ [case id=audit-077-total-is-the-match-count-not-the-returned-count level=core
+  [tags audit query windowing total limit offset 6.4]
+  [; §6.4: "a `total` that is the count MATCHING THE FILTER, not the count
+     returned". A dashboard that read `total` as the page size would
+     under-report every window it paged. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a077-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:permit
+                             at='2026-09-08T09:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/2' decision=:permit
+                             at='2026-09-08T09:01:00Z' [detail [login method=:saml]]]]]
+      [= $e3 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/3' decision=:permit
+                             at='2026-09-08T09:02:00Z' [detail [login method=:saml]]]]]
+      [= $res [$audit:query {actor: "principal:dana"} {limit: 2}]]
+  [probe [total $res@total] [returned [$count [?for [in $q $res/audit] [yield $q]]]] [limit $res@limit] [offset $res@offset]]]
+#]]
+  [out-text [#
+[probe [total 3] [returned 2] [limit 2] [offset 0]]
+#]]
+ ]
+
+ [case id=audit-078-a-pinned-read-does-not-skip-a-page-under-append level=core
+  [tags audit query paging pinned at-seq concurrent-append 6.4 attack-8]
+  [; §7 class 8, and §6.4's named bug: "records appended between pages
+     shift the offsets and a page is skipped — the classic audit-paging
+     bug, named here so an implementation does not rediscover it."
+     Page 1 pinned at the first result's position; a record is appended;
+     page 2 reads the SAME prefix and the two pages are disjoint and
+     complete. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a078-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:permit
+                             at='2026-09-08T09:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/2' decision=:permit
+                             at='2026-09-08T09:01:00Z' [detail [login method=:saml]]]]]
+      [= $p1 [$audit:query {actor: "principal:dana"} {limit: 1}]]
+      [= $mid [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                              subject='/sso/acme/session/0' decision=:permit
+                              at='2026-09-08T08:00:00Z' [detail [login method=:saml]]]]]
+      [= $p2 [$audit:query {actor: "principal:dana" at-seq: 2} {limit: 1 offset: 1}]]
+  [probe [page1 [?splice [?for [in $q $p1/audit] [yield $q@subject]]]] [page2 [?splice [?for [in $q $p2/audit] [yield $q@subject]]]]
+         [page1-total $p1@total] [page2-total $p2@total]]]
+#]]
+  [out-text [#
+[probe [page1 /sso/acme/session/1] [page2 /sso/acme/session/2] [page1-total 2] [page2-total 2]]
+#]]
+ ]
+
+ [case id=audit-079-an-empty-match-is-a-present-result-never-absence level=core
+  [tags audit query empty present total-zero invariant-7]
+  [; §1.2 invariant 7: "a query that matches nothing answers a
+     PRESENT-empty [audit-result total=0 …]". Absence is reserved for the
+     unbound `sink` read (audit-041); a fault is an [err]. Three channels,
+     three answers, never conflated. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a079-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $res [$audit:query {actor: "principal:nobody"}]]
+  [probe [present [$present $res]] [head [$name $res]] [total $res@total]]]
+#]]
+  [out-text [#
+[probe [present true] [head audit-result] [total 0]]
+#]]
+ ]
+
+# ══════════════════════════════════════════════════════════════════════
+# §5.3 / §3.1 / §3.7 SUMMARY, THE OPERATOR VIEW, AND RECORDED READS
+# ══════════════════════════════════════════════════════════════════════
+
+ [case id=audit-080-summary-counts-the-records-themselves level=core
+  [tags audit summary counts metrics-are-records 1394-b-11 2.8]
+  [; §2.8 / RULED: 1394-b item 11 — "metrics are records, not a new
+     subsystem". `summary` counts the RECORDS rather than maintaining a
+     parallel counter that can disagree with them. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a080-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=mailbox action=:label actor='agent:triage-1' authority='cap:1'
+                             subject='/mail/acme/dana@acme.example/message/1' decision=:applied
+                             at='2026-09-08T09:00:00Z' [detail [labelled count=1]]]]]
+      [= $e2 [$audit:emit [audit module=mailbox action=:label actor='agent:triage-1' authority='cap:1'
+                             subject='/mail/acme/dana@acme.example/message/2' decision=:applied
+                             at='2026-09-08T09:01:00Z' [detail [labelled count=1]]]]]
+      [= $e3 [$audit:emit [audit module=smtp action=:tls-policy actor='agent:triage-1' authority='cap:1'
+                             subject='tcp://0.0.0.0:25' decision=:announced
+                             at='2026-09-08T09:02:00Z' [detail [tls-downgrade setting=:none]]]]]
+      [= $sum [$audit:summary {actor: "agent:triage-1"}]]
+  [probe [head [$name $sum]] [total $sum@total]
+         [by-module [?splice [?for [in $q $sum/by-module/count] [yield $q@n]]]]
+         [by-decision [?splice [?for [in $q $sum/by-decision/count] [yield $q@n]]]]]]
+#]]
+  [out-text [#
+[probe [head audit-summary] [total 3] [by-module 2 1] [by-decision 2 1]]
+#]]
+ ]
+
+ [case id=audit-081-operator-view-what-happened-to-this-resource level=core
+  [tags audit operator-view cxpath 3.7 1394-b-11]
+  [; §3.7 row 1. The operator view is a set of records read by CXPath —
+     RULED: 1394-b item 11's requirement, answered by `query` returning
+     [audit] elements addressable like any CX value, NOT by a second
+     subsystem. This case reads one through CXPath to prove that. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a081-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e [$audit:emit [audit module=mailbox action=:label actor='agent:triage-1' authority='cap:1'
+                            subject='/mail/acme/dana@acme.example' decision=:applied
+                            at='2026-09-08T09:00:00Z' [detail [labelled name='$agent-triage-bulk' count=1]]]]]
+      [= $res [$audit:query {subject: "/mail/acme/dana@acme.example"}]]
+  [probe [label [?splice [?for [in $q $res/audit/detail/labelled] [yield $q@name]]]]]]
+#]]
+  [out-text [#
+[probe [label '$agent-triage-bulk']]
+#]]
+ ]
+
+ [case id=audit-082-operator-view-what-did-this-principal-do level=core
+  [tags audit operator-view principal 3.7]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a082-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/7' decision=:permit
+                             at='2026-09-08T09:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=authz action=:approve actor='principal:dana' authority='d-1'
+                             subject='sha2-256:pr41' decision=:permit
+                             at='2026-09-08T09:05:00Z' [detail [approval]]]]]
+      [= $res [$audit:query {actor: "principal:dana"}]]
+  [probe [total $res@total] [actions [?splice [?for [in $q $res/audit] [yield $q@action]]]]]]
+#]]
+  [out-text [#
+[probe [total 2] [actions :login :approve]]
+#]]
+ ]
+
+ [case id=audit-083-operator-view-what-was-refused-last-week level=core
+  [tags audit operator-view deny window 3.7]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a083-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $old [$audit:emit [audit module=authz action=:check actor='principal:dana' authority='d-1'
+                              subject='/r/old' decision=:deny
+                              at='2026-08-01T09:00:00Z' [detail [authz-decision]]]]]
+      [= $new [$audit:emit [audit module=authz action=:check actor='principal:dana' authority='d-1'
+                              subject='/r/new' decision=:deny
+                              at='2026-09-08T09:00:00Z' [detail [authz-decision]]]]]
+      [= $res [$audit:query {decision: :deny
+                             from: "2026-09-01T00:00:00Z" to: "2026-09-15T00:00:00Z"}]]
+  [probe [total $res@total] [subject [?splice [?for [in $q $res/audit] [yield $q@subject]]]]]]
+#]]
+  [out-text [#
+[probe [total 1] [subject /r/new]]
+#]]
+ ]
+
+ [case id=audit-084-operator-view-what-the-log-knows-as-of-a-position level=core
+  [tags audit operator-view at-seq transaction-axis 2.4 3.7]
+  [; §3.7 row 6 and §2.4: the TRANSACTION axis. "What was decided on
+     Tuesday" and "what the log KNEW by Tuesday" are two different,
+     answerable questions, and a module that collapsed them would answer
+     the wrong one silently. The third record's `at` is the EARLIEST of
+     the three, so a valid-time filter would include it and the
+     transaction-position filter must not. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a084-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:permit
+                             at='2026-09-08T09:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/2' decision=:permit
+                             at='2026-09-08T09:01:00Z' [detail [login method=:saml]]]]]
+      [= $late [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                               subject='/sso/acme/session/0' decision=:permit
+                               at='2026-09-01T09:00:00Z' [detail [login method=:saml]]]]]
+      [= $res [$audit:query {actor: "principal:dana" at-seq: 2}]]
+  [probe [total $res@total] [subject [?splice [?for [in $q $res/audit] [yield $q@subject]]]]]]
+#]]
+  [out-text [#
+[probe [total 2] [subject '/sso/acme/session/1' '/sso/acme/session/2']]
+#]]
+ ]
+
+ [case id=audit-085-the-read-surface-never-writes level=core
+  [tags audit projection agent-tool 4.4 4.5 1352 read-only]
+  [; §4.5 projects `query`, `summary` and `verify` as agent tools and
+     `export` as propose-only, and §4.4 keeps `emit` OUT of that projection:
+     "an agent that could write its own record could write any record".
+     What THIS module can be held to — and what makes projecting the reads
+     safe at all — is that the read surface WRITES NOTHING: three reads over
+     a bound sink leave the chain head exactly where they found it. The
+     enumeration of the projection itself is `x/tools.md`'s surface and lands
+     with #1416's face; this case grades the property the projection rests on.
+     # TODO(spec-ambiguous): audit.md §4.5 names the projected set but no verb
+     # that ENUMERATES it, and the shipped projection (RULED: 1352) derives
+     # commands from a def's `[effects …]`, which `emit` declares (§5.8) —
+     # so keeping `emit` unprojected needs an x/tools.md opt-out the owner
+     # rules on. Flagged rather than pinned to a behavior §4.4 refuses. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a085-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                            subject='/sso/acme/login' decision=:permit
+                            at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $before [$audit:sink]@head-seq]
+      [= $q [$audit:query {}]]
+      [= $sum [$audit:summary {}]]
+      [= $v [$audit:verify]]
+      [= $after [$audit:sink]@head-seq]
+  [probe [before $before] [after $after] [reads-answered [= [$name $q] "audit-result"]]]]
+#]]
+  [out-text [#
+[probe [before 1] [after 1] [reads-answered true]]
+#]]
+ ]
+ [case id=audit-086-reading-is-not-recorded-by-default level=core
+  [tags audit query record-read default off 3.1 regress]
+  [; §3.1: "off by default because ON by default is an infinite regress in
+     the deployments that page through a year of records". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a086-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $q1 [$audit:query {}]]
+      [= $q2 [$audit:query {}]]
+  [probe [head [$audit:sink]@head-seq] [total $q2@total]]]
+#]]
+  [out-text [#
+[probe [head 0] [total 0]]
+#]]
+ ]
+
+ [case id=audit-087-record-read-emits-its-own-record-before-answering level=core
+  [tags audit query record-read opts 3.1 who-read-the-audit-log]
+  [; §3.1: "it is OFFERED because a review that requires 'who read the
+     audit log' must be able to have it" — module=audit, action=:query,
+     decision=:applied, emitted BEFORE the answer. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a087-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $q [$audit:query {} {record-read: true}]]
+      [= $after [$audit:query {module: audit}]]
+  [probe [head [$audit:sink]@head-seq] [total $after@total]
+         [action [?splice [?for [in $q $after/audit] [yield $q@action]]]]
+         [decision [?splice [?for [in $q $after/audit] [yield $q@decision]]]]]]
+#]]
+  [out-text [#
+[probe [head 1] [total 1] [action :query] [decision :applied]]
+#]]
+ ]
+
+ [case id=audit-088-a-dashboard-number-and-its-rows-cannot-disagree level=core
+  [tags audit summary query one-fold 3.7 consistency]
+  [; §3.7's closing sentence: "Counts are `summary` over the same filter,
+     so a dashboard number and the rows behind it can never disagree —
+     they are one fold and its projection." ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a088-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=authz action=:check actor='principal:dana' authority='d-1'
+                             subject='/r/1' decision=:deny
+                             at='2026-09-08T09:00:00Z' [detail [authz-decision]]]]]
+      [= $e2 [$audit:emit [audit module=authz action=:check actor='principal:dana' authority='d-1'
+                             subject='/r/2' decision=:deny
+                             at='2026-09-08T09:01:00Z' [detail [authz-decision]]]]]
+      [= $f {decision: :deny}]
+  [probe [query-total [$audit:query $f]@total] [summary-total [$audit:summary $f]@total]]]
+#]]
+  [out-text [#
+[probe [query-total 2] [summary-total 2]]
+#]]
+ ]
+
+ [case id=audit-089-this-module-has-no-pep level=core
+  [tags audit authz no-pep 3.1 circle]
+  [; §3.1: reading the audit record is an authorized act, and the DEPLOYMENT
+     gates it with `authz:check` at its own call site — "this module NAMES the
+     resource and does NOT call `check`, because a sink that decided who may
+     read it would be an authority, and an authority whose decisions are
+     recorded by itself is a circle". The observable half of that sentence is
+     the ABSENCE: a read answers with no authz store open, no grant resolved
+     and no delegation in the process at all.
+     # TODO(spec-ambiguous): §3.1 also fixes the resource STRINGS
+     # (/audit/<tenant>, /audit/<tenant>/module/<module>,
+     # /audit/<tenant>/actor/<actor>, percent-encoded) but names no verb that
+     # RETURNS one, and §5.8's table is closed at twelve verbs. The strings
+     # are therefore unbacked by any surface at this commit — flagged for the
+     # owner, who either adds a thirteenth verb row or moves them to §11's
+     # deployment-side call sites. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a089-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                            subject='/sso/acme/login' decision=:permit
+                            at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $res [$audit:query {}]]
+  [probe [answered [$name $res]] [total $res@total] [tenant [$string $res@tenant]]]]
+#]]
+  [out-text [#
+[probe [answered audit-result] [total 1] [tenant acme]]
+#]]
+ ]
+ [case id=audit-090-require-unbound-refuses-at-boot level=core
+  [tags audit require boot CXER6202 fail-closed 2.6]
+  [; §2.6: "A deployment that discovers at 03:00, on its first break-glass
+     login, that nothing was recording has already lost the record."
+     Fail-closed belongs where a human is present and the blast radius is
+     one process start. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [$audit:require "sso"]]
+#]]
+  [out-err [#
+cx-err:CXER6202
+#]]
+ ]
+
+ [case id=audit-091-require-bound-is-satisfied level=core
+  [tags audit require satisfied 5.1]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a091-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $r [$audit:require "sso"]]
+  [probe [head [$name $r]] [module [$string $r@module]] [satisfied $r@satisfied]
+         [stream [$string $r@stream]] [tenant [$string $r@tenant]]]]
+#]]
+  [out-text [#
+[probe [head audit-requirement] [module sso] [satisfied true] [stream cx:audit] [tenant acme]]
+#]]
+ ]
+
+ [case id=audit-092-the-boot-refusal-names-the-module level=core
+  [tags audit require CXER6202 message actionable]
+  [; §2.6 / §8: the refusal carries the MODULE, "because 'audit is not
+     configured' is a report an operator cannot act on". The sasl.cxd
+     pattern: bind the answer, then read its members inside the [err] arm.
+     # TODO(spec-ambiguous): §5.1 says the CXER6202 "carries the module AND
+     # the specification sentence that requires it" but fixes no attribute
+     # NAMES; `module=` and `reason=` are written here as the obvious
+     # spellings. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $r [$audit:require "sso"]]
+  [?match $r
+    [case [err] [probe [code [$string $r@code]] [module [$string $r@module]]]]
+    [else [probe [unexpected 'require did not refuse an unbound runtime']]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6202] [module sso]]
+#]]
+ ]
+ [case id=audit-093-the-boot-refusal-carries-the-spec-sentence level=core
+  [tags audit require CXER6202 reason opts 5.1]
+  [; §5.1: `require` opts `reason` — "the spec sentence, carried into the
+     CXER6202 message so an operator reads WHY rather than THAT". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $r [$audit:require "sso" {reason: "sso break-glass must be audited (RULED: 1394-b item 10)"}]]
+  [?match $r
+    [case [err] [probe [code [$string $r@code]] [reason [$string $r@reason]]]]
+    [else [probe [unexpected 'require did not refuse an unbound runtime']]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6202] [reason sso break-glass must be audited (RULED: 1394-b item 10)]]
+#]]
+ ]
+ [case id=audit-094-an-authz-guardian-grant-requires-a-sink-at-boot level=core
+  [tags audit require authz guardian audit-required 11 xap-22.4]
+  [; §11's authz row: a guardian grant carries a mandatory
+     `[audit :required]` clause (authz.md §2, xap.md §22.4) "and that
+     clause IS this row". The clause had nothing behind it until this
+     module existed; this case is what makes it load-bearing. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [$audit:require "authz" {reason: "a guardian grant carries [audit :required] (authz.md §2)"}]]
+#]]
+  [out-err [#
+cx-err:CXER6202
+#]]
+ ]
+
+ [case id=audit-095-sso-break-glass-requires-a-sink-at-boot level=core
+  [tags audit require sso break-glass 1394-b 11 fail-the-act]
+  [; §11's sso row: "a break-glass path that is not audited is what
+     1394-b refused", and it is the ONE row today whose `emit` failure
+     FAILS THE ACT (§6.5). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a095-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $r [$audit:require "sso" {reason: "every break-glass login is audited (RULED: 1394-b item 10)"}]]
+  [probe [satisfied $r@satisfied] [module [$string $r@module]]]]
+#]]
+  [out-text [#
+[probe [satisfied true] [module sso]]
+#]]
+ ]
+
+ [case id=audit-096-require-of-an-unregistered-module-is-refused level=core
+  [tags audit require registry CXER6201 11]
+  [; §11's registry is closed for `require` as well as for `emit` — a
+     boot requirement for a module nobody registered is a requirement no
+     row can grade. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a096-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+  [$audit:require "telemetry"]]
+#]]
+  [out-err [#
+cx-err:CXER6201
+#]]
+ ]
+
+ [case id=audit-097-require-after-unbind-refuses-again level=core
+  [tags audit require unbind CXER6202 not-cached]
+  [; A requirement satisfied once is not satisfied forever — the check
+     reads the LIVE binding, not a boot-time memo. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a097-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $ok [$audit:require "sso"]]
+      [= $u [$audit:unbind]]
+  [$audit:require "sso"]]
+#]]
+  [out-err [#
+cx-err:CXER6202
+#]]
+ ]
+
+ [case id=audit-098-an-unbound-query-refuses-rather-than-answering-empty level=core
+  [tags audit query unbound CXER6202 8 honesty]
+  [; §5.4 / §8: "'nothing happened' and 'nothing was recording' are
+     different answers, and only one of them is the deployment's problem."
+     The asymmetry with `emit` (audit-100) is deliberate and is §2.7's
+     whole argument: a WRITE falls back, a READ refuses. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [$audit:query {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER6202
+#]]
+ ]
+
+ [case id=audit-099-an-unbound-verify-refuses-too level=core
+  [tags audit verify unbound CXER6202 8]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [$audit:verify]]
+#]]
+  [out-err [#
+cx-err:CXER6202
+#]]
+ ]
+
+# ══════════════════════════════════════════════════════════════════════
+# §2.7 THE UNBOUND FALLBACK — the `audit:` witness channel, and NOTHING
+# more: not durable, not attributed, not queryable, not retained
+# ══════════════════════════════════════════════════════════════════════
+
+ [case id=audit-100-an-unbound-emit-answers-a-present-receipt level=core
+  [tags audit emit unbound fallback receipt 2.7 RULED-1085-c]
+  [; §2.7: "`emit` does NOT fail and does NOT go silent." Refusing would
+     turn every unconfigured unit test and every CLI one-shot into a
+     failure, "and the pressure that creates is a developer DELETING the
+     emit call" — which loses the record in the deployment that DID
+     configure a sink. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $rc [$audit:emit [audit module=smtp action=:tls-policy actor='service:mta-1'
+                             authority=boot subject='tcp://0.0.0.0:25' decision=:announced
+                             at='2026-09-12T04:10:00Z'
+                             [detail [tls-downgrade setting=:none bind='tcp://0.0.0.0:25']]]]]
+  [probe [head [$name $rc]] [bound $rc@bound] [channel [$string $rc@channel]]]]
+#]]
+  [out-text [#
+[probe [head audit-receipt] [bound false] [channel audit:]]
+#]]
+ ]
+
+ [case id=audit-101-an-unbound-emit-leaves-exactly-one-witness-line level=core
+  [tags audit emit unbound out-effects witness eff-trace 2.7]
+  [; The effects trace is process-global, ordered and observable — which
+     is exactly enough for a unit test to leave a trace and exactly not
+     enough for anything §3 claims.
+     # TODO(spec-ambiguous): audit.md §2.7 says `emit` writes "the
+     # record's CANONICAL ONE-LINE RENDERING" but fixes no rendering rule,
+     # while §11 requires smtp's and imap's lines to stay byte-identical
+     # (audit-105…108) — and those lines are NOT a canonical rendering of
+     # any [audit] element. Either §2.7 gains an `opts.note` the emitting
+     # module supplies, or §11's byte-compatibility row cannot hold. This
+     # case is written on the `opts.note` reading and is the FIRST thing
+     # the owner has to rule on before phase 2. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $rc [$audit:emit [audit module=smtp action=:tls-policy actor='service:mta-1'
+                             authority=boot subject='tcp://0.0.0.0:25' decision=:announced
+                             at='2026-09-12T04:10:00Z'
+                             [detail [tls-downgrade setting=:none bind='tcp://0.0.0.0:25']]]
+                          {note: "smtp/tls-none: tcp://0.0.0.0:25 — TLS is not required on this bind (smtp.md §6.2)"}]]
+  [probe [bound $rc@bound] [note [$string $rc@note]]]]
+#]]
+  [out-text [#
+[probe [bound false] [note smtp/tls-none: tcp://0.0.0.0:25 — TLS is not required on this bind (smtp.md §6.2)]]
+#]]
+  [out-effects [#
+audit:smtp/tls-none: tcp://0.0.0.0:25 — TLS is not required on this bind (smtp.md §6.2)
+#]]
+ ]
+
+ [case id=audit-102-the-fallback-line-is-not-a-capability-charge level=core
+  [tags audit fallback capability-mirror check-effect-alignment 2.7 RULED-1085-c]
+  [; §2.7 / §1.1: "the `audit:` prefix is deliberately NOT a capability
+     name, so a fallback line can never be read as a charge against the
+     capability mirror `check-effect-alignment` folds over". The
+     out-effects section below carries the note line and NO capability
+     line — a `mem://a102-`-free, journal-free `emit` charges nothing. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $rc [$audit:emit [audit module=imap action=:tls-policy actor='service:imapd'
+                             authority=boot subject='tcp://0.0.0.0:143' decision=:announced
+                             at='2026-09-12T04:10:00Z'
+                             [detail [tls-downgrade setting=:none bind='tcp://0.0.0.0:143']]]
+                          {note: "imap/tls-none: tcp://0.0.0.0:143 — TLS is not required on this bind (imap.md §6.2)"}]]
+  [probe [bound $rc@bound] [note [$string $rc@note]]]]
+#]]
+  [out-text [#
+[probe [bound false] [note imap/tls-none: tcp://0.0.0.0:143 — TLS is not required on this bind (imap.md §6.2)]]
+#]]
+  [out-effects [#
+audit:imap/tls-none: tcp://0.0.0.0:143 — TLS is not required on this bind (imap.md §6.2)
+#]]
+ ]
+
+ [case id=audit-103-the-fallback-cannot-be-made-to-write-two-lines level=core
+  [tags audit attack fallback smuggling newline CXER6200 7-class-5]
+  [; §7 class 5: "an unbound `emit` whose record contains newlines must
+     not be able to write TWO lines onto the fallback channel." The
+     refusal is the identifier check (§2.1), which runs where the value is
+     ACCEPTED — so it protects the fallback channel without the channel
+     knowing anything about it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [$audit:emit [audit module=smtp action=:tls-policy
+                actor='service:mta-1\naudit:smtp/tls-required: forged'
+                authority=boot subject='tcp://0.0.0.0:25' decision=:announced
+                at='2026-09-12T04:10:00Z' [detail [tls-downgrade setting=:none]]]]]
+#]]
+  [out-err [#
+cx-err:CXER6200
+#]]
+ ]
+
+ [case id=audit-104-an-unbound-emit-never-raises level=core
+  [tags audit emit unbound invariant-6 availability 6.5]
+  [; §1.2 invariant 6: "an audit sink that could refuse a login is an
+     availability weapon". The act proceeds; the [ok] is the act. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $rc [$audit:emit [audit module=sso action=:login actor='principal:dana'
+                             authority='d-1' subject='/sso/acme/login' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+  [?match $rc [case [err] [probe [act 'refused']]] [else [probe [act 'proceeded'] [bound $rc@bound]]]]]
+#]]
+  [out-text [#
+[probe [act proceeded] [bound false]]
+#]]
+ ]
+
+ [case id=audit-105-smtp-tls-none-line-is-byte-identical level=core
+  [tags audit fallback smtp byte-compatibility 2.7 11 RULED-1085-c]
+  [; §2.7's "shipped consequence" and §11's smtp row: smtp's existing
+     `effects_trace_note('audit', …)` call site becomes an `audit:emit`
+     call whose UNBOUND path emits the SAME LINE, so smtp.cxd's pins do
+     not move when this module lands.
+     Transcribed from vcx/platform/stdlib_smtp_wire.v:402 at this commit —
+     a `tcp://`-prefixed `where` renders "bind", anything else renders
+     "session". NO EXISTING PIN of this line was found anywhere in the
+     tree, so this case is its first baseline. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $rc [$audit:emit [audit module=smtp action=:tls-policy actor='service:mta-1'
+                             authority=boot subject='tcp://0.0.0.0:25' decision=:announced
+                             at='2026-09-12T04:10:00Z'
+                             [detail [tls-downgrade setting=:none bind='tcp://0.0.0.0:25']]]
+                          {note: "smtp/tls-none: tcp://0.0.0.0:25 — TLS is not required on this bind (smtp.md §6.2)"}]]
+  [probe [bound $rc@bound] [note [$string $rc@note]]]]
+#]]
+  [out-text [#
+[probe [bound false] [note smtp/tls-none: tcp://0.0.0.0:25 — TLS is not required on this bind (smtp.md §6.2)]]
+#]]
+  [out-effects [#
+audit:smtp/tls-none: tcp://0.0.0.0:25 — TLS is not required on this bind (smtp.md §6.2)
+#]]
+ ]
+
+ [case id=audit-106-smtp-tls-opportunistic-session-line-is-byte-identical level=core
+  [tags audit fallback smtp opportunistic session byte-compatibility 11]
+  [; The second arm of the same call site: a non-`tcp://`/`tls://` `where`
+     renders "session" rather than "bind". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $rc [$audit:emit [audit module=smtp action=:tls-policy actor='service:mta-1'
+                             authority=boot subject='mail.example.com:587' decision=:announced
+                             at='2026-09-12T04:10:00Z'
+                             [detail [tls-downgrade setting=:opportunistic]]]
+                          {note: "smtp/tls-opportunistic: mail.example.com:587 — TLS is not required on this session (smtp.md §6.2)"}]]
+  [probe [bound $rc@bound] [note [$string $rc@note]]]]
+#]]
+  [out-text [#
+[probe [bound false] [note smtp/tls-opportunistic: mail.example.com:587 — TLS is not required on this session (smtp.md §6.2)]]
+#]]
+  [out-effects [#
+audit:smtp/tls-opportunistic: mail.example.com:587 — TLS is not required on this session (smtp.md §6.2)
+#]]
+ ]
+
+ [case id=audit-107-imap-tls-none-line-is-byte-identical level=core
+  [tags audit fallback imap byte-compatibility 11 RULED-1085-c-2]
+  [; Transcribed from vcx/platform/stdlib_imap_wire.v:441. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $rc [$audit:emit [audit module=imap action=:tls-policy actor='service:imapd'
+                             authority=boot subject='tcp://0.0.0.0:143' decision=:announced
+                             at='2026-09-12T04:10:00Z'
+                             [detail [tls-downgrade setting=:none bind='tcp://0.0.0.0:143']]]
+                          {note: "imap/tls-none: tcp://0.0.0.0:143 — TLS is not required on this bind (imap.md §6.2)"}]]
+  [probe [bound $rc@bound] [note [$string $rc@note]]]]
+#]]
+  [out-text [#
+[probe [bound false] [note imap/tls-none: tcp://0.0.0.0:143 — TLS is not required on this bind (imap.md §6.2)]]
+#]]
+  [out-effects [#
+audit:imap/tls-none: tcp://0.0.0.0:143 — TLS is not required on this bind (imap.md §6.2)
+#]]
+ ]
+
+ [case id=audit-108-imap-autologout-line-is-byte-identical level=core
+  [tags audit fallback imap autologout byte-compatibility 11 imap-3.7]
+  [; Transcribed from vcx/platform/stdlib_imap_wire.v:1762. The budget
+     renders through imap_duration_render: a whole number of minutes is
+     `30m`. imap.md §3.7's autologout is a `:refused` decision (§2.2) —
+     "an act declined on a BOUND, not by an authority decision". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $r [audit module=imap action=:autologout actor='service:imapd'
+               authority=boot subject='10.0.0.7:52110' decision=:refused
+               at='2026-09-12T04:40:00Z'
+               [detail [autologout budget='30m' peer='10.0.0.7:52110']]]]
+      [= $rc [$audit:emit $r
+                          {note: "imap/autologout: 10.0.0.7:52110 was closed with `* BYE` after 30m (imap.md §3.7)"}]]
+  [probe [bound $rc@bound] [decision $r@decision] [note [$string $rc@note]]]]
+#]]
+  [out-text [#
+[probe [bound false] [decision :refused] [note imap/autologout: 10.0.0.7:52110 was closed with `* BYE` after 30m (imap.md §3.7)]]
+#]]
+  [out-effects [#
+audit:imap/autologout: 10.0.0.7:52110 was closed with `* BYE` after 30m (imap.md §3.7)
+#]]
+ ]
+
+ [case id=audit-109-fallback-lines-follow-evaluation-order level=core
+  [tags audit fallback order out-effects eff-trace-001 2.7]
+  [; The channel is ORDERED (code.cxd's eff-trace-001/002 grade the
+     channel itself). Two unbound emits leave two lines in evaluation
+     order — the property that lets an operator read a start-up sequence
+     off an unconfigured process. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $a [$audit:emit [audit module=smtp action=:tls-policy actor='service:mta-1'
+                            authority=boot subject='tcp://0.0.0.0:25' decision=:announced
+                            at='2026-09-12T04:10:00Z' [detail [tls-downgrade setting=:none]]]
+                         {note: "smtp/tls-none: tcp://0.0.0.0:25 — TLS is not required on this bind (smtp.md §6.2)"}]]
+      [= $b [$audit:emit [audit module=imap action=:tls-policy actor='service:imapd'
+                            authority=boot subject='tcp://0.0.0.0:143' decision=:announced
+                            at='2026-09-12T04:10:01Z' [detail [tls-downgrade setting=:none]]]
+                         {note: "imap/tls-none: tcp://0.0.0.0:143 — TLS is not required on this bind (imap.md §6.2)"}]]
+  [probe [first $a@bound] [second $b@bound] [a [$string $a@note]] [b [$string $b@note]]]]
+#]]
+  [out-text [#
+[probe [first false] [second false] [a smtp/tls-none: tcp://0.0.0.0:25 — TLS is not required on this bind (smtp.md §6.2)] [b imap/tls-none: tcp://0.0.0.0:143 — TLS is not required on this bind (imap.md §6.2)]]
+#]]
+  [out-effects [#
+audit:smtp/tls-none: tcp://0.0.0.0:25 — TLS is not required on this bind (smtp.md §6.2)
+audit:imap/tls-none: tcp://0.0.0.0:143 — TLS is not required on this bind (imap.md §6.2)
+#]]
+ ]
+
+# ══════════════════════════════════════════════════════════════════════
+# §3.2-§3.4 / §5.4 TAMPER-EVIDENCE, RETENTION, EXPORT
+# ══════════════════════════════════════════════════════════════════════
+
+ [case id=audit-110-verify-on-an-intact-chain-is-a-value level=core
+  [tags audit verify finding sap1 5.4 3.3]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a110-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                            subject='/sso/acme/login' decision=:permit
+                            at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $v [$audit:verify]]
+  [probe [head [$name $v]] [valid $v@valid] [streams $v@streams] [records $v@records]]]
+#]]
+  [out-text [#
+[probe [head audit-verification] [valid true] [streams 1] [records 1]]
+#]]
+ ]
+
+ [case id=audit-111-a-broken-chain-reports-the-first-offending-seq level=core
+  [tags audit verify tamper finding first-seq 3.3 journal-4.2]
+  [; §3.3: "altering or removing any past record breaks every subsequent link
+     and `verify` reports the FIRST offending seq as a FINDING." The tamper is
+     journal.cxd's own storage-attacker idiom (journal-063…066): forge the
+     entry doc at the stream's alias and re-attach. The CHAIN is journal's and
+     is not re-graded here; what IS graded is that audit SURFACES the finding,
+     carrying journal's own reason rather than re-wording it (§8's
+     "reused, never re-coded", applied to a finding). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $st [$store:open "mem://a111-acme"]]
+      [= $j [$journal:attach $st "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=sso action=:logout actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:applied
+                             at='2026-09-12T03:30:00Z' [detail [logout]]]]]
+      [= $bad [$store:put-doc $st [entry seq=1 tenant=acme stream='cx:audit' actor=mallory
+                 authority=g ts='1970-01-01T00:00:01Z' prev-hash='genesis:'
+                 payload='sha2-256:0000000000000000000000000000000000000000000000000000000000000000'
+                 hash='sha2-256:1111111111111111111111111111111111111111111111111111111111111111']]]
+      [= $z [$store:set-alias $st "cx-journal/entry/acme/s/cx:audit/1" $bad]]
+      [= $closed [$journal:close $j]]
+      [= $j2 [$journal:attach $st "acme"]]
+      [= $u2 [$audit:unbind]]
+      [= $s2 [$audit:bind $j2 {tenant: "acme"}]]
+      [= $v [$audit:verify]]
+  [probe [valid $v@valid] [at-seq $v@at-seq] [kind $v@kind]]]
+#]]
+  [out-text [#
+[probe [valid false] [at-seq 1] [kind ':hash-mismatch']]
+#]]
+ ]
+ [case id=audit-112-verify-never-answers-an-err-for-an-invalid-chain level=core
+  [tags audit verify finding-is-a-value sap1 5.4 discriminator]
+  [; §5.4: "reporting 'invalid' is a SUCCESS, because reporting integrity is
+     the whole point of the operation." The discriminator for audit-113: the
+     same verb, one case a value, one case an [err]. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $st [$store:open "mem://a112-acme"]]
+      [= $j [$journal:attach $st "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                            subject='/sso/acme/session/1' decision=:permit
+                            at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $bad [$store:put-doc $st [entry seq=1 tenant=acme stream='cx:audit' actor=mallory
+                 authority=g ts='1970-01-01T00:00:01Z' prev-hash='genesis:'
+                 payload='sha2-256:0000000000000000000000000000000000000000000000000000000000000000'
+                 hash='sha2-256:1111111111111111111111111111111111111111111111111111111111111111']]]
+      [= $z [$store:set-alias $st "cx-journal/entry/acme/s/cx:audit/1" $bad]]
+      [= $closed [$journal:close $j]]
+      [= $j2 [$journal:attach $st "acme"]]
+      [= $u2 [$audit:unbind]]
+      [= $s2 [$audit:bind $j2 {tenant: "acme"}]]
+      [= $v [$audit:verify]]
+  [?match $v
+    [case [err] [probe [channel 'err']]]
+    [else [probe [channel 'value'] [valid $v@valid]]]]]
+#]]
+  [out-text [#
+[probe [channel value] [valid false]]
+#]]
+ ]
+ [case id=audit-113-verify-raises-only-when-it-cannot-perform-the-check level=core
+  [tags audit verify err cannot-perform CXER4612 5.4]
+  [; §5.4: "`verify` raises an [err] ONLY when it cannot PERFORM the check
+     (a closed handle, a backend fault, a capability denial)." ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a113-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $c [$journal:close $j]]
+  [$audit:verify]]
+#]]
+  [out-err [#
+cx-err:CXER4612
+#]]
+ ]
+
+ [case id=audit-114-attribution-is-inside-the-hashed-bytes level=core
+  [tags audit verify attribution tamper 3.3 journal-2.2]
+  [; §3.3: "`actor` and `authority` are INSIDE the hashed canonical bytes
+     (journal.md §2.2), so the attribution of a record cannot be changed
+     without breaking the chain." The forged entry below changes ONLY the
+     actor — every other member, and the payload address, are the committed
+     ones — and the chain still breaks. That is what makes the record evidence
+     of WHO rather than merely of WHAT. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $st [$store:open "mem://a114-acme"]]
+      [= $j [$journal:attach $st "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e [$audit:emit [audit module=authz action=:approve actor='principal:dana' authority='d-1'
+                            subject='sha2-256:pr41' decision=:permit
+                            at='2026-09-12T03:00:00Z' [detail [approval]]]]]
+      [= $one [$journal:read $j 1 "cx:audit"]]
+      [= $forged [$store:put-doc $st [?element "entry" seq=1 tenant=acme stream='cx:audit'
+                    actor=mallory authority='d-1' ts=[$string $one@ts]
+                    prev-hash=[$string $one@prev-hash] payload=[$string $one@payload]
+                    hash=[$string $one@hash]]]]
+      [= $z [$store:set-alias $st "cx-journal/entry/acme/s/cx:audit/1" $forged]]
+      [= $closed [$journal:close $j]]
+      [= $j2 [$journal:attach $st "acme"]]
+      [= $u2 [$audit:unbind]]
+      [= $s2 [$audit:bind $j2 {tenant: "acme"}]]
+      [= $v [$audit:verify]]
+  [probe [valid $v@valid] [at-seq $v@at-seq]]]
+#]]
+  [out-text [#
+[probe [valid false] [at-seq 1]]
+#]]
+ ]
+ [case id=audit-115-pruning-requires-a-signed-covering-snapshot level=core
+  [tags audit retention journal-cover-rule signed-snapshot 3.2]
+  [; §3.2: retention is journal's, and the property that matters to a review
+     is journal's own COVER RULE — "you may never prune un-snapshotted
+     history". A retention over the sink's stream is ADMITTED only behind a
+     SIGNED snapshot covering exactly the window, and the answer names the
+     boundary and the snapshot that covers it: "'the audit log was cleaned up'
+     is not expressible without leaving a signed artifact that says what was
+     covered and by whom". There is no `audit:purge` and no verb here shortens
+     a window — this case reaches for journal's verbs directly, which is the
+     point of §3.2. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a115-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=sso action=:logout actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:applied
+                             at='2026-09-12T03:30:00Z' [detail [logout]]]]]
+      [= $snap [$journal:snapshot $j [?fn ($a $e) [+ $a 1]] 0
+                 {stream: "cx:audit" at-seq: 1
+                  signing-key: "0101010101010101010101010101010101010101010101010101010101010101"}]]
+      [= $ret [$journal:retain $j {stream: "cx:audit" keep-after-seq: 1 snapshot: $snap}]]
+      [= $res [$audit:query {}]]
+  [probe [retention [$name $ret]] [boundary $ret@boundary] [covered $ret@covered-by-seq]
+         [readable $res@total]]]
+#]]
+  [out-text [#
+[probe [retention retention] [boundary 1] [covered 1] [readable 2]]
+#]]
+ ]
+ [case id=audit-116-an-unsigned-snapshot-is-not-a-retention-cover level=core
+  [tags audit retention unsigned-snapshot cover-rule 3.2 journal-4.9]
+  [; journal.md §4.9's cover rule as §3.2 cites it: the snapshot behind a
+     prune must be SIGNED. An UNSIGNED snapshot is usable for `fold-from` and
+     NOT as a retention cover, so the retention is refused and the history is
+     intact — the negative half of audit-115, and the case that would catch a
+     deployment "cleaning up" behind an artifact that proves nothing. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a116-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $snap [$journal:snapshot $j [?fn ($a $e) [+ $a 1]] 0
+                 {stream: "cx:audit" at-seq: 1 sign: false}]]
+      [= $r [?match [$journal:retain $j {stream: "cx:audit" keep-after-seq: 1 snapshot: $snap}]
+              [case [err] [refused]] [else [pruned]]]]
+      [= $res [$audit:query {}]]
+  [probe [retain [$name $r]] [remaining $res@total]]]
+#]]
+  [out-text [#
+[probe [retain refused] [remaining 1]]
+#]]
+ ]
+ [case id=audit-117-a-read-over-a-closed-journal-is-journals-own-code level=core
+  [tags audit query CXER4612 verbatim reused-never-recoded 8 10]
+  [; §8: "Reused, never re-coded." A read whose journal handle has been closed
+     answers journal's own CXER4612, verbatim — never remapped into a CXER62xx
+     and never collapsed into an empty result, because "a capability denial
+     read as an absence is a deployment that believes nothing happened"
+     (§1.2 invariant 7). The same rule carries journal's CXER4991 for a pinned
+     read below a pruned floor (§6.4) and store's CXER11xx for a backend
+     fault; those two are journal's and store's own corpora to produce — this
+     module's obligation is to propagate whatever they raise UNCHANGED, and
+     that is what this case measures. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a117-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $c [$journal:close $j]]
+  [$audit:query {}]]
+#]]
+  [out-err [#
+cx-err:CXER4612
+#]]
+ ]
+ [case id=audit-118-an-export-re-derives-over-a-pinned-window level=core
+  [tags audit export re-derivable pinned-window 3.4 e-discovery]
+  [; §3.4 property 1: "a second export over the same window and filter
+     produces a BYTE-IDENTICAL record list, because the window is pinned
+     by chain position and the order is §6.2's total order. An export
+     verifiable by re-derivation is what an e-discovery or audit
+     counterparty asks for." ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a118-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=sso action=:logout actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:applied
+                             at='2026-09-12T03:30:00Z' [detail [logout]]]]]
+      [= $f {from: "2026-09-01T00:00:00Z" to: "2026-10-01T00:00:00Z"}]
+      [= $x1 [$audit:export $f {format: :cx sign: false}]]
+      [= $x2 [$audit:export $f {format: :cx sign: false}]]
+  [probe [records $x1@records] [same-head [= $x1@at-head-set $x2@at-head-set]]
+         [same-id [= $x1@id $x2@id]]]]
+#]]
+  [out-text [#
+[probe [records 2] [same-head true] [same-id true]]
+#]]
+  [; The export id is DERIVED from the at-head-set (§6.1 — "never draws
+     randomness … so a fixture is byte-stable without a seed"), which is
+     why the two ids match. ]
+ ]
+
+ [case id=audit-119-an-unknown-export-format-is-refused level=core
+  [tags audit export format closed-set CXER6207 3.4]
+  [; §3.4: the formats are the closed set `:cx` (the default and the only
+     SELF-VERIFYING one) and `:json-lines` (for a forwarder — carrying the
+     hashes but not the signature basis, "and the spec says so on the
+     row"). Anything else is CXER6207. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a119-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+  [$audit:export {} {format: :csv}]]
+#]]
+  [out-err [#
+cx-err:CXER6207
+#]]
+ ]
+
+# ══════════════════════════════════════════════════════════════════════
+# §2.5 / RULED: 1422-b THE RESERVATION — `cx:audit` is journal's reserved
+# stream and a hand-authored append there REFUSES (journal.md §2.11,
+# CXER4623), exactly as `cx:erasure` refuses CXER4622. The [foreign] row
+# (audit-055…058) is what is left for the entries a reservation cannot
+# reach: the ones that predate it, and a deployment-named alternate.
+# ══════════════════════════════════════════════════════════════════════
+
+ [case id=audit-120-a-direct-append-to-the-reserved-sink-stream-refuses level=core
+  [tags audit reserved-stream journal CXER4623 1422-b 2.5 forgery]
+  [; RULED: 1422-b-1. journal.md §2.11 now reserves `cx:audit` the way it
+     reserves `cx:erasure`: its entries are journaled ONLY by `audit:emit`,
+     through the same reserved-append scope `erase-subject` uses. A
+     hand-authored row on the sink would forge the evidence basis §3.3 exists
+     to produce, permanently — entries are immutable — so the forgery is made
+     UNREPRESENTABLE rather than merely reportable. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $j [$journal:open "mem://a120-acme" "acme"]]
+  [$journal:append $j [not-a-record x=1] {actor: "ops" authority: "d-77" stream: "cx:audit"}]]
+#]]
+  [out-err [#
+cx-err:CXER4623
+#]]
+ ]
+
+ [case id=audit-121-even-a-well-formed-record-cannot-be-hand-authored level=core
+  [tags audit reserved-stream journal CXER4623 1422-b forgery evidence]
+  [; The forgery the reservation exists to refuse is not a malformed row — it
+     is a PERFECTLY well-formed one. A caller that can write `[audit
+     decision=:permit]` under any actor it likes is a caller that can write any
+     record, and a sink whose rows anyone may author is not evidence of what
+     the platform did (§4.4's reasoning, one layer down). The record below
+     would pass every §2.1-§2.4 check; the stream refuses it anyway, because
+     the refusal is about WHO wrote it, not about what it says. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $j [$journal:open "mem://a121-acme" "acme"]]
+  [$journal:append $j [audit module=sso action=:break-glass actor='principal:root'
+                         authority='d-1' subject='/sso/acme/local-login' decision=:permit
+                         at='2026-09-12T03:00:00Z' [detail [break-glass reason='none']]]
+    {actor: "principal:root" authority: "d-1" stream: "cx:audit"}]]
+#]]
+  [out-err [#
+cx-err:CXER4623
+#]]
+ ]
+
+ [case id=audit-122-emit-still-reaches-the-reserved-stream level=core
+  [tags audit reserved-stream emit privileged-append 1422-b 2.5]
+  [; The other half of RULED: 1422-b-1, and the case that would catch a
+     reservation that locked the sink against its OWN writer: `emit` reaches
+     `cx:audit` through the module's privileged append and the record lands,
+     is readable, and is the same record the caller handed over. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a122-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $rc [$audit:emit [audit module=sso action=:break-glass actor='principal:acme-admin'
+                             authority='d-breakglass-4' subject='/sso/acme/local-login'
+                             decision=:permit at='2026-09-12T03:02:11Z'
+                             [detail [break-glass reason='idp-outage']]]]]
+      [= $res [$audit:query {}]]
+  [probe [bound $rc@bound] [stream [$string $rc@stream]] [total $res@total]
+         [actor [?splice [?for [in $q $res/audit] [yield $q@actor]]]]]]
+#]]
+  [out-text [#
+[probe [bound true] [stream cx:audit] [total 1] [actor principal:acme-admin]]
+#]]
+ ]
+
+ [case id=audit-123-a-record-read-back-from-a-foreign-row-is-triaged-not-dropped level=core
+  [tags audit validate foreign triage 5.5 2.5]
+  [; §5.5's pair, on the read side: `validate` is "what a test, a linter or an
+     operator calls over a record already in hand, where a fault would destroy
+     the very finding being sought" — which is exactly the triage a [foreign]
+     row asks for. The entry below is an [audit] element that is NOT a
+     well-formed record (its decision is a typo), so the read surfaces it as
+     foreign rather than as a record, and `validate` over the same value names
+     WHY in a present finding. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a123-acme" "acme"]]
+      [= $forged [$journal:append $j [audit module=sso action=:login actor='principal:dana'
+                     authority='d-1' subject='/sso/acme/login' decision=:permitted
+                     at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]
+                   {actor: "ops" authority: "d-77" stream: "cx:audit-secondary"}]]
+      [= $s [$audit:bind $j {tenant: "acme" stream: "cx:audit-secondary"}]]
+      [= $res [$audit:query {}]]
+      [= $c [$audit:validate [audit module=sso action=:login actor='principal:dana'
+                                authority='d-1' subject='/sso/acme/login' decision=:permitted
+                                at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+  [probe [total $res@total] [foreign [$count [?for [in $q $res/foreign] [yield $q]]]]
+         [valid $c@valid] [reason $c@reason]]]
+#]]
+  [out-text [#
+[probe [total 0] [foreign 1] [valid false] [reason :decision-unknown]]
+#]]
+ ]
+
+ [case id=audit-124-a-second-open-of-the-same-url-is-a-different-sink level=core
+  [tags audit bind rebind invariant-2 CXER6204 mem-store issue-1557]
+  [; The case between audit-050 and audit-051, and the one nobody had.
+     audit-050 pins that a second `bind` naming the SAME journal HANDLE is
+     idempotent; audit-051 pins that a rebind to a DIFFERENT journal after a
+     record refuses. A second `[$journal:open]` of the same `mem://` URL is
+     neither the same handle nor the same destination: `mem://` keeps no bytes
+     at rest, so each open answers its own in-process store (store.md §2.2.1),
+     and binding it after a record exists is a REPOINT — audit-051's rule,
+     reached by a program that looks like it is re-opening what it already had.
+     Measured on #1557: a webhook door that opened the journal and bound the
+     sink inside its REQUEST handler answered 200 to the first delivery and
+     CXER6204 to the replay, which the http boundary turned into a 500 once
+     #1537 stopped discarding the unread binding. The sink is the deployment's
+     BOOT (§2.6), and this is the case that says so in the corpus. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j1 [$journal:open "mem://a124-acme" "acme"]]
+      [= $s1 [$audit:bind $j1 {tenant: "acme"}]]
+      [= $rc [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/login' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $j2 [$journal:open "mem://a124-acme" "acme"]]
+  [$audit:bind $j2 {tenant: "acme"}]]
+#]]
+  [out-err [#
+cx-err:CXER6204
+#]]
+ ]
+
+ [case id=audit-125-a-secrets-resolution-is-a-registered-record level=core
+  [tags audit secrets secret-resolved registry 11 SEC-1]
+  [; §11's `secrets` row (RULED: SEC-1, its 2026-09-26 note, Letter 32 (4)):
+     a resolution's `[secret-resolved handle= consumer= at=]` is the detail of
+     an `[audit module=secrets action=:resolve]` record on the ONE audit
+     stream, on success (`decision=:permit`) and on every refusal (the same
+     detail carrying `refused=<code>`). Before the row, `record` refused the
+     module name CXER6201 — a record nobody registered is a record nobody can
+     query. The detail never carries the value: the handle names where it
+     lives, nothing more. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a125-crm" "crm-rest"]]
+      [= $s [$audit:bind $j {tenant: "crm-rest"}]]
+      [= $ok [$audit:emit [audit module=secrets action=:resolve actor='service:cx-platform/connector'
+                             authority='d-crm-sandbox' subject='handle:crm/sandbox/north-client'
+                             decision=:permit at='2026-09-26T09:00:00Z'
+                             [detail [secret-resolved handle='handle:crm/sandbox/north-client'
+                                       consumer='cx-platform/connector' at='2026-09-26T09:00:00Z']]]]]
+      [= $no [$audit:emit [audit module=secrets action=:resolve actor='service:cx-platform/connector'
+                             authority='boot' subject='handle:ghost/x'
+                             decision=:refused at='2026-09-26T09:00:01Z'
+                             [detail [secret-resolved handle='handle:ghost/x'
+                                       consumer='cx-platform/connector' at='2026-09-26T09:00:01Z'
+                                       refused='cx-err:CXER7002']]]]]
+      [= $res [$audit:query {module: "secrets"}]]
+  [probe [total $res@total]
+         [decisions [?splice [?for [in $q $res/audit] [yield [$string $q@decision]]]]]
+         [refused [?splice [?for [in $q $res//secret-resolved] [yield [$string $q@refused]]]]]]]
+#]]
+  [out-text [#
+[probe [total 2] [decisions 'permit' 'refused'] [refused '' 'cx-err:CXER7002']]
+#]]
+ ]
+
+ [case id=audit-126-a-sync-capture-run-is-a-registered-record level=core
+  [tags audit sync capture-run registry 11 SYNC-1 1434-a]
+  [; §11's `sync` row (sync.md §4.4; RULED: 1434-a, SYNC-1): one record per
+     capture RUN, never per delta — `[audit module=sync action=:capture]` or
+     `:reseed`, its detail the module's own `[capture-run …]` of counts and
+     both cursors, and never record content. Before the row, `emit` refused
+     the module name CXER6201 — a record nobody registered is a record nobody
+     can query — so the one audit stream the sync spec names could hold no
+     capture run. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a126-orders" "tenant-books"]]
+      [= $s [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $run [$audit:emit [audit module=sync action=:capture actor='service:orders-db-sync'
+                              authority='binding:orders-db/prod/tenant-books' subject='orders-db/order-store/list-orders'
+                              decision=:announced at='2026-09-13T10:05:00Z'
+                              [detail [capture-run run='r-2' mode=:polling-diff kind=:instant tenant='tenant-books'
+                                        pages=1 records=1 suppressed=0 stop=:absent
+                                        cursor-before='2026-09-13T09:25:00Z' cursor-after='2026-09-13T09:55:00Z'
+                                        seq=2 reseed=false bytes=96
+                                        [counts create=0 change=1 delete=0 refused=0]]]]]]
+      [= $res [$audit:query {module: "sync"}]]
+  [probe [total $res@total]
+         [actions [?splice [?for [in $q $res/audit] [yield [$string $q@action]]]]]
+         [after [?splice [?for [in $q $res//capture-run] [yield [$string $q@cursor-after]]]]]]]
+#]]
+  [out-text [#
+[probe [total 1] [actions capture] [after '2026-09-13T09:55:00Z']]
+#]]
+ ]
+ [case id=audit-127-a-connector-record-emitted-three-times-keeps-its-receipts-and-chain level=core
+  [tags audit emit receipt chain-hash golden connector 5.2 store-150]
+  [; THE GOLDEN EMIT (cx-platform-store#150). One fixed record in the shape
+     cx-platform/connector writes on every served call (`c--audit-row`:
+     module=connector, action=:outbound, decision=:applied, one [detail] whose
+     child is the [outbound] head with the adapter element under it), emitted
+     three times into a bound `mem://` sink under a pinned commit `now`. The
+     three receipts, their sequence numbers and their chain hashes are pinned
+     byte for byte as the emit path answered them BEFORE it was made cheap: a
+     faster validation, binding read or append that moved one byte of what is
+     committed, or of what the caller is told, fails here. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a127-tenant-17" "tenant-17"]]
+      [= $s [$audit:bind $j {stream: "cx:audit"}]]
+      [= $rec [audit module=connector action=:outbound actor='service:gw1-connector'
+                     authority='binding:gw1/tenant-17' subject='bus://orders/created' decision=:applied
+                     at='2026-12-07T23:00:00Z'
+                [detail [outbound gateway=gw1 verb=publish attempts=1 tenant=tenant-17
+                          [bus topic='orders.created' partition=0 offset=42 bytes=512 key='k-1' status=200]]]]]
+      [= $r1 [$audit:emit $rec {now: 1765000000000}]]
+      [= $r2 [$audit:emit $rec {now: 1765000000001}]]
+      [= $r3 [$audit:emit $rec {now: 1765000000002}]]
+  [probe $r1 $r2 $r3 [head [$audit:sink]@head-seq]]]
+#]]
+  [out-text [#
+[probe [audit-receipt bound=true stream=cx:audit tenant=tenant-17 seq=1 hash='sha2-256:19b6ba7e20d58b238d2a3943207cff439570990fb9ca7b4dcaa98889e37b7838' at='2026-12-07T23:00:00Z'] [audit-receipt bound=true stream=cx:audit tenant=tenant-17 seq=2 hash='sha2-256:65d1307dd12c856005f58fe23570087a36838fb28e3a85ab9d52707e98b7c6ca' at='2026-12-07T23:00:00Z'] [audit-receipt bound=true stream=cx:audit tenant=tenant-17 seq=3 hash=sha2-256:ee34aafe7a02e87d9eed0f3918ebd47a3febd4def695f24aeac731daf72dcc8e at='2026-12-07T23:00:00Z'] [head 3]]
+#]]
+ ]
+ [case id=audit-128-emit-refuses-a-two-word-decision-and-a-word-fragment-detail-and-takes-a-middle-word level=core
+  [tags audit emit decision registry detail CXER6203 CXER6201 store-150]
+  [; The edges of the emit path's word tests (cx-platform-store#150). A
+     decision string that carries two of the closed five, `':permit :deny'`, is
+     ONE value and none of the five: CXER6203. A [detail] child named by a
+     fragment of the module's registered word (`out` for connector's
+     `outbound`) is not that word: CXER6201. A word in the MIDDLE of a
+     multi-word §11 row (authz's `delegation-issued`) is registered and the
+     record is emitted. Each emit answers before, and after, the word tests are
+     made cheaper. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [probe
+    [?match [$audit:emit [audit module=authz action=:check actor='principal:dana' authority='d-1'
+                subject='/r/1' decision=':permit :deny' at='2026-09-12T03:00:00Z'
+                [detail [authz-decision]]]]
+      [case [err @code=$c] $c] [case [audit-receipt @bound=$b] [$concat "audit-receipt bound=" [$string $b]]]]
+    [?match [$audit:emit [audit module=connector action=:outbound actor='service:gw1-connector'
+                authority='binding:gw1/tenant-17' subject='bus://orders/created' decision=:applied
+                at='2026-12-07T23:00:00Z' [detail [out gateway=gw1]]]]
+      [case [err @code=$c] $c] [case [audit-receipt @bound=$b] [$concat "audit-receipt bound=" [$string $b]]]]
+    [?match [$audit:emit [audit module=authz action=:delegate actor='principal:dana' authority='d-1'
+                subject='/r/1' decision=:applied at='2026-09-12T03:00:00Z'
+                [detail [delegation-issued to='principal:erin']]]]
+      [case [err @code=$c] $c] [case [audit-receipt @bound=$b] [$concat "audit-receipt bound=" [$string $b]]]]]]
+#]]
+  [out-text [#
+[probe 'cx-err:CXER6203' 'cx-err:CXER6201' 'audit-receipt bound=false']
+#]]
+ ]
+
+ [case id=audit-129-a-record-with-a-sibling-beside-its-detail-is-checked-whole level=core
+  [tags audit emit detail CXER6205 CXER6200 store-150]
+  [; A record whose [audit] carries a text child or a sibling element beside
+     its one [detail] answers as the full check answers (cx-platform-store#150):
+     emit's fast path reads the detail only where `[detail]` is the record's
+     one element child, and every other record goes through the check whole.
+     A text child and an `[other]` sibling are emitted; an `[other]` sibling
+     beside a detail declaring `subject=` deep is CXER6205; a lone `[other]`
+     with no [detail] is CXER6200. Each emit answers before, and after, the
+     detail read is made cheaper. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [probe
+    [?match [$audit:emit [audit module=connector action=:outbound actor='service:gw1-connector'
+                authority='binding:gw1/tenant-17' subject='bus://orders/created' decision=:applied
+                at='2026-12-07T23:00:00Z' "t" [detail [outbound gateway=gw1]]]]
+      [case [err @code=$c] $c] [case [audit-receipt @bound=$b] [$concat "audit-receipt bound=" [$string $b]]]]
+    [?match [$audit:emit [audit module=connector action=:outbound actor='service:gw1-connector'
+                authority='binding:gw1/tenant-17' subject='bus://orders/created' decision=:applied
+                at='2026-12-07T23:00:00Z' [other] [detail [outbound gateway=gw1]]]]
+      [case [err @code=$c] $c] [case [audit-receipt @bound=$b] [$concat "audit-receipt bound=" [$string $b]]]]
+    [?match [$audit:emit [audit module=connector action=:outbound actor='service:gw1-connector'
+                authority='binding:gw1/tenant-17' subject='bus://orders/created' decision=:applied
+                at='2026-12-07T23:00:00Z' [other] [detail [outbound [bus [x subject=1]]]]]]
+      [case [err @code=$c] $c] [case [audit-receipt @bound=$b] [$concat "audit-receipt bound=" [$string $b]]]]
+    [?match [$audit:emit [audit module=connector action=:outbound actor='service:gw1-connector'
+                authority='binding:gw1/tenant-17' subject='bus://orders/created' decision=:applied
+                at='2026-12-07T23:00:00Z' [other]]]
+      [case [err @code=$c] $c] [case [audit-receipt @bound=$b] [$concat "audit-receipt bound=" [$string $b]]]]]]
+#]]
+  [out-text [#
+[probe 'audit-receipt bound=false' 'audit-receipt bound=false' 'cx-err:CXER6205' 'cx-err:CXER6200']
+#]]
+ ]
+
+ [case id=audit-130-long-identifiers-within-their-bounds-are-emitted-and-one-byte-over-is-not level=core
+  [tags audit emit bound max-identifier-bytes max-action-bytes CXER6206 store-150]
+  [; The §7 identifier bounds on the emit path (cx-platform-store#150), each
+     identifier by its own bound however long the four are together: a
+     1000-byte subject beside short others is emitted, an authority of exactly
+     1024 bytes and an action of exactly 256 are emitted, an authority of 1025
+     bytes and an action of 257 are CXER6206. Each emit answers before, and
+     after, the bound tests are made cheaper. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?def r scope=private pure [returns element] ($action $authority::string $subject::string)
+  [?element "audit" module='connector' action=$action actor='service:gw1-connector'
+            authority=$authority subject=$subject decision=:applied at='2026-12-07T23:00:00Z'
+    [detail [outbound gateway=gw1]]]]
+[?def say scope=private impure [returns string] ($rec)
+  [?match [$audit:emit $rec]
+    [case [err @code=$c] $c] [case [audit-receipt @bound=$b] [$concat "audit-receipt bound=" [$string $b]]]]]
+[?let [= $fresh [$audit:unbind]]
+  [probe
+    [$say [$r :outbound 'binding:gw1/tenant-17' [$concat "bus://" [$str-repeat "s" 994]]]]
+    [$say [$r :outbound [$concat "binding:" [$str-repeat "a" 1016]] 'bus://orders/created']]
+    [$say [$r [$concat ":" [$str-repeat "o" 255]] 'binding:gw1/tenant-17' 'bus://orders/created']]
+    [$say [$r :outbound [$concat "binding:" [$str-repeat "a" 1017]] 'bus://orders/created']]
+    [$say [$r [$concat ":" [$str-repeat "o" 256]] 'binding:gw1/tenant-17' 'bus://orders/created']]]]
+#]]
+  [out-text [#
+[probe 'audit-receipt bound=false' 'audit-receipt bound=false' 'audit-receipt bound=false' 'cx-err:CXER6206' 'cx-err:CXER6206']
+#]]
+ ]
+ [case id=audit-131-one-query-allocates-linearly-in-the-records-it-reads level=core
+  [tags audit query fold order window bytes linear 161]
+  [; cx-platform-store#161: one `$audit:query` over M records on a `mem://`
+     journal allocates bytes LINEAR in M — at most 2.2x for twice the records,
+     read across the query alone (`gc-bytes-allocated-total` before and after;
+     the emits are outside the window). The order fetched each kept record by
+     walking `$tail` from the front (a copy of the rest at every step) and the
+     reads, keys and window were recursive `( first, [?splice rest] )` builds:
+     measured on store main 0dc7cc40, cx b931cc37c, CX_NATIVE=0, 225 / 1,249 /
+     8,704 MB at M = 250 / 500 / 1000 (5.56x, 6.97x). The fold that reads each
+     entry once and fetches by position reads 70.6 / 139.7 / 278.2 MB (1.98x,
+     1.99x). `measured` guards the harness itself: an emit that did not answer
+     a receipt or a query that did not see all M records reads false. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?def rec scope=private pure [returns element] ($i::int)
+  [audit module=connector action=:outbound actor='service:gw1-connector'
+         authority='binding:gw1/tenant-17' subject=[$concat 'bus://orders/created/' [$string $i]] decision=:applied
+         at='2026-12-07T23:00:00Z'
+    [detail [outbound gateway=gw1 verb=publish attempts=1 tenant=tenant-17
+              [bus topic='orders.created' partition=0 offset=42 bytes=512 key='k-1' status=200]]]]]
+[?def snap scope=private impure [returns int] ($l::string $dep::int)
+  [?if [< $dep 0] [then -1] [else [$prof-mem-snapshot]/@gc-bytes-allocated-total]]]
+[?def bytes-of-query scope=private impure [returns int] ($m::int)
+  [?let [= $fresh [$audit:unbind]]
+        [= $j [$journal:open [$concat "mem://a127-q" [$string $m]] "tenant-17"]]
+        [= $b [$audit:bind $j {tenant: "tenant-17"}]]
+        [= $em [$count [?to-sequence [?for [in $i [$range 1 $m]] [where [= [$name [$audit:emit [$rec $i]]] "audit-receipt"]] [yield 1]]]]]
+        [= $a0 [$snap "before" [?if [= $em $m] [then 0] [else -1]]]]
+        [= $res [?if [> $a0 0] [then [$audit:query {module: "connector"}]] [else [err]]]]
+        [= $a1 [$snap "after" [?if [= $res@total $m] [then $a0] [else -1]]]]
+    [?if [and [> $a0 0] [> $a1 $a0]] [then [- $a1 $a0]] [else -1]]]]
+[?let [= $q250 [$bytes-of-query 250]]
+      [= $q500 [$bytes-of-query [?if [> $q250 0] [then 500] [else 1]]]]
+      [= $q1000 [$bytes-of-query [?if [> $q500 0] [then 1000] [else 1]]]]
+  [probe [measured [and [> $q250 0] [> $q500 0] [> $q1000 0]]]
+         [linear-250-500 [not [> [* 10 $q500] [* 22 $q250]]]]
+         [linear-500-1000 [not [> [* 10 $q1000] [* 22 $q500]]]]]]
+#]]
+  [out-text [#
+[probe [measured true] [linear-250-500 true] [linear-500-1000 true]]
+#]]
+ ]
+ [case id=audit-132-the-linear-fold-answers-what-the-recursive-fold-answered level=core
+  [tags audit query fold order window offset foreign golden 161 6.2 6.4]
+  [; cx-platform-store#161's golden: the answers of the store main 0dc7cc40
+     fold (before the order fetched by position) over 40 records — three
+     modules emitted on the sink `cx:audit-secondary`, a fourth (mailbox)
+     appended to `mail:acme:u0` / `mail:acme:u1`, ties on `at` broken by
+     (stream, seq), two foreign entries on the sink — read through 27 queries
+     (the filter keys, a sequence-valued module and decision, offsets inside,
+     at the end of and past the window, `limit` 0 and 1, `:all`, one named
+     stream, `include-foreign: false`, `at-seq`), six more on the window's
+     edges (offset -1 and -5 read as 0, as main's a--drop read them; limit -2;
+     offset = total and total - 2; a filtered offset -1) and three
+     `fold-records`.
+     Each row is total / offset / limit / at-head-set / foreign count, then
+     the window's records in order as subject-number@at. The text below was
+     read from 0dc7cc40 and the linear fold reads it byte for byte (#161). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?def modof scope=private pure [returns string] ($i::int)
+  [?if [= [% $i 4] 0] [then "connector"] [else [?if [= [% $i 4] 1] [then "authz"] [else [?if [= [% $i 4] 2] [then "mailbox"] [else "cx"]]]]]]]
+[?def decof scope=private pure [returns any] ($i::int)
+  [?if [= [% $i 4] 0] [then :applied] [else [?if [= [% $i 4] 1] [then :permit] [else [?if [= [% $i 4] 2] [then :deny] [else :refused]]]]]]]
+[?def detof scope=private pure [returns element] ($m::string $i::int)
+  [?if [= $m "connector"] [then [outbound gateway=gw1 verb=publish n=$i]]
+    [else [?if [= $m "authz"] [then [authz-decision rule='r-1' n=$i]]
+      [else [?if [= $m "mailbox"] [then [moved n=$i]] [else [cap-grant cap='read' n=$i]]]]]]]]
+[?def atof scope=private pure [returns string] ($i::int)
+  [?if [= [% $i 5] 0] [then "2026-12-07T23:00:00Z"]
+    [else [?if [= [% $i 5] 1] [then [$concat "2026-12-07T22:" [$concat [$str-pad-start [$string [% $i 60]] 2 "0"] ":00Z"]]]
+      [else [?if [= [% $i 5] 2] [then "2026-12-07T23:00:00Z"]
+        [else [$concat "2026-12-07T21:" [$concat [$str-pad-start [$string [% [* 7 $i] 60]] 2 "0"] ":30Z"]]]]]]]]]
+[?def rec scope=private pure [returns element] ($i::int)
+  [?let [= $m [$modof $i]]
+    [?element "audit" [?attr "module" $m] [?attr "action" :act]
+      [?attr "actor" [$concat "service:a" [$string [% $i 3]]]]
+      [?attr "authority" [$concat "binding:gw" [$string [% $i 2]]]]
+      [?attr "subject" [$concat "bus://x/" [$string $i]]]
+      [?attr "decision" [$decof $i]] [?attr "at" [$atof $i]]
+      [detail [$detof $m $i]]]]]
+[?def put scope=private impure [returns string] ($j $i::int)
+  [?if [= [$modof $i] "mailbox"]
+    [then [$name [$journal:append $j [$rec $i] {actor: "agent:t" authority: "cap:1" stream: [$concat "mail:acme:u" [$string [% $i 2]]]}]]]
+    [else [$name [$audit:emit [$rec $i]]]]]]
+[?def row scope=private pure [returns element] ($res)
+  [?element "q" [?attr "total" $res@total] [?attr "offset" $res@offset] [?attr "limit" $res@limit]
+    [?attr "heads" [$string $res@at-head-set]]
+    [?attr "foreign" [$count [?to-sequence $res/foreign]]]
+    [$str-join [?to-sequence [?for [in $r $res/audit] [yield [$concat [$str-replace [$string $r@subject] "bus://x/" ""] [$concat "@" [$string $r@at]]]]]] " "]]]
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a128-golden" "acme"]]
+      [= $forged [$journal:append $j [not-a-record x=1] {actor: "ops" authority: "d-77" stream: "cx:audit-secondary"}]]
+      [= $s [$audit:bind $j {tenant: "acme" stream: "cx:audit-secondary"}]]
+      [= $forged2 [$journal:append $j [audit module=nope] {actor: "ops" authority: "d-77" stream: "cx:audit-secondary"}]]
+      [= $em [$count [?to-sequence [?for [in $i [$range 1 40]] [where [not [= [$put $j $i] "err"]]] [yield 1]]]]]
+      [= $recs [?to-sequence [?for [in $i [$range 1 40]] [yield [$rec $i]]]]]
+  [probe [put $em]
+         [$row [$audit:query {}]]
+         [$row [$audit:query {module: "connector"}]]
+         [$row [$audit:query {decision: :deny}]]
+         [$row [$audit:query {actor: "service:a1"}]]
+         [$row [$audit:query {subject-prefix: "bus://x/1"}]]
+         [$row [$audit:query {from: "2026-12-07T22:10:00Z" to: "2026-12-07T23:00:00Z"}]]
+         [$row [$audit:query {module: ("connector", "authz")}]]
+         [$row [$audit:query {decision: (:permit, :refused)}]]
+         [$row [$audit:query {authority: "binding:gw1"} {offset: 2 limit: 5}]]
+         [$row [$audit:query {} {offset: 5 limit: 7}]]
+         [$row [$audit:query {} {offset: 25 limit: 10}]]
+         [$row [$audit:query {} {offset: 500}]]
+         [$row [$audit:query {} {limit: 1}]]
+         [$row [$audit:query {} {streams: :all}]]
+         [$row [$audit:query {module: "mailbox"}]]
+         [$row [$audit:query {actor: "service:a2"} {streams: :all offset: 3 limit: 4}]]
+         [$row [$audit:query {} {include-foreign: false}]]
+         [$row [$audit:query {at-seq: 9}]]
+         [$row [$audit:query {} {streams: "mail:acme:u0"}]]
+         [$row [$audit:query {module: "authz" decision: :permit} {streams: :all limit: 1000}]]
+         [$row [$audit:query {} {offset: 0 limit: 0}]]
+         [$row [$audit:query {} {offset: -1 limit: 3}]]
+         [$row [$audit:query {} {offset: -5}]]
+         [$row [$audit:query {} {limit: -2}]]
+         [$row [$audit:query {} {offset: 30}]]
+         [$row [$audit:query {} {offset: 28}]]
+         [$row [$audit:query {module: "authz"} {offset: -1 limit: 2}]]
+         [$row [$audit:fold-records $recs]]
+         [$row [$audit:fold-records $recs {module: "cx"}]]
+         [$row [$audit:fold-records ()]]]]
+#]]
+  [out-text [#
+[probe [put 40] [q total=30 offset=0 limit=200 heads='cx:audit-secondary=32' foreign=2 9@2026-12-07T21:03:30Z 19@2026-12-07T21:13:30Z 28@2026-12-07T21:16:30Z 3@2026-12-07T21:21:30Z 29@2026-12-07T21:23:30Z 4@2026-12-07T21:28:30Z 13@2026-12-07T21:31:30Z 39@2026-12-07T21:33:30Z 23@2026-12-07T21:41:30Z 24@2026-12-07T21:48:30Z 33@2026-12-07T21:51:30Z 8@2026-12-07T21:56:30Z 1@2026-12-07T22:01:00Z 11@2026-12-07T22:11:00Z 16@2026-12-07T22:16:00Z 21@2026-12-07T22:21:00Z 31@2026-12-07T22:31:00Z 36@2026-12-07T22:36:00Z 5@2026-12-07T23:00:00Z 7@2026-12-07T23:00:00Z 12@2026-12-07T23:00:00Z 15@2026-12-07T23:00:00Z 17@2026-12-07T23:00:00Z 20@2026-12-07T23:00:00Z 25@2026-12-07T23:00:00Z 27@2026-12-07T23:00:00Z 32@2026-12-07T23:00:00Z 35@2026-12-07T23:00:00Z 37@2026-12-07T23:00:00Z 40@2026-12-07T23:00:00Z] [q total=10 offset=0 limit=200 heads='cx:audit-secondary=32' foreign=2 28@2026-12-07T21:16:30Z 4@2026-12-07T21:28:30Z 24@2026-12-07T21:48:30Z 8@2026-12-07T21:56:30Z 16@2026-12-07T22:16:00Z 36@2026-12-07T22:36:00Z 12@2026-12-07T23:00:00Z 20@2026-12-07T23:00:00Z 32@2026-12-07T23:00:00Z 40@2026-12-07T23:00:00Z] [q total=0 offset=0 limit=200 heads='cx:audit-secondary=32' foreign=2 ''] [q total=11 offset=0 limit=200 heads='cx:audit-secondary=32' foreign=2 19@2026-12-07T21:13:30Z 28@2026-12-07T21:16:30Z 4@2026-12-07T21:28:30Z 13@2026-12-07T21:31:30Z 1@2026-12-07T22:01:00Z 16@2026-12-07T22:16:00Z 31@2026-12-07T22:31:00Z 7@2026-12-07T23:00:00Z 25@2026-12-07T23:00:00Z 37@2026-12-07T23:00:00Z 40@2026-12-07T23:00:00Z] [q total=8 offset=0 limit=200 heads='cx:audit-secondary=32' foreign=2 19@2026-12-07T21:13:30Z 13@2026-12-07T21:31:30Z 1@2026-12-07T22:01:00Z 11@2026-12-07T22:11:00Z 16@2026-12-07T22:16:00Z 12@2026-12-07T23:00:00Z 15@2026-12-07T23:00:00Z 17@2026-12-07T23:00:00Z] [q total=5 offset=0 limit=200 heads='cx:audit-secondary=32' foreign=2 11@2026-12-07T22:11:00Z 16@2026-12-07T22:16:00Z 21@2026-12-07T22:21:00Z 31@2026-12-07T22:31:00Z 36@2026-12-07T22:36:00Z] [q total=20 offset=0 limit=200 heads='cx:audit-secondary=32' foreign=2 9@2026-12-07T21:03:30Z 28@2026-12-07T21:16:30Z 29@2026-12-07T21:23:30Z 4@2026-12-07T21:28:30Z 13@2026-12-07T21:31:30Z 24@2026-12-07T21:48:30Z 33@2026-12-07T21:51:30Z 8@2026-12-07T21:56:30Z 1@2026-12-07T22:01:00Z 16@2026-12-07T22:16:00Z 21@2026-12-07T22:21:00Z 36@2026-12-07T22:36:00Z 5@2026-12-07T23:00:00Z 12@2026-12-07T23:00:00Z 17@2026-12-07T23:00:00Z 20@2026-12-07T23:00:00Z 25@2026-12-07T23:00:00Z 32@2026-12-07T23:00:00Z 37@2026-12-07T23:00:00Z 40@2026-12-07T23:00:00Z] [q total=20 offset=0 limit=200 heads='cx:audit-secondary=32' foreign=2 9@2026-12-07T21:03:30Z 19@2026-12-07T21:13:30Z 3@2026-12-07T21:21:30Z 29@2026-12-07T21:23:30Z 13@2026-12-07T21:31:30Z 39@2026-12-07T21:33:30Z 23@2026-12-07T21:41:30Z 33@2026-12-07T21:51:30Z 1@2026-12-07T22:01:00Z 11@2026-12-07T22:11:00Z 21@2026-12-07T22:21:00Z 31@2026-12-07T22:31:00Z 5@2026-12-07T23:00:00Z 7@2026-12-07T23:00:00Z 15@2026-12-07T23:00:00Z 17@2026-12-07T23:00:00Z 25@2026-12-07T23:00:00Z 27@2026-12-07T23:00:00Z 35@2026-12-07T23:00:00Z 37@2026-12-07T23:00:00Z] [q total=20 offset=2 limit=5 heads='cx:audit-secondary=32' foreign=2 3@2026-12-07T21:21:30Z 29@2026-12-07T21:23:30Z 13@2026-12-07T21:31:30Z 39@2026-12-07T21:33:30Z 23@2026-12-07T21:41:30Z] [q total=30 offset=5 limit=7 heads='cx:audit-secondary=32' foreign=2 4@2026-12-07T21:28:30Z 13@2026-12-07T21:31:30Z 39@2026-12-07T21:33:30Z 23@2026-12-07T21:41:30Z 24@2026-12-07T21:48:30Z 33@2026-12-07T21:51:30Z 8@2026-12-07T21:56:30Z] [q total=30 offset=25 limit=10 heads='cx:audit-secondary=32' foreign=2 27@2026-12-07T23:00:00Z 32@2026-12-07T23:00:00Z 35@2026-12-07T23:00:00Z 37@2026-12-07T23:00:00Z 40@2026-12-07T23:00:00Z] [q total=30 offset=500 limit=200 heads='cx:audit-secondary=32' foreign=2 ''] [q total=30 offset=0 limit=1 heads='cx:audit-secondary=32' foreign=2 9@2026-12-07T21:03:30Z] [q total=40 offset=0 limit=200 heads='cx:audit-secondary=32,mail:acme:u0=10' foreign=2 9@2026-12-07T21:03:30Z 18@2026-12-07T21:06:30Z 19@2026-12-07T21:13:30Z 28@2026-12-07T21:16:30Z 3@2026-12-07T21:21:30Z 29@2026-12-07T21:23:30Z 38@2026-12-07T21:26:30Z 4@2026-12-07T21:28:30Z 13@2026-12-07T21:31:30Z 39@2026-12-07T21:33:30Z 14@2026-12-07T21:38:30Z 23@2026-12-07T21:41:30Z 24@2026-12-07T21:48:30Z 33@2026-12-07T21:51:30Z 8@2026-12-07T21:56:30Z 34@2026-12-07T21:58:30Z 1@2026-12-07T22:01:00Z 6@2026-12-07T22:06:00Z 11@2026-12-07T22:11:00Z 16@2026-12-07T22:16:00Z 21@2026-12-07T22:21:00Z 26@2026-12-07T22:26:00Z 31@2026-12-07T22:31:00Z 36@2026-12-07T22:36:00Z 5@2026-12-07T23:00:00Z 7@2026-12-07T23:00:00Z 12@2026-12-07T23:00:00Z 15@2026-12-07T23:00:00Z 17@2026-12-07T23:00:00Z 20@2026-12-07T23:00:00Z 25@2026-12-07T23:00:00Z 27@2026-12-07T23:00:00Z 32@2026-12-07T23:00:00Z 35@2026-12-07T23:00:00Z 37@2026-12-07T23:00:00Z 40@2026-12-07T23:00:00Z 2@2026-12-07T23:00:00Z 10@2026-12-07T23:00:00Z 22@2026-12-07T23:00:00Z 30@2026-12-07T23:00:00Z] [q total=10 offset=0 limit=200 heads='cx:audit-secondary=32,mail:acme:u0=10' foreign=2 18@2026-12-07T21:06:30Z 38@2026-12-07T21:26:30Z 14@2026-12-07T21:38:30Z 34@2026-12-07T21:58:30Z 6@2026-12-07T22:06:00Z 26@2026-12-07T22:26:00Z 2@2026-12-07T23:00:00Z 10@2026-12-07T23:00:00Z 22@2026-12-07T23:00:00Z 30@2026-12-07T23:00:00Z] [q total=13 offset=3 limit=4 heads='cx:audit-secondary=32,mail:acme:u0=10' foreign=2 23@2026-12-07T21:41:30Z 8@2026-12-07T21:56:30Z 11@2026-12-07T22:11:00Z 26@2026-12-07T22:26:00Z] [q total=30 offset=0 limit=200 heads='cx:audit-secondary=32' foreign=0 9@2026-12-07T21:03:30Z 19@2026-12-07T21:13:30Z 28@2026-12-07T21:16:30Z 3@2026-12-07T21:21:30Z 29@2026-12-07T21:23:30Z 4@2026-12-07T21:28:30Z 13@2026-12-07T21:31:30Z 39@2026-12-07T21:33:30Z 23@2026-12-07T21:41:30Z 24@2026-12-07T21:48:30Z 33@2026-12-07T21:51:30Z 8@2026-12-07T21:56:30Z 1@2026-12-07T22:01:00Z 11@2026-12-07T22:11:00Z 16@2026-12-07T22:16:00Z 21@2026-12-07T22:21:00Z 31@2026-12-07T22:31:00Z 36@2026-12-07T22:36:00Z 5@2026-12-07T23:00:00Z 7@2026-12-07T23:00:00Z 12@2026-12-07T23:00:00Z 15@2026-12-07T23:00:00Z 17@2026-12-07T23:00:00Z 20@2026-12-07T23:00:00Z 25@2026-12-07T23:00:00Z 27@2026-12-07T23:00:00Z 32@2026-12-07T23:00:00Z 35@2026-12-07T23:00:00Z 37@2026-12-07T23:00:00Z 40@2026-12-07T23:00:00Z] [q total=7 offset=0 limit=200 heads='cx:audit-secondary=32' foreign=2 9@2026-12-07T21:03:30Z 3@2026-12-07T21:21:30Z 4@2026-12-07T21:28:30Z 8@2026-12-07T21:56:30Z 1@2026-12-07T22:01:00Z 5@2026-12-07T23:00:00Z 7@2026-12-07T23:00:00Z] [q total=10 offset=0 limit=200 heads='mail:acme:u0=10' foreign=0 18@2026-12-07T21:06:30Z 38@2026-12-07T21:26:30Z 14@2026-12-07T21:38:30Z 34@2026-12-07T21:58:30Z 6@2026-12-07T22:06:00Z 26@2026-12-07T22:26:00Z 2@2026-12-07T23:00:00Z 10@2026-12-07T23:00:00Z 22@2026-12-07T23:00:00Z 30@2026-12-07T23:00:00Z] [q total=10 offset=0 limit=1000 heads='cx:audit-secondary=32,mail:acme:u0=10' foreign=2 9@2026-12-07T21:03:30Z 29@2026-12-07T21:23:30Z 13@2026-12-07T21:31:30Z 33@2026-12-07T21:51:30Z 1@2026-12-07T22:01:00Z 21@2026-12-07T22:21:00Z 5@2026-12-07T23:00:00Z 17@2026-12-07T23:00:00Z 25@2026-12-07T23:00:00Z 37@2026-12-07T23:00:00Z] [q total=30 offset=0 limit=0 heads='cx:audit-secondary=32' foreign=2 ''] [q total=30 offset=-1 limit=3 heads='cx:audit-secondary=32' foreign=2 9@2026-12-07T21:03:30Z 19@2026-12-07T21:13:30Z 28@2026-12-07T21:16:30Z] [q total=30 offset=-5 limit=200 heads='cx:audit-secondary=32' foreign=2 9@2026-12-07T21:03:30Z 19@2026-12-07T21:13:30Z 28@2026-12-07T21:16:30Z 3@2026-12-07T21:21:30Z 29@2026-12-07T21:23:30Z 4@2026-12-07T21:28:30Z 13@2026-12-07T21:31:30Z 39@2026-12-07T21:33:30Z 23@2026-12-07T21:41:30Z 24@2026-12-07T21:48:30Z 33@2026-12-07T21:51:30Z 8@2026-12-07T21:56:30Z 1@2026-12-07T22:01:00Z 11@2026-12-07T22:11:00Z 16@2026-12-07T22:16:00Z 21@2026-12-07T22:21:00Z 31@2026-12-07T22:31:00Z 36@2026-12-07T22:36:00Z 5@2026-12-07T23:00:00Z 7@2026-12-07T23:00:00Z 12@2026-12-07T23:00:00Z 15@2026-12-07T23:00:00Z 17@2026-12-07T23:00:00Z 20@2026-12-07T23:00:00Z 25@2026-12-07T23:00:00Z 27@2026-12-07T23:00:00Z 32@2026-12-07T23:00:00Z 35@2026-12-07T23:00:00Z 37@2026-12-07T23:00:00Z 40@2026-12-07T23:00:00Z] [q total=30 offset=0 limit=-2 heads='cx:audit-secondary=32' foreign=2 ''] [q total=30 offset=30 limit=200 heads='cx:audit-secondary=32' foreign=2 ''] [q total=30 offset=28 limit=200 heads='cx:audit-secondary=32' foreign=2 37@2026-12-07T23:00:00Z 40@2026-12-07T23:00:00Z] [q total=10 offset=-1 limit=2 heads='cx:audit-secondary=32' foreign=2 9@2026-12-07T21:03:30Z 29@2026-12-07T21:23:30Z] [q total=40 offset=0 limit=200 heads='' foreign=0 9@2026-12-07T21:03:30Z 18@2026-12-07T21:06:30Z 19@2026-12-07T21:13:30Z 28@2026-12-07T21:16:30Z 3@2026-12-07T21:21:30Z 29@2026-12-07T21:23:30Z 38@2026-12-07T21:26:30Z 4@2026-12-07T21:28:30Z 13@2026-12-07T21:31:30Z 39@2026-12-07T21:33:30Z 14@2026-12-07T21:38:30Z 23@2026-12-07T21:41:30Z 24@2026-12-07T21:48:30Z 33@2026-12-07T21:51:30Z 8@2026-12-07T21:56:30Z 34@2026-12-07T21:58:30Z 1@2026-12-07T22:01:00Z 6@2026-12-07T22:06:00Z 11@2026-12-07T22:11:00Z 16@2026-12-07T22:16:00Z 21@2026-12-07T22:21:00Z 26@2026-12-07T22:26:00Z 31@2026-12-07T22:31:00Z 36@2026-12-07T22:36:00Z 2@2026-12-07T23:00:00Z 5@2026-12-07T23:00:00Z 7@2026-12-07T23:00:00Z 10@2026-12-07T23:00:00Z 12@2026-12-07T23:00:00Z 15@2026-12-07T23:00:00Z 17@2026-12-07T23:00:00Z 20@2026-12-07T23:00:00Z 22@2026-12-07T23:00:00Z 25@2026-12-07T23:00:00Z 27@2026-12-07T23:00:00Z 30@2026-12-07T23:00:00Z 32@2026-12-07T23:00:00Z 35@2026-12-07T23:00:00Z 37@2026-12-07T23:00:00Z 40@2026-12-07T23:00:00Z] [q total=10 offset=0 limit=200 heads='' foreign=0 19@2026-12-07T21:13:30Z 3@2026-12-07T21:21:30Z 39@2026-12-07T21:33:30Z 23@2026-12-07T21:41:30Z 11@2026-12-07T22:11:00Z 31@2026-12-07T22:31:00Z 7@2026-12-07T23:00:00Z 15@2026-12-07T23:00:00Z 27@2026-12-07T23:00:00Z 35@2026-12-07T23:00:00Z] [q total=0 offset=0 limit=200 heads='' foreign=0 '']]
+#]]
+ ]
+ [case id=audit-133-stored-records-read-back-as-the-full-check-answers level=core
+  [tags audit query foreign check fast-valid edges 2.5 161 store-150]
+  [; A query checks every stored entry against the current rules (§2.5) and
+     may try the emit path's one-pass `a--fast-valid` first
+     (cx-platform-store#161, piece B) — only if every stored entry then reads
+     back as `a--check` alone reads it. Store#150's 22 edge records (each one
+     test of the fast path from the outside: a nested [audit] in the detail,
+     two details, a bare / quoted / unknown decision, an unregistered module or
+     detail, an actor shape, an `at` without offset or out of range, a LF in an
+     identifier, an eighth attribute, a missing `at`, `subject=` / `nonce=`
+     deep in the detail, 17 deep, 18 elements, two detail children, a text
+     detail, a text or element sibling beside the detail, a record not named
+     `audit`) and a mailbox record with a numeric offset (a record since
+     cx-platform-store#164), appended straight to the sink between two
+     well-formed records: the records and the foreign rows below were read
+     with `a--check` alone (store main with #150 + #164 + #165, no fast check
+     on the read) and must read the same with the fast check in. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?def edges scope=private pure [returns any] ()
+  ([audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound [x [audit zz=1]]]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound]] [detail [outbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=applied at='2026-12-07T23:00:00Z' [detail [outbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=':applied' at='2026-12-07T23:00:00Z' [detail [outbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:maybe at='2026-12-07T23:00:00Z' [detail [outbound]]],
+   [audit module=nosuch action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail [inbound]]],
+   [audit module=connector action=:outbound actor='user:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00' [detail [outbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-13-07T23:00:00Z' [detail [outbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject="s\nx" decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' extra=1 [detail [outbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied [detail [outbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound [a [b [c subject=1]]]]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound [a nonce=2]]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound [a [b [c [d [e [f [g [h [i [j [k [l [m [n [o [p [q]]]]]]]]]]]]]]]]]]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound [a [b [c [d [e [f [g [h [i [j [k [l [m [n [o]]]]]]]]]]]]]]] [z] [y]]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound] [inbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail "text"]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' "t" [detail [outbound]]],
+   [audit module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [other] [detail [outbound]]],
+   [auditx module=connector action=:outbound actor='service:g' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound]]],
+   [audit module=mailbox action=:append actor='service:mda' authority='b' subject='s' decision=:applied at='2026-12-07T23:00:00+02:00' [detail [appended]]])]
+
+[?def ok-rec scope=private pure [returns element] ($i::int)
+  [audit module=connector action=:outbound actor='service:g' authority='b' subject=[$concat 's' [$string $i]]
+         decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound n=$i]]]]
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a133-edges" "t"]]
+      [= $put [$count [?to-sequence [?for [in $e ([$ok-rec 1], [?splice [$edges]], [$ok-rec 2])]
+                [yield [$name [$journal:append $j $e {actor: "ops" authority: "d-77" stream: "cx:audit-secondary"}]]]]]]]
+      [= $s [$audit:bind $j {tenant: "t" stream: "cx:audit-secondary"}]]
+      [= $res [$audit:query {} {limit: 1000}]]
+  [probe [put $put] [total $res@total]
+         [records [?splice [?for [in $r $res/audit] [yield [$format-canonical $r]]]]]
+         [foreign [?splice [?for [in $f $res/foreign] [yield $f@seq]]]]
+         [reasons [$count [?to-sequence [?for [in $f $res/foreign] [where [$str-ends-with [$string $f@reason] "not-a-record"]] [yield 1]]]]]]]
+#]]
+  [out-text [#
+[probe [put 25] [total 8] [records "[audit module=mailbox action=:append actor=service:mda authority=b subject=s decision=:applied at='2026-12-07T23:00:00+02:00' [detail [appended]]]" "[audit module=connector action=:outbound actor=service:g authority=b subject=s1 decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound n=1]]]" "[audit module=connector action=:outbound actor=service:g authority=b subject=s decision=applied at='2026-12-07T23:00:00Z' [detail [outbound]]]" "[audit module=connector action=:outbound actor=service:g authority=b subject=s decision=':applied' at='2026-12-07T23:00:00Z' [detail [outbound]]]" "[audit module=connector action=:outbound actor=service:g authority=b subject=s decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound [a [b [c [d [e [f [g [h [i [j [k [l [m [n [o]]]]]]]]]]]]]]] [z] [y]]]]" "[audit module=connector action=:outbound actor=service:g authority=b subject=s decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound]]]" "[audit module=connector action=:outbound actor=service:g authority=b subject=s decision=:applied at='2026-12-07T23:00:00Z' [other] [detail [outbound]]]" "[audit module=connector action=:outbound actor=service:g authority=b subject=s2 decision=:applied at='2026-12-07T23:00:00Z' [detail [outbound n=2]]]"] [foreign 2 3 6 7 8 9 10 11 12 13 14 15 16 17 19 20] [reasons 16]]
+#]]
+ ]
+ [case id=audit-134-a-warm-query-allocates-at-most-72-kb-a-record level=core
+  [tags audit query check fast-valid bytes 161]
+  [; cx-platform-store#161 bar row 1's constant after pieces A + B: one
+     `$audit:query` over 500 records on `mem://` allocates at most 72 KB a
+     journal record (36 MB), read as audit-131 reads it. With the linear fold
+     alone the query is 139.7 MB (279 KB a record): every stored record is
+     checked again in full on every read (`a--check`, ~224 KB a record), and
+     the record passed that same check when it was emitted. With the emit
+     path's one-pass `a--fast-valid` tried first, the check is ~20 KB a
+     record; the journal's own read is ~35 KB an entry (store#151's share).
+     The query read is the WARM one — the second on the journal — as bar row 3
+     reads it: the journal's FIRST read of a stream costs ~4 MB more than its
+     second (`$journal-since` twice, no audit code between: 17.5 then 13.5 MB),
+     and that share is the journal reader's, not this fold's. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?def rec scope=private pure [returns element] ($i::int)
+  [audit module=connector action=:outbound actor='service:gw1-connector'
+         authority='binding:gw1/tenant-17' subject=[$concat 'bus://orders/created/' [$string $i]] decision=:applied
+         at='2026-12-07T23:00:00Z'
+    [detail [outbound gateway=gw1 verb=publish attempts=1 tenant=tenant-17
+              [bus topic='orders.created' partition=0 offset=42 bytes=512 key='k-1' status=200]]]]]
+[?def snap scope=private impure [returns int] ($l::string $dep::int)
+  [?if [< $dep 0] [then -1] [else [$prof-mem-snapshot]/@gc-bytes-allocated-total]]]
+[?def bytes-of-query scope=private impure [returns int] ($m::int)
+  [?let [= $fresh [$audit:unbind]]
+        [= $j [$journal:open [$concat "mem://a134-q" [$string $m]] "tenant-17"]]
+        [= $b [$audit:bind $j {tenant: "tenant-17"}]]
+        [= $em [$count [?to-sequence [?for [in $i [$range 1 $m]] [where [= [$name [$audit:emit [$rec $i]]] "audit-receipt"]] [yield 1]]]]]
+        [= $a0 [$snap "before" [?if [= $em $m] [then 0] [else -1]]]]
+        [= $res [?if [> $a0 0] [then [$audit:query {module: "connector"}]] [else [err]]]]
+        [= $a1 [$snap "after" [?if [= $res@total $m] [then $a0] [else -1]]]]
+        [= $res2 [?if [> $a1 0] [then [$audit:query {module: "connector"}]] [else [err]]]]
+        [= $a2 [$snap "after-warm" [?if [= $res2@total $m] [then $a1] [else -1]]]]
+    [?if [and [> $a1 0] [> $a2 $a1]] [then [- $a2 $a1]] [else -1]]]]
+[?let [= $q500 [$bytes-of-query 500]]
+  [probe [measured [> $q500 0]]
+         [at-most-72-kb-a-record [not [> $q500 [* 500 72000]]]]]]
+#]]
+  [out-text [#
+[probe [measured true] [at-most-72-kb-a-record true]]
+#]]
+ ]
+ [case id=audit-135-an-at-with-a-numeric-offset-is-a-record-ordered-as-an-instant level=core
+  [tags audit emit at offset order 2.4 6.2 164]
+  [; §2.4: `at` MUST carry an explicit offset — `Z` OR `±HH:MM`. Three records
+     whose `at` are 22:30Z, 22:00Z and 22:15Z written as `+01:00`, `Z` and
+     `-05:00` are all emitted, and read back ordered as instants (§6.2), not as
+     text. A floating time, an offset without its colon and an hour-only offset
+     are still :at-offset. cx-platform-store#164: `a--has-offset` sliced the
+     tail 0-based after `$str-slice` became 1-based inclusive (RULED 1177-a),
+     so every numeric offset was refused CXER6200. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?def r scope=private pure [returns element] ($s::string $at::string)
+  [?element "audit" [?attr "module" "connector"] [?attr "action" :outbound] [?attr "actor" "service:gw1"]
+    [?attr "authority" "binding:gw1"] [?attr "subject" $s] [?attr "decision" :applied] [?attr "at" $at]
+    [detail [outbound n=1]]]]
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a135-offsets" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $a [$name [$audit:emit [$r "a" "2026-12-07T23:30:00+01:00"]]]]
+      [= $b [$name [$audit:emit [$r "b" "2026-12-07T22:00:00Z"]]]]
+      [= $c [$name [$audit:emit [$r "c" "2026-12-07T17:15:00-05:00"]]]]
+      [= $res [$audit:query {module: "connector"}]]
+  [probe [emitted $a $b $c] [total $res@total]
+         [order [?splice [?for [in $q $res/audit] [yield [$string $q@subject]]]]]
+         [floating [$string [$audit:validate [$r "x" "2026-12-07T23:00:00"]]@reason]]
+         [no-colon [$string [$audit:validate [$r "x" "2026-12-07T23:00:00+0100"]]@reason]]
+         [hour-only [$string [$audit:validate [$r "x" "2026-12-07T23:00:00+01"]]@reason]]]]
+#]]
+  [out-text [#
+[probe [emitted 'audit-receipt' 'audit-receipt' 'audit-receipt'] [total 3] [order 'b' 'c' 'a'] [floating at-offset] [no-colon at-offset] [hour-only at-offset]]
+#]]
+ ]
+ [case id=audit-136-a-streams-filter-naming-two-streams-reads-both level=core
+  [tags audit query streams 5.3 6.6 165]
+  [; §5.3: `streams` names the streams to read — one name, `:all`, or a
+     sequence of names. Two records on the sink and one on each of two mail
+     streams: `streams: (sink, mail-1)` reads three, `at-head-set` names both
+     streams (records with one `at` order by stream name, §6.2), and a pair naming a stream the journal does not hold is CXER6208
+     (§6.6), never an empty answer. cx-platform-store#165: the pair was refused
+     CXER0100, because `a--streams-for` atomized the value to test it for
+     `:all` before it reached the branch that walks a sequence. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?def r scope=private pure [returns element] ($m::string $s::string $d::element)
+  [?element "audit" [?attr "module" $m] [?attr "action" :act] [?attr "actor" "agent:t"]
+    [?attr "authority" "cap:1"] [?attr "subject" $s] [?attr "decision" :applied] [?attr "at" "2026-12-07T22:00:00Z"]
+    [detail $d]]]
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a136-streams" "acme"]]
+      [= $m1 [$journal:append $j [$r "mailbox" "m1" [moved]] {actor: "agent:t" authority: "cap:1" stream: "mail:acme:u1"}]]
+      [= $m2 [$journal:append $j [$r "mailbox" "m2" [moved]] {actor: "agent:t" authority: "cap:1" stream: "mail:acme:u2"}]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $a [$audit:emit [$r "connector" "s1" [outbound]]]]
+      [= $b [$audit:emit [$r "connector" "s2" [outbound]]]]
+      [= $two [$audit:query {} {streams: ("cx:audit", "mail:acme:u1")}]]
+      [= $bad [?match [$audit:query {} {streams: ("cx:audit", "mail:acme:nobody")}]
+                 [case [err @code=$c] [$string $c]] [else "answered"]]]
+  [probe [total $two@total]
+         [subjects [?splice [?for [in $q $two/audit] [yield [$string $q@subject]]]]]
+         [heads [$string $two@at-head-set]]
+         [missing $bad]]]
+#]]
+  [out-text [#
+[probe [total 3] [subjects 's1' 's2' 'm1'] [heads 'cx:audit=2,mail:acme:u1=1'] [missing cx-err:CXER6208]]
+#]]
+ ]
+
+ [case id=audit-137-a-bound-emit-refuses-each-shape-fault-before-the-append level=core
+  [tags audit emit bound shape before-the-append CXER6200 CXER6201 CXER6206 core-474]
+  [; The bound `emit` twins of the refusals graded at `record` (005, 006,
+     008, 025, 028, 037) and two more (a malformed `at`, an element that is
+     not [audit]): a record handed to `emit` without the constructor meets
+     the same shape pass before the append (§1.2 invariant 1, §2.3), with the
+     core's native-first call on or off (https://github.com/cx-home/cx-core-code/issues/474).
+     The append validates nothing, so the shape pass is the only refusal on
+     this path: eight faults, the head does not move, then one sound record
+     is emitted at seq 1. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/strings']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a137-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $before [$audit:sink]@head-seq]
+            [= $e1 [?match [$audit:emit [audit module=connector action=:outbound actor='principal:bus-operator'
+               subject='cx.orders.*' decision=:announced at='2026-12-18T20:00:00Z'
+               [detail [outbound gateway=order-events]]]] [case [err @code=$k] [$string $k]] [else "appended"]]]
+      [= $e2 [?match [$audit:emit [audit module=connector action=:outbound actor='principal:bus-operator' authority='binding:oe/t17'
+               subject='cx.orders.*' decision=:announced at='2026-12-18T20:00:00Z' tenant=acme
+               [detail [outbound gateway=order-events]]]] [case [err @code=$k] [$string $k]] [else "appended"]]]
+      [= $e3 [?match [$audit:emit [audit module=connector action=:outbound actor='principal:bus-operator' authority='binding:oe/t17'
+               subject='cx.orders.*' decision=:announced at='2026-12-18T20:00:00'
+               [detail [outbound gateway=order-events]]]] [case [err @code=$k] [$string $k]] [else "appended"]]]
+      [= $e4 [?match [$audit:emit [audit module=connector action=:outbound actor='principal:bus-operator' authority='binding:oe/t17'
+               subject='cx.orders.*' decision=:announced at='2026-13-45T20:00:00Z'
+               [detail [outbound gateway=order-events]]]] [case [err @code=$k] [$string $k]] [else "appended"]]]
+      [= $e5 [?match [$audit:emit [audit module=no-such-module action=:outbound actor='principal:bus-operator' authority='binding:oe/t17'
+               subject='cx.orders.*' decision=:announced at='2026-12-18T20:00:00Z'
+               [detail [outbound gateway=order-events]]]] [case [err @code=$k] [$string $k]] [else "appended"]]]
+      [= $e6 [?match [$audit:emit [audit module=connector action=:outbound actor='principal:bus-operator' authority='binding:oe/t17'
+               subject='cx.orders.*' decision=:announced at='2026-12-18T20:00:00Z'
+               [detail [outbound [d1 [d2 [d3 [d4 [d5 [d6 [d7 [d8 [d9 [d10 [d11 [d12 [d13 [d14 [d15 [d16 [d17 [d18]]]]]]]]]]]]]]]]]]]]]] [case [err @code=$k] [$string $k]] [else "appended"]]]
+      [= $e7 [?match [$audit:emit [audit module=connector action=:outbound actor='principal:bus-operator' authority='binding:oe/t17'
+               subject='cx.orders.*' decision=:announced at='2026-12-18T20:00:00Z'
+               [detail [outbound note=[$strings:repeat "z" 70000]]]]] [case [err @code=$k] [$string $k]] [else "appended"]]]
+      [= $e8 [?match [$audit:emit [record module=connector action=:outbound actor='principal:bus-operator' authority='binding:oe/t17'
+               subject='cx.orders.*' decision=:announced at='2026-12-18T20:00:00Z'
+               [detail [outbound gateway=order-events]]]] [case [err @code=$k] [$string $k]] [else "appended"]]]
+      [= $after [$audit:sink]@head-seq]
+      [= $ok [$audit:emit [audit module=connector action=:outbound actor='principal:bus-operator'
+               authority='binding:oe/t17' subject='cx.orders.*' decision=:announced
+               at='2026-12-18T20:00:00Z' [detail [outbound gateway=order-events]]]]]
+  [probe [codes $e1 $e2 $e3 $e4 $e5 $e6 $e7 $e8] [before $before] [after $after] [ok [$string $ok@bound] $ok@seq]]]
+#]]
+  [out-text [#
+[probe [codes 'cx-err:CXER6200' 'cx-err:CXER6200' 'cx-err:CXER6200' 'cx-err:CXER6200' 'cx-err:CXER6201' 'cx-err:CXER6206' 'cx-err:CXER6206' 'cx-err:CXER6200'] [before 0] [after 0] [ok 'true' 1]]
+#]]
+ ]
+]

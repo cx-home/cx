@@ -1,0 +1,90 @@
+# cx-platform-db — the component gate (RULED: RS-7, RS-12).
+#
+# #1589's integration model: "Each repo runs only its own tests against pinned
+# releases, on its own runner. The union runs in `cx` when a pin advances; it
+# is on nobody's path." This workflow is the first half of that sentence.
+#
+# THE RUNNER. `role-v-toolchain` is one of three labels — see
+# tooling/repo-template/README.md, "The runner label scheme". Set v-toolchain to
+# `v-toolchain` for a repository that carries V, `cx-release` for one that runs
+# on a released `cx`. The three-name enumeration is the template's proposal,
+# not a decision: #1589 states "one label per role" and #1591 records the
+# runner model as operational rather than ruled.
+#
+# NOTHING HERE WAITS ON `cx`. A red gate is this repository's to fix; a red pin
+# bump stays open here and the producer keeps moving (RS-7, RS-8).
+
+name: gate
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: [self-hosted, cx, role-v-toolchain]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The pins, first and always. A stale pin fails here, before anything
+      # compiles, rather than as a confusing failure three steps later.
+      - name: sync the pins
+        run: make deps
+
+      - name: the pins are where deps.cxd says
+        run: make deps-check
+
+      # lint and corpus grade with the PINNED front door's build, never the
+      # runner's installed cx (cx-platform-db#4): they run in the real-server
+      # job below, on the binary it builds from this commit's pins. A runner's
+      # cx dating from an older head graded every push red here (2026-09-22's
+      # 1e58e031d against a newer pin) while the lane, built from source, passed.
+
+
+      # V repositories only — delete this step in a package repository rather
+      # than leaving it to no-op, so nobody reads a skip as a build.
+      - name: build
+        run: make build
+
+  # THE REAL-SERVER STEP (RULED: DBLANE-1, DBSRV-1) — its own job, so the
+  # V build above can be red without hiding it; lint and the corpus grade here
+  # too, on the binary this job builds from the pins (cx-platform-db#4). The whole db corpus on
+  # sqlite, postgres AND mysql: the servers are containers in colima's VM,
+  # whose runtime devbox.json pins (`devbox run containers` starts the VM when
+  # it is not running), and the cx that grades them is built with the postgres
+  # and mysql engines through the pinned front door, with this commit as its db
+  # pin (`make real-cx`, see the Makefile). This step removes its containers on
+  # every exit path; the VM stays up for the next run.
+  real-server:
+    runs-on: [self-hosted, cx, role-v-toolchain]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: sync the pins
+        run: make deps
+
+      - name: the containers (colima's VM, from devbox)
+        run: devbox run containers
+
+      - name: the real-server binary (the pinned front door, this commit as its db pin)
+        run: make real-cx
+
+      - name: lint, on the pinned build
+        run: make lint CX_BIN="$PWD/deps/cx-private/deps/cx-core-code/vcx/target/cx-db-lane"
+
+      - name: corpus, on the pinned build
+        run: make corpus CX_BIN="$PWD/deps/cx-private/deps/cx-core-code/vcx/target/cx-db-lane"
+
+      - name: the real-server step — db.cxd, db_postgres.cxd, db_mysql.cxd
+        run: devbox run -- make real CX_BIN="$PWD/deps/cx-private/deps/cx-core-code/vcx/target/cx-db-lane"

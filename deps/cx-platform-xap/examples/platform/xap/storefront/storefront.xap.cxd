@@ -1,0 +1,31 @@
+[; The WIRING layer. It declares no grammar — the features already did.
+   It enables them, names who has authority, declares the agent and its
+   dial, and says how the thing is packaged. ]
+[xap name=storefront version="1"
+ [summary 'Describe what this XAP is for.']
+
+ [features
+  [feature name=thing package='./thing.feature.cxd']
+  [feature name=owner package='./owner.feature.cxd']
+  [feature name=thing-of-owner package='./thing-of-owner.feature.cxd']]
+
+ [principals
+  [role name=operator authority=operations features='*'
+   doc='The human with final authority.']
+  [agent name=assistant
+   doc='Proposes; does not dispose. See the dial below.']]
+
+ [deployment model=in-process role=app]
+
+ [surfacing default=peripheral]
+
+ [governance
+  [authority role=operator]
+  [; THE DIAL at its floor: the agent may observe and propose, never
+     commit an act. Raising it is one explicit, revocable delegation. ]
+  [agent-default name=assistant dial=floor]]
+
+ [requirements
+  [requirement kind=domain level=must
+   [statement 'The agent MUST NOT commit an irreversible verb at dial=floor.']
+   [acceptance 'the assistant emitting an act verb is refused at the PEP']]]]

@@ -1,0 +1,56 @@
+# reference/connectors/legacy-soap/mock/soap-host.cx — THE DEPLOYMENT CONTEXT
+# one scenario process opens the order service in (reference/connectors/
+# README.md §2.5, §5.2; connector.md §3.12.6, §4.6; RULED: SEC-1, 1430-f).
+#
+# The host a deployment boots, for one process: the installed feature
+# document, the SANDBOX `[deployment]` of deploy/sandbox.cx — the endpoint on
+# loopback, the UsernameToken's credential sealed behind the tenant's HANDLE
+# in a `kind=sealed` provider as the one pair `user:password` (§3.12.6), never
+# on a row (I-5) — and ONE file:// store with the journal attached, on which
+# the audit sink is bound so every process's records outlive it.
+#
+# THE WSDL'S TEXT is the one row deploy/sandbox.cx cannot spell, because it is
+# a FILE of the package: the gateway names `mock/service.wsdl`, and the host
+# reads that file and binds its text as the gateway's `wsdl=` beside
+# `base-url=` (§3.12.6), so `plan` stays pure.
+
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+
+[?def feature scope=public impure [effects [read]] [returns element] ($root::string)
+  [$first [?for [in $x [$cx:parse [$io:read-file [$path:join $root "legacy-soap.feature.cxd"]]]//feature] [yield $x]]]]
+
+[?def deployment scope=public pure [returns element] ($sealed::string $key::string $base::string $wsdl::string)
+  [deployment name=legacy-soap-sandbox
+    [runtime
+      [secrets [provider name=orders kind=sealed path=$sealed key-from=$key]]
+      [authz tenant=legacy-soap-sandbox
+        [delegation d-orders [tenant legacy-soap-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+          [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+      [connectors
+        [connector feature=legacy-soap
+          [gateway name=orders-svc base-url=$base wsdl=$wsdl
+            [retry max=3 delay=100ms backoff=exponential jitter=full]
+            [budget max=600 per=1m]]
+          [tenant name=tenant-north
+            [credential gateway=orders-svc handle='handle:orders/sandbox/svc']
+            [budget gateway=orders-svc max=120 per=1m]]]]]]]
+
+[?def host scope=public impure [effects [read] [write] [random] [subprocess] [env] [clock]] [returns element]
+     ($root::string $dir::string $base::string)
+  [?let [= $kf [$path:join $dir "master.key"]]
+        [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+        [= $km [$process:run ("chmod", "600", $kf)]]
+        [= $wsdl [$io:read-file [$path:join $root "mock/service.wsdl"]]]
+        [= $dep [$deployment [$path:join $dir "orders.sealed"] [$concat "file:" $kf] $base $wsdl]]
+        [= $s [$store:open [$concat "file://" [$path:join $dir "store"]]]]
+        [= $j [$journal:attach $s "tenant-north"]]
+        [= $u [$audit:unbind]]
+        [= $b [$audit:bind $j {tenant: "tenant-north"}]]
+        [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/svc' 'orders-svc:orders-secret']]
+    [?element "host" [?attr "tenant" "tenant-north"] [features [$feature $root]] $dep $j $s]]]

@@ -1,0 +1,14 @@
+[; the reference [answers …] document for data/skeletons/on-change-approve.cxd
+   (composition.md §3.10; flow-181). The binder is `fill`'s `opts.as`. ]
+[answers
+  [stream "acts"]
+  [act 'tickets/set-status']
+  [subject ticket]
+  [changed status]
+  [to-value "resolved"]
+  [approver role:support-lead]
+  [deadline 1d]
+  [approval-act 'tickets/approve-close']
+  [escalate-to role:support-manager]
+  [escalate-within 4h]
+  [then-act 'tickets/close']]

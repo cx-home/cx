@@ -1,0 +1,1277 @@
+[test-suite name=sftp ring=2
+  [doc [#
+conformance/platform/sftp.cxd — cx-platform/sftp
+(spec/03-approved/platform/sftp.md §7; issue #1457, RULED: 1430-c, 1430-d,
+1430-e, 1430-g, INT-18).
+
+   Auto-run by the sharded module grader
+   (vcx/tests/code_eval_fixtures_shard_<k>_test.v, partitioned by
+   vcx/tests/fixtures_grader/fixture_shards.cxd) and claimed by
+   test-vcx-suite in scripts/check_conformance_coverage.sh.
+
+   ── WRITTEN BEFORE THE IMPLEMENTATION, ENFORCED SINCE IT LANDED ──────
+   The cases were written spec-first, every one gate=advisory and red by
+   construction, and that red list was the implementation worklist (the
+   audit #1422 and connector #1430 precedent, RULED: S-2). The module
+   landed with stdlib/sftp.cx — every decision below is a pure def there —
+   and vcx/cxnet/stdlib_sftp_notd_wasm32_emcc.v, the octets beneath it over
+   libssh2 behind the V fork with mbedTLS its crypto backend (RULED:
+   SSHL-1), and every case is enforced from that commit. Two case bodies
+   were aligned with the language at the landing and no expectation moved:
+   sftp-031 counts its entries through a yield, because $count over a
+   one-member node set answers the member's own child count (#584's
+   reading), and sftp-011 joined the attack family (a truncated transfer
+   resumed). The round trips against a real peer are
+   vcx/tests/sftp_real_socket_test.v, over the in-process test server.
+
+   Every expected value is derived from sftp.md's own normative text and
+   from the contract it instantiates.
+
+   ── WHAT THIS MODULE IS ───────────────────────────────────────────────
+   A Ring 2 protocol module: an SSH session, and the SEVEN-VERB FILE
+   SURFACE of spec/03-approved/platform/file_surface.md instantiated over
+   the SFTP subsystem. list, stat, get, put, rename, delete and mkdir mean
+   what that page says they mean; this module maps each one onto an SFTP
+   operation and maps the subsystem's status codes onto that page's nine
+   error classes. It states none of the contract again — a reader who wants
+   the semantics of `get` reads file_surface.md §3, and a reader who wants
+   to know which SFTP packet carries it reads sftp.md §3.
+
+   THE SAME CONTRACT IS INSTANTIATED BY cx-platform/ftp (#1458), and
+   conformance/platform/ftp.cxd is this file's twin: the two files grade
+   the SAME seven verbs, the SAME resume arithmetic, the SAME three bounds
+   and the SAME bound root against two protocols, so a connector feature
+   written against a drop directory does not care which of the two carries
+   it (RULED: 1430-e). Where a case here has a twin there, the last two
+   digits of the two ids agree.
+
+   ── HERMETIC: no socket, no clock, no capability ──────────────────────
+   Twelve of the module's twenty-one defs are Ring 1 and PURE (sftp.md
+   §4.2), and every DECISION this module makes lives in that half — the
+   path resolution against the bound root, the two-path resolution a rename
+   needs, the symlink target's resolution, the host-key verification
+   against a bound known-hosts element, the binding check, the status
+   classification, the resume arithmetic, the name check, the two bound
+   checks and the two readers. So no case here carries a grant=, a port, a
+   host key file or a store URL, and $now is always an ARGUMENT, which is
+   why a stalled transfer grades identically in 2026 and in 2046.
+
+   The nine Ring 2 verbs (open, close and the seven file-surface verbs) are
+   present as their CXER0271 capability-denial lane only — the #1028
+   lesson: a deny case never reaches the shape it names, so it is the part
+   of the impure half this corpus can honestly pin.
+
+   ── THE ATTACK CORPUS IS FIRST, BECAUSE IT WAS WRITTEN FIRST ──────────
+   sftp-001 … 010 are the ten attack classes of sftp.md §5.1, in the order
+   that page lists them, and sftp-011 is the eleventh: a truncated transfer
+   resumed. 59 cases:
+
+     001-011  the ten attack classes (§5.1) and the truncated resume
+     020-027  the session: the host key BEFORE the authentication, and the
+              credential chain (§2.1, §2.2)
+     030-043  the file surface, the seven verbs instantiated (§3)
+     050-055  the resumable transfer (§3.8, file_surface.md §4)
+     060-066  the bounds (§5)
+     070-077  the SSH/SFTP status codes onto the nine error classes (§3.9)
+     080-084  the Ring 2 capability lane (§8)
+
+   ── THE IN-TREE DROP, stated once and never restated ──────────────────
+   Every expectation below is derived from it.
+
+     the peer        drop.example.test, port 22
+     the bound root  /srv/drop — the session is confined to it, and no path
+                     and no symlink leaves it
+     known hosts     ONE row, the handle `drop-known-hosts`:
+                     drop.example.test:22 ssh-ed25519
+                     fingerprint sha2-256:9f2b47c1
+     the credential  auth=public-key naming the handle `drop-key`; the
+                     password form names the handle `drop-password`
+     the directory   /srv/drop/in — three entries:
+                       orders-1.csv  file  2048 bytes  2026-09-14T09:00:00Z
+                       orders-2.csv  file  4096 bytes  2026-09-14T09:05:00Z
+                       archive       dir            —  2026-09-01T00:00:00Z
+     the partial     orders-1.csv, 1024 bytes already local, the partial's
+                     content address sha2-256:ab12cd34
+     the bounds      entries per listing 10 000 · bytes per transfer 4 GiB ·
+                     seconds per transfer 3 600 · the stall floor 60 s
+
+   NO CASE NAMES A DOWNSTREAM SYSTEM. The drop above is a fixture.
+#]]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE TEN ATTACK CLASSES (sftp.md §5.1). A file drop's hostile surface
+    is the PATH, the NAME and the peer's own answers — none of it is a
+    status line, and all of it arrives from the other side.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=sftp-001-a-path-escaping-the-bound-root-refuses level=core gate=enforced ring=1
+  [tags sftp attack path escape root traversal CXER6705 pure 1457 1430-c]
+  [; ATTACK 1, and the class this module's confinement exists around. The
+     bound root is the deployment's (§2.3); a relative path carrying `..`
+     that resolves above it is refused BEFORE any packet is written, which
+     is what makes the refusal a pure decision and gradeable with no peer.
+     The resolution is lexical AND normalizing: a path is refused for where
+     it RESOLVES, never for the characters it contains.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:resolve '/srv/drop' 'in/../../etc/shadow']
+#]]
+  [out-err [#
+cx-err:CXER6705
+#]]
+ ]
+
+ [case id=sftp-002-an-absolute-path-outside-the-root-refuses level=core gate=enforced ring=1
+  [tags sftp attack path escape root absolute CXER6705 pure 1457 1430-c]
+  [; ATTACK 1's second shape. An absolute path is not a way around the root:
+     it is resolved against the root exactly as a relative one is, and one
+     that lands outside is the same refusal with the same code. A module
+     that accepted an absolute path as "already resolved" would have a root
+     that any caller can step over by typing a leading slash.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:resolve '/srv/drop' '/etc/shadow']
+#]]
+  [out-err [#
+cx-err:CXER6705
+#]]
+ ]
+
+ [case id=sftp-003-a-symlink-out-of-the-root-refuses level=core gate=enforced ring=1
+  [tags sftp attack symlink escape root CXER6706 pure 1457 1430-c]
+  [; ATTACK 2, and it has its OWN code because the BLAME is the other
+     side's: a path escape is the caller's typing and a link escape is the
+     peer's filesystem, so an operator who reads one and acts on the other
+     acts on the wrong party. The entry is a real entry of the bound
+     directory whose target leaves the root; the target is resolved against
+     the root and refused, and the entry is NOT silently dropped from the
+     listing — a listing that quietly omitted it would hide the peer's
+     state from the operator.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:link-target '/srv/drop'
+  [entry name='in/nightly' kind=:link target='/etc/shadow']]
+#]]
+  [out-err [#
+cx-err:CXER6706
+#]]
+ ]
+
+ [case id=sftp-004-a-host-key-mismatch-refuses level=core gate=enforced ring=1
+  [tags sftp attack host-key mismatch known-hosts CXER6701 pure 1457 1430-c]
+  [; ATTACK 3. The peer presents a well-formed key of the right algorithm
+     that is NOT the one the bound known-hosts handle carries for this host
+     and port. It is refused, and the refusal is not a warning: a session
+     that continued after a mismatch is a session whose credential is
+     handed to whoever answered the port.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $k [known-hosts
+              [host name='drop.example.test' port=22 algorithm=ssh-ed25519
+                    fingerprint='sha2-256:9f2b47c1']]]
+  [$sftp:verify-host-key $k 'drop.example.test' 22
+    [host-key algorithm=ssh-ed25519 fingerprint='sha2-256:deadbeef']]]
+#]]
+  [out-err [#
+cx-err:CXER6701
+#]]
+ ]
+
+ [case id=sftp-005-an-unknown-host-is-never-trusted-on-first-use level=core gate=enforced ring=1
+  [tags sftp attack host-key tofu known-hosts CXER6702 pure 1457 1430-c]
+  [; ATTACK 3's second and more dangerous shape, and the one the issue
+     names outright: a host with NO row in the bound known-hosts is refused
+     CXER6702 and never pinned. Trust-on-first-use is not the default and
+     is not an option this module offers — the first use is exactly the use
+     an attacker arranges, and a deployment that wants a key trusted binds
+     it (§2.1). The code differs from CXER6701 because the operator's
+     action differs: a mismatch is an incident, an absent row is a binding
+     that was never written.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $k [known-hosts
+              [host name='drop.example.test' port=22 algorithm=ssh-ed25519
+                    fingerprint='sha2-256:9f2b47c1']]]
+  [$sftp:verify-host-key $k 'other.example.test' 22
+    [host-key algorithm=ssh-ed25519 fingerprint='sha2-256:9f2b47c1']]]
+#]]
+  [out-err [#
+cx-err:CXER6702
+#]]
+ ]
+
+ [case id=sftp-006-a-listing-over-the-bound-refuses level=core gate=enforced ring=1
+  [tags sftp attack listing bound entries CXER6713 pure 1457 1430-c]
+  [; ATTACK 4. A directory with ten million entries is one call the budget
+     sees as one call (file_surface.md §5): the bound is on ENTRIES and it
+     refuses rather than truncating, because a truncated listing a caller
+     cannot tell from a complete one is the silent half-answer I-6 refuses.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:check-bounds
+  [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+  [observed entries=10001]]
+#]]
+  [out-err [#
+cx-err:CXER6713
+#]]
+ ]
+
+ [case id=sftp-007-a-transfer-over-the-byte-bound-refuses level=core gate=enforced ring=1
+  [tags sftp attack transfer bound bytes CXER6714 pure 1457 1430-c]
+  [; ATTACK 5. A transfer has BYTES where an http page has items, which is
+     the §8-ceiling row connector.md §8 already reserves for this kind. The
+     bound is checked against the bytes SEEN SO FAR and not against the size
+     the peer announced, because the announcement is the peer's.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:check-bounds
+  [bounds max-entries=10000 max-bytes=2048 max-seconds=3600 stall-seconds=60]
+  [observed bytes=2049]]
+#]]
+  [out-err [#
+cx-err:CXER6714
+#]]
+ ]
+
+ [case id=sftp-008-a-transfer-that-never-ends-refuses level=core gate=enforced packs=time ring=1
+  [tags sftp attack transfer stall duration CXER6715 pure 1457 1430-c]
+  [; ATTACK 6, and the one a byte bound does not catch: a peer that sends
+     one byte a minute never reaches the byte bound and never finishes. TWO
+     numbers close it — a total duration and a STALL FLOOR, the longest
+     interval with no progress — and the second is the one that matters,
+     because a slow transfer that is progressing is ordinary and a stopped
+     one is not. $now is an argument, so this grades identically in 2046.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?lib 'cx-stdlib/time']
+[?let [= $now [$time:datetime 2026 9 14 9 10 0]]
+  [$sftp:check-bounds
+    [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+    [observed bytes=1024 started='2026-09-14T09:00:00Z' progressed='2026-09-14T09:02:00Z']
+    $now]]
+#]]
+  [out-err [#
+cx-err:CXER6715
+#]]
+ ]
+
+ [case id=sftp-009-control-bytes-in-a-filename-refuse level=core gate=enforced ring=1
+  [tags sftp attack name control-bytes CRLF NUL CXER6707 pure 1457 1430-c]
+  [; ATTACK 7. A filename is the one value that travels from the peer into
+     a log line, an audit record, a local path and the next call's request,
+     so CR, LF and NUL in one are refused rather than escaped at each of
+     those four places. A separator is refused for the same reason: a name
+     is ONE path segment, and a name carrying a slash is a path pretending
+     to be a name.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:check-name 'orders-1.csv\nX-Injected: 1']
+#]]
+  [out-err [#
+cx-err:CXER6707
+#]]
+ ]
+
+ [case id=sftp-010-a-resumed-transfer-whose-partial-disagrees-refuses level=core gate=enforced ring=1
+  [tags sftp attack resume offset address CXER6716 pure 1457 1430-c]
+  [; ATTACK 8. A resume is an offset into a file the peer can have changed
+     between the two calls, so the partial's content address is checked
+     against the address the plan was made under. A resume that appended
+     the second half of a NEW file onto the first half of an OLD one
+     produces a file that never existed anywhere and passes every byte
+     count — the one corruption a size check cannot see.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:plan-transfer
+  [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+  [partial bytes=1024 address='sha2-256:99999999']]
+#]]
+  [out-err [#
+cx-err:CXER6716
+#]]
+ ]
+
+ [case id=sftp-011-a-truncated-transfer-resumes-from-the-partial-it-left level=core gate=enforced ring=1
+  [tags sftp attack resume truncated offset address pure 1457 1430-c]
+  [; The attack family's eleventh, and the one a session cut mid-file makes
+     real: the transfer is refused CXER6700 carrying the PARTIAL it left —
+     how many octets arrived, under which source address — and the resume
+     is planned from exactly that, so it asks for the remainder and nothing
+     else. A plan that restarted from zero would be a second full transfer
+     no budget planned; one that trusted the peer's own size would append
+     past the octets actually held. The live half — the cut, the partial on
+     the refusal and the remainder fetched — is
+     vcx/tests/sftp_real_socket_test.v's
+     test_a_truncated_transfer_resumes_from_the_partial_it_left.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $cut [err code='cx-err:CXER6700' message='E_SFTP_SESSION: lost' class=:unavailable retryable=true
+                [partial bytes=570000 address='sha2-256:ab12cd34']]]
+      [= $t [$sftp:plan-transfer
+              [request path='in/big.csv' size=1000000 address='sha2-256:ab12cd34']
+              [$first $cut/partial]]]
+  [probe [offset $t@offset] [remaining $t@remaining] [resumed $t@resumed] [complete $t@complete]]]
+#]]
+  [out-text [#
+[probe [offset 570000] [remaining 430000] [resumed true] [complete false]]
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE SESSION (§2.1, §2.2) — the host key BEFORE the authentication, and
+    the credential chain the deployment binds.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=sftp-020-a-matching-host-key-verifies level=core gate=enforced ring=1
+  [tags sftp session host-key known-hosts verify pure 1457 1430-c]
+  [; The positive shape of sftp-004 and sftp-005: the row the handle
+     carries for this host and port, the same algorithm and the same
+     fingerprint, answers true. Verification is fail-closed and answers
+     `true`-or-raise, crypto.md §3.6's contract and never a bool a caller
+     can forget to read.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $k [known-hosts
+              [host name='drop.example.test' port=22 algorithm=ssh-ed25519
+                    fingerprint='sha2-256:9f2b47c1']]]
+  [$sftp:verify-host-key $k 'drop.example.test' 22
+    [host-key algorithm=ssh-ed25519 fingerprint='sha2-256:9f2b47c1']]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=sftp-021-the-same-host-on-another-port-is-another-row level=core gate=enforced ring=1
+  [tags sftp session host-key port known-hosts CXER6702 pure 1457 1430-c]
+  [; A known-hosts row is keyed by HOST AND PORT. One name serving two
+     services on two ports is two keys and two rows, and a module that
+     keyed on the name alone would accept a key pinned for a different
+     service on the same box.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $k [known-hosts
+              [host name='drop.example.test' port=22 algorithm=ssh-ed25519
+                    fingerprint='sha2-256:9f2b47c1']]]
+  [$sftp:verify-host-key $k 'drop.example.test' 2222
+    [host-key algorithm=ssh-ed25519 fingerprint='sha2-256:9f2b47c1']]]
+#]]
+  [out-err [#
+cx-err:CXER6702
+#]]
+ ]
+
+ [case id=sftp-022-a-rotated-key-refuses-rather-than-repinning level=core gate=enforced ring=1
+  [tags sftp session host-key rotation repin CXER6701 pure 1457 1430-c]
+  [; A peer whose key rotated legitimately and a peer being impersonated
+     look IDENTICAL from here, so this module never tells them apart and
+     never re-pins. The refusal names the two fingerprints so an operator
+     can compare them against what the peer's owner published, and the
+     rotation lands as a BINDING change (§2.3) — the same shape a rotated
+     credential has in connector.md §4.2.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $k [known-hosts
+              [host name='drop.example.test' port=22 algorithm=ssh-ed25519
+                    fingerprint='sha2-256:9f2b47c1']]]
+      [= $e [$sftp:verify-host-key $k 'drop.example.test' 22
+              [host-key algorithm=ssh-ed25519 fingerprint='sha2-256:5c4d3e2f']]]
+  [probe [code [$string $e@code]] [expected [$string $e@expected]] [presented [$string $e@presented]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6701] [expected sha2-256:9f2b47c1] [presented sha2-256:5c4d3e2f]]
+#]]
+ ]
+
+ [case id=sftp-023-an-algorithm-the-row-does-not-carry-refuses level=core gate=enforced ring=1
+  [tags sftp session host-key algorithm downgrade CXER6701 pure 1457 1430-c]
+  [; The algorithm is part of the pin. A peer that offers a key of an
+     algorithm this host has no row for is refused rather than negotiated
+     down to one it does — the host-key half of a downgrade, and the reason
+     the row carries the algorithm beside the fingerprint.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $k [known-hosts
+              [host name='drop.example.test' port=22 algorithm=ssh-ed25519
+                    fingerprint='sha2-256:9f2b47c1']]]
+  [$sftp:verify-host-key $k 'drop.example.test' 22
+    [host-key algorithm=ssh-rsa fingerprint='sha2-256:9f2b47c1']]]
+#]]
+  [out-err [#
+cx-err:CXER6701
+#]]
+ ]
+
+ [case id=sftp-024-an-empty-known-hosts-handle-refuses-at-open level=core gate=enforced ring=1
+  [tags sftp session known-hosts unbound open CXER6702 pure 1457 1430-c]
+  [; A known-hosts handle that is bound and EMPTY is not "no policy": it is
+     a policy that trusts nothing, and every host is CXER6702. A deployment
+     that has not written its pins has not finished binding the session, and
+     failing here is failing where the operator is looking.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:verify-host-key [known-hosts] 'drop.example.test' 22
+  [host-key algorithm=ssh-ed25519 fingerprint='sha2-256:9f2b47c1']]
+#]]
+  [out-err [#
+cx-err:CXER6702
+#]]
+ ]
+
+ [case id=sftp-025-the-credential-is-a-handle-and-never-a-value level=core gate=enforced ring=1
+  [tags sftp session credential handle inline CXER6310 pure 1457 1430-d]
+  [; I-5, and it is connector.md §4.2's code and not a second one: a scheme
+     NAMES a handle, the deployment binds it, and the value exists for the
+     duration of one session. A binding carrying a private key or a
+     password VALUE is CXER6310, re-raised unchanged rather than re-coded in
+     this band — one refusal, one code, whichever layer counted.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:check-binding
+  [binding host='drop.example.test' port=22 root='/srv/drop'
+           known-hosts='drop-known-hosts' auth=public-key
+           private-key='-----BEGIN OPENSSH PRIVATE KEY-----']]
+#]]
+  [out-err [#
+cx-err:CXER6310
+#]]
+ ]
+
+ [case id=sftp-026-a-binding-naming-handles-validates level=core gate=enforced ring=1
+  [tags sftp session binding handle root known-hosts pure 1457 1430-d]
+  [; The positive shape: host, port, the bound ROOT, the known-hosts handle
+     and the credential handle — five names and no values. This is the whole
+     of what a deployment binds for a session (§2.3), and `check-binding`
+     REPORTS rather than refusing so an operator sees every finding at once.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $f [$sftp:check-binding
+              [binding host='drop.example.test' port=22 root='/srv/drop'
+                       known-hosts='drop-known-hosts' auth=public-key
+                       credential='drop-key']]]
+  [$count $f/finding]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=sftp-027-a-binding-with-no-root-refuses level=core gate=enforced ring=1
+  [tags sftp session binding root unbound CXER6717 pure 1457 1430-c]
+  [; There is no default root and there is no "the peer's home directory".
+     A session with no bound root is a session with no confinement, and
+     every path beneath it would be every path on the peer — so the absence
+     is a refusal at binding time and not a permissive default (§2.3).
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $f [$sftp:check-binding
+              [binding host='drop.example.test' port=22
+                       known-hosts='drop-known-hosts' auth=public-key
+                       credential='drop-key']]]
+  [$string [$first $f/finding]@code]]
+#]]
+  [out-text [#
+'cx-err:CXER6717'
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE FILE SURFACE (file_surface.md §3, §4), INSTANTIATED (sftp.md §3) —
+    the seven verbs. Their SEMANTICS are the contract page's and are not
+    restated here; what these cases pin is this module's mapping of each
+    verb onto an SFTP operation and the shape each one answers.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=sftp-030-list-answers-the-contracts-listing level=core gate=enforced ring=1
+  [tags sftp file-surface list listing entry pure 1457 1430-e]
+  [; `list` answers [listing] with one [entry] per member, each carrying the
+     four facts the contract fixes — name, kind, size, modified — and no
+     protocol-specific fifth. The twin is ftp-030, and the two answer the
+     SAME element from two protocols, which is the whole point of one
+     contract instantiated twice.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $l [$sftp:read-listing '/srv/drop'
+              [names
+                [attrs name='orders-1.csv' type=:regular size=2048 mtime='2026-09-14T09:00:00Z']
+                [attrs name='orders-2.csv' type=:regular size=4096 mtime='2026-09-14T09:05:00Z']
+                [attrs name='archive' type=:directory mtime='2026-09-01T00:00:00Z']]]]
+  [probe [entries [$count $l/entry]]
+         [first [$string [$first $l/entry]@name]]
+         [kind [$first $l/entry]@kind]
+         [dirs [$count [?for [in $e $l/entry] [where [= $e@kind :dir]] [yield 1]]]]]]
+#]]
+  [out-text [#
+[probe [entries 3] [first orders-1.csv] [kind :file] [dirs 1]]
+#]]
+ ]
+
+ [case id=sftp-031-a-listing-is-complete-or-it-is-a-refusal level=core gate=enforced ring=1
+  [tags sftp file-surface list complete totality pure 1457 1430-e]
+  [; The contract's totality rule: a listing is COMPLETE or it is a refusal,
+     and there is no third state in which a caller holds some of a directory
+     and cannot tell. `complete=` is on the element so the answer says so
+     rather than the caller inferring it from a count.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $l [$sftp:read-listing '/srv/drop'
+              [names [attrs name='orders-1.csv' type=:regular size=2048 mtime='2026-09-14T09:00:00Z']]]]
+  [probe [complete $l@complete] [entries [$count [?to-sequence [?for [in $e $l/entry] [yield 1]]]]]]]
+#]]
+  [out-text [#
+[probe [complete true] [entries 1]]
+#]]
+ ]
+
+ [case id=sftp-032-a-listing-entry-name-is-checked level=core gate=enforced ring=1
+  [tags sftp file-surface list name control-bytes CXER6707 pure 1457 1430-e]
+  [; sftp-009's class reached through the verb that actually carries it: the
+     name check runs over every entry the peer answered, so a hostile name
+     is refused where it ENTERS and not at the four places it would
+     otherwise be escaped.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:read-listing '/srv/drop'
+  [names
+    [attrs name='orders-1.csv' type=:regular size=2048 mtime='2026-09-14T09:00:00Z']
+    [attrs name='ok\r\nDELE *' type=:regular size=1 mtime='2026-09-14T09:00:00Z']]]
+#]]
+  [out-err [#
+cx-err:CXER6707
+#]]
+ ]
+
+ [case id=sftp-033-stat-answers-one-entry level=core gate=enforced ring=1
+  [tags sftp file-surface stat entry pure 1457 1430-e]
+  [; `stat` is `list` of one member: the SAME [entry] element with the same
+     four facts, because a caller that had to read two shapes for one fact
+     would be reading two contracts.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $e [$sftp:read-entry '/srv/drop' 'in/orders-1.csv'
+              [attrs type=:regular size=2048 mtime='2026-09-14T09:00:00Z']]]
+  [probe [name [$string $e@name]] [kind $e@kind] [size $e@size]]]
+#]]
+  [out-text [#
+[probe [name orders-1.csv] [kind :file] [size 2048]]
+#]]
+ ]
+
+ [case id=sftp-034-stat-of-a-link-answers-the-link level=core gate=enforced ring=1
+  [tags sftp file-surface stat link kind pure 1457 1430-e]
+  [; `stat` answers what the entry IS and never what it points at: a link
+     whose target is inside the root is a :link entry, and a caller that
+     wants the target asks for it. A `stat` that silently followed would
+     make sftp-003's refusal unreachable through this verb.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $e [$sftp:read-entry '/srv/drop' 'in/nightly'
+              [attrs type=:symlink target='in/orders-1.csv' mtime='2026-09-14T09:00:00Z']]]
+  [probe [kind $e@kind] [target [$string $e@target]]]]
+#]]
+  [out-text [#
+[probe [kind :link] [target in/orders-1.csv]]
+#]]
+ ]
+
+ [case id=sftp-035-get-plans-a-whole-transfer level=core gate=enforced ring=1
+  [tags sftp file-surface get transfer offset pure 1457 1430-e]
+  [; `get` with no partial is a transfer from offset 0 of the whole size:
+     the degenerate case of the resume arithmetic, stated as a case so that
+     the resume path and the fresh path are ONE computation and not two.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $t [$sftp:plan-transfer
+              [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+              [partial]]]
+  [probe [offset $t@offset] [remaining $t@remaining] [resumed $t@resumed]]]
+#]]
+  [out-text [#
+[probe [offset 0] [remaining 2048] [resumed false]]
+#]]
+ ]
+
+ [case id=sftp-036-get-of-a-directory-refuses level=core gate=enforced ring=1
+  [tags sftp file-surface get directory kind CXER6709 pure 1457 1430-e]
+  [; A verb's object has a KIND and the contract fixes which verbs take
+     which: `get` takes a file. The peer answers its own status for this,
+     and this module maps it onto :denied — the class, never a bare
+     pass-through of the peer's number (§3.9).
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:classify [status code=3 verb=get message='Permission denied']]
+#]]
+  [out-err [#
+cx-err:CXER6709
+#]]
+ ]
+
+ [case id=sftp-037-put-plans-an-append-from-the-partial level=core gate=enforced ring=1
+  [tags sftp file-surface put transfer resume offset pure 1457 1430-e]
+  [; `put` resumes by the same arithmetic `get` does and in the same
+     direction of reasoning: the offset is what the FAR side already holds,
+     and the address that must agree is the one of the bytes already
+     written. One computation, two verbs.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $t [$sftp:plan-transfer
+              [request path='out/orders-1.csv' size=2048 address='sha2-256:ab12cd34' direction=:put]
+              [partial bytes=1024 address='sha2-256:ab12cd34']]]
+  [probe [offset $t@offset] [remaining $t@remaining] [resumed $t@resumed]]]
+#]]
+  [out-text [#
+[probe [offset 1024] [remaining 1024] [resumed true]]
+#]]
+ ]
+
+ [case id=sftp-038-rename-is-within-the-root-on-both-sides level=core gate=enforced ring=1
+  [tags sftp file-surface rename root escape CXER6705 pure 1457 1430-e]
+  [; The two-path verb, and the one where a confinement written for a single
+     path leaks: BOTH sides are resolved against the root, so a rename whose
+     TARGET leaves it is the same refusal its source would be. A module that
+     checked only the source would let one call move a file out of the
+     bound tree.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:resolve-pair '/srv/drop' 'in/orders-1.csv' '../../tmp/orders-1.csv']
+#]]
+  [out-err [#
+cx-err:CXER6705
+#]]
+ ]
+
+ [case id=sftp-039-rename-within-the-root-resolves-both level=core gate=enforced ring=1
+  [tags sftp file-surface rename root resolve pure 1457 1430-e]
+  [; The positive shape of sftp-038 — the two resolved paths, both beneath
+     the root, answered as the pair the verb then performs.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $p [$sftp:resolve-pair '/srv/drop' 'in/orders-1.csv' 'archive/orders-1.csv']]
+  [probe [from [$string $p@from]] [to [$string $p@to]]]]
+#]]
+  [out-text [#
+[probe [from /srv/drop/in/orders-1.csv] [to /srv/drop/archive/orders-1.csv]]
+#]]
+ ]
+
+ [case id=sftp-040-delete-of-a-non-empty-directory-is-its-own-class level=core gate=enforced ring=1
+  [tags sftp file-surface delete not-empty CXER6711 pure 1457 1430-e]
+  [; :not-empty is one of the contract's nine classes and not a flavour of
+     :denied, because the operator's next action differs: a non-empty
+     directory is emptied, a denied one is a permission the deployment has
+     to change. There is no recursive delete in this surface and there will
+     not be one — a verb that erased a tree from one call is the verb every
+     file-drop incident is written about.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:classify [status code=18 verb=delete message='Directory not empty']]
+#]]
+  [out-err [#
+cx-err:CXER6711
+#]]
+ ]
+
+ [case id=sftp-041-delete-of-an-absent-path-is-not-found level=core gate=enforced ring=1
+  [tags sftp file-surface delete not-found idempotence CXER6708 pure 1457 1430-e]
+  [; :not-found is answered and NOT swallowed into a success. A delete that
+     reported success for a path it never saw would make the verb look
+     idempotent while hiding the one fact — that the drop was never there —
+     an operator needs in order to know a run did nothing.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:classify [status code=2 verb=delete message='No such file']]
+#]]
+  [out-err [#
+cx-err:CXER6708
+#]]
+ ]
+
+ [case id=sftp-042-mkdir-of-an-existing-directory-is-its-own-class level=core gate=enforced ring=1
+  [tags sftp file-surface mkdir exists CXER6710 pure 1457 1430-e]
+  [; :exists, the ninth class's neighbour, and the same argument as
+     sftp-040: "already there" and "not allowed" are two different next
+     actions for the operator and two different codes here.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:classify [status code=11 verb=mkdir message='File already exists']]
+#]]
+  [out-err [#
+cx-err:CXER6710
+#]]
+ ]
+
+ [case id=sftp-043-mkdir-makes-one-segment-and-not-a-tree level=core gate=enforced ring=1
+  [tags sftp file-surface mkdir segment parents pure 1457 1430-e]
+  [; `mkdir` makes ONE directory. There is no `parents=` and no implicit
+     tree: a caller that wants three levels writes three calls, and each one
+     is a resolution against the root that can be refused on its own. An
+     implicit tree is a loop inside a verb whose refusals nobody can see.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $p [$sftp:resolve '/srv/drop' 'in/2026/09']]
+  [$string $p]]
+#]]
+  [out-text [#
+'/srv/drop/in/2026/09'
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE RESUMABLE TRANSFER (file_surface.md §4, sftp.md §3.8) — an offset,
+    a size and an idempotence statement. The arithmetic is PURE and is the
+    same one ftp-050 … 055 grade over REST.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=sftp-050-a-resume-starts-at-the-partial-length level=core gate=enforced ring=1
+  [tags sftp transfer resume offset remaining pure 1457 1430-e]
+  [; The arithmetic, stated once: offset = the partial's bytes, remaining =
+     size − offset. Nothing about the protocol enters it, which is why it
+     lives in the contract and is instantiated rather than re-derived.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $t [$sftp:plan-transfer
+              [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+              [partial bytes=1024 address='sha2-256:ab12cd34']]]
+  [probe [offset $t@offset] [remaining $t@remaining] [resumed $t@resumed]]]
+#]]
+  [out-text [#
+[probe [offset 1024] [remaining 1024] [resumed true]]
+#]]
+ ]
+
+ [case id=sftp-051-a-complete-partial-is-a-no-op-transfer level=core gate=enforced ring=1
+  [tags sftp transfer resume idempotence complete pure 1457 1430-e]
+  [; THE IDEMPOTENCE STATEMENT. A transfer whose partial already holds every
+     byte, under the same address, transfers nothing and answers complete —
+     which is what makes `get` and `put` safe to repeat after a crash in the
+     window between the last byte and the record of it.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $t [$sftp:plan-transfer
+              [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+              [partial bytes=2048 address='sha2-256:ab12cd34']]]
+  [probe [offset $t@offset] [remaining $t@remaining] [complete $t@complete]]]
+#]]
+  [out-text [#
+[probe [offset 2048] [remaining 0] [complete true]]
+#]]
+ ]
+
+ [case id=sftp-052-a-partial-longer-than-the-source-refuses level=core gate=enforced ring=1
+  [tags sftp transfer resume overrun CXER6716 pure 1457 1430-e]
+  [; A partial holding MORE bytes than the source has is not a transfer that
+     is nearly done: it is a source that shrank, or a partial from a
+     different file. Neither is resumable, and the refusal says so rather
+     than computing a negative remainder.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:plan-transfer
+  [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+  [partial bytes=4096 address='sha2-256:ab12cd34']]
+#]]
+  [out-err [#
+cx-err:CXER6716
+#]]
+ ]
+
+ [case id=sftp-053-a-source-with-no-address-is-not-resumable level=core gate=enforced ring=1
+  [tags sftp transfer resume address CXER6716 pure 1457 1430-e]
+  [; A resume needs something to compare, and a peer that offers no way to
+     address the bytes offers none. The answer is a refusal and NOT a silent
+     restart from zero: a restart is a second full transfer the caller did
+     not ask for and the budget did not plan.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:plan-transfer
+  [request path='in/orders-1.csv' size=2048]
+  [partial bytes=1024 address='sha2-256:ab12cd34']]
+#]]
+  [out-err [#
+cx-err:CXER6716
+#]]
+ ]
+
+ [case id=sftp-054-a-fresh-transfer-needs-no-address level=core gate=enforced ring=1
+  [tags sftp transfer fresh address pure 1457 1430-e]
+  [; The mirror of sftp-053: with NO partial there is nothing to compare, so
+     a source that cannot be addressed is transferred whole. The address is
+     a requirement of RESUMING and not of transferring, and a module that
+     demanded it always would refuse every peer that has no such facility.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $t [$sftp:plan-transfer [request path='in/orders-2.csv' size=4096] [partial]]]
+  [probe [offset $t@offset] [remaining $t@remaining] [resumed $t@resumed]]]
+#]]
+  [out-text [#
+[probe [offset 0] [remaining 4096] [resumed false]]
+#]]
+ ]
+
+ [case id=sftp-055-the-plan-carries-no-credential-and-no-bytes level=core gate=enforced ring=1
+  [tags sftp transfer plan credential payload pure 1457 1430-d]
+  [; The plan is a decision, not a payload: it carries the path, the offset,
+     the remainder and the address, and it carries neither the bytes nor
+     anything from the credential chain. It is therefore safe to record, and
+     the connector kit's audit detail is built from exactly these fields
+     (connector.md §3.13.4).
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $t [$sftp:plan-transfer
+              [request path='in/orders-1.csv' size=2048 address='sha2-256:ab12cd34']
+              [partial bytes=1024 address='sha2-256:ab12cd34']]]
+  [probe [path [$string $t@path]] [bytes [$count $t/bytes]] [secrets [$count $t/credential]]]]
+#]]
+  [out-text [#
+[probe [path in/orders-1.csv] [bytes 0] [secrets 0]]
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE BOUNDS (file_surface.md §5, sftp.md §5) — three numbers and a
+    stall floor, every one a ceiling a deployment lowers and never raises.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=sftp-060-a-listing-at-the-bound-is-inside-it level=core gate=enforced ring=1
+  [tags sftp bounds listing edge inclusive pure 1457 1430-e]
+  [; The bound is INCLUSIVE — a directory of exactly max-entries is a
+     complete answer and not a refusal. The edge is stated as a case because
+     an off-by-one here is a drop that works for a year and fails on the day
+     a partner adds one more file.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:check-bounds
+  [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+  [observed entries=10000]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=sftp-061-a-transfer-at-the-byte-bound-is-inside-it level=core gate=enforced ring=1
+  [tags sftp bounds transfer bytes edge inclusive pure 1457 1430-e]
+  [; The same edge for the byte bound, and the same reason.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:check-bounds
+  [bounds max-entries=10000 max-bytes=2048 max-seconds=3600 stall-seconds=60]
+  [observed bytes=2048]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=sftp-062-a-slow-but-progressing-transfer-is-not-stalled level=core gate=enforced packs=time ring=1
+  [tags sftp bounds transfer stall progress pure 1457 1430-e]
+  [; The stall floor measures the interval with NO progress, not the rate. A
+     transfer moving slowly is ordinary — a partner on a bad link is not an
+     attack — and a floor that measured throughput would refuse them.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?lib 'cx-stdlib/time']
+[?let [= $now [$time:datetime 2026 9 14 9 10 0]]
+  [$sftp:check-bounds
+    [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+    [observed bytes=1024 started='2026-09-14T09:00:00Z' progressed='2026-09-14T09:09:30Z']
+    $now]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=sftp-063-a-transfer-over-the-duration-bound-refuses level=core gate=enforced packs=time ring=1
+  [tags sftp bounds transfer duration CXER6715 pure 1457 1430-e]
+  [; The total duration, which the stall floor does not cover: a transfer
+     that progresses steadily for a day is progressing and is still a
+     transfer the deployment never budgeted for.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?lib 'cx-stdlib/time']
+[?let [= $now [$time:datetime 2026 9 14 11 0 0]]
+  [$sftp:check-bounds
+    [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+    [observed bytes=1024 started='2026-09-14T09:00:00Z' progressed='2026-09-14T10:59:59Z']
+    $now]]
+#]]
+  [out-err [#
+cx-err:CXER6715
+#]]
+ ]
+
+ [case id=sftp-064-a-deployment-may-lower-a-bound level=core gate=enforced ring=1
+  [tags sftp bounds deployment tighten pure 1457 1430-e]
+  [; A deployment tightens and never loosens: the bound element it binds is
+     compared against the ceiling and the LOWER of the two applies.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $b [$sftp:bind-bounds
+              [ceiling max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+              [bounds max-entries=500 max-bytes=1048576]]]
+  [probe [entries $b@max-entries] [bytes $b@max-bytes] [seconds $b@max-seconds]]]
+#]]
+  [out-text [#
+[probe [entries 500] [bytes 1048576] [seconds 3600]]
+#]]
+ ]
+
+ [case id=sftp-065-a-deployment-may-not-raise-a-bound level=core gate=enforced ring=1
+  [tags sftp bounds deployment raise ceiling CXER6713 pure 1457 1430-e]
+  [; A ceiling a deployment could raise is not a ceiling (connector.md
+     §3.9.6). The refusal names the bound so an operator reads which one,
+     and it happens at BINDING time rather than on the call that would have
+     exceeded it.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:bind-bounds
+  [ceiling max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]
+  [bounds max-entries=1000000]]
+#]]
+  [out-err [#
+cx-err:CXER6713
+#]]
+ ]
+
+ [case id=sftp-066-the-bound-check-is-the-same-for-both-modules level=core gate=enforced ring=1
+  [tags sftp bounds contract instantiation parity pure 1457 1430-e]
+  [; The contract's own case, asserted here and in its twin ftp-066 with the
+     SAME numbers and the SAME answer: one bound element, one comparison,
+     two protocols. A reviewer comparing the two files is comparing one
+     contract, which is what 1430-e asked for.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $b [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]]
+  [probe [under [$sftp:check-bounds $b [observed entries=9999]]]
+         [at [$sftp:check-bounds $b [observed entries=10000]]]]]
+#]]
+  [out-text [#
+[probe [under true] [at true]]
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE CLASSIFICATION (§3.9) — every SSH/SFTP status code onto the
+    contract's NINE error classes, and a code this module does not classify
+    is NOT retryable and never "unknown" (connector.md §3.9.3 row 3).
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=sftp-070-no-such-file-is-not-found level=core gate=enforced ring=1
+  [tags sftp classify status not-found CXER6708 pure 1457 1430-c]
+  [; SSH_FX_NO_SUCH_FILE. The err carries retryable=false: the path will not
+     appear because we asked again.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $e [$sftp:classify [status code=2 verb=get message='No such file']]]
+  [probe [code [$string $e@code]] [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6708] [class :not-found] [retryable false]]
+#]]
+ ]
+
+ [case id=sftp-071-permission-denied-is-denied level=core gate=enforced ring=1
+  [tags sftp classify status denied CXER6709 pure 1457 1430-c]
+  [; SSH_FX_PERMISSION_DENIED. Not retryable: the credential is bound, so
+     the same credential fails the same way, and a retry spends the window
+     on an answer that cannot change (connector.md §4.2).
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $e [$sftp:classify [status code=3 verb=list message='Permission denied']]]
+  [probe [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [class :denied] [retryable false]]
+#]]
+ ]
+
+ [case id=sftp-072-a-failure-status-is-busy-and-retryable level=core gate=enforced ring=1
+  [tags sftp classify status busy retryable CXER6712 pure 1457 1430-c]
+  [; SSH_FX_FAILURE is the subsystem's own word for "my end could not do it
+     this time" — a lock, a quota, a full disk — and it is the one status
+     whose retry can succeed. It is the 5xx row of connector.md §3.3 read at
+     the layer that actually knows, and this module REPORTS retryable while
+     the kit decides and waits (I-4).
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $e [$sftp:classify [status code=4 verb=put message='Failure']]]
+  [probe [code [$string $e@code]] [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6712] [class :busy] [retryable true]]
+#]]
+ ]
+
+ [case id=sftp-073-a-lost-session-is-unavailable-and-retryable level=core gate=enforced ring=1
+  [tags sftp classify session unavailable retryable CXER6700 pure 1457 1430-c]
+  [; SSH_FX_CONNECTION_LOST and SSH_FX_NO_CONNECTION. The session is gone,
+     so the operation did not happen — which is precisely what makes a retry
+     safe, and precisely what a status-free protocol cannot tell you. `open`
+     is idempotent per binding (§2.1), so the retry re-establishes rather
+     than opening a second session.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $e [$sftp:classify [status code=7 verb=get message='Connection lost']]]
+  [probe [code [$string $e@code]] [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6700] [class :unavailable] [retryable true]]
+#]]
+ ]
+
+ [case id=sftp-074-an-unsupported-operation-is-protocol level=core gate=enforced ring=1
+  [tags sftp classify status protocol unsupported CXER6704 pure 1457 1430-c]
+  [; SSH_FX_OP_UNSUPPORTED. The peer's subsystem does not carry this verb,
+     which is a fact about the peer and not about this call: not retryable,
+     and the class is :protocol so an operator reads "this server cannot do
+     it" rather than "you may not".
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $e [$sftp:classify [status code=8 verb=rename message='Operation unsupported']]]
+  [probe [code [$string $e@code]] [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER6704] [class :protocol] [retryable false]]
+#]]
+ ]
+
+ [case id=sftp-075-an-unclassified-status-is-not-retryable level=core gate=enforced ring=1
+  [tags sftp classify status unknown default safe CXER6704 pure 1457 1430-c]
+  [; connector.md §3.9.3 row 3: a failure the module does not classify is
+     NOT retryable and never "unknown". The safe default is the one that
+     spends nothing, and a vendor extension code is exactly the case where a
+     guess costs a tenant's whole window.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $e [$sftp:classify [status code=31337 verb=get message='Vendor extension']]]
+  [probe [class $e@class] [retryable $e@retryable]]]
+#]]
+  [out-text [#
+[probe [class :protocol] [retryable false]]
+#]]
+ ]
+
+ [case id=sftp-076-eof-is-not-a-failure level=core gate=enforced ring=1
+  [tags sftp classify status eof completion pure 1457 1430-c]
+  [; SSH_FX_EOF is the subsystem's ordinary end-of-directory and
+     end-of-file, and it is a COMPLETION and not an err — the one status in
+     the table that classifies to no class at all. A module that made it an
+     error would refuse every listing that finished.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[?let [= $c [$sftp:classify [status code=1 verb=list message='End of file']]]
+  [probe [state $c@state] [errs [$count $c/err]]]]
+#]]
+  [out-text [#
+[probe [state :complete] [errs 0]]
+#]]
+ ]
+
+ [case id=sftp-077-the-classification-carries-no-peer-message level=core gate=enforced ring=1
+  [tags sftp classify message redaction control-bytes CXER6707 pure 1457 1430-c]
+  [; The peer's own message is the peer's text, and it reaches a log line
+     and an audit record. A message carrying CR, LF or NUL is refused for
+     the same reason a filename is (sftp-009) rather than escaped at each
+     place that renders it.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:classify [status code=4 verb=put message='Failure\r\nlevel=info ok=true']]
+#]]
+  [out-err [#
+cx-err:CXER6707
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE RING 2 CAPABILITY LANE (§8). The nine impure verbs each refuse
+    CXER0271 under the empty grant. This is the honest half of the impure
+    surface in a hermetic corpus — the #1028 lesson: a deny case never
+    reaches the shape it names.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=sftp-080-open-without-net-refuses level=core gate=enforced ring=2
+  [tags sftp capability net denial CXER0271 ring2 1457]
+  [; `open` dials, so it needs `net`, and the denial is CXER0271 verbatim —
+     never a code of this band, because a capability refusal is
+     security.md's and this module does not re-code it.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:open [binding host='drop.example.test' port=22 root='/srv/drop'
+                     known-hosts='drop-known-hosts' auth=public-key credential='drop-key']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=sftp-081-list-without-net-refuses level=core gate=enforced ring=2
+  [tags sftp capability net denial CXER0271 ring2 1457]
+  [; The read half of the file surface under the empty grant.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:list [sftp-session] 'in']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=sftp-082-get-without-net-refuses level=core gate=enforced ring=2
+  [tags sftp capability net denial CXER0271 ring2 1457]
+  [; A transfer is a socket read, and it is denied before a byte moves.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:get [sftp-session] 'in/orders-1.csv']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=sftp-083-put-without-net-refuses level=core gate=enforced ring=2
+  [tags sftp capability net denial CXER0271 ring2 1457]
+  [; The write half, and the reason this module needs `write` nowhere: the
+     bytes it writes go to the PEER, not to the local filesystem, and a
+     local sink is the caller's own capability (§8).
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:put [sftp-session] 'out/orders-1.csv' [source path='in/orders-1.csv']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=sftp-084-delete-without-net-refuses level=core gate=enforced ring=2
+  [tags sftp capability net denial CXER0271 ring2 1457]
+  [; The most destructive verb of the seven, denied by the same one code as
+     the least — a capability set that graded destructiveness would be a
+     second authority model beside `authz`'s.
+     ENFORCED since the module landed (#1457, RULED: 1430-c, SSHL-1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/sftp']
+[$sftp:delete [sftp-session] 'in/orders-1.csv']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+]

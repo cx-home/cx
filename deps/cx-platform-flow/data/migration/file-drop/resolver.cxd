@@ -1,0 +1,18 @@
+[; file-drop/resolver.cxd — THE RESOLVER'S ROWS, declared once: every row as `cx flow serve` builds
+   it from acts.cx's module tree — `drop/<def>` with the compensates= and idempotent= its def
+   declares, the transform a pure=true row — read by drop.cx (the declarations' own check) and by
+   `cx integration check` (`make integration-check`). rows=true: the act's result carries rows= (the
+   records the file holds, the records it landed), the volume `cx integration runs` / `drift` read. ]
+[resolver
+  [act name='drop/discover' resolved='sha2-256:fd01' compensates='drop/unread']
+  [act name='drop/fetch' resolved='sha2-256:fd02' compensates='drop/unread' idempotent=true rows=true]
+  [act name='drop/contract' resolved='sha2-256:fd07' compensates='drop/unread']
+  [act name='drop/unread' resolved='sha2-256:fd08']
+  [act name='orders/validate' resolved='sha2-256:fd03' pure=true]
+  [act name='drop/land' resolved='sha2-256:fd04' idempotent=true rows=true]
+  [act name='drop/park' resolved='sha2-256:fd05' idempotent=true]
+  [; the stream the park step publishes a record it could not land to, its entry schema
+     (schemas/rejected.cxs) by address, and the group that reprocesses it (drop.cx) — the catalog's
+     stream row ]
+  [stream name='orders/rejected' schema='sha2-256:3a32af584d83afc11d1dd1cd5810da11c1934299ca8d6c1e35f30931fb6bf2d9'
+    [consumer group='reprocess']]]

@@ -1,0 +1,5 @@
+# R4 MAP-ACC: the accumulator map is copied by [$map-put ...] each call.
+[?def counted ($n $acc)
+  [?if [= $n 0] [then $acc]
+    [else [$counted [- $n 1] [$map-put $acc [$string $n] $n]]]]]
+[$counted 3 {}]

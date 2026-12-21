@@ -1,0 +1,4 @@
+# R6 EFFECT-LOOP: a durable verb inside a [?for] body, one append a record.
+[?def append-each ($j $records)
+  [?for [in $r $records] [yield [$journal:append $j $r]]]]
+[$append-each [$journal:open "j"] ([rec a=1], [rec a=2])]

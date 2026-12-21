@@ -1,0 +1,5 @@
+[flow name="offer"
+  [args [order::string]]
+  [step name="hold" by=:peer to=peer:bank [do 'bank-hold' [order $args/order]]]
+  [step name="decide" by=:principal to=principal:dana pivot=true [do 'orders-approve' [order $args/order] [decision]]]
+  [step name="ship" [do 'ship-send' [order $args/order]]]]

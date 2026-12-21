@@ -1,0 +1,283 @@
+# real/real_kit.cx — what every real-process program of this repository shares.
+#
+# WHY PROGRAMS AND NOT CASES. A `.cxd` case is ONE program in ONE process
+# (conformance/platform/flow.cxd holds everything that fits that shape). The
+# claims the programs grade are about PROCESS boundaries: eight real `cx`
+# processes advancing one journaled run, a run that survives BETWEEN two
+# invocations, a runner that boots, binds a listener, ticks, is delivered to
+# over HTTP and stops. They were vcx/tests/flow_umbrella_test.v, a V file cx
+# had to run for this repository because nothing here builds V; as CX programs
+# they run with a released `cx` and nothing else (RULED: RS-31, owner D54c —
+# the package's assertions live with the package; the `cx flow` command
+# line's own shape — --help, usage, exit codes, the stdout/stderr split —
+# stays in cx, which owns that verb).
+#
+# THE SHAPE: run from the repository root (`[?lib './real/real_kit.cx']`
+# resolves against the working directory), with CX_BIN naming the cx under
+# test — every process a program starts is THAT binary, never one found on PATH.
+# Each case answers a `[real-case name=… [fail …]*]`; `report` prints one
+# PASS/FAIL line per case and exits 1 when any case failed, 2 when CX_BIN is
+# missing. There is no skip: a skipped program and a passing program would print
+# the same line.
+[?lib 'cx-stdlib/io'          as=io]
+[?lib 'cx-stdlib/env'         as=env]
+[?lib 'cx-stdlib/process'     as=process]
+[?lib 'cx-stdlib/http-client' as=hc]
+[?lib 'cx-stdlib/strings'     as=strings]
+[?lib 'cx-stdlib/time'        as=time]
+[?lib 'cx-stdlib/map'         as=map]
+[?lib 'cx-platform/net'     as=net]
+
+# cat: one string from a tuple of parts; say/cry: a line to stdout/stderr.
+[?def cat scope=public ($parts) [$strings:join [?to-sequence [?for [in $p $parts] [yield [$string $p]]]] '']]
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+
+# cx: the binary under test. Absent is a usage error the report turns into 2.
+[?def cx scope=public impure [returns string] () [$env:var-or-default "CX_BIN" ""]]
+
+# now-unix: the PROGRAM's own wall clock, unix seconds — the bound of a window
+# a case asserts an appended `ts` falls inside (CLOCK-1, flow.md §4.15). The
+# program process runs `--allow-all`, so this needs no grant of its own.
+[?def now-unix scope=public impure [returns int] () [$time:to-unix [$time:now]]]
+
+# port: 20000 + a pid-derived block of THIRTY-TWO + the case's offset, so two
+# program processes started together land apart (the range is 20000..32159,
+# under Linux's ephemeral ports at 32768 and macOS's at 49152). The block was
+# twenty wide over 40 pids (18700 + (pid % 40) * 20): two programs whose pids
+# were equal mod 40 bound the same ports, and flow_host's offsets 20 and 21
+# were the next pid's 0 and 1 — two flow_host runs on one box answered each
+# other's POSTs (cx-platform-flow#46 slice C0: 03:04 ET 12-07, two runs at once
+# on box-2 failed 'flow seed: UNGRANTED' as mirror images, each serve's request
+# answered by the other run's server). A block is as wide as the widest
+# program needs and then some (cx-platform-flow#10, lead (a): consecutive pids
+# must not overlap). An offset stays below 32; author.cx holds 31.
+[?def port-of scope=public pure [returns int] ($pid::int $offset::int)
+  [+ 20000 [* [% $pid 380] 32] $offset]]
+# port: the block's port for $offset when it is FREE — a bind to it succeeds —
+# else the same offset in the next block, and the next, all 380 at most
+# (cx-private merge-speed-a, 12-11). The pid alone never asked the OS: mock
+# servers other seats left running (ppid 1, days old) held ports inside these
+# blocks, and every merge from 472 to 479 read flow_host / flow_serve reds as
+# 'socket error 48 binding 127.0.0.1:29612', each a STOP and a re-run ALONE.
+# Stepping a whole block keeps the offset, so two offsets of one case never
+# land on one port; the band stays under the ephemeral ranges, where only a
+# listener holds a port (no outgoing connection takes it between this probe
+# and the case's bind). The case binds the port a moment later — a process
+# that takes it in that moment is the one race left.
+[?def port scope=public impure [returns int] ($offset::int) [$port-free-from [$env:pid] $offset 0]]
+
+[?def port-free-from impure [returns int] ($pid::int $offset::int $k::int)
+  [?let [= $p [$port-of [+ $pid $k] $offset]]
+    [?if [or [>= $k 379] [$port-binds $p]] [then $p]
+      [else [$port-free-from $pid $offset [+ $k 1]]]]]]
+
+# port-binds: true when a listener on 127.0.0.1:$p can be opened (and closed) now.
+[?def port-binds scope=public impure [returns bool] ($p::int)
+  [?else [?let [= $l [$net:listen-tcp [$cat ('tcp://127.0.0.1:', $p)] {}]]
+               [= $_c [$net:close $l]]
+           true]
+         false]]
+
+# nolive-cx: a cx build WITHOUT the `live` pack — every profile but the
+# platform one carries none (flow.md §4.12a, §8's CXER4964). CX_NOLIVE_BIN names
+# it; otherwise it is the cli profile a cx-core-code build writes beside CX_BIN
+# (target/profiles/cli/cx). A case that needs it FAILS when it is not there —
+# never a skip.
+[?def nolive-cx scope=public impure [returns string] ()
+  [?let [= $set [$env:var-or-default "CX_NOLIVE_BIN" ""]]
+        [= $parts [$strings:split [$cx] '/']]
+    [?if [not [= $set ""]] [then $set]
+      [else [$cat ([$strings:join [?to-sequence [?take [- [$count $parts] 1] $parts]] '/'], '/profiles/cli/cx')]]]]]
+
+[?def exists scope=public impure [returns bool] ($p::string) [?else [$io:exists $p] false]]
+
+[?def scratch scope=public impure [returns string] ($tag::string) [$io:temp-dir [$cat ('cx-flow-real-', $tag, '-')]]]
+[?def path scope=public pure [returns string] ($dir::string $rel::string) [$cat ($dir, '/', $rel)]]
+[?def drop scope=public impure ($dir::string) [?else [$io:remove-tree $dir] null]]
+
+[?def read-or-empty scope=public impure [returns string] ($p::string)
+  [?else [$strings:trim [$io:read-file $p]] ""]]
+
+# write: a file in $dir, answering its path.
+[?def write scope=public impure [returns string] ($dir::string $name::string $content::string)
+  [?let [= $p [$path $dir $name]] [= $_w [$io:write-file $p $content]] $p]]
+
+# fill: a template's text with every @KEY@ replaced by its value — the programs
+# keep their CX programs and documents as files under real/fixtures/, and a
+# per-run value (a journal directory, a port, a document address) is the
+# only thing substituted.
+[?def fill scope=public pure [returns string] ($text::string $subs::map)
+  [?reduce [$map:keys $subs] [using [?fn ($acc $k) [$strings:replace $acc [$cat ('@', $k, '@')] [$string [$map:get $subs $k]]]]] [init $text]]]
+
+# stage: copy real/fixtures/<name>/ into a fresh scratch directory and answer
+# the directory. Every file is filled: @DIR@ is that directory (so a template
+# names its journal `file://@DIR@/j`), then each key of $subs.
+[?def stage scope=public impure [returns string] ($name::string $subs::map)
+  [?let [= $dir [$scratch $name]]
+        [= $_c [$stage-into [$cat ('real/fixtures/', $name)] $dir $dir $subs]]
+    $dir]]
+
+[?def stage-into scope=public impure ($src::string $dst::string $root::string $subs::map)
+  [?to-sequence [?for [in $f [$io:list-dir $src]]
+    [= $from [$path $src [$string $f]]]
+    [= $to [$path $dst [$string $f]]]
+    [yield [?if [$io:is-directory $from]
+             [then [?let [= $_m [$io:make-dirs $to]] [$stage-into $from $to $root $subs]]]
+             [else [$io:write-file $to [$fill [$fill [$io:read-file $from] {DIR: $root}] $subs]]]]]]]]
+
+# overlay: another fixture directory into an existing scratch directory, filled
+# the same way.
+[?def overlay scope=public impure ($name::string $dir::string $subs::map)
+  [$stage-into [$cat ('real/fixtures/', $name)] $dir $dir $subs]]
+
+# addr: the Tier-1 address of a document file — the value an `[on … start=]`
+# row carries, computed the way `[docs …]` verifies it.
+[?def addr scope=public impure [returns string] ($p::string) [$string [$cx:hash [$cx:parse [$io:read-file $p]]]]]
+
+# prog: a real/progs/ program's absolute path — a case runs in its own
+# scratch directory, so a relative path would not reach it.
+[?def prog scope=public impure [returns string] ($name::string) [$cat ([$env:cwd], '/real/progs/', $name)]]
+
+# unquote: a rendered attribute value without the quotes the emitter adds
+# only when it must.
+[?def unquote scope=public pure [returns string] ($s) [$strings:trim-chars [$strings:trim [$string $s]] "'"]]
+
+# between: the text after the first $a and before the next $b ('' when $a is
+# absent) — how a program reads one field off a rendered record.
+[?def between scope=public pure [returns string] ($s $a::string $b::string)
+  [?let [= $parts [$strings:split [$string $s] $a]]
+    [?if [< [$count $parts] 2] [then '']
+      [else [$first [$strings:split [$nth $parts 2] $b]]]]]]
+
+# run-id: the id of the [flow-run …] record in a rendered answer, in EITHER
+# of the emitter's renderings — id='flow:sha2-256:30b7…' (quoted: the hex
+# starts with a digit) or id=flow:sha2-256:c83c… (bare: it starts with a
+# letter). Which one a run gets depends on its id, and the id on its actor,
+# so a reader of only the quoted form reads '' on some boxes and some actors
+# (cx-platform-flow#44: box-p's principal:box-user3). '' when there is no record.
+[?def run-id scope=public pure [returns string] ($s)
+  [$unquote [$between $s '[flow-run id=' ' ']]]
+
+[?def int-of scope=public pure [returns int] ($s) [?else [$strings:to-int [$strings:trim [$string $s]]] -1]]
+
+# run: one command to completion in $cwd with stdout and stderr kept APART
+# (a record on stdout and a refusal on stderr are different answers), both
+# trimmed. $env overlays the inherited environment.
+[?def run scope=public impure [returns element] ($argv $cwd::string $env=null)
+  [?let [= $r [$process:run $argv cwd=$cwd env=$env timeout-ms=120000]]
+    [r code=[$string $r@exit-code]
+       [out [$strings:trim [?else [$string $r@stdout] '']]]
+       [err [$strings:trim [?else [$string $r@stderr] '']]]]]]
+
+[?def code-of scope=public pure ($r) [$int-of $r@code]]
+[?def out-of scope=public pure [returns string] ($r) [$string [$text $r/out]]]
+[?def err-of scope=public pure [returns string] ($r) [$string [$text $r/err]]]
+
+# spawn: a long-lived process in $cwd, its stdout and stderr to two files.
+[?def spawn scope=public impure [returns element] ($argv $cwd::string $out::string $err::string)
+  [$process:spawn $argv cwd=$cwd stdin=:discard stdout=$out stderr=$err]]
+
+[?def wait scope=public impure ($h) [?else [$process:wait $h] -1]]
+
+# stop: kill and reap. A process that already exited is not an error here.
+[?def stop scope=public impure ($h)
+  [?let [= $k [?else [$process:kill $h] null]]
+        [= $w [?else [$process:wait $h] null]]
+    null]]
+
+# up: something answers HTTP at $url within $n tries 50ms apart. Any answer
+# counts — a 404 is a bound listener; only a refused dial is "down". It
+# ITERATES (a reduce over the tries, each a no-op once one succeeded): the
+# recursive form it replaces exhausted the evaluation stack (measured: two
+# hundred refused dials, on a runner that never bound) and answered an
+# [err …] VALUE instead of `false`, which the check it fed then carried.
+[?def up scope=public impure [returns bool] ($url::string $n::int)
+  [?reduce [$range 1 $n]
+    [using [?fn ($ok $i)
+      [?if $ok [then true]
+        [else [?match [$hc:post $url "" {timeout: 1s}]
+          [case [err] [?let [= $_ [?sleep 50ms]] false]]
+          [else true]]]]]]
+    [init false]]]
+
+# post: one body to $url, answering [resp status=… [body …]] (status -1 on a
+# refused dial) — the status is half of every ingress assertion.
+[?def post scope=public impure [returns element] ($url::string $body::string)
+  [?let [= $r [$hc:post $url $body {timeout: 10s}]]
+    [?match $r
+      [case [err] [resp status=-1 [body [$cat ('post: ', $r@message)]]]]
+      [else [resp status=[$hc:status $r] [body [$strings:trim [$hc:body-text $r]]]]]]]]
+
+[?def status-of scope=public pure ($resp) [$int-of $resp@status]]
+[?def body-of scope=public pure [returns string] ($resp) [$string [$text $resp/body]]]
+
+[?def has scope=public pure [returns bool] ($s $needle::string) [$strings:contains [$string $s] $needle]]
+[?def starts scope=public pure [returns bool] ($s $prefix::string) [$strings:starts-with [$string $s] $prefix]]
+
+# expect: () when the claim holds, else the failure line.
+[?def expect scope=public pure ($ok $msg) [?if $ok [then ()] [else [$string $msg]]]]
+
+# verdict: a case's answer from its tuple of expectations.
+[?def verdict scope=public pure [returns element] ($name::string $checks)
+  [real-case name=$name
+    [?splice [?to-sequence [?for [in $c $checks] [where [$present $c]] [yield [fail $c]]]]]]]
+
+# line-of: a case's one line. A check that RAISED lands in the case as an
+# [err …] child rather than a [fail …] one (an [err …] VALUE consumes the
+# [fail …] it is placed in), and it is a FAIL naming the raise — never a PASS
+# for want of a [fail …] row (measured: an `up` that exhausted the stack fed
+# its [err …] to a check, and the case printed PASS).
+[?def line-of scope=public pure [returns string] ($c)
+  [?match $c
+    [case [err @code=$ec @message=$em] [$cat ('FAIL (the case raised ', $ec, ') ', $em)]]
+    [else [?if [and [= [$count $c/fail] 0] [= [$count $c/err] 0]]
+      [then [$cat ('PASS ', $c@name)]]
+      [else [$cat ('FAIL ', $c@name, ' — ',
+                   [$strings:join [?to-sequence [?for [in $f $c/*] [where [or [= [$name $f] "fail"] [= [$name $f] "err"]]]
+                     [yield [?match $f
+                              [case [err @code=$fc @message=$fm] [$cat ('a check raised ', $fc, ': ', $fm)]]
+                              [else [$string [$text $f]]]]]]] ' | '])]]]]]]
+
+# report: print every case's line, then exit 1 on any failure.
+[?def report scope=public impure ($program::string $cases)
+  [?let [= $lines [?to-sequence [?for [in $c $cases] [yield [$line-of $c]]]]]
+        [= $bad [$count [?to-sequence [?for [in $l $lines] [where [$strings:starts-with $l 'FAIL']] [yield $l]]]]]
+        [= $_p [?to-sequence [?for [in $l $lines] [yield [$say $l]]]]]
+    [?if [> $bad 0]
+      [then [?let [= $_c [$cry [$cat ($program, ': ', $bad, ' of ', [$count $lines], ' case(s) FAILED')]]]
+                  [= $_x [$env:exit 1]] null]]
+      [else [?let [= $_o [$say [$cat ($program, ' OK — ', [$count $lines], ' case(s)')]]]
+                  [= $_x [$env:exit 0]] null]]]]]
+
+# require-cx: exit 2 naming CX_BIN when it is not set — never a skip.
+[?def require-cx scope=public impure ($program::string)
+  [?if [= [$cx] ""]
+    [then [?let [= $_c [$cry [$cat ($program, ': CX_BIN is not set — name the cx under test (the program runs it for every process it starts)')]]]
+                [= $_x [$env:exit 2]] null]]
+    [else null]]]
+
+# mono-ms: the program's monotonic clock in milliseconds — how a case states
+# WHEN a refused dial happened relative to the bind it followed.
+[?def mono-ms scope=public impure [returns int] () [/ [$time:monotonic-now] 1000000]]
+
+# tail: the last $n lines of a file ('' when it is absent).
+[?def tail scope=public impure [returns string] ($p::string $n::int)
+  [?let [= $ls [$strings:split-lines [$read-or-empty $p]]]
+        [= $k [$count $ls]]
+    [$strings:join [?to-sequence [?drop [?if [> $k $n] [then [- $k $n]] [else 0]] $ls]] "\n"]]]
+
+# diagnose: what a REFUSED dial found (cx-platform-flow#10) — the port the
+# case dialed, the spawned host's pid and liveness (`kill -0`, and the
+# handle's own poll), who holds the port (`lsof -nP -iTCP:<port>`) and the
+# host's stderr tail — written into the case's scratch dir as
+# refused-<tag>.txt and answered as one line for the case's failure text.
+[?def diagnose scope=public impure [returns string] ($dir::string $tag::string $port::int $h $errfile::string)
+  [?let [= $pid [$string [?else [$process:pid $h] -1]]]
+        [= $alive [$run ('kill', '-0', $pid) $dir]]
+        [= $lsof [$run ('lsof', '-nP', [$cat ('-iTCP:', $port)]) $dir]]
+        [= $txt [$cat ('refused ', $tag, ' at mono-ms=', [$mono-ms], ': port=', $port, ' host-pid=', $pid,
+                       ' kill-0=', $alive@code, [?if [= $alive@code '0'] [then ' (alive)'] [else ' (gone)']],
+                       ' lsof=[', [$out-of $lsof], '] stderr-tail=[', [$tail $errfile 12], ']')]]
+        [= $_w [$write $dir [$cat ('refused-', $tag, '.txt')] $txt]]
+    $txt]]

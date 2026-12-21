@@ -1,0 +1,30 @@
+[schema of=vocabulary mode=open]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Declared key vocabulary schema (composition spec §4.14; RULED: STREAM-1,
+# cx-private#1199 — items 1-3 of #1190).
+#
+# One `<name>.vocab.cxd` = one `[vocabulary …]` document: the (name, type,
+# meaning) of every key it declares. Keys are the shared rulers owned by no
+# feature; whoever publishes a vocabulary owns what its keys MEAN. It is
+# published as a package of kind=vocabulary (distribution spec §1.1), a
+# feature's `[key … from=pkg:<name>@<version>]` cites it, and a deployment
+# opts in by installing it into its `[vocabularies]` section — the host then
+# hands the document to `[$xap:compose]` as `{vocabularies: …}`.
+#
+# A released key is immutable across the vocabulary's versions: a version may
+# add keys, never change one's type or meaning (§4.14 item 5e).
+# ─────────────────────────────────────────────────────────────────────────────
+
+[vocabulary
+ [attr name::string    [req] [pattern '^[A-Za-z0-9][A-Za-z0-9._-]*$']]   # one segment, the §2 feature-name rule
+ [attr version::string [req]]
+ [elem summary [card "0..1"]]
+ [elem key     [card "1..*"]]]
+[type summary::string]
+
+[key
+ [attr name::string [req]]
+ [attr type::string [req]]    # a §4.6 field type: the type W2 compares and §4.14 item 5c holds registrations to
+ [elem meaning [card "1..1"]]]
+[type meaning::string]

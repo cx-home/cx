@@ -1,0 +1,18 @@
+[services
+  [doc [#
+The shop's order database: the official postgres image, pinned by tag to the libpq version
+devbox.json pins (18.6), as smoke/postgres. The inventory database is a sqlite file and needs no
+service.
+
+It runs `wal_level=logical`, the one setting log-based capture needs (cx-platform/sync §3.4.2: a
+logical replication slot decoded by pgoutput; the image's default `replica` refuses the slot), as
+cx-platform-db's real-server step starts its postgres. The image's max_replication_slots and
+max_wal_senders (10 each) already admit the one slot db-cdc makes.
+#]]
+  [service name=orders-db image=:todo port=5432
+    [args '-c wal_level=logical']
+    [env [var name=POSTGRES_USER value=shop] [var name=POSTGRES_DB value=shop]
+         [var name=POSTGRES_PASSWORD value='{password}']]
+    [ready 'pg_isready -q -h 127.0.0.1 -U shop -d shop']
+    [export name=CX_ORDERS_DB_URL value='postgres://shop:{password}@127.0.0.1:{port}/shop']]
+]

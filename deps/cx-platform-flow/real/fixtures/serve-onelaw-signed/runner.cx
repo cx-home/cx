@@ -1,0 +1,13 @@
+[runner name="onelaw-signed"
+  [journal url="file://@DIR@/j-serve"]
+  [docs url="file://@DIR@/flows"]
+  [env 'env.cx']
+  [ingress bind="127.0.0.1:@PORT@"]
+  [on kind=file glob="@DIR@/inbox/*.args" start="@ADDR@" as=@BINDER@]
+  [courier every=200ms]
+  [runtime
+    [secrets [provider name=ops kind=sealed path="@DIR@/ops.sealed" key-from="file:@DIR@/master.key"]]
+    [authz tenant=cx-flow
+      [delegation d-flow [tenant cx-flow] [from [principal operator]] [to [module 'cx-platform/flow']]
+        [capabilities [secrets:resolve]] [over 'handle:ops'] [assurance :t1] [signature s]]]]
+  [snapshots every=1 key='handle:ops/runner-key']]

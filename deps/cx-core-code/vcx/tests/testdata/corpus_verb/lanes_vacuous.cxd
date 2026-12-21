@@ -1,0 +1,30 @@
+[test-suite name=corpus-verb-lanes-vacuous ring=0
+
+ [# A lane case that checks nothing: corpus-verb-vacuous-002 is a `cx diff` pair
+    with no [expected-unified …] and no [expected-summary …], which the diff
+    runner would count as a pass having compared nothing (#1134). The verb
+    REFUSES the file by name, exit 2 (RULED: RS-31, D55c). #]
+
+ [case id=corpus-verb-vacuous-001 level=core
+  [tags corpus-verb diff]
+  [in-a [#
+[server host=localhost]
+#]]
+  [in-b [#
+[server host=localhost]
+#]]
+  [expected-summary [#
+no changes
+#]]
+ ]
+
+ [case id=corpus-verb-vacuous-002 level=core
+  [tags corpus-verb diff]
+  [in-a [#
+[server host=localhost]
+#]]
+  [in-b [#
+[server host=example.com]
+#]]
+ ]
+]

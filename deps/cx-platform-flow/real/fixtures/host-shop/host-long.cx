@@ -1,0 +1,30 @@
+# real/fixtures/host-shop/host-long.cx XAPDOC STOREDIR PORT TENANT — host.cx
+# held until its case says it is done, for a case whose work against the host
+# takes longer than host.cx's three seconds (ENQUEUE GUARD: 101 deliveries, 50
+# attach programs, 200 session acts — about 10 s on a quiet box).
+#
+# The host's life ends on an ORDER, not a clock (cx-platform-flow#48): a
+# twelve-second hold (cx-platform-flow#47) ended the host in the middle of
+# the case whenever the box ran slow — 503 'the embedded runner is not
+# booted', then Connection refused, on TRAIN 508 and 509. The hold is
+# 100 ms `[?sleep]` slices — the boot fiber's safepoint where the courier
+# fires, as host.cx's one sleep is — until the case has written `host.stop`
+# into this process's cwd AND twelve seconds have passed since boot (the old
+# hold, now a floor: a quiet box keeps the life it had). 3,000 slices are the
+# ceiling, so a host whose case died still ends.
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/time']
+[?def hold-until-stop impure ($t0 $n::int)
+  [?if [or [< $n 1] [and [$io:exists "host.stop"] [>= [- [$time:monotonic-now] $t0] 12000000000]]]
+    [then $n]
+    [else [?let [= $_w [?sleep 100ms]] [$hold-until-stop $t0 [- $n 1]]]]]]
+[?let [= $argv [$env:argv]]
+      [= $x [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//xap"]]]
+      [= $s [$store:open [$concat "file://" [$nth $argv 3]]]]
+      [= $rt [$xap:host $x {url: [$concat "http://127.0.0.1:" [$nth $argv 4]] store: $s block: false tenant: [$nth $argv 5]}]]
+      [= $t0 [$time:monotonic-now]]
+      [= $w [$hold-until-stop $t0 3000]]
+  $rt]

@@ -1,0 +1,35 @@
+[test-suite name=workbench ring=2
+  [doc [#
+Conformance for cx-platform/workbench — spec/workbench.md.
+
+The MVP is a design; the implementation's cases (one per verb and one per
+property, spec/workbench.md §10.3) land with it. Until then the corpus holds
+one smoke case, so `make check` grades something real and an empty corpus can
+never read as green (§10.1, §10.2).
+
+Every expected output was re-derived by RUNNING the program (cx <file>).
+#]]
+
+ [# The comment shape is frozen (§7.1): §5.1's example is the input, verbatim,
+    and the case reads back its head, its attribute names in order, and its one
+    body. A renamed, dropped or added attribute fails here. #]
+ [case id=wb-000-the-comment-shape level=core
+  [tags workbench comment shape smoke]
+  [title 'the §5.1 comment parses and carries exactly the frozen attributes and one wb:body']
+  [in-cx [#
+[wb:comment surface=1
+  on=sha2-256:2a63d766a79794b72128ad81e98136690800c1e1693dc45123725e96ee4e4880
+  doc=sha2-256:79a1f636e2150adb1dc432f45f35dde1d0041bd7292b872128739837877ea661
+  path=/2/1 author=ada time=2026-10-06T23:59:00Z
+  [wb:body 'The ship date contradicts the contract annex.']]
+#]]
+  [in-code [#
+[?let [= $c $doc]
+      [= $b $c/wb:body]
+  [list [$name $c] [?for [in $a [$attrs $c]] [yield $a@name]] [$count $b] $c@path]]
+#]]
+  [out-text [#
+[list 'wb:comment' 'surface' 'on' 'doc' 'path' 'author' 'time' 1 '/2/1']
+#]]
+ ]
+]

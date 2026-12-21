@@ -101,8 +101,14 @@
 # refusal — a forced view the source cannot carry — raised only by
 # code-diagram; its pins are diagram.cxd 035..038 (cd-view-refused), in
 # cx-core-code's corpus beside the module's source (cx-core-code#103).
+# CXER0219 (E_LIB_FETCH_FAILED, code.md §12.1.3) is a failed fetch of a
+# pinned library at load — it needs a cx.lock and a library source that
+# fails to fetch, which code.cxd's in-process runner cannot stage; its pin is
+# cx_lock_cli_test.v's test_library_fetch_that_fails_at_load_reads_cxer0219_not_cxer0210
+# (cx-core-code#357, the code; cx-core-code#366, this row).
 [?const CROSS-SUITE (
   [xs code='CXER0120' file='deps/cx-core-code/conformance/stdlib/cx.cxd'],
+  [xs code='CXER0219' file='deps/cx-core-code/vcx/tests/cx_lock_cli_test.v'],
   [xs code='CXER0273' file='deps/cx-core-code/vcx/tests/code_units_umbrella_test.v'],
   [xs code='CXER0275' file='deps/cx-platform-store/conformance/platform/store.cxd'],
   [xs code='CXER0282' file='deps/cx-core-code/conformance/stdlib/diagram.cxd'])]
@@ -137,6 +143,9 @@
 # check-code-fixtures red, priv 2026-10-12) or `program-code<n>-`; the rule takes
 # both, as it takes cx-private's bare number (STREAM-1).
 # the id, then the title the fixture name carries after one space (line 249)
+# `program-avg-ctx-` and `program-describe-` are the cx pivots cases of
+# cx-core-code#249 ([$avg] in context) and cx-core-code#255 ([$describe]),
+# landed with the core pin of train 127 (the gate read them unregistered).
 [?const CORE-ISSUE-RX '^program-(data|code)?[1-9][0-9]*-[a-z][a-z0-9-]*( [\\s\\S]*)?$']
 
 [?const PREFIX-MAP (
@@ -171,6 +180,15 @@ program-shadow- program-ophole-
 program-grant-default- program-prose-join- program-emit-
 program-gap program-lazy- program-distinct- program-construct- program-doc-
 program-core program-62- program-1839- program-1886- program-1838-
+program-avg-ctx- program-describe-
+# cx-core-code#450's six library-scope cases (lib-const-in-tuple-*, lib-bare-word-in-tuple-*):
+# a library def's (…) literal reads its module's [?const]; the gate read them unregistered on
+# TRAIN 591's assembly a61c49a43.
+lib-
+# The cx pivots stack (cx-core-code#250 [pivot-by], #251 [join], #252 [limit per-group], #259
+# column statistics, #260 group picks, #261 computed group keys, #264 unions), landed
+# with the core pin of train 129.
+program-pivot-by- program-join- program-limit-per-group- program-col-stat- program-group-pick- program-group-key-expr- program-union-
 #]],
   [prefixes level=resilience [#
 program-retry- program-timeout- program-cb- program-fallback-

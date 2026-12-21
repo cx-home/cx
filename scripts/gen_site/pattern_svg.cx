@@ -1,0 +1,479 @@
+# scripts/gen_site/pattern_svg.cx — the pattern figures, rendered from the
+# registries (cx-private#2178).
+#
+# Seven figures that say what CX is, one idea each. The mark they share is a
+# disc in two interlocking halves — data the light half, code the dark half,
+# each holding a dot of the other — because a CX program is a CX document.
+#
+#   transform  the hero: data in, transform, data out
+#   chain      each output is the next input
+#   sizes      the same pattern at every size: what ships, and what you write
+#   allowed    code runs only when allowed, and reaches only what it is granted
+#   agent      an agent writes a document, not an action
+#   ways       one source, two ways to run: interpreted and native
+#   ships      what ships: every library by purpose, every platform component
+#
+# Nothing a figure NAMES or COUNTS is spelled here. The library and platform
+# rows are registry/modules.cxd's, read through ring_svg.cx's row helpers (the
+# rows the ring figure and the landing's counts read); the purpose groups are
+# registry/library-purposes.cxd's; the three grants the `allowed` figure marks
+# are held to the capability flags the security spec names. Colours are read
+# from scripts/gen_guide/style.css's tokens through ring_svg.cx, never spelled.
+#
+# Consumers: guide_build.cx inlines a figure wherever a page carries a
+# [figure name=<one of the seven>] block.
+#
+# Run (from the repository root):
+#   cx --allow-read scripts/gen_site/pattern_svg.cx NAME      the figure on stdout
+#   cx --allow-read scripts/gen_site/pattern_svg.cx --check   the self-test:
+#        every shipped Ring 1 library is in exactly one purpose group and no
+#        group names a library the registry does not ship; `ships` draws one
+#        entry per library and per platform row; each grant `allowed` marks
+#        is a capability flag of the security spec; no figure carries an
+#        attribute value that is a constant's name or an un-evaluated form
+#   (or: make ring-svg-check, which runs every figure self-test)
+#
+# Exit: 0 green; 1 a missing colour token, an unknown figure name, or a
+# self-test miss.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/xml'     as=xml]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/math'    as=math]
+[?lib 'cx-stdlib/fp'      as=fp]
+[?lib 'cx-stdlib/map'     as=map]
+[?lib 'cx-stdlib/strings' as=strings]
+
+# The ring figure's token reader, row helpers, themer and attribute guard.
+[?lib './scripts/gen_site/ring_svg.cx' as=rs]
+
+[?const PURPOSES "registry/library-purposes.cxd"]
+[?const SECURITY "deps/cx-core-code/spec/03-approved/core/security.md"]
+[?const SERIF "Newsreader, Georgia, Times New Roman, serif"]
+[?const NAMES ("transform", "chain", "sizes", "allowed", "agent", "ways", "ships")]
+# The three grants the `allowed` figure marks on its ring. Each must be a
+# capability flag (--allow-<name>) of the security spec; --check holds that.
+[?const GRANTS ("read", "net", "env")]
+
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+[?def die scope=public impure ($s)
+  [?let [= $_ [$cry [$concat "pattern_svg: " $s]]] [$env:exit 1]]]
+
+[?def member scope=public ($seq $x)
+  [> [$count [?for [in $y $seq] [where [= $y $x]] [yield 1]]] 0]]
+
+[?def serif scope=public () SERIF]
+[?def names scope=public () NAMES]
+[?def grants scope=public () GRANTS]
+
+# ── the rows ────────────────────────────────────────────────────────────
+
+# purpose-rows: the purpose groups, in the file's order.
+[?def purpose-rows scope=public impure ()
+  [?for [in $p [$cx:parse [$io:read-file PURPOSES]]//purpose] [yield $p]]]
+
+[?def libs-of scope=public ($p) [$strings:split-whitespace [$rs:attr $p "libs" ""]]]
+
+# library-names: the shipped Ring 1 libraries (ring_svg.cx's ring1-rows).
+[?def library-names scope=public impure ()
+  [?for [in $m [$rs:ring1-rows]] [yield [$string $m@name]]]]
+
+# shown-row: a platform row a reader can use — a module or a database
+# backend that ships; a planned row, a test suite and a design row are not.
+[?def shown-row scope=public ($m)
+  [and [not [$rs:is-planned $m]]
+       [$member ("module", "backend") [$rs:attr $m "kind" "module"]]]]
+
+# component-name: a platform repository's short name ("cx-platform-store" → "store").
+[?def component-name scope=public ($repo) [$strings:replace $repo "cx-platform-" ""]]
+
+# page-of: the guide page of a registry row, or "" when it has none — a
+# library page is rendered from the row's bundled source, so a row with no
+# source file has no page to link.
+[?def page-of scope=public impure ($m)
+  [?let [= $src [$rs:attr $m "source" ""]]
+    [?if [and [$strings:ends-with $src ".cx"] [$io:is-file $src]]
+      [then [$concat "lib-" [$string $m@name] ".html"]]
+      [else ""]]]]
+
+[?def module-row scope=public impure ($name)
+  [?let [= $hits [?for [in $m [$rs:module-rows]] [where [= [$string $m@name] $name]] [yield $m]]]
+    [?if [$empty $hits] [then [$die [$concat "no [module name=" $name "] row in registry/modules.cxd"]]]
+      [else [$first $hits]]]]]
+
+# ── the palette ─────────────────────────────────────────────────────────
+
+[?def pal scope=public impure ()
+  [?let [= $t [$rs:tokens]]
+    {ink: [$rs:tok $t "ink"], accent: [$rs:tok $t "accent"], panel: [$rs:tok $t "paper-panel"],
+     paper: [$rs:tok $t "paper"], muted: [$rs:tok $t "muted"], faint: [$rs:tok $t "faint"]}]]
+
+[?def ink    scope=public ($p) [$map:get $p "ink"]]
+[?def accent scope=public ($p) [$map:get $p "accent"]]
+[?def panel  scope=public ($p) [$map:get $p "panel"]]
+[?def paper  scope=public ($p) [$map:get $p "paper"]]
+[?def muted  scope=public ($p) [$map:get $p "muted"]]
+
+# ── the marks ───────────────────────────────────────────────────────────
+
+[?def n scope=public ($v) [$rs:fx $v]]
+
+# half-path: the light half of the disc at ($x, $y), radius $r — the left
+# half, less the upper lobe, plus the lower lobe.
+[?def half-path scope=public ($x $y $r)
+  [?let [= $h [/ $r 2.0e0]]
+    [$concat "M" [$n $x] " " [$n [- $y $r]]
+             " A" [$n $r] " " [$n $r] " 0 0 0 " [$n $x] " " [$n [+ $y $r]]
+             " A" [$n $h] " " [$n $h] " 0 0 0 " [$n $x] " " [$n $y]
+             " A" [$n $h] " " [$n $h] " 0 0 1 " [$n $x] " " [$n [- $y $r]] " Z"]]]
+
+# yin: the mark — data the light half, code the $dark half, a dot of each in
+# the other.
+[?def yin scope=public ($p $x $y $r $dark $width)
+  [?let [= $h [/ $r 2.0e0]]
+        [= $d [/ $r 8.0e0]]
+    [g class="pf-mark"
+      [circle cx=[$n $x] cy=[$n $y] r=[$n $r] fill=$dark stroke=$dark stroke-width=$width]
+      [path d=[$half-path $x $y $r] fill=[$panel $p] stroke=$dark stroke-width=$width]
+      [circle cx=[$n $x] cy=[$n [- $y $h]] r=[$n $d] fill=[$panel $p]]
+      [circle cx=[$n $x] cy=[$n [+ $y $h]] r=[$n $d] fill=$dark]]]]
+
+# doc: a document — the drawing of any piece of data. $dash "" draws a solid
+# edge; a dash pattern draws a draft.
+[?def doc scope=public ($p $x $y $dash)
+  [g class="pf-doc"
+    [rect x=[$n [- $x 16]] y=[$n [- $y 20]] width="32" height="40" fill=[$panel $p] stroke=[$ink $p] stroke-width="1.2" stroke-dasharray=$dash]
+    [?for [in $i [$range 0 2]]
+      [yield [line x1=[$n [- $x 9]] y1=[$n [+ [- $y 9] [* $i 9]]] x2=[$n [+ $x 9]] y2=[$n [+ [- $y 9] [* $i 9]]]
+                   stroke=[$ink $p] stroke-width="0.8"]]]]]
+
+[?def marker-id scope=public ($fig) [$concat "pf-arr-" $fig]]
+
+[?def arrow-defs scope=public ($p $fig)
+  [defs
+    [marker id=[$marker-id $fig] markerWidth="9" markerHeight="9" refX="7" refY="3" orient="auto"
+      [path d="M0,0 L7,3 L0,6 z" fill=[$accent $p]]]]]
+
+[?def arrow scope=public ($p $fig $x1 $y $x2)
+  [line x1=[$n $x1] y1=[$n $y] x2=[$n $x2] y2=[$n $y] stroke=[$accent $p] stroke-width="1.6"
+        marker-end=[$concat "url(#" [$marker-id $fig] ")"]]]
+
+[?def mono scope=public ($x $y $s $size $fill $anchor $weight $spacing)
+  [text x=[$n $x] y=[$n $y] text-anchor=$anchor font-family=[$rs:font] font-size=$size
+        font-weight=$weight letter-spacing=$spacing fill=$fill $s]]
+
+[?def label scope=public ($x $y $s $fill) [$mono $x $y $s "11" $fill "middle" "600" "1.2"]]
+
+[?def prose scope=public ($x $y $s $size $fill $anchor)
+  [text x=[$n $x] y=[$n $y] text-anchor=$anchor font-family=[$serif] font-size=$size fill=$fill $s]]
+
+[?def sheet scope=public ($top $h $aria $kids)
+  [svg viewBox=[$concat "0 " [$string $top] " 720 " [$string $h]] xmlns="http://www.w3.org/2000/svg" role="img" aria-label=$aria
+    [?splice $kids]]]
+
+# ── 1. transform — the hero ─────────────────────────────────────────────
+
+[?def fig-transform scope=public impure ()
+  [?let [= $p [$pal]]
+    [$sheet 0 440 "Data in, transform, data out. Data and code are two halves of one form."
+      ([$arrow-defs $p "transform"],
+       [line x1="360" y1="40" x2="360" y2="400" stroke=[$ink $p] stroke-width="0.5" stroke-dasharray="14 4 2 4" opacity="0.35"],
+       [line x1="40" y1="220" x2="680" y2="220" stroke=[$ink $p] stroke-width="0.5" stroke-dasharray="14 4 2 4" opacity="0.35"],
+       [circle cx="360" cy="220" r="150" fill="none" stroke=[$ink $p] stroke-width="0.8" stroke-dasharray="4 5" opacity="0.7"],
+       [$yin $p 360 220 120 [$ink $p] "1.6"],
+       [$mono 292 232 "DATA" "20" [$ink $p] "middle" "600" "4"],
+       [$mono 430 222 "CODE" "20" [$paper $p] "middle" "600" "4"],
+       [$arrow $p "transform" 60 220 200],
+       [$mono 130 204 "DATA IN" "15" [$accent $p] "middle" "500" "2"],
+       [$arrow $p "transform" 520 220 660],
+       [$mono 590 204 "DATA OUT" "15" [$accent $p] "middle" "500" "2"],
+       [$mono 360 420 "TRANSFORM" "19" [$accent $p] "middle" "600" "8"])]]]
+
+# ── 2. chain — each output is the next input ────────────────────────────
+
+[?def fig-chain scope=public impure ()
+  [?let [= $p [$pal]]
+        [= $xs (60, 160, 260, 360, 460, 560, 660)]
+    [$sheet 85 112 "A document goes through a library, a platform component and your code; each output is the next input."
+      ([$arrow-defs $p "chain"],
+       [g [?for [in $i [$range 1 7]]
+            [= $x [$nth $xs $i]]
+            [= $is-doc [= [% $i 2] 1]]
+            [yield [g
+              [?splice [?if $is-doc [then ([$doc $p $x 125 ""],)] [else ([$yin $p $x 125 30 [$ink $p] "1.2"],)]]]
+              [?splice [?if [< $i 7]
+                [then ([$arrow $p "chain" [+ $x [?if $is-doc [then 22] [else 36]]] 125
+                                         [- [$nth $xs [+ $i 1]] [?if $is-doc [then 38] [else 24]]]],)]
+                [else ()]]]]]]],
+       [$label 160 180 "A LIBRARY" [$ink $p]],
+       [$label 360 180 "A PLATFORM COMPONENT" [$ink $p]],
+       [$label 560 180 "YOUR CODE" [$ink $p]])]]]
+
+# ── 3. sizes — the same pattern at every size ───────────────────────────
+
+[?def fig-sizes scope=public impure ()
+  [?let [= $p [$pal]]
+        [= $comps [?for [in $c [$rs:platform-repos]] [yield [$component-name [$string $c@repo]]]]]
+        [= $shown [?for [in $i [$range 1 [$math:min 4 [$count $comps]]]] [yield [$nth $comps $i]]]]
+        [= $more [- [$count $comps] [$count $shown]]]
+        [= $names [?for [in $part (("libraries",), $shown)] [in $x $part] [yield $x]]]
+        [= $yours ("LIBRARY", "COMPONENT", "PLATFORM", "SOLUTION")]
+        [= $yx (240, 345, 465, 605)]
+        [= $yr (13, 19, 26, 34)]
+    [$sheet 54 204 "What ships with CX and what you write have the same form, from a library to a whole solution."
+      ([$mono 40 92 "SHIPPED WITH CX" "12" [$ink $p] "start" "600" "1.6"],
+       [g [?for [in $i [$range 1 [$count $names]]]
+            [= $x [+ 240 [* [- $i 1] 88]]]
+            [yield [g [$yin $p $x 86 22 [$ink $p] "1.2"]
+                      [$label $x 128 [$strings:upper [$nth $names $i]] [$ink $p]]]]]],
+       [?splice [?if [> $more 0]
+         [then ([$label [+ 240 [* [$count $names] 88]] 90 [$concat "+ " [$string $more] " MORE"] [$muted $p]],)]
+         [else ()]]],
+       [line x1="40" y1="146" x2="680" y2="146" stroke=[$ink $p] stroke-width="0.5" stroke-dasharray="14 4 2 4" opacity="0.35"],
+       [$mono 40 200 "WRITTEN BY YOU" "12" [$accent $p] "start" "600" "1.6"],
+       [g [?for [in $i [$range 1 4]]
+            [= $r [$nth $yr $i]]
+            [yield [g [$yin $p [$nth $yx $i] [- 228 $r] $r [$accent $p] "1.2"]
+                      [$label [$nth $yx $i] 246 [$nth $yours $i] [$accent $p]]]]]])]]]
+
+# ── 4. allowed — code runs only when allowed ────────────────────────────
+
+# grant-marks: the grants as marks on a ring of radius $r about ($x, $y);
+# $named draws each grant's name beside its mark.
+[?def grant-marks scope=public ($p $x $y $r $named)
+  [?let [= $at (-90.0e0, -28.0e0, 152.0e0)]
+        [= $dx (0, 9, -9)]
+        [= $dy (-9, 3, 3)]
+        [= $anchor ("middle", "start", "end")]
+    [g class="pf-grants"
+      [circle cx=[$n $x] cy=[$n $y] r=[$n $r] fill="none" stroke=[$accent $p] stroke-width="1.2" stroke-dasharray="4 5"]
+      [?for [in $i [$range 1 [$count [$grants]]]]
+        [= $rad [$rs:deg-to-rad [$nth $at $i]]]
+        [= $gx [+ $x [* $r [$math:cos $rad]]]]
+        [= $gy [+ $y [* $r [$math:sin $rad]]]]
+        [yield [g class="pf-grant"
+          [circle cx=[$n $gx] cy=[$n $gy] r="3.5" fill=[$accent $p]]
+          [?splice [?if $named
+            [then ([$mono [+ $gx [$nth $dx $i]] [+ $gy [$nth $dy $i]] [$strings:upper [$nth [$grants] $i]]
+                          "11" [$accent $p] [$nth $anchor $i] "500" "1.2"],)]
+            [else ()]]]]]]]]]
+
+[?def fig-allowed scope=public impure ()
+  [?let [= $p [$pal]]
+    [$sheet 40 186 "Data alone cannot run. Code runs when it is allowed, and reaches only what it is granted."
+      ([$arrow-defs $p "allowed"],
+       [circle cx="140" cy="122" r="44" fill="none" stroke=[$ink $p] stroke-width="0.8" stroke-dasharray="4 5" opacity="0.6"],
+       [path d=[$half-path 140 122 44] fill=[$panel $p] stroke=[$ink $p] stroke-width="1.2"],
+       [$label 140 196 "DATA ALONE" [$ink $p]],
+       [$prose 140 214 "safe to read; cannot run" "14" [$muted $p] "middle"],
+       [$arrow $p "allowed" 200 122 292],
+       [$yin $p 360 122 44 [$ink $p] "1.2"],
+       [$label 360 196 "CODE ALLOWED" [$ink $p]],
+       [$prose 360 214 "runs; nothing is granted yet" "14" [$muted $p] "middle"],
+       [$arrow $p "allowed" 420 122 500],
+       [$grant-marks $p 580 122 58 true],
+       [$yin $p 580 122 44 [$ink $p] "1.2"],
+       [$label 580 196 "GRANTED" [$accent $p]],
+       [$prose 580 214 "reaches only what it is given" "14" [$muted $p] "middle"])]]]
+
+# ── 5. agent — an agent writes a document, not an action ────────────────
+
+[?def gate scope=public ($p $x $y)
+  [g class="pf-gate"
+    [line x1=[$n $x] y1=[$n [- $y 42]] x2=[$n $x] y2=[$n [+ $y 42]] stroke=[$ink $p] stroke-width="2.2"]
+    [circle cx=[$n $x] cy=[$n $y] r="7" fill=[$paper $p] stroke=[$ink $p] stroke-width="1.6"]]]
+
+[?def fig-agent scope=public impure ()
+  [?let [= $p [$pal]]
+    [$sheet 78 150 "An agent proposes a draft document. It is checked and then allowed before it runs, and it runs with only what it is granted."
+      ([$arrow-defs $p "agent"],
+       [$yin $p 60 135 20 [$ink $p] "1.2"],
+       [$label 60 200 "AN AGENT" [$ink $p]],
+       [$prose 60 217 "proposes" "14" [$muted $p] "middle"],
+       [$arrow $p "agent" 86 135 158],
+       [$doc $p 180 135 "4 3"],
+       [$label 180 200 "A DRAFT" [$ink $p]],
+       [$prose 180 217 "a document; cannot run" "14" [$muted $p] "middle"],
+       [$arrow $p "agent" 204 135 318],
+       [$gate $p 330 135],
+       [$label 330 200 "CHECKED" [$ink $p]],
+       [$prose 330 217 "read and validated" "14" [$muted $p] "middle"],
+       [$arrow $p "agent" 342 135 458],
+       [$gate $p 470 135],
+       [$label 470 200 "ALLOWED" [$accent $p]],
+       [$prose 470 217 "by you or your rules" "14" [$muted $p] "middle"],
+       [$arrow $p "agent" 482 135 566],
+       [$grant-marks $p 620 135 46 false],
+       [$yin $p 620 135 32 [$ink $p] "1.2"],
+       [$label 620 200 "RUNS, GRANTED" [$accent $p]],
+       [$prose 620 217 "only what it is given" "14" [$muted $p] "middle"])]]]
+
+# ── 6. ways — one source, two ways to run ───────────────────────────────
+
+[?def way scope=public ($p $y $name $what)
+  [g class="pf-way"
+    [path d=[$concat "M112 140 L150 " [$n $y] " L528 " [$n $y]] fill="none" stroke=[$accent $p] stroke-width="1.6"
+          marker-end=[$concat "url(#" [$marker-id "ways"] ")"]]
+    [$doc $p 556 $y ""]
+    [$label 335 [- $y 10] $name [$ink $p]]
+    [$prose 335 [+ $y 19] $what "14" [$muted $p] "middle"]]]
+
+[?def fig-ways scope=public impure ()
+  [?let [= $p [$pal]]
+    [$sheet 76 128 "One program runs interpreted or built native, and the answers are the same both ways."
+      ([$arrow-defs $p "ways"],
+       [$doc $p 90 140 ""],
+       [$label 90 192 "A PROGRAM" [$ink $p]],
+       [$way $p 105 "INTERPRETED" "no build; change a line and run it again"],
+       [$way $p 175 "NATIVE" "one executable, built to ship"],
+       [$mono 556 147 "=" "18" [$accent $p] "middle" "600" "0"],
+       [$mono 590 144 "SAME ANSWERS" "11" [$ink $p] "start" "600" "1.2"])]]]
+
+# ── 7. ships — what ships, as page text ─────────────────────────────────
+
+# The one figure that is not a drawing: 66 names in an SVG are too small to
+# read on a phone, so it is a block of the page's own text in a grid that the
+# stylesheet reflows (style.css, .pf-ships). Every name is a link where its
+# page exists.
+
+[?def name-item scope=public impure ($m)
+  [?let [= $page [$page-of $m]]
+        [= $name [$string $m@name]]
+    [?if [= $page ""]
+      [then [li [span class="pf-lib" $name]]]
+      [else [li [a class="pf-lib" href=$page $name]]]]]]
+
+[?def ships-libraries scope=public impure ()
+  [?for [in $g [$purpose-rows]]
+    [yield [div class="pf-group"
+      [h4 [$string $g@name]]
+      [ul [?for [in $l [$libs-of $g]] [yield [$name-item [$module-row $l]]]]]]]]]
+
+[?def ships-components scope=public impure ()
+  [?for [in $c [$rs:platform-repos]]
+    [= $repo [$string $c@repo]]
+    [= $rows [?for [in $m $c/*] [where [$shown-row $m]] [yield $m]]]
+    [yield [div class="pf-group pf-component"
+      [h4 [a href=[$concat "repo-" $repo ".html"] [$component-name $repo]]]
+      [ul [?for [in $m $rows] [yield [$name-item $m]]]]]]]]
+
+[?def fig-ships scope=public impure ()
+  [?let [= $p [$pal]]
+        [= $nlibs [$count [$library-names]]]
+        [= $ncomps [$count [$rs:platform-repos]]]
+    [div class="pf-ships"
+      [div class="pf-ships-head"
+        [svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" [$yin $p 20 20 14 [$ink $p] "1.2"]]
+        [h3 [$concat [$string $nlibs] " libraries"]]
+        [p "They come with the language."]]
+      [div class="pf-grid pf-grid-libs" [?splice [$ships-libraries]]]
+      [div class="pf-ships-head"
+        [svg viewBox="0 0 40 40" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"
+          [circle cx="20" cy="20" r="18" fill="none" stroke=[$accent $p] stroke-width="1" stroke-dasharray="3 3"]
+          [$yin $p 20 20 12 [$ink $p] "1.2"]]
+        [h3 [$concat [$string $ncomps] " platform components"]]
+        [p "Each one is granted only what it needs."]]
+      [div class="pf-grid pf-grid-components" [?splice [$ships-components]]]]]]
+
+# ── the words beside a figure ───────────────────────────────────────────
+
+# title-of / caption-of: the line above a figure and the sentence under it.
+# They are the page's own text, not drawn in the figure, so they are read at
+# the page's size on a phone.
+[?def title-of scope=public ($name)
+  [?match $name
+    [case "chain"   "Each output is the next input"]
+    [case "sizes"   "The same pattern at every size"]
+    [case "allowed" "Code runs only when allowed"]
+    [case "agent"   "An agent writes a document, not an action"]
+    [case "ways"    "One source, two ways to run"]
+    [case "ships"   "What ships"]
+    [else ""]]]
+
+[?def caption-of scope=public ($name)
+  [?match $name
+    [case "chain"   "Every piece is a transform. The output of one is the input of the next."]
+    [case "sizes"   "What you write has the same form, and the same standing, as what ships."]
+    [case "allowed" "Data alone cannot run. Code runs when it is allowed, and reaches only what it is granted."]
+    [case "agent"   "What an agent writes is data. It is checked like any data, and runs only when you allow it."]
+    [case "ways"    "Run it interpreted while you work; build it native to ship. The answers are the same both ways."]
+    [case "ships"   "Every name with a page is a link to it. Drawn from the registry when this page was built."]
+    [else ""]]]
+
+# ── emit ────────────────────────────────────────────────────────────────
+
+[?def figure-tree scope=public impure ($name)
+  [?match $name
+    [case "transform" [$fig-transform]]
+    [case "chain"     [$fig-chain]]
+    [case "sizes"     [$fig-sizes]]
+    [case "allowed"   [$fig-allowed]]
+    [case "agent"     [$fig-agent]]
+    [case "ways"      [$fig-ways]]
+    [case "ships"     [$fig-ships]]
+    [else [$die [$concat "no figure named " $name " (the figures: " [$strings:join NAMES ", "] ")"]]]]]
+
+# pattern-figure: the figure as a string of markup, following the page's
+# theme (ring_svg.cx's themed), with [$xml:emit]'s empty-name tags stripped
+# the way the ring figure strips them.
+[?def pattern-figure scope=public impure ($name)
+  [$rs:themed [$re:replace [$re:compile " cx:attr-types=\"[^\"]*\""]
+    [$strings:replace [$strings:replace [$xml:emit [$figure-tree $name]] "<>" ""] "</>" ""] ""]]]
+
+# ── self-test ───────────────────────────────────────────────────────────
+
+[?def check-all scope=public impure ()
+  [?let [= $libs [$library-names]]
+        [= $grouped [?for [in $g [$purpose-rows]] [in $l [$libs-of $g]] [yield $l]]]
+        [= $ungrouped [?for [in $l $libs] [where [not [$member $grouped $l]]] [yield $l]]]
+        [= $unknown [?for [in $l $grouped] [where [not [$member $libs $l]]] [yield $l]]]
+        [= $twice [?for [in $l $libs]
+                    [where [> [$count [?for [in $x $grouped] [where [= $x $l]] [yield 1]]] 1]]
+                    [yield $l]]]
+        [= $_u [?if [$empty $ungrouped] [then 0]
+                 [else [$die [$concat "a shipped Ring 1 library in no purpose group of " PURPOSES ": "
+                                      [$strings:join $ungrouped " "]]]]]]
+        [= $_k [?if [$empty $unknown] [then 0]
+                 [else [$die [$concat PURPOSES " names a library registry/modules.cxd does not ship in Ring 1: "
+                                      [$strings:join $unknown " "]]]]]]
+        [= $_t [?if [$empty $twice] [then 0]
+                 [else [$die [$concat "a library in two purpose groups of " PURPOSES ": "
+                                      [$strings:join $twice " "]]]]]]
+        [; the grants `allowed` marks are capability flags the security spec names ]
+        [= $spec [$io:read-file SECURITY]]
+        [= $nogrant [?for [in $g GRANTS] [where [not [$strings:contains $spec [$concat "--allow-" $g]]]] [yield $g]]]
+        [= $_g [?if [$empty $nogrant] [then 0]
+                 [else [$die [$concat "a grant the allowed figure marks is not a capability flag of " SECURITY ": "
+                                      [$strings:join $nogrant " "]]]]]]
+        [; `ships` draws one entry per library and one per shown platform row ]
+        [= $ships [$pattern-figure "ships"]]
+        [= $drawn [$count [$re:find-all [$re:compile "class=\"pf-lib\""] $ships]]]
+        [= $rows [$count [?for [in $c [$rs:platform-repos]] [in $m $c/*] [where [$shown-row $m]] [yield 1]]]]
+        [= $want [+ [$count $libs] $rows]]
+        [= $_d [?if [= $drawn $want] [then 0]
+                 [else [$die [$concat "the ships figure draws " [$string $drawn] " names; the registries declare "
+                                      [$string [$count $libs]] " libraries and " [$string $rows] " platform rows"]]]]]
+        [; the attribute guard (#1708) over every figure, against this file's and
+           ring_svg.cx's constants ]
+        [= $src [$concat [$io:read-file "scripts/gen_site/pattern_svg.cx"] "\n" [$io:read-file "scripts/gen_site/ring_svg.cx"]]]
+        [= $bare [?for [in $f NAMES]
+                   [= $hits [$rs:unevaluated-attrs [$pattern-figure $f] $src]]
+                   [where [not [$empty $hits]]]
+                   [yield [$concat $f " (" [$strings:join $hits ", "] ")"]]]]
+        [= $_b [?if [$empty $bare] [then 0]
+                 [else [$die [$concat "an attribute value that is a constant's name or an un-evaluated form in: "
+                                      [$strings:join $bare " "]]]]]]
+    [$say [$concat "pattern-svg-check: " [$string [$count NAMES]] " figures; " [$string [$count $libs]]
+                   " libraries, each in exactly one of " [$string [$count [$purpose-rows]]] " purpose groups; ships draws "
+                   [$string $drawn] " names (" [$string [$count $libs]] " libraries + " [$string $rows]
+                   " platform rows); the allowed figure's grants are the security spec's flags"]]]]
+
+[?let [= $argv [$env:argv]]
+  [?if [$member $argv "--check"]
+    [then [?let [= $_c [$check-all]] [$env:exit 0]]]
+    [else [?if [< [$count $argv] 2]
+      [then [$die [$concat "name a figure (" [$strings:join NAMES ", "] "), or --check"]]]
+      [else [?let [= $_p [$say [$pattern-figure [$nth $argv 2]]]] [$env:exit 0]]]]]]]

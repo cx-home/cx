@@ -1,0 +1,27 @@
+# archetypes/features/quotes.cx — the `quotes/…` acts the flow archetypes bind (flow.md §4.29).
+# A STAND-IN for the standard feature set's quotes verbs: the set is authored and
+# published elsewhere (xap_feature_distribution_market.md §9 item 10), so the
+# archetypes are graded here against this act surface — the same names, fields
+# and [compensates]/[idempotent] declarations a tenant's composed grammar
+# carries. Each act answers its record; nothing here reaches a real system.
+
+[?def issue scope=public impure [effects [write]] [compensates withdraw] [returns element]
+  ($quote::string $account::string $amount::decimal)
+  [issued quote=$quote account=$account amount=$amount]]
+
+[?def withdraw scope=public impure [effects [write]] [returns element]
+  ($quote::string $account::string $amount::decimal)
+  [withdrawn quote=$quote]]
+
+[?def accept scope=public impure [effects [write]] [compensates reopen] [returns element]
+  ($quote::string $acceptance::any=null)
+  [accepted quote=$quote acceptance=$acceptance]]
+
+[?def reopen scope=public impure [effects [write]] [returns element]
+  ($quote::string $acceptance::any=null)
+  [reopened quote=$quote]]
+
+[fn-doc name=issue scope=public purity=impure [summary """Issue a priced quote to an account; compensated by withdraw."""]]
+[fn-doc name=withdraw scope=public purity=impure [summary """Withdraw an issued quote (the compensator of quotes/issue)."""]]
+[fn-doc name=accept scope=public purity=impure [summary """Record the customer acceptance of a quote; the performer supplies acceptance. Compensated by reopen."""]]
+[fn-doc name=reopen scope=public purity=impure [summary """Reopen an accepted quote (the compensator of quotes/accept)."""]]

@@ -1,0 +1,12 @@
+# scenario/place.cx — place-order, the one ACT verb: the service answers a
+# soap:Client Fault behind the 500 the SOAP 1.1 binding mandates. The FAULT
+# classifies, not the 500: not retryable, so the kit's retry envelope sends it
+# ONCE however many attempts the deployment allows (§3.12.3, §3.12.8 class 6),
+# and the 500 is kept on the err beside it.
+[?lib '../legacy-soap.cx' as=ls]
+[?lib '../mock/soap-host.cx' as=sh]
+[?let [= $h [$sh:host '..' './var' 'http://127.0.0.1:8841']]
+      [= $r [$ls:apply 'legacy-soap/place-order' [do 'legacy-soap/place-order' [customer 'c-77'] [sku 'anvil']] $h]]
+  [?match $r
+    [case [err @code=$c @retryable=$x @status=$s] [place refused=[$string $c] retryable=[$string $x] status=[$string $s]]]
+    [else [place answered=$r@state]]]]

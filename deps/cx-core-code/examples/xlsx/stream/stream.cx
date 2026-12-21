@@ -1,0 +1,42 @@
+[; examples/xlsx/stream/stream.cx — a sheet larger than you would hold: written a
+   row at a time through the streaming writer and read back a row at a time
+   through rows, holding one row in hand (spec/03-approved/stdlib/xlsx.md §3.3, §3.4).
+
+   The program writes orders.xlsx beside itself and answers a map of what it wrote
+   and read, which cx prints.
+   Run: cx --allow-read --allow-write stream.cx [ROWS]   (default 100000) ]
+
+[?lib 'cx-stdlib/xlsx'    as=xlsx]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/time'    as=time]
+[?lib 'cx-stdlib/strings' as=str]
+
+[; write-rows — n rows after a header, one write-row each; the handle is the
+   caller's to close after finish ]
+[?def write-rows impure ($path $n)
+  [?let [= $h    [$io:open $path "w"]]
+        [= $w    [$xlsx:writer $h]]
+        [= $s    [$xlsx:write-sheet-with-opts $w 'Orders' {columns: ({min: 1, max: 1, width: 10.0})}]]
+        [= $hdr  [$xlsx:write-row $w ['id', 'amount', 'label', 'when', 'ok']]]
+        [= $rows [?for [in $i [$range 1 $n]]
+                   [yield [$xlsx:write-row $w [$i, [* $i 1.25], [?str "item-{[% $i 1000]}"], [$time:add-days 2020-01-01 [% $i 3650]], [= [% $i 2] 0]]]]]]
+        [= $c    [$count $rows]]
+        [= $f    [$xlsx:finish $w]]
+        [= $cl   [$io:close $h]]
+    $c]]
+
+[; read-rows — a fold over the sheet as records keyed by the header, one row in
+   hand at a time ]
+[?def read-rows impure ($path)
+  [?reduce [$xlsx:rows-with-opts [$io:open $path "r"] 'Orders' {shape: :records}]
+           [using [?fn ($acc $r) {rows: [+ $acc/rows 1], amount: [+ $acc/amount $r/amount], ok: [+ $acc/ok [?if $r/ok [then 1] [else 0]]]}]]
+           [init {rows: 0, amount: 0.0e0, ok: 0}]]]
+
+[?let [= $argv  [$env:argv]]
+      [= $n     [?if [> [$count $argv] 1] [then [$str:to-int [$nth $argv 2]]] [else 100000]]]
+      [= $path  'orders.xlsx']
+      [= $wrote [$write-rows $path $n]]
+      [= $sum   [$read-rows $path]]
+      [= $first [?for [in $r [$xlsx:rows [$io:open $path "r"] 1]] [take 3] [yield $r]]]
+  {wrote: $wrote, file: $path, file-bytes: [$io:size $path], read: $sum, first-rows: $first}]

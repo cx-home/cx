@@ -1,0 +1,28 @@
+[; pi-digits — Gibbons' unbounded spigot over exact integers: each term folds the next fraction
+   of the series into a numerator, an accumulator and a denominator (bigint is built in, where
+   the game's Python entries reach for gmpy2), and a digit is ready when the integer part of
+   (3 num + acc) / den and of (4 num + acc) / den agree; emitting it takes it out of the
+   accumulator and scales by ten. The digits print ten to a line, each line followed by a tab,
+   a colon and the count so far; a short last line is padded with spaces. ]
+
+[?lib 'cx-stdlib/strings' as=str]
+
+[; the first N digits of pi, as one string ]
+[?def digits ($n)
+  [?loop [= $k 0] [= $acc [cast 0 :bigint]] [= $den [cast 1 :bigint]] [= $num [cast 1 :bigint]] [= $out '']
+    [?if [= [$str:length $out] $n]
+      [then [break $out]]
+      [else [?let [= $k [+ $k 1]]
+                  [= $odd [+ [* 2 $k] 1]]
+                  [= $acc [* [+ $acc [* 2 $num]] $odd]]
+                  [= $den [* $den $odd]]
+                  [= $num [* $num $k]]
+                  [= $d [?if [> $num $acc] [then -1] [else [$idiv [+ [* 3 $num] $acc] $den]]]]
+              [?if [or [< $d 0] [!= $d [$idiv [+ [* 4 $num] $acc] $den]]]
+                [then [continue $k $acc $den $num $out]]
+                [else [continue $k [* [- $acc [* $den $d]] 10] $den [* $num 10] [$concat $out [$string $d]]]]]]]]]]
+
+[?def main scope=public ($n)
+  [$str:join [?for [in ($i, $ten) [?enumerate [?chunks 10 [$str:split [$digits $n] '']]]]
+               [yield [?str "{[$str:pad-end [$str:join $ten ''] 10 ' ']}\t:{[$min ([* $i 10], $n)]}\n"]]]
+             '']]

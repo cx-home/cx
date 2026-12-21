@@ -1,0 +1,45 @@
+[; scheduled-batch/transform.cx — THE TRANSFORMS, pure cx: what each source's bytes mean, which of
+   its records keep the contract, and the JOIN the report is made of.
+
+     records-of   a source's bytes to records: the sales export is CSV (cx-stdlib/csv; qty an
+                  integer, unit_price a number), the catalog and the rates are JSON the extractor
+                  wrote
+     checked      the records against the source's schema (cx-stdlib/jsonschema): {ok, bad}
+     joined       sales × catalog (by sku) × rates (by currency): per category the lines, the
+                  units and the revenue in EUR; the sales whose sku the catalog does not know
+                  are counted, never dropped silently
+
+   Every def is pure, so the report is a function of the three inputs' bytes: their content
+   addresses are what the provenance record names. ]
+
+[?lib 'cx-stdlib/csv' as=csv]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/jsonschema' as=jsonschema]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/math' as=math]
+
+[?def int-or-text ($s)
+  [todo about=int-or-text why="what `int-or-text` answers in the reference app" like=scheduled-batch]]
+[?def number-or-text ($s)
+  [todo about=number-or-text why="what `number-or-text` answers in the reference app" like=scheduled-batch]]
+
+[?def sale-of ($row)
+  [todo about=sale-of why="what `sale-of` answers in the reference app" like=scheduled-batch]]
+
+[?def records-of scope=public pure ($source $text)
+  [todo about=records-of why="what `records-of` answers in the reference app" like=scheduled-batch]]
+
+[?def reasons-of ($result)
+  [todo about=reasons-of why="what `reasons-of` answers in the reference app" like=scheduled-batch]]
+
+[?def checked scope=public pure ($records $schema)
+  [todo about=checked why="what `checked` answers in the reference app" like=scheduled-batch]]
+
+[; THE JOIN. Per category: lines, units, revenue in EUR (two decimals, from cents) ]
+[?def joined scope=public pure ($sales $catalog $rates)
+  [todo about=joined why="THE JOIN." like=scheduled-batch]]
+
+[; cents as "1234.56" ]
+[?def money scope=public pure ($cents)
+  [todo about=money why="cents as '1234.56'" like=scheduled-batch]]

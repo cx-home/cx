@@ -10,15 +10,15 @@
 #     never a byte golden.
 #   - `expectations` pins their number.
 # No version is written here: vX.Y.Z is the placeholder the arguments carry.
-[cases doc=release env='flows/release.env.cx' expectations=50
+[cases doc=release env='flows/release.env.cx' expectations=85
   [case id=A verb=validate exit=0
-    [expect [s '[valid '] [s 'steps=9'] [s "[act name='ci/release-preflight'"] [s "[act name='ci/release-tag'"]
-            [s "[act name='ci/release-package'"] [s "[act name='ci/release-merge-main'"] [s "[act name='ci/release-push'"]
-            [s "[act name='ci/release-gh'"] [s "[act name='ci/release-packages'"] [s "[act name='ci/release-org-page'"] [s "[act name='ci/release-vscode'"]]]
+    [expect [s '[valid '] [s 'steps=11'] [s "[act name='ci/release-preflight'"] [s "[act name='ci/release-tag'"]
+            [s "[act name='ci/release-package'"] [s "[act name='ci/release-merge-main'"] [s "[act name='ci/release-push'"] [s "[act name='ci/release-public-snapshot'"]
+            [s "[act name='ci/release-gh'"] [s "[act name='ci/release-public-gh'"] [s "[act name='ci/release-packages'"] [s "[act name='ci/release-org-page'"] [s "[act name='ci/release-vscode'"]]]
   [case id=B-done verb=simulate results='flows/sim/release/done.cx' args='--tag=vX.Y.Z --from-bump=none --mode=real --publish=yes --linux=yes' exit=0
-    [expect [s 'status=:done'] [s 'step name=push status=:done pivot=true'] [s 'step name=vscode status=:done']]]
+    [expect [s 'status=:done'] [s 'step name=push status=:done pivot=true'] [s 'step name=public-snapshot status=:done'] [s 'step name=public-release status=:done'] [s 'step name=vscode status=:done']]]
   [case id=B-dry verb=simulate results='flows/sim/release/dry.cx' args='--tag=vX.Y.Z --from-bump=none --mode=dry --publish=yes --linux=yes' exit=0
-    [expect [s 'status=:done'] [s '[would-tag '] [s '[would-push ']]]
+    [expect [s 'status=:done'] [s '[would-tag '] [s '[would-push '] [s '[would-snapshot '] [s '[would-release-public ']]]
   [case id=B-preflight verb=simulate results='flows/sim/release/red-preflight.cx' args='--tag=vX.Y.Z --from-bump=none --mode=real --publish=yes --linux=yes' exit=0
     [expect [s 'status=:compensated'] [s 'step name=preflight status=:failed'] [s 'step name=tag status=:waiting']]]
   [case id=B-tag verb=simulate results='flows/sim/release/red-tag.cx' args='--tag=vX.Y.Z --from-bump=none --mode=real --publish=yes --linux=yes' exit=0
@@ -30,12 +30,37 @@
     [expect [s 'status=:compensated'] [s 'step name=package status=:compensated'] [s 'step name=merge-main status=:failed']]]
   [case id=B-push verb=simulate results='flows/sim/release/red-push.cx' args='--tag=vX.Y.Z --from-bump=none --mode=real --publish=yes --linux=yes' exit=0
     [expect [s 'status=:compensated'] [s 'step name=merge-main status=:compensated'] [s 'step name=tag status=:compensated']
-            [s 'step name=push status=:failed pivot=true'] [s 'step name=gh-release status=:waiting']]]
+            [s 'step name=push status=:failed pivot=true'] [s 'step name=public-snapshot status=:waiting'] [s 'step name=gh-release status=:waiting']]]
+  [case id=B-snapshot verb=simulate results='flows/sim/release/red-snapshot.cx' args='--tag=vX.Y.Z --from-bump=none --mode=real --publish=yes --linux=yes' exit=0
+    [expect [s 'status=:incomplete'] [s 'incomplete=6'] [s 'step name=push status=:done pivot=true'] [s 'step name=public-snapshot status=:failed']
+            [s 'step name=gh-release status=:waiting']]]
   [case id=B-gh verb=simulate results='flows/sim/release/red-gh.cx' args='--tag=vX.Y.Z --from-bump=none --mode=real --publish=yes --linux=yes' exit=0
-    [expect [s 'status=:incomplete'] [s 'incomplete=4'] [s 'step name=push status=:done pivot=true'] [s 'step name=gh-release status=:failed']]]
+    [expect [s 'status=:incomplete'] [s 'incomplete=5'] [s 'step name=push status=:done pivot=true'] [s 'step name=public-snapshot status=:done']
+            [s 'step name=gh-release status=:failed']]]
+  [case id=B-public verb=simulate results='flows/sim/release/red-public.cx' args='--tag=vX.Y.Z --from-bump=none --mode=real --publish=yes --linux=yes' exit=0
+    [expect [s 'status=:incomplete'] [s 'incomplete=4'] [s 'step name=gh-release status=:done'] [s 'step name=public-release status=:failed']]]
+  [case id=F-public-release verb=probe program='flows/sim/release/probe-public-release.cx' exit=0
+    [expect [s '[new create=true repo=cx-home/cx assets=cx-darwin-arm64.tar.gz,cx-linux-arm64.tar.gz,SHA256SUMS.txt latest=true rec=public-released]']
+            [s '[again create=false upload=true rec=public-released]']]]
   [case id=B-packages verb=simulate results='flows/sim/release/red-packages.cx' args='--tag=vX.Y.Z --from-bump=none --mode=real --publish=yes --linux=yes' exit=0
     [expect [s 'status=:incomplete'] [s 'incomplete=3'] [s 'step name=gh-release status=:done'] [s 'step name=packages status=:failed']]]
   [case id=B-vscode verb=simulate results='flows/sim/release/red-vscode.cx' args='--tag=vX.Y.Z --from-bump=none --mode=real --publish=yes --linux=yes' exit=0
     [expect [s 'status=:incomplete'] [s 'incomplete=1'] [s 'step name=vscode status=:failed']]]
+  [case id=F-from-bump-build verb=probe program='flows/sim/release/probe-from-bump-build.cx' exit=0
+    [expect [s '[good tagged built=true stamp-named=false tag=true]'] [s '[dev failed built=false stamp-named=true tag=false]']
+            [s '[fail failed built=false stamp-named=false tag=false]']]]
+  [case id=F-docker-memory verb=probe program='flows/sim/release/probe-docker-memory.cx' exit=0
+    [expect [s '[prof24 defects=false]'] [s '[pre8 mem-defect=true] [pre24 mem-defect=false]'] [s '[lin8 exit=2 named=true] [lin24 named=false]']]]
+  [case id=F-linux-prebuilt verb=probe program='flows/sim/release/probe-linux-prebuilt.cx' exit=0
+    [expect [s '[ok ok=true copied=true any=true]'] [s '[commit ok=false copied=false any=false refused=commit]']
+            [s '[sum ok=false copied=false any=false refused=sum]'] [s '[dev ok=false copied=false any=false refused=dev]']
+            [s '[none ok=false copied=false any=false refused=record]']]]
+  [case id=F-gate-record verb=probe program='flows/sim/release/probe-gate-record.cx' exit=0
+    [expect [s '[none no-gate-record] [red beta-rc=2] [miss beta-absent] [ratchet perf-ratchet-absent]']
+            [s '[green none-found writer=0] [other no-gate-record]']]]
+  [case id=F-acts-real verb=probe program='flows/sim/release/probe-acts-real.cx' exit=0
+    [expect [s '[package-linux-no rec=packaged] [package-prebuilt-bad rec=failed] [package-linux-no-again rec=packaged] [package-prebuilt-good rec=packaged]']
+            [s '[merge-main rec=merged-main] [push rec=pushed] [origin release/9.9,v9.9.9] [public-snapshot rec=snapshot] [gh-release rec=released] [public-release rec=public-released]']
+            [s '[packages-publish-no rec=packages] [packages-publish-yes rec=packages] [org-page-publish-no rec=org-page] [org-page-publish-yes rec=org-page] [vscode-publish-no rec=vscode] [vscode-publish-yes rec=vscode]']]]
   [case id=C verb=run args='--tag=not-a-tag --from-bump=none --mode=dry --publish=yes --linux=yes' exit=1
     [expect [s 'status=:compensated'] [s 'is not vX.Y.Z'] [s 'step name=preflight status=:failed'] [s 'step name=tag status=:waiting']]]]

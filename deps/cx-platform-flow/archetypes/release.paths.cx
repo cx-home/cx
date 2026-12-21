@@ -1,0 +1,8 @@
+[paths
+  [path name="done"
+    [args [build "b-512"] [env "prod"]]
+    [results [step name="stage" status=:done [result [staged build=b-512 env=prod]]]
+             [step name="smoke" status=:done [result [smoked env=prod ok=true]]]
+             [step name="scan" status=:done [result [scanned build=b-512 ok=true]]]
+             [step name="promote" status=:done [result [promoted build=b-512 env=prod]]]
+             [step name="health" status=:done [result [health env=prod ok=true]]]]]]

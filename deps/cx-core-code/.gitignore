@@ -1,0 +1,13 @@
+# What `cx deps sync` fetches. Never tracked: a pin is a sha in deps.cxd, and a
+# checked-in copy of a dependency is the stale-copy class #1589's Risks names.
+deps/
+
+# Build output and scratch.
+*.log
+*.o
+*.dSYM/
+.DS_Store
+
+# vcx/target/ is build and test output (code_units_umbrella_test.v writes
+# audit_table_1250.md there); check_wasm_fresh.sh skips it too (#476).
+vcx/target/

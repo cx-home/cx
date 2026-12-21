@@ -1,0 +1,51 @@
+[; bench/name_index/name_index_bench.cx — cx-platform-store#43, the plan's speed gate for the element-name index
+   (store.md §6.5a; docs-src/canonical/cxstore/plan.md "perf-gated against BaseX").
+
+     cx --allow-all name_index_bench.cx N DIR RUNS
+
+   N records in a file:// store opened with name-index; record k is [rec id=k [name rk] [kind k(k%3)]], every 100th
+   also holds [flag v=on|off] (on when k%200=0), every 1000th [flag v=on] [alert level=2] and kind k3. Each name-step
+   query RUNS times on the indexed store, then on a read-only handle of the same store without the index (the scan).
+   Prints [load docs= ms=], [build first-query-ms= rows=] and one [row q= form=indexed|scan run= ms= rows=] per run.
+   The reference is basex_bench.sh: the same records as N documents of one BaseX database, the same queries. ]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?def ms impure ($t0) [/ [- [$time:monotonic-now] $t0] 1000000.0e0]]
+
+[?def rec ($k)
+  [?if [= [% $k 1000] 0] [then [rec id=$k [name [?str "r{$k}"]] [kind k3] [flag v=on] [alert level=2]]]
+    [else [?if [= [% $k 100] 0] [then [rec id=$k [name [?str "r{$k}"]] [kind [?str "k{[% $k 3]}"]] [flag v=[?if [= [% $k 200] 0] [then 'on'] [else 'off']]]]]
+      [else [rec id=$k [name [?str "r{$k}"]] [kind [?str "k{[% $k 3]}"]]]]]]]]
+
+[?def load impure ($s $n)
+  [?to-sequence [?for [in $b [$range 0 [- [$div $n 10000] 1]]]
+    [= $docs [?to-sequence [?for [in $k [$range [+ [* $b 10000] 1] [* [+ $b 1] 10000]]] [yield [$rec $k]]]]]
+    [yield [$count [$store:put-docs $s $docs {durability: "none"}]]]]]]
+
+[?const queries ('//alert', '//flag', '//flag/@v', "//rec[= $_/flag/@v 'on']", '//alert/@level', '//kind')]
+
+[?def run impure ($s $q $form $k)
+  [?let [= $t0 [$time:monotonic-now]]
+        [= $r [$store:query $s $q]]
+        [= $t [$str:format "{:.2f}" ([$ms $t0],)]]
+    [?str "[row q=\"{$q}\" form={$form} run={$k} ms={$t} rows={[$count $r]}]"]]]
+
+[?let [= $argv [?to-sequence [$env:argv]]]
+      [= $n [$str:to-int [$nth $argv 2]]]
+      [= $dir [$nth $argv 3]]
+      [= $runs [$str:to-int [$nth $argv 4]]]
+      [= $s [$store:open-opts [?str "file://{$dir}/store"] {name-index: true}]]
+      [= $t0 [$time:monotonic-now]]
+      [= $l [$load $s $n]]
+      [= $w0 [$env:write-line [?str "[load docs={[$sum $l]} ms={[$str:format "{:.0f}" ([$ms $t0],)]}]"]]]
+      [= $tb [$time:monotonic-now]]
+      [= $warm [$count [$store:query $s "//alert"]]]
+      [= $w1 [$env:write-line [?str "[build first-query-ms={[$str:format "{:.0f}" ([$ms $tb],)]} rows={$warm}]"]]]
+      [= $out [?to-sequence [?for [in $q $queries] [in $k [$range 1 $runs]] [yield [$env:write-line [$run $s $q 'indexed' $k]]]]]]
+      [= $c [$store:close $s]]
+      [= $ro [$store:open-opts [?str "file://{$dir}/store"] {read-only: true}]]
+      [= $scan [?to-sequence [?for [in $q $queries] [in $k [$range 1 $runs]] [yield [$env:write-line [$run $ro $q 'scan' $k]]]]]]
+  [$env:write-line "[done]"]]

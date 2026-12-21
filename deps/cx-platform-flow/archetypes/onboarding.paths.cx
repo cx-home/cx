@@ -1,0 +1,8 @@
+[paths
+  [path name="done"
+    [args [account "acct-77"] [owner "principal:kim"] [plan "team"]]
+    [results [step name="open" status=:done [result [opened account=acct-77]]]
+             [step name="verify" status=:done [result [verified account=acct-77 evidence=kyc-ok]]]
+             [step name="activate" status=:done [result [activated account=acct-77]]]
+             [step name="provision" status=:done [result [provisioned account=acct-77 plan=team]]]
+             [step name="welcome" status=:done [result [told to=principal:kim about=acct-77]]]]]]

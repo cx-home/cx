@@ -1,0 +1,22 @@
+# What `cx deps sync` fetches. Never tracked: a pin is a sha in deps.cxd, and a
+# checked-in copy of a dependency is the stale-copy class #1589's Risks names.
+deps/
+
+# Build output and scratch.
+*.log
+*.o
+*.dSYM/
+.DS_Store
+
+# xap-dist-025/028/037/038 (`registry/store`, LETTER D77 on #1591) open a
+# store at this CWD-relative path and create it if absent — never the
+# fixture data those cases expect (cx-registry's committed registry/store/,
+# not tracked here). Never let a local `make corpus` run commit the empty
+# shell it creates.
+registry/
+
+# conformance/xap/fixtures/registry-store/ (LETTER D77 (d), #1591): a
+# committed cxstore fixture -- lock/lineage are runtime state, never tracked
+# (the cx-private .gitignore pattern this repo does not inherit).
+**/.cxstore-lock
+**/.cxstore-lineage

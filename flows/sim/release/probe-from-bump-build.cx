@@ -1,0 +1,41 @@
+# flows/sim/release/probe-from-bump-build.cx — case F-from-bump-build of cases.cxd (https://github.com/cx-home/cx-private/issues/2144
+# item 2). Under --from-bump, ci/release-tag made the tag and nothing else, and ci/release-package collected whatever
+# deps/cx-core-code/vcx/target/cx was there: a binary built before the tag stamps -dev+<sha> and R2.2 refused it at the end.
+# GREEN: the act, run for real on a scratch release root (a Makefile whose build-vcx-pgo writes a cx that prints a stamp; a
+#        devbox on PATH that runs its command; no signing key): (good) tags, builds AT the tag and reads the stamp 'cx v9.9.9' +
+#        'commit <HEAD>': the record says built; (dev) a build that stamps 'cx v9.9.9-dev+<sha>' fails the act, names the
+#        provenance stamp, and the tag is deleted again; (fail) a build that fails: the act fails, the tag is deleted.
+# RED on 407b603aa9: (good) no build ran (built=false); (dev) / (fail) the act answers tagged and the tag stays.
+# Scratch dirs under /tmp, left for the OS. Nothing leaves the machine.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def j scope=private pure [returns string] ($ps) [$strings:join $ps '']]
+[?def sh scope=private impure ($dir $script $e) [$process:run ('bash', '-c', $script) cwd=$dir env=$e timeout-ms=60000]]
+[?const MK "build-vcx-pgo:\n\t@[ \"$(BUILD_MODE)\" != fail ] || { echo build failed; exit 2; }\n\t@mkdir -p deps/cx-core-code/vcx/target\n\t@echo '#!/bin/sh' > deps/cx-core-code/vcx/target/cx\n\t@echo 'echo \"cx v9.9.9$(BUILD_SUFFIX)\"' >> deps/cx-core-code/vcx/target/cx\n\t@echo 'echo \"commit $$(git rev-parse --short HEAD)\"' >> deps/cx-core-code/vcx/target/cx\n\t@chmod +x deps/cx-core-code/vcx/target/cx\n"]
+[?const DRIVE "[?lib './flows/ci-acts.cx' as=ci]\n[?lib 'cx-stdlib/io' as=io]\n[?lib 'cx-stdlib/env' as=env]\n[?let [= $h [$env:var-or-default 'HEAD_SHA' '']]\n      [= $r [$ci:release-tag tag='v9.9.9' from-bump=$h mode='real' publish='no' linux='no' preflight=[preflight head=$h]]]\n  $r]\n"]
+[?def run-case scope=private impure [returns string] ($name $suffix $mode)
+  [?let [= $d [$strings:trim [$string [$process:run ('mktemp', '-d', '/tmp/frombump.XXXXXX') timeout-ms=10000]@stdout]]]
+        [= $_f [$io:make-dirs [$j ($d, '/flows')]]] [= $_b [$io:make-dirs [$j ($d, '/fakebin')]]]
+        [= $_a [$io:write-file [$j ($d, '/flows/ci-acts.cx')] [$io:read-file 'flows/ci-acts.cx']]]
+        [= $_m [$io:write-file [$j ($d, '/Makefile')] MK]]
+        [= $_v [$io:write-file [$j ($d, '/VERSION')] "9.9.9\n"]]
+        [= $_i [$io:write-file [$j ($d, '/.gitignore')] "deps/\nfakebin/\ndrive.cx\n"]]
+        [= $_x [$io:write-file [$j ($d, '/fakebin/devbox')] "#!/bin/sh\n[ \"$1\" = run ] && shift\n[ \"$1\" = -- ] && shift\nexec \"$@\"\n"]]
+        [= $_c [$io:write-file [$j ($d, '/drive.cx')] DRIVE]]
+        [= $env-of [?fn ($h) {GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t',
+                                PATH: [$j ($d, '/fakebin:', [$env:var-or-default 'PATH' ''])], HOME: [$env:var-or-default 'HOME' ''], BUILD_SUFFIX: $suffix, BUILD_MODE: $mode, HEAD_SHA: $h}]]
+        [= $e [$env-of '']]
+        [= $_g [$sh $d 'chmod +x fakebin/devbox && git init -q -b release/9.9 . && git add -A && git commit -q -m root' $e]]
+        [= $head [$strings:trim [$string [$sh $d 'git rev-parse HEAD' $e]@stdout]]]
+        [= $r [$process:run ([$env:executable-path], '--allow-all', 'drive.cx') cwd=$d env=[$env-of $head] timeout-ms=300000]]
+        [= $out [$j ([$string $r@stdout], [$string $r@stderr])]]
+        [= $tagged [= [$sh $d 'git rev-parse -q --verify refs/tags/v9.9.9' $e]@exit-code 0]]
+    [$j ('[', $name, ' ', [?if [$strings:contains $out '[tagged '] [then 'tagged'] [else [?if [$strings:contains $out 'cx-err:'] [then 'failed'] [else 'other']]]],
+         ' built=', [$string [$strings:contains $out 'built=']], ' stamp-named=', [$string [$strings:contains $out 'provenance stamp']],
+         ' tag=', [$string $tagged], ']')]]]
+
+[?let [= $facts [$j ([$run-case 'good' '' 'ok'], ' ', [$run-case 'dev' '-dev+abc1234' 'ok'], ' ', [$run-case 'fail' '' 'fail'])]]
+  [?let [= $_o [$io:write-line [$env:stdout] $facts]] $facts]]

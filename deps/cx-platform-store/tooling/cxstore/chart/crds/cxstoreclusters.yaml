@@ -1,0 +1,38 @@
+# CxStoreCluster — the spec the cx store operator reconciles a release's
+# StatefulSet to (store_operator_step): the version every node runs, the node
+# count (3 is the floor an RF3 group needs) and the certificate serial.
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: cxstoreclusters.cx.dev
+spec:
+  group: cx.dev
+  scope: Namespaced
+  names:
+    kind: CxStoreCluster
+    plural: cxstoreclusters
+    singular: cxstorecluster
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              required: [version, nodes]
+              properties:
+                version:
+                  type: string
+                nodes:
+                  type: integer
+                  minimum: 1
+                certSerial:
+                  type: string
+            status:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+      subresources:
+        status: {}

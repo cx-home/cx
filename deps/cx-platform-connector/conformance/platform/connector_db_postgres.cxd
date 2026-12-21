@@ -1,0 +1,1324 @@
+[test-suite name=connector-db-postgres ring=2
+  [doc [#
+The connector kit's kind=db on POSTGRES against a REAL server (RULED: 1455-a,
+DBLANE-1, DBSRV-1; cx-private #1459). kind=db executes every backend the build
+has, and the proof is ONE walk per backend over the SAME rows stopping the
+SAME ways: connector.cxd's connector-358 is sqlite's, in-tree, and this file
+is the postgres twin (connector_db_mysql.cxd is the other engine's). Only three things
+differ from the sqlite case, and each is the engine's: the URL (the server
+the real-server step starts, read from CX_DB_POSTGRES_URL), the seed's native placeholders
+(db_access.md §7.1) and the gateway's schema. The statements are the SAME
+text on every backend: the kit's :name placeholders are rewritten to the
+backend's own ($1 … $N) by the scan that numbers them.
+
+WHO GRADES IT. Nothing but the real-server step: cx-platform-db's
+tooling/db_real.cx starts the server in a container from the vendor's image
+and grades this file against it, named as an ENGINE=FILE argument (cx: make
+test-db-real). The binary must carry the postgres engine (-d cx_db_pg); the
+component's own make corpus leaves the file out by name, because a case that
+needs a server graded without one is a refusal, not a grade.
+
+TABLES. The kit opens one connection per call (db_access.md §3) and closes it
+after the call, so a TEMP table the seed made would be invisible to the walk:
+every case writes its own table, named by its id, and drops it first.
+  #]]
+
+ [case id=connector-370-db-pg-one-walk-stops-the-three-ways level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db perform walk pg live real-server absent max-pages cycle backends 1455-a 1459]
+  [; connector-358's program on postgres: three orders, a page of two. The keyset
+     walk stops :absent after [o-1 o-2] [o-3]; with max-pages=1 it yields its
+     one page and stops CXER6302; a statement whose predicate never reads its
+     cursor — and names it twice — hands back [o-1 o-2] again: that repeated page is never
+     answered, the walk stops :cycle CXER6303 after page one
+     (cx-platform-connector#68, #71). One record per walk. The expected value is connector-358's,
+     byte for byte. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-370" "orders"]]
+      [= $b [$audit:bind $j {tenant: "orders"}]]
+      [= $d [$io:temp-dir "cxconn370"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $db [$sql-open $url]]
+      [= $t0 [$sql-exec $db 'DROP TABLE IF EXISTS orders_370']]
+      [= $t [$sql-exec $db 'CREATE TABLE orders_370 (id VARCHAR(16) PRIMARY KEY NOT NULL, updated_at VARCHAR(32) NOT NULL)']]
+      [= $r [$sql-exec $db 'INSERT INTO orders_370 VALUES ($1, $2), ($3, $4), ($5, $6)'
+              'o-1' '2026-09-13T09:00:00Z' 'o-2' '2026-09-13T09:30:00Z' 'o-3' '2026-09-13T09:30:00Z']]
+      [= $c [$sql-close $db]]
+      [= $dep [deployment name=orders
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders
+                    [delegation d-orders [tenant orders] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $gw [?fn ($nm $mp $sql)
+               [?element "gateway" [?attr "name" $nm] [?attr "kind" "db"] [?attr "backend" "postgres"]
+                 [?attr "isolation" "serializable"] [?attr "schema" "public"]
+                 [?element "paginate" [?attr "style" "cursor"] [?attr "max-pages" $mp]
+                   [?attr "path" "id"] [?attr "param" "after"] [?attr "size" 2]]
+                 [?element "statement" [?attr "name" "list-orders"] [?attr "op" "read"] [?attr "sql" $sql]]]]]
+      [= $vb [?fn ($nm $via)
+               [?element "verb" [?attr "name" $nm] [?attr "effect" "observe"] [?attr "via" $via]
+                 [?attr "statement" "list-orders"] [?attr "target" "public.orders_370"]
+                 [summary 'Walk the order book by its key column.'] [intent [do :list-orders]]]]]
+      [= $keyset "SELECT id FROM orders_370 WHERE id > coalesce(:after, '') ORDER BY id LIMIT 2"]
+      [= $stuck "SELECT id FROM orders_370 WHERE coalesce(:after, '') = coalesce(:after, '') ORDER BY id LIMIT 2"]
+      [= $bind [?fn ($g) [?element "binding" [?attr "feature" "orders-db-370"] [?attr "gateway" $g]
+                          [?attr "tenant" "orders"] [?attr "credential" "handle:orders/sandbox/store"]]]]
+      [= $host [host tenant=orders
+                 [features
+                   [feature name=orders-db-370 version='1'
+                     [verbs [$vb 'walk-all' 'all'] [$vb 'walk-one' 'one'] [$vb 'walk-stuck' 'stuck']]
+                     [source [$gw 'all' 5 $keyset] [$gw 'one' 1 $keyset] [$gw 'stuck' 5 $stuck]]]]
+                 [connector [$bind 'all'] [$bind 'one'] [$bind 'stuck']]
+                 $dep]]
+      [= $h [$connector:open $host 'orders-db-370']]
+      [= $line [?fn ($ws)
+                 [walk [?splice [?for [in $o $ws] [where [?match $o [case [outcome] true] [else false]]]
+                                  [yield [page [?splice [?for [in $row $o/rows/row] [yield [$string $row/id]]]]]]]]
+                       [?splice [?for [in $e $ws] [where [?match $e [case [err] true] [else false]]]
+                                  [yield [stop [$string $e@code]]]]]]]]
+      [= $all [$connector:walk $h 'walk-all' [do 'orders-db-370/walk-all']]]
+      [= $one [$connector:walk $h 'walk-one' [do 'orders-db-370/walk-one']]]
+      [= $stk [$connector:walk $h 'walk-stuck' [do 'orders-db-370/walk-stuck']]]
+      [= $q [$audit:query {module: "connector"}]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [$line $all] [$line $one] [$line $stk] [records [$count $q/audit]]]]
+#]]
+  [out-text [#
+[probe [walk [page 'o-1' 'o-2'] [page o-3]] [walk [page 'o-1' 'o-2'] [stop cx-err:CXER6302]] [walk [page 'o-1' 'o-2'] [stop cx-err:CXER6303]] [records 3]]
+#]]
+ ]
+
+ [case id=connector-371-db-pg-the-declared-level-is-the-level-and-a-failure-is-classified level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db perform run pg live real-server isolation classification sqlstate 1430-d 1455-a 1459]
+  [; §3.8.1 and §3.8.3 on postgres. The gateway declares isolation=serializable,
+     which is not the engine's default, and a statement run through the link
+     reads the level back: the declared level is the level the statements RUN
+     at, set on the link's session by open-link. Then one order is added and
+     the same order again: the second answers the backend's unique-violation
+     state, which §3.8.3's table classifies CXER6307 NOT retryable from the
+     state code and never from the message (connector-362 is sqlite's twin of
+     this half). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-371" "orders"]]
+      [= $b [$audit:bind $j {tenant: "orders"}]]
+      [= $d [$io:temp-dir "cxconn371"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $db [$sql-open $url]]
+      [= $t0 [$sql-exec $db 'DROP TABLE IF EXISTS orders_371']]
+      [= $t [$sql-exec $db 'CREATE TABLE orders_371 (id VARCHAR(16) PRIMARY KEY NOT NULL, updated_at VARCHAR(32) NOT NULL)']]
+      [= $c [$sql-close $db]]
+      [= $dep [deployment name=orders
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders
+                    [delegation d-orders [tenant orders] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $host [host tenant=orders
+                 [features
+                   [feature name=orders-db-371 version='1'
+                     [verbs
+                       [verb name=read-level effect=observe via=order-store statement=read-level target='public.orders_371'
+                         [summary 'Read the isolation level the link runs at.'] [intent [do :read-level]]]
+                       [verb name=add-order effect=act via=order-store statement=add-order target='public.orders_371'
+                         [summary 'Add one order.'] [intent [do :add-order [id] [at]]]]]
+                     [source
+                       [gateway name=order-store kind=db backend=postgres isolation=serializable schema=public
+                         [statement name=read-level op=read sql="SELECT current_setting('transaction_isolation') AS level"]
+                         [statement name=add-order op=write sql="INSERT INTO orders_371 (id, updated_at) VALUES (:id, :at)"]]]]]
+                 [connector [binding feature=orders-db-371 gateway=order-store tenant=orders credential='handle:orders/sandbox/store']]
+                 $dep]]
+      [= $h [$connector:open $host 'orders-db-371']]
+      [= $lvl [$connector:run $h 'read-level' [do 'orders-db-371/read-level']]]
+      [= $one [$connector:run $h 'add-order' [do 'orders-db-371/add-order' [id 'o-1'] [at '2026-09-13T09:00:00Z']]]]
+      [= $dup [$connector:run $h 'add-order' [do 'orders-db-371/add-order' [id 'o-1'] [at '2026-09-13T09:05:00Z']]]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [level [?match $lvl [case [err] [$string $lvl@code]] [else [$string [$first [?to-sequence $lvl//level]]]]]]
+         [one [?match $one [case [err] [$string $one@code]] [else 'added']]]
+         [dup [?match $dup [case [err] [$string $dup@code]] [else 'added']]
+              [?match $dup [case [err @retryable=$r] [$string $r]] [else '']]]]]
+#]]
+  [out-text [#
+[probe [level serializable] [one added] [dup 'cx-err:CXER6307' 'false']]
+#]]
+ ]
+
+ [case id=connector-372-db-pg-a-session-is-one-connection-at-the-declared-level level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db session pg live real-server isolation connection 39]
+  [; §3.8.1 on postgres (cx-platform-connector#39; connector-1332 is sqlite's twin).
+     Outside a session two calls are two connections: the backend's own
+     connection id differs. Inside one, the two calls answer the SAME id, and
+     each still runs its own transaction at the declared level (serializable,
+     not the engine's default). After the session the next call is a new
+     connection again. Then a session whose second call ends its own backend
+     (pg_terminate_backend): that call fails, its rollback fails with the
+     connection, the session drops the link, and its third call answers on a
+     fresh connection — another backend — rather than poisoning the rest of
+     the delivery. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-372" "db"]]
+      [= $b [$audit:bind $j {tenant: "db"}]]
+      [= $d [$io:temp-dir "cxconn372"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $dep [deployment name=db
+                [runtime
+                  [secrets [provider name=db kind=sealed path=[$path:join $d "db.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=db
+                    [delegation d-db [tenant db] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:db/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:db/sandbox/store' $url]]
+      [= $host [host tenant=db
+                 [features
+                   [feature name=db-372 version='1'
+                     [verbs
+                       [verb name=read-pid effect=observe via=store statement=read-pid target='public.connection'
+                         [summary 'Read the connection the call runs on.'] [intent [do :read-pid]]]
+                       [verb name=read-level effect=observe via=store statement=read-level target='public.connection'
+                         [summary 'Read the isolation level the call runs at.'] [intent [do :read-level]]]
+                       [verb name=end-self effect=act via=store statement=end-self target='pg_catalog.pg_stat_activity'
+                         [summary 'End this connection from inside it.'] [intent [do :end-self]]]]
+                     [source
+                       [gateway name=store kind=db backend=postgres isolation=serializable schema=public
+                         [statement name=read-pid op=read sql="SELECT pg_backend_pid() AS pid"]
+                         [statement name=read-level op=read sql="SELECT current_setting('transaction_isolation') AS level"]
+                         [statement name=end-self op=write sql="SELECT pg_terminate_backend(pg_backend_pid())"]]]]]
+                 [connector [binding feature=db-372 gateway=store tenant=db credential='handle:db/sandbox/store']]
+                 $dep]]
+      [= $h [$connector:open $host 'db-372']]
+      [= $pid [?fn ($c) [?match [$connector:run $c 'read-pid' [do 'db-372/read-pid']] [case [err] ''] [case $o [$string [$first [?to-sequence $o//pid]]]]]]]
+      [= $lvl [?fn ($c) [?match [$connector:run $c 'read-level' [do 'db-372/read-level']] [case [err @code=$k] [$string $k]] [case $o [$string [$first [?to-sequence $o//level]]]]]]]
+      [= $out1 [$pid $h]]
+      [= $out2 [$pid $h]]
+      [= $in [$connector:session $h 'store' [?fn ($c) ([$pid $c], [$lvl $c], [$pid $c], [$lvl $c])]]]
+      [= $after [$pid $h]]
+      [= $lost [$connector:session $h 'store' [?fn ($c) ([$pid $c], [?match [$connector:run $c 'end-self' [do 'db-372/end-self']] [case [err @code=$k] [$string $k]] [case $v 'ran']], [$pid $c])]]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [outside same=[?if [= $out1 $out2] [then 'yes'] [else 'no']]]
+         [inside same=[?if [= [$nth $in 1] [$nth $in 3]] [then 'yes'] [else 'no']] [level [$nth $in 2] [$nth $in 4]]]
+         [after same-as-session=[?if [= $after [$nth $in 1]] [then 'yes'] [else 'no']]] [lost first-differs-from-third=[?if [= [$nth $lost 1] [$nth $lost 3]] [then 'no'] [else 'yes']] third-answered=[?if [= [$nth $lost 3] ''] [then 'no'] [else 'yes']]]]]
+#]]
+  [out-text [#
+[probe [outside same=no] [inside same=yes [level 'serializable' 'serializable']] [after same-as-session=no] [lost first-differs-from-third=yes third-answered=yes]]
+#]]
+ ]
+
+ [case id=connector-100-001-db-pg-a-session-holds-no-transaction-before-its-first-call level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db session pg live real-server transaction idle 100]
+  [; cx-platform-connector#100 on postgres. A session opens its connection and
+     begins nothing: the server, asked over a second connection, shows no
+     connection idle in a transaction before the body's first call, nor after a
+     call answered (each call ends its own transaction). Two gateways, at
+     serializable and at read-committed; each call still runs at its declared
+     level. Before the fix the first count was 1: open-link had begun a
+     transaction that the first call then began again. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-100" "db"]]
+      [= $b [$audit:bind $j {tenant: "db"}]]
+      [= $d [$io:temp-dir "cxconn100"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $dep [deployment name=db
+                [runtime
+                  [secrets [provider name=db kind=sealed path=[$path:join $d "db.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=db
+                    [delegation d-db [tenant db] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:db/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:db/sandbox/store' $url]]
+      [= $host [host tenant=db
+                 [features
+                   [feature name=db-100 version='1'
+                     [verbs
+                       [verb name=level-s effect=observe via=store-s statement=read-level target='public.connection'
+                         [summary 'Read the isolation level the call runs at.'] [intent [do :level-s]]]
+                       [verb name=level-r effect=observe via=store-r statement=read-level target='public.connection'
+                         [summary 'Read the isolation level the call runs at.'] [intent [do :level-r]]]]
+                     [source
+                       [gateway name=store-s kind=db backend=postgres isolation=serializable schema=public
+                         [statement name=read-level op=read sql="SELECT current_setting('transaction_isolation') AS level"]]
+                       [gateway name=store-r kind=db backend=postgres isolation=read-committed schema=public
+                         [statement name=read-level op=read sql="SELECT current_setting('transaction_isolation') AS level"]]]]]
+                 [connector [binding feature=db-100 gateway=store-s tenant=db credential='handle:db/sandbox/store']
+                            [binding feature=db-100 gateway=store-r tenant=db credential='handle:db/sandbox/store']]
+                 $dep]]
+      [= $h [$connector:open $host 'db-100']]
+      [= $side [$sql-open $url]]
+      [= $idle [?fn ($n) [$string [$first [?to-sequence [$sql-query $side "SELECT count(*) AS n FROM pg_stat_activity WHERE datname = current_database() AND state LIKE 'idle in transaction%'"]//n]]]]]
+      [= $lvl [?fn ($c $v) [?match [$connector:run $c $v [?element 'do' [$concat 'db-100/' $v]]] [case [err @code=$k] [$string $k]] [case $o [$string [$first [?to-sequence $o//level]]]]]]]
+      [= $s [$connector:session $h 'store-s' [?fn ($c) [?to-sequence ([$idle 1], [$lvl $c 'level-s'], [$idle 2], [$lvl $c 'level-s'])]]]]
+      [= $r [$connector:session $h 'store-r' [?fn ($c) [?to-sequence ([$idle 1], [$lvl $c 'level-r'], [$idle 2], [$lvl $c 'level-r'])]]]]
+      [= $cl [$sql-close $side]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [serializable [$str-join $s ' ']] [read-committed [$str-join $r ' ']]]]
+#]]
+  [out-text [#
+[probe [serializable 0 serializable 0 serializable] [read-committed 0 read committed 0 read committed]]
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    cx-platform-connector#27 — LOG-BASED CAPTURE OVER POSTGRES (sync.md §3.4,
+    §3.4.2; connector.md §3.8.10; the owner's reversal of SYNC-7, RULED:
+    STREAM-1). The log is postgres's own: LOGICAL DECODING through a
+    replication slot the kit makes from the declaration, beside a
+    publication of the captured table, decoded from pgoutput (proto_version
+    1) in cx, the LSN the ordinal. The server runs wal_level=logical
+    (cx-platform-db's tooling/db_real.cx). Each case makes its own table,
+    publication and slot, named by its id, and drops all three — a slot
+    left behind holds the server's WAL.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=connector-27-100-pg-a-log-names-its-slot-as-postgres-names-one level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db pg live real-server log change-log logical-decoding slot publication 27 install refusal CXER6300]
+  [; §3.8.10 on postgres: log= names the replication slot AND the
+     publication, and a slot's name is lower-case letters, digits and
+     underscores, at most 63 — 'Orders-Log' is refused CXER6300 naming it,
+     and nothing is made. A position spelled as postgres prints an LSN
+     ('0/16B3748') is not an ordinal — the ordinal is its decimal — and is
+     refused CXER6300 before the server is asked anything. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27p0"]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $q [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-query $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $clean [?fn () ([$x "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = 'orders_27p0_log'"],
+                         [$x 'DROP PUBLICATION IF EXISTS orders_27p0_log'], [$x 'DROP TABLE IF EXISTS orders_27p0'])]]
+      [= $c0 [$clean]]
+      [= $t1 [$x 'CREATE TABLE orders_27p0 (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+      [= $t2 [$x "INSERT INTO orders_27p0 VALUES ('o-1', 'ada', '41.00', '2026-09-13T09:00:00Z'), ('o-2', 'grace', '12.50', '2026-09-13T09:30:00Z'), ('o-3', 'hedy', '7.25', '2026-09-13T09:30:00Z')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='public.orders_27p0'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=postgres isolation=serializable schema=public rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=orders_27p0_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM orders_27p0 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=public]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27p0"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $fbad [feature name=orders-db version='1'
+                 [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='public.orders_27p0'
+                          [summary 'Read the order book.'] [intent [do :list-orders]]]]
+                 [source [gateway name=order-store kind=db backend=postgres isolation=serializable schema=public rung=complete-ordered
+                           [capture mode=log kind=ordinal key='/id' log='Orders-Log' deletes=observable]
+                           [statement name=list-orders op=read sql='SELECT id FROM orders_27p0 ORDER BY id']]]]]
+      [= $hbad [?element "host" [?attr "tenant" "tenant-books"] [features $fbad] $dep $j $st]]
+      [= $c1 [$connector:open $hbad 'orders-db']]
+      [= $bad-slot ([$connector:log-install $c1 'orders-db/list-orders'])]
+      [= $x1 [$connector:close $c1]]
+      [= $slots [$cell [$q "SELECT count(*)::text AS n FROM pg_replication_slots WHERE lower(slot_name) = 'orders-log'"] 'n']]
+      [= $c2 [$connector:open $h 'orders-db']]
+      [= $bad-pos ([$connector:log-read $c2 'orders-db/list-orders' '0/16B3748'])]
+      [= $x2 [$connector:close $c2]]
+      [= $c9 [$clean]]
+      [= $rm [$io:remove-tree $d]]
+  [postgres-log
+    [slot [$string [$first $bad-slot]@code] names-it=[$str-contains [$string [$first $bad-slot]@message] "Orders-Log"] made=$slots]
+    [position [$string [$first $bad-pos]@code]]]]
+#]]
+  [out-text [#
+[postgres-log [slot names-it=true made='0' cx-err:CXER6300] [position cx-err:CXER6300]]
+#]]
+ ]
+
+ [case id=connector-27-101-pg-log-install-makes-the-publication-and-the-slot-once level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db pg live real-server log change-log logical-decoding slot publication 27 install idempotent read-back drift CXER6300]
+  [; connector.md §3.8.10 on POSTGRES (cx-platform-connector#27, RULED:
+     STREAM-1): log-install makes, from the declaration, a PUBLICATION of
+     the captured table and a logical replication SLOT, both named by log=,
+     the slot decoded by pgoutput — and sets the table's REPLICA IDENTITY
+     FULL, so an update and a delete carry the whole prior row. A second
+     install holds both and makes neither. The read-back reads the catalog:
+     a publication narrowed to a column list after the install no longer
+     publishes every column, and the install refuses CXER6300 naming it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27p1"]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $q [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-query $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $clean [?fn () ([$x "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = 'orders_27p1_log'"],
+                         [$x 'DROP PUBLICATION IF EXISTS orders_27p1_log'], [$x 'DROP TABLE IF EXISTS orders_27p1'])]]
+      [= $c0 [$clean]]
+      [= $t1 [$x 'CREATE TABLE orders_27p1 (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+      [= $t2 [$x "INSERT INTO orders_27p1 VALUES ('o-1', 'ada', '41.00', '2026-09-13T09:00:00Z'), ('o-2', 'grace', '12.50', '2026-09-13T09:30:00Z'), ('o-3', 'hedy', '7.25', '2026-09-13T09:30:00Z')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='public.orders_27p1'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=postgres isolation=serializable schema=public rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=orders_27p1_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM orders_27p1 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=public]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27p1"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $c [$connector:open $h 'orders-db']]
+      [= $i1 [$connector:log-install $c 'orders-db/list-orders']]
+      [= $i2 [$connector:log-install $c 'orders-db/list-orders']]
+      [= $slot [$q "SELECT plugin, slot_type, (database = current_database())::text AS here FROM pg_replication_slots WHERE slot_name = 'orders_27p1_log'"]]
+      [= $pub [$q "SELECT schemaname || '.' || tablename AS t FROM pg_publication_tables WHERE pubname = 'orders_27p1_log'"]]
+      [= $ident [$q "SELECT relreplident::text AS i FROM pg_class WHERE relname = 'orders_27p1'"]]
+      [= $alt [$x 'ALTER PUBLICATION orders_27p1_log SET TABLE orders_27p1 (id, total)']]
+      [= $drift ([$connector:log-install $c 'orders-db/list-orders'])]
+      [= $cl [$connector:close $c]]
+      [= $c9 [$clean]]
+      [= $rm [$io:remove-tree $d]]
+  [install
+    [first backend=$i1@backend table=[$string $i1@table] log=[$string $i1@log] key=[$string $i1@key] columns=$i1@columns slot=[$string $i1@slot] publication=[$string $i1@publication]]
+    [second slot=[$string $i2@slot] publication=[$string $i2@publication]]
+    [catalog plugin=[$cell $slot 'plugin'] type=[$cell $slot 'slot_type'] here=[$cell $slot 'here'] tables=[$cell $pub 't'] identity=[$cell $ident 'i']]
+    [drift [$string [$first $drift]@code] names-the-publication=[$str-contains [$string [$first $drift]@message] "orders_27p1_log"]]]]
+#]]
+  [out-text [#
+[install [first backend=:postgres table=orders_27p1 log=orders_27p1_log key=id columns=4 slot=created publication=created] [second slot=held publication=held] [catalog plugin=pgoutput type=logical here='true' tables='public.orders_27p1' identity=f] [drift names-the-publication=true cx-err:CXER6300]]
+#]]
+ ]
+
+ [case id=connector-27-102-pg-log-read-answers-the-positions-and-every-change-in-commit-order level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db pg live real-server log change-log logical-decoding slot publication 27 log-read lsn pgoutput baseline snapshot advance at-least-once]
+  [; §3.8.10, sync.md §3.4 and I-4 on postgres. log-read from an EMPTY
+     position reads the BASELINE — the table's rows under one snapshot,
+     ordered by key, at the flushed LSN that snapshot saw — and answers
+     [log-position held= latest= baseline= from= next=], each an LSN as a
+     decimal ordinal. From that position it reads the slot through
+     pg_logical_slot_peek_binary_changes and decodes pgoutput's B/R/I/U/D/C
+     in cx: an insert, an update and a delete, each its own entry carrying
+     its row (a delete's prior row whole, REPLICA IDENTITY FULL), in commit
+     order, each entry's ordinal its transaction's commit LSN, past the
+     position read from. Reading from a position ADVANCES the slot to it —
+     the position a sync committed — and never past it: the slot holds every
+     change the read answered until a later read names a later position. An
+     LSN in postgres's own X/Y spelling is not an ordinal (CXER6300). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27p2"]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $q [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-query $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $clean [?fn () ([$x "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = 'orders_27p2_log'"],
+                         [$x 'DROP PUBLICATION IF EXISTS orders_27p2_log'], [$x 'DROP TABLE IF EXISTS orders_27p2'])]]
+      [= $c0 [$clean]]
+      [= $t1 [$x 'CREATE TABLE orders_27p2 (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+      [= $t2 [$x "INSERT INTO orders_27p2 VALUES ('o-1', 'ada', '41.00', '2026-09-13T09:00:00Z'), ('o-2', 'grace', '12.50', '2026-09-13T09:30:00Z'), ('o-3', 'hedy', '7.25', '2026-09-13T09:30:00Z')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='public.orders_27p2'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=postgres isolation=serializable schema=public rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=orders_27p2_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM orders_27p2 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=public]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27p2"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $c [$connector:open $h 'orders-db']]
+      [= $i [$connector:log-install $c 'orders-db/list-orders']]
+      [= $rows [?fn ($all) [?for [in $o [?to-sequence [$tail $all]]] [in $r $o/rows/row] [yield $r]]]]
+      [= $seqs [?fn ($all) [?to-sequence [?for [in $r [$rows $all]] [yield [$str-to-int [$cell [rows $r] 'cx_seq'] 10]]]]]]
+      [= $line [?fn ($all) [?to-sequence [?for [in $r [$rows $all]] [yield [?element "r" [$cell [rows $r] 'cx_op'] [$cell [rows $r] 'id'] [$cell [rows $r] 'total']]]]]]]
+      [= $a1 [?to-sequence [$connector:log-read $c 'orders-db/list-orders' '']]]
+      [= $p1 [$first $a1]]
+      [= $w1 [$x "INSERT INTO orders_27p2 VALUES ('o-4', 'ada', '5.00', '2026-09-13T11:00:00Z')"]]
+      [= $w2 [$x "UPDATE orders_27p2 SET total = '13.00' WHERE id = 'o-2'"]]
+      [= $w3 [$x "DELETE FROM orders_27p2 WHERE id = 'o-1'"]]
+      [= $a2 [?to-sequence [$connector:log-read $c 'orders-db/list-orders' [$string $p1@next]]]]
+      [= $p2 [$first $a2]]
+      [= $s2 [$seqs $a2]]
+      [= $slot [$q "SELECT (confirmed_flush_lsn - '0/0'::pg_lsn)::text AS c FROM pg_replication_slots WHERE slot_name = 'orders_27p2_log'"]]
+      [= $bad ([$connector:log-read $c 'orders-db/list-orders' '0/16B3748'])]
+      [= $cl [$connector:close $c]]
+      [= $c9 [$clean]]
+      [= $rm [$io:remove-tree $d]]
+  [log-read
+    [baseline from-is-baseline=[= [$string $p1@from] [$string $p1@baseline]] next-at-or-past=[>= [$str-to-int [$string $p1@next] 10] [$str-to-int [$string $p1@baseline] 10]]
+              held-at-or-behind=[<= [$str-to-int [$string $p1@earliest] 10] [$str-to-int [$string $p1@baseline] 10]] [?splice [$line $a1]]]
+    [changes from=[= [$string $p2@from] [$string $p1@next]] baseline=[$string $p2@baseline]
+             commit-order=[and [< [$nth $s2 1] [$nth $s2 2]] [< [$nth $s2 2] [$nth $s2 3]]]
+             past-the-cursor=[> [$nth $s2 1] [$str-to-int [$string $p1@next] 10]] [?splice [$line $a2]]]
+    [slot advanced-to-the-committed=[= [$cell $slot 'c'] [$string $p1@next]] not-past-it=[> [$nth $s2 3] [$str-to-int [$cell $slot 'c'] 10]]]
+    [position [$string [$first $bad]@code]]]]
+#]]
+  [out-text [#
+[log-read [baseline from-is-baseline=true next-at-or-past=true held-at-or-behind=true [r 'insert' 'o-1' '41.00'] [r 'insert' 'o-2' '12.50'] [r 'insert' 'o-3' '7.25']] [changes from=true baseline='0' commit-order=true past-the-cursor=true [r 'insert' 'o-4' '5.00'] [r 'update' 'o-2' '13.00'] [r 'delete' 'o-1' '41.00']] [slot advanced-to-the-committed=true not-past-it=true] [position cx-err:CXER6300]]
+#]]
+ ]
+
+ [case id=connector-27-103-pg-a-log-capture-sees-every-insert-update-and-delete level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db pg live real-server log change-log logical-decoding slot publication 27 sync open run insert update delete create change prior chain index i8]
+  [; sync.md §3.4 over postgres's logical decoding: sync:open installs the
+     publication and the slot; run one reads the baseline (three creates)
+     and commits an LSN as its ordinal cursor. Between two reads o-4 is
+     inserted, o-2 updated TWICE, o-3 deleted, and o-5 inserted and
+     deleted: the second run carries all six, in commit order — o-2's two
+     changes each its own :change with the prior chain intact, o-3's
+     :delete carrying its last address, o-5 both seen — and the index ends
+     holding o-1, o-2 and o-4. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27p3"]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $q [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-query $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $clean [?fn () ([$x "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = 'orders_27p3_log'"],
+                         [$x 'DROP PUBLICATION IF EXISTS orders_27p3_log'], [$x 'DROP TABLE IF EXISTS orders_27p3'])]]
+      [= $c0 [$clean]]
+      [= $t1 [$x 'CREATE TABLE orders_27p3 (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+      [= $t2 [$x "INSERT INTO orders_27p3 VALUES ('o-1', 'ada', '41.00', '2026-09-13T09:00:00Z'), ('o-2', 'grace', '12.50', '2026-09-13T09:30:00Z'), ('o-3', 'hedy', '7.25', '2026-09-13T09:30:00Z')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='public.orders_27p3'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=postgres isolation=serializable schema=public rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=orders_27p3_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM orders_27p3 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=public]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27p3"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $s [$sync:open $h 'orders-db/order-store/list-orders' {stream: 'orders-db/order-log'}]]
+      [= $r1 [$sync:run $s]]
+      [= $w1 [$x "INSERT INTO orders_27p3 VALUES ('o-4', 'ada', '5.00', '2026-09-13T11:00:00Z')"]]
+      [= $w2 [$x "UPDATE orders_27p3 SET total = '13.00' WHERE id = 'o-2'"]]
+      [= $w3 [$x "UPDATE orders_27p3 SET total = '14.00' WHERE id = 'o-2'"]]
+      [= $w4 [$x "DELETE FROM orders_27p3 WHERE id = 'o-3'"]]
+      [= $w5 [$x "INSERT INTO orders_27p3 VALUES ('o-5', 'joan', '3.00', '2026-09-13T11:30:00Z')"]]
+      [= $w6 [$x "DELETE FROM orders_27p3 WHERE id = 'o-5'"]]
+      [= $r2 [$sync:run $s]]
+      [= $dl [?to-sequence [?for [in $e [$journal:since $j 1 'orders-db/order-log']] [in $x $e/event/delta] [yield $x]]]]
+      [= $o2 [?to-sequence [?for [in $x $dl] [where [= [$string $x@identity] 'o-2']] [yield $x]]]]
+      [= $o3 [?to-sequence [?for [in $x $dl] [where [= [$string $x@identity] 'o-3']] [yield $x]]]]
+      [= $wm [?to-sequence [?for [in $e [$journal:since $j 1 [$string $s@stream]]] [in $w $e/event/watermark] [yield $w]]]]
+      [= $ix [$store:get-doc $st [$string [$nth $wm 2]@index]]]
+      [= $ats [?to-sequence [?for [in $g $ix/seg] [in $a [?let [= $d [$store:get-doc $st [$string $g@address]]] [?if [= [$string $d@form] "text"] [then [?for [in $e [$str-split [$text $d] "|"]] [yield [?let [= $f [?to-sequence [$str-split [$string $e] " "]]] [?element "at" [?attr "identity" [$str-replace [$str-replace [$str-replace [$string [$nth $f 1]] "%7C" "|"] "%20" " "] "%25" "%"]] [?attr "address" [$string [$nth $f 2]]] [?attr "at" [$string [$nth $f 3]]]]]]]] [else [?for [in $x $d/at] [yield $x]]]]]] [yield $a]]]]
+      [= $cl [$sync:close $s]]
+      [= $c9 [$clean]]
+      [= $rm [$io:remove-tree $d]]
+  [log-capture
+    [run1 mode=$r1@mode records=$r1@records create=[$first [?for [in $x $r1/counts] [yield $x]]]@create
+          cursor-is-a-position=[> [$str-to-int [$string $r1@cursor-after] 10] 0]]
+    [run2 records=$r2@records create=[$first [?for [in $x $r2/counts] [yield $x]]]@create change=[$first [?for [in $x $r2/counts] [yield $x]]]@change
+          delete=[$first [?for [in $x $r2/counts] [yield $x]]]@delete moved=[> [$str-to-int [$string $r2@cursor-after] 10] [$str-to-int [$string $r1@cursor-after] 10]]]
+    [stream [?splice [?for [in $x $dl] [yield [?element "d" [$string $x@identity] $x@op]]]]]
+    [o-2 chain=[and [= [$string [$nth $o2 2]@prior] [$string [$nth $o2 1]@address]] [= [$string [$nth $o2 3]@prior] [$string [$nth $o2 2]@address]]]
+         [?splice [?for [in $x $o2] [yield [$string [$first [?for [in $t $x/record/row/total] [yield $t]]]]]]]]
+    [o-3 deleted-prior=[= [$string [$nth $o3 2]@prior] [$string [$nth $o3 1]@address]]]
+    [index count=$ix@count [?splice [?for [in $a $ats] [yield [$string $a@identity]]]]]]]
+#]]
+  [out-text [#
+[log-capture [run1 mode=:log records=3 create=3 cursor-is-a-position=true] [run2 records=6 create=2 change=2 delete=2 moved=true] [stream [d 'o-1' :create] [d 'o-2' :create] [d 'o-3' :create] [d 'o-4' :create] [d 'o-2' :change] [d 'o-2' :change] [d 'o-3' :delete] [d 'o-5' :create] [d 'o-5' :delete]] [o-2 chain=true '12.50' '13.00' '14.00'] [o-3 deleted-prior=true] [index count=3 'o-1' 'o-2' 'o-4']]
+#]]
+ ]
+
+ [case id=connector-27-104-pg-changes-land-in-commit-order level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db pg live real-server log change-log logical-decoding slot publication 27 sync run ordering complete-ordered transaction commit-order]
+  [; §3.4, rung=complete-ordered: entries land in the order their
+     transactions COMMITTED, never the order their statements ran. One
+     transaction updates o-1, then — while it is open — two others commit
+     an update of o-2 and an insert of o-4, then the first updates o-3 and
+     commits. The stream carries o-2, o-4, then o-1 and o-3 together, as
+     their transaction. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27p4"]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $q [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-query $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $clean [?fn () ([$x "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = 'orders_27p4_log'"],
+                         [$x 'DROP PUBLICATION IF EXISTS orders_27p4_log'], [$x 'DROP TABLE IF EXISTS orders_27p4'])]]
+      [= $c0 [$clean]]
+      [= $t1 [$x 'CREATE TABLE orders_27p4 (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+      [= $t2 [$x "INSERT INTO orders_27p4 VALUES ('o-1', 'ada', '41.00', '2026-09-13T09:00:00Z'), ('o-2', 'grace', '12.50', '2026-09-13T09:30:00Z'), ('o-3', 'hedy', '7.25', '2026-09-13T09:30:00Z')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='public.orders_27p4'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=postgres isolation=serializable schema=public rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=orders_27p4_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM orders_27p4 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=public]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27p4"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $s [$sync:open $h 'orders-db/order-store/list-orders' {stream: 'orders-db/order-log'}]]
+      [= $r1 [$sync:run $s]]
+      [= $l1 [$sql-open $url]]
+      [= $b1 [$sql-exec $l1 'BEGIN']]
+      [= $u1 [$sql-exec $l1 "UPDATE orders_27p4 SET total = '50.00' WHERE id = 'o-1'"]]
+      [= $u2 [$x "UPDATE orders_27p4 SET total = '60.00' WHERE id = 'o-2'"]]
+      [= $u3 [$x "INSERT INTO orders_27p4 VALUES ('o-4', 'ada', '5.00', '2026-09-13T11:00:00Z')"]]
+      [= $u4 [$sql-exec $l1 "UPDATE orders_27p4 SET total = '70.00' WHERE id = 'o-3'"]]
+      [= $cm [$sql-exec $l1 'COMMIT']]
+      [= $lc [$sql-close $l1]]
+      [= $r2 [$sync:run $s]]
+      [= $dl [?to-sequence [?for [in $ev [$journal:since $j 4 'orders-db/order-log']] [in $x $ev/event/delta] [yield $x]]]]
+      [= $cl [$sync:close $s]]
+      [= $c9 [$clean]]
+      [= $rm [$io:remove-tree $d]]
+  [commit-order records=$r2@records
+    [?splice [?for [in $x $dl] [yield [?element "d" [$string $x@identity] $x@op [$string [$first [?for [in $t $x/record/row/total] [yield $t]]]]]]]]]]
+#]]
+  [out-text [#
+[commit-order records=4 [d 'o-2' :change '60.00'] [d 'o-4' :create '5.00'] [d 'o-1' :change '50.00'] [d 'o-3' :change '70.00']]
+#]]
+ ]
+
+ [case id=connector-27-105-pg-a-restart-resumes-and-the-slot-moves-only-to-a-committed-position level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db pg live real-server log change-log logical-decoding slot publication 27 sync restart resume watermark i1 i4 at-least-once slot advance]
+  [; I-1, I-4, §4.7: the handle is closed and the source opened again. The
+     second open makes no new slot (held), and the run resumes from the
+     position the first committed — the one change made while closed, and
+     nothing the first run appended. The slot is advanced ONLY to a position
+     sync has committed, at the read that follows the commit: before run
+     two it is at or behind run one's cursor, after it exactly at run one's
+     cursor and behind run two's — so a run that dies after its read and
+     before its commit loses nothing; its changes are read again. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27p5"]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $q [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-query $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $clean [?fn () ([$x "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = 'orders_27p5_log'"],
+                         [$x 'DROP PUBLICATION IF EXISTS orders_27p5_log'], [$x 'DROP TABLE IF EXISTS orders_27p5'])]]
+      [= $c0 [$clean]]
+      [= $t1 [$x 'CREATE TABLE orders_27p5 (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+      [= $t2 [$x "INSERT INTO orders_27p5 VALUES ('o-1', 'ada', '41.00', '2026-09-13T09:00:00Z'), ('o-2', 'grace', '12.50', '2026-09-13T09:30:00Z'), ('o-3', 'hedy', '7.25', '2026-09-13T09:30:00Z')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='public.orders_27p5'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=postgres isolation=serializable schema=public rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=orders_27p5_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM orders_27p5 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=public]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27p5"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $conf [?fn () [$str-to-int [$cell [$q "SELECT (confirmed_flush_lsn - '0/0'::pg_lsn)::text AS c FROM pg_replication_slots WHERE slot_name = 'orders_27p5_log'"] 'c'] 10]]]
+      [= $s1 [$sync:open $h 'orders-db/order-store/list-orders' {stream: 'orders-db/order-log'}]]
+      [= $r1 [$sync:run $s1]]
+      [= $cl1 [$sync:close $s1]]
+      [= $c1 [$str-to-int [$string $r1@cursor-after] 10]]
+      [= $before [$conf]]
+      [= $ch [$x "UPDATE orders_27p5 SET total = '42.00' WHERE id = 'o-1'"]]
+      [= $s2 [$sync:open $h 'orders-db/order-store/list-orders' {stream: 'orders-db/order-log'}]]
+      [= $r2 [$sync:run $s2]]
+      [= $after [$conf]]
+      [= $dl [?to-sequence [?for [in $ev [$journal:since $j 1 'orders-db/order-log']] [in $x $ev/event/delta] [yield $x]]]]
+      [= $cl2 [$sync:close $s2]]
+      [= $c9 [$clean]]
+      [= $rm [$io:remove-tree $d]]
+  [restart [reopen slot=[$string [$first [?for [in $x $s2/log-surface] [yield $x]]]@slot]]
+    [slot-before-run2 at-or-behind-the-cursor=[<= $before $c1]]
+    [run2 resumed=[= [$string $r2@cursor-before] [$string $r1@cursor-after]] records=$r2@records seq=$r2@seq
+          change=[$first [?for [in $x $r2/counts] [yield $x]]]@change create=[$first [?for [in $x $r2/counts] [yield $x]]]@create]
+    [slot-after-run2 at-the-committed=[= $after $c1] behind-run2=[< $after [$str-to-int [$string $r2@cursor-after] 10]]]
+    [stream [$count $dl]]]]
+#]]
+  [out-text [#
+[restart [reopen slot=held] [slot-before-run2 at-or-behind-the-cursor=true] [run2 resumed=true records=1 seq=2 change=1 create=0] [slot-after-run2 at-the-committed=true behind-run2=true] [stream 4]]
+#]]
+ ]
+
+ [case id=connector-27-106-pg-a-dropped-slot-refuses-cxer6413-and-a-reseed-makes-it-anew level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db pg live real-server log change-log logical-decoding slot publication 27 sync slot dropped lost CXER6413 reseed baseline]
+  [; §3.4: a slot that is gone is a log that no longer holds the source's
+     position — every change between the cursor and now is unknowable —
+     so the run refuses CXER6413 naming the slot, appends nothing, and the
+     watermark stays where it was. The reseed (§3.7) makes the slot anew and
+     the next run starts from a fresh baseline: o-1's change, lost with the
+     slot, arrives as o-1's current state, and the two orders that did not
+     move are suppressed (the index kept). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync' as=sy]
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27p6"]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $q [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-query $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $clean [?fn () ([$x "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = 'orders_27p6_log'"],
+                         [$x 'DROP PUBLICATION IF EXISTS orders_27p6_log'], [$x 'DROP TABLE IF EXISTS orders_27p6'])]]
+      [= $c0 [$clean]]
+      [= $t1 [$x 'CREATE TABLE orders_27p6 (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+      [= $t2 [$x "INSERT INTO orders_27p6 VALUES ('o-1', 'ada', '41.00', '2026-09-13T09:00:00Z'), ('o-2', 'grace', '12.50', '2026-09-13T09:30:00Z'), ('o-3', 'hedy', '7.25', '2026-09-13T09:30:00Z')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='public.orders_27p6'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=postgres isolation=serializable schema=public rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=orders_27p6_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM orders_27p6 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]
+                    [delegation d-reseed [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/sync']]
+                      [capabilities [sync:reseed]] [over 'orders-db/order-store'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=public]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27p6"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $s [$sy:open $h 'orders-db/order-store/list-orders' {stream: 'orders-db/order-log'}]]
+      [= $r1 [$sy:run $s]]
+      [= $ch [$x "UPDATE orders_27p6 SET total = '42.00' WHERE id = 'o-1'"]]
+      [= $dr [$x "SELECT pg_drop_replication_slot('orders_27p6_log')"]]
+      [= $gone ([$sy:run $s])]
+      [= $stw [$sy:status $s]]
+      [= $n1 [$count [?for [in $ev [$journal:since $j 1 'orders-db/order-log']] [in $x $ev/event/delta] [yield $x]]]]
+      [= $ok [$sy:reseed $s 'the replication slot was dropped' {actor: 'user:ops'}]]
+      [= $made [$cell [$q "SELECT plugin FROM pg_replication_slots WHERE slot_name = 'orders_27p6_log'"] 'plugin']]
+      [= $r2 [$sy:run $s]]
+      [= $cl [$sy:close $s]]
+      [= $c9 [$clean]]
+      [= $rm [$io:remove-tree $d]]
+  [slot-lost [gone [$string [$first $gone]@code] names-the-slot=[$str-contains [$string [$first $gone]@message] "orders_27p6_log"]]
+    [watermark cursor=[= [$string $stw@cursor] [$string $r1@cursor-after]] seq=$stw@seq] [stream $n1]
+    [reseed cursor=$ok@cursor index=$ok@index slot=$made]
+    [next records=$r2@records suppressed=$r2@suppressed change=[$first [?for [in $x $r2/counts] [yield $x]]]@change create=[$first [?for [in $x $r2/counts] [yield $x]]]@create]]]
+#]]
+  [out-text [#
+[slot-lost [gone names-the-slot=true cx-err:CXER6413] [watermark cursor=true seq=1] [stream 3] [reseed cursor=:reset index=:keep slot=pgoutput] [next records=3 suppressed=2 change=1 create=0]]
+#]]
+ ]
+
+ [case id=connector-27-107-pg-a-slot-whose-wal-is-lost-refuses-cxer6413-and-a-reseed-makes-it-anew level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db pg live real-server log change-log logical-decoding slot publication 27 sync slot wal lost max_slot_wal_keep_size CXER6413 reseed]
+  [; §3.4: a slot the server kept but whose WAL it removed — wal_status=lost,
+     max_slot_wal_keep_size outran the sync — can no longer decode from its
+     position: the run refuses CXER6413 naming wal_status=lost. The reseed
+     drops the lost slot and makes it anew, and the next run starts from a
+     fresh baseline carrying o-1's change. (The case lowers
+     max_slot_wal_keep_size, switches WAL three times and checkpoints, then
+     resets the setting; its slot is the only one the file holds open.) ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync' as=sy]
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27p7"]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $q [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-query $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $clean [?fn () ([$x "SELECT pg_drop_replication_slot(slot_name) FROM pg_replication_slots WHERE slot_name = 'orders_27p7_log'"],
+                         [$x 'DROP PUBLICATION IF EXISTS orders_27p7_log'], [$x 'DROP TABLE IF EXISTS orders_27p7'])]]
+      [= $c0 [$clean]]
+      [= $t1 [$x 'CREATE TABLE orders_27p7 (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+      [= $t2 [$x "INSERT INTO orders_27p7 VALUES ('o-1', 'ada', '41.00', '2026-09-13T09:00:00Z'), ('o-2', 'grace', '12.50', '2026-09-13T09:30:00Z'), ('o-3', 'hedy', '7.25', '2026-09-13T09:30:00Z')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='public.orders_27p7'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=postgres isolation=serializable schema=public rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=orders_27p7_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM orders_27p7 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]
+                    [delegation d-reseed [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/sync']]
+                      [capabilities [sync:reseed]] [over 'orders-db/order-store'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=public]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27p7"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $s [$sy:open $h 'orders-db/order-store/list-orders' {stream: 'orders-db/order-log'}]]
+      [= $r1 [$sy:run $s]]
+      [= $ch [$x "UPDATE orders_27p7 SET total = '42.00' WHERE id = 'o-1'"]]
+      [= $k1 [$x "ALTER SYSTEM SET max_slot_wal_keep_size = '1MB'"]]
+      [= $k2 [$x 'SELECT pg_reload_conf()']]
+      [= $churn [?to-sequence [?for [in $n [$range 1 3]]
+                  [yield ([$x "UPDATE orders_27p7 SET customer = customer"], [$x 'SELECT pg_switch_wal()'])]]]]
+      [= $cp [$x 'CHECKPOINT']]
+      [= $k3 [$x 'ALTER SYSTEM RESET max_slot_wal_keep_size']]
+      [= $k4 [$x 'SELECT pg_reload_conf()']]
+      [= $status [$cell [$q "SELECT wal_status FROM pg_replication_slots WHERE slot_name = 'orders_27p7_log'"] 'wal_status']]
+      [= $gone ([$sy:run $s])]
+      [= $ok [$sy:reseed $s 'the slot lost its WAL' {actor: 'user:ops'}]]
+      [= $after [$cell [$q "SELECT wal_status FROM pg_replication_slots WHERE slot_name = 'orders_27p7_log'"] 'wal_status']]
+      [= $r2 [$sy:run $s]]
+      [= $cl [$sy:close $s]]
+      [= $c9 [$clean]]
+      [= $rm [$io:remove-tree $d]]
+  [wal-lost [slot $status] [run [$string [$first $gone]@code] names-it=[$str-contains [$string [$first $gone]@message] "wal_status=lost"]]
+    [reseed slot=$after] [next records=$r2@records suppressed=$r2@suppressed change=[$first [?for [in $x $r2/counts] [yield $x]]]@change]]]
+#]]
+  [out-text [#
+[wal-lost [slot lost] [run names-it=true cx-err:CXER6413] [reseed slot=reserved] [next records=3 suppressed=2 change=1]]
+#]]
+ ]
+
+ [case id=connector-38-001-db-pg-walk-each-hands-each-page-as-it-is-read level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db walk walk-each pg live real-server 38]
+  [; §3.2, §4.4, §6.2 on postgres (cx-platform-connector#38): connector-1334's
+     program on a real server. Five orders walked two at a time: walk answers
+     the three pages whole; walk-each hands the same three to its callback in
+     order (the file it appends to is the order of delivery) and answers
+     [walked pages=3 rows=5]; a callback [err] on the second page stops the
+     walk there with pages=2 recorded; one record per walk call. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-38-001" "orders"]]
+      [= $b [$audit:bind $j {tenant: "orders"}]]
+      [= $d [$io:temp-dir "cxconn38001"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $db [$sql-open $url]]
+      [= $t0 [$sql-exec $db 'DROP TABLE IF EXISTS orders_38_001']]
+      [= $t [$sql-exec $db 'CREATE TABLE orders_38_001 (id VARCHAR(16) PRIMARY KEY NOT NULL)']]
+      [= $r [$sql-exec $db "INSERT INTO orders_38_001 VALUES ('k1'), ('k2'), ('k3'), ('k4'), ('k5')"]]
+      [= $c [$sql-close $db]]
+      [= $dep [deployment name=orders
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders
+                    [delegation d-orders [tenant orders] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $host [host tenant=orders
+                 [features
+                   [feature name=orders-38-001 version='1'
+                     [verbs [verb name=list-orders effect=observe via=all statement=list-orders target='public.orders_38_001'
+                              [summary 'Walk the order book by its key column.'] [intent [do :list-orders]]]]
+                     [source [gateway name=all kind=db backend=postgres isolation=serializable schema=public
+                               [paginate style=cursor max-pages=10 path=id param=after size=2]
+                               [statement name=list-orders op=read sql="SELECT id FROM orders_38_001 WHERE id > coalesce(:after, '') ORDER BY id LIMIT 2"]]]]]
+                 [connector [binding feature=orders-38-001 gateway=all tenant=orders credential='handle:orders/sandbox/store']]
+                 $dep]]
+      [= $h [$connector:open $host 'orders-38-001']]
+      [= $ids [?fn ($o) [$str:join [?to-sequence [?for [in $r $o/rows/row] [yield [$string $r/id]]]] " "]]]
+      [= $whole [$connector:walk $h 'list-orders' [do 'orders-38-001/list-orders']]]
+      [= $seen [$path:join $d "seen.txt"]]
+      [= $each [$connector:walk-each $h 'list-orders' [do 'orders-38-001/list-orders']
+                 [?fn ($o) [$io:append-file $seen [$concat [$ids $o] "\n"]]]]]
+      [= $order [?to-sequence [?for [in $l [$str:split-lines [$io:read-file $seen]]] [yield [page $l]]]]]
+      [= $stopped [?match [$connector:walk-each $h 'list-orders' [do 'orders-38-001/list-orders']
+                            [?fn ($o) [?if [= [$ids $o] "k3 k4"] [then [err code="cx-err:CXER6304" message="enough"]] [else $o]]]]
+                    [case [err @code=$k] [refused [$string $k]]] [case $v [answered]]]]
+      [= $q [$audit:query {module: "connector"}]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [whole [?splice [?for [in $o $whole] [where [?match $o [case [outcome] true] [else false]]] [yield [page [$ids $o]]]]]]
+         [each [?splice $order] $each] [stopped $stopped]
+         [records [?splice [?for [in $a $q/audit] [yield [pages [$string $a//outbound@pages]]]]]]]]
+#]]
+  [out-text [#
+[probe [whole [page k1 k2] [page k3 k4] [page k5]] [each [page k1 k2] [page k3 k4] [page k5] [walked pages=3 rows=5]] [stopped [refused cx-err:CXER6304]] [records [pages '3'] [pages '3'] [pages '2']]]
+#]]
+ ]
+
+ [case id=connector-53-001-db-pg-binds-the-declared-page-size-as-size-and-refuses-an-unbindable-param-at-open level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db walk pg live real-server page size paginate bind 53]
+  [; §3.8.1 / §3.8.2 on postgres (cx-platform-connector#53): connector-1337's
+     program on a real server. The documented keyset statement
+     `WHERE id > coalesce(:after, 0) ORDER BY id LIMIT :size` under
+     [paginate style=cursor path=id param=after size=1000] and no size-param=
+     walks 2,500 rows as 1000 / 1000 / 500, equal to the literal-LIMIT walk;
+     run answers page one, 1,000 rows; a statement naming :nope is refused at
+     open (CXER6300 or CXER6320, naming the parameter) with no call made. The
+     expected value is connector-1337's, byte for byte. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-53-001" "walk"]]
+      [= $b [$audit:bind $j {tenant: "walk"}]]
+      [= $d [$io:temp-dir "cxconn53001"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $db [$sql-open $url]]
+      [= $t0 [$sql-exec $db 'DROP TABLE IF EXISTS rows_53_001']]
+      [= $t [$sql-exec $db 'CREATE TABLE rows_53_001 (id INTEGER PRIMARY KEY NOT NULL, v TEXT)']]
+      [= $i [$sql-exec $db "INSERT INTO rows_53_001 SELECT x, 'r' || x FROM generate_series(1, 2500) AS x"]]
+      [= $c [$sql-close $db]]
+      [= $dep [deployment name=walk
+                [runtime
+                  [secrets [provider name=walk kind=sealed path=[$path:join $d "walk.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=walk
+                    [delegation d-walk [tenant walk] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:walk/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:walk/sandbox/store' $url]]
+      [= $feat [?fn ($name $sql)
+                 [feature name=$name version='1'
+                   [verbs [verb name=list-rows effect=observe via=db statement=list-rows target='public.rows_53_001'
+                            [summary 'Walk the rows by key, 1,000 a page.'] [intent [do :list-rows]]]]
+                   [source [gateway name=db kind=db backend=postgres isolation=serializable schema=public
+                             [paginate style=cursor max-pages=10 path=id param=after size=1000]
+                             [statement name=list-rows op=read sql=$sql]]]]]]
+      [= $bind [?fn ($name) [binding feature=$name gateway=db tenant=walk credential='handle:walk/sandbox/store']]]
+      [= $host [host tenant=walk
+                 [features
+                   [$feat 'size-53' "SELECT id FROM rows_53_001 WHERE id > coalesce(:after, 0) ORDER BY id LIMIT :size"]
+                   [$feat 'literal-53' "SELECT id FROM rows_53_001 WHERE id > coalesce(:after, 0) ORDER BY id LIMIT 1000"]
+                   [$feat 'nope-53' "SELECT id FROM rows_53_001 WHERE id > coalesce(:after, 0) AND v <> :nope ORDER BY id LIMIT :size"]]
+                 [connector [$bind 'size-53'] [$bind 'literal-53'] [$bind 'nope-53']]
+                 $dep]]
+      [= $pages [?fn ($h $f)
+                  [?to-sequence [?for [in $o [$connector:walk $h 'list-rows' [do [$concat $f "/list-rows"]]]]
+                                  [yield [?match $o
+                                           [case [err] [err [$string $o@code]]]
+                                           [else [?if [= [$string $o@fail] ""]
+                                                   [then [page n=[$count $o/rows/row]]]
+                                                   [else [failed [$string $o@fail]]]]]]]]]]]
+      [= $hs [$connector:open $host 'size-53']]
+      [= $hl [$connector:open $host 'literal-53']]
+      [= $size [$pages $hs 'size-53']]
+      [= $literal [$pages $hl 'literal-53']]
+      [= $run [?match [$connector:run $hs 'list-rows' [do 'size-53/list-rows']]
+                [case [err @code=$k] [err [$string $k]]]
+                [case $o [?if [= [$string $o@fail] ""] [then [page n=[$count $o/rows/row]]] [else [failed [$string $o@fail]]]]]]]
+      [= $before [$count [$audit:query {module: "connector"}]/audit]]
+      [= $nope [?match [$connector:open $host 'nope-53']
+                 [case [err @code=$k @message=$m]
+                   [refused [?if [or [= [$string $k] "cx-err:CXER6300"] [= [$string $k] "cx-err:CXER6320"]] [then named-code] [else [$string $k]]]
+                            names-param=[$str:contains [$string $m] ":nope"]]]
+                 [case $h [opened [?splice [$pages $h 'nope-53']]]]]]
+      [= $after [$count [$audit:query {module: "connector"}]/audit]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [size [?splice $size] rows=[$sum [?to-sequence [?for [in $p $size] [yield [?match $p [case [page @n=$n] $n] [else 0]]]]]]]
+         [literal [?splice $literal]]
+         [run $run]
+         [nope $nope records-added=[- $after $before]]]]
+#]]
+  [out-text [#
+[probe [size rows=2500 [page n=1000] [page n=1000] [page n=500]] [literal [page n=1000] [page n=1000] [page n=500]] [run [page n=1000]] [nope records-added=0 [refused names-param=true named-code]]]
+#]]
+ ]
+
+ [case id=connector-61-003-db-pg-a-write-verb-takes-a-page-of-rows-in-one-transaction level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db write page transaction receipts pg live real-server 61 SPEC-1]
+  [; RULED: SPEC-1 (1) on postgres: connector-61-001's program on a real
+     server — 10,000 rows in pages of 200, one [row …] per row in the intent,
+     each page ONE transaction answering one receipt per row: 50 calls, 50
+     records, every row present. A page's receipt is rows/changes, and on
+     postgres `changes` is the RETURNED row count (db_access.md §7.2: libpq's
+     result API carries no affected count; `RETURNING` gives one), so a page
+     of 200 INSERTs answers 200/0 — mysql's twin reads 200/200
+     (cx-platform-connector#87: TRAIN 467 read 200/0 x50 against a 200/200
+     expectation). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-61-003" "orders"]]
+      [= $b [$audit:bind $j {tenant: "orders"}]]
+      [= $d [$io:temp-dir "cxconn61003"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $db [$sql-open $url]]
+      [= $t0 [$sql-exec $db 'DROP TABLE IF EXISTS orders_61_003']]
+      [= $t [$sql-exec $db 'CREATE TABLE orders_61_003 (id VARCHAR(16) PRIMARY KEY NOT NULL, updated_at VARCHAR(32) NOT NULL)']]
+      [= $c [$sql-close $db]]
+      [= $dep [deployment name=orders
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders
+                    [delegation d-orders [tenant orders] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $host [host tenant=orders
+                 [features
+                   [feature name=orders-61p version='1'
+                     [verbs
+                       [verb name=add-orders effect=act via=order-store statement=add-order target='public.orders_61_003'
+                         [summary 'Add a page of orders.'] [intent [do :add-orders [id] [at]]]]]
+                     [source
+                       [gateway name=order-store kind=db backend=postgres isolation=serializable schema=public
+                         [statement name=add-order op=write sql="INSERT INTO orders_61_003 (id, updated_at) VALUES (:id, :at)"]]]]]
+                 [connector [binding feature=orders-61p gateway=order-store tenant=orders credential='handle:orders/sandbox/store']]
+                 $dep]]
+      [= $h [$connector:open $host 'orders-61p']]
+      [= $page [?fn ($p) [do 'orders-61p/add-orders'
+                           [?splice [?for [in $i [$range [+ [* [- $p 1] 200] 1] [* $p 200]]]
+                                      [yield [row [id [$concat "o-" [$string $i]]] [at '2026-09-13T09:00:00Z']]]]]]]]
+      [= $answers [?to-sequence [?for [in $p [$range 1 50]] [yield [?match [$connector:run $h 'add-orders' [$page $p]]
+                                                                     [case [err @code=$e] [failed code=[$string $e]]]
+                                                                     [case [result @rows=$pk @changes=$pn] [receipts n=[$concat [$string $pk] "/" [$string $pn]]]]
+                                                                     [case $a [receipts n=[$concat "per-row:" [$string [$count [?to-sequence $a]]]]]]]]]]]
+      [= $db2 [$sql-open $url]]
+      [= $n [$sql-query $db2 'SELECT count(*) AS n FROM orders_61_003']]
+      [= $t9 [$sql-exec $db2 'DROP TABLE IF EXISTS orders_61_003']]
+      [= $c2 [$sql-close $db2]]
+      [= $recs [?to-sequence [$audit:query {module: "connector"}]/audit]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [calls [$count $answers]]
+         [errs [$count [?to-sequence [?for [in $a $answers] [where [= [$name $a] "failed"]] [yield $a]]]]]
+         [receipts [$str-join [?to-sequence [?for [in $s [?to-sequence [?for [in $a $answers] [where [= [$name $a] "receipts"]] [yield [$string $a@n]]]]] [where [not [= $s "200/0"]]] [yield $s]]] ","]]
+         [present [$string [$first [?for [in $x $n/row/n] [yield $x]]]]]
+         [records [$count $recs]]]]
+#]]
+  [out-text [#
+[probe [calls 50] [errs 0] [receipts ''] [present '10000'] [records 50]]
+#]]
+ ]
+
+ [case id=connector-98-001-db-pg-a-refused-page-rolls-back-alone-and-a-one-field-row-is-a-row level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db write page transaction session pg live real-server 98]
+  [; cx-platform-connector#98 on postgres: in one [$connector:session], at
+     serializable and at read-committed (this engine refuses isolation=none at
+     open), a page of one [row] of ONE field
+     is written, a page whose row lacks a field the statement names is refused,
+     and the pages after it, in the same session, are written. A receipt is
+     rows/changes. Before the fix the one-field page was refused and its
+     transaction stayed open. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-98-001-pg" "orders"]]
+      [= $b [$audit:bind $j {tenant: "orders"}]]
+      [= $d [$io:temp-dir "cxconn98001pg"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_POSTGRES_URL']]
+      [= $db [$sql-open $url]]
+      [= $t0 [$sql-exec $db 'DROP TABLE IF EXISTS tags_98_001']]
+      [= $t1 [$sql-exec $db 'DROP TABLE IF EXISTS orders_98_001']]
+      [= $t2 [$sql-exec $db 'CREATE TABLE tags_98_001 (id VARCHAR(16) PRIMARY KEY NOT NULL)']]
+      [= $t3 [$sql-exec $db 'CREATE TABLE orders_98_001 (id VARCHAR(16) PRIMARY KEY NOT NULL, updated_at VARCHAR(32) NOT NULL)']]
+      [= $c [$sql-close $db]]
+      [= $dep [deployment name=orders
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders
+                    [delegation d-orders [tenant orders] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $host [host tenant=orders
+                 [features
+                   [feature name=orders-98 version='1'
+                     [verbs
+                       [verb name=tag-l effect=act via=store-l statement=tag target='public.tags_98_001' [summary 'Add tags.'] [intent [do :tag-l [id]]]]
+                       [verb name=order-l effect=act via=store-l statement=order target='public.orders_98_001' [summary 'Add orders.'] [intent [do :order-l [id] [at]]]]
+                       [verb name=tag-n effect=act via=store-n statement=tag target='public.tags_98_001' [summary 'Add tags.'] [intent [do :tag-n [id]]]]
+                       [verb name=order-n effect=act via=store-n statement=order target='public.orders_98_001' [summary 'Add orders.'] [intent [do :order-n [id] [at]]]]]
+                     [source
+                       [gateway name=store-l kind=db backend=postgres isolation=serializable schema=public
+                         [statement name=tag op=write sql="INSERT INTO tags_98_001 (id) VALUES (:id)"]
+                         [statement name=order op=write sql="INSERT INTO orders_98_001 (id, updated_at) VALUES (:id, :at)"]]
+                       [gateway name=store-n kind=db backend=postgres isolation=read-committed schema=public
+                         [statement name=tag op=write sql="INSERT INTO tags_98_001 (id) VALUES (:id)"]
+                         [statement name=order op=write sql="INSERT INTO orders_98_001 (id, updated_at) VALUES (:id, :at)"]]]]]
+                 [connector [binding feature=orders-98 gateway=store-l tenant=orders credential='handle:orders/sandbox/store']
+                            [binding feature=orders-98 gateway=store-n tenant=orders credential='handle:orders/sandbox/store']]
+                 $dep]]
+      [= $h [$connector:open $host 'orders-98']]
+      [= $tag [?fn ($v $ids) [?element 'do' [$concat 'orders-98/' $v] [?splice [?for [in $i $ids] [yield [row [id $i]]]]]]]]
+      [= $ord [?fn ($v $ids) [?element 'do' [$concat 'orders-98/' $v] [?splice [?for [in $i $ids] [yield [row [id $i] [at 'x']]]]]]]]
+      [= $one [?fn ($hh $v $act) [?match [$connector:run $hh $v $act]
+                 [case [err] 'refused']
+                 [case [result @rows=$r @changes=$n] [$concat [$string $r] '/' [$string $n]]]
+                 [else 'other']]]]
+      [= $all [?fn ($g $t $o $p) [$connector:session $h $g [?fn ($hh) [?to-sequence (
+                 [$one $hh $t [$tag $t ([$concat $p '1'])]],
+                 [$one $hh $t [$tag $t ([$concat $p '2'], [$concat $p '3'])]],
+                 [$one $hh $t [$tag $t ([$concat $p '4'])]],
+                 [$one $hh $o [$ord $o ([$concat $p '1'], [$concat $p '2'])]],
+                 [$one $hh $o [$tag $o ([$concat $p '9'])]],
+                 [$one $hh $o [$ord $o ([$concat $p '3'], [$concat $p '4'])]],
+                 [$one $hh $t [$tag $t ([$concat $p '5'])]])]]]]]
+      [= $al [$all 'store-l' 'tag-l' 'order-l' 'l']]
+      [= $an [$all 'store-n' 'tag-n' 'order-n' 'n']]
+      [= $la [$string [$count $al]]] [= $na [$string [$count $an]]]
+      [= $db2 [$sql-open $url]]
+      [= $nt [?if [and [= $la '7'] [= $na '7']] [then [$sql-query $db2 'SELECT count(*) AS n FROM tags_98_001']] [else [row]]]]
+      [= $no [?if [and [= $la '7'] [= $na '7']] [then [$sql-query $db2 'SELECT count(*) AS n FROM orders_98_001']] [else [row]]]]
+      [= $recs [?to-sequence [$audit:query {module: "connector"}]/audit]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [level [$str-join $al ' ']] [committed [$str-join $an ' ']]
+         [tags [$string [$first [?for [in $x $nt/row/n] [yield $x]]]]] [orders [$string [$first [?for [in $x $no/row/n] [yield $x]]]]]
+         [records [$count $recs]]]]
+#]]
+  [out-text [#
+[probe [level 1/0 2/0 1/0 2/0 refused 2/0 1/0] [committed 1/0 2/0 1/0 2/0 refused 2/0 1/0] [tags '10'] [orders '8'] [records 14]]
+#]]
+ ]
+
+]

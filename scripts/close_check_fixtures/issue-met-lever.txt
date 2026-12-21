@@ -1,0 +1,4 @@
+Fixture issue 2: the q2 bar, met (evidence on the card).
+
+Closing: met on the merged head.
+lever: q2 group-by hash probe; gain 1.4x; cost 6h

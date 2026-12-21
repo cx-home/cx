@@ -1,0 +1,15 @@
+# real/fixtures/xco/install.cx NAME AUTHORED OUT — the consumer pipeline over an
+# AUTHORED deployment document: install NAME@1.0.0 from the case's registry and
+# write the stage-1 document a host boots.
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $argv [$env:argv]]
+      [= $s [$store:open "file://@DIR@/registry"]]
+      [= $x0 [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 3]]] "//xap"]]]
+      [= $pubs [$first [$cx:select [$cx:parse [$io:read-file "@DIR@/publishers.cxd"]] "//publishers"]]]
+      [= $i [$xap:pkg-install $x0 $s [$concat [$nth $argv 2] "@1.0.0"] {publishers: $pubs}]]
+      [= $x [$first [$cx:select $i "//xap"]]]
+      [= $w [$io:write-file [$nth $argv 4] [$cx:emit $x]]]
+  [installed]]

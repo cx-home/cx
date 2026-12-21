@@ -1,0 +1,5 @@
+# R5 CHAR-LOOP: one character a recursive call.
+[?def spaces ($s $i $n)
+  [?if [> $i [$strings:length $s]] [then $n]
+    [else [$spaces $s [+ $i 1] [+ $n [?if [= [$str-slice $s $i $i] " "] [then 1] [else 0]]]]]]]
+[$spaces "a b c" 1 0]

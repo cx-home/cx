@@ -144,7 +144,7 @@
                       [else null]]]]
   # probe each required asset
   [= $_assets [?to-array [?for [in $asset ('playground.html', 'playground/playground.js', 'playground/playground.css',
-                                           'playground/playground.examples.js',
+                                           'playground/playground.examples.js', 'playground/playground.datasets.js',
                                            'playground/vendor/mermaid.min.js', 'playground/vendor/LICENSE-mermaid.txt',
                                            'dist/wasm/libcx-async.js', 'dist/wasm/cxlib.js')]
     [yield [?do [$bound]

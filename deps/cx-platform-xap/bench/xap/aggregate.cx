@@ -1,0 +1,25 @@
+[; bench/xap/aggregate.cx — folds collected [bench-row …] lines into one
+   canonical [bench-report …] doc (#608). Rows arrive as the runner's
+   captured stdout ([out '<row text>'] lines); each is re-parsed to its
+   element. BENCH_ROWS = the rows file; BENCH_STAMP = the run label. ]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/format' as=format]
+
+[?def row-of scope=public pure [returns element] ($line::string)
+  [?let [= $outer [$cx:parse $line]]
+        [= $oel [$first $outer//out]]
+        [= $txt [$text $oel]]
+        [= $inner [$cx:parse $txt]]
+    [$first $inner//bench-row]]]
+
+[?let
+  [= $text [$io:read-file [$env:var-required "BENCH_ROWS"]]]
+  [= $rows [?for [in $line [$str:split $text "\n"]]
+    [where [$contains $line "bench-row"]]
+    [yield [$row-of $line]]]]
+  [out [$format:canonical
+    [?element 'bench-report'
+      [?attr 'stamp' [$env:var-or-default "BENCH_STAMP" "unstamped"]]
+      [?splice $rows]]]]]

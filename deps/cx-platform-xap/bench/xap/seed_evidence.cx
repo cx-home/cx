@@ -1,0 +1,19 @@
+[; bench/xap/seed_evidence.cx — seeds BENCH_K [evidence …] events onto a
+   stream, embedded (BENCH_EVID journal url) or remote (BENCH_XSP + creds).
+   Runs as its OWN process (the realistic producer topology; also #613 —
+   in-process re-open of a written file:// journal segfaults). ]
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/env' as=env]
+[?let
+  [= $k [$cast [$env:var-or-default "BENCH_K" "500"] :int]]
+  [= $xsp [$env:var-or-default "BENCH_XSP" ""]]
+  [= $f [?if [= $xsp ""]
+    [then [$fabric:open [$journal:open [$env:var-required "BENCH_EVID"] "bench"]]]
+    [else [$fabric:open $xsp {tenant: "bench"
+      did: [$env:var-required "BENCH_DID"]
+      seed: [$bytes:from-hex [$env:var-required "BENCH_SEED"]]}]]]]
+  [= $att [?if [= $xsp ""] [then {actor: "seed" authority: "bench"}] [else {}]]]
+  [out [$count [?for [in $i [$range 1 $k]]
+    [yield [$fabric:publish $f "evidence" [evidence [id "e"]] $att]]]]]]

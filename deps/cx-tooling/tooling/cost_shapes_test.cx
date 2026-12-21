@@ -1,0 +1,160 @@
+# cost_shapes_test.cx — the scanner's own test (cx-private#2126, piece 4: check C).
+#
+#   cx --allow-read --allow-write --allow-subprocess --allow-env tooling/cost_shapes_test.cx
+#
+# One fixture a rule (tooling/cost_shapes/fixtures/rN-*.cx): each must read RED — exit 1 and
+# a line naming its rule. clean.cx must read green. Then the allow-list: a row covers its
+# instance (green); a row above what the scan finds is red until it is lowered (the list
+# may only shrink); an instance with no row is red. Exit 0 when every case passes.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def fx scope=private pure ($n) [$concat "tooling/cost_shapes/fixtures/" $n]]
+
+[?def scan scope=private impure ($args)
+  [$process:run ([$env:executable-path], "--allow-read", "tooling/cost_shapes.cx", [?splice $args])
+                timeout-ms=60000]]
+
+[?def red-case scope=private impure ($file $rule)
+  [?let [= $r [$scan ([$fx $file])]]
+        [= $out [$string $r@stdout]]
+    [case id=$file ok=[and [= [$string $r@exit-code] "1"]
+                           [$strings:contains $out [$concat $rule " "]]]
+          got=[$concat "exit " [$string $r@exit-code] ": " [$strings:trim $out] " " [$strings:trim [$string $r@stderr]]]]]]
+
+[?def allow-case scope=private impure ($id $allow $want $says)
+  [?let [= $dir [$io:temp-dir "cost-shapes"]]
+        [= $af [$concat $dir "/allow.cxd"]]
+        [= $_w [$io:write-file $af $allow]]
+        [= $r [$scan ("--allow", $af, [$fx "r1-tail-walk.cx"])]]
+        [= $_x [$io:remove-tree $dir]]
+    [case id=$id ok=[and [= [$string $r@exit-code] $want] [$strings:contains [$string $r@stdout] $says]]
+          got=[$concat "exit " [$string $r@exit-code] " (want " $want "): "
+                       [$strings:trim [$string $r@stdout]] " " [$strings:trim [$string $r@stderr]]]]]]
+
+# a scan of $tool with $envs set and the grants $perms; a case on its exit code, stdout and stderr
+[?def scan-env scope=private impure ($envs $perms $tool $args)
+  [$process:run ("/usr/bin/env", [?splice $envs], [$env:executable-path], [?splice $perms], $tool, [?splice $args])
+                timeout-ms=60000]]
+
+[?def sw-case scope=private pure ($id $r $want $out $err)
+  [case id=$id ok=[and [= [$string $r@exit-code] $want] [$strings:contains [$string $r@stdout] $out] [$strings:contains [$string $r@stderr] $err]]
+        got=[$concat "exit " [$string $r@exit-code] " (want " $want "): "
+                     [$strings:trim [$string $r@stdout]] " " [$strings:trim [$string $r@stderr]]]]]
+
+# the same with further arguments before --allow (a switch under test)
+[?def allow-case-with scope=private impure ($id $more $allow $want $says)
+  [?let [= $dir [$io:temp-dir "cost-shapes"]]
+        [= $af [$concat $dir "/allow.cxd"]]
+        [= $_w [$io:write-file $af $allow]]
+        [= $r [$scan ([?splice $more], "--allow", $af, [$fx "r1-tail-walk.cx"])]]
+        [= $_x [$io:remove-tree $dir]]
+    [case id=$id ok=[and [= [$string $r@exit-code] $want] [$strings:contains [$string $r@stdout] $says]]
+          got=[$concat "exit " [$string $r@exit-code] " (want " $want "): "
+                       [$strings:trim [$string $r@stdout]] " " [$strings:trim [$string $r@stderr]]]]]]
+
+[?let
+  [= $f "tooling/cost_shapes/fixtures/r1-tail-walk.cx"]
+  [= $cases (
+    [$red-case "r1-tail-walk.cx"    "R1"],
+    [$red-case "r2-splice-build.cx" "R2"],
+    [$red-case "r3-concat-acc.cx"   "R3"],
+    [$red-case "r4-map-acc.cx"      "R4"],
+    [$red-case "r5-char-loop.cx"    "R5"],
+    [$red-case "r6-effect-loop.cx"  "R6"],
+    [$red-case "r8-render-parse.cx" "R8"],
+    [?let [= $r [$scan ([$fx "clean.cx"])]]
+      [case id="clean.cx" ok=[and [= [$string $r@exit-code] "0"] [= [$strings:trim [$string $r@stdout]] ""]]
+            got=[$concat "exit " [$string $r@exit-code] ": " [$strings:trim [$string $r@stdout]]]]],
+    [$allow-case "allow-covers"
+      [$concat "[cost-shapes-allow\n  [allow rule=R1 file='" $f "' def='total' n=1 issue='https://github.com/cx-home/cx-private/issues/2167']]\n"] "0" "R1 TAIL-WALK"],
+    [$allow-case "allow-must-shrink"
+      [$concat "[cost-shapes-allow\n  [allow rule=R1 file='" $f "' def='total' n=2 issue='https://github.com/cx-home/cx-private/issues/2167']]\n"] "1" "LOWER R1|"],
+    [$allow-case "allow-stale-row"
+      [$concat "[cost-shapes-allow\n  [allow rule=R1 file='" $f "' def='total' n=1 issue='https://github.com/cx-home/cx-private/issues/2167']\n  [allow rule=R2 file='" $f "' def='gone' n=1 issue='https://github.com/cx-home/cx-private/issues/2167']]\n"] "1" "LOWER R2|"],
+    [$allow-case "allow-other-def"
+      [$concat "[cost-shapes-allow\n  [allow rule=R1 file='" $f "' def='other' n=1 issue='https://github.com/cx-home/cx-private/issues/2167']]\n"] "1" "NEW R1 TAIL-WALK"])]
+  # a scan of some files (the files a merge changes) judges only their rows: a row for a file
+  # it did not read is neither covered nor lowered
+  [= $partial [$allow-case "allow-row-of-unread-file"
+    [$concat "[cost-shapes-allow\n  [allow rule=R1 file='" $f "' def='total' n=1 issue='https://github.com/cx-home/cx-private/issues/2167']\n  [allow rule=R3 file='stdlib/elsewhere.cx' def='joined' n=2 issue='https://github.com/cx-home/cx-private/issues/2167']]\n"] "0" "R1 TAIL-WALK"]]
+  # --scope applies the repository scope to named files: a fixture (under cost_shapes/) is out
+  [= $scoped [?let [= $r [$scan ("--scope", [$fx "r1-tail-walk.cx"])]]
+    [case id="scope-drops-out-of-scope-file" ok=[and [= [$string $r@exit-code] "0"] [= [$strings:trim [$string $r@stdout]] ""]]
+          got=[$concat "exit " [$string $r@exit-code] ": " [$strings:trim [$string $r@stdout]] " " [$strings:trim [$string $r@stderr]]]]]]
+  # the two R2 forms that cost read red under either rule set
+  [= $r2 (
+    [$red-case "r2-splice-not-first.cx"  "R2"],
+    [$red-case "r2-splice-call-first.cx" "R2"])]
+  # --require-measured: a row with neither reason= nor measured= fails by its key
+  [= $row [?fn ($more) [$concat "[cost-shapes-allow\n  [allow rule=R1 file='" $f "' def='total' n=1 issue='https://github.com/cx-home/cx-private/issues/2167'" $more "]]\n"]]]
+  [= $measured (
+    [$allow-case-with "require-measured-bare-row"     ("--require-measured") [$row ""] "1" [$concat "UNMEASURED R1|" $f "|total"]],
+    [$allow-case-with "require-measured-empty-reason" ("--require-measured") [$row " reason=''"] "1" [$concat "UNMEASURED R1|" $f "|total"]],
+    [$allow-case-with "require-measured-reason"       ("--require-measured") [$row " reason='five items at most: the list of rule names'"] "0" "R1 TAIL-WALK"],
+    [$allow-case-with "require-measured-measured"     ("--require-measured") [$row " measured='tail-walk-built 2.01 509f4f97b'"] "0" "R1 TAIL-WALK"],
+    [$allow-case-with "bare-row-passes-without-flag"  () [$row ""] "0" "R1 TAIL-WALK"])]
+  # --drop R1,R4: the dropped rules report nothing, and a row of theirs is named by LOWER
+  [= $drop (
+    [?let [= $r [$scan ("--drop", "R1,R4", [$fx "r1-tail-walk.cx"], [$fx "r4-map-acc.cx"])]]
+      [case id="drop-r1-r4-reports-nothing" ok=[and [= [$string $r@exit-code] "0"] [= [$strings:trim [$string $r@stdout]] ""]]
+            got=[$concat "exit " [$string $r@exit-code] ": " [$strings:trim [$string $r@stdout]] " " [$strings:trim [$string $r@stderr]]]]],
+    [?let [= $r [$scan ("--drop", "R1,R4", [$fx "r2-splice-build.cx"], [$fx "r3-concat-acc.cx"])]]
+      [case id="drop-r1-r4-keeps-r2-r3" ok=[and [= [$string $r@exit-code] "1"] [$strings:contains [$string $r@stdout] "R2 "] [$strings:contains [$string $r@stdout] "R3 "]]
+            got=[$concat "exit " [$string $r@exit-code] ": " [$strings:trim [$string $r@stdout]]]]],
+    [$allow-case-with "drop-lowers-the-row" ("--drop", "R1,R4") [$row " reason='x'"] "1" "LOWER R1|"],
+    [?let [= $r [$scan ("--drop", "R9", [$fx "clean.cx"])]]
+      [case id="drop-unknown-rule-is-usage" ok=[= [$string $r@exit-code] "2"]
+            got=[$concat "exit " [$string $r@exit-code] ": " [$strings:trim [$string $r@stderr]]]]])]
+  # the switches from the environment (read only when the run may read it: --allow-env); --drop
+  # on the command line wins over the environment
+  [= $r1 [$fx "r1-tail-walk.cx"]]
+  [= $re ("--allow-read", "--allow-env")]
+  [= $envs (
+    [$sw-case "env-drop" [$scan-env ("COST_SHAPES_DROP=R1,R4") $re "tooling/cost_shapes.cx" ($r1)] "0" "" "COST_SHAPES_DROP=R1,R4 from the environment"],
+    [$sw-case "env-drop-unknown-rule" [$scan-env ("COST_SHAPES_DROP=R9") $re "tooling/cost_shapes.cx" ($r1)] "2" "" "usage"],
+    [$sw-case "env-drop-flag-wins" [$scan-env ("COST_SHAPES_DROP=R1,R4") $re "tooling/cost_shapes.cx" ("--drop", "R4", $r1)] "1" "NEW R1 TAIL-WALK" "cost-shapes:"],
+    [$sw-case "env-not-readable-is-not-read" [$scan-env ("COST_SHAPES_DROP=R1,R4") ("--allow-read") "tooling/cost_shapes.cx" ($r1)] "1" "NEW R1 TAIL-WALK" "cost-shapes:"],
+    [?let [= $dir [$io:temp-dir "cost-shapes"]] [= $af [$concat $dir "/allow.cxd"]]
+          [= $_w [$io:write-file $af [$row ""]]]
+          [= $c [$sw-case "env-require-measured" [$scan-env ("COST_SHAPES_REQUIRE_MEASURED=1") $re "tooling/cost_shapes.cx" ("--allow", $af, $r1)]
+                          "1" [$concat "UNMEASURED R1|" $f "|total"] "COST_SHAPES_REQUIRE_MEASURED=1 from the environment"]]
+          [= $_x [$io:remove-tree $dir]]
+      $c])]
+  # the rule set a list was written against is named in the list (rule-set= on its root; absent
+  # = 1, the rules as first shipped). Rule set 2: a splice-first accumulator is clean, and R1 and
+  # R4 are out (their rows are named by LOWER). A list moves by one commit of its own.
+  [= $sf [$fx "clean-splice-first.cx"]]
+  [= $rs [?let [= $dir [$io:temp-dir "cost-shapes"]]
+          [= $l1 [$concat $dir "/l1.cxd"]] [= $l2 [$concat $dir "/l2.cxd"]] [= $l2r [$concat $dir "/l2r.cxd"]] [= $l9 [$concat $dir "/l9.cxd"]]
+          [= $_1 [$io:write-file $l1 "# a list with no rule-set\n[cost-shapes-allow\n]\n"]]
+          [= $_2 [$io:write-file $l2 "# a list at rule set 2\n[cost-shapes-allow rule-set=2\n]\n"]]
+          [= $_3 [$io:write-file $l2r [$concat "[cost-shapes-allow rule-set=2\n  [allow rule=R1 file='" $f "' def='total' n=1 issue='https://github.com/cx-home/cx-private/issues/2167']]\n"]]]
+          [= $_4 [$io:write-file $l9 "[cost-shapes-allow rule-set=9\n]\n"]]
+          [= $ro ("--allow-read")]
+          [= $a [$sw-case "rule-set-absent-splice-first-is-new" [$scan-env () $ro "tooling/cost_shapes.cx" ("--allow", $l1, $sf)] "1" "NEW R2 SPLICE-BUILD" "rule set 1"]]
+          [= $b [$sw-case "no-list-splice-first-is-new" [$scan-env () $ro "tooling/cost_shapes.cx" ($sf)] "1" "NEW R2 SPLICE-BUILD" "rule set 1"]]
+          [= $c [?let [= $r [$scan-env () $ro "tooling/cost_shapes.cx" ("--allow", $l2, $sf)]]
+                  [case id="rule-set-2-splice-first-is-clean" ok=[and [= [$string $r@exit-code] "0"] [= [$strings:trim [$string $r@stdout]] ""] [$strings:contains [$string $r@stderr] "rule set 2"]]
+                        got=[$concat "exit " [$string $r@exit-code] ": " [$strings:trim [$string $r@stdout]] " " [$strings:trim [$string $r@stderr]]]]]]
+          [= $d [?let [= $r [$scan-env () $ro "tooling/cost_shapes.cx" ("--allow", $l2, $r1, [$fx "r4-map-acc.cx"])]]
+                  [case id="rule-set-2-r1-r4-report-nothing" ok=[and [= [$string $r@exit-code] "0"] [= [$strings:trim [$string $r@stdout]] ""]]
+                        got=[$concat "exit " [$string $r@exit-code] ": " [$strings:trim [$string $r@stdout]] " " [$strings:trim [$string $r@stderr]]]]]]
+          [= $e [$sw-case "rule-set-2-r1-row-is-lower" [$scan-env () $ro "tooling/cost_shapes.cx" ("--allow", $l2r, $r1)] "1" "LOWER R1|" "rule set 2"]]
+          [= $g [$sw-case "rule-set-2-keeps-r2-r3" [$scan-env () $ro "tooling/cost_shapes.cx" ("--allow", $l2, [$fx "r2-splice-build.cx"], [$fx "r3-concat-acc.cx"], [$fx "r2-splice-not-first.cx"])] "1" "NEW R3 CONCAT-ACC" "rule set 2"]]
+          [= $h [$sw-case "rule-set-unknown-is-usage" [$scan-env () $ro "tooling/cost_shapes.cx" ("--allow", $l9, $sf)] "2" "" "rule-set=9"]]
+          [= $i [$sw-case "rule-set-1-drop-adds" [$scan-env () $ro "tooling/cost_shapes.cx" ("--drop", "R2", "--allow", $l1, $sf)] "0" "" "rule set 1"]]
+          [= $_x [$io:remove-tree $dir]]
+      ($a, $b, $c, $d, $e, $g, $h, $i)]]
+  [= $cases ([?splice $cases], $partial, $scoped, [?splice $r2], [?splice $measured], [?splice $drop], [?splice $envs], [?splice $rs])]
+  [= $bad [?for [in $c $cases] [where [!= [$string $c@ok] "true"]] [yield $c]]]
+  [= $_p [?for [in $c $cases]
+           [yield [$io:write-line [$env:stdout]
+                    [$concat [?if [= [$string $c@ok] "true"] [then "PASS "] [else "FAIL "]] [$string $c@id]
+                             [?if [= [$string $c@ok] "true"] [then ""] [else [$concat " — " [$string $c@got]]]]]]]]]
+  [?if [= [$count $bad] 0]
+    [then [?let [= $_s [$io:write-line [$env:stdout] [$concat "cost_shapes_test: " [$string [$count $cases]] " of " [$string [$count $cases]] " pass"]]] [$env:exit 0]]]
+    [else [?let [= $_s [$io:write-line [$env:stderr] [$concat "cost_shapes_test: " [$string [$count $bad]] " of " [$string [$count $cases]] " FAIL"]]] [$env:exit 1]]]]]

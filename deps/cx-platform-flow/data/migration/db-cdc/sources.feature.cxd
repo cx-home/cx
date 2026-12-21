@@ -1,0 +1,118 @@
+[; db-cdc/sources.feature.cxd — THE EXTRACTORS: two operational databases as one connector feature
+   (cx-platform/connector kind=db over cx-platform-db's engines; cx-platform/sync's capture).
+
+     inventory   the warehouse's stock table, in SQLITE (a file the inventory app writes)
+     orders      the shop's order table, in POSTGRES (a server; db-cdc/services.cxd starts it)
+
+   Each source is captured two ways, one verb each, and the job reads one of them a cycle (the
+   operator's cut-over, `cx job.cx cutover`, says which):
+
+     list-stock, list-orders   POLLED: the gateway's default capture. Each source is read by its
+                               own statement, walked by a cursor column (`updated_at|id`, fifty
+                               rows a page), and captured incrementally: `since=` carries the
+                               watermark (the newest `updated_at` seen, less a five-minute
+                               overlap), each row keyed by `/id` and versioned by `/updated_at`.
+                               It depends on the applications stamping `updated_at` on every
+                               write and deleting by tombstone (`deleted = 1`): a polled version
+                               column cannot see a row that is gone, a write that stamped no
+                               version, or two changes between polls.
+     log-stock, log-orders     LOG-BASED (`[capture mode=log]`, sync.md §3.4,
+                               cx-platform-connector#27): every insert, update and delete in the
+                               order the source committed it, a delete included and a write that
+                               stamped nothing included. On sqlite `log=stock_log` names the
+                               CHANGE TABLE and its three triggers the kit installs from this
+                               declaration (§3.4.1); on postgres `log=orders_log` names the
+                               PUBLICATION and the logical REPLICATION SLOT (pgoutput) it makes
+                               (§3.4.2; the server runs wal_level=logical, services.cxd). The
+                               install and the source's first read — its BASELINE — are the
+                               operator's `cx job.cx log-start`.
+
+   And each source is RECONCILED, by two read statements of its own (reconcile.cxd, the job's
+   `reconcile` step): `reconcile-*` walks the live rows (`deleted = 0`) by key, ten thousand a page
+   (`:from` the last key of the page before), the captured columns only; `reconcile-*-part` reads
+   one partition's live rows (`:lo`..`:hi`, the numeric part of the key) when its checksum differs.
+
+   The database URLs are the deployment's, each sealed behind its gateway's credential HANDLE;
+   the feature names no host, no file and no password. ]
+[feature name=sources version="1"
+ [summary 'Stock in sqlite and orders in postgres, captured incrementally and reconciled.']
+
+ [nouns
+  [noun name=stock identity=:todo
+   [field name=id type=text] [field name=name type=text] [field name=qty type=int]
+   [field name=updated_at type=instant] [field name=deleted type=int]]
+  [noun name=order identity=:todo
+   [field name=id type=text] [field name=customer type=text] [field name=total type=decimal]
+   [field name=status type=text] [field name=updated_at type=instant] [field name=deleted type=int]]]
+
+ [verbs
+  [verb name=list-stock effect=observe via=inventory statement=list-stock target='main.stock'
+   [summary 'Walk the stock table from the watermark.']
+   [intent [do :list-stock [since]]]
+   [reads stock]
+   [capture mode=polling-diff kind=instant key='/id' version='/updated_at' since-param=since overlap=5m deletes=unobservable]]
+  [verb name=list-orders effect=observe via=orders statement=list-orders target='public.orders'
+   [summary 'Walk the order table from the watermark.']
+   [intent [do :list-orders [since]]]
+   [reads order]
+   [capture mode=polling-diff kind=instant key='/id' version='/updated_at' since-param=since overlap=5m deletes=unobservable]]
+  [verb name=log-stock effect=observe via=inventory statement=list-stock target='main.stock'
+   [summary "Read the stock table change log past its position."]
+   [intent [do :log-stock]]
+   [reads stock]
+   [capture mode=log kind=ordinal key='/id' log=stock_log deletes=observable]]
+  [verb name=log-orders effect=observe via=orders statement=list-orders target='public.orders'
+   [summary "Read the order table change log past its position."]
+   [intent [do :log-orders]]
+   [reads order]
+   [capture mode=log kind=ordinal key='/id' log=orders_log deletes=observable]]
+  [verb name=reconcile-stock effect=observe via=inventory statement=reconcile-stock target='main.stock'
+   [summary 'One page of live stock rows by key, the captured columns, for reconciliation.']
+   [intent [do :reconcile-stock [from]]]
+   [reads stock]]
+  [verb name=reconcile-stock-part effect=observe via=inventory statement=reconcile-stock-part target='main.stock'
+   [summary 'The live stock rows of one partition, for a reconciliation that differs.']
+   [intent [do :reconcile-stock-part [lo] [hi]]]
+   [reads stock]]
+  [verb name=reconcile-orders effect=observe via=orders statement=reconcile-orders target='public.orders'
+   [summary 'One page of live orders by key, the captured columns, for reconciliation.']
+   [intent [do :reconcile-orders [from]]]
+   [reads order]]
+  [verb name=reconcile-orders-part effect=observe via=orders statement=reconcile-orders-part target='public.orders'
+   [summary 'The live orders of one partition, for a reconciliation that differs.']
+   [intent [do :reconcile-orders-part [lo] [hi]]]
+   [reads order]]]
+
+ [source
+  [gateway name=inventory kind=:todo priority=1 backend=:todo isolation=serializable schema=main rung=snapshot-diff
+    doc='the inventory app sqlite file'
+    [paginate style=cursor max-pages=200 path=walk_key param=after size=50]
+    [statement name=list-stock op=read
+      sql="SELECT id, name, qty, updated_at, deleted, updated_at || '|' || id AS walk_key FROM stock WHERE updated_at >= coalesce(:since, '') AND updated_at || '|' || id > coalesce(:after, '') ORDER BY updated_at, id LIMIT 50"]
+    [statement name=reconcile-stock op=read
+      sql="SELECT id, name, qty, updated_at, deleted FROM stock WHERE deleted = 0 AND id > :from ORDER BY id LIMIT 10000"]
+    [statement name=reconcile-stock-part op=read
+      sql="SELECT id, name, qty, updated_at, deleted FROM stock WHERE deleted = 0 AND CAST(substr(id, 5) AS INTEGER) BETWEEN CAST(:lo AS INTEGER) AND CAST(:hi AS INTEGER) ORDER BY id"]]
+  [gateway name=orders kind=:todo priority=2 backend=:todo isolation=serializable schema=public rung=snapshot-diff
+    doc='the shop postgres'
+    [paginate style=cursor max-pages=200 path=walk_key param=after size=50]
+    [statement name=list-orders op=read
+      sql="SELECT id, customer, total, status, updated_at, deleted, updated_at || '|' || id AS walk_key FROM orders WHERE updated_at >= coalesce(:since, '') AND updated_at || '|' || id > coalesce(:after, '') ORDER BY updated_at, id LIMIT 50"]
+    [statement name=reconcile-orders op=read
+      sql="SELECT id, customer, total, status, updated_at, deleted FROM orders WHERE deleted = 0 AND id > :from ORDER BY id LIMIT 10000"]
+    [statement name=reconcile-orders-part op=read
+      sql="SELECT id, customer, total, status, updated_at, deleted FROM orders WHERE deleted = 0 AND CAST(substr(id, 3) AS INTEGER) BETWEEN CAST(:lo AS INTEGER) AND CAST(:hi AS INTEGER) ORDER BY id"]]]
+
+ [requirements
+  [requirement kind=functional as=operator traces=list-stock
+   [want 'every stock change in the warehouse'] [so 'stock is reported from one place']]
+  [requirement kind=functional as=operator traces=list-orders
+   [want 'every order change in the warehouse'] [so 'orders are reported from one place']]
+  [requirement kind=functional as=operator traces=log-stock
+   [want 'every stock write in the warehouse, a hard delete included'] [so 'nothing the polled capture misses stays missing']]
+  [requirement kind=functional as=operator traces=log-orders
+   [want 'every order write in the warehouse, a hard delete included'] [so 'nothing the polled capture misses stays missing']]
+  [requirement kind=functional as=operator traces=reconcile-stock
+   [want "the warehouse stock compared with the source"] [so 'a table is declared migrated on evidence']]
+  [requirement kind=functional as=operator traces=reconcile-orders
+   [want "the warehouse orders compared with the source"] [so 'a table is declared migrated on evidence']]]]

@@ -1,0 +1,6 @@
+[; bench/game driver: `cx spectral-norm.run.cx N` writes spectral-norm's output for N (cx-private#1836 step 0) ]
+[?lib './spectral-norm.cx' as=p]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=str]
+[?do [$io:write-file "/dev/stdout" [$p:main [$str:to-int [$nth [$env:argv] 2]]]] [$env:exit 0]]

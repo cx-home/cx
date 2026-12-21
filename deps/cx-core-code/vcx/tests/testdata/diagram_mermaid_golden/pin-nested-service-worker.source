@@ -1,0 +1,1 @@
+[?if $p then=[?http-service name="svc-a"] else=[?worker name="w2" body=[?receive from=$ch]]]

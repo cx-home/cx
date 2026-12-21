@@ -1,0 +1,17 @@
+# scenario/audit.cx — what the calls RECORDED, read back off the file://
+# journal after every process exited: one [audit module=connector] record per
+# call, the subject the endpoint and the ACTION, and the [soap] detail with
+# the action, the version, the fault code and the 500 — and never the
+# envelope, the token, its nonce or its digest (§3.12.4).
+[?lib 'cx-platform/audit']
+[?lib '../mock/soap-host.cx' as=sh]
+[?let [= $h [$sh:host '..' './var' 'http://127.0.0.1:8841']]
+      [= $q [$audit:query {module: 'connector'}]]
+      [= $text [$cx:serialize $q]]
+  [scenario-audit records=[$count [?to-sequence [?for [in $a $q/audit] [where [> [$count [?to-sequence $a/detail/outbound/soap]] 0]] [yield $a]]]]
+    [?splice [?for [in $a $q/audit] [in $o $a/detail/outbound] [in $s $o/soap]
+               [yield [record subject=[$string $a@subject] decision=$a@decision attempts=$o@attempts action=[$string $s@action]
+                        operation=[$string $s@operation] version=[$string $s@version]
+                        outcome=[?else $s@outcome '-'] fault-code=[?else $s@fault-code '-']]]]]
+    [token-absent [not [$str-contains $text 'UsernameToken']]]
+    [password-absent [not [$str-contains $text 'orders-secret']]]]]

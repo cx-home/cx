@@ -1,0 +1,98 @@
+# scripts/unfaithful.cx — the unfaithful-case list (cx-private#2038). Written in
+# CX (AGENTS.md rule 6). A library: pure functions, no effects;
+# scripts/unfaithful_check.cx reads the tree and calls it, scripts/linux_suites_docker.cx
+# calls it before any container starts, and conformance/unfaithful.cxd is its
+# executable half.
+#
+# THE RULE (the owner's ruling of 11-16). A gate host that cannot run a case
+# faithfully — Rosetta loses an exec failure in its vfork child and leaves its
+# own descriptors in every child — neither turns the case into a red nobody can
+# fix nor drops it: the case is LISTED in registry/unfaithful.cxd, one row per
+# case (id=, host=, why=), the list is quoted on the issue, the host's rows reach
+# the grader as CX_CORPUS_UNFAITHFUL (one line per row, '<id> : <why>'; cx-core-data
+# vcx/grading/document.v reports each SKIP with the reason, counted apart from
+# pass and fail), and the case stays enforced on every other host.
+#
+# The arguments:
+#   $list   [unfaithful-cases [case id=I host=H why=W] …] — the file's element;
+#   $host   the container's platform, 'linux/amd64';
+#   $ids    the ids every corpus in the tree carries, as the tree check reads
+#           them off the files' [case id=…] heads.
+# The verdict: [verdict cases=N [refusal kind=K id=I host=H] …] — unknown-id (no
+# corpus carries the id), no-host, no-why.
+
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def attr-or scope=private pure [returns string] ($e $name::string)
+  [$string [?else [$attr $e $name] ""]]]
+
+[?def has scope=private pure [returns bool] ($ids $id::string)
+  [> [$count [?for [in $x $ids] [where [= [$string $x] $id]] [yield 1]]] 0]]
+
+# The ids a corpus file's `[case id=…` heads carry: the token after each
+# `[case id=` up to its first space, newline or `]` — a head is one token and
+# the corpora never split it, so the loader's own reading is not needed here.
+[?def ids-in scope=public pure ($text::string)
+  [?for [in $part [?drop 1 [$strings:split $text "[case id="]]]
+    [= $tok [$first [$strings:split [$strings:trim $part] " "]]]
+    [= $tok2 [$first [$strings:split $tok "\n"]]]
+    [= $tok3 [$first [$strings:split $tok2 "]"]]]
+    [where [not [= $tok3 ""]]]
+    [yield $tok3]]]
+
+# The rows of one host, in file order.
+[?def rows-of scope=public pure ($list $host::string)
+  [?to-sequence [?for [in $c $list/case] [where [= [$attr-or $c "host"] $host]] [yield $c]]]]
+
+# The variable's value for one host: one '<id> : <why>' line per row of that
+# host; '' when the host has no rows (the grader then marks nothing).
+[?def env-value scope=public pure [returns string] ($list $host::string)
+  [$strings:join
+    [?to-array [?for [in $c [$rows-of $list $host]]
+                 [yield [$concat [$attr-or $c "id"] " : " [$attr-or $c "why"]]]]]
+    "\n"]]
+
+# The one verdict a row gets: '' when it is complete and its id is a case the
+# tree carries, else the refusal kind.
+[?def kind-of scope=private pure [returns string] ($c $ids)
+  [?let [= $id [$attr-or $c "id"]]
+        [= $host [$attr-or $c "host"]]
+        [= $why [$attr-or $c "why"]]
+    [?if [= $id ""] [then "no-id"]
+    [else [?if [= $host ""] [then "no-host"]
+    [else [?if [= $why ""] [then "no-why"]
+    [else [?if [$has $ids $id] [then ""] [else "unknown-id"]]]]]]]]]]
+
+[?def check scope=public pure ($list $ids)
+  [?let
+    [= $refused
+      [?for [in $c $list/case]
+        [= $kind [$kind-of $c $ids]]
+        [where [not [= $kind ""]]]
+        [= $id [$attr-or $c "id"]]
+        [= $host [$attr-or $c "host"]]
+        [yield [refusal kind=$kind id=$id host=$host]]]]
+    [= $n [$count [?for [in $c $list/case] [yield 1]]]]
+    [verdict cases=$n [?splice $refused]]]]
+
+[?def refusals scope=public pure ($v) [?for [in $r $v/refusal] [yield $r]]]
+
+[?def ok scope=public pure [returns bool] ($v) [= [$count [$refusals $v]] 0]]
+
+[?def message scope=private pure [returns string] ($r)
+  [?let [= $kind [$attr-or $r "kind"]] [= $id [$attr-or $r "id"]] [= $host [$attr-or $r "host"]]
+    [?match $kind
+      [case "unknown-id" [$concat "UNKNOWN-ID " $id " (host=" $host "): no corpus in this tree carries a [case id=" $id " …]"]]
+      [case "no-host" [$concat "NO-HOST " $id ": the row names no host="]]
+      [case "no-why" [$concat "NO-WHY " $id " (host=" $host "): the row names no why="]]
+      [else [$concat "NO-ID (host=" $host "): the row names no id="]]]]]
+
+# The report `make unfaithful-check` prints: the census line, then one line per
+# refusal, or `ok`.
+[?def report scope=public pure [returns string] ($v)
+  [?let [= $rs [?to-array [$refusals $v]]]
+        [= $head [$concat "unfaithful list: " [$string [$attr-or $v "cases"]] " rows, " [$string [$count $rs]] " refused"]]
+        [= $lines ($head, [?splice [?for [in $r $rs] [yield [$message $r]]]])]
+    [?if [= [$count $rs] 0]
+      [then [$concat $head "\nok"]]
+      [else [$strings:join [?to-array $lines] "\n"]]]]]

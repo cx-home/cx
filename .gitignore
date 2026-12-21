@@ -87,7 +87,7 @@ lang/_archived/**/node_modules/
 # devbox init hook with `npm ci`. The manifest AND the lockfile are committed —
 # `npm ci` refuses to run without a lockfile, and until 2026-09-21 the lockfile
 # was ignored here, so every fresh clone failed the hook while the one box that
-# had generated it locally kept working (found standing up dev2, #1591). Only
+# had generated it locally kept working (found standing up box-2, #1591). Only
 # the fetched tree is not committed.
 scripts/playground-gate/node_modules/
 

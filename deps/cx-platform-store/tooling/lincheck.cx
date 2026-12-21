@@ -1,0 +1,103 @@
+# tooling/lincheck.cx — the history checker of distributed_store.md §5.2
+# property 1 (cx-private#784 S2): per aggregate, the acknowledged appends and
+# the leaseholder's reads are linearizable.
+#
+#   cx --data=HISTORY tooling/lincheck.cx
+#     -> [lincheck ok=true aggregates=N ops=M]
+#     -> [lincheck ok=false aggregates=N ops=M [violation agg= what=]…]
+#
+# A history is one element of operations, in any order; times are integers on
+# one clock (the test's real time, on a clock that never steps — a wall
+# clock the OS sets back orders an operation before one that ran first),
+# `ret=-1` when no answer came back:
+#   [append agg= val= inv= ret= seq=]  an append; seq= is the receipt's
+#                                      position in the aggregate (0 when none)
+#   [read agg= inv= ret= vals=""]      a read of the aggregate's appends, in
+#                                      order (space-separated values)
+# Every append's val is unique within its aggregate.
+#
+# An aggregate's appends form one sequence, so a history is linearizable
+# exactly when every operation has a position in it that real time allows.
+# The sequence (the witness) is the longest read; every read must be a prefix
+# of it, and an acknowledged append must sit at its receipt's seq. An append
+# takes the position of its receipt, or of its value in the witness when its
+# answer was lost; a read takes the length it saw. Then for every operation X
+# that answered before Y was invoked: pos(X) < pos(Y) when Y is an append,
+# pos(X) <= pos(Y) when Y is a read. A read that saw an append sorts after it
+# and before every append it did not see; an append no read saw and no
+# receipt placed may have taken effect after every read, so it constrains
+# nothing.
+
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def mx scope=private pure ($xs)
+  [?reduce $xs [using [?fn ($a $b) [?if [> $a $b] [then $a] [else $b]]]] [init 0]]]
+
+[?def toks scope=private pure ($s)
+  [?if [= [$string $s] ""] [then ()] [else [$strings:split [$string $s] " "]]]]
+
+[?def witness scope=private pure ($reads)
+  [?reduce $reads
+    [using [?fn ($w $r) [?if [> [$count [$toks $r/@vals]] [$count $w]] [then [$toks $r/@vals]] [else $w]]]]
+    [init ()]]]
+
+[?def bad scope=private pure ($agg $what) [violation agg=$agg what=$what]]
+
+# a read is a prefix of the witness
+[?def check-prefix scope=private pure ($agg $w $reads)
+  [?for [in $r $reads]
+        [= $rt [$toks $r/@vals]]
+        [where [> [$count [?for [in $i [$range 1 [$count $rt]]]
+                                [where [not [= [$nth $rt $i] [$nth $w $i]]]] [yield 1]]] 0]]
+        [yield [$bad $agg [$concat "the read invoked at " [$string $r/@inv] " is not a prefix of the order: " [$string $r/@vals]]]]]]
+
+# an acknowledged append sits at its receipt's seq, alone
+[?def check-receipts scope=private pure ($agg $w $acked)
+  [?for [in $a $acked]
+        [= $s $a/@seq]
+        [= $dup [$count [?for [in $b $acked] [where [= $b/@seq $s]] [yield 1]]]]
+        [where [or [< $s 1] [> $dup 1] [and [<= $s [$count $w]] [not [= [$nth $w $s] [$string $a/@val]]]]]]
+        [yield [$bad $agg [$concat "the append " [$string $a/@val] " acknowledged at seq " [$string $s]
+                                  " is not at that position of the order"]]]]]
+
+# every value the reads saw was appended, once
+[?def check-values scope=private pure ($agg $w $appends)
+  [?for [in $i [$range 1 [$count $w]]]
+        [= $v [$nth $w $i]]
+        [= $seen [$count [?for [in $j [$range 1 [$count $w]]] [where [= [$nth $w $j] $v]] [yield 1]]]]
+        [= $made [$count [?for [in $a $appends] [where [= [$string $a/@val] $v]] [yield 1]]]]
+        [where [or [> $seen 1] [< $made 1]]]
+        [yield [$bad $agg [$concat "the value " $v " at position " [$string $i]
+                                  [?if [> $seen 1] [then " was read twice"] [else " was never appended"]]]]]]]
+
+# the positions real time allows
+[?def placed scope=private pure ($w $appends $reads)
+  [?concat
+    [?for [in $a $appends]
+          [= $p [?if [> $a/@ret -1] [then $a/@seq] [else [?if [$present [$position $w [$string $a/@val]]] [then [$position $w [$string $a/@val]]] [else 0]]]]]
+          [where [> $p 0]]
+          [yield [p kind=append what=[$string $a/@val] pos=$p inv=$a/@inv ret=$a/@ret]]]
+    [?for [in $r $reads]
+          [yield [p kind=read what=[$concat "read@" [$string $r/@inv]] pos=[$count [$toks $r/@vals]] inv=$r/@inv ret=$r/@ret]]]]]
+
+[?def check-order scope=private pure ($agg $ps)
+  [?for [in $y $ps]
+        [= $m [$mx [?for [in $x $ps] [where [and [> $x/@ret -1] [< $x/@ret $y/@inv]]] [yield $x/@pos]]]]
+        [where [?if [= [$string $y/@kind] "append"] [then [>= $m $y/@pos]] [else [> $m $y/@pos]]]]
+        [yield [$bad $agg [$concat "real time orders an operation at position " [$string $m] " before "
+                                  [$string $y/@what] " at position " [$string $y/@pos]]]]]]
+
+[?def check-agg scope=private pure ($agg $ops)
+  [?let [= $appends [?for [in $o $ops] [where [= [$name $o] "append"]] [yield $o]]]
+        [= $reads [?for [in $o $ops] [where [= [$name $o] "read"]] [yield $o]]]
+        [= $acked [?for [in $a $appends] [where [> $a/@ret -1]] [yield $a]]]
+        [= $w [$witness $reads]]
+    [?concat [$check-prefix $agg $w $reads]
+                   [$check-receipts $agg $w $acked]
+                   [$check-values $agg $w $appends]
+                   [$check-order $agg [$placed $w $appends $reads]]]]]
+
+[?let [= $ops [?for [in $o //history/*] [yield $o]]]
+      [= $aggs [$distinct [?for [in $o $ops] [yield [$string $o/@agg]]]]]
+      [= $vs [?for [in $g $aggs] [in $v [$check-agg $g [?for [in $o $ops] [where [= [$string $o/@agg] $g]] [yield $o]]]] [yield $v]]]
+  [lincheck ok=[= [$count $vs] 0] aggregates=[$count $aggs] ops=[$count $ops] [?splice $vs]]]

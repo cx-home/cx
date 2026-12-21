@@ -1,0 +1,79 @@
+[; data/patterns/approval-with-pivot.cxd — the body of composition.md §3.2's pattern,
+   `cx xap scaffold approval-with-pivot`, shipped as DATA (composition.md §3.9: the
+   bodies are data; RULED: AA-1, COMP-1). The scaffold carries no copy of its
+   own: it reads this document, writes each [file] payload byte for byte and
+   builds the README from the metadata rows. Every payload is raw text, whose
+   bytes the reader never touches. ]
+[pattern slug=approval-with-pivot section='§3.2' title='Approval with pivot and compensation'
+  [need [#A sequence in which one step must be admitted by a person, one step cannot be undone, and every step before the irreversible one is reversed automatically when a later step fails.#]]
+  [modules [#`flow` (the ordering, the offer, the pivot), `authz` (the PEP that admits the approval act), `journal` (the transitions and the compensation entries), the surface (the approval widget and the inbox).#]]
+  [seams [#S-1, S-4, S-5, S-6, S-7; R-12 (the surface reads the record).#]]
+  [graded [#`order-pipeline` — #1472 (reference/connectors/README.md §2.3, cases `order-pipeline-003-approval`, `-004-escalate`, `-006-compensation`, `-007-pivot`).#]]
+  [todo [#COMPENSATION IS NOT IN THIS DOCUMENT: `[compensates]` lives on the command definition, and a failure before the pivot reverses each `:done` step in reverse document order. Declare it there, on every pre-pivot command.#]]
+  [todo [#The approval threshold `[> \$_/amount 10000]`, the role `role:finance` and the escalation windows are §3.2's example values — yours are a policy decision.#]]
+  [todo [#`crm-rest` and `orders-db` are §3.2's example feature names.#]]
+  [todo [#Every value in the deployment binding.#]]
+  [file name='approval-with-pivot.deployment.cxd' [#[; approval-with-pivot.deployment.cxd — THE DEPLOYMENT BINDING for composition.md
+   §3.2, emitted by cx xap scaffold approval-with-pivot.
+
+   THE SHAPE IS IN THE FEATURE, THE BINDING IS IN THE DEPLOYMENT. Every row
+   below is a fact about THIS deployment and none is a fact about the system
+   it reaches: the base URL or backend, the credential HANDLE, the budgets and
+   the retry envelope. A feature document carrying one of them could not be
+   installed twice.
+
+   A CREDENTIAL VALUE IS IN NEITHER DOCUMENT. credential is a HANDLE: it names
+   WHERE the value lives, and the value is resolved at the effect point for
+   the duration of one request and is never rendered. A value written here
+   refuses CXER6310 at validate and again at open.
+
+   THE SPELLING IS A PROPOSAL, NOT A SPECIFICATION'S. connector.md §4.6 says
+   WHAT a binding carries and no specification says how it is spelled; the
+   shape below is reference/acme/acme.deployment.cxd's, and
+   deployment-topology.md §2.1 writes the same facts in the reference
+   connectors README proposal. When §4.6 fixes a spelling, follow it.
+
+   EVERY VALUE BELOW IS A TODO. The pattern fixes no URL, no backend, no
+   tenant and no handle — and a scaffold guesses none of them
+   (connector.md §6.3, RULED: 1430-g). ]
+[host tenant='TODO: the tenant this deployment serves'
+ [features
+  [feature-ref name=orders-db source='TODO: the path of the orders feature package']
+  [feature-ref name=crm-rest source='TODO: the path of the downstream feature package']]
+ [connector
+  [binding feature=orders-db gateway=order-store tenant='TODO: the tenant'
+    backend='TODO: the orders backend handle for this environment'
+    credential='TODO: the credential handle, never a value']
+  [binding feature=crm-rest gateway=crm-api tenant='TODO: the tenant'
+    base-url='TODO: the downstream base URL for this environment'
+    credential='TODO: the credential handle, never a value']]]
+#]]
+  [file name='approval-with-pivot.flow.cx' [## approval-with-pivot.flow.cx — the flow document of composition.md §3.2,
+# emitted by `cx xap scaffold approval-with-pivot`.
+#
+# THE NEED. A sequence in which one step must be admitted by a person, one step
+# cannot be undone, and every step before the irreversible one is reversed
+# automatically when a later step fails.
+#
+# SEAMS CROSSED. S-1, S-4, S-5, S-6, S-7; R-12 (the surface reads the record).
+#
+# WHAT IS DECLARED BELOW is what §3.2 states. What it does not state is a
+# TODO and never a guess — the ingest discipline of connector.md §6.3
+# (RULED: 1430-g). README.md beside this file lists every one of them.
+#
+# TODO: the threshold, the role and the escalation windows are §3.2's example
+#       values — yours are a policy decision.
+# TODO: [compensates] lives on each pre-pivot COMMAND definition, never here.
+#       A failure before the pivot reverses each :done step in reverse
+#       document order; a failure after it is :incomplete and is never
+#       compensated.
+[flow name="approval-with-pivot" stall-after=1d
+  [args [order::string] [amount::decimal]]
+  [step name="approve-large" by=:principal to=role:finance
+        when="$args[> $_/amount 10000]" deadline=1d
+        [do 'orders-db/approve-order' [order $args/order] [amount $args/amount] [decision]]
+        [escalate [notify to=role:finance-lead within=2h]
+                  [to role:finance-lead within=4h]]]
+  [step name="commit-order" needs="approve-large" pivot=true
+        [do 'crm-rest/create-contact' [email $args/order] [name $args/order]]]]
+#]]]

@@ -1,0 +1,1 @@
+[?let [= $a [?async [step n=1]]] [= $b [?async [step n=2]]] [?await-all ($a, $b)]]

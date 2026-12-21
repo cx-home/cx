@@ -1,0 +1,51 @@
+[; bench/xap/commit_latency.cx — per-emit commit latency through the cascade
+   (#608). Variants via env: BENCH_N (samples), BENCH_JOURNAL ('' = unbound),
+   BENCH_CKPT ('' = no checkpoints; implies BENCH_JOURNAL), BENCH_VARIANT
+   (row label). Emits one [bench-row …] line; percentiles are read off the
+   SORTED samples at the 1-based rank ⌈p·n⌉ (#1279 — the threshold bucketer
+   this replaced could answer its own sentinel for a percentile that provably
+   sat under the top bucket, so the row now refuses itself unless
+   min ≤ p50 ≤ p99 ≤ max holds). ]
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/env' as=env]
+
+[$xap:component bench-panel
+  {bind: "/bench" emits: ([do :tick [n :string]])
+   view: [?fn ($rs) [panel [list]]] working-panel: :none}]
+
+[?def timed-emit scope=public impure [returns int] ($rt::element)
+  [?let [= $t0 [$time:monotonic-now]]
+        [= $e [$xap:emit $rt [do :tick [n "x"]] {actor: "bench"}]]
+        [= $t1 [$time:monotonic-now]]
+    [$idiv [- $t1 $t0] 1000]]]
+
+[; rank — the 1-based position of the p-th percentile in n sorted samples,
+   ⌈p·n⌉, never below 1. ]
+[?def rank scope=public pure [returns int] ($n::int $p::float)
+  [$max ([$cast [$ceiling [* $p $n]] :int], 1)]]
+
+[?def pctl scope=public pure [returns int] ($sorted $n::int $p::float)
+  [$nth $sorted [$rank $n $p]]]
+
+[?let
+  [= $n [$cast [$env:var-or-default "BENCH_N" "500"] :int]]
+  [= $variant [$env:var-or-default "BENCH_VARIANT" "unbound"]]
+  [= $jurl [$env:var-or-default "BENCH_JOURNAL" ""]]
+  [= $ckpt [$env:var-or-default "BENCH_CKPT" ""]]
+  [= $rt [?if [= $jurl ""]
+    [then [$xap:run {tenant: "bench"}]]
+    [else [?if [= $ckpt ""]
+      [then [$xap:run {tenant: "bench" journal: {url: $jurl, stream: "acts"}}]]
+      [else [$xap:run {tenant: "bench"
+        journal: {url: $jurl, stream: "acts", checkpoint: $ckpt, checkpoint-every: 64}}]]]]]]
+  [= $samples [?for [in $i [$range 1 $n]] [yield [$timed-emit $rt]]]]
+  [= $sorted [?for [in $x $samples] [order-by $x] [yield $x]]]
+  [= $min [$min $samples]]
+  [= $max [$max $samples]]
+  [= $p50 [$pctl $sorted $n 0.50]]
+  [= $p99 [$pctl $sorted $n 0.99]]
+  [?if [and [<= $min $p50] [<= $p50 $p99] [<= $p99 $max]]
+    [then [out [?str '[bench-row scenario=commit-latency variant={$variant} n={$n} unit=us min={$min} avg={[$cast [$avg $samples] :int]} p50={$p50} p99={$p99} max={$max}]']]]
+    [else ([out [?str 'commit_latency: REFUSED its own row — min={$min} p50={$p50} p99={$p99} max={$max} is not monotone (n={$n})']],
+           [$env:exit 3])]]]

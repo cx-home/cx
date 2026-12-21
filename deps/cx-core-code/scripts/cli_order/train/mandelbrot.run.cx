@@ -1,0 +1,16 @@
+[; run.cx — the program as the game runs it: `cx run.cx N` writes mandelbrot's N-by-N bitmap row by row
+   (the ledger times this; the graded case calls main directly) ]
+[?lib './mandelbrot.cx' as=s]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=str]
+[; the header, then the rows: 8 are made at a time under [par] and each is written as its own bytes
+   on the one open handle — no block of rows is built, and no more than 8 rows are held at once ]
+[?do [?let [= $n [$str:to-int [$nth [$env:argv] 2]]]
+           [= $out [$io:open "/dev/stdout" "w"]]
+           [= $header [$io:write-bytes $out [$bytes:from-string-utf8 [?str "P4\n{$n} {$n}\n"]]]]
+           [= $w [?for [in $from [$range 0 [- $n 1] 8]]
+                   [yield [$s:write-rows $out $n $from [$min ([+ $from 8], $n)]]]]]
+       [$io:close $out]]
+     [$env:exit 0]]

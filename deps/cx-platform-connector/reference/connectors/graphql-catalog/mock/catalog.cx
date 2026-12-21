@@ -1,0 +1,81 @@
+# reference/connectors/graphql-catalog/mock/catalog.cx — THE FICTIONAL CATALOG
+# (reference/connectors/README.md §2.6, §5.2; connector.md §3.11; RULED:
+# 1430-f).
+#
+# An ordinary [?http-service] on loopback answering ONE GraphQL endpoint, the
+# shapes connector.md §3.11 is written around. NOTHING about it is
+# special-cased in cx-platform/connector: it is the fictional vendor, and every
+# mechanism the kit owns reaches a real socket against it.
+#
+#   POST /graphql   one operation per request, dispatched on operationName:
+#                   Products — a `products` connection, two to a page: PAGE 1
+#                     (p-1, p-2, hasNextPage true, endCursor c2), then PAGE 2
+#                     (p-3, p-4, hasNextPage false) for after=c2;
+#                   Colours — a 200 whose body is a FAILURE: data null and one
+#                     error, extensions.code GRAPHQL_VALIDATION_FAILED (the
+#                     shape that breaks naive clients);
+#                   AddProduct — the new product, p-9;
+#                   IntrospectionQuery — the catalog's schema, introspected.
+#                   A request without the tenant's API key answers 200 with
+#                   UNAUTHENTICATED, the way GraphQL vendors do.
+#   GET  /__ping__  the readiness probe the scenario polls
+#
+# The port is CX_CATALOG_PORT (default 8831).
+
+[?lib 'cx-stdlib/env'   as=env]
+[?lib 'cx-stdlib/json'  as=json]
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+# body-text — a body's text: a transport's octets (a bytes value) decoded as
+# UTF-8, a text body as itself — `$string` of bytes is its 0x literal
+# (cx-private#1843 §18), and a journalled body comes back as text.
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+
+[?def cat-port scope=private impure [effects [read] [env]] [returns int] ()
+  [?let [= $s [?else [$env:var "CX_CATALOG_PORT"] "8831"]]
+    [?match [$str-to-int $s] [case [err] 8831] [else [$str-to-int $s]]]]]
+
+[?def cat-json scope=private pure [returns element] ($body::string)
+  [response status=200
+    [headers [header name="Content-Type" value="application/json"]]
+    [body $body]]]
+
+[?def cat-header scope=private pure [returns string] ($req $name::string)
+  [?let [= $want [$strings:lower $name]]
+        [= $hits [?for [in $h $req/headers/*]
+                   [where [= [$strings:lower [$string $h@name]] $want]]
+                   [yield [$string $h@value]]]]
+    [?if [$exists $hits] [then [$first $hits]] [else ""]]]]
+
+[?def cat-page-one scope=private pure [returns string] ()
+  "{\"data\":{\"products\":{\"edges\":[{\"cursor\":\"c1\",\"node\":{\"id\":\"p-1\",\"name\":\"Anvil\",\"price\":1200}},{\"cursor\":\"c2\",\"node\":{\"id\":\"p-2\",\"name\":\"Rope\",\"price\":450}}],\"pageInfo\":{\"hasNextPage\":true,\"endCursor\":\"c2\"}}}}"]
+
+[?def cat-page-two scope=private pure [returns string] ()
+  "{\"data\":{\"products\":{\"edges\":[{\"cursor\":\"c3\",\"node\":{\"id\":\"p-3\",\"name\":\"Bolt\",\"price\":95}},{\"cursor\":\"c4\",\"node\":{\"id\":\"p-4\",\"name\":\"Nut\",\"price\":30}}],\"pageInfo\":{\"hasNextPage\":false,\"endCursor\":\"c4\"}}}}"]
+
+[?def cat-introspection scope=private pure [returns string] ()
+  "{\"data\":{\"__schema\":{\"queryType\":{\"name\":\"Query\"},\"mutationType\":{\"name\":\"Mutation\"},\"types\":[{\"kind\":\"OBJECT\",\"name\":\"Query\",\"fields\":[{\"name\":\"products\",\"args\":[{\"name\":\"first\",\"type\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"SCALAR\",\"name\":\"Int\"}}},{\"name\":\"after\",\"type\":{\"kind\":\"SCALAR\",\"name\":\"String\"}}],\"type\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"OBJECT\",\"name\":\"ProductConnection\"}}}]},{\"kind\":\"OBJECT\",\"name\":\"Mutation\",\"fields\":[{\"name\":\"addProduct\",\"args\":[{\"name\":\"name\",\"type\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"SCALAR\",\"name\":\"String\"}}}],\"type\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"OBJECT\",\"name\":\"Product\"}}}]},{\"kind\":\"OBJECT\",\"name\":\"Product\",\"fields\":[{\"name\":\"id\",\"args\":[],\"type\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"SCALAR\",\"name\":\"ID\"}}},{\"name\":\"name\",\"args\":[],\"type\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"SCALAR\",\"name\":\"String\"}}},{\"name\":\"price\",\"args\":[],\"type\":{\"kind\":\"SCALAR\",\"name\":\"Int\"}}]},{\"kind\":\"OBJECT\",\"name\":\"ProductConnection\",\"fields\":[{\"name\":\"edges\",\"args\":[],\"type\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"LIST\",\"ofType\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"OBJECT\",\"name\":\"ProductEdge\"}}}}},{\"name\":\"pageInfo\",\"args\":[],\"type\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"OBJECT\",\"name\":\"PageInfo\"}}}]},{\"kind\":\"OBJECT\",\"name\":\"ProductEdge\",\"fields\":[{\"name\":\"cursor\",\"args\":[],\"type\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"SCALAR\",\"name\":\"String\"}}},{\"name\":\"node\",\"args\":[],\"type\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"OBJECT\",\"name\":\"Product\"}}}]},{\"kind\":\"OBJECT\",\"name\":\"PageInfo\",\"fields\":[{\"name\":\"hasNextPage\",\"args\":[],\"type\":{\"kind\":\"NON_NULL\",\"ofType\":{\"kind\":\"SCALAR\",\"name\":\"Boolean\"}}},{\"name\":\"endCursor\",\"args\":[],\"type\":{\"kind\":\"SCALAR\",\"name\":\"String\"}}]}]}}}"]
+
+[?def cat-answer scope=private pure [returns element] ($req)
+  [?let [= $b [?else [$json:parse [?else [$body-text [$first $req/body/node()]] "{}"]] {}]]
+        [= $op [$string [?else [$map-get $b "operationName"] ""]]]
+        [= $vars [?else [$map-get $b "variables"] {}]]
+        [= $after [$string [?else [$map-get $vars "after"] ""]]]
+    [?if [not [= [$cat-header $req "X-API-Key"] "catalog-north-key"]]
+      [then [$cat-json "{\"data\":null,\"errors\":[{\"message\":\"no valid API key\",\"extensions\":{\"code\":\"UNAUTHENTICATED\"}}]}"]]
+      [else [?if [= $op "Products"] [then [$cat-json [?if [= $after "c2"] [then [$cat-page-two]] [else [$cat-page-one]]]]]
+        [else [?if [= $op "Colours"]
+          [then [$cat-json "{\"data\":null,\"errors\":[{\"message\":\"Cannot query field colour on type Product\",\"extensions\":{\"code\":\"GRAPHQL_VALIDATION_FAILED\"}}]}"]]
+          [else [?if [= $op "AddProduct"]
+            [then [$cat-json [$concat "{\"data\":{\"addProduct\":{\"id\":\"p-9\",\"name\":" [$concat [$json:emit [$string [?else [$map-get $vars "name"] ""]]] "}}}"]]]]
+            [else [?if [= $op "IntrospectionQuery"] [then [$cat-json [$cat-introspection]]]
+              [else [$cat-json "{\"data\":null,\"errors\":[{\"message\":\"unknown operation\",\"extensions\":{\"code\":\"GRAPHQL_VALIDATION_FAILED\"}}]}"]]]]]]]]]]]]]
+
+[?http-service on=http port=[$cat-port] name="catalog-mock"
+  [bind-host "127.0.0.1"]
+  [block true]
+  [resource [get "/__ping__"] [$cat-json "{\"ok\":true}"]]
+  [resource [post "/graphql"] [$cat-answer $request]]]

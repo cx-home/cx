@@ -1,0 +1,20 @@
+[; archetypes/catalog.cxd — the flow archetype catalog (flow.md §4.29;
+   cx-platform-flow#1). Each archetype is a [flow …] document with its
+   [args …] declared and every step's [do …] head bound to an act of the
+   standard features, and a [paths …] table simulate runs it over. `env=`
+   names the program the documents resolve through. real/author.cx grades
+   every row: `cx flow validate` and `simulate` over each path, and the
+   authoring tools answering the same. ]
+[archetypes env='standard.env.cx'
+  [archetype name=approval flow='approval.flow.cx' paths='approval.paths.cx'
+    [summary """Request, a principal decides (with an escalation rung), the approved change applies at the pivot, the requester is told. A rejected decision skips the apply."""]]
+  [archetype name=quote-to-cash flow='quote-to-cash.flow.cx' paths='quote-to-cash.paths.cx'
+    [summary """Issue a quote, the customer accepts it, book the order at the pivot, invoice, collect payment with retries, mark the invoice paid."""]]
+  [archetype name=renewal flow='renewal.flow.cx' paths='renewal.paths.cx'
+    [summary """Price a subscription renewal, the account owner confirms it, renew at the pivot when confirmed, notify the owner."""]]
+  [archetype name=dunning flow='dunning.flow.cx' paths='dunning.paths.cx'
+    [summary """Remind the account, retry the charge weekly until it is paid (bounded), mark the invoice paid at the pivot; an exhausted retry compensates."""]]
+  [archetype name=onboarding flow='onboarding.flow.cx' paths='onboarding.paths.cx'
+    [summary """Open an account, compliance verifies it (with an escalation rung), activate at the pivot, an agent provisions the plan within bounds (3 attempts, 200 USD), welcome the owner."""]]
+  [archetype name=release flow='release.flow.cx' paths='release.paths.cx'
+    [summary """Stage a build, smoke and scan in parallel, a quorum of two release approvers promotes it, then a bounded canary health poll; an exhausted canary rolls the release back."""]]]

@@ -1,0 +1,18 @@
+# scenario/ingest.cx — the service's WSDL to a package SKELETON, build-time
+# and pure (§3.12.9): the service, port, version and path the WSDL states
+# become the gateway, each operation a verb carrying its soapAction, and what
+# the WSDL does not state — every verb's effect and idempotency, the envelope
+# bounds — an authoring TODO. The address URL is a NOTE, never an attribute.
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $p [$connector:ingest [wsdl [$io:read-file '../mock/service.wsdl']] {kind: 'soap', name: 'orders'}]]
+  [?match $p
+    [case [err @code=$e] [ingest refused=[$string $e]]]
+    [else [ingest
+            [?splice [?for [in $v $p/feature/verbs/verb]
+                       [yield [verb name=[$string $v@name] operation=[$string $v@operation]
+                                todos=[$str-join [?to-sequence [?for [in $t $v/todo] [yield [$string $t@about]]]] ' ']]]]]
+            [?splice [?for [in $g $p/feature/source/gateway]
+                       [yield [gateway service=[$string $g@service] port=[$string $g@port] version=[$string $g@version] path=[$string $g@path]
+                                base-url=[$count [?to-sequence $g/@base-url]]
+                                todos=[$str-join [?to-sequence [?for [in $t $g/todo] [yield [$string $t@about]]]] ' ']]]]]]]]]

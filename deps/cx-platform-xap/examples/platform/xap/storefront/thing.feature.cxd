@@ -1,0 +1,38 @@
+[; A BASE feature. It knows nothing about any other feature — that
+   independence is the point, and the compose gate enforces it (see the
+   note in thing-of-owner.feature.cxd).
+
+   It registers the `owner-id` KEY, which the other base registers too,
+   with the same type. That agreement is what W2 checks and what makes the
+   composite's join legal. ]
+[feature name=thing version="1"
+ [summary 'The things this XAP is about. Rename it to your own noun.']
+
+ [frames [use frame=time via=created-at]]
+ [keys   [key name=owner-id via=owner]]
+
+ [nouns
+  [noun name=thing
+   [field name=id type=text]
+   [field name=owner type=text doc='the shared key — same name and type in owner.feature.cxd']
+   [field name=created-at type=instant doc='the time-frame coordinate']
+   [field name=label type=text]]]
+
+ [verbs
+  [verb name=create effect=act scope=shared consequence=reversible
+   [intent [do :create]]
+   [writes thing]]
+  [verb name=list effect=observe
+   [intent [do :list]]
+   [reads thing]]]
+
+ [rules
+  [rule name=label-required kind=validity
+   [statement 'A thing MUST carry a label.']]]
+
+ [governance [grant verb=create to=operator]]
+
+ [requirements
+  [requirement kind=functional as=operator traces=create
+   [want 'to create a thing'] [so 'it exists in the record']
+   [acceptance 'a created thing appears under the /thing state route']]]]

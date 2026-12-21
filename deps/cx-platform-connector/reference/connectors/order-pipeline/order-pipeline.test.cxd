@@ -1,0 +1,858 @@
+[test-suite name=order-pipeline
+  [doc [#
+Acceptance fixtures for the order-pipeline reference connector — the
+INTEGRATION example, "requirements are the tests" (reference/connectors/
+README.md §2.3, §5.3; connector.md §3.18; flow.md §4.4–§4.8, §4.19; RULED:
+1430-f, 1430-e, WF-2, WF-4, WF-20, WF-23, WF-26, CK-3, CK-6).
+
+Every case reads the PACKAGE's own documents — the order-events feature, the
+sandbox deployment, the package code and the flow document — from the
+repository root, the working directory both graders pin: this repository's
+`make corpus` (`cx corpus --manual-clock`), and the front door's
+acceptance-fixture runner (the `connectors` suite of conformance/gates.cxd).
+
+THE FLOW RUNS HERE, and its bus verbs are REAL. Each run is the package's own
+flow document under the shipped runner (`flow:start` / `flow:advance`, the
+manual clock), and each order-events act is the package's own `apply` over an
+EMBEDDED fabric on a `mem://` journal opened for the case — fabric.md's
+offline posture — so every effect locator, every tombstone and every audit
+record below was written by the kit, not supplied. crm-rest's and orders-db's
+acts answer their systems' RECORDED bytes (crm-rest's mock, orders-db's seed),
+so every case stays hermetic; the same seven steps against the live mock and
+a real sqlite file are the scenario (scenario/run.sh + expected.txt). Each
+case's resolver carries the verbs' own dispositions on its rows —
+`compensates=`, `idempotent=`, and `effect=observe` on the three reads, which
+is what lets them run before the pivot with no compensator (flow.md §4.7;
+RULED: PIVOT-1).
+
+  001  the happy path: seven steps in the design's order, the approval
+       admitted, every step `:done` with its RESOLVED [do …] and the bus steps
+       carrying their effect's locator triple — the journal entry the kit wrote
+  002  `needs=` is order: enrich-orders never activates before pull-contacts
+       is `:done`, the offer waits on both reads, the pivot on the
+       confirmation, and nothing after the pivot activates before it is
+  003  the approval: `:pending offered-to=role:finance` in the human-task
+       form; an act from outside the role is refused by the FLOW (CXER4958),
+       an act from inside it without authority by the PEP (CXER4700), and a
+       small order skips the step on its `when=`
+  004  the ladder: the `[notify]` rung at 2h tells finance-lead and leaves the
+       offer where it is; the `[to]` rung at 4h transfers it
+  005  the bus round trip: the event read back carries the content address it
+       was published under; a read that sees nothing yet fails, and the
+       `attempts=` re-attempt after `every=2s` succeeds on attempt 2
+  006  compensation: the pivot fails, the three `:done` reads before it are
+       passed by doing nothing, and the two `:done` acts are reversed newest
+       first, each by its verb's own compensator — a tombstone on the same
+       subject whose entry is an `:assertion` carrying
+       `[compensates stream= seq= hash=]`
+  007  the pivot: the design's order validates, reads before the pivot, while
+       a WRITE with no pairing before it refuses CXER4954; and a failure
+       after the pivot is `:incomplete`, never compensated
+  008  incremental: a second run with an advanced watermark pulls zero
+       contacts and still completes
+  009  one audit stream: every bus step's outbound call lands on `cx:audit`
+       in the order the run performed it, one tenant, and the run's own
+       transitions stay on the run's stream
+
+008 grades cx-platform/sync's `[capture mode=polling-diff]` watermark (sync.md
+§3.2); it was written ADVISORY while sync had no code (#1434's code phase,
+RULED: 1434-b) and is ENFORCED since ADVIS-1 (RULED: QUAL-1 (b)), green against
+the pinned sync. 009
+grades the correlation the kit records today — the tenant, the gateway, the
+verb (connector.md §15, row 32); a run id on a connector record is not
+recorded by any module yet, and a capture run is 008's.
+#]]
+
+  [case id=order-pipeline-001-happy packs=platform level=core grant='read clock'
+   [tags order-pipeline flow start advance principal bus effect locator resolved-intent 1430-f 1472]
+   [; The package's flow document, run: a large order (12000.00) parks the
+      approval `:pending` in the human-task form, and dana's act — the act
+      itself with `[decision]` filled (flow.md §4.6) — admits it. The runner
+      then performs every step. The four bus acts are the package's `apply`
+      over the case's embedded fabric, so each `:done` bus step carries the
+      `[effect stream= seq=]` of the journal entry the kit wrote (the L156
+      rule: a locator triple, never a bare hash); crm-rest's and orders-db's
+      steps carry their systems' recorded answers as `[result …]`. Every row
+      carries its RESOLVED intent — every `$args` path replaced by the value
+      it took (§4.4). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/fabric']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/order-pipeline/order-pipeline.cx' as=op]
+[?const jrn [$journal:open "mem://order-pipeline-001" "order-pipeline-001"]]
+[?const sink [?let [= $u [$audit:unbind]] [$audit:bind $jrn {stream: 'cx:audit'}]]]
+[?const host [?element "host" [?attr "tenant" 'order-pipeline-001']
+  [?element "features" [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-events.feature.cxd']]//feature] [yield $x]]]]
+  $jrn [$fabric:open $jrn]
+  [?let [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+    [?element "deployment" [?attr "name" 'order-pipeline-001'] [?splice $d/*]]]]]
+[?def bus scope=private impure [effects [read] [write] [clock]] ($verb::string $intent)
+  [?let [= $_ $sink] [$op:apply $verb $intent $host]]]
+[?def withdraw-act impure [effects [read] [write] [clock]] ($order='' $amount='' $decision='')
+  [$bus 'order-events/withdraw' [do 'order-events/withdraw' [order $order] [amount $amount] [decision $decision]]]]
+[?def approve-act impure [effects [read] [write] [clock]] [compensates withdraw-act] ($order='' $amount='' $decision='')
+  [$bus 'order-events/approve' [do 'order-events/approve' [order $order] [amount $amount] [decision $decision]]]]
+[?def retract-act impure [effects [read] [write] [clock]] ($order='' $tenant='' $event='')
+  [$bus 'order-events/retract' [do 'order-events/retract' [order $order] [tenant $tenant] [event $event]]]]
+[?def publish-act impure [effects [read] [write] [clock]] [compensates retract-act] ($order='' $tenant='' $event='')
+  [$bus 'order-events/publish' [do 'order-events/publish' [order $order] [tenant $tenant] [event $event]]]]
+[?def consume-act impure [effects [read] [write] [clock]] ($order='' $event='')
+  [$bus 'order-events/consume' [do 'order-events/consume' [order $order] [event $event]]]]
+[?def create-act impure [effects] ($email='' $name='')
+  [response status=201 [body '{"id":"c-9","email":"dana@example.test","name":"Dana"}']]]
+[?def contacts-act impure [effects] ($updated-since='')
+  [response status=200 [body '{"next":"c2","items":[{"id":"c-1","email":"ada@example.test","name":"Ada"}]}']]]
+[?def orders-act impure [effects] ($since='')
+  [outcome backend=sqlite [rows [row [id 'o-1'] [customer 'ada'] [total '41.00']] [row [id 'o-2'] [customer 'grace'] [total '12.50']]]]]
+[?def drive scope=private impure [effects [read] [write] [clock]] [returns element] ($id::string $o::map $n::int)
+  [?let [= $r [$flow:advance $jrn $id () $o]]
+    [?if [or [< $n 2] [not [or [= [$string $r@status] 'running'] [= [$string $r@status] 'compensating']]]] [then $r] [else [$drive $id $o [- $n 1]]]]]]
+[?def row-of scope=private pure [returns element] ($s)
+  [?element "row" [?attr "name" [$string $s@name]] [?attr "status" [$string $s@status]]
+    [?splice [?for [in $x $s/effect] [yield [effect stream=[$string $x@stream] seq=$x@seq]]]]
+    [?splice [?for [in $x $s/result] [in $y $x/*] [yield [result [$name $y]]]]]
+    [?splice [?for [in $x $s/do] [yield $x]]]]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-pipeline.flow.cx']]//flow] [yield $x]]]]
+      [= $e [resolver
+              [act name='order-events/approve' resolved='sha2-256:e1' compensates='order-events/withdraw' [fn $approve-act]]
+              [act name='order-events/withdraw' resolved='sha2-256:e2' [fn $withdraw-act]]
+              [act name='order-events/publish' resolved='sha2-256:e3' compensates='order-events/retract' [fn $publish-act]]
+              [act name='order-events/retract' resolved='sha2-256:e4' [fn $retract-act]]
+              [act name='order-events/consume' resolved='sha2-256:e5' idempotent=true effect=observe [fn $consume-act]]
+              [act name='crm-rest/create-contact' resolved='sha2-256:c1' [fn $create-act]]
+              [act name='crm-rest/list-contacts' resolved='sha2-256:c2' effect=observe [fn $contacts-act]]
+              [act name='orders-db/list-orders' resolved='sha2-256:d1' effect=observe [fn $orders-act]]]]
+      [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" nonce: "n1"
+             stream: "order:o-1" roles: {finance: ('dana', 'erin') finance-lead: ('lee')}}]
+      [= $r1 [$flow:start $jrn $doc [args [tenant 'tenant-north'] [email 'dana@example.test'] [since '2026-09-13T00:00:00Z'] [order 'o-1'] [amount 12000.00]] $o]]
+      [= $id [$string $r1@id]]
+      [= $r2 [$flow:advance $jrn $id [act run=$id step="approve-large" actor="dana" authority="cap:sha2-256:dana"
+                                        [do 'order-events/approve' [order 'o-1'] [amount 12000.00] [decision 'yes']]] $o]]
+      [= $r3 [$drive $id $o 20]]
+  [happy [$string $r3@status]
+    [?splice [?for [in $s $r3/step] [yield [$row-of $s]]]]
+    [bus-entries [$count [$journal:since $jrn 1 'orders']]]]]
+#]]
+   [out-text [#
+[happy 'done' [row name=pull-contacts status=done [result response] [do 'crm-rest/list-contacts' [updated-since '2026-09-13T00:00:00Z']]] [row name=enrich-orders status=done [result outcome] [do 'orders-db/list-orders' [since '2026-09-13T00:00:00Z']]] [row name=approve-large status=done [effect stream=orders seq=1] [do 'order-events/approve' [order o-1] [amount 12000.00] [decision yes]]] [row name=publish-order status=done [effect stream=orders seq=2] [do 'order-events/publish' [order o-1] [tenant tenant-north] [event placed]]] [row name=confirm-consumed status=done [result order-event] [do 'order-events/consume' [order o-1] [event placed]]] [row name=commit-order status=done [result response] [do 'crm-rest/create-contact' [email dana@example.test] [name o-1]]] [row name=notify status=done [effect stream=orders seq=3] [do 'order-events/publish' [order o-1] [tenant tenant-north] [event committed]]] [bus-entries 3]]
+#]]
+  ]
+
+  [case id=order-pipeline-002-order packs=platform level=core grant='read clock'
+   [tags order-pipeline flow needs order dag pivot activation 1430-f WF-20 1472]
+   [; `needs=` is ORDER and nothing else (flow.md §4.19; RULED: WF-20). The
+      same run as 001, read as its home stream's transitions in append order:
+      the design's order (RULED: PIVOT-1). enrich-orders waits on
+      pull-contacts, so it never activates before pull-contacts is `:done`;
+      the offer is made only once both reads are `:done`; the pivot activates
+      only after the event is confirmed, so every read is `:done` before
+      commit-order runs; and nothing after the pivot — notify — activates
+      before commit-order is `:done`. The transitions are the runner's own
+      entries — the order is the record's, never re-derived. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/fabric']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/order-pipeline/order-pipeline.cx' as=op]
+[?const jrn [$journal:open "mem://order-pipeline-002" "order-pipeline-002"]]
+[?const sink [?let [= $u [$audit:unbind]] [$audit:bind $jrn {stream: 'cx:audit'}]]]
+[?const host [?element "host" [?attr "tenant" 'order-pipeline-002']
+  [?element "features" [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-events.feature.cxd']]//feature] [yield $x]]]]
+  $jrn [$fabric:open $jrn]
+  [?let [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+    [?element "deployment" [?attr "name" 'order-pipeline-002'] [?splice $d/*]]]]]
+[?def bus scope=private impure [effects [read] [write] [clock]] ($verb::string $intent)
+  [?let [= $_ $sink] [$op:apply $verb $intent $host]]]
+[?def withdraw-act impure [effects [read] [write] [clock]] ($order='' $amount='' $decision='')
+  [$bus 'order-events/withdraw' [do 'order-events/withdraw' [order $order] [amount $amount] [decision $decision]]]]
+[?def retract-act impure [effects [read] [write] [clock]] ($order='' $tenant='' $event='')
+  [$bus 'order-events/retract' [do 'order-events/retract' [order $order] [tenant $tenant] [event $event]]]]
+[?def publish-act impure [effects [read] [write] [clock]] [compensates retract-act] ($order='' $tenant='' $event='')
+  [$bus 'order-events/publish' [do 'order-events/publish' [order $order] [tenant $tenant] [event $event]]]]
+[?def drive scope=private impure [effects [read] [write] [clock]] [returns element] ($id::string $o::map $n::int)
+  [?let [= $r [$flow:advance $jrn $id () $o]]
+    [?if [or [< $n 2] [not [or [= [$string $r@status] 'running'] [= [$string $r@status] 'compensating']]]] [then $r] [else [$drive $id $o [- $n 1]]]]]]
+[?def row-of scope=private pure [returns element] ($s)
+  [?element "row" [?attr "name" [$string $s@name]] [?attr "status" [$string $s@status]]
+    [?splice [?for [in $x $s/effect] [yield [effect stream=[$string $x@stream] seq=$x@seq]]]]
+    [?splice [?for [in $x $s/result] [in $y $x/*] [yield [result [$name $y]]]]]
+    [?splice [?for [in $x $s/do] [yield $x]]]]]
+[?def approve-act impure [effects [read] [write] [clock]] [compensates withdraw-act] ($order='' $amount='' $decision='')
+  [$bus 'order-events/approve' [do 'order-events/approve' [order $order] [amount $amount] [decision $decision]]]]
+[?def consume-act impure [effects [read] [write] [clock]] ($order='' $event='')
+  [$bus 'order-events/consume' [do 'order-events/consume' [order $order] [event $event]]]]
+[?def create-act impure [effects] ($email='' $name='')
+  [response status=201 [body '{"id":"c-9","email":"dana@example.test","name":"Dana"}']]]
+[?def contacts-act impure [effects] ($updated-since='')
+  [response status=200 [body '{"next":"c2","items":[{"id":"c-1","email":"ada@example.test","name":"Ada"}]}']]]
+[?def orders-act impure [effects] ($since='')
+  [outcome backend=sqlite [rows [row [id 'o-1'] [customer 'ada'] [total '41.00']] [row [id 'o-2'] [customer 'grace'] [total '12.50']]]]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-pipeline.flow.cx']]//flow] [yield $x]]]]
+      [= $e [resolver
+              [act name='order-events/approve' resolved='sha2-256:e1' compensates='order-events/withdraw' [fn $approve-act]]
+              [act name='order-events/withdraw' resolved='sha2-256:e2' [fn $withdraw-act]]
+              [act name='order-events/publish' resolved='sha2-256:e3' compensates='order-events/retract' [fn $publish-act]]
+              [act name='order-events/retract' resolved='sha2-256:e4' [fn $retract-act]]
+              [act name='order-events/consume' resolved='sha2-256:e5' idempotent=true effect=observe [fn $consume-act]]
+              [act name='crm-rest/create-contact' resolved='sha2-256:c1' [fn $create-act]]
+              [act name='crm-rest/list-contacts' resolved='sha2-256:c2' effect=observe [fn $contacts-act]]
+              [act name='orders-db/list-orders' resolved='sha2-256:d1' effect=observe [fn $orders-act]]]]
+      [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" nonce: "n1"
+             stream: "order:o-1" roles: {finance: ('dana', 'erin')}}]
+      [= $r1 [$flow:start $jrn $doc [args [tenant 'tenant-north'] [email 'dana@example.test'] [since '2026-09-13T00:00:00Z'] [order 'o-1'] [amount 12000.00]] $o]]
+      [= $id [$string $r1@id]]
+      [= $r2 [$flow:advance $jrn $id [act run=$id step="approve-large" actor="dana" authority="cap:sha2-256:dana"
+                                        [do 'order-events/approve' [order 'o-1'] [amount 12000.00] [decision 'yes']]] $o]]
+      [= $r3 [$drive $id $o 20]]
+      [= $ts [?to-sequence [?for [in $en [$journal:since $jrn 1 "order:o-1"]] [in $x [$cx:select $en "//flow-transition"]]
+                             [where [$exists $x@step]]
+                             [yield [$concat [$string $x@step] ' ' [$string $x@status]]]]]]
+      [= $at [?fn ($t) [$first [?for [in $i [$range 1 [$count $ts]]] [where [= [$nth $ts $i] $t]] [yield $i]]]]]
+  [order [$string $r3@status]
+    [enrich-after-pull [> [$at 'enrich-orders running'] [$at 'pull-contacts done']]]
+    [reads-before-the-offer [> [$at 'approve-large pending'] [$at 'enrich-orders done']]]
+    [pivot-after-the-confirmation [and [> [$at 'commit-order running'] [$at 'confirm-consumed done']]
+                                       [> [$at 'commit-order running'] [$at 'enrich-orders done']]]]
+    [notify-after-the-pivot [> [$at 'notify running'] [$at 'commit-order done']]]
+    [transitions [?splice $ts]]]]
+#]]
+   [out-text [#
+[order 'done' [enrich-after-pull true] [reads-before-the-offer true] [pivot-after-the-confirmation true] [notify-after-the-pivot true] [transitions 'pull-contacts running' 'pull-contacts done' 'enrich-orders running' 'enrich-orders done' 'approve-large pending' 'approve-large pending' 'approve-large running' 'approve-large done' 'publish-order running' 'publish-order done' 'confirm-consumed running' 'confirm-consumed done' 'commit-order running' 'commit-order done' 'notify running' 'notify done']]
+#]]
+  ]
+
+  [case id=order-pipeline-003-approval packs=platform level=core grant='read clock'
+   [tags order-pipeline flow principal offer human-task pep authz when skipped CXER4958 CXER4700 1430-f WF-4 1472]
+   [; The `by=:principal to=role:finance` step (flow.md §4.6; RULED: WF-4).
+      A large order offers it `:pending offered-to=role:finance` in the
+      HUMAN-TASK form — the act with `[decision]` empty, no proposal, because
+      the verb is reversible. mallory is outside the offer: the FLOW refuses
+      her act, CXER4958. dana holds a delegation conveying the verb's
+      authority, so her act is admitted at the PEP and the step is `:done`.
+      On a second run erin — inside the role, holding nothing — is refused by
+      the PEP, not by the flow: CXER4700 recorded ON the step, which then
+      takes the failure path. A small order's `when=` is false and the step
+      is `:skipped`, recorded, its successors activating. The case's act
+      declares the `[requires]` the deployment's PEP would hold the verb to. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/authz-store']
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/fabric']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/order-pipeline/order-pipeline.cx' as=op]
+[?const jrn [$journal:open "mem://order-pipeline-003" "order-pipeline-003"]]
+[?const sink [?let [= $u [$audit:unbind]] [$audit:bind $jrn {stream: 'cx:audit'}]]]
+[?const host [?element "host" [?attr "tenant" 'order-pipeline-003']
+  [?element "features" [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-events.feature.cxd']]//feature] [yield $x]]]]
+  $jrn [$fabric:open $jrn]
+  [?let [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+    [?element "deployment" [?attr "name" 'order-pipeline-003'] [?splice $d/*]]]]]
+[?def bus scope=private impure [effects [read] [write] [clock]] ($verb::string $intent)
+  [?let [= $_ $sink] [$op:apply $verb $intent $host]]]
+[?def withdraw-act impure [effects [read] [write] [clock]] ($order='' $amount='' $decision='')
+  [$bus 'order-events/withdraw' [do 'order-events/withdraw' [order $order] [amount $amount] [decision $decision]]]]
+[?def retract-act impure [effects [read] [write] [clock]] ($order='' $tenant='' $event='')
+  [$bus 'order-events/retract' [do 'order-events/retract' [order $order] [tenant $tenant] [event $event]]]]
+[?def publish-act impure [effects [read] [write] [clock]] [compensates retract-act] ($order='' $tenant='' $event='')
+  [$bus 'order-events/publish' [do 'order-events/publish' [order $order] [tenant $tenant] [event $event]]]]
+[?def drive scope=private impure [effects [read] [write] [clock]] [returns element] ($id::string $o::map $n::int)
+  [?let [= $r [$flow:advance $jrn $id () $o]]
+    [?if [or [< $n 2] [not [or [= [$string $r@status] 'running'] [= [$string $r@status] 'compensating']]]] [then $r] [else [$drive $id $o [- $n 1]]]]]]
+[?def row-of scope=private pure [returns element] ($s)
+  [?element "row" [?attr "name" [$string $s@name]] [?attr "status" [$string $s@status]]
+    [?splice [?for [in $x $s/effect] [yield [effect stream=[$string $x@stream] seq=$x@seq]]]]
+    [?splice [?for [in $x $s/result] [in $y $x/*] [yield [result [$name $y]]]]]
+    [?splice [?for [in $x $s/do] [yield $x]]]]]
+[?def approve-act impure [effects [read] [write] [clock]] [requires cap:order-events/approve] [compensates withdraw-act] ($order='' $amount='' $decision='')
+  [$bus 'order-events/approve' [do 'order-events/approve' [order $order] [amount $amount] [decision $decision]]]]
+[?def consume-act impure [effects [read] [write] [clock]] ($order='' $event='')
+  [$bus 'order-events/consume' [do 'order-events/consume' [order $order] [event $event]]]]
+[?def create-act impure [effects] ($email='' $name='')
+  [response status=201 [body '{"id":"c-9","email":"dana@example.test","name":"Dana"}']]]
+[?def contacts-act impure [effects] ($updated-since='')
+  [response status=200 [body '{"next":"c2","items":[{"id":"c-1","email":"ada@example.test","name":"Ada"}]}']]]
+[?def orders-act impure [effects] ($since='')
+  [outcome backend=sqlite [rows [row [id 'o-1'] [customer 'ada'] [total '41.00']] [row [id 'o-2'] [customer 'grace'] [total '12.50']]]]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-pipeline.flow.cx']]//flow] [yield $x]]]]
+      [= $e [resolver
+              [act name='order-events/approve' resolved='sha2-256:e1' compensates='order-events/withdraw' requires='cap:order-events/approve' [fn $approve-act]]
+              [act name='order-events/withdraw' resolved='sha2-256:e2' [fn $withdraw-act]]
+              [act name='order-events/publish' resolved='sha2-256:e3' compensates='order-events/retract' [fn $publish-act]]
+              [act name='order-events/retract' resolved='sha2-256:e4' [fn $retract-act]]
+              [act name='order-events/consume' resolved='sha2-256:e5' idempotent=true effect=observe [fn $consume-act]]
+              [act name='crm-rest/create-contact' resolved='sha2-256:c1' [fn $create-act]]
+              [act name='crm-rest/list-contacts' resolved='sha2-256:c2' effect=observe [fn $contacts-act]]
+              [act name='orders-db/list-orders' resolved='sha2-256:d1' effect=observe [fn $orders-act]]]]
+      [= $gv [delegation d-dana [tenant tenant-north] [from [principal pipeline-operator]] [to [agent id='dana']]
+               [capabilities 'order-events/approve'] [assurance :t1] [signature s]]]
+      [= $az [$authz-store:store {tenant: 'tenant-north'}]]
+      [= $g [$authz-store:delegate $az $gv]]
+      [= $dana [$concat 'cap:' [$cx:hash $gv]]]
+      [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" nonce: "n1"
+             stream: "order:o-1" authz: $az roles: {finance: ('dana', 'erin')}}]
+      [= $r1 [$flow:start $jrn $doc [args [tenant 'tenant-north'] [email 'dana@example.test'] [since '2026-09-13T00:00:00Z'] [order 'o-1'] [amount 12000.00]] $o]]
+      [= $id [$string $r1@id]]
+      [= $offer [$first [?for [in $s $r1/step] [where [= [$string $s@name] 'approve-large']] [yield $s]]]]
+      [= $outsider [$flow:advance $jrn $id [act run=$id step="approve-large" actor="mallory" authority="cap:sha2-256:mallory"
+                                              [do 'order-events/approve' [order 'o-1'] [amount 12000.00] [decision 'yes']]] $o]]
+      [= $admitted [$flow:advance $jrn $id [act run=$id step="approve-large" actor="dana" authority=$dana
+                                              [do 'order-events/approve' [order 'o-1'] [amount 12000.00] [decision 'yes']]] $o]]
+      [= $o2 [$map-put [$map-put $o "nonce" "n2"] "stream" "order:o-2"]]
+      [= $s1 [$flow:start $jrn $doc [args [tenant 'tenant-north'] [email 'erin@example.test'] [since '2026-09-13T00:00:00Z'] [order 'o-2'] [amount 15000.00]] $o2]]
+      [= $s2 [$flow:advance $jrn [$string $s1@id] [act run=[$string $s1@id] step="approve-large" actor="erin" authority="cap:sha2-256:erin"
+                                                    [do 'order-events/approve' [order 'o-2'] [amount 15000.00] [decision 'yes']]] $o2]]
+      [= $o3 [$map-put [$map-put $o "nonce" "n3"] "stream" "order:o-3"]]
+      [= $t1 [$flow:start $jrn $doc [args [tenant 'tenant-north'] [email 'ada@example.test'] [since '2026-09-13T00:00:00Z'] [order 'o-3'] [amount 250.00]] $o3]]
+      [= $step-of [?fn ($r $n) [$first [?for [in $s $r/step] [where [= [$string $s@name] $n]] [yield $s]]]]]
+  [approval
+    [offered [$string $offer@status] offered-to=[$string $offer@offered-to] [?splice [?for [in $x $offer/do] [yield $x]]]
+             no-proposal=[not [$present $offer/proposal]]]
+    [outside-the-role [$string $outsider@code]]
+    [admitted [$string [$step-of $admitted 'approve-large']@status]]
+    [inside-the-role-without-authority [$string $s2@status]
+       [?splice [?for [in $x [$step-of $s2 'approve-large']/result/err] [yield [$string $x@code]]]]]
+    [small-order [$string [$step-of $t1 'approve-large']@status] [$string [$step-of $t1 'publish-order']@status]]]]
+#]]
+   [out-text [#
+[approval [offered offered-to=role:finance no-proposal=true 'pending' [do 'order-events/approve' [order o-1] [amount 12000.00] [decision]]] [outside-the-role cx-err:CXER4958] [admitted done] [inside-the-role-without-authority 'compensated' 'cx-err:CXER4700'] [small-order 'skipped' 'done']]
+#]]
+  ]
+
+  [case id=order-pipeline-004-escalate packs=platform level=core grant='read clock'
+   [tags order-pipeline flow principal escalate notify rung ladder reminded sched rearm manual-clock 1430-f WF-23 1472]
+   [; The ladder's two rung kinds (flow.md §4.6; RULED: WF-23) on the
+      package's document, under the manual clock. The offer arms three
+      durable timers of their own kinds — the step's `deadline` and one per
+      rung — so no rung displaces another (1314-c1). At 2h the `[notify]`
+      rung fires: a `:reminded` transition naming finance-lead, the offer
+      UNCHANGED (`offered-to=role:finance`, `rung=1`). At 4h the `[to]` rung
+      TRANSFERS it (`offered-to=role:finance-lead`, `rung=2`), and lee — the
+      finance lead — completes it. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/fabric']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/order-pipeline/order-pipeline.cx' as=op]
+[?const jrn [$journal:open "mem://order-pipeline-004" "order-pipeline-004"]]
+[?const sink [?let [= $u [$audit:unbind]] [$audit:bind $jrn {stream: 'cx:audit'}]]]
+[?const host [?element "host" [?attr "tenant" 'order-pipeline-004']
+  [?element "features" [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-events.feature.cxd']]//feature] [yield $x]]]]
+  $jrn [$fabric:open $jrn]
+  [?let [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+    [?element "deployment" [?attr "name" 'order-pipeline-004'] [?splice $d/*]]]]]
+[?def bus scope=private impure [effects [read] [write] [clock]] ($verb::string $intent)
+  [?let [= $_ $sink] [$op:apply $verb $intent $host]]]
+[?def withdraw-act impure [effects [read] [write] [clock]] ($order='' $amount='' $decision='')
+  [$bus 'order-events/withdraw' [do 'order-events/withdraw' [order $order] [amount $amount] [decision $decision]]]]
+[?def retract-act impure [effects [read] [write] [clock]] ($order='' $tenant='' $event='')
+  [$bus 'order-events/retract' [do 'order-events/retract' [order $order] [tenant $tenant] [event $event]]]]
+[?def publish-act impure [effects [read] [write] [clock]] [compensates retract-act] ($order='' $tenant='' $event='')
+  [$bus 'order-events/publish' [do 'order-events/publish' [order $order] [tenant $tenant] [event $event]]]]
+[?def drive scope=private impure [effects [read] [write] [clock]] [returns element] ($id::string $o::map $n::int)
+  [?let [= $r [$flow:advance $jrn $id () $o]]
+    [?if [or [< $n 2] [not [or [= [$string $r@status] 'running'] [= [$string $r@status] 'compensating']]]] [then $r] [else [$drive $id $o [- $n 1]]]]]]
+[?def row-of scope=private pure [returns element] ($s)
+  [?element "row" [?attr "name" [$string $s@name]] [?attr "status" [$string $s@status]]
+    [?splice [?for [in $x $s/effect] [yield [effect stream=[$string $x@stream] seq=$x@seq]]]]
+    [?splice [?for [in $x $s/result] [in $y $x/*] [yield [result [$name $y]]]]]
+    [?splice [?for [in $x $s/do] [yield $x]]]]]
+[?def approve-act impure [effects [read] [write] [clock]] [compensates withdraw-act] ($order='' $amount='' $decision='')
+  [$bus 'order-events/approve' [do 'order-events/approve' [order $order] [amount $amount] [decision $decision]]]]
+[?def consume-act impure [effects [read] [write] [clock]] ($order='' $event='')
+  [$bus 'order-events/consume' [do 'order-events/consume' [order $order] [event $event]]]]
+[?def create-act impure [effects] ($email='' $name='')
+  [response status=201 [body '{"id":"c-9","email":"dana@example.test","name":"Dana"}']]]
+[?def contacts-act impure [effects] ($updated-since='')
+  [response status=200 [body '{"next":"c2","items":[{"id":"c-1","email":"ada@example.test","name":"Ada"}]}']]]
+[?def orders-act impure [effects] ($since='')
+  [outcome backend=sqlite [rows [row [id 'o-1'] [customer 'ada'] [total '41.00']] [row [id 'o-2'] [customer 'grace'] [total '12.50']]]]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-pipeline.flow.cx']]//flow] [yield $x]]]]
+      [= $e [resolver
+              [act name='order-events/approve' resolved='sha2-256:e1' compensates='order-events/withdraw' [fn $approve-act]]
+              [act name='order-events/withdraw' resolved='sha2-256:e2' [fn $withdraw-act]]
+              [act name='order-events/publish' resolved='sha2-256:e3' compensates='order-events/retract' [fn $publish-act]]
+              [act name='order-events/retract' resolved='sha2-256:e4' [fn $retract-act]]
+              [act name='order-events/consume' resolved='sha2-256:e5' idempotent=true effect=observe [fn $consume-act]]
+              [act name='crm-rest/create-contact' resolved='sha2-256:c1' [fn $create-act]]
+              [act name='crm-rest/list-contacts' resolved='sha2-256:c2' effect=observe [fn $contacts-act]]
+              [act name='orders-db/list-orders' resolved='sha2-256:d1' effect=observe [fn $orders-act]]]]
+      [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" nonce: "n1"
+             stream: "order:o-1" roles: {finance: ('dana', 'erin') finance-lead: ('lee')}}]
+      [= $r1 [$flow:start $jrn $doc [args [tenant 'tenant-north'] [email 'dana@example.test'] [since '2026-09-13T00:00:00Z'] [order 'o-1'] [amount 12000.00]] $o]]
+      [= $id [$string $r1@id]]
+      [= $armed [?to-sequence [?for [in $en [$journal:since $jrn 1]] [in $x [$cx:select $en "//sched-intent"]]
+                  [yield [$str-slice [$string $x/name] [+ [$str-length $id] 2] [$str-length [$string $x/name]]]]]]]
+      [= $rep [$flow:rearm $jrn $o]]
+      [= $offer [?fn ($r) [?for [in $s $r/step] [where [= [$string $s@name] 'approve-large']]
+                            [yield [offer status=[$string $s@status] offered-to=[$string $s@offered-to] rung=[$string $s@rung]]]]]]
+      [= $c1 [$sched:test-clock-advance [$time:duration-m 121]]]
+      [= $a1 [$flow:status $jrn $id $o]]
+      [= $c2 [$sched:test-clock-advance [$time:duration-m 120]]]
+      [= $a2 [$flow:status $jrn $id $o]]
+      [= $ts [?to-sequence [?for [in $en [$journal:since $jrn 1 "order:o-1"]] [in $x [$cx:select $en "//flow-transition"]]
+                             [where [= [$string $x@step] 'approve-large']]
+                             [yield [t status=[$string $x@status]
+                                       [?attr [?if [$exists $x@to] [then "to"] [else ()]] [$string $x@to]]
+                                       [?attr [?if [$exists $x@offered-to] [then "offered-to"] [else ()]] [$string $x@offered-to]]]]]]]
+      [= $a3 [$flow:advance $jrn $id [act run=$id step="approve-large" actor="lee" authority="cap:sha2-256:lee"
+                                        [do 'order-events/approve' [order 'o-1'] [amount 12000.00] [decision 'yes']]] $o]]
+  [ladder [armed [?splice $armed]] [rearmed $rep@rearmed]
+    [at-2h [?splice [$offer $a1]]]
+    [at-4h [?splice [$offer $a2]]]
+    [transitions [?splice $ts]]
+    [acted-on-by-the-lead [?splice [$offer $a3]]]]]
+#]]
+   [out-text [#
+[ladder [armed 'approve-large:deadline' 'approve-large:rung-1' 'approve-large:rung-2'] [rearmed 3] [at-2h [offer status=pending offered-to=role:finance rung='1']] [at-4h [offer status=pending offered-to=role:finance-lead rung='2']] [transitions [t status=pending offered-to=role:finance] [t status=pending] [t status=reminded to=role:finance-lead] [t status=pending offered-to=role:finance-lead]] [acted-on-by-the-lead [offer status=done offered-to=role:finance-lead rung='2']]]
+#]]
+  ]
+
+  [case id=order-pipeline-005-bus-round-trip packs=platform level=core grant='read clock'
+   [tags order-pipeline bus fabric publish consume content-address attempts every idempotent retrying sched 1430-e WF-26 1472]
+   [; Two halves. THE ROUND TRIP, direct: the package's `apply` publishes one
+      order event over the embedded fabric and reads it back under the
+      pipeline group; the event read back carries the CONTENT ADDRESS the
+      journal entry was written under (the entry's `payload=`) and its
+      sequence. THE RE-ATTEMPT, in a run of the flow document: a small
+      order, so the approval is skipped. The consume act's first read
+      answers the kit's EMPTY batch — the shape a consumer that has not caught
+      up reads — which the package's reader refuses loud (CXER0100), so the
+      step parks `:retrying` behind its `every=2s` durable wait; `attempts=5`
+      is admitted only because the verb declares `[idempotent]` (flow.md
+      §4.8; RULED: WF-26). Two seconds on the manual clock, and attempt 2
+      reads the event for real: `:done attempt=2`, and the run completes. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/fabric']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/order-pipeline/order-pipeline.cx' as=op]
+[?const jrn [$journal:open "mem://order-pipeline-005" "order-pipeline-005"]]
+[?const sink [?let [= $u [$audit:unbind]] [$audit:bind $jrn {stream: 'cx:audit'}]]]
+[?const host [?element "host" [?attr "tenant" 'order-pipeline-005']
+  [?element "features" [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-events.feature.cxd']]//feature] [yield $x]]]]
+  $jrn [$fabric:open $jrn]
+  [?let [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+    [?element "deployment" [?attr "name" 'order-pipeline-005'] [?splice $d/*]]]]]
+[?def bus scope=private impure [effects [read] [write] [clock]] ($verb::string $intent)
+  [?let [= $_ $sink] [$op:apply $verb $intent $host]]]
+[?def withdraw-act impure [effects [read] [write] [clock]] ($order='' $amount='' $decision='')
+  [$bus 'order-events/withdraw' [do 'order-events/withdraw' [order $order] [amount $amount] [decision $decision]]]]
+[?def retract-act impure [effects [read] [write] [clock]] ($order='' $tenant='' $event='')
+  [$bus 'order-events/retract' [do 'order-events/retract' [order $order] [tenant $tenant] [event $event]]]]
+[?def publish-act impure [effects [read] [write] [clock]] [compensates retract-act] ($order='' $tenant='' $event='')
+  [$bus 'order-events/publish' [do 'order-events/publish' [order $order] [tenant $tenant] [event $event]]]]
+[?def drive scope=private impure [effects [read] [write] [clock]] [returns element] ($id::string $o::map $n::int)
+  [?let [= $r [$flow:advance $jrn $id () $o]]
+    [?if [or [< $n 2] [not [or [= [$string $r@status] 'running'] [= [$string $r@status] 'compensating']]]] [then $r] [else [$drive $id $o [- $n 1]]]]]]
+[?def row-of scope=private pure [returns element] ($s)
+  [?element "row" [?attr "name" [$string $s@name]] [?attr "status" [$string $s@status]]
+    [?splice [?for [in $x $s/effect] [yield [effect stream=[$string $x@stream] seq=$x@seq]]]]
+    [?splice [?for [in $x $s/result] [in $y $x/*] [yield [result [$name $y]]]]]
+    [?splice [?for [in $x $s/do] [yield $x]]]]]
+[?def approve-act impure [effects [read] [write] [clock]] [compensates withdraw-act] ($order='' $amount='' $decision='')
+  [$bus 'order-events/approve' [do 'order-events/approve' [order $order] [amount $amount] [decision $decision]]]]
+[?def consume-act impure [effects [read] [write] [clock]] ($order='' $event='')
+  [?let [= $reads [$count [$journal:since $jrn 1 'reads']]]
+        [= $_ [$journal:append $jrn [read order=$order] {actor: 'fixture' authority: 'fixture' stream: 'reads'}]]
+    [?if [= $reads 0]
+      [then [$op:consumed-of [do 'order-events/consume' [order $order] [event $event]]
+                             ([outcome delivered=0 head=0 stream='orders'])]]
+      [else [$bus 'order-events/consume' [do 'order-events/consume' [order $order] [event $event]]]]]]]
+[?def create-act impure [effects] ($email='' $name='')
+  [response status=201 [body '{"id":"c-9","email":"dana@example.test","name":"Dana"}']]]
+[?def contacts-act impure [effects] ($updated-since='')
+  [response status=200 [body '{"next":"c2","items":[{"id":"c-1","email":"ada@example.test","name":"Ada"}]}']]]
+[?def orders-act impure [effects] ($since='')
+  [outcome backend=sqlite [rows [row [id 'o-1'] [customer 'ada'] [total '41.00']] [row [id 'o-2'] [customer 'grace'] [total '12.50']]]]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-pipeline.flow.cx']]//flow] [yield $x]]]]
+      [= $e [resolver
+              [act name='order-events/approve' resolved='sha2-256:e1' compensates='order-events/withdraw' [fn $approve-act]]
+              [act name='order-events/withdraw' resolved='sha2-256:e2' [fn $withdraw-act]]
+              [act name='order-events/publish' resolved='sha2-256:e3' compensates='order-events/retract' [fn $publish-act]]
+              [act name='order-events/retract' resolved='sha2-256:e4' [fn $retract-act]]
+              [act name='order-events/consume' resolved='sha2-256:e5' idempotent=true effect=observe [fn $consume-act]]
+              [act name='crm-rest/create-contact' resolved='sha2-256:c1' [fn $create-act]]
+              [act name='crm-rest/list-contacts' resolved='sha2-256:c2' effect=observe [fn $contacts-act]]
+              [act name='orders-db/list-orders' resolved='sha2-256:d1' effect=observe [fn $orders-act]]]]
+      [= $p [$bus 'order-events/publish' [do 'order-events/publish' [order 'o-9'] [tenant 'tenant-north'] [event 'placed']]]]
+      [= $c [$bus 'order-events/consume' [do 'order-events/consume' [order 'o-9'] [event 'placed']]]]
+      [= $entry [$first [$journal:since $jrn 1 'orders']]]
+      [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" nonce: "n1" stream: "order:o-1"}]
+      [= $r1 [$flow:start $jrn $doc [args [tenant 'tenant-north'] [email 'dana@example.test'] [since '2026-09-13T00:00:00Z'] [order 'o-1'] [amount 250.00]] $o]]
+      [= $id [$string $r1@id]]
+      [= $r2 [$drive $id $o 20]]
+      [= $row [?fn ($r) [?for [in $s $r/step] [where [= [$string $s@name] 'confirm-consumed']]
+                          [yield [row status=[$string $s@status] attempt=[$string $s@attempt]]]]]]
+      [= $t1 [$sched:test-clock-advance [$time:duration-s 2]]]
+      [= $r3 [$drive $id $o 20]]
+  [bus
+    [round-trip published=$p@seq read=$c@seq order=[$string $c@order]
+                same-address=[= [$string $c@address] [$string $entry@payload]]]
+    [first-read [$string $r2@status] [?splice [$row $r2]]]
+    [after-2s [$string $r3@status] [?splice [$row $r3]]]]]
+#]]
+   [out-text [#
+[bus [round-trip published=1 read=1 order=o-9 same-address=true] [first-read 'running' [row status=retrying attempt='1']] [after-2s 'done' [row status=done attempt='2']]]
+#]]
+  ]
+
+  [case id=order-pipeline-006-compensation packs='time platform' level=core grant='read clock'
+   [tags order-pipeline flow compensation compensates tombstone assertion pivot reverse-order bus 1430-f 1430-e 1472]
+   [; A pre-pivot failure (flow.md §4.8). The two reads run, the approval is
+      admitted, the order event published and read back — all `:done` — and
+      then the PIVOT fails: the CRM refuses the contact 422, which the kit
+      classifies CXER6307, not retryable. Nothing after the pivot runs, and
+      the wind-back goes NEWEST FIRST: the three reads are passed by doing
+      nothing — `:compensated`, no effect, no tombstone (flow.md §4.7; RULED:
+      PIVOT-1) — and the two `:done` acts are reversed, each by its verb's
+      own compensator (the `[compensates]` pairing, never the document):
+      `retract`, then `withdraw`. Each compensation is a TOMBSTONE on the same subject whose
+      entry in the effect's stream carries `[compensates stream= seq=
+      hash=]` — the whole locator of the entry it reverses — and no
+      `[supersedes]`, so it is an `:assertion` beside the fact (journal.md
+      §2.9), and the run is `:compensated`. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/fabric']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/order-pipeline/order-pipeline.cx' as=op]
+[?const jrn [$journal:open "mem://order-pipeline-006" "order-pipeline-006"]]
+[?const sink [?let [= $u [$audit:unbind]] [$audit:bind $jrn {stream: 'cx:audit'}]]]
+[?const host [?element "host" [?attr "tenant" 'order-pipeline-006']
+  [?element "features" [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-events.feature.cxd']]//feature] [yield $x]]]]
+  $jrn [$fabric:open $jrn]
+  [?let [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+    [?element "deployment" [?attr "name" 'order-pipeline-006'] [?splice $d/*]]]]]
+[?def bus scope=private impure [effects [read] [write] [clock]] ($verb::string $intent)
+  [?let [= $_ $sink] [$op:apply $verb $intent $host]]]
+[?def withdraw-act impure [effects [read] [write] [clock]] ($order='' $amount='' $decision='')
+  [$bus 'order-events/withdraw' [do 'order-events/withdraw' [order $order] [amount $amount] [decision $decision]]]]
+[?def retract-act impure [effects [read] [write] [clock]] ($order='' $tenant='' $event='')
+  [$bus 'order-events/retract' [do 'order-events/retract' [order $order] [tenant $tenant] [event $event]]]]
+[?def publish-act impure [effects [read] [write] [clock]] [compensates retract-act] ($order='' $tenant='' $event='')
+  [$bus 'order-events/publish' [do 'order-events/publish' [order $order] [tenant $tenant] [event $event]]]]
+[?def drive scope=private impure [effects [read] [write] [clock]] [returns element] ($id::string $o::map $n::int)
+  [?let [= $r [$flow:advance $jrn $id () $o]]
+    [?if [or [< $n 2] [not [or [= [$string $r@status] 'running'] [= [$string $r@status] 'compensating']]]] [then $r] [else [$drive $id $o [- $n 1]]]]]]
+[?def row-of scope=private pure [returns element] ($s)
+  [?element "row" [?attr "name" [$string $s@name]] [?attr "status" [$string $s@status]]
+    [?splice [?for [in $x $s/effect] [yield [effect stream=[$string $x@stream] seq=$x@seq]]]]
+    [?splice [?for [in $x $s/result] [in $y $x/*] [yield [result [$name $y]]]]]
+    [?splice [?for [in $x $s/do] [yield $x]]]]]
+[?def approve-act impure [effects [read] [write] [clock]] [compensates withdraw-act] ($order='' $amount='' $decision='')
+  [$bus 'order-events/approve' [do 'order-events/approve' [order $order] [amount $amount] [decision $decision]]]]
+[?def consume-act impure [effects [read] [write] [clock]] ($order='' $event='')
+  [$bus 'order-events/consume' [do 'order-events/consume' [order $order] [event $event]]]]
+[?def create-act impure [effects] ($email='' $name='')
+  [$connector:classify [response status=422 [body '{"error":"invalid email"}']] [$time:datetime 2026 9 27 10 0 0]]]
+[?def contacts-act impure [effects] ($updated-since='')
+  [response status=200 [body '{"next":"c2","items":[{"id":"c-1","email":"ada@example.test","name":"Ada"}]}']]]
+[?def orders-act impure [effects] ($since='')
+  [outcome backend=sqlite [rows [row [id 'o-1'] [customer 'ada'] [total '41.00']] [row [id 'o-2'] [customer 'grace'] [total '12.50']]]]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-pipeline.flow.cx']]//flow] [yield $x]]]]
+      [= $e [resolver
+              [act name='order-events/approve' resolved='sha2-256:e1' compensates='order-events/withdraw' [fn $approve-act]]
+              [act name='order-events/withdraw' resolved='sha2-256:e2' [fn $withdraw-act]]
+              [act name='order-events/publish' resolved='sha2-256:e3' compensates='order-events/retract' [fn $publish-act]]
+              [act name='order-events/retract' resolved='sha2-256:e4' [fn $retract-act]]
+              [act name='order-events/consume' resolved='sha2-256:e5' idempotent=true effect=observe [fn $consume-act]]
+              [act name='crm-rest/create-contact' resolved='sha2-256:c1' [fn $create-act]]
+              [act name='crm-rest/list-contacts' resolved='sha2-256:c2' effect=observe [fn $contacts-act]]
+              [act name='orders-db/list-orders' resolved='sha2-256:d1' effect=observe [fn $orders-act]]]]
+      [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" nonce: "n1"
+             stream: "order:o-1" roles: {finance: ('dana', 'erin')}}]
+      [= $r1 [$flow:start $jrn $doc [args [tenant 'tenant-north'] [email 'not-an-address'] [since '2026-09-13T00:00:00Z'] [order 'o-1'] [amount 12000.00]] $o]]
+      [= $id [$string $r1@id]]
+      [= $r2 [$flow:advance $jrn $id [act run=$id step="approve-large" actor="dana" authority="cap:sha2-256:dana"
+                                        [do 'order-events/approve' [order 'o-1'] [amount 12000.00] [decision 'yes']]] $o]]
+      [= $r3 [$drive $id $o 20]]
+      [= $bus-entries [$journal:since $jrn 1 'orders']]
+      [= $by-seq [?fn ($n) [$first [?for [in $x $bus-entries] [where [= [$string $x@seq] [$string $n]]] [yield $x]]]]]
+      [= $wind [?to-sequence [?for [in $en [$journal:since $jrn 1 "order:o-1"]] [in $x [$cx:select $en "//flow-transition"]]
+                               [where [= [$string $x@status] 'compensated']] [where [$exists $x@step]]
+                               [yield [$string $x@step]]]]]
+  [compensation [$string $r3@status]
+    [?splice [?for [in $s $r3/step] [where [not [= [$string $s@status] 'waiting']]]
+               [yield [row name=[$string $s@name] status=[$string $s@status]
+                        [?splice [?for [in $x $s/result/err] [yield [$string $x@code]]]]]]]]
+    [reversed-newest-first [?splice $wind]]
+    [?splice [?for [in $en $bus-entries] [in $d $en/event/do]
+      [yield [?let [= $links [?for [in $l $d/compensates] [yield $l]]]
+        [?element "entry" [?attr "seq" $en@seq] [?attr "subject" [$string [$first $d/node()]]]
+          [?splice [?for [in $l $links]
+            [yield [compensates seq=$l@seq
+                     same-stream=[= [$string $l@stream] 'orders']
+                     same-subject=[= [$string [$first [?for [in $y [$by-seq $l@seq]/event/do] [yield [$string [$first $y/node()]]]]]]
+                                     [$string [$first $d/node()]]]
+                     whole-locator=[= [$string $l@hash] [$string [$by-seq $l@seq]@hash]]
+                     assertion=[not [$present $d/supersedes]]]]]]]]]]]]]
+#]]
+   [out-text [#
+[compensation 'compensated' [row name=pull-contacts status=compensated] [row name=enrich-orders status=compensated] [row name=approve-large status=compensated] [row name=publish-order status=compensated] [row name=confirm-consumed status=compensated] [row name=commit-order status=failed cx-err:CXER6307] [reversed-newest-first 'confirm-consumed' 'publish-order' 'approve-large' 'enrich-orders' 'pull-contacts'] [entry seq=1 subject='cx.orders.approved'] [entry seq=2 subject='cx.orders.placed'] [entry seq=3 subject='cx.orders.placed' [compensates seq=2 same-stream=true same-subject=true whole-locator=true assertion=true]] [entry seq=4 subject='cx.orders.approved' [compensates seq=1 same-stream=true same-subject=true whole-locator=true assertion=true]]]
+#]]
+  ]
+
+  [case id=order-pipeline-007-pivot packs=platform level=core grant='read clock'
+   [tags order-pipeline flow pivot incomplete forward-only compensability observe CXER4954 1430-f 1472 PIVOT-1]
+   [; The pivot (flow.md §4.7, §4.8). First, the design's order VALIDATES:
+      the two reads and the confirmation run before the pivot with no
+      `[compensates]` pairing, because each is an `effect=observe` verb and a
+      read has nothing to undo (RULED: PIVOT-1) — while a document placing a
+      WRITE with no pairing before the pivot still refuses CXER4954, naming
+      it. Then it RUNS: a small order reads both books, skips the approval,
+      publishes and confirms the event and commits the contact — and then the
+      bus refuses the committed event (the order-events gateway's budget is
+      spent): a failure AFTER the pivot is forward-only. The run is
+      `:incomplete` with `incomplete=` counting the steps left, and NOTHING
+      is compensated: the order event stays on the bus with no tombstone. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/fabric']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/order-pipeline/order-pipeline.cx' as=op]
+[?const jrn [$journal:open "mem://order-pipeline-007" "order-pipeline-007"]]
+[?const sink [?let [= $u [$audit:unbind]] [$audit:bind $jrn {stream: 'cx:audit'}]]]
+[?const host [?element "host" [?attr "tenant" 'order-pipeline-007']
+  [?element "features" [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-events.feature.cxd']]//feature] [yield $x]]]]
+  $jrn [$fabric:open $jrn]
+  [?let [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+    [?element "deployment" [?attr "name" 'order-pipeline-007'] [?splice $d/*]]]]]
+[?def bus scope=private impure [effects [read] [write] [clock]] ($verb::string $intent)
+  [?let [= $_ $sink] [$op:apply $verb $intent $host]]]
+[?def withdraw-act impure [effects [read] [write] [clock]] ($order='' $amount='' $decision='')
+  [$bus 'order-events/withdraw' [do 'order-events/withdraw' [order $order] [amount $amount] [decision $decision]]]]
+[?def retract-act impure [effects [read] [write] [clock]] ($order='' $tenant='' $event='')
+  [$bus 'order-events/retract' [do 'order-events/retract' [order $order] [tenant $tenant] [event $event]]]]
+[; the committed event meets the gateway's spent budget — the kit's recorded
+   refusal; every other publish is the package's own `apply`. ]
+[?def publish-act impure [effects [read] [write] [clock]] [compensates retract-act] ($order='' $tenant='' $event='')
+  [?if [= $event 'committed']
+    [then [err code='cx-err:CXER6307' message='E_CONNECTOR_REFUSED: the order-events gateway spent its budget of 120 per 1m for tenant-north' retryable=false]]
+    [else [$bus 'order-events/publish' [do 'order-events/publish' [order $order] [tenant $tenant] [event $event]]]]]]
+[?def drive scope=private impure [effects [read] [write] [clock]] [returns element] ($id::string $o::map $n::int)
+  [?let [= $r [$flow:advance $jrn $id () $o]]
+    [?if [or [< $n 2] [not [or [= [$string $r@status] 'running'] [= [$string $r@status] 'compensating']]]] [then $r] [else [$drive $id $o [- $n 1]]]]]]
+[?def row-of scope=private pure [returns element] ($s)
+  [?element "row" [?attr "name" [$string $s@name]] [?attr "status" [$string $s@status]]
+    [?splice [?for [in $x $s/effect] [yield [effect stream=[$string $x@stream] seq=$x@seq]]]]
+    [?splice [?for [in $x $s/result] [in $y $x/*] [yield [result [$name $y]]]]]
+    [?splice [?for [in $x $s/do] [yield $x]]]]]
+[?def approve-act impure [effects [read] [write] [clock]] [compensates withdraw-act] ($order='' $amount='' $decision='')
+  [$bus 'order-events/approve' [do 'order-events/approve' [order $order] [amount $amount] [decision $decision]]]]
+[?def consume-act impure [effects [read] [write] [clock]] ($order='' $event='')
+  [$bus 'order-events/consume' [do 'order-events/consume' [order $order] [event $event]]]]
+[?def create-act impure [effects] ($email='' $name='')
+  [response status=201 [body '{"id":"c-9","email":"dana@example.test","name":"Dana"}']]]
+[?def contacts-act impure [effects] ($updated-since='')
+  [response status=200 [body '{"next":"c2","items":[{"id":"c-1","email":"ada@example.test","name":"Ada"}]}']]]
+[?def orders-act impure [effects] ($since='')
+  [outcome backend=sqlite [rows [row [id 'o-1'] [customer 'ada'] [total '41.00']] [row [id 'o-2'] [customer 'grace'] [total '12.50']]]]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-pipeline.flow.cx']]//flow] [yield $x]]]]
+      [= $e [resolver
+              [act name='order-events/approve' resolved='sha2-256:e1' compensates='order-events/withdraw' [fn $approve-act]]
+              [act name='order-events/withdraw' resolved='sha2-256:e2' [fn $withdraw-act]]
+              [act name='order-events/publish' resolved='sha2-256:e3' compensates='order-events/retract' [fn $publish-act]]
+              [act name='order-events/retract' resolved='sha2-256:e4' [fn $retract-act]]
+              [act name='order-events/consume' resolved='sha2-256:e5' idempotent=true effect=observe [fn $consume-act]]
+              [act name='crm-rest/create-contact' resolved='sha2-256:c1' [fn $create-act]]
+              [act name='crm-rest/list-contacts' resolved='sha2-256:c2' effect=observe [fn $contacts-act]]
+              [act name='orders-db/list-orders' resolved='sha2-256:d1' effect=observe [fn $orders-act]]]]
+      [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" nonce: "n1" stream: "order:o-1"}]
+      [= $r1 [$flow:start $jrn $doc [args [tenant 'tenant-north'] [email 'dana@example.test'] [since '2026-09-13T00:00:00Z'] [order 'o-1'] [amount 250.00]] $o]]
+      [= $r2 [$drive [$string $r1@id] $o 20]]
+      [= $v [$flow:validate $doc $e]]
+      [= $sketch [$cx:parse """[flow name="write-first"
+  [args [tenant::string] [email::string] [since::string] [order::string]]
+  [step name="pull-contacts" [do 'crm-rest/list-contacts' [updated-since $args/since]]]
+  [step name="commit-order" needs="pull-contacts" [do 'crm-rest/create-contact' [email $args/email] [name $args/order]]]
+  [step name="publish-order" needs="commit-order" pivot=true [do 'order-events/publish' [order $args/order] [tenant $args/tenant] [event 'placed']]]]"""]]
+      [= $w [$flow:validate $sketch $e]]
+  [pivot [$string $r2@status] incomplete=[$string $r2@incomplete]
+    [?splice [?for [in $s $r2/step] [yield [row name=[$string $s@name] status=[$string $s@status]]]]]
+    [tombstones [$count [?for [in $en [$journal:since $jrn 1 'orders']] [in $d $en/event/do] [in $l $d/compensates] [yield $l]]]]
+    [reads-first [?match $v [case [err @code=$c] [refused [$string $c]]] [else [valid]]]]
+    [write-first [?match $w [case [err @code=$c @message=$m] [refused [$string $c] names-the-write=[$str-contains [$string $m] '`commit-order`']]] [else [valid]]]]]]
+#]]
+   [out-text [#
+[pivot incomplete='1' 'incomplete' [row name=pull-contacts status=done] [row name=enrich-orders status=done] [row name=approve-large status=skipped] [row name=publish-order status=done] [row name=confirm-consumed status=done] [row name=commit-order status=done] [row name=notify status=failed] [tombstones 0] [reads-first [valid]] [write-first [refused names-the-write=true cx-err:CXER4954]]]
+#]]
+  ]
+
+  [case id=order-pipeline-008-incremental packs=io level=core ring=1 grant='read'
+   [tags order-pipeline sync capture polling-diff watermark incremental 1430-f 1434-a 1472]
+   [; ENFORCED since ADVIS-1 (RULED: QUAL-1 (b)): green against the pinned
+      cx-platform/sync. It was written advisory while sync had no code
+      (#1434's code phase, RULED: 1434-b) and `[capture]` was not an element
+      of feature.cxs — the orders-db-005 posture. README §1.2: the order-pipeline "reuses the crm
+      source's capture — the flow's first read advances the watermark, so a
+      second run pulls only what changed". sync.md §3.2 shape (a) over
+      crm-rest's contacts: run one over an empty index creates the three
+      contacts and advances the instant cursor to max(version) − overlap;
+      run two, with nothing changed since, pulls ZERO and the cursor holds —
+      and the flow's run over that empty read still completes. The capture
+      is written inline because the feature document cannot carry it yet.
+      TODO(spec-ambiguous): sync.md §6.1 does not fix `diff-page`'s $page
+      shape for a kind=http walk; a page is taken to be the contacts' [rows]. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/flow']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/time']
+[?let [= $cap [capture mode=polling-diff kind=instant key='/id' version='/updated_at'
+                       since-param=updated-since overlap=5m deletes=unobservable]]
+      [= $w0 [$sync:watermark-init $cap 'crm-rest/crm-api' 'tenant-north']]
+      [= $t1 [$time:datetime 2026 9 27 9 0 0]]
+      [= $d1 [$sync:diff-page $cap [index source='crm-rest/crm-api']
+               [rows [row [id 'c-1'] [email 'ada@example.test'] [updated_at '2026-09-26T10:00:00Z']]
+                     [row [id 'c-2'] [email 'grace@example.test'] [updated_at '2026-09-26T11:00:00Z']]
+                     [row [id 'c-3'] [email 'linus@example.test'] [updated_at '2026-09-26T12:00:00Z']]] $t1]]
+      [= $w1 [$sync:advance $cap $w0
+               [observed max-version='2026-09-26T12:00:00Z' records=3 refused=0 run='r-1' tenant='tenant-north' at='2026-09-27T09:00:00Z']
+               [stop reason=:absent pages=3]]]
+      [= $t2 [$time:datetime 2026 9 27 10 0 0]]
+      [= $d2 [$sync:diff-page $cap [$first [?for [in $x $d1/index] [yield $x]]] [rows] $t2]]
+      [= $w2 [$sync:advance $cap $w1
+               [observed max-version='' records=0 refused=0 run='r-2' tenant='tenant-north' at='2026-09-27T10:00:00Z']
+               [stop reason=:empty pages=1]]]
+      [= $doc [$first [?for [in $x [$cx:parse [$str-replace [$io:read-file './reference/connectors/order-pipeline/order-pipeline.flow.cx'] ' every=2s' '']]//flow] [yield $x]]]]
+      [= $e [resolver [act name='order-events/approve' resolved='sha2-256:e1' compensates='order-events/withdraw']
+                      [act name='order-events/publish' resolved='sha2-256:e3' compensates='order-events/retract']
+                      [act name='order-events/consume' resolved='sha2-256:e5' idempotent=true effect=observe]
+                      [act name='crm-rest/create-contact' resolved='sha2-256:c1']
+                      [act name='crm-rest/list-contacts' resolved='sha2-256:c2' effect=observe]
+                      [act name='orders-db/list-orders' resolved='sha2-256:d1' effect=observe]]]
+      [= $sim [$flow:simulate $doc [args [tenant 'tenant-north'] [email 'dana@example.test'] [since [$string $w2@cursor]] [order 'o-2'] [amount 250.00]]
+                [results [step name="publish-order" status=:done [result [entry stream='orders' seq=1 hash='sha2-256:e']]]
+                         [step name="commit-order" status=:done [result [response status=201]]]
+                         [step name="confirm-consumed" status=:done [result [order-event order='o-2' event='placed' seq=1]]]
+                         [step name="pull-contacts" status=:done [result [response status=200 [body '{"items":[]}']]]]
+                         [step name="enrich-orders" status=:done [result [outcome backend=sqlite [rows]]]]
+                         [step name="notify" status=:done [result [entry stream='orders' seq=2 hash='sha2-256:f']]]] {env: $e}]]
+  [incremental [run1 deltas=[$count [?for [in $x $d1/delta] [yield $x]]] cursor=[$string $w1@cursor]]
+               [run2 deltas=[$count [?for [in $x $d2/delta] [yield $x]]] cursor=[$string $w2@cursor]]
+               [second-run [$string $sim/flow-run@status]]]]
+#]]
+   [out-text [#
+[incremental [run1 deltas=3 cursor='2026-09-26T11:55:00Z'] [run2 deltas=0 cursor='2026-09-26T11:55:00Z'] [second-run done]]
+#]]
+  ]
+
+  [case id=order-pipeline-009-audit-one-stream packs=platform level=core grant='read clock'
+   [tags order-pipeline audit one-stream order correlation tenant bus flow 1430-f 1430-e 1472]
+   [; THE REASON THE EXAMPLE EXISTS: one audit stream (README §2.3). The happy
+      run of 001, and then `cx:audit` read in its own order. Every bus step's
+      outbound call is ONE record there, in the order the run performed the
+      steps — approve-large, publish-order, confirm-consumed, notify — each
+      carrying the tenant, the gateway and the verb, the correlation
+      connector.md §15 row 32 says the kit can hold today. The run's own
+      transitions stay on the run's home stream and none lands on
+      `cx:audit`: flow writes no audit record of its own (flow.md §6.1). The
+      same stream in the scenario carries crm-rest's and orders-db's records
+      and the secrets seam's too, all in one order. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/fabric']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/order-pipeline/order-pipeline.cx' as=op]
+[?const jrn [$journal:open "mem://order-pipeline-009" "order-pipeline-009"]]
+[?const sink [?let [= $u [$audit:unbind]] [$audit:bind $jrn {stream: 'cx:audit'}]]]
+[?const host [?element "host" [?attr "tenant" 'order-pipeline-009']
+  [?element "features" [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-events.feature.cxd']]//feature] [yield $x]]]]
+  $jrn [$fabric:open $jrn]
+  [?let [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+    [?element "deployment" [?attr "name" 'order-pipeline-009'] [?splice $d/*]]]]]
+[?def bus scope=private impure [effects [read] [write] [clock]] ($verb::string $intent)
+  [?let [= $_ $sink] [$op:apply $verb $intent $host]]]
+[?def withdraw-act impure [effects [read] [write] [clock]] ($order='' $amount='' $decision='')
+  [$bus 'order-events/withdraw' [do 'order-events/withdraw' [order $order] [amount $amount] [decision $decision]]]]
+[?def retract-act impure [effects [read] [write] [clock]] ($order='' $tenant='' $event='')
+  [$bus 'order-events/retract' [do 'order-events/retract' [order $order] [tenant $tenant] [event $event]]]]
+[?def publish-act impure [effects [read] [write] [clock]] [compensates retract-act] ($order='' $tenant='' $event='')
+  [$bus 'order-events/publish' [do 'order-events/publish' [order $order] [tenant $tenant] [event $event]]]]
+[?def drive scope=private impure [effects [read] [write] [clock]] [returns element] ($id::string $o::map $n::int)
+  [?let [= $r [$flow:advance $jrn $id () $o]]
+    [?if [or [< $n 2] [not [or [= [$string $r@status] 'running'] [= [$string $r@status] 'compensating']]]] [then $r] [else [$drive $id $o [- $n 1]]]]]]
+[?def row-of scope=private pure [returns element] ($s)
+  [?element "row" [?attr "name" [$string $s@name]] [?attr "status" [$string $s@status]]
+    [?splice [?for [in $x $s/effect] [yield [effect stream=[$string $x@stream] seq=$x@seq]]]]
+    [?splice [?for [in $x $s/result] [in $y $x/*] [yield [result [$name $y]]]]]
+    [?splice [?for [in $x $s/do] [yield $x]]]]]
+[?def approve-act impure [effects [read] [write] [clock]] [compensates withdraw-act] ($order='' $amount='' $decision='')
+  [$bus 'order-events/approve' [do 'order-events/approve' [order $order] [amount $amount] [decision $decision]]]]
+[?def consume-act impure [effects [read] [write] [clock]] ($order='' $event='')
+  [$bus 'order-events/consume' [do 'order-events/consume' [order $order] [event $event]]]]
+[?def create-act impure [effects] ($email='' $name='')
+  [response status=201 [body '{"id":"c-9","email":"dana@example.test","name":"Dana"}']]]
+[?def contacts-act impure [effects] ($updated-since='')
+  [response status=200 [body '{"next":"c2","items":[{"id":"c-1","email":"ada@example.test","name":"Ada"}]}']]]
+[?def orders-act impure [effects] ($since='')
+  [outcome backend=sqlite [rows [row [id 'o-1'] [customer 'ada'] [total '41.00']] [row [id 'o-2'] [customer 'grace'] [total '12.50']]]]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/order-pipeline/order-pipeline.flow.cx']]//flow] [yield $x]]]]
+      [= $e [resolver
+              [act name='order-events/approve' resolved='sha2-256:e1' compensates='order-events/withdraw' [fn $approve-act]]
+              [act name='order-events/withdraw' resolved='sha2-256:e2' [fn $withdraw-act]]
+              [act name='order-events/publish' resolved='sha2-256:e3' compensates='order-events/retract' [fn $publish-act]]
+              [act name='order-events/retract' resolved='sha2-256:e4' [fn $retract-act]]
+              [act name='order-events/consume' resolved='sha2-256:e5' idempotent=true effect=observe [fn $consume-act]]
+              [act name='crm-rest/create-contact' resolved='sha2-256:c1' [fn $create-act]]
+              [act name='crm-rest/list-contacts' resolved='sha2-256:c2' effect=observe [fn $contacts-act]]
+              [act name='orders-db/list-orders' resolved='sha2-256:d1' effect=observe [fn $orders-act]]]]
+      [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" nonce: "n1"
+             stream: "order:o-1" roles: {finance: ('dana', 'erin')}}]
+      [= $r1 [$flow:start $jrn $doc [args [tenant 'tenant-north'] [email 'dana@example.test'] [since '2026-09-13T00:00:00Z'] [order 'o-1'] [amount 12000.00]] $o]]
+      [= $id [$string $r1@id]]
+      [= $r2 [$flow:advance $jrn $id [act run=$id step="approve-large" actor="dana" authority="cap:sha2-256:dana"
+                                        [do 'order-events/approve' [order 'o-1'] [amount 12000.00] [decision 'yes']]] $o]]
+      [= $r3 [$drive $id $o 20]]
+      [= $recs [$journal:since $jrn 1 'cx:audit']]
+      [= $outs [?to-sequence [?for [in $r $recs] [in $a $r/event/audit] [in $x $a//outbound] [yield $x]]]]
+      [= $by-step {approve-large: 'approve' publish-order: 'publish' confirm-consumed: 'consume' notify: 'publish'}]
+      [= $performed [?to-sequence [?for [in $s $r3/step] [where [$map-contains $by-step [$string $s@name]]] [yield $s]]]]
+      [= $in-order [?to-sequence [?for [in $s $performed] [yield [$map-get $by-step [$string $s@name]]]]]]
+      [= $ords [?to-sequence [?for [in $s $performed] [yield [$str-to-int [$string $s@ord]]]]]]
+  [one-stream [$string $r3@status]
+    [records [$count $recs]]
+    [?splice [?for [in $x $outs] [yield [outbound verb=[$string $x@verb] gateway=[$string $x@gateway] tenant=[$string $x@tenant]
+                                          [?splice [?for [in $b $x/bus] [yield [bus direction=[$string $b@direction] messages=[$string $b@messages]]]]]]]]]
+    [performed-ascending [= [$str-join [?to-sequence [?for [in $x $ords] [yield [$string $x]]]] ' '] [$str-join [?to-sequence [?for [in $x [$sort $ords]] [yield [$string $x]]]] ' ']]]
+    [in-the-run-order [= [$str-join $in-order ' '] [$str-join [?to-sequence [?for [in $x $outs] [yield [$string $x@verb]]]] ' ']]]
+    [one-tenant [= [$count [?for [in $x $outs] [where [= [$string $x@tenant] 'order-pipeline-009']] [yield $x]]] [$count $outs]]]
+    [transitions-on-the-audit-stream [$count [?for [in $r $recs] [in $t [$cx:select $r "//flow-transition"]] [yield $t]]]]]]
+#]]
+   [out-text [#
+[one-stream 'done' [records 4] [outbound verb=approve gateway=order-events tenant=order-pipeline-009 [bus direction=outbound messages='1']] [outbound verb=publish gateway=order-events tenant=order-pipeline-009 [bus direction=outbound messages='1']] [outbound verb=consume gateway=order-events tenant=order-pipeline-009 [bus direction=inbound messages='2']] [outbound verb=publish gateway=order-events tenant=order-pipeline-009 [bus direction=outbound messages='1']] [performed-ascending true] [in-the-run-order true] [one-tenant true] [transitions-on-the-audit-stream 0]]
+#]]
+  ]
+]

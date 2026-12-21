@@ -1,0 +1,33 @@
+[test-suite name=corpus-verb-lanes-lint ring=0
+
+ [# A `cx lint` suite, graded by `cx corpus` (RULED: RS-31, D55c): [in-cx …]
+    judged on [expected-check-count …] / [expected-check …] /
+    [expected-severity …] by the lint lane, the core diff_lint_conform.v grades
+    with. Cases copied from conformance/lint.cxd. #]
+
+ [case id=corpus-verb-lint-001 level=core
+  [tags corpus-verb lint l005]
+  [in-cx [#
+[zip 02134]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L005
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=corpus-verb-lint-002 level=core
+  [tags corpus-verb lint l005]
+  [in-cx [#
+[count 0]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+]

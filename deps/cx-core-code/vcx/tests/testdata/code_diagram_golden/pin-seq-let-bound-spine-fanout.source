@@ -1,0 +1,14 @@
+[?let [= $jobs [?channel name="jobs" buffer=8]]
+      [= $results [?channel name="results" buffer=16]]
+      [= $d [?worker name="dispatcher"
+              [body [?let [= $_ [?for [in $j [$range 1 4]]
+                                  [yield [?send $j to=$jobs]]]]
+                      [?close $jobs]]]]]
+      [= $w [?worker name="worker"
+              [body [?for [in $j [$range 1 4]]
+                      [yield [?send [processed [?receive from=$jobs]]
+                               to=$results]]]]]]
+      [= $_ [?wait-for worker=$d]]
+      [= $_w [?wait-for worker=$w]]
+  [?for [in $k [$range 1 4]]
+    [yield [?receive from=$results]]]]

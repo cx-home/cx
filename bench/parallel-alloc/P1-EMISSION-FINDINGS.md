@@ -1,7 +1,7 @@
 # P1 — Perceus drop EMISSION (the behavior-changing core), delivered & gated
 
 2026-06-11. Branch `wip/v-runtime-memmgmt`. Work done in the upstream clone
-`/Users/ep/git-repos/cx/vlang-v-latest` (vlang/v @ `a83aabb`); artifacts mirrored
+`/home/build/git-repos/cx/vlang-v-latest` (vlang/v @ `a83aabb`); artifacts mirrored
 here. This is step 14c-iii — the risky step the prior sessions deferred: actually
 emitting Perceus drops at last-use positions and suppressing the matching
 scope-exit autofree, behind `-d perceus`, gated hard.

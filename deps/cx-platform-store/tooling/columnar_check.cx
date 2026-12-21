@@ -1,0 +1,67 @@
+# tooling/columnar_check.cx — a CX program lands documents COLUMNAR (store.md §8).
+#
+# cx-platform-store#12: store.md §8 specifies document+file://…?encoding=parquet,
+# and the V test store_columnar_test.v grades the backend under
+# `-d cxstore_columnar -d cx_arrow_files`, but no `cx` a program could run carried
+# it — so no CX program and no reference application could land data columnar.
+# The front door's `make columnar-cx` builds that `cx` (cx-columnar) against the
+# pinned Apache Arrow; `make test-columnar-cx` runs THIS program with it.
+#
+# Run with the binary under test, from any directory:
+#   cx-columnar --allow-all tooling/columnar_check.cx
+#
+# It opens a parquet and an arrow-ipc store in a fresh temp directory, puts two
+# documents in each, closes it (the close commits them as the table's first part,
+# store.md §8), reopens it, reads both documents back by key and checks the part
+# file is the standard format (Parquet's PAR1 magic; Arrow IPC's ARROW1). Any miss names itself on stderr and
+# exits 1; a cx without the Arrow build answers CXER1100 at open and exits 1 too.
+# The program never skips: an absent Arrow build is a failure here, by design.
+
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/bytes'   as=bytes]
+
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=private impure ($s) [$io:write-line [$env:stderr] $s]]
+
+# one encoding: put, reopen, read back, check the magic. Answers a list of
+# failure lines (empty = this encoding is green).
+[?def check-encoding scope=private impure ($dir::string $enc::string $file::string $part::string $magic::string)
+  [?let
+    [= $fpath [$path:join $dir $file]]
+    [= $url   [$strings:join ("document+file://", $fpath, "?encoding=", $enc) ""]]
+    [= $s1    [$store:open $url]]
+    [?match $s1
+      [case [err] ([$concat $enc ": open refused — " [$string $s1@code] " " [$string $s1@message]])]
+      [else
+        [?let
+          [= $a  [$store:put-doc $s1 [order id=1 sku="A-1" qty=3]]]
+          [= $b  [$store:put-doc $s1 [order id=2 sku="B-2" qty=5]]]
+          [= $_c [$store:close $s1]]
+          [= $s2 [$store:open $url]]
+          [= $ga [$store:get-doc $s2 $a]]
+          [= $gb [$store:get-doc $s2 $b]]
+          [= $n  [$count [$store:list-docs $s2]]]
+          [= $std [$bytes:starts-with [$io:read-file-bytes [$path:join $dir $part]] [$bytes:from-string-utf8 $magic]]]
+          [?for [in $line
+                  ([?if [= [$string $ga@sku] "A-1"] [then ""] [else [$concat $enc ": first document did not read back — " [$string $ga]]]],
+                   [?if [= [$string $gb@qty] "5"]   [then ""] [else [$concat $enc ": second document did not read back — " [$string $gb]]]],
+                   [?if [= $n 2]                     [then ""] [else [$concat $enc ": reopened store lists " [$string $n] " documents, not 2"]]],
+                   [?if $std                         [then ""] [else [$concat $enc ": " $part " does not start with " $magic " — not the standard format"]]])]
+            [where [not [= $line ""]]]
+            [yield $line]]]]]]]
+
+[?let
+  [= $dir   [$path:join [$io:temp-dir "columnar-check"] "c"]]
+  [= $_mk   [$io:make-dirs $dir]]
+  [= $pq    [$check-encoding $dir "parquet"   "orders.parquet" "orders.parquet.part-1.parquet" "PAR1"]]
+  [= $ipc   [$check-encoding $dir "arrow-ipc" "orders.arrow"   "orders.arrow.part-1.arrow"     "ARROW1"]]
+  [= $fails [?for [in $l ([?splice $pq], [?splice $ipc])] [yield $l]]]
+  [?if [= [$count $fails] 0]
+    [then [?let [= $_ [$say "columnar-check: OK — parquet and arrow-ipc stores put, reopen and read back"]]
+            [$env:exit 0]]]
+    [else [?let [= $_ [?for [in $l $fails] [yield [$cry [$concat "columnar-check: FAIL " $l]]]]]
+            [$env:exit 1]]]]]

@@ -1,0 +1,321 @@
+[; cx-stdlib/decision — decision tables as data (cx-private#1266; RULED: 1266-a,
+   flow.md §4.14 WF-13).
+
+   Full surface per spec/03-approved/stdlib/decision.md. A decision table is a
+   CX document — typed named inputs, typed named outputs, ordered rules of
+   input conditions → output values, a hit policy (first / unique / collect)
+   and an optional default — evaluated by a PURE function. Two verbs:
+
+     [$decision:decide $table $inputs]  the output record (a map) under
+         first / unique, the array of output records under collect; no rule
+         matching and no default, two rules matching under unique, a table of
+         the wrong shape and an input of the wrong kind refuse CXER0100 —
+         a reported problem, never null.
+     [$decision:validate $table]  the table when it is sound, else CXER0100
+         naming every problem it finds at authoring time: the shape, the
+         types, two rules that overlap under unique (with an input that both
+         match), and a gap under first / unique with no default (with an input
+         no rule matches).
+
+   Conditions are a CLOSED form over the declared inputs — eq= lt= le= gt=
+   ge= on the condition element, an [in …] child, any=true — never an
+   expression language (the flow's when= discipline). The overlap and gap
+   checks are exact: every condition partitions its input at the values the
+   table names, so one witness per cell of the partition decides them. ]
+
+[; ── helpers ──────────────────────────────────────────────────────────── ]
+[; A table's children are read into ARRAYS: a path that selects one element
+   answers that element, which [$count] / [$empty] / [$first] read as its
+   children — an array holds it as one member. ]
+
+[?def dec--err scope=private pure [returns element] ($tag::string $msg::string)
+  [err code=cx-err:CXER0100 message=[$concat 'E_DECISION_' $tag ': ' $msg]]]
+
+[?def dec--member scope=private pure [returns bool] ($xs::any $x::any)
+  [not [$empty [?for [in $y $xs] [where [= $y $x]] [yield true]]]]]
+
+[; the strings a problem producer builds, at any depth of nesting, as one flat
+   sequence (a yielded tuple stays one member of the sequence it lands in) ]
+[?def dec--flat scope=private pure [returns any] ($xs::any)
+  [?for [in $x $xs] [in $y [?if [= [$kind-of $x] :sequence] [then [$dec--flat $x]] [else $x]]] [yield $y]]]
+
+[?def dec--kids scope=private pure [returns array] ($e::element $n::string)
+  [?to-array [?for [in $c $e/*] [where [= [$name $c] $n]] [yield $c]]]]
+
+[?def dec--conds scope=private pure [returns array] ($r::element)
+  [?to-array [?for [in $w [$dec--kids $r 'when']] [in $c $w/*] [yield $c]]]]
+
+[?def dec--in-values scope=private pure [returns any] ($c::element)
+  [?for [in $i [$dec--kids $c 'in']] [in $v $i/node()] [yield $v]]]
+
+[?def dec--names scope=private pure [returns any] ($ds::array)
+  [?for [in $d $ds] [yield [$attr $d 'name']]]]
+
+[?def dec--attr-names scope=private pure [returns any] ($e::element)
+  [?for [in $a [$attrs $e]] [yield [$attr $a 'name']]]]
+
+[?def dec--twice scope=private pure [returns any] ($xs::any)
+  [?for [in $n [$distinct $xs]] [where [> [$count [?for [in $m $xs] [where [= $m $n]] [yield 1]]] 1]] [yield $n]]]
+
+[?def dec--numeric scope=private pure [returns bool] ($type::any)
+  [$dec--member ('int', 'decimal', 'float') $type]]
+
+[; a value fits a declared type: an int fits decimal and float too (exact
+   widening; a decimal never meets a float, which [<] refuses) ]
+[?def dec--fits scope=private pure [returns bool] ($type::any $v::any)
+  [?let [= $k [$kind-of $v]]
+    [?match $type
+      [case 'string'  [= $k :string]]
+      [case 'bool'    [= $k :bool]]
+      [case 'int'     [= $k :int]]
+      [case 'decimal' [or [= $k :decimal] [= $k :int]]]
+      [case 'float'   [or [= $k :float] [= $k :int]]]
+      [else false]]]]
+
+[?def dec--show scope=private pure [returns string] ($v::any)
+  [?if [= [$kind-of $v] :string] [then [$concat "'" $v "'"]] [else [$concat '' $v]]]]
+
+[?def dec--type-of scope=private pure [returns any] ($t::element $name::any)
+  [$first [?for [in $i [$dec--kids $t 'input']] [where [= [$attr $i 'name'] $name]] [yield [$attr $i 'type']]]]]
+
+[; ── shape ──────────────────────────────────────────────────────────────── ]
+
+[; the problems of one [input]/[output] declaration list ]
+[?def dec--decl-problems scope=private pure [returns any] ($ds::array $kind::string)
+  ([?if [= [$arr-size $ds] 0] [then [$concat 'the table declares no [' $kind ']']] [else ()]],
+   [?for [in $d $ds]
+     [yield [?let [= $n [$attr $d 'name']] [= $ty [$attr $d 'type']]
+       ([?if [$empty $n] [then [$concat 'an [' $kind '] has no name=']] [else ()]],
+        [?if [$dec--member ('string', 'bool', 'int', 'decimal', 'float') $ty] [then ()]
+          [else [$concat '[' $kind ' name=' $n '] has type=' [?if [$empty $ty] [then 'absent'] [else [$dec--show $ty]]]
+            ' — one of string, bool, int, decimal, float']]],
+        [?for [in $c [$dec--attr-names $d]] [where [not [$dec--member ('name', 'type') $c]]]
+          [yield [$concat '[' $kind ' name=' $n '] carries ' $c '= — name= and type= only']]],
+        [?if [$empty $d/node()] [then ()] [else [$concat '[' $kind ' name=' $n '] carries content']]])]]],
+   [?for [in $n [$dec--twice [$dec--names $ds]]] [yield [$concat 'the [' $kind '] ' $n ' is declared twice']]])]
+
+[; the problems of a [then]/[default]: every output, no other, typed ]
+[?def dec--out-problems scope=private pure [returns any] ($t::element $o::element $where::string)
+  [?let [= $outs [$dec--kids $t 'output']] [= $onames [$dec--names $outs]]
+    ([?if [$empty $o/node()] [then ()] [else [$concat $where ' carries content — the outputs are its attributes']]],
+     [?for [in $g [$dec--attr-names $o]] [where [not [$dec--member $onames $g]]]
+       [yield [$concat $where ' names ' $g '=, which is no declared [output]']]],
+     [?for [in $d $outs]
+       [yield [?let [= $n [$attr $d 'name']] [= $v [$attr $o $n]]
+         [?if [$empty $v] [then [$concat $where ' gives no ' $n '= — every rule gives every output']]
+           [else [?if [$dec--fits [$attr $d 'type'] $v] [then ()]
+             [else [$concat $where ' gives ' $n '=' [$dec--show $v] ', not of type ' [$attr $d 'type']]]]]]]]])]]
+
+[; the problems of one condition element inside a rule's [when] ]
+[?def dec--cond-problems scope=private pure [returns any] ($t::element $c::element $where::string)
+  [?let [= $n [$name $c]]
+    [?if [not [$dec--member [$dec--names [$dec--kids $t 'input']] $n]]
+      [then [$concat $where ': [' $n '] names no declared [input]']]
+      [else [?let [= $ty [$dec--type-of $t $n]] [= $ops [$dec--attr-names $c]]
+              [= $tests [?for [in $op $ops] [where [$dec--member ('eq', 'lt', 'le', 'gt', 'ge') $op]] [yield $op]]]
+              [= $nin [$arr-size [$dec--kids $c 'in']]]
+              [= $any [$attr $c 'any']] [= $w [$concat $where ': [' $n ' …]']]
+        ([?for [in $op $ops] [where [not [$dec--member ('eq', 'lt', 'le', 'gt', 'ge', 'any') $op]]]
+           [yield [$concat $w ' carries ' $op '= — a condition is eq= lt= le= gt= ge=, an [in …] or any=true']]],
+         [?for [in $k $c/*] [where [not [= [$name $k] 'in']]]
+           [yield [$concat $w ' carries [' [$name $k] '] — [in …] is the only child a condition takes']]],
+         [?if [> $nin 1] [then [$concat $w ' carries two [in …]']] [else ()]],
+         [?if [$empty $any] [then ()]
+           [else [?if [and [= $any true] [$empty $tests] [= $nin 0]] [then ()]
+             [else [$concat $w ' any= is any=true, alone']]]]],
+         [?if [and [$empty $any] [$empty $tests] [= $nin 0]] [then [$concat $w ' tests nothing']] [else ()]],
+         [?for [in $op $tests] [where [$dec--member ('lt', 'le', 'gt', 'ge') $op]] [where [not [$dec--numeric $ty]]]
+           [yield [$concat $w ' orders a ' $ty ' input with ' $op '= — an order test takes an int, decimal or float input']]],
+         [?for [in $op $tests]
+           [yield [?let [= $v [$attr $c $op]]
+             [?if [$dec--fits $ty $v] [then ()]
+               [else [$concat $w ' ' $op '=' [$dec--show $v] ' is not of type ' $ty]]]]]],
+         [?for [in $v [$dec--in-values $c]] [where [not [$dec--fits $ty $v]]]
+           [yield [$concat $w ' [in …] holds ' [$dec--show $v] ', not of type ' $ty]]])]]]]]
+
+[?def dec--rule-problems scope=private pure [returns any] ($t::element $r::element $k::int)
+  [?let [= $where [$concat 'rule ' $k]] [= $conds [$dec--conds $r]]
+        [= $thens [$dec--kids $r 'then']] [= $nthen [$arr-size $thens]]
+    ([?for [in $c $r/*] [where [not [$dec--member ('when', 'then') [$name $c]]]]
+       [yield [$concat $where ' carries [' [$name $c] '] — a rule is [when …] and [then …]']]],
+     [?if [$empty $r/node()] [then [$concat $where ' is empty — a rule is [when …] and [then …]']] [else ()]],
+     [?if [> [$arr-size [$dec--kids $r 'when']] 1] [then [$concat $where ' carries two [when …]']] [else ()]],
+     [?if [= $nthen 1] [then [$dec--out-problems $t [$arr-get $thens 1] $where]]
+       [else [$concat $where ' carries ' $nthen ' [then …] — exactly one']]],
+     [?for [in $c $conds] [yield [$dec--cond-problems $t $c $where]]],
+     [?for [in $n [$dec--twice [?for [in $c $conds] [yield [$name $c]]]]]
+       [yield [$concat $where ' tests ' $n ' twice — one condition element per input']]])]]
+
+[?def dec--shape-problems scope=private pure [returns any] ($t::element)
+  [$dec--flat
+  [?if [not [= [$name $t] 'decision']]
+    [then [$concat 'a table is a [decision …] element, got [' [$name $t] ']']]
+    [else [?let [= $hit [$attr $t 'hit']] [= $rules [$dec--kids $t 'rule']] [= $defs [$dec--kids $t 'default']]
+      ([?if [$dec--member ('first', 'unique', 'collect') $hit] [then ()]
+         [else [$concat 'hit=' [?if [$empty $hit] [then 'absent'] [else [$dec--show $hit]]] ' — the hit policy is first, unique or collect']]],
+       [?for [in $a [$dec--attr-names $t]] [where [not [$dec--member ('hit', 'name') $a]]]
+         [yield [$concat '[decision] carries ' $a '= — name= and hit= only']]],
+       [?for [in $c $t/*] [where [not [$dec--member ('input', 'output', 'rule', 'default') [$name $c]]]]
+         [yield [$concat '[decision] carries [' [$name $c] '] — its children are [input] [output] [rule] [default]']]],
+       [$dec--decl-problems [$dec--kids $t 'input'] 'input'],
+       [$dec--decl-problems [$dec--kids $t 'output'] 'output'],
+       [?if [> [$arr-size $defs] 1] [then 'the table carries two [default]'] [else ()]],
+       [?for [in $d $defs] [yield [$dec--out-problems $t $d '[default]']]],
+       [?for [in $k [$range 1 [$arr-size $rules]]] [yield [$dec--rule-problems $t [$arr-get $rules $k] $k]]])]]]]]
+
+[; ── evaluation ─────────────────────────────────────────────────────────── ]
+
+[?def dec--opt scope=private pure [returns bool] ($c::element $op::string $v::any)
+  [?let [= $b [$attr $c $op]]
+    [?if [$empty $b] [then true]
+      [else [?match $op
+        [case 'eq' [= $v $b]]
+        [case 'lt' [< $v $b]]
+        [case 'le' [<= $v $b]]
+        [case 'gt' [> $v $b]]
+        [else [>= $v $b]]]]]]]
+
+[?def dec--holds scope=private pure [returns bool] ($c::element $v::any)
+  [?if [= [$attr $c 'any'] true] [then true]
+    [else [and [$dec--opt $c 'eq' $v] [$dec--opt $c 'lt' $v] [$dec--opt $c 'le' $v]
+               [$dec--opt $c 'gt' $v] [$dec--opt $c 'ge' $v]
+               [?if [= [$arr-size [$dec--kids $c 'in']] 0] [then true] [else [$dec--member [$dec--in-values $c] $v]]]]]]]
+
+[?def dec--matches scope=private pure [returns bool] ($r::element $in::map)
+  [$empty [?for [in $c [$dec--conds $r]] [where [not [$dec--holds $c [$map-get $in [$name $c]]]]] [yield false]]]]
+
+[?def dec--hits scope=private pure [returns any] ($t::element $in::map)
+  [?let [= $rules [$dec--kids $t 'rule']]
+    [?for [in $k [$range 1 [$arr-size $rules]]] [where [$dec--matches [$arr-get $rules $k] $in]] [yield $k]]]]
+
+[?def dec--record scope=private pure [returns map] ($t::element $o::element)
+  [?to-map [?for [in $d [$dec--kids $t 'output']] [yield [?let [= $n [$attr $d 'name']] [$n, [$attr $o $n]]]]]]]
+
+[?def dec--rule-record scope=private pure [returns map] ($t::element $k::int)
+  [?let [= $r [$arr-get [$dec--kids $t 'rule'] $k]]
+    [$dec--record $t [$arr-get [$dec--kids $r 'then'] 1]]]]
+
+[; every value the table's conditions name for one input ]
+[?def dec--named scope=private pure [returns any] ($t::element $n::any)
+  [$dec--flat
+  [?for [in $r [$dec--kids $t 'rule']] [in $c [$dec--conds $r]] [where [= [$name $c] $n]]
+    [yield ([?for [in $op ('eq', 'lt', 'le', 'gt', 'ge')] [yield [$attr $c $op]]], [$dec--in-values $c])]]]]
+
+[?def dec--show-point scope=private pure [returns string] ($t::element $in::map)
+  [$str-join [?for [in $i [$dec--kids $t 'input']]
+    [yield [?let [= $n [$attr $i 'name']] [= $v [$map-get $in $n]]
+      [$concat $n '='
+        [?if [or [not [= [$attr $i 'type'] 'string']] [$dec--member [$dec--named $t $n] $v]] [then [$dec--show $v]]
+          [else '(any other)']]]]]] ' ']]
+
+[?def dec--input-problems scope=private pure [returns any] ($t::element $in::map)
+  [?let [= $ins [$dec--kids $t 'input']] [= $inames [$dec--names $ins]]
+    [$dec--flat
+    ([?for [in $k [$map-keys $in]] [where [not [$dec--member $inames $k]]]
+       [yield [$concat 'the inputs carry ' $k ', which the table does not declare']]],
+     [?for [in $i $ins]
+       [yield [?let [= $n [$attr $i 'name']] [= $ty [$attr $i 'type']]
+         [?if [not [$map-contains $in $n]] [then [$concat 'the inputs carry no ' $n]]
+           [else [?let [= $v [$map-get $in $n]]
+             [?if [$dec--fits $ty $v] [then ()]
+               [else [$concat 'the input ' $n ' is ' [$dec--show $v] ', not of type ' $ty]]]]]]]]])]]]
+
+[?def dec--fallback scope=private pure [returns any] ($t::element $in::map)
+  [?let [= $defs [$dec--kids $t 'default']]
+    [?if [= [$arr-size $defs] 0]
+      [then [$dec--err 'NO_MATCH' [$concat 'no rule matches ' [$dec--show-point $t $in] ' and the table has no [default]']]]
+      [else [$dec--record $t [$arr-get $defs 1]]]]]]
+
+[; ── coverage (validate) ───────────────────────────────────────────────── ]
+
+[; one witness per cell of the partition the named values cut the input
+   into: each named value, a value between two neighbours, one below the
+   least and one above the greatest; a string input's named values and one
+   string none of them is; both bools ]
+[?def dec--reps scope=private pure [returns array] ($t::element $i::element)
+  [?let [= $n [$attr $i 'name']] [= $ty [$attr $i 'type']] [= $vals [$distinct [$dec--named $t $n]]]
+    [?match $ty
+      [case 'bool' [true, false]]
+      [case 'string' [?to-array [$dec--flat ($vals, [$concat '~' [$str-join $vals '~']])]]]
+      [else [?if [$empty $vals] [then [?to-array (0)]]
+        [else [?let [= $b [$sort [?if [= $ty 'float'] [then [?for [in $v $vals] [yield [cast $v :float]]]] [else $vals]]]]
+                    [= $nb [$count $b]]
+          [?to-array [$dec--flat ([- [$first $b] 1],
+            [?for [in $k [$range 1 $nb]]
+              [yield ([$nth $b $k],
+                [?if [= $k $nb] [then ()]
+                  [else [?let [= $lo [$nth $b $k]] [= $hi [$nth $b [+ $k 1]]]
+                    [?match $ty
+                      [case 'int' [?if [> [- $hi $lo] 1] [then [+ $lo 1]] [else ()]]]
+                      [case 'float' [* [+ $lo $hi] 0.5e0]]
+                      [else [* [+ $lo $hi] 0.5]]]]]])]],
+            [+ [$nth $b $nb] 1])]]]]]]]]]
+
+[?def dec--coverage-problems scope=private pure [returns any] ($t::element)
+  [?let [= $hit [$attr $t 'hit']] [= $ins [$dec--kids $t 'input']] [= $names [$dec--names $ins]]
+        [= $nodef [= [$arr-size [$dec--kids $t 'default']] 0]]
+        [= $axes [?to-map [?for [in $i $ins] [yield [?let [= $n [$attr $i 'name']] [$n, [$dec--reps $t $i]]]]]]]
+        [= $size [?reduce [?for [in $n $names] [yield [$arr-size [$map-get $axes $n]]]] [using [* _ _]] [init 1]]]
+    [$dec--flat
+    [?if [> $size 20000]
+      [then [$concat 'the table cuts its inputs into ' $size ' cases — more than the 20000 validate checks for overlaps and gaps']]
+      [else [?let [= $points [?reduce $names [using [?fn ($acc $n)
+                    [?to-array [?for [in $p $acc] [in $v [$map-get $axes $n]] [yield [$map-put $p $n $v]]]]]] [init [{}]]]]
+                  [= $overlaps [?if [= $hit 'unique']
+                    [then [?to-array [?for [in $p $points] [where [> [$count [$dec--hits $t $p]] 1]] [yield $p]]]]
+                    [else []]]]
+                  [= $gaps [?if [and [$dec--member ('first', 'unique') $hit] $nodef]
+                    [then [?to-array [?for [in $p $points] [where [$empty [$dec--hits $t $p]]] [yield $p]]]]
+                    [else []]]]
+        ([?if [= [$arr-size $overlaps] 0] [then ()]
+           [else [?let [= $p [$arr-get $overlaps 1]] [= $h [$dec--hits $t $p]]
+             [$concat 'overlap: rules ' [$str-join [?for [in $k $h] [yield [$concat '' $k]]] ' and ']
+               ' all match ' [$dec--show-point $t $p] ' under hit=unique']]]],
+         [?if [= [$arr-size $gaps] 0] [then ()]
+           [else [$concat 'gap: no rule matches ' [$dec--show-point $t [$arr-get $gaps 1]]
+             ' and the table has no [default] under hit=' $hit]]])]]]]]]
+
+[; ── the surface ────────────────────────────────────────────────────────── ]
+
+[?def validate scope=public pure [returns any] ($table::element)
+  [?let [= $sp [$dec--shape-problems $table]]
+        [= $ps [?if [$empty $sp] [then [$dec--coverage-problems $table]] [else $sp]]]
+    [?if [$empty $ps] [then $table]
+      [else [$dec--err 'INVALID' [$concat [$count $ps] ' problem(s) — ' [$str-join $ps '; ']]]]]]]
+
+[?def decide scope=public pure [returns any] ($table::element $inputs::map)
+  [?let [= $sp [$dec--shape-problems $table]]
+    [?if [not [$empty $sp]]
+      [then [$dec--err 'INVALID' [$concat [$count $sp] ' problem(s) — ' [$str-join $sp '; ']]]]
+      [else [?let [= $ip [$dec--input-problems $table $inputs]]
+        [?if [not [$empty $ip]]
+          [then [$dec--err 'INPUT' [$str-join $ip '; ']]]
+          [else [?let [= $hit [$attr $table 'hit']] [= $hits [$dec--hits $table $inputs]]
+                      [= $defs [$dec--kids $table 'default']]
+            [?match $hit
+              [case 'collect'
+                [?if [$empty $hits]
+                  [then [?if [= [$arr-size $defs] 0] [then []] [else [?to-array ([$dec--record $table [$arr-get $defs 1]])]]]]
+                  [else [?to-array [?for [in $k $hits] [yield [$dec--rule-record $table $k]]]]]]]
+              [case 'unique'
+                [?if [> [$count $hits] 1]
+                  [then [$dec--err 'NOT_UNIQUE' [$concat 'rules ' [$str-join [?for [in $k $hits] [yield [$concat '' $k]]] ' and ']
+                    ' all match ' [$dec--show-point $table $inputs] ' under hit=unique']]]
+                  [else [?if [$empty $hits] [then [$dec--fallback $table $inputs]]
+                    [else [$dec--rule-record $table [$first $hits]]]]]]]
+              [else
+                [?if [$empty $hits] [then [$dec--fallback $table $inputs]]
+                  [else [$dec--rule-record $table [$first $hits]]]]]]]]]]]]]]
+
+[fn-doc name=decide scope=public purity=pure
+  [sig """(table::element, inputs::map) -> any"""]
+  [summary """The output record of a decision table for one map of inputs: the first matching rule's under hit=first, the one matching rule's under hit=unique, an array of every match's under hit=collect; the [default] when no rule matches; CXER0100 (E_DECISION_*) for no match and no default, two matches under unique, a table of the wrong shape or an input of the wrong kind — never null."""]
+  [example [code """[?lib 'cx-stdlib/decision' as=decision]
+[$decision:decide [decision hit=first [input name=amount type=int] [output name=pct type=int] [rule [when [amount ge=100]] [then pct=10]] [default pct=0]] {amount: 150}]"""] [expect """{pct: 10}"""]]
+]
+[fn-doc name=validate scope=public purity=pure
+  [sig """(table::element) -> any"""]
+  [summary """The table when it is sound, else CXER0100 E_DECISION_INVALID naming every problem: the shape, the types, two rules that overlap under hit=unique and a gap under hit=first or unique with no [default], each with an input that shows it."""]
+  [example [code """[?lib 'cx-stdlib/decision' as=decision]
+[?match [$decision:validate [decision hit=unique [input name=n type=int] [output name=o type=string] [rule [when [n ge=0]] [then o='non-negative']] [rule [when [n le=0]] [then o='non-positive']]]] [case [err @message=$m] $m] [else :sound]]"""] [expect """'E_DECISION_INVALID: 1 problem(s) — overlap: rules 1 and 2 all match n=0 under hit=unique'"""]]
+]

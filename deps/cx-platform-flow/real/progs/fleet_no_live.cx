@@ -1,0 +1,14 @@
+# real/progs/fleet_no_live.cx — `fleet` against the composition of the build
+# that runs it (flow.md §4.12a; §8's CXER4964). Under a build that carries the
+# `live` pack an empty journal's fleet is the value `[fleet total=0]`; under one
+# without it the verb refuses AT COMPOSITION, naming the pack. A build without
+# the platform group has no journal either, so the program hands `fleet` the
+# handle element it would have had: the refusal has to come before any journal
+# is read, which is what "at composition" means. (`[?match … [case [err] …]]`
+# and not `[?else]`: a callable the build does not have is a refusal `[?else]`
+# does not swallow.)
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/journal']
+[?let [= $opened [$journal:open "mem://fleet-no-live" "acme"]]
+      [= $j [?match $opened [case [err] [journal handle=0 tenant=acme]] [else $opened]]]
+  [$flow:fleet $j {now: "1970-01-01T00:00:00Z"}]]

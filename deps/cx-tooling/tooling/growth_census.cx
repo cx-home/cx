@@ -1,0 +1,165 @@
+# growth_census.cx — checks A and D of cx-private#2126 (piece P2): the growth row a public verb.
+#
+#   cx --allow-read --allow-subprocess --allow-env tooling/growth_census.cx
+#      [--rows perf/growth.cxd] [--base REV] [--scope] PATH...
+#
+# PATH is a .cx file or a directory (every **/*.cx under it, less the scope of cost_shapes.cx:
+# bench, examples, scripts, spec, vcx, deps, tests, …; --scope applies it to named files too).
+#
+# Check A, growth: each row of the rows file whose file the census read is run in a child cx
+# (the cx running this tool) as [$perf:growth BODY N] (cx-stdlib/perf): the body at n, 2n and
+# 4n items, each size read once to warm, then counted. A row passes when steps, bytes and
+# flushes each grow by 2.2x or less for 2x items. A row that grows more fails, unless it names
+# an issue (issue='…'): then it is KNOWN, listed and not failed (piece 6 links a failing
+# client-path verb to its pattern's issue on the row).
+#
+# Check D, census: every public verb ([?def NAME scope=public …]) of a file read has a growth
+# row or a stated reason. With --base REV only the verbs new since REV are judged (a new public
+# verb lands with its rows: rule 12 of the code guide); without it, every public verb.
+# A row or reason naming a def the file no longer has is STALE (remove it in the same merge).
+#
+# One line a finding:
+#   GROWTH <PASS|FAIL|KNOWN>\tfile:def\tgrowth=R worst=NAME steps=R bytes=R flushes=R n=N [issue]
+#   MISSING\tfile\tdef        a public verb with neither a growth row nor a reason
+#   STALE\tfile\tdef          a row or reason whose def is gone
+# Exit 0 when every row read passes (or is KNOWN) and no verb is MISSING or row STALE; 1 when one
+# fails; 2 on a usage error or a row the child cannot run (its body errs, its lib is not found).
+#
+# The rows file (perf/growth.cxd in each repository):
+#   [growth-rows
+#     [row file='stdlib/perf.cx' def='count' n=100
+#          prelude="[?lib 'cx-stdlib/perf' as=p]"
+#          body="[?fn ($n) [$p:count [?fn () [$range 1 $n]]]]"]
+#     [reason file='stdlib/perf.cx' def='growth' why='runs a body three times: the body's row is its growth']]
+# body is a [?fn ($n) …] of one argument, the number of items; prelude brings the verb's module
+# into the child (cx-stdlib/perf comes in as perf); allow (optional) gives the child more than
+# --allow-read, e.g. allow='--allow-read --allow-write'.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/set'     as=set]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/fp'      as=fp]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def skip-segments scope=private pure ()
+  ("bench", "examples", "scripts", "spec", "vcx", "deps", "third_party", "node_modules",
+   "mock", "test", "tests", "cost_shapes", "growth_census")]
+
+# ── the public verbs of a file ──────────────────────────────────────────────
+
+# a [?def NAME scope=public head; triple-quoted text (a fn-doc example), "strings" and # comment
+# lines are blanked first, so a def written inside a string is not a verb
+[?def head-rx scope=private pure () [$re:compile "\\[\\?def\\s+[^\\s\\[\\]()]+\\s+scope=public[\\s\\]]"]]
+[?def ws-rx scope=private pure () [$re:compile "\\s+"]]
+[?def quoted-rx scope=private pure () [$re:compile "\"\"\"[\\s\\S]*?\"\"\""]]
+[?def string-rx scope=private pure () [$re:compile "\"(?:[^\"\\\\\\n]|\\\\.)*\""]]
+[?def comment-rx scope=private pure () [$re:compile "(?m)^[ \\t]*#.*$"]]
+
+[?def public-defs scope=private pure ($text::string)
+  [?let [= $t [$re:replace [$comment-rx] [$re:replace [$string-rx] [$re:replace [$quoted-rx] $text "\"\""] "\"\""] ""]]
+    [$distinct [?for [in $h [$re:find-all-text [$head-rx] $t]]
+                 [yield [$nth [$re:split [$ws-rx] [$strings:trim $h]] 2]]]]]]
+
+[?def defs-at-base scope=private impure ($base $f)
+  [?let [= $r [$process:run ("git", "show", [$concat $base ":" $f]) timeout-ms=30000]]
+    [?if [= [$string $r@exit-code] "0"] [then [$public-defs [$string $r@stdout]]] [else ()]]]]
+
+# ── the files ───────────────────────────────────────────────────────────────
+
+[?def in-scope scope=private pure ($p)
+  [?let [= $segs [$strings:split $p "/"]]
+    [and [= [$count [?for [in $g $segs] [where [> [$count [?for [in $k [$skip-segments]] [where [= $k $g]] [yield 1]]] 0]] [yield 1]]] 0]
+         [!= [$nth $segs [$count $segs]] "deps_sync.cx"]
+         [not [$strings:ends-with $p "_test.cx"]]]]]
+
+[?def norm scope=private pure ($p) [?if [$strings:starts-with $p "./"] [then [$strings:slice $p 3 [$strings:length $p]]] [else $p]]]
+
+[?def files-of scope=private impure ($p)
+  [?if [$io:is-directory $p]
+    [then [$sort [?for [in $f [$io:glob [?if [= $p "."] [then "**/*.cx"] [else [$concat $p "/**/*.cx"]]]]]
+                   [= $n [$norm $f]]
+                   [where [$in-scope $n]]
+                   [yield $n]]]]
+    [else ([$norm $p])]]]
+
+# ── check A: one row in a child cx ──────────────────────────────────────────
+
+[?def row-program scope=private pure ($r)
+  [$concat "[?lib 'cx-stdlib/perf' as=perf]\n"
+           [?if [$present $r@prelude] [then [$concat [$string $r@prelude] "\n"]] [else ""]]
+           "[$perf:growth " [$string $r@body] " " [$string $r@n] "]\n"]]
+
+[?def row-allow scope=private pure ($r)
+  [?if [$present $r@allow] [then [$strings:split [$strings:trim [$string $r@allow]] " "]] [else ("--allow-read")]]]
+
+[?def run-row scope=private impure ($r)
+  [?let [= $p [$process:run ([$env:executable-path], [?splice [$row-allow $r]], "-e", [$row-program $r])
+                            timeout-ms=120000]]
+        [= $out [$strings:trim [$string $p@stdout]]]
+        [= $g [?if [and [= [$string $p@exit-code] "0"] [$strings:starts-with $out "[perf-growth "]]
+                [then [$cx:parse $out]] [else ()]]]
+    [?if [$present $g@pass]
+      [then [ran file=[$string $r@file] def=[$string $r@def] pass=[$string $g@pass] growth=$g@growth worst=[$string $g@worst]
+                 steps=$g@steps bytes=$g@bytes flushes=$g@flushes n=$g@n issue=[?if [$present $r@issue] [then [$string $r@issue]] [else ""]]]]
+      [else [ran file=[$string $r@file] def=[$string $r@def] bad=[$concat "exit " [$string $p@exit-code] ": "
+                                                                  [$strings:trim $out] " " [$strings:trim [$string $p@stderr]]]]]]]]
+
+# a ratio to three decimals (a float renders as 2.0e0)
+[?def fmt scope=private pure ($x)
+  [?let [= $m [cast [$round [* [cast $x :float] 1000.0e0]] :int]] [= $f [$mod $m 1000]]
+    [$concat [$string [$idiv $m 1000]] "." [?if [< $f 10] [then "00"] [else [?if [< $f 100] [then "0"] [else ""]]]] [$string $f]]]]
+
+# ── the command ─────────────────────────────────────────────────────────────
+
+[?def say scope=private impure ($s) [$env:write-line $s]]
+[?def cry scope=private impure ($s) [$env:write-error-line $s]]
+[?def key scope=private pure ($file $def) [$concat $file "|" $def]]
+
+[?let
+  [= $argv [$env:argv]]
+  [= $args [?for [in $i [$range 2 [$count $argv]]] [yield [$nth $argv $i]]]]
+  [= $rows-ix [$first [?for [in $i [$range 1 [$count $args]]] [where [= [$nth $args $i] "--rows"]] [yield $i]]]]
+  [= $base-ix [$first [?for [in $i [$range 1 [$count $args]]] [where [= [$nth $args $i] "--base"]] [yield $i]]]]
+  [= $opt-ix [$set:of [$fp:flat-map [?for [in $i ($rows-ix, $base-ix)] [where [$present $i]] [yield $i]] [?fn ($i) ($i, [+ $i 1])]]]]
+  [= $scope [> [$count [?for [in $a $args] [where [= $a "--scope"]] [yield 1]]] 0]]
+  [= $paths [?for [in $i [$range 1 [$count $args]]] [where [not [$set:contains $opt-ix $i]]] [where [!= [$nth $args $i] "--scope"]] [yield [$nth $args $i]]]]
+  [?if [= [$count $paths] 0]
+    [then [?let [= $_u [$cry "usage: cx --allow-read --allow-subprocess --allow-env tooling/growth_census.cx [--rows GROWTH.cxd] [--base REV] [--scope] PATH..."]] [$env:exit 2]]]
+    [else
+      [?let
+        [= $files [?for [in $f [$fp:flat-map $paths [?fn ($p) [$files-of $p]]]] [where [or [not $scope] [$in-scope $f]]] [yield $f]]]
+        [= $file-set [$set:of $files]]
+        [= $verbs [?for [in $f $files] [in $d [$public-defs [$io:read-file $f]]] [yield [verb file=$f def=$d key=[$key $f $d]]]]]
+        [= $verb-set [$set:of [?for [in $v $verbs] [yield [$string $v@key]]]]]
+        [= $old-set [?if [$present $base-ix]
+                      [then [$set:of [?for [in $f $files] [in $d [$defs-at-base [$nth $args [+ $base-ix 1]] $f]] [yield [$key $f $d]]]]]
+                      [else [$set:of ()]]]]
+        [= $doc [?if [$present $rows-ix] [then [$cx:parse [$io:read-file [$nth $args [+ $rows-ix 1]]]]] [else [growth-rows]]]]
+        [= $rows [?for [in $r $doc//row] [where [$set:contains $file-set [$string $r@file]]] [yield $r]]]
+        [= $reasons [?for [in $r $doc//reason] [where [$set:contains $file-set [$string $r@file]]] [yield $r]]]
+        [= $covered [$set:of [?for [in $r ([?splice $rows], [?splice $reasons])] [yield [$key [$string $r@file] [$string $r@def]]]]]]
+        [= $missing [?for [in $v $verbs] [where [not [$set:contains $covered [$string $v@key]]]]
+                      [where [not [$set:contains $old-set [$string $v@key]]]] [yield $v]]]
+        [= $stale [?for [in $r ([?splice $rows], [?splice $reasons])] [where [not [$set:contains $verb-set [$key [$string $r@file] [$string $r@def]]]]] [yield $r]]]
+        [= $ran [?for [in $r $rows] [where [$set:contains $verb-set [$key [$string $r@file] [$string $r@def]]]] [yield [$run-row $r]]]]
+        [= $bad [?for [in $x $ran] [where [$present $x@bad]] [yield $x]]]
+        [= $judged [?for [in $x $ran] [where [not [$present $x@bad]]] [yield $x]]]
+        [= $fails [?for [in $x $judged] [where [= $x@pass "false"]] [where [= $x@issue ""]] [yield $x]]]
+        [= $_g [?for [in $x $judged]
+                 [yield [$say [$concat "GROWTH " [?if [= $x@pass "true"] [then "PASS"] [else [?if [= $x@issue ""] [then "FAIL"] [else "KNOWN"]]]]
+                                       "\t" $x@file ":" $x@def "\tgrowth=" [$fmt $x@growth] " worst=" $x@worst
+                                       " steps=" [$fmt $x@steps] " bytes=" [$fmt $x@bytes] " flushes=" [$fmt $x@flushes]
+                                       " n=" [$string $x@n] [?if [= $x@issue ""] [then ""] [else [$concat " " $x@issue]]]]]]]]
+        [= $_m [?for [in $v $missing] [yield [$say [$concat "MISSING\t" [$string $v@file] "\t" [$string $v@def]]]]]]
+        [= $_s [?for [in $r $stale] [yield [$say [$concat "STALE\t" [$string $r@file] "\t" [$string $r@def]]]]]]
+        [= $_b [?for [in $x $bad] [yield [$cry [$concat "growth-census: cannot run the row " $x@file ":" $x@def ": " $x@bad]]]]]
+        [= $_t [$cry [$concat "growth-census: " [$string [$count $verbs]] " public verb(s) in " [$string [$count $files]]
+                              " file(s); " [$string [$count $judged]] " row(s) run, " [$string [$count $fails]] " failed; "
+                              [$string [$count $missing]] " verb(s) missing a row or reason"
+                              [?if [$present $base-ix] [then [$concat " (new since " [$nth $args [+ $base-ix 1]] ")"]] [else ""]]
+                              "; " [$string [$count $stale]] " stale; " [$string [$count $bad]] " row(s) unrun"]]]
+        [?if [> [$count $bad] 0] [then [$env:exit 2]]
+          [else [?if [or [> [$count $fails] 0] [> [$count $missing] 0] [> [$count $stale] 0]] [then [$env:exit 1]] [else [$env:exit 0]]]]]]]]]

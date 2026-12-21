@@ -1,0 +1,55 @@
+[; bench/flow/throughput.cx — §9 rows 1 and 2 (WF-14): transitions/s on ONE
+   stream, and transitions/s across N streams, N ∈ {1, 8, 64}. The mem store,
+   so the number is the runner's own cost plus an in-process commit, with no
+   disk in it. Every run is a real `start` through the real seam: the acts are
+   ordinary command defs and the transitions are ordinary journal entries. ]
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+
+[?def bench-undo impure [effects] ($n=0) [undone n=$n]]
+[?def bench-act impure [effects] [compensates bench-undo] ($n=0) [acted n=$n]]
+
+[?def mk-doc scope=private pure [returns element] ($steps::int)
+  [$cx:parse [$concat "[flow name='t' [args [order::string]] "
+    [$str-join [?for [in $i [$range 1 $steps]]
+      [yield [$concat "[step name='s" [$string $i] "' [do 'bench/act' [n " [$string $i] "]]]"]]] " "]
+    "]"]]]
+
+[?def count-ts scope=private impure [returns int] ($j $stream::string)
+  [$count [?to-sequence [?for [in $en [$journal:since $j 1 $stream]]
+    [in $flat [?to-sequence [?for [in $t [$cx:select $en "//flow-transition"]] [yield $t]]]] [yield $flat]]]]]
+
+[?def run-one scope=private impure [returns int] ($j $e $doc $stream::string $nonce::string)
+  [?let [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:c1" nonce: $nonce stream: $stream}]
+    [= $r [$flow:start $j $doc [args [order "o"]] $o]]
+    [?if [= [$string $r@status] "done"] [then [$count-ts $j $stream]] [else 0]]]]
+
+[?def run-n scope=private impure [returns int] ($j $e $doc $n::int $tag::string $acc::int)
+  [?if [< $n 1] [then $acc]
+    [else [$run-n $j $e $doc [- $n 1] $tag
+            [+ $acc [$run-one $j $e $doc [$concat "bench:" $tag "-" [$string $n]] [$concat $tag "-" [$string $n]]]]]]]]
+
+[?def per-s scope=private pure [returns int] ($n::int $ns::int)
+  [?if [< $ns 1] [then 0] [else [$div [* $n 1000000000] $ns]]]]
+
+[?def row-one scope=private impure [returns element] ($j $e)
+  [?let [= $doc [$mk-doc 20]]
+    [= $t0 [$time-monotonic-now]]
+    [= $ts [$run-one $j $e $doc "bench:one" "one"]]
+    [= $t1 [$time-monotonic-now]]
+    [row name="transitions-per-s-one-stream" streams=1 transitions=$ts
+         ns=[- $t1 $t0] per-s=[$per-s $ts [- $t1 $t0]]]]]
+
+[?def row-streams scope=private impure [returns element] ($j $e $n::int)
+  [?let [= $doc [$mk-doc 4]]
+    [= $t0 [$time-monotonic-now]]
+    [= $ts [$run-n $j $e $doc $n [$concat "n" [$string $n]] 0]]
+    [= $t1 [$time-monotonic-now]]
+    [row name="transitions-per-s-n-streams" streams=$n transitions=$ts
+         ns=[- $t1 $t0] per-s=[$per-s $ts [- $t1 $t0]]]]]
+
+[?let [= $s [$store:open "mem://bench-flow-throughput"]]
+[= $j [$journal:attach $s "acme"]]
+[= $e [resolver [act name='bench/act' resolved='sha2-256:11' compensates='bench/undo' [fn $bench-act]]]]
+  [bench [$row-one $j $e] [$row-streams $j $e 1] [$row-streams $j $e 8] [$row-streams $j $e 64]]]

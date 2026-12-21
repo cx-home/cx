@@ -1,0 +1,9 @@
+[; the reference [answers …] document for data/skeletons/on-schedule-act.cxd
+   (composition.md §3.10; flow-183). The binder is `fill`'s `opts.as`. ]
+[answers
+  [act 'reports/compile']
+  [field report]
+  [field-value "weekly-backlog"]
+  [notify-act 'notify/send']
+  [every 7d]
+  [at "02:00"]]

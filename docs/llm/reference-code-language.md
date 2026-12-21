@@ -1,7 +1,7 @@
-# Reference: the CX code language — v0.18.0-pre.1
+# Reference: the CX code language — v0.18.0
 
 > **GENERATED.** Source: `docs-src/llm/reference-code-language.md.tmpl` + the
-> conformance corpus. Every output was re-recorded from the `cx` v0.18.0-pre.1
+> conformance corpus. Every output was re-recorded from the `cx` v0.18.0
 > binary. Read `primer.md` first.
 
 Ring 1. A program is a document whose elements include directives. Directives

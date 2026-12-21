@@ -1,0 +1,72 @@
+# tooling/sql_no_build.cx — store.md §6.6 "Nothing is built by default"
+# (cx-platform-store#94): the SQL read facade builds, stores and maintains
+# nothing unless a per-store option asks for it.
+#
+#   cx --allow-all tooling/sql_no_build.cx
+#     -> [sql-no-build ok=true …]   exit 0
+#     -> [sql-no-build ok=false …]  exit 1, naming what changed
+#
+# A file:// store opened with NO options holds a few documents; a scan, a
+# keyed join and a group-by run through `$store:sql`. Before and after, the
+# store directory's file set and every file's bytes are read: they must be
+# the same, and `$store:status` must name no held cache (§6.5d: a store with
+# a doc-cache answers `doc-cache=N cached=K`; §6.6a: one with the column cache
+# answers `col-cache=BYTES`). The control is a second store
+# opened with `doc-cache=16`: the same statements leave its cache holding the
+# decoded documents — so the probe sees a cache when there is one.
+#
+# Run it interpreted (CX_NATIVE=0) and on the release build; the answer is
+# the same.
+
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/format' as=format]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-platform/store']
+
+[?const DOCS ([orders id=1 cust=7 region=east total=10],
+              [orders id=2 cust=8 region=west total=5],
+              [orders id=3 cust=7 region=east total=30],
+              [customers id=7 name=ann],
+              [customers id=8 name=bob])]
+
+[?const SQL ("SELECT id, total FROM orders WHERE total > 6 ORDER BY id",
+             "SELECT o.id, c.name FROM orders o JOIN customers c ON o.cust = c.id ORDER BY o.id",
+             "SELECT region, count(*) AS n, sum(total) AS t FROM orders GROUP BY region ORDER BY region")]
+
+# the store directory: one [f path= bytes=] a file, in walk order
+[?def disk scope=private impure ($dir)
+  [?for [in $e [$io:walk $dir]]
+        [where [= $e@is-file true]]
+        [yield [f path=$e@path n=[$io:size $e@path] bytes=[$io:read-file-bytes $e@path]]]]]
+
+[?def run scope=private impure ($s)
+  [?for [in $q SQL] [yield [$store:sql $s $q]]]]
+
+# the bindings run in order: the disk is read before and after the statements
+[?let [= $root [$io:temp-dir "sql-no-build"]]
+      [= $dir [$concat $root "/plain"]]
+      [= $s [$store:open [$concat "file://" $dir]]]
+      [= $w [?for [in $d DOCS] [yield [$store:put-doc $s $d]]]]
+      [= $before [$disk $dir]]
+      [= $rows [$run $s]]
+      [= $after [$disk $dir]]
+      [= $st [$store:status $s]]
+      [= $cs [$store:open-opts [$concat "file://" $root "/cached"] {doc-cache: "16"}]]
+      [= $cw [?for [in $d DOCS] [yield [$store:put-doc $cs $d]]]]
+      [= $crows [$run $cs]]
+      [= $cst [$store:status $cs]]
+      [= $same-files [= [?for [in $f $before] [yield $f@path]] [?for [in $f $after] [yield $f@path]]]]
+      [= $same-bytes [= $before $after]]
+      [= $no-cache [and [not [$present $st@doc-cache]] [not [$present $st@col-cache]]]]
+      [= $control [and [= $cst@doc-cache 16] [> $cst@cached 0]]]
+      [= $same-rows [= $rows $crows]]
+      [= $ok [and $same-files $same-bytes $no-cache $control $same-rows]]
+      [= $out [sql-no-build ok=$ok same-files=$same-files same-bytes=$same-bytes
+                            no-cache=$no-cache control=$control same-rows=$same-rows
+                            [files [?splice [?for [in $f $after] [yield [f path=[$strings:replace $f@path $root "" ] n=$f@n]]]]]
+                            [rows [?splice $rows]]
+                            $st $cst]]
+      [= $p [$io:write-line [$env:stdout] [$format:canonical $out]]]
+      [= $gone [$io:remove-tree $root]]
+  [?if $ok [then 0] [else [$env:exit 1]]]]

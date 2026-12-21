@@ -1,0 +1,13 @@
+# Linguist classification marks (cx-private#1954, in the style of cx-private's .gitattributes, #954):
+# keep GitHub's language bar truthful where it CAN be. cx itself is not in Linguist's registry yet,
+# so every .cx/.cxd/.cxs byte is invisible to the bar until the staged submission in cx-tooling's
+# tooling/linguist/ clears Linguist's adoption criteria; cx-tracker's tools/lang_stats.cx (its
+# README's Languages table) is the measured number meanwhile, and it honors these marks.
+
+# cx's own extensions, staged AHEAD of the Linguist submission in cx-tooling's tooling/linguist/.
+# INERT until cx is merged into Linguist's languages.yml (an unknown linguist-language name is
+# dropped and normal detection resumes); they sit here so the bar turns truthful the moment the
+# submission lands, with no follow-up commit. .cxd and .cxs count as cx alongside .cx.
+*.cx  linguist-language=CX linguist-detectable
+*.cxd linguist-language=CX linguist-detectable
+*.cxs linguist-language=CX linguist-detectable

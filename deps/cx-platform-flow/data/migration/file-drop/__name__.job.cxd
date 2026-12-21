@@ -1,0 +1,12 @@
+[; file-drop/__name__.job.cxd — THE JOB DECLARED (cx-platform/flow, flow.md §4.27;
+   cx-home/cx-platform-flow#19): job.flow.cx, named by its content address, and the step that
+   runs a pipeline — its `pipeline` step, the body of the `per-file` map, runs the pipeline
+   __name__.pipeline.cxd declares (named here by that declaration's content address). The fan-out
+   and the join are the flow's own `[map]`: a job adds no composition word. The job's first act
+   checks it (`job-check`) before it reads a drop.
+
+   `cx job.cx status` reads a night back by these roles through `job-readout`, which reads the
+   `[run step=]` inside the `[map]` in each item's child run: one row per dropped file
+   (cx-home/cx-platform-flow#24). ]
+[job name="file-drop" flow=:todo
+  [run step="pipeline" pipeline=:todo]]

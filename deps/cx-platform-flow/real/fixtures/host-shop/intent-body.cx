@@ -1,0 +1,1 @@
+[event actor=principal:did:key:z6MkClerk [do 'shop/place' [order "o-intent"]]]

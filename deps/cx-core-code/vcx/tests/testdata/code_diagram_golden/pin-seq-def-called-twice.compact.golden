@@ -1,0 +1,9 @@
+sequenceDiagram
+  participant jobs
+  participant producer
+  activate producer
+  producer ->>+ jobs : 1
+  deactivate producer
+  activate producer
+  producer ->> jobs : 1
+  deactivate producer

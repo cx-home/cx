@@ -1,0 +1,116 @@
+[; ported by claude-opus-5-5 (agent, 2026-10-05); re-pinned 4e72dbc26 (2026-10-06) ]
+[; reverse-complement — each sequence of the fasta input (its header line, then the lines up to
+   the next header) is written as its header, then its letters reversed and each replaced by
+   its complement (upper-cased, the IUPAC codes included), 60 to a line. ]
+
+[?lib 'cx-stdlib/re' as=re]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const section [$re:compile "(>[^\n]*)\n([^>]*)"]]
+[?const line [$re:compile '.{1,60}']]
+
+[?def reversed ($s)
+  [?let [= $letters [$str:translate [$str:reverse [$str:replace [$re:group $s 2] "\n" '']]
+                      'ACGTUMRWSYKVHDBNacgtumrwsykvhdbn' 'TGCAAKYWSRMBDHVNTGCAAKYWSRMBDHVN']]
+    [$concat [$re:group $s 1] "\n" [$str:join [$re:find-all-text $line $letters] "\n"] "\n"]]]
+
+[?def main scope=public ($fasta)
+  [$str:join [?for [in $s [$re:find-all $section $fasta]] [yield [$reversed $s]]] '']]
+
+[; ---- streaming: run.cx's path. Go's entry reads its input a line at a time and keeps only the
+   current sequence; `write` does the same a chunk at a time (run.cx: 1 MiB). Each chunk of a
+   sequence is held by one call of `letters`, which reads the next chunk and calls itself until the
+   sequence ends; then, as the calls return, each writes its own chunk reversed and complemented —
+   the last chunk first — the lines cut at 60 across the chunk seams. ]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+[; TEXT's letters (its newlines taken out) reversed, each replaced by its complement — written in
+   place, the three calls nested, so the text the replace makes is the one reversed and translated ]
+[?def complement ($text)
+  [$str:translate [$str:reverse [$str:replace $text "\n" '']] 'ACGTUMRWSYKVHDBNacgtumrwsykvhdbn' 'TGCAAKYWSRMBDHVNTGCAAKYWSRMBDHVN']]
+
+[; the length of TEXT before the first SEP (TEXT holds one) ]
+[?def before ($text $sep) [$str:length [$nth [$str:split-limit $text $sep 2] 1]]]
+
+[; how many characters at the end of TEXT (N characters long) hold exactly NEED letters — the
+   newlines among them are counted in (TEXT holds NEED letters or more, NEED at least 1) ]
+[?def tail-bytes ($text $n $need)
+  [?loop [= $k $need]
+    [?let [= $have [- $k [$str:count [$str:slice $text [+ [- $n $k] 1] $n] "\n"]]]
+      [?if [= $have $need] [then [break $k]] [else [continue [+ $k [- $need $have]]]]]]]]
+
+[; the first NEED letters of MINE's complement — the complement of the characters at MINE's end
+   that hold them: read from END, MINE's last characters (cut when MINE was read), when END
+   holds NEED letters, else from MINE (N characters long) itself ]
+[?def head ($mine $n $end $need)
+  [?let [= $m [$str:length $end]]
+    [?if [>= [- $m [$str:count $end "\n"]] $need]
+      [then [$complement [$str:slice $end [- [+ $m 1] [$tail-bytes $end $m $need]] $m]]]
+      [else [$complement [$str:slice $mine [- [+ $n 1] [$tail-bytes $mine $n $need]] $n]]]]]]
+
+[; writes MINE (a chunk of N characters, letters with newlines; END its last characters)
+   reverse-complemented after the REM letters of a line already written: the line is completed
+   (its newline written) — its letters are the complement of MINE's last characters (head) — then
+   the letters that follow, cut at 60 in one write: the complement of all of MINE from its letter
+   NEED + 1 on, made, cut and joined in place in the write, so no name holds a text of the chunk's
+   size but MINE; a last part line is written too, without its newline, and the letters after it
+   come from the next call; answers {rem, pending}: how many letters of the last line are written
+   (0: none, the line ended), and PENDING handed back ]
+[?def lines impure ($out $rem $mine $n $end $pending)
+  [?let [= $len [- $n [$str:count $mine "\n"]]]
+        [= $need [% [- 60 $rem] 60]]
+    [?if [< $len $need]
+      [then [?let [= $_ [$io:write-string $out [$complement $mine]]] {rem: [+ $rem $len], pending: $pending}]]
+      [else [?let [= $rest [- $len $need]]
+                  [= $_ [?if [> $need 0]
+                          [then [$io:write-string $out [$concat [$head $mine $n $end $need] "\n"]]]
+                          [else null]]]
+                  [= $tail [% $rest 60]]
+                  [= $from [+ $need 1]]
+                  [= $__ [?if [> $rest 0]
+                           [then [?let [= $w [$io:write-string $out [$str:join [$str:chunks [$str:slice [$str:translate [$str:reverse [$str:replace $mine "\n" '']] 'ACGTUMRWSYKVHDBNacgtumrwsykvhdbn' 'TGCAAKYWSRMBDHVNTGCAAKYWSRMBDHVN'] $from $len] 60] "\n"]]]
+                                   [?if [= $tail 0] [then [$io:write-string $out "\n"]] [else null]]]]
+                           [else null]]]
+              {rem: $tail, pending: $pending}]]]]]
+
+[; the letters of a sequence from TEXT on (the text read past its header, N characters long), read
+   from IN SIZE bytes at a time up to the next '>' or the end, written to OUT reverse-complemented
+   as the calls return; a chunk's length and its last characters are read when the chunk is, and
+   kept beside it; answers {rem, pending}: the letters not yet a whole line, and the text from the
+   next '>' on ('' at the end) ]
+[?def letters impure ($in $out $size $text $n)
+  [?if [> [$str:count $text '>'] 0]
+    [then [?let [= $k [$before $text '>']]
+            [$lines $out 0 [$str:slice $text 1 $k] $k [$str:slice $text [- $k 126] $k] [$str:slice $text [+ $k 1] $n]]]]
+    [else [?let [= $end [$str:slice $text [- $n 126] $n]]
+                [= $next [$bytes:to-string-utf8 [$io:read-bytes $in $size]]]
+                [= $m [$str:length $next]]
+            [?if [= $m 0]
+              [then [$lines $out 0 $text $n $end '']]
+              [else [?let [= $r [$letters $in $out $size $next $m]]
+                      [$lines $out $r.rem $text $n $end $r.pending]]]]]]]]
+
+[; writes reverse-complement's output for the fasta text at IN-PATH to OUT-PATH, a sequence at a time,
+   reading SIZE bytes at a time; a read of nothing is the end. PENDING is the text read but not yet
+   taken: a header line is written, then its sequence's letters; a header the text ends inside
+   waits for the next chunk ]
+[?def write scope=public impure ($in-path $out-path $size)
+  [?let [= $in [$io:open $in-path "r"]] [= $out [$io:open $out-path "w"]]
+    [?do [?loop [= $pending '']
+           [?if [= $pending '']
+             [then [?let [= $text [$bytes:to-string-utf8 [$io:read-bytes $in $size]]]
+                     [?if [= [$str:length $text] 0] [then [break null]] [else [continue $text]]]]]
+             [else [?if [= [$str:count $pending "\n"] 0]
+               [then [?let [= $text [$bytes:to-string-utf8 [$io:read-bytes $in $size]]]
+                       [?if [= [$str:length $text] 0]
+                         [then [break [$io:write-string $out [$concat $pending "\n"]]]]
+                         [else [continue [$concat $pending $text]]]]]]
+               [else [?let [= $nl [$before $pending "\n"]]
+                           [= $h [$io:write-string $out [$concat [$str:slice $pending 1 $nl] "\n"]]]
+                           [= $pl [$str:length $pending]]
+                           [= $r [$letters $in $out $size [$str:slice $pending [+ $nl 2] $pl] [- $pl [+ $nl 1]]]]
+                           [= $t [?if [= $r.rem 0] [then null] [else [$io:write-string $out "\n"]]]]
+                       [continue $r.pending]]]]]]]
+         [$io:close $out]
+         [$io:close $in]]]]

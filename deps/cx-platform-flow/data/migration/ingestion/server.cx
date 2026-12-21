@@ -1,0 +1,287 @@
+[; ingestion/server.cx — document ingestion: the store for the bytes, a XAP for the record, an HTTP API.
+
+   The BYTES are the store's (cx-platform-store, a file:// root): put once, keyed by their content
+   address, read back byte-exact. Every RECEIPT and every DISCARD is the XAP's
+   (features/intake.feature.cxd, on a file journal): which document, under which name, from which
+   source, by whom, stored or quarantined and why. The entry noun's identity is the document, so
+   `$xap:state` answers each document's current record (its last receipt or discard) without
+   folding the history (xap.md §3.3.1). A document's records and its search text are
+   derived from its bytes on every read, never written into the record, so the record carries no
+   document text (text that looks like a map is changed by the canonical writer:
+   cx-home/cx-private#1803).
+
+   A document's id is the SHA-256 of its bytes: bytes already received, from either source and
+   under any name, record nothing. The inbox is scanned on request (POST /api/sources/inbox/scan),
+   each regular file received as an upload by the caller would be.
+
+   A document newly QUARANTINED is published on the fabric stream `documents.quarantine` (one event
+   per document, keyed by its id), and the mail sinks ingestion/mail.cxd declares carry it to the
+   data owners (cx-platform/smtp's `pump-sink`, each sink its own consumer group, so an event is
+   mailed once and a failed submission is mailed again by the next pump). They are pumped at boot
+   and at the end of every request that can publish, into the submission URL the deployment names
+   ($MAIL_URL), or, with none, into cx-platform/smtp's in-process test server, booted with the
+   server. `GET /api/mail` (steward) answers what each sink sent and what the relay accepted.
+
+   People sign in through SSO as in approvals/: `Authorization: Bearer <ID token>` from the in-tree
+   mock identity provider, verified with `crypto:jwt-verify`; the caller's roles are the token's
+   `groups` (ingest, reader, steward).
+
+   Run from the repository root:
+     INGESTION_STORE=<dir> INGESTION_INBOX=<dir> PORT=<port> [MAIL_URL=<smtp url>] cx --allow-read --allow-write \
+       --allow-env --allow-clock --allow-random --allow-net=127.0.0.1 ingestion/server.cx
+   (the whole loopback: the port it serves and the in-process SMTP test server the mail sinks submit to) ]
+
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/csv' as=csv]
+[?lib 'cx-stdlib/xlsx' as=xlsx]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/array' as=array]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/uuid' as=uuid]
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/smtp' as=smtp]
+[?lib './.pin/cx/deps/cx-platform-sso/examples/platform/sso/mock-idp/idp.cx' as=idp]
+
+[?const tenant 'acme']
+[?const max-bytes 1048576]
+
+[; ---- boot ------------------------------------------------------------------------------- ]
+
+[?def doc-at impure ($path)
+  [todo about=doc-at why="---- boot -------------------------------------------------------------------------------" like=ingestion]]
+
+[; the XAP binds its grants under $xap:run (xap.md §4.2): each group users.cxd names is a role, held
+   by the principals of the people in it ]
+[?def run-roles impure ($path)
+  [todo about=run-roles why="the XAP binds its grants under $xap:run (xap.md §4.2): each group users.cxd names is a role, held by the principals of the people in it" like=ingestion]]
+
+[?def runtime impure ($dir)
+  [todo about=runtime why="what `runtime` answers in the reference app" like=ingestion]]
+
+[; ---- responses and requests ------------------------------------------------------------- ]
+
+[?def json-response ($status $v)
+  [todo about=json-response why="---- responses and requests -------------------------------------------------------------" like=ingestion]]
+
+[?def refuse ($status $field $message)
+  [todo about=refuse why="what `refuse` answers in the reference app" like=ingestion]]
+
+[?def bearer ($request)
+  [todo about=bearer why="what `bearer` answers in the reference app" like=ingestion]]
+
+[; the caller holding $role: {sub:}, or {fail: RESPONSE} (401 no or bad token, 403 role not held) ]
+[?def caller impure ($request $role)
+  [todo about=caller why="the caller holding $role: {sub:}, or {fail: RESPONSE} (401 no or bad token, 403 role not held)" like=ingestion]]
+
+[?def holds ($groups $g)
+  [todo about=holds why="what `holds` answers in the reference app" like=ingestion]]
+
+
+[; ---- what a document is: its type, and what its bytes say ------------------------------------ ]
+
+[?def type-of ($name)
+  [todo about=type-of why="---- what a document is: its type, and what its bytes say ------------------------------------" like=ingestion]]
+
+[?def content-type ($type)
+  [todo about=content-type why="what `content-type` answers in the reference app" like=ingestion]]
+
+[; the bytes read as the type says: {records:, fields:, text:} or {reason:} (the quarantine) ]
+[?def analyze ($type $raw)
+  [todo about=analyze why="the bytes read as the type says: {records:, fields:, text:} or {reason:} (the quarantine)" like=ingestion]]
+
+[?def text-shape ($type $raw)
+  [todo about=text-shape why="what `text-shape` answers in the reference app" like=ingestion]]
+
+[; a csv: RFC 4180 rows keyed by the header; the parser's first row error is the reason ]
+[?def csv-shape ($s)
+  [todo about=csv-shape why="a csv: RFC 4180 rows keyed by the header; the parser's first row error is the reason" like=ingestion]]
+
+[; a workbook (cx-stdlib/xlsx): every sheet with rows, in workbook order, has a header row of text
+   cells, and no row has a value past the header's last column; its records are every sheet's later
+   rows as objects keyed by that sheet's header, cells typed as the codec reads them (a date, a
+   datetime, a time or a duration as its ISO text, an absent cell null). The reason is the codec's
+   message for bytes it cannot read, else the first sheet and row that break the rule. ]
+[?def xlsx-shape ($raw)
+  [todo about=xlsx-shape why="a workbook (cx-stdlib/xlsx): every sheet with rows, in workbook order, has a header row of text cells, and no row has a value past the header's last column; its records are every sheet's later rows as objects keyed by that sheet's header..." like=ingestion]]
+
+[; the header's width: its cells up to the last that is not null ]
+[?def header-width ($head)
+  [todo about=header-width why="the header's width: its cells up to the last that is not null" like=ingestion]]
+
+[?def filled ($v)
+  [todo about=filled why="what `filled` answers in the reference app" like=ingestion]]
+
+[; the first fault of a sheet as a reason, or () ]
+[?def sheet-fault ($sh)
+  [todo about=sheet-fault why="the first fault of a sheet as a reason, or ()" like=ingestion]]
+
+[?def text-cell ($v)
+  [todo about=text-cell why="what `text-cell` answers in the reference app" like=ingestion]]
+
+[?def sheet-records ($sh)
+  [todo about=sheet-records why="what `sheet-records` answers in the reference app" like=ingestion]]
+
+[; a cell as JSON carries it: the scalar kinds as they are, null for an absent cell, the rest as text ]
+[?def cell-json ($v)
+  [todo about=cell-json why="a cell as JSON carries it: the scalar kinds as they are, null for an absent cell, the rest as text" like=ingestion]]
+
+[; a json document: an array's elements, else the one value ]
+[?def json-shape ($s)
+  [todo about=json-shape why="a json document: an array's elements, else the one value" like=ingestion]]
+
+[?def keys-of-first ($records)
+  [todo about=keys-of-first why="what `keys-of-first` answers in the reference app" like=ingestion]]
+
+[; every scalar of a value, as one searchable text ]
+[?def flat-text ($v)
+  [todo about=flat-text why="every scalar of a value, as one searchable text" like=ingestion]]
+
+[; ---- the record: the current entry of each document, and the live receipts ------------------ ]
+
+[; each document's current record, its last receipt or discard: the state as the runtime holds it
+   (identity=document, xap.md §3.3.1), never a fold of the entries ]
+[?def current impure ($ctx)
+  [todo about=current why="each document's current record, its last receipt or discard: the state as the runtime holds it (identity=document, xap.md §3.3.1), never a fold of the entries" like=ingestion]]
+
+[?def received ($e)
+  [todo about=received why="what `received` answers in the reference app" like=ingestion]]
+
+[; the live receipt of the document ID, or () ]
+[?def live-one impure ($ctx $id)
+  [todo about=live-one why="the live receipt of the document ID, or ()" like=ingestion]]
+
+[; the next entry's seq: every write lands on a current record, so the highest current seq is the
+   number of entries so far ]
+[?def next-seq impure ($ctx)
+  [todo about=next-seq why="the next entry's seq: every write lands on a current record, so the highest current seq is the number of entries so far" like=ingestion]]
+
+[?def record impure ($ctx $e)
+  [todo about=record why="what `record` answers in the reference app" like=ingestion]]
+
+[; a live receipt with what its bytes say: {e:, a:}. The content key is read with $string: after a
+   restart the replayed record answers a value that is not a string (cx-home/cx-private#1803). ]
+[?def view impure ($ctx $e)
+  [todo about=view why="a live receipt with what its bytes say: {e:, a:}." like=ingestion]]
+
+[?def doc-json ($v)
+  [todo about=doc-json why="what `doc-json` answers in the reference app" like=ingestion]]
+
+[; newest first, in the state wanted ]
+[?def views impure ($ctx $state)
+  [todo about=views why="newest first, in the state wanted" like=ingestion]]
+
+[?def listing ($vs)
+  [todo about=listing why="what `listing` answers in the reference app" like=ingestion]]
+
+[; receive bytes: {code:, json:}; a refusal is {fail: RESPONSE}. Bytes already received answer
+   their receipt (200 stored, 422 quarantined) and record nothing. ]
+[?def receive impure ($ctx $me $name $raw $source)
+  [todo about=receive why="receive bytes: {code:, json:}; a refusal is {fail: RESPONSE}." like=ingestion]]
+
+[; ---- mail: the quarantine, published once and mailed by the sinks mail.cxd declares ---------- ]
+
+[; publish a quarantine receipt once: the store alias `quarantine/<id>/<seq>` (the receipt's own
+   entry) set after the publish, so a retried request mails nothing twice and a document deleted and
+   received again is a new receipt, mailed again ]
+[?def published impure ($s $key)
+  [todo about=published why="publish a quarantine receipt once: the store alias `quarantine/<id>/<seq>` (the receipt's own entry) set after the publish, so a retried request mails nothing twice and a document deleted and received again is a new receipt, mailed again" like=ingestion]]
+
+[?def publish-quarantine impure ($ctx $e)
+  [todo about=publish-quarantine why="what `publish-quarantine` answers in the reference app" like=ingestion]]
+
+[?const submit-opts {submit: {hostname: "ingestion.acme.example", policy: [smtp-policy hostname="ingestion.acme.example" tls=:none]}}]
+
+[?def sinks impure ()
+  [todo about=sinks why="what `sinks` answers in the reference app" like=ingestion]]
+
+[?def sink-at ($s $url)
+  [todo about=sink-at why="what `sink-at` answers in the reference app" like=ingestion]]
+
+[; every sink pumped once; the number of messages sent ]
+[?def pump impure ($ctx)
+  [todo about=pump why="every sink pumped once; the number of messages sent" like=ingestion]]
+
+[; what each sink sent (its own `mail-sink.<name>` stream's mail-sent entries) and what the relay accepted ]
+[?def mail-record impure ($request $ctx)
+  [todo about=mail-record why="what each sink sent (its own `mail-sink.<name>` stream's mail-sent entries) and what the relay accepted" like=ingestion]]
+
+[; a route that can publish, then the sinks pumped ]
+[?def pumped impure ($ctx $out)
+  [todo about=pumped why="a route that can publish, then the sinks pumped" like=ingestion]]
+
+[; ---- routes -------------------------------------------------------------------------------- ]
+
+[?def upload impure ($request $ctx)
+  [todo about=upload why="---- routes --------------------------------------------------------------------------------" like=ingestion]]
+
+[; the live receipt of :id in the state wanted: {v:} or {fail: 404} ]
+[?def found impure ($request $ctx $state)
+  [todo about=found why="the live receipt of :id in the state wanted: {v:} or {fail: 404}" like=ingestion]]
+
+[?def get-document impure ($request $ctx)
+  [todo about=get-document why="what `get-document` answers in the reference app" like=ingestion]]
+
+[?def get-content impure ($request $ctx)
+  [todo about=get-content why="what `get-content` answers in the reference app" like=ingestion]]
+
+[?def get-records impure ($request $ctx)
+  [todo about=get-records why="what `get-records` answers in the reference app" like=ingestion]]
+
+[; search: the term, case-insensitively, in the name or the text; type= narrows it ]
+[?def search impure ($request $ctx)
+  [todo about=search why="search: the term, case-insensitively, in the name or the text; type= narrows it" like=ingestion]]
+
+[?def quarantine impure ($request $ctx)
+  [todo about=quarantine why="what `quarantine` answers in the reference app" like=ingestion]]
+
+[?def get-quarantined impure ($request $ctx)
+  [todo about=get-quarantined why="what `get-quarantined` answers in the reference app" like=ingestion]]
+
+[?def discard impure ($request $ctx)
+  [todo about=discard why="what `discard` answers in the reference app" like=ingestion]]
+
+[; the inbox: every regular file, in name order, received as an upload by the caller ]
+[?def scan impure ($request $ctx)
+  [todo about=scan why="the inbox: every regular file, in name order, received as an upload by the caller" like=ingestion]]
+
+[?def tally ($xs $x)
+  [todo about=tally why="what `tally` answers in the reference app" like=ingestion]]
+
+[; every route catches a fault where it is called: logged on stderr, answered as a plain 500 ]
+[?def fault impure ($c $m)
+  [todo about=fault why="every route catches a fault where it is called: logged on stderr, answered as a plain 500" like=ingestion]]
+
+[; ---- the service ---------------------------------------------------------------------------- ]
+
+[?let [= $dir [$env:var-or-default 'INGESTION_STORE' '.work/ingestion']]
+      [= $mk [$io:make-dirs $dir]]
+      [= $st [$store:open [$concat "file://" $dir "/store"]]]
+      [= $j [$journal:attach $st $tenant]]
+      [= $given [$env:var-or-default "MAIL_URL" ""]]
+      [= $relay [?if [= $given ""] [then [$smtp:test-server]] [else [none]]]]
+      [= $ctx {rt: [$runtime $dir], store: $st, journal: $j, fabric: [$fabric:open $j], relay: $relay,
+               mail-url: [?if [= $given ""] [then [$string $relay@url]] [else $given]],
+               inbox: [$env:var-or-default 'INGESTION_INBOX' '.work/ingestion-inbox']}]
+      [= $boot-pump [$pump $ctx]]
+  [?http-service on=http port=[$str:to-int [$env:var-or-default 'PORT' '8000']] name=ingestion
+    [bind-host '127.0.0.1']
+    [block true]
+    [resource [get '/api/documents'] produces='application/json' [?match [$search $request $ctx] [case [err code=$c message=$m] [$fault $c $m]] [case $ok $ok]]]
+    [resource [post '/api/documents'] produces='application/json' [?match [$upload $request $ctx] [case [err code=$c message=$m] [$fault $c $m]] [case $ok [$pumped $ctx $ok]]]]
+    [resource [get '/api/documents/:id'] produces='application/json' [?match [$get-document $request $ctx] [case [err code=$c message=$m] [$fault $c $m]] [case $ok $ok]]]
+    [resource [get '/api/documents/:id/content'] [?match [$get-content $request $ctx] [case [err code=$c message=$m] [$fault $c $m]] [case $ok $ok]]]
+    [resource [get '/api/documents/:id/records'] produces='application/json' [?match [$get-records $request $ctx] [case [err code=$c message=$m] [$fault $c $m]] [case $ok $ok]]]
+    [resource [delete '/api/documents/:id'] [?match [$discard $request $ctx] [case [err code=$c message=$m] [$fault $c $m]] [case $ok $ok]]]
+    [resource [post '/api/sources/inbox/scan'] produces='application/json' [?match [$scan $request $ctx] [case [err code=$c message=$m] [$fault $c $m]] [case $ok [$pumped $ctx $ok]]]]
+    [resource [get '/api/mail'] produces='application/json' [?match [$mail-record $request $ctx] [case [err code=$c message=$m] [$fault $c $m]] [case $ok $ok]]]
+    [resource [get '/api/quarantine'] produces='application/json' [?match [$quarantine $request $ctx] [case [err code=$c message=$m] [$fault $c $m]] [case $ok $ok]]]
+    [resource [get '/api/quarantine/:id'] produces='application/json' [?match [$get-quarantined $request $ctx] [case [err code=$c message=$m] [$fault $c $m]] [case $ok $ok]]]]]

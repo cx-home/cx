@@ -1,0 +1,328 @@
+# reference/connectors/crm-rest/mock/crm.cx — THE IN-TREE CRM the crm-rest
+# connector speaks to (reference/connectors/README.md §2.1; connector.md
+# §13.1's endpoint set; RULED: 1430-f, 1085-e).
+#
+# An ordinary [?http-service] on loopback. NOTHING about it is special-cased in
+# cx-platform/connector: it is the fictional vendor, and every mechanism the
+# kit owns reaches a real socket against it.
+#
+#   POST /oauth/token   OAuth2 client_credentials: Basic client auth, one
+#                       machine token per client (tenant), counted per mint
+#   GET  /v3/contacts   cursor-paginated (`next`); the THIRD page has none
+#   POST /v3/contacts   429 with `Retry-After: 2` on the first attempt, then 201;
+#                       an `email` carrying no `@` is 422 at once, before the
+#                       window or the first-attempt 429 is spent (the
+#                       order-pipeline's failing pivot, #1472)
+#   GET  /v3/orders     page-numbered (`page=`); page 3 is empty
+#   GET  /v3/audit      offset-paginated (`offset=`, `limit=2`); offset 4 is empty
+#   GET  /v3/events     the bearer gateway: paginated by RFC 8288 Link header
+#   GET  /v3/schema     a JSON Schema document, for discovery
+#   GET  /v3/flaky      503 twice, then 200
+#   GET  /__ping__      the readiness probe the scenario polls
+#   GET  /__mints__     how many tokens each client was minted (the scenario's
+#                       proof that a cached token is re-used, not re-minted)
+#
+# THE EXPORT JOB (bulk-export, #1492; composition.md §3.3): the bound bearer's
+# routes, the CRM's asynchronous answer to a large read.
+#
+#   POST /v3/exports         accept a job: 202 and its id (`x-1`, `x-2`, …),
+#                            state `queued`; nothing is built yet
+#   GET  /v3/exports/status  `job=`: the job's state, which moves with each
+#                            poll — queued, then running, then ready (the
+#                            state machine is the counter below, so a
+#                            transcript is the same on every machine); an
+#                            unknown job answers 404
+#   GET  /v3/exports/file    `job=`, page-numbered (`page=`, `per-page=`): 409
+#                            until the job is ready, then three rows over two
+#                            pages, and page 3 is empty
+#   GET  /__exports__        how many jobs were submitted, and per job how
+#                            many times it was polled and how many file
+#                            requests reached the CRM (the scenario's proof
+#                            that a recorded poll was not repeated and that a
+#                            refused download was not retried)
+#
+# A PER-MINUTE WINDOW sits in front of every /v3/ route: the vendor's own
+# ceiling of 600 calls a minute, answered 429 once spent. deploy/sandbox.cx's
+# vendor budget on crm-api is the same 600, so the client-side window (§3.4)
+# refuses before the vendor ever has to.
+#
+# Every /v3/ data route checks the bearer it was sent: the crm-api routes want
+# the token THIS mock minted for the client, the events route wants the bound
+# bearer. A request carrying the wrong one answers 401, so a transcript that
+# reads 200 is proof the engine applied the right tenant's credential.
+#
+# The stateful answers (the first-attempt 429, the two 503s, the mint counts,
+# the window, the export jobs and their polls) count in files under CX_CRM_STATE, because the scenario drives
+# this service from a second process. The client secrets below are the
+# vendor's own record of its fictional clients; the connector side never sees
+# them in a document — its deployment names only handles (I-5).
+#
+# Run (scenario/run.sh does this):
+#   CX_CRM_PORT=8801 CX_CRM_STATE=<dir> cx --allow-read --allow-write \
+#     --allow-env --allow-clock --allow-net=127.0.0.1:8801 mock/crm.cx
+
+[?lib 'cx-stdlib/io'    as=io]
+[?lib 'cx-stdlib/env'   as=env]
+[?lib 'cx-stdlib/path'  as=path]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/time'  as=time]
+[?lib 'cx-stdlib/json'  as=json]
+[?lib 'cx-stdlib/strings']
+
+# body-text — a body's text: a transport's octets (a bytes value) decoded as
+# UTF-8, a text body as itself — `$string` of bytes is its 0x literal
+# (cx-private#1843 §18), and a journalled body comes back as text.
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+
+[?def crm-state-dir scope=private impure [effects [read] [env]] [returns string] ()
+  [?else [$env:var "CX_CRM_STATE"] "/tmp/cx-crm-mock"]]
+
+[?def crm-port scope=private impure [effects [read] [env]] [returns int] ()
+  [?let [= $s [?else [$env:var "CX_CRM_PORT"] "8801"]]
+    [?match [$str-to-int $s] [case [err] 8801] [else [$str-to-int $s]]]]]
+
+[?def crm-base scope=private impure [effects [read] [env]] [returns string] ()
+  [$concat "http://127.0.0.1:" [$string [$crm-port]]]]
+
+# crm-read-count / crm-bump — a counter in a file; bump answers the value
+# BEFORE the bump, so the first caller sees 0.
+[?def crm-read-count scope=private impure [effects [read] [env]] [returns int] ($name::string)
+  [?let [= $f [$path:join [$crm-state-dir] $name]]
+        [= $cur [?match [$io:read-file $f] [case [err] "0"] [else [$io:read-file $f]]]]
+    [?match [$str-to-int [$str-trim $cur]] [case [err] 0] [else [$str-to-int [$str-trim $cur]]]]]]
+
+[?def crm-bump scope=private impure [effects [read] [write] [env]] [returns int] ($name::string)
+  [?let [= $n [$crm-read-count $name]]
+        [= $_ [$io:write-file [$path:join [$crm-state-dir] $name] [$string [+ $n 1]]]]
+    $n]]
+
+[?def crm-json scope=private pure [returns element] ($status::int $body::string)
+  [response status=$status
+    [headers [header name="Content-Type" value="application/json"]]
+    [body $body]]]
+
+# crm-header — one request header, case-insensitively, '' when absent.
+[?def crm-header scope=private pure [returns string] ($req $name::string)
+  [?let [= $want [$strings:lower $name]]
+        [= $hits [?for [in $h $req/headers/*]
+                   [where [= [$strings:lower [$string $h@name]] $want]]
+                   [yield [$string $h@value]]]]
+    [?if [$exists $hits] [then [$first $hits]] [else ""]]]]
+
+# crm-query — one named query parameter, '' when absent (http.md §2.3).
+[?def crm-query scope=private pure [returns string] ($req $name::string)
+  [?let [= $hits [?for [in $q $req/query-params/*] [where [= [$name $q] $name]] [yield $q]]]
+    [?if [= [$count $hits] 0] [then ""] [else [$str-trim [$string [$first $hits]]]]]]]
+
+# ── the vendor's clients ────────────────────────────────────────────────────
+[?def crm-basic scope=private pure [returns string] ($id::string $secret::string)
+  [$concat "Basic " [$bytes:to-base64 [$bytes:from-string-utf8 [$concat $id [$concat ":" $secret]]]]]]
+
+[?def crm-client-of scope=private pure [returns string] ($req)
+  [?let [= $a [$crm-header $req "Authorization"]]
+    [?if [= $a [$crm-basic "crm-north" "north-secret"]] [then "north"]
+      [else [?if [= $a [$crm-basic "crm-south" "south-secret"]] [then "south"] [else ""]]]]]]
+
+[?def crm-token-ok scope=private pure [returns bool] ($req)
+  [?let [= $a [$crm-header $req "Authorization"]]
+    [or [= $a "Bearer north-token"] [= $a "Bearer south-token"]]]]
+
+[?def crm-bearer-ok scope=private pure [returns bool] ($req)
+  [?let [= $a [$crm-header $req "Authorization"]]
+    [or [= $a "Bearer north-bearer"] [= $a "Bearer south-bearer"]]]]
+
+[?def crm-unauthorized scope=private pure [returns element] ()
+  [$crm-json 401 "{\"error\":\"invalid_token\"}"]]
+
+# crm-window — the vendor's per-minute window: 600 calls in the current
+# minute, then 429 with `Retry-After` naming the seconds left in it.
+[?def crm-window-spent scope=private impure [effects [read] [write] [env] [clock]] [returns bool] ()
+  [?let [= $n [$time:now]]
+        [= $minute [$concat [$string [$time:day $n]]
+                     [$concat "-" [$concat [$string [$time:hour $n]] [$concat "-" [$string [$time:minute $n]]]]]]]
+    [>= [$crm-bump [$concat "window-" $minute]] 600]]]
+
+[?def crm-throttled scope=private pure [returns element] ()
+  [response status=429
+    [headers [header name="Content-Type" value="application/json"]
+             [header name="Retry-After" value="60"]]
+    [body "{\"error\":\"rate limited\"}"]]]
+
+# crm-email-ok — a new contact's `email`, when the body names one, must carry
+# an `@`; a body naming none is the vendor's to default, as it always was.
+[?def crm-email-ok scope=private pure [returns bool] ($req)
+  [?let [= $b [?else [$json:parse [?else [$body-text [$first $req/body/node()]] "{}"]] {}]]
+    [?if [not [$map-contains $b "email"]] [then true]
+      [else [$str-contains [$string [$map-get $b "email"]] "@"]]]]]
+
+[?def crm-contacts-page scope=private pure [returns element] ($cursor::string)
+  [?if [= $cursor ""]
+    [then [$crm-json 200 "{\"next\":\"c2\",\"items\":[{\"id\":\"c-1\",\"email\":\"ada@example.test\",\"name\":\"Ada\"}]}"]]
+    [else [?if [= $cursor "c2"]
+      [then [$crm-json 200 "{\"next\":\"c3\",\"items\":[{\"id\":\"c-2\",\"email\":\"grace@example.test\",\"name\":\"Grace\"}]}"]]
+      [else [$crm-json 200 "{\"items\":[{\"id\":\"c-3\",\"email\":\"linus@example.test\",\"name\":\"Linus\"}]}"]]]]]]
+
+[?def crm-orders-page scope=private pure [returns element] ($page::string)
+  [?if [or [= $page ""] [= $page "1"]]
+    [then [$crm-json 200 "{\"items\":[{\"id\":\"o-1\",\"contact-id\":\"c-1\",\"total\":\"12.50\"},{\"id\":\"o-2\",\"contact-id\":\"c-2\",\"total\":\"7.00\"}]}"]]
+    [else [?if [= $page "2"]
+      [then [$crm-json 200 "{\"items\":[{\"id\":\"o-3\",\"contact-id\":\"c-3\",\"total\":\"3.25\"}]}"]]
+      [else [$crm-json 200 "{\"items\":[]}"]]]]]]
+
+[?def crm-audit-page scope=private pure [returns element] ($offset::string)
+  [?if [or [= $offset ""] [= $offset "0"]]
+    [then [$crm-json 200 "{\"items\":[{\"id\":\"a-1\",\"action\":\"login\"},{\"id\":\"a-2\",\"action\":\"export\"}]}"]]
+    [else [?if [= $offset "2"]
+      [then [$crm-json 200 "{\"items\":[{\"id\":\"a-3\",\"action\":\"update\"},{\"id\":\"a-4\",\"action\":\"logout\"}]}"]]
+      [else [$crm-json 200 "{\"items\":[]}"]]]]]]
+
+[?def crm-events-page scope=private impure [effects [read] [env]] [returns element] ($p::string)
+  [?if [or [= $p ""] [= $p "1"]]
+    [then [response status=200
+            [headers [header name="Content-Type" value="application/json"]
+                     [header name="Link" value=[$concat "<" [$concat [$crm-base] "/v3/events?p=2>; rel=\"next\""]]]]
+            [body "{\"items\":[{\"id\":\"e-1\",\"kind\":\"created\"}]}"]]]
+    [else [$crm-json 200 "{\"items\":[{\"id\":\"e-2\",\"kind\":\"updated\"}]}"]]]]
+
+# ── the export job (bulk-export, #1492) ─────────────────────────────────────
+# A job id is `x-<n>` for the n-th submission. The id is checked before it
+# names a counter file, so a request can never steer the mock's own paths.
+[?def crm-job-ordinal scope=private pure [returns int] ($job::string)
+  [?if [not [$str-starts-with $job "x-"]] [then 0]
+    [else [?match [$str-to-int [$str-replace $job "x-" ""]] [case [err] 0] [else [$str-to-int [$str-replace $job "x-" ""]]]]]]]
+
+[?def crm-job-known scope=private impure [effects [read] [env]] [returns bool] ($job::string)
+  [?let [= $k [$crm-job-ordinal $job]]
+    [and [>= $k 1] [<= $k [$crm-read-count "export-seq"]]]]]
+
+# The state machine, as data: the n-th poll of a job answers its state.
+[?def crm-job-state scope=private pure [returns string] ($polls::int)
+  [?if [< $polls 1] [then "queued"] [else [?if [< $polls 2] [then "running"] [else "ready"]]]]]
+
+[?def crm-job-json scope=private pure [returns string] ($job::string $state::string)
+  [$concat "{\"job\":\"" [$concat $job [$concat "\",\"state\":\"" [$concat $state "\"}"]]]]]
+
+[?def crm-no-job scope=private pure [returns element] ()
+  [$crm-json 404 "{\"error\":\"no such export job\"}"]]
+
+[?def crm-export-submit scope=private impure [effects [read] [write] [env]] [returns element] ($req)
+  [?let [= $b [?else [$json:parse [?else [$body-text [$first $req/body/node()]] "{}"]] {}]]
+        [= $kind [?if [$map-contains $b "kind"] [then [$string [$map-get $b "kind"]]] [else ""]]]
+    [?if [not [= $kind "contacts"]]
+      [then [$crm-json 422 "{\"error\":\"unknown export kind\"}"]]
+      [else [?let [= $n [$crm-bump "export-seq"]]
+        [$crm-json 202 [$crm-job-json [$concat "x-" [$string [+ $n 1]]] "queued"]]]]]]]
+
+[?def crm-export-status scope=private impure [effects [read] [write] [env]] [returns element] ($job::string)
+  [?if [not [$crm-job-known $job]] [then [$crm-no-job]]
+    [else [$crm-json 200 [$crm-job-json $job [$crm-job-state [$crm-bump [$concat "polls-" $job]]]]]]]]
+
+[?def crm-export-page scope=private pure [returns element] ($page::string)
+  [?if [or [= $page ""] [= $page "1"]]
+    [then [$crm-json 200 "{\"items\":[{\"id\":\"c-1\",\"email\":\"ada@example.test\"},{\"id\":\"c-2\",\"email\":\"grace@example.test\"}]}"]]
+    [else [?if [= $page "2"]
+      [then [$crm-json 200 "{\"items\":[{\"id\":\"c-3\",\"email\":\"linus@example.test\"}]}"]]
+      [else [$crm-json 200 "{\"items\":[]}"]]]]]]
+
+[?def crm-export-file scope=private impure [effects [read] [write] [env]] [returns element] ($job::string $page::string)
+  [?if [not [$crm-job-known $job]] [then [$crm-no-job]]
+    [else [?let [= $_ [$crm-bump [$concat "files-" $job]]]
+      [?if [< [$crm-read-count [$concat "polls-" $job]] 3]
+        [then [$crm-json 409 "{\"error\":\"export not ready\"}"]]
+        [else [$crm-export-page $page]]]]]]]
+
+# crm-export-counts — one counter per job, as a JSON object: {"x-1":3,…}.
+[?def crm-export-counts scope=private impure [effects [read] [env]] [returns string] ($what::string $k::int $n::int)
+  [?if [> $k $n] [then ""]
+    [else [$concat [?if [> $k 1] [then ","] [else ""]]
+            [$concat "\"x-" [$concat [$string $k] [$concat "\":"
+              [$concat [$string [$crm-read-count [$concat $what [$concat "-x-" [$string $k]]]]]
+                [$crm-export-counts $what [+ $k 1] $n]]]]]]]]]
+
+[?http-service on=http port=[$crm-port] name="crm-mock"
+  [bind-host "127.0.0.1"]
+  [block true]
+
+  [resource [get "/__ping__"] [$crm-json 200 "{\"ok\":true}"]]
+
+  [resource [get "/__mints__"]
+    [$crm-json 200 [$concat "{\"north\":" [$concat [$string [$crm-read-count "mint-north"]]
+                     [$concat ",\"south\":" [$concat [$string [$crm-read-count "mint-south"]] "}"]]]]]]
+
+  # The machine grant has no refresh token, by construction (CK-7): a caller
+  # whose token nears expiry re-MINTS. Each client gets its own token.
+  [resource [post "/oauth/token"]
+    [?let [= $who [$crm-client-of $request]]
+      [?if [= $who ""]
+        [then [$crm-json 401 "{\"error\":\"invalid_client\"}"]]
+        [else [?let [= $_ [$crm-bump [$concat "mint-" $who]]]
+          [$crm-json 200 [$concat "{\"access_token\":\"" [$concat $who
+                           "-token\",\"token_type\":\"Bearer\",\"expires_in\":300}"]]]]]]]]
+
+  [resource [get "/v3/contacts"]
+    [?if [not [$crm-token-ok $request]] [then [$crm-unauthorized]]
+      [else [?if [$crm-window-spent] [then [$crm-throttled]]
+        [else [$crm-contacts-page [$crm-query $request "cursor"]]]]]]]
+
+  # 429 with `Retry-After: 2` on the FIRST attempt, then 201. `classify` turns
+  # it into [err code=cx-err:CXER6307 retry-after=2s], which is the only reason
+  # the shipped [?retry] ever sees a 429 at all (CK-8). A contact whose email
+  # carries no `@` is refused 422 FIRST — a vendor's validation answer, which
+  # classifies not retryable, so the kit sends it once (#1472's failing pivot).
+  [resource [post "/v3/contacts"]
+    [?if [not [$crm-token-ok $request]] [then [$crm-unauthorized]]
+      [else [?if [not [$crm-email-ok $request]] [then [$crm-json 422 "{\"error\":\"invalid email\"}"]]
+        [else [?if [< [$crm-bump "post-contacts"] 1]
+          [then [response status=429
+                  [headers [header name="Content-Type" value="application/json"]
+                           [header name="Retry-After" value="2"]]
+                  [body "{\"error\":\"slow down\"}"]]]
+          [else [$crm-json 201 "{\"id\":\"c-9\",\"email\":\"dana@example.test\",\"name\":\"Dana\"}"]]]]]]]]
+
+  [resource [get "/v3/orders"]
+    [?if [not [$crm-token-ok $request]] [then [$crm-unauthorized]]
+      [else [?if [$crm-window-spent] [then [$crm-throttled]]
+        [else [$crm-orders-page [$crm-query $request "page"]]]]]]]
+
+  [resource [get "/v3/audit"]
+    [?if [not [$crm-token-ok $request]] [then [$crm-unauthorized]]
+      [else [?if [$crm-window-spent] [then [$crm-throttled]]
+        [else [$crm-audit-page [$crm-query $request "offset"]]]]]]]
+
+  [resource [get "/v3/events"]
+    [?if [not [$crm-bearer-ok $request]] [then [$crm-unauthorized]]
+      [else [?if [$crm-window-spent] [then [$crm-throttled]]
+        [else [$crm-events-page [$crm-query $request "p"]]]]]]]
+
+  [resource [get "/v3/schema"]
+    [?if [not [$crm-token-ok $request]] [then [$crm-unauthorized]]
+      [else [$crm-json 200 "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"email\":{\"type\":\"string\"},\"name\":{\"type\":\"string\"}}}"]]]]
+
+  [resource [get "/v3/flaky"]
+    [?if [not [$crm-token-ok $request]] [then [$crm-unauthorized]]
+      [else [?if [< [$crm-bump "flaky"] 2]
+        [then [$crm-json 503 "{\"error\":\"unavailable\"}"]]
+        [else [$crm-json 200 "{\"items\":[{\"id\":\"ok\"}]}"]]]]]]
+
+  # THE EXPORT JOB — every route wants the bound bearer, like /v3/events.
+  [resource [post "/v3/exports"]
+    [?if [not [$crm-bearer-ok $request]] [then [$crm-unauthorized]]
+      [else [?if [$crm-window-spent] [then [$crm-throttled]]
+        [else [$crm-export-submit $request]]]]]]
+
+  [resource [get "/v3/exports/status"]
+    [?if [not [$crm-bearer-ok $request]] [then [$crm-unauthorized]]
+      [else [?if [$crm-window-spent] [then [$crm-throttled]]
+        [else [$crm-export-status [$crm-query $request "job"]]]]]]]
+
+  [resource [get "/v3/exports/file"]
+    [?if [not [$crm-bearer-ok $request]] [then [$crm-unauthorized]]
+      [else [?if [$crm-window-spent] [then [$crm-throttled]]
+        [else [$crm-export-file [$crm-query $request "job"] [$crm-query $request "page"]]]]]]]
+
+  [resource [get "/__exports__"]
+    [$crm-json 200 [$concat "{\"submitted\":" [$concat [$string [$crm-read-count "export-seq"]]
+                     [$concat ",\"polls\":{" [$concat [$crm-export-counts "polls" 1 [$crm-read-count "export-seq"]]
+                     [$concat "},\"downloads\":{" [$concat [$crm-export-counts "files" 1 [$crm-read-count "export-seq"]] "}}"]]]]]]]]]

@@ -1,0 +1,32 @@
+# reference/connectors/order-pipeline/scenario/declared.cx — the PRODUCTION
+# binding, READ and never opened (README §2.3, §5.6; connector.md §3.18.6;
+# deployment-topology.md §2.1, §3).
+#
+# deploy/production.cx binds the same three features to other facts: https
+# hosts for crm-rest, another sealed handle for orders-db, and — the one
+# carrier that differs — a SERVED fabric for order-events, which the NATS
+# bridge (deploy/nats-bridge.config.cx) carries to and from a non-CX broker.
+# Opening the bus gateway of that document would dial `xsp://`, and a NATS
+# server is not an in-tree mock, so this reads the two documents and states
+# what they bind: per connector the gateways and their WHERE, and the
+# bridge's routes. Whether the scenario must exercise the bridge itself is the
+# owner's decision (design document flag 7); nothing here decides it.
+
+[?lib 'cx-stdlib/io' as=io]
+
+[?def doc-of scope=private impure [effects [read]] [returns element] ($file::string $head::string)
+  [$first [?for [in $x [$cx:parse [$io:read-file $file]]//*] [where [= [$name $x] $head]] [yield $x]]]]
+
+[?def where-of scope=private pure [returns string] ($g)
+  [?if [$present $g@base-url] [then [$string $g@base-url]]
+    [else [?if [$present $g@fabric] [then [$string $g@fabric]] [else [$concat 'schema=' [$string $g@schema]]]]]]]
+
+[?let [= $d [$doc-of '../deploy/production.cx' 'deployment']]
+      [= $b [$doc-of '../deploy/nats-bridge.config.cx' 'nats-bridge']]
+  [declared deployment=[$string $d@name] booted=false
+    [?splice [?for [in $c $d/runtime/connectors/connector]
+      [yield [?element "connector" [?attr "feature" [$string $c@feature]]
+               [?splice [?for [in $g $c/gateway] [yield [gateway name=[$string $g@name] where=[$where-of $g]]]]]]]]]
+    [bridge fabric=[$string [$first $b/fabric]@url] nats=[$string [$first $b/nats]@url]
+      [?splice [?for [in $r $b/routes/*] [yield [?element [$name $r] [?attr "stream" [$string $r@stream]]
+                                                   [?attr "subject" [$string $r@subject]]]]]]]]]

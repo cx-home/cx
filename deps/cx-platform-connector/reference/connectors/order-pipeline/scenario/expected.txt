@@ -1,0 +1,201 @@
+$ cx tools export ../order-events.feature.cxd   # the agent surface
+tool order-events/approve read-only=false
+  Record one finance decision on an order, as an event on the order subject. Withdrawn by publishing its tombstone.
+tool order-events/withdraw read-only=false
+  Withdraw a recorded finance decision: a tombstone on the same subject, naming the decision it answers.
+tool order-events/publish read-only=false
+  Publish one order event on the order subject. Retracted by publishing its tombstone.
+tool order-events/retract read-only=false
+  Retract a published order event: a tombstone on the same subject, naming the event it answers.
+tool order-events/consume read-only=true
+  Read one order event back from the bus, under the pipeline consumer group.
+exit=0
+
+$ cx ../../orders-db/mock/orders-seed.cx        # the order book, a sqlite file
+[seeded orders='3']
+exit=0
+
+$ cx secrets put HANDLE --deployment ../deploy/sandbox.cx   # each value sealed, from stdin
+[put handle='handle:crm/pipeline/north-client' provider=crm slot=active]
+exit=0
+[put handle='handle:crm/pipeline/north-bearer' provider=crm slot=active]
+exit=0
+[put handle='handle:orders/pipeline/store' provider=orders slot=active]
+exit=0
+
+$ cx publish.cx REGISTRY                         # the three packages sealed, signed, published
+([published package=crm-rest version=1.0.0], [published package=orders-db version=1.0.0], [published package=order-pipeline version=1.0.0])
+exit=0
+
+$ cx flow validate ../order-pipeline.flow.cx --env env.cx   # the ordering, as a document
+[valid steps=7 words='flow step pivot when needs deadline by attempts every escalate' [act name='crm-rest/list-contacts'] [act name='orders-db/list-orders'] [act name='order-events/approve'] [act name='order-events/publish'] [act name='order-events/consume' idempotent=true] [act name='crm-rest/create-contact'] [act name='order-events/publish']]
+exit=0
+
+$ cx install.cx ../deploy/sandbox.cx REGISTRY OUT   # order-pipeline.xap.cx installed under the binding
+[installed deployment=order-pipeline-sandbox features=3]
+exit=0
+
+$ cx host.cx sandbox tenant-north               # the seven steps and the wind-back, through POST /intent
+GET /features  [features [feature name=crm-rest version='1.0.0'] [feature name=orders-db version='1.0.0'] [feature name=order-events version='1.0.0']]
+# run 1 — order o-1, 12000.00: the two reads, the decision, the event and its read-back, the pivot, the committed event
+[ack ok=true verb='crm-rest/list-contacts' actor=agent:pipeline-operator]
+[ack ok=true verb='orders-db/list-orders' actor=agent:pipeline-operator]
+[ack ok=true verb='order-events/approve' actor=agent:pipeline-operator]
+[ack ok=true verb='order-events/publish' actor=agent:pipeline-operator]
+[ack ok=true verb='order-events/consume' actor=agent:pipeline-operator]
+[ack ok=true verb='crm-rest/create-contact' actor=agent:pipeline-operator]
+[ack ok=true verb='order-events/publish' actor=agent:pipeline-operator]
+# run 2 — order o-2, 250.00: the approval skipped (its when=), the pivot refused, the event retracted
+[ack ok=true verb='crm-rest/list-contacts' actor=agent:pipeline-operator]
+[ack ok=true verb='orders-db/list-orders' actor=agent:pipeline-operator]
+[ack ok=true verb='order-events/publish' actor=agent:pipeline-operator]
+[ack ok=true verb='order-events/consume' actor=agent:pipeline-operator]
+[ack ok=false verb='crm-rest/create-contact' reason=apply-error code=cx-err:CXER6307 detail='E_CONNECTOR_REFUSED: the remote system answered 422 — classified by its class (§3.3), so the shipped [?retry] [on …] predicate can read it at all' actor=agent:pipeline-operator]
+[ack ok=true verb='order-events/retract' actor=agent:pipeline-operator]
+GET /surface/order-events  [readout title='Order events' tenant=tenant-north [kv k=events v=5]]
+
+$ cx audit.cx ../deploy/sandbox.cx tenant-north   # the host journal, read after the host exited
+[scenario-audit deployment=order-pipeline-sandbox tenant=tenant-north
+  [acts stream=acts committed=13
+    [act seq=1 verb=crm-rest/list-contacts]
+    [act seq=2 verb=orders-db/list-orders]
+    [act seq=3 verb=order-events/approve order=o-1]
+    [act seq=4 verb=order-events/publish order=o-1 event=placed]
+    [act seq=5 verb=order-events/consume order=o-1 event=placed]
+    [act seq=6 verb=crm-rest/create-contact]
+    [act seq=7 verb=order-events/publish order=o-1 event=committed]
+    [act seq=8 verb=crm-rest/list-contacts]
+    [act seq=9 verb=orders-db/list-orders]
+    [act seq=10 verb=order-events/publish order=o-2 event=placed]
+    [act seq=11 verb=order-events/consume order=o-2 event=placed]
+    [act seq=12 verb=crm-rest/create-contact]
+    [act seq=13 verb=order-events/retract order=o-2 event=placed]
+  ]
+  [bus stream=orders messages=5
+    [message seq=1 subject=cx.orders.approved order=o-1]
+    [message seq=2 subject=cx.orders.placed order=o-1]
+    [message seq=3 subject=cx.orders.committed order=o-1]
+    [message seq=4 subject=cx.orders.placed order=o-2]
+    [message seq=5 subject=cx.orders.placed order=o-2 compensates='4' supersedes=false]
+  ]
+  [audit stream=cx:audit records=31
+    [record n=1 module=secrets action=resolve decision=permit
+      [subject handle:crm/pipeline/north-client]
+    ]
+    [record n=2 module=secrets action=resolve decision=permit
+      [subject handle:crm/pipeline/north-bearer]
+    ]
+    [record n=3 module=secrets action=resolve decision=permit
+      [subject handle:orders/pipeline/store]
+    ]
+    [record n=4 module=secrets action=resolve decision=permit
+      [subject handle:crm/pipeline/north-client]
+    ]
+    [record n=5 module=secrets action=resolve decision=permit
+      [subject handle:crm/pipeline/north-bearer]
+    ]
+    [record n=6 module=secrets action=resolve decision=permit
+      [subject handle:crm/pipeline/north-client]
+    ]
+    [record n=7 module=connector verb=list-contacts tenant=tenant-north kind=http method=GET status='200' attempts='3'
+      [subject http://127.0.0.1:8803/v3/contacts]
+    ]
+    [record n=8 module=secrets action=resolve decision=permit
+      [subject handle:orders/pipeline/store]
+    ]
+    [record n=9 module=secrets action=resolve decision=permit
+      [subject handle:orders/pipeline/store]
+    ]
+    [record n=10 module=secrets action=resolve decision=permit
+      [subject handle:orders/pipeline/store]
+    ]
+    [record n=11 module=connector verb=list-orders tenant=tenant-north kind=db statement=list-orders rows='3' attempts='2'
+      [subject main.orders]
+    ]
+    [record n=12 module=connector verb=approve tenant=tenant-north kind=bus direction=outbound messages='1' attempts='1'
+      [subject file://./var/sandbox/acts/cx.orders.approved]
+    ]
+    [record n=13 module=connector verb=publish tenant=tenant-north kind=bus direction=outbound messages='1' attempts='1'
+      [subject file://./var/sandbox/acts/cx.orders.placed]
+    ]
+    [record n=14 module=connector verb=consume tenant=tenant-north kind=bus direction=inbound messages='2' attempts='2'
+      [subject file://./var/sandbox/acts/cx.orders.*]
+    ]
+    [record n=15 module=secrets action=resolve decision=permit
+      [subject handle:crm/pipeline/north-client]
+    ]
+    [record n=16 module=secrets action=resolve decision=permit
+      [subject handle:crm/pipeline/north-bearer]
+    ]
+    [record n=17 module=connector verb=create-contact tenant=tenant-north kind=http method=POST status='201' attempts='2'
+      [subject http://127.0.0.1:8803/v3/contacts]
+    ]
+    [record n=18 module=connector verb=publish tenant=tenant-north kind=bus direction=outbound messages='1' attempts='1'
+      [subject file://./var/sandbox/acts/cx.orders.committed]
+    ]
+    [record n=19 module=secrets action=resolve decision=permit
+      [subject handle:crm/pipeline/north-client]
+    ]
+    [record n=20 module=secrets action=resolve decision=permit
+      [subject handle:crm/pipeline/north-bearer]
+    ]
+    [record n=21 module=connector verb=list-contacts tenant=tenant-north kind=http method=GET status='200' attempts='3'
+      [subject http://127.0.0.1:8803/v3/contacts]
+    ]
+    [record n=22 module=secrets action=resolve decision=permit
+      [subject handle:orders/pipeline/store]
+    ]
+    [record n=23 module=secrets action=resolve decision=permit
+      [subject handle:orders/pipeline/store]
+    ]
+    [record n=24 module=secrets action=resolve decision=permit
+      [subject handle:orders/pipeline/store]
+    ]
+    [record n=25 module=connector verb=list-orders tenant=tenant-north kind=db statement=list-orders rows='3' attempts='2'
+      [subject main.orders]
+    ]
+    [record n=26 module=connector verb=publish tenant=tenant-north kind=bus direction=outbound messages='1' attempts='1'
+      [subject file://./var/sandbox/acts/cx.orders.placed]
+    ]
+    [record n=27 module=connector verb=consume tenant=tenant-north kind=bus direction=inbound messages='2' attempts='2'
+      [subject file://./var/sandbox/acts/cx.orders.*]
+    ]
+    [record n=28 module=secrets action=resolve decision=permit
+      [subject handle:crm/pipeline/north-client]
+    ]
+    [record n=29 module=secrets action=resolve decision=permit
+      [subject handle:crm/pipeline/north-bearer]
+    ]
+    [record n=30 module=connector verb=create-contact tenant=tenant-north kind=http method=POST status='422' attempts='1'
+      [subject http://127.0.0.1:8803/v3/contacts]
+    ]
+    [record n=31 module=connector verb=retract tenant=tenant-north kind=bus direction=outbound messages='1' attempts='1'
+      [subject file://./var/sandbox/acts/cx.orders.placed]
+    ]
+  ]
+]
+exit=0
+
+$ cx declared.cx                                 # the production binding, read and never opened
+[declared deployment=order-pipeline-production booted=false
+  [connector feature=crm-rest
+    [gateway name=crm-api where=https://crm.example.test]
+    [gateway name=crm-events where=https://events.example.test]
+  ]
+  [connector feature=orders-db
+    [gateway name=order-store where=schema=main]
+  ]
+  [connector feature=order-events
+    [gateway name=order-events where=xsp://fabric.example.test:8450]
+  ]
+  [bridge fabric=xsp://fabric.example.test:8450 nats=tcp://nats.example.test:4222
+    [in stream=orders subject=legacy.orders.>]
+    [out stream=orders subject=cx.orders]
+  ]
+]
+exit=0
+
+$ curl /__mints__                                # the one machine token the CRM minted
+{"north":1,"south":0}
+
+exit=0

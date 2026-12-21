@@ -1,0 +1,275 @@
+[; cx-stdlib/http-client — the HTTP/1.1 CLIENT and message codec, Ring 1.
+
+   THE RING-1 HALF OF HTTP, UNDER A NAME OF ITS OWN (RULED: 1427-e). http
+   SERVES, so the module lives in Ring 2 — but its client verbs and its
+   message codec are pure-or-local, they are what the embed profile packs on
+   their own (`-d cx_no_pack_http_client` takes them out), and saml's
+   metadata fetch and every user program that only CALLS an endpoint need
+   them without reaching for a serving module. The rule 1427-e states is the
+   one applied here: a module lives in the ring of its highest verb, and a
+   pure half a Ring-1 consumer needs becomes its own Ring-1 module. The serve
+   half kept the name and is cx-platform/http.
+
+   The verbs, the natives they forward to and the bytes on the wire are
+   UNCHANGED by the split: this file and stdlib/http.cx are the two halves of
+   one source, each `[?def]` MOVED rather than rewritten, and a program that
+   imported the combined module reads identically once
+   `cx --migrate-namespace` has written `:as http` into its import.
+
+   Bodies forward to native primitives
+   (vcx/code/stdlib_http_notd_cx_no_pack_http_client.v): the network verbs
+   reach the network through cx-platform/net and are gated on the `net`
+   capability (§5) — http-client introduces NO new capability. Under the
+   deny-by-default empty set each network effect point raises
+   cx-err:CXER0271. Message construction + introspection
+   (status/ok/header/headers/has-body/body-*) are PURE and capability-free
+   (§3.4).
+
+   The trailing $opts::map {} is a DEFAULTED positional parameter
+   (grammar.ebnf [153b]: a bare space-separated VALUE after the type), so
+   [$http:get $url] == [$http:get $url {}] and the bundled stub arities
+   are preserved exactly.
+
+   ERROR BAND: both halves share cx-err:CXER4525–CXER4543 (E_HTTP_*), owned
+   by the http spec — one wire, one band (governance §9.6).
+
+   NOTE: this const (vcx/code/stdlib_bundle.v stdlib_src_http_client) and
+   stdlib/http-client.cx are the same source — edit both. ]
+
+[; §3.1 client construction (PURE — no net at construction) ]
+[?def client scope=public impure [returns element] ($opts::map {})    [$http-client $opts]]
+[?def close  scope=public impure [returns null]    ($handle::element) [$http-close $handle]]
+
+[; §3.2 one-shot verbs (URL-first; trailing $opts::map {} defaulted) ]
+[?def get     scope=public impure [returns element] ($url::string $opts::map {})        [$http-get $url $opts]]
+[?def post    scope=public impure [returns element] ($url::string $body $opts::map {})  [$http-post $url $body $opts]]
+[?def put     scope=public impure [returns element] ($url::string $body $opts::map {})  [$http-put $url $body $opts]]
+[?def del     scope=public impure [returns element] ($url::string $opts::map {})        [$http-del $url $opts]]
+[?def patch   scope=public impure [returns element] ($url::string $body $opts::map {})  [$http-patch $url $body $opts]]
+[?def head    scope=public impure [returns element] ($url::string $opts::map {})        [$http-head $url $opts]]
+[?def options scope=public impure [returns element] ($url::string $opts::map {})        [$http-options $url $opts]]
+[?def request scope=public impure [returns element] ($method::string $url::string $opts::map {}) [$http-request $method $url $opts]]
+
+[; §3.3 connection reuse — issue through a client ]
+[?def send scope=public impure [returns element] ($client::element $req::element) [$http-send $client $req]]
+
+[; §3.4 message introspection (PURE) ]
+[?def status         scope=public pure [returns int]                ($resp::element)            [$http-status $resp]]
+[?def ok             scope=public pure [returns bool]               ($resp::element)            [$http-ok $resp]]
+[?def header         scope=public pure [returns element]            ($msg::element $name::string) [$http-header $msg $name]]
+[?def headers        scope=public pure [returns [sequence element]] ($msg::element)            [$http-headers $msg]]
+[?def headers-named  scope=public pure [returns [sequence element]] ($msg::element $name::string) [$http-headers-named $msg $name]]
+[?def has-body       scope=public pure [returns bool]               ($msg::element)            [$http-has-body $msg]]
+[?def body-bytes     scope=public pure [returns bytes]              ($msg::element)            [$http-body-bytes $msg]]
+[?def body-bytes-wire scope=public pure [returns bytes]             ($msg::element)            [$http-body-bytes-wire $msg]]
+[?def body-text      scope=public pure [returns string]             ($msg::element)            [$http-body-text $msg]]
+
+[; §3.6 SSE / streaming — the CLIENT read side (the server push side is cx-platform/http) ]
+[; §3.7 the WebSocket upgrade — the client dial, the two PURE decisions and the
+   held-open connection (RULED: 1461-a). ws-accept is the serving half's and
+   lives in cx-platform/http; every other ws- def is here, in the same module
+   and the same pack as sse-connect, whose shape §3.7 says it follows. ]
+[?def ws-connect     scope=public impure [returns element]            ($url::string $opts::map {})                        [$http-ws-connect $url $opts]]
+[?def ws-handshake   scope=public pure   [returns element]            ($request::element $opts::map {})                   [$http-ws-handshake $request $opts]]
+[?def ws-confirm     scope=public pure   [returns element]            ($key::string $response::element $opts::map {})     [$http-ws-confirm $key $response $opts]]
+[?def ws-send        scope=public impure [returns null]               ($conn::element $message::element)                  [$http-ws-send $conn $message]]
+[?def ws-messages    scope=public impure [returns [iterator element]] ($conn::element)                                    [$http-ws-messages $conn]]
+[?def ws-ping        scope=public impure [returns null]               ($conn::element $data::string '')                   [$http-ws-ping $conn $data]]
+[?def ws-close       scope=public impure [returns null]               ($conn::element $code::int 1000 $reason::string '') [$http-ws-close $conn $code $reason]]
+[?def ws-open        scope=public pure   [returns bool]               ($conn::element)                                    [$http-ws-open $conn]]
+[?def ws-subprotocol scope=public pure   [returns element]            ($conn::element)                                    [$http-ws-subprotocol $conn]]
+[?def ws-state       scope=public impure [returns element]            ($conn::element)                                    [$http-ws-state $conn]]
+
+[?def sse-connect   scope=public impure [returns element]            ($url::string $opts::map {})       [$http-sse-connect $url $opts]]
+[?def sse-events    scope=public impure [returns [iterator element]] ($source::element)                 [$http-sse-events $source]]
+[?def source-open   scope=public pure   [returns bool]               ($source::element)                 [$http-source-open $source]]
+[?def last-event-id scope=public pure   [returns element]            ($source::element)                 [$http-last-event-id $source]]
+[?def sse-state     scope=public impure [returns element]            ($source::element)                 [$http-sse-state $source]]
+
+[; co-located docs (seeded — refine in place). ]
+[module-doc name=http-client
+  [scope """HTTP/1.1 request/response semantics from the CLIENT side, plus the message codec both halves of HTTP share: method verbs, headers, materialized bodies, redirects, content decoding, connection pooling, and the Server-Sent Events read side. Built on the `cx-platform/net` transport; network operations are gated by the `net` capability — http-client adds no capability of its own, and message construction and introspection are pure. A non-2xx status is a value that flows, not a fault. The serving half is `cx-platform/http`."""]]
+[fn-doc name=client scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Construct an `[http-client]` that pools connections under shared config — no network access yet."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:client]"""] [expect """[http-client state=open on-close='http/close']"""]]
+]
+[fn-doc name=close scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Close a client, server, or exchange handle, releasing its pooled sockets — idempotent."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:close [$http:client]]"""] [expect """null"""]]
+]
+[fn-doc name=get scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Issue a one-shot GET to a URL and return the `[response]`."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:get 'http://example.com/']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=post scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Issue a one-shot POST with a body to a URL and return the `[response]`."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:post 'http://example.com/' 'payload']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=put scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Issue a one-shot PUT with a body to a URL and return the `[response]`."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:put 'http://example.com/' 'payload']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=del scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Issue a one-shot DELETE to a URL and return the `[response]`."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:del 'http://example.com/']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=patch scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Issue a one-shot PATCH with a body to a URL and return the `[response]`."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:patch 'http://example.com/' 'payload']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=head scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Issue a one-shot HEAD to a URL and return the bodyless `[response]`."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:head 'http://example.com/']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=options scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Issue a one-shot OPTIONS to a URL and return the `[response]`."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:options 'http://example.com/']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=request scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Issue a one-shot request with an arbitrary method (including custom methods with bodies)."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:request 'PURGE' 'http://example.com/']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=send scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Issue a built `[request]` through a pooled client and return its `[response]` — concurrency-safe."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:send [$http:client] [request method="GET" url="http://h/"]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=status scope=public purity=pure
+  [sig """-> int"""]
+  [summary """Return the HTTP status code of a response."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:status [response status=200]]"""] [expect """200"""]]
+]
+[fn-doc name=ok scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Report whether a response status is in the 200–299 success range."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:ok [response status=200]]"""] [expect """true"""]]
+]
+[fn-doc name=header scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Return the first header matching a name (case-insensitive), or absence if none."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:header [response status=200 [headers [header name="Content-Type" value="application/json"]]] 'content-type']"""] [expect """[header name=Content-Type value='application/json']"""]]
+]
+[fn-doc name=headers scope=public purity=pure
+  [sig """-> [sequence element]"""]
+  [summary """Return all headers in receive order, duplicates preserved."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:headers [response status=200 [headers [header name="A" value="1"] [header name="B" value="c"]]]]"""] [expect """([header name=A value='1'], [header name=B value=c])"""]]
+]
+[fn-doc name=headers-named scope=public purity=pure
+  [sig """-> [sequence element]"""]
+  [summary """Return all headers matching a name (case-insensitive) in receive order."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:headers-named [response status=200 [headers [header name="Set-Cookie" value="a"] [header name="Set-Cookie" value="b"]]] 'set-cookie']"""] [expect """([header name=Set-Cookie value=a], [header name=Set-Cookie value=b])"""]]
+]
+[fn-doc name=has-body scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Report whether a message structurally frames a body, distinguishing absent from empty."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:has-body [response status=200 [body 'hi']]]"""] [expect """true"""]]
+]
+[fn-doc name=body-bytes scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Return the message body octets, decoded if auto-decompress applied — total, empty if no body."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:body-bytes [response status=200 [body 'hi']]]"""] [expect """0x6869::bytes"""]]
+]
+[fn-doc name=body-bytes-wire scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Return the original on-the-wire body octets before any decompression."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:body-bytes-wire [response status=200 [body 'gz']]]"""] [expect """0x677a::bytes"""]]
+]
+[fn-doc name=body-text scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Decode the body to text using the Content-Type charset (default UTF-8)."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:body-text [response status=200 [body 'hello']]]"""] [expect """hello"""]]
+]
+[fn-doc name=sse-connect scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Open a streaming GET and return an `[sse-source]` read handle on a 2xx event stream."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:sse-connect "http://idp.test/stream" {}]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=sse-events scope=public purity=impure
+  [sig """-> [iterator element]"""]
+  [summary """Yield parsed `[event]`s from a source in arrival order as a single-use iterator."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:sse-events [sse-source open=true]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=source-open scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Report whether an SSE read source is still open."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:source-open [sse-source open=false]]"""] [expect """false"""]]
+]
+[fn-doc name=last-event-id scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Return the last received event id from a source, or absence if none."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:last-event-id [sse-source last-event-id="42"]]"""] [expect """'42'"""]]
+]
+[fn-doc name=sse-state scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Read a source's live state off its connection: `[sse-state open=<bool> heartbeats=<n> last-event-id=<id>]` -- whether the stream is still open, how many heartbeat (comment-only) frames it has consumed since connect, and the id of the last event delivered (absent when none). It tells the ends of a drained `[?receive]` apart: a clean close, a heartbeat-only window and a silent one."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:sse-state [sse-source open=true]]"""] [expect """[sse-state open=false heartbeats=0]"""]]
+]
+
+[fn-doc name=ws-connect scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Dial ws:// or wss:// over net's existing TCP/TLS surface, mint the key, issue the upgrade GET and hand the answer to ws-confirm; a 3xx is refused and never followed, and on any failure the socket is closed rather than leaked."""]]
+[fn-doc name=ws-handshake scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The SERVER's decision over a received request: the 101 it would write with the derived Sec-WebSocket-Accept, or the refusal whose http code the 400 or 426 is built from."""]]
+[fn-doc name=ws-confirm scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The CLIENT's decision over the key it sent and the response it got: the negotiated subprotocol, the absence channel when none was selected, a response VALUE for a non-101 that is not a redirect, or a refusal."""]]
+[fn-doc name=ws-send scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Fragment a message at the connection's frame bound, mask each frame when this end is the client, and write them in order; a text payload that is not valid UTF-8 refuses before a single octet is written."""]]
+[fn-doc name=ws-messages scope=public purity=impure
+  [sig """-> [iterator element]"""]
+  [summary """The live single-use iterator of assembled messages in arrival order; Ping and Pong are consumed and answered automatically and a Close ends the walk, so clean end-of-stream is absence."""]]
+[fn-doc name=ws-ping scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Write one Ping carrying at most 125 octets of application data, which is what makes a heartbeat measurable rather than merely present."""]]
+[fn-doc name=ws-close scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Write the Close and drain; idempotent, which is what makes it safe as the exit of a with-open scope."""]]
+[fn-doc name=ws-open scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Whether the connection handle is still open — a pure accessor that opens nothing and reads no socket."""]]
+[fn-doc name=ws-subprotocol scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The subprotocol this connection negotiated, or the absence channel when the server selected none."""]]
+[fn-doc name=ws-state scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Read a connection's live state: `[ws-state open=<bool> close=<code> heartbeats=<n>]` -- whether it is open, the peer's Close code (absent before a Close), and how many pings and pongs it has consumed since connect. It tells the ends of a drained `[?receive]` apart."""]
+  [example [code """[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-state [ws-conn open=true]]"""] [expect """[ws-state open=false heartbeats=0]"""]]
+]

@@ -1,0 +1,3 @@
+[flow name="store-field"
+  [args [order::string]]
+  [step name="note" pivot=true [do 'shop/note-store' [order $args/order] [store "mem-note"]]]]

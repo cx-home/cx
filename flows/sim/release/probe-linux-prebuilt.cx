@@ -1,0 +1,54 @@
+# flows/sim/release/probe-linux-prebuilt.cx — case F-linux-prebuilt of cases.cxd (https://github.com/cx-home/cx-private/issues/2144
+# item 4). The linux container build (V, cx with PGO, the four profiles, serially) is most of a cut; at the cut it was built at
+# the local tag before GO and added after the flow by hand (LINUX=no + the same tarballs and one SHA256SUMS.txt).
+# GREEN: ci/release-package's linux step takes a prebuilt set (RELEASE_LINUX_PREBUILT=<dir>, written by release_linux.cx with
+#        its record linux-set.txt: tag, commit, release state, the sha256 of every tarball) — (ok) a set of the tagged commit,
+#        stamped release, every sum right: the flat tarballs land in dist/public/ and the nested one in dist/; refused, each
+#        named, and nothing copied: (commit) a set of another commit; (sum) a tarball whose bytes are not its record's;
+#        (dev) a set stamped dev; (none) a dir with no linux-set.txt.
+# RED on 407b603aa9: no rel-linux-prebuilt in flows/ci-acts.cx. Scratch dirs under /tmp, left for the OS.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def j scope=private pure [returns string] ($ps) [$strings:join $ps '']]
+[?const DRIVE "[?lib './flows/ci-acts.cx' as=ci]\n[?lib 'cx-stdlib/env' as=env]\n[$ci:rel-linux-prebuilt [$env:var-or-default 'SET' ''] 'v9.9.9']\n"]
+[?def sh scope=private impure ($d $s) [$process:run ('bash', '-c', $s) cwd=$d env={GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', PATH: [$env:var-or-default 'PATH' '']} timeout-ms=60000]]
+[?def root scope=private impure [returns string] ()
+  [?let [= $d [$strings:trim [$string [$process:run ('mktemp', '-d', '/tmp/lxpre.XXXXXX') timeout-ms=10000]@stdout]]]
+        [= $_m [?for [in $x ('/flows', '/dist/public', '/set')] [yield [$io:make-dirs [$j ($d, $x)]]]]]
+        [= $_a [$io:write-file [$j ($d, '/flows/ci-acts.cx')] [$io:read-file 'flows/ci-acts.cx']]]
+        [= $_c [$io:write-file [$j ($d, '/drive.cx')] DRIVE]]
+        [= $_i [$io:write-file [$j ($d, '/.gitignore')] "dist/\nset/\ndrive.cx\n"]]
+        [= $_g [$sh $d 'git init -q . && git -c user.name=t -c user.email=t@t add -A && git -c user.name=t -c user.email=t@t commit -q -m root && git -c user.name=t -c user.email=t@t tag -a v9.9.9 -m t']]
+    $d]]
+# the set: the three tarballs and the record (commit / release as given; sums over the bytes written, then $tamper appended to one)
+[?def make-set scope=private impure ($d $commit $rel $tamper $record)
+  [?let [= $s [$j ($d, '/set')]]
+        [= $_f [?for [in $f ('public/cx-linux-arm64.tar.gz', 'public/cx-cli-linux-arm64.tar.gz', 'cx-v9.9.9-linux-arm64.tar.gz')]
+                 [yield [?let [= $_m [$io:make-dirs [$j ($s, '/public')]]] [$io:write-file [$j ($s, '/', $f)] [$j ('bytes of ', $f)]]]]]]
+        [= $sums [$strings:trim [$string [$sh $s 'shasum -a 256 public/cx-linux-arm64.tar.gz public/cx-cli-linux-arm64.tar.gz cx-v9.9.9-linux-arm64.tar.gz']@stdout]]]
+        [= $_r [?if $record [then [$io:write-file [$j ($s, '/linux-set.txt')]
+                                     [$j ("tag v9.9.9\ncommit ", $commit, "\nrelease ", $rel, "\n", [$strings:join [?to-sequence [?for [in $l [$strings:split $sums "\n"]] [yield [$j ('sha256 ', $l)]]]] "\n"], "\n")]]]
+                 [else null]]]
+        [= $_t [?if [= $tamper ''] [then null] [else [$io:append-file [$j ($s, '/public/cx-cli-linux-arm64.tar.gz')] $tamper]]]]
+    $s]]
+[?def run-case scope=private impure [returns string] ($name $commit-of $rel $tamper $record)
+  [?let [= $d [$root]]
+        [= $head [$strings:trim [$string [$sh $d 'git rev-parse HEAD']@stdout]]]
+        [= $s [$make-set $d [?if [= $commit-of 'head'] [then $head] [else '0123456789abcdef0123456789abcdef01234567']] $rel $tamper $record]]
+        [= $r [$process:run ([$env:executable-path], '--allow-all', 'drive.cx') cwd=$d env={SET: $s, PATH: [$env:var-or-default 'PATH' ''], HOME: [$env:var-or-default 'HOME' '']} timeout-ms=120000]]
+        [= $o [$j ([$string $r@stdout], [$string $r@stderr])]]
+        [= $why [?if [$strings:contains $o 'commit'] [then 'commit'] [else [?if [$strings:contains $o 'sha256'] [then 'sum'] [else [?if [$strings:contains $o 'stamped'] [then 'dev']
+                  [else [?if [$strings:contains $o 'linux-set.txt'] [then 'record'] [else '-']]]]]]]]]
+        [= $copied [and [$io:is-file [$j ($d, '/dist/public/cx-linux-arm64.tar.gz')]] [$io:is-file [$j ($d, '/dist/public/cx-cli-linux-arm64.tar.gz')]]
+                        [$io:is-file [$j ($d, '/dist/cx-v9.9.9-linux-arm64.tar.gz')]]]]
+        [= $any [or [$io:is-file [$j ($d, '/dist/public/cx-linux-arm64.tar.gz')]] [$io:is-file [$j ($d, '/dist/cx-v9.9.9-linux-arm64.tar.gz')]]]]
+    [$j ('[', $name, ' ok=', [$string [$strings:contains $o '[linux-prebuilt ']], ' copied=', [$string $copied], ' any=', [$string $any],
+         [?if [$strings:contains $o 'cx-err:'] [then [$j (' refused=', $why)]] [else '']], ']')]]]
+
+[?let [= $facts [$strings:join ([$run-case 'ok' 'head' 'release' '' true], [$run-case 'commit' 'other' 'release' '' true],
+                                 [$run-case 'sum' 'head' 'release' 'x' true], [$run-case 'dev' 'head' 'dev' '' true],
+                                 [$run-case 'none' 'head' 'release' '' false]) ' ']]
+  [?let [= $_o [$io:write-line [$env:stdout] $facts]] $facts]]

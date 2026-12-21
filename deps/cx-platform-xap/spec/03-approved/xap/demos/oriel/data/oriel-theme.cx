@@ -1,0 +1,192 @@
+[; spec/03-approved/xap/demos/oriel/data/oriel-theme.cx — ORIEL's token theme (#787 P0-12, P0-33).
+
+   A theme is an ORDINARY content-addressed store document. A rebrand is a doc
+   put and a binding change: no code moves, because there is no code — the
+   emitter never emits an inline `style=`, so every visual decision on every
+   surface resolves through this file.
+
+   WHAT CHANGED FROM `cx:base`, AND WHY. W1's theme was a CONSOLE palette: a
+   cool grey ground, one blue accent, a system font stack, 13px text and a 4px
+   rhythm. It was right for an order book and it is wrong for a shop, in ways
+   that are worth naming because each one is a token rather than an opinion
+   about CSS:
+
+     TYPE. Two self-hosted families instead of a system stack. Inter (SIL OFL
+     1.1) for everything you read, Fraunces (SIL OFL 1.1) for the things you
+     read first. A system stack is the right choice for software that should
+     look native to the machine; a store is a place, and a place has a voice.
+
+     SCALE. 15px base instead of 13px, and a display scale that goes up to
+     40px. Console density is a virtue when you are scanning 200 rows and a
+     defect when you are deciding whether to spend $128.
+
+     GROUND. A warm off-white rather than a cool grey, so the product art —
+     which carries its own washes — sits on the page instead of on a screen.
+
+     ACCENT. Blue, by owner ruling 2026-08-18. The argument for the green it
+     replaced was that blue is the colour of a link and of every admin panel
+     ever made, and the accent has to read as "this is the button that spends
+     money" — a real argument, and not the owner's. Recorded rather than
+     silently dropped, because a theme document is where a rebrand is argued.
+
+     THE BUTTON HAS NO COLOUR OF ITS OWN. It is `--cx-accent`, which is why
+     changing it here changes it there, and why the checkout button, the facet
+     ticks, the basket badge and the done steps moved with it — they were all
+     saying "accent" and now accent is blue. That is the token system working,
+     not a side effect: one decision, written once, resolved everywhere.
+
+   THE FONT FILES ARE PART OF THE THEME, not part of the emitter. `[font …]`
+   entries below become the stylesheet's `@font-face` blocks. Self-hosted, no
+   CDN, served from this deployment's own origin under `font-src 'self'` — a
+   font request to a third party is a request that tells the third party what
+   a customer is shopping for. ]
+
+[ux:theme oriel level=platform
+
+  [; ── the families ────────────────────────────────────────────────────────
+     Variable fonts, one file each, latin and latin-ext. `display=swap` so the
+     store is readable before the fonts arrive rather than after: a shop that
+     shows nothing for 400 ms is a shop with a blank page in it. ]
+  [font family="Inter" src="/static/font/Inter-Variable.woff2"
+        weight="100 900" style=normal display=swap]
+  [font family="Fraunces" src="/static/font/Fraunces-latin.woff2"
+        weight="300 800" style=normal display=swap
+        unicode-range="U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+2074, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD"]
+  [font family="Fraunces" src="/static/font/Fraunces-latin-ext.woff2"
+        weight="300 800" style=normal display=swap
+        unicode-range="U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF"]
+
+  [; ── palettes (P0-104) ────────────────────────────────────────────────────
+     Warm paper, one deep accent, and text at four weights of emphasis — twice.
+     A palette is a NAMED REALIZATION of the same token set under a scheme
+     condition; the light one is the default `:root`, the dark one rides
+     `prefers-color-scheme: dark`, and nothing outside this file knows there
+     are two, because every rule everywhere still says `var(--cx-…)`.
+
+     THE DARK SET IS WARM INK, NOT INVERTED PAPER. Inverting warm paper makes
+     cold blue-black; this set keeps the store's temperature: grounds stay
+     yellow-warm at low lightness, text is unbleached linen rather than white
+     (pure white on near-black shimmers), and the product art keeps its own
+     washes — the media well simply deepens. The accent FLIPS POLARITY: a deep
+     navy button on dark ground disappears, so the accent lightens and its
+     label darkens, and `accent-sunk` (the pressed state) goes LIGHTER still —
+     on a dark ground, pressure reads as brightening. Tones keep their hue and
+     swap their weight: dark washes under light text. Shadows are palette
+     entries for the same reason: on paper a shadow is grey, on ink it is
+     black or it is invisible.
+
+     A tone is a MEANING. `[ux:badge tone=danger]` says "this is bad", and what
+     bad looks like is decided here and nowhere else — which is what lets the
+     terminal renderer map the same tone to an SGR parameter instead. ]
+  [palette scheme=light default=true
+    [token name=bg            value="#faf8f5"]
+    [token name=surface       value="#ffffff"]
+    [token name=surface-sunk  value="#f5f2ed"]
+    [token name=surface-raise value="#ffffff"]
+    [token name=fg            value="#191712"]
+    [token name=fg-muted      value="#5f5a51"]
+    [token name=fg-subtle     value="#8d867a"]
+    [token name=fg-inverse    value="#faf8f5"]
+    [token name=border        value="#e8e3da"]
+    [token name=border-strong value="#d2cabd"]
+    [token name=accent        value="#1a4f8a"]
+    [token name=accent-fg     value="#ffffff"]
+    [token name=accent-sunk   value="#123a68"]
+    [token name=accent-wash   value="#e6eef7"]
+    [token name=focus-ring    value="#b98b3d"]
+    [token name=row-hover     value="#f5f2ed"]
+    [token name=price         value="#7a2e12"]
+    [token name=star          value="#c98a24"]
+    [token name=star-empty    value="#ded6c8"]
+    [token name=tone-ok         value="#e4f0e8"]
+    [token name=tone-ok-fg      value="#1c5c3b"]
+    [token name=tone-warn       value="#fbf0dd"]
+    [token name=tone-warn-fg    value="#8a5a12"]
+    [token name=tone-danger     value="#fbe6e2"]
+    [token name=tone-danger-fg  value="#a63421"]
+    [token name=tone-info       value="#e5eef4"]
+    [token name=tone-info-fg    value="#255a78"]
+    [token name=tone-neutral    value="#efece6"]
+    [token name=tone-neutral-fg value="#5f5a51"]
+    [token name=shadow-card  value="0 1px 2px rgb(25 23 18 / 0.04), 0 2px 8px rgb(25 23 18 / 0.05)"]
+    [token name=shadow-lift  value="0 2px 6px rgb(25 23 18 / 0.07), 0 12px 28px rgb(25 23 18 / 0.09)"]]
+  [palette scheme=dark
+    [token name=bg            value="#16130e"]
+    [token name=surface       value="#1f1b14"]
+    [token name=surface-sunk  value="#110f0a"]
+    [token name=surface-raise value="#282318"]
+    [token name=fg            value="#ece7dc"]
+    [token name=fg-muted      value="#b0a795"]
+    [token name=fg-subtle     value="#857c6b"]
+    [token name=fg-inverse    value="#191712"]
+    [token name=border        value="#363023"]
+    [token name=border-strong value="#4d4634"]
+    [token name=accent        value="#7fb0e6"]
+    [token name=accent-fg     value="#0f1d2e"]
+    [token name=accent-sunk   value="#9cc4f0"]
+    [token name=accent-wash   value="#1e2b3c"]
+    [token name=focus-ring    value="#d2a24c"]
+    [token name=row-hover     value="#221d14"]
+    [token name=price         value="#e59b70"]
+    [token name=star          value="#e2ab4a"]
+    [token name=star-empty    value="#453e2e"]
+    [token name=tone-ok         value="#1e3a29"]
+    [token name=tone-ok-fg      value="#93d6ae"]
+    [token name=tone-warn       value="#3d3013"]
+    [token name=tone-warn-fg    value="#e5bd66"]
+    [token name=tone-danger     value="#421f17"]
+    [token name=tone-danger-fg  value="#f29a86"]
+    [token name=tone-info       value="#1b3040"]
+    [token name=tone-info-fg    value="#8ec3e3"]
+    [token name=tone-neutral    value="#2b261d"]
+    [token name=tone-neutral-fg value="#b0a795"]
+    [token name=shadow-card  value="0 1px 2px rgb(0 0 0 / 0.35), 0 2px 8px rgb(0 0 0 / 0.4)"]
+    [token name=shadow-lift  value="0 2px 6px rgb(0 0 0 / 0.45), 0 12px 28px rgb(0 0 0 / 0.55)"]]
+
+  [; ── type ─────────────────────────────────────────────────────────────── ]
+  [token name=font-body    value="Inter, system-ui, -apple-system, Segoe UI, Roboto, sans-serif"]
+  [token name=font-heading value="Fraunces, Iowan Old Style, Georgia, serif"]
+  [token name=font-mono    value="ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"]
+  [token name=text-micro   value="11px"]
+  [token name=text-small   value="13px"]
+  [token name=text-base    value="15px"]
+  [token name=text-lead    value="17px"]
+  [token name=text-title   value="21px"]
+  [token name=text-display value="28px"]
+  [; one declaration per token: a duplicate lowered twice and the LAST won
+     silently, which is exactly the ambiguity a studio must not edit into. ]
+  [token name=text-hero    value="40px"]
+  [token name=leading      value="1.55"]
+  [token name=leading-tight value="1.2"]
+  [token name=tracking-cap value="0.07em"]
+  [token name=tracking-display value="-0.015em"]
+  [token name=weight-normal value="400"]
+  [token name=weight-medium value="500"]
+  [token name=weight-bold   value="600"]
+  [token name=weight-heavy  value="700"]
+
+  [; ── space and shape ──────────────────────────────────────────────────────
+     A 4px rhythm, with more of it than the console theme had. Density is a
+     token decision, which is why loosening the whole store is an edit here. ]
+  [token name=space-1      value="2px"]
+  [token name=space-2      value="4px"]
+  [token name=space-3      value="8px"]
+  [token name=space-4      value="14px"]
+  [token name=space-5      value="22px"]
+  [token name=space-6      value="34px"]
+  [token name=space-7      value="52px"]
+  [token name=space-8      value="84px"]
+  [token name=radius       value="10px"]
+  [token name=radius-sm    value="6px"]
+  [token name=radius-lg    value="18px"]
+  [token name=radius-pill  value="999px"]
+  [token name=border-width value="1px"]
+  [token name=label-width  value="9rem"]
+  [token name=control-width value="22rem"]
+  [token name=page-width   value="1220px"]
+  [token name=aside-width  value="392px"]
+  [token name=grid-min     value="228px"]
+  [token name=grid-gap     value="22px"]
+  [token name=media-ratio  value="1/1"]
+  [token name=media-thumb  value="72px"]
+  [token name=line-gap     value="16px"]]

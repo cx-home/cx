@@ -1,0 +1,184 @@
+[# Section 18e — SQL tools over a cx store (cx-private#2122). The operator, 2026-12-05:
+   "That is too hidden for this store capability. We need it in the main documentation for
+   store. This is what allows cx store to integrate with existing SQL tooling, processes,
+   and reporting in an organization."
+
+   Every command and query was run against the store repository's sample
+   (examples/cxstore/pgwire-sample: run.sh, run-ssl.sh) on loopback with psql. The figures
+   under "What to expect" are rounded from the report card's rows st93-pgwire-joins
+   (four joins, 0.045-0.067x PostgreSQL's time, 0.66-0.84x its peak memory),
+   st101-pgwire-catalog (a new connection's first statement, 0.086-0.088 s),
+   st112-pgwire-key-seek (0.041-0.056 s) and st101 / st107 (server memory 101-140 MB).
+   The answer of an aggregate over no rows is stated in the store specification, 6.6.
+   File extension .cxd — data-only source. #]
+
+[section id=sql-tools group='The platform group' n='18e' title='SQL tools over a cx store'
+
+  [intro
+    """A cx store answers SQL. DBeaver, psql, a BI tool or any PostgreSQL driver connects
+       to it the way it connects to a PostgreSQL database, and queries the live data. That
+       is what lets a cx store fit into the SQL tooling, processes and reporting your
+       organisation already has."""]
+  [body
+    """Nothing is exported or copied: the tool reads the store itself. Each SQL user is
+       tied to a store identity, so the access grants that apply everywhere else in the
+       store apply here too."""]
+
+  [child id=sql-tools-connect n='18e.1' title='Connect in five minutes'
+    [body
+      """The store repository carries a small sample: 60 customers, 40 products and 320
+         orders. Start it:"""]
+    [example lang=sh check=none
+      """$ cd examples/cxstore/pgwire-sample
+         $ export CX_PGSAMPLE_PASSWORD='pick-a-password'
+         $ sh run.sh"""]
+    [body
+      """It serves on this machine only, with one read-only user, and prints the connection
+         fields. Ctrl-C stops it."""]
+    [body
+      """**DBeaver.** *Database → New Database Connection → PostgreSQL*, the stock driver,
+         default settings:"""]
+    [table
+      [tr [th 'Field'] [th 'Value']]
+      [tr [td 'Host'] [td '`127.0.0.1`']]
+      [tr [td 'Port'] [td '`55432`']]
+      [tr [td 'Database'] [td '`sample`']]
+      [tr [td 'Username'] [td '`reader`']]
+      [tr [td 'Password'] [td 'the one you picked']]]
+    [body
+      """The navigator lists the three tables and their columns, and a table's Data tab
+         shows its rows."""]
+    [body
+      """**psql.**"""]
+    [example lang=sh check=none
+      """$ PGPASSWORD="$CX_PGSAMPLE_PASSWORD" psql "host=127.0.0.1 port=55432 dbname=sample user=reader sslmode=disable"
+         """]
+    [body
+      """Three queries to try, in the SQL editor or psql. A count:"""]
+    [example lang=sql check=none
+      """SELECT count(*) FROM orders;"""]
+    [output
+      """ count
+-------
+   320"""]
+    [body
+      """A GROUP BY:"""]
+    [example lang=sql check=none
+      """SELECT region, count(*) AS n, sum(total) AS revenue
+         FROM orders GROUP BY region ORDER BY revenue DESC;"""]
+    [output
+      """ region | n  |   revenue
+--------+----+-------------
+ west   | 80 | 14157.60000
+ east   | 80 | 13437.60000
+ south  | 80 | 12077.60000
+ north  | 80 | 10877.60000"""]
+    [body
+      """A join:"""]
+    [example lang=sql check=none
+      """SELECT o.id, c.name, o.sku, o.total
+         FROM orders o JOIN customers c ON c.id = o.customer_id
+         WHERE o.id <= 3 ORDER BY o.id;"""]
+    [output
+      """ id |    name    |   sku    |   total
+----+------------+----------+-----------
+  1 | Ivo Park   | SKU-1012 | 151.98000
+  2 | Fay Quinn  | SKU-1023 | 116.97000
+  3 | Cleo Rossi | SKU-1034 | 367.96000"""]]
+
+  [child id=sql-tools-ssl n='18e.2' title='Connect over SSL'
+    [body
+      """Stop `run.sh` and start the same sample with SSL. The first run makes a
+         self-signed certificate."""]
+    [example lang=sh check=none
+      """$ sh run-ssl.sh"""]
+    [body
+      """**DBeaver.** The same connection. On the **SSL** tab, tick **Use SSL** and set
+         **SSL mode** to `require`."""]
+    [body
+      """**psql.**"""]
+    [example lang=sh check=none
+      """$ PGPASSWORD="$CX_PGSAMPLE_PASSWORD" psql "host=127.0.0.1 port=55432 dbname=sample user=reader sslmode=require" -c '\conninfo'"""]
+    [output
+      """You are connected to database "sample" as user "reader" on host "127.0.0.1" at port "55432".
+SSL connection (protocol: TLSv1.3, cipher: TLS_AES_256_GCM_SHA384, compression: off)"""]
+    [body
+      """To have the client check the certificate as well, use SSL mode `verify-full` with
+         `sample-data/tls/cert.pem` as the root certificate. The queries give the same
+         answers."""]]
+
+  [child id=sql-tools-own n='18e.3' title='Turn it on for your own store'
+    [body
+      """SQL access is off until you ask for it. Add three things to the store service's
+         configuration: the listener, a user, and that user's grant. This is the sample's:"""]
+    [example lang=cx check=none
+      """[xsp enabled=true addr="127.0.0.1:55481"
+           [identity did="did:key:z6Mkia…" seed-env="CX_PGSAMPLE_XSP_SEED"]
+           [grants [grant did="did:key:z6MkpgSampleReader…" caps="read"]]]
+         [pgwire enabled=true addr="127.0.0.1:55432" auth=scram-sha-256
+           [user name=reader password-env=CX_PGSAMPLE_PASSWORD principal="did:key:z6MkpgSampleReader…"]]"""]
+    [list
+      [item """**The listener** is the `[pgwire]` block: the address and port SQL tools
+              connect to."""]
+      [item """**The user** has a name and a password. The password comes from an
+              environment variable, never from the file, and never crosses the network in
+              the clear."""]
+      [item """**The grant** says what the user may do. `principal` ties the SQL user to a
+              store identity, and the grant for that identity decides every query. `read`
+              is enough for reporting."""]]
+    [body
+      """Off your own machine, serve it over SSL: add the `[tls cert=… key=…]` line with
+         your certificate. `run-ssl.sh` writes the whole file and starts the service, so it
+         is the template to copy."""]]
+
+  [child id=sql-tools-shape n='18e.4' title='How a store looks from SQL'
+    [list
+      [item """**The database** is the store, under the name the configuration gives it. It
+              has one schema, `public`."""]
+      [item """**A table** is every record of one name: all the `orders`, all the
+              `customers`."""]
+      [item """**A column** is an attribute of those records."""]
+      [item """**Types** come from the values: `bigint`, `numeric`, `boolean` or `text`."""]
+      [item """**NULL** means the record does not carry that attribute."""]]
+    [body
+      """A store has no fixed schema, so nobody declares tables first: put a new kind of
+         record in the store and it is a table. For the same reason a misspelt table or
+         column name answers empty rather than with an error."""]]
+
+  [child id=sql-tools-sql n='18e.5' title='What SQL is supported'
+    [body
+      """The SQL that reporting needs. It is a subset, and what is outside it is refused
+         clearly."""]
+    [table
+      [tr [th 'Works'] [th 'Refused']]
+      [tr [td '`SELECT` with `WHERE`, `AND` / `OR` / `NOT`, `IN`, `BETWEEN`, `IS NULL`'] [td '`DISTINCT`, `LIKE`, `CASE`']]
+      [tr [td 'Inner joins'] [td 'Outer joins, `UNION`']]
+      [tr [td '`GROUP BY`, `HAVING`, `count` `sum` `avg` `min` `max`'] [td 'Subqueries, `WITH`']]
+      [tr [td '`ORDER BY`, `LIMIT`, `OFFSET`, arithmetic, `rank()`'] [td 'Other functions, such as `upper()`']]
+      [tr [td '`INSERT`, `UPDATE`, `DELETE` of one row, with a write grant'] [td '`CREATE` and other schema statements, transactions']]]
+    [body
+      """A refusal names what it would not do, and the connection stays open:"""]
+    [output
+      """ERROR:  E_XSP_STORE_UNSUPPORTED: sql — LIKE is outside the subset (store.md §6.6)"""]
+    [body
+      """One difference from PostgreSQL to know when you build a report: a `count` or `sum`
+         over no rows answers no row, not a row holding 0."""]
+    [body
+      """A user without a write grant, like the sample's `reader`, cannot change anything:"""]
+    [example lang=sql check=none
+      """UPDATE orders SET paid = true WHERE id = 1;"""]
+    [output
+      """ERROR:  permission denied: the principal did:key:z6MkpgSampleReader… may not write /orders on sample"""]]
+
+  [child id=sql-tools-expect n='18e.6' title='What to expect'
+    [body
+      """Measured figures from the report card, rounded:"""]
+    [table
+      [tr [th 'What'] [th 'Result']]
+      [tr [td 'Four join queries, against PostgreSQL holding the same rows on the same machine'] [td '**between 15 and 20 times faster**, in about a quarter less memory']]
+      [tr [td 'The first statement on a new connection'] [td '**under a tenth of a second**']]
+      [tr [td 'Find, update or delete one row by its key, in a table of a million rows'] [td '**about a twentieth of a second**']]
+      [tr [td 'Memory the service holds while tools browse and query'] [td '**between 100 and 140 MB**']]]
+    [body
+      """The [report card](report-card.html) has every statement and run."""]]
+]

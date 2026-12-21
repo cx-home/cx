@@ -1,0 +1,38 @@
+[; ingestion/acceptance/sheets.cx — writes the workbooks the suite sends (acceptance/sheets/) and the
+   two the inbox holds (inbox/g-sales.xlsx, inbox/h-broken.xlsx), with cx-stdlib/xlsx's emit, which is deterministic
+   (xlsx.md §5): running it again rewrites the same bytes. From ingestion/:
+     cx --allow-write acceptance/sheets.cx ]
+
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/xlsx' as=xlsx]
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+[?def book ($sheets)
+  [todo about=book why="what `book` answers in the reference app" like=ingestion]]
+
+[?let
+  [; one sheet: text, an int, a float, a date, a datetime, a bool, an empty cell ]
+  [= $orders [$book ({name: 'Orders', rows: (['sku', 'qty', 'price', 'shipped', 'paid'],
+                                              ['A-1', 3, 9.5e0, 2026-10-20, true],
+                                              ['B-2', null, 1.25e0, 2026-10-21T09:30:00, false],
+                                              ['C-3', 12, 0.5e0, 2026-10-22, true])},)]]
+  [; three sheets, the middle one empty: North's two rows, then South's two, one with an empty cell ]
+  [= $regions [$book ({name: 'North', rows: (['region', 'manager', 'target'],
+                                              ['Tromsø', 'Ingrid Berg', 120],
+                                              ['Bodø', 'Ola Nilsen', 80])},
+                      {name: 'Notes', rows: ()},
+                      {name: 'South', rows: (['region', 'manager', 'target'],
+                                              ['Kristiansand', 'Kari Dahl', 95],
+                                              ['Arendal', null, 60])})]]
+  [; row 3 has a value past the header's last column ]
+  [= $ragged [$book ({name: 'Stock', rows: (['item', 'qty'], ['bolt', 4], ['nut', 7, 'extra'])},)]]
+  [= $sales [$book ({name: 'Sales', rows: (['rep', 'amount', 'closed'],
+                                           ['Rhea', 1200, 2026-09-30],
+                                           ['Ivan', 875, 2026-10-01])},)]]
+  [= $w ([$io:write-file-bytes 'acceptance/sheets/orders.xlsx' $orders],
+         [$io:write-file-bytes 'acceptance/sheets/regions.xlsx' $regions],
+         [$io:write-file-bytes 'acceptance/sheets/ragged.xlsx' $ragged],
+         [$io:write-file-bytes 'inbox/g-sales.xlsx' $sales],
+         [; the first 199 bytes of g-sales.xlsx: a zip with no end-of-central-directory record ]
+         [$io:write-file-bytes 'inbox/h-broken.xlsx' [$bytes:slice $sales 1 200]])]
+  'written']

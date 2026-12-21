@@ -1,0 +1,21 @@
+[; spec/03-approved/xap/demos/oriel/data/browse-layout.cx — the CATEGORY
+   page's arrangement (DS-1a, W27): the second route to become data, and the
+   pattern every remaining route follows.
+
+   THE BASE FOLD MUST PROJECT THE TREE THE ROUTE ALREADY HAD — that is the
+   conversion rule (the shell's conversion held it too): same members, same
+   order, same panel names, so every equivalence and terminal-face assertion
+   stays green until an editor actually moves something. What changes is only
+   that the order and the membership are now data a command can address.
+
+   The parts are the route's own projections (facets, ordering, results,
+   pager) placed by name; `results` carries a density variant. Stream:
+   `layout:browse`. ]
+
+[ux:layout
+  [placed id=crumbs  component=crumbs]
+  [placed id=head    component=head]
+  [placed id=narrow  component=facets]
+  [placed id=sort    component=sort]
+  [placed id=results component=results]
+  [placed id=pages   component=pager]]

@@ -1,0 +1,38 @@
+[; reference/connectors/graphql-catalog/deploy/sandbox.cx — THE SANDBOX
+   DEPLOYMENT of the graphql-catalog package: a `[deployment]` document spelled
+   as connector.md §4.6 spells a binding (RULED: 1466-a, 1430-f).
+
+   Every row is a fact about THIS deployment and none is a fact about the
+   catalog: the endpoint's origin (the in-tree mock on loopback), the API key
+   HANDLE, the two budgets of §4.3 and the retry envelope. The feature
+   document is byte-identical under deploy/production.cx (I-2).
+
+   THE DOCUMENT'S TEXT is bound beside `base-url=` as the gateway's
+   `document=` (§3.11.6): the gateway names `catalog.graphql`, a file of the
+   package, and the host that boots this deployment reads it and binds its
+   text, so `plan` stays pure. mock/catalog-host.cx is that host for the
+   scenario; a row here cannot carry a file's text, so it is not spelled.
+
+   A CREDENTIAL VALUE IS IN NO DOCUMENT (I-5). The `sealed` provider `catalog`
+   holds the tenant's API key under `handle:catalog/sandbox/north-key`, sealed
+   AES-256-GCM under the key CX_SANDBOX_MASTER_KEY names; the `[authz]` row
+   grants the connector module `secrets:resolve` over `handle:catalog/sandbox`
+   and nothing else. `header=` names the request header the api-key scheme
+   writes. ]
+[deployment name=graphql-catalog-sandbox
+ [runtime
+  [journal url='mem://graphql-catalog-sandbox/acts' stream=acts]
+  [secrets
+   [provider name=catalog kind=sealed path='./var/catalog-sandbox.sealed' key-from='env:CX_SANDBOX_MASTER_KEY']]
+  [authz tenant=graphql-catalog-sandbox
+   [delegation d-catalog-sandbox [tenant graphql-catalog-sandbox] [from [principal catalog-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:catalog/sandbox'] [assurance :t1] [signature s]]]
+  [connectors
+   [connector feature=graphql-catalog
+     [gateway name=catalog base-url='http://127.0.0.1:8831' header='X-API-Key'
+       [retry max=2 delay=100ms backoff=exponential jitter=full]
+       [budget max=600 per=1m]]
+     [tenant name=tenant-north
+       [credential gateway=catalog handle='handle:catalog/sandbox/north-key']
+       [budget gateway=catalog max=120 per=1m]]]]]]

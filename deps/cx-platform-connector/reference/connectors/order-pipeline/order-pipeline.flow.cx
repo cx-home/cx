@@ -1,0 +1,62 @@
+# reference/connectors/order-pipeline/order-pipeline.flow.cx — THE ORDERING of
+# three connectors' verbs, as a flow DOCUMENT (reference/connectors/README.md
+# §2.3; flow.md §2.3, §4.6–§4.8, §4.19; RULED: 1430-f, WF-2, WF-4, WF-20,
+# WF-23, WF-26, CK-6, PIVOT-1).
+#
+# It is data: the closed vocabulary, no `[?lib]`, every act by its qualified
+# name. It answers the example's one question — a flow whose steps are two
+# connectors' verbs, whose effects travel a bus, where one step cannot be
+# undone, one is undone and one waits on a person — in the design's order:
+# read what the books hold, decide, publish, confirm, commit, tell.
+#
+#   pull-contacts,   the two reads, in order: `needs=` is order and nothing
+#   enrich-orders    else (§4.19), so enrich-orders never activates before
+#                    pull-contacts is `:done`. Both verbs are `effect=observe`
+#                    and declare no compensator — a read changes nothing, so
+#                    there is nothing to undo, and it may run before the
+#                    pivot (§4.7; RULED: PIVOT-1). A wind-back passes a
+#                    `:done` read by doing nothing.
+#   approve-large    WAITS ON A PERSON. `by=:principal to=role:finance`, and
+#                    only when the order is large: `when=` is a guard over the
+#                    run record alone (§4.4) — false is `:skipped`, recorded,
+#                    and its successors activate. The act leaves `[decision]`
+#                    EMPTY, so the offer is the human-task form the principal
+#                    fills (§4.6; the act is reversible, so the form is
+#                    admitted). `deadline=1d` bounds the offer, and the ladder
+#                    TELLS finance-lead at 2h and TRANSFERS the offer to
+#                    finance-lead at 4h (RULED: WF-23).
+#   publish-order    the order event, over `kind=bus`. Reversible: its verb
+#                    names `retract` as its compensator, on the verb and never
+#                    here (§4.7) — a tombstone on the same subject.
+#   confirm-consumed the event read back from the bus — a read, like the two
+#                    above. `attempts=5 every=2s` is admitted ONLY because the
+#                    consume verb declares `[idempotent]` (§4.8; RULED:
+#                    WF-26): a bounded re-attempt of a read that is safe to
+#                    repeat, never of an act.
+#   commit-order     THE PIVOT, the one irreversible point: the order becomes
+#                    a contact in the CRM. If it FAILS, nothing after it has
+#                    run, and every `:done` step before it is reversed in
+#                    reverse order (§4.8) — publish-order retracted,
+#                    approve-large withdrawn, the three reads passed by.
+#   notify           the committed event, once the pivot holds.
+#
+# `stall-after=1d` is the default the fleet's stall predicate reads (§4.12a).
+[flow name="order-pipeline" stall-after=1d
+  [args [tenant::string] [email::string] [since::string] [order::string] [amount::decimal]]
+  [step name="pull-contacts"
+        [do 'crm-rest/list-contacts' [updated-since $args/since]]]
+  [step name="enrich-orders" needs="pull-contacts"
+        [do 'orders-db/list-orders' [since $args/since]]]
+  [step name="approve-large" needs="enrich-orders" by=:principal to=role:finance
+        when="$args[> $_/amount 10000]" deadline=1d
+        [do 'order-events/approve' [order $args/order] [amount $args/amount] [decision]]
+        [escalate [notify to=role:finance-lead within=2h]
+                  [to role:finance-lead within=4h]]]
+  [step name="publish-order" needs="approve-large"
+        [do 'order-events/publish' [order $args/order] [tenant $args/tenant] [event 'placed']]]
+  [step name="confirm-consumed" needs="publish-order" attempts=5 every=2s
+        [do 'order-events/consume' [order $args/order] [event 'placed']]]
+  [step name="commit-order" needs="confirm-consumed" pivot=true
+        [do 'crm-rest/create-contact' [email $args/email] [name $args/order]]]
+  [step name="notify" needs="commit-order"
+        [do 'order-events/publish' [order $args/order] [tenant $args/tenant] [event 'committed']]]]

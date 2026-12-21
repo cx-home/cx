@@ -1,0 +1,64 @@
+[; cx-stdlib/sasl — the SASL mechanism registry and framing codec
+   (spec/03-approved/stdlib/sasl.md; RULED: 1085-a, 1085-b, #1085).
+
+   Bodies bottom out in native sasl-* primitives (vcx/code/stdlib_sasl.v).
+
+   A mechanism registry and a framing codec, AND NOTHING ELSE. Three
+   questions and no others: which mechanism should be used given what the
+   server offered and what credential I hold; what octets are the initial
+   client response; what octets answer this challenge. Every verb is pure —
+   no socket, no clock, no randomness, no capability, and no state that
+   outlives a call — so the module has no effect point at all and its whole
+   conformance corpus runs under an empty capability set.
+
+   It is NOT an OAuth flow. The bearer token a :oauthbearer or :xoauth2
+   credential carries comes from cx-stdlib/oidc; this module does not mint,
+   refresh, cache, introspect or validate one.
+
+   It exists because the alternative is two of it: RFC 7628's gs2-header and
+   its %x01 separators, and RFC 4616's NUL placement, are the kind of
+   one-line-wrong-forever detail that must have exactly one implementation
+   and exactly one attack corpus — conformance/stdlib/sasl.cxd, which was
+   written BEFORE this module's encoder. smtp.md §3.3 and imap.md §3.2 are
+   the two consumers today; they own the AUTH / AUTHENTICATE dialogue and
+   this module owns the octets inside it. ]
+
+[; §3.1 / §3.2 / §3.3 — the whole public surface. A fourth verb would be a
+   place for a caller to forget a step, and there are only three questions. ]
+[?def initial-response scope=public pure [returns bytes]   ($auth::element)                             [$sasl-initial-response $auth]]
+[?def step             scope=public pure [returns element] ($auth::element $challenge::bytes)           [$sasl-step $auth $challenge]]
+[?def mechanisms       scope=public pure [returns string]  ($advertised::[sequence string] $auth::element) [$sasl-mechanisms $advertised $auth]]
+
+[; co-located docs. Every example below is a conformance case in
+   conformance/stdlib/sasl.cxd — guide-check enforces that. There is no
+   effectful verb here to demonstrate a refusal path for: all three run to a
+   real answer offline, which is what §4's purity claim buys. ]
+[module-doc name=sasl
+  [scope """The SASL mechanism registry and framing codec, shared by cx-platform/smtp and cx-platform/imap. mechanisms picks the one mechanism to use from what a server advertised and what the credential holds — strongest-first WITHIN the credential's class (OAUTHBEARER over XOAUTH2, PLAIN over LOGIN) and never across it, so a bearer token is never presented as a password and a password is never dressed as a bearer token. initial-response builds the base64 octets that follow AUTH or AUTHENTICATE, with RFC 4616's NUL placement for PLAIN and RFC 7628's gs2 header and %x01 key/value run for OAUTHBEARER, refusing a NUL, CR, LF or kvsep in any identity before it encodes anything. step answers one server challenge and surfaces a token mechanism's own error JSON rather than swallowing it, together with the continuation that mechanism requires the client to send next. Every verb is pure: no socket, no clock, no randomness, no capability and no state that outlives a call, so an entire hostile exchange replays offline. The module is not an OAuth flow — the token comes from cx-stdlib/oidc — and it defines no base64 of its own, because cx-stdlib/bytes already has one."""]]
+
+[fn-doc name=initial-response scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Build the base64 initial client response for the mechanism the credential names; refuses a NUL, CR, LF or kvsep in any identity before it encodes anything. LOGIN has none and yields the absence channel."""]
+  [example [code """[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:plain authcid="tim" secret="tanstaaftanstaaf"]]
+  [$bytes:to-hex [$bytes:from-base64 [$bytes:to-string-utf8 [$sasl:initial-response $a]]]]]"""] [expect """'0074696d0074616e737461616674616e7374616166'"""]]
+]
+
+[fn-doc name=step scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Answer one server challenge with the base64 octets to write back, or done=true when the mechanism has nothing further to say; a token mechanism's error JSON is surfaced as CXER5903 with its required continuation, never swallowed."""]
+  [example [code """[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:login authcid="tim" secret="tanstaaftanstaaf"]]
+      [= $r [$sasl:step $a [$bytes:from-base64 "VXNlcm5hbWU6"]]]
+  [probe [response [$string $r@response]] [done [$string $r@done]]]]"""] [expect """[probe [response dGlt] [done 'false']]"""]]
+]
+
+[fn-doc name=mechanisms scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Choose the one mechanism to use from the advertised names and the credential — strongest-first within the credential's class, never across it, and a pinned mechanism the server did not advertise is CXER5901 rather than a silent fall-back."""]
+  [example [code """[?lib 'cx-stdlib/sasl']
+[?let [= $adv ("PLAIN", "LOGIN")]
+  [$sasl:mechanisms $adv [sasl-auth authcid="tim" secret="tanstaaftanstaaf"]]]"""] [expect """PLAIN"""]]
+]

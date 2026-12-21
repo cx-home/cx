@@ -1,0 +1,400 @@
+[; scripts/xlsx_crosscheck.cx — the Python cross-check of cx-stdlib/xlsx (spec/03-approved/stdlib/xlsx.md
+   §6, §8; cx-core-code#157): a workbook written here reads identically in openpyxl, a workbook
+   openpyxl writes reads identically here, and the same both ways for an ods with pandas
+   (engine='odf'); once the streaming verbs exist, the streaming writer's file loads in openpyxl
+   equal to emit's, and `rows` over an openpyxl-written file equals `parse`.
+
+     cx --allow-all scripts/xlsx_crosscheck.cx [--out DIR]      make xlsx-crosscheck
+
+   Each comparison reads ONE file twice — with the Python library (bench/xlsx/python/dump_*.py
+   print what it saw as canonical JSON) and with this module — and compares field by field:
+   per cell its value (kind and text; numbers by value), formula, number format and every
+   style key of §2.5; per sheet its name, column widths and merged ranges; the defined names
+   and the epoch. Every difference is printed. pandas reads values only, so the ods comparisons
+   are values only, numbers by value.
+
+   The venv is OUT/../xlsx-bench/venv, built as scripts/xlsx_bench.cx builds it.
+   Exit 0 only when every comparison ran and agreed; 1 otherwise (a comparison that could not
+   run — a verb not landed — is named and fails the check); 2 refused (interpreter). ]
+
+[?lib 'cx-stdlib/xlsx' as=xlsx]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/process' as=proc]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/path' as=path]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/time' as=time]
+
+[?const PYTHON '/opt/homebrew/opt/python@3.12/bin/python3.12']
+[?const NOT-LANDED "is not implemented on this tree"]
+
+[; a style key's value when the cell does not set it: what openpyxl reports for an unstyled cell,
+   with an absent alignment read as Excel's default (§2.5: general, bottom), so `valign: :bottom`
+   and no valign are the same cell ]
+[?const DEFAULTS {'formula': '', 'number-format': '', 'font-name': 'Calibri', 'font-size': '11',
+                  'bold': 'false', 'italic': 'false', 'strike': 'false', 'underline': 'none',
+                  'font-color': '', 'fill': '', 'align': 'general', 'valign': 'bottom', 'wrap': 'false',
+                  'border-top': 'none', 'border-bottom': 'none', 'border-left': 'none', 'border-right': 'none'}]
+
+[; ---- the feature workbooks cx writes -------------------------------------------------- ]
+
+[?const STYLE {font-name: 'Arial', font-size: 12, bold: true, italic: true, underline: :single,
+               font-color: 'FF0000', fill: 'FFFF00', align: :center, valign: :top, wrap: true, border: :thin}]
+
+[; every feature of §2: typed cells of every kind, formulas with and without a cached value,
+   number formats, every style key, column widths, merged ranges, defined names, two sheets ]
+[?const FEATURES
+  {sheets: ({name: 'Sales',
+             rows: (['sku', 'qty', 'when', 'at', 'clock', 'span', 'ok', 'gap', 'neg', 'big', 'frac'],
+                    ['A-1', 3, 2026-10-20, 2026-10-21T09:30:00, 09:30:00, 1h30m, true, null, -2.5e0, 1.0e21, 1.0e-1],
+                    ['x&y<z>"w\'', '  spaced  ', 'tab\there', 'line\nbreak',
+                     {formula: 'B2*2', value: 6}, {formula: 'A1&"!"', value: 'sku!'}, {formula: 'B2>1', value: true},
+                     {formula: 'SUM(B2:B3)'}, false, 2026-10-20T12:00:00.5, 'héllo 世界'],
+                    [{value: 1.5e0, number-format: '0.00'}, {value: 'styled', style: STYLE},
+                     {value: 1, style: {border: {top: :thin, bottom: :double, left: :medium, right: :thick}}},
+                     {value: 2026-10-20, number-format: 'd-mmm-yy'}, {value: 2.5e-1, number-format: '0.0%'},
+                     {value: null, style: {fill: '00FF00'}},
+                     {value: 's', style: {font-size: 10.5e0, strike: true, underline: :double, align: :right, valign: :center}},
+                     {value: 'H4', style: {border: :dashed, align: :justify}}, {value: 'I4', style: {border: :dotted, align: :left}},
+                     {value: 'J4', style: {border: :hair, valign: :bottom}}, {value: 'K4', style: {border: :medium}}],
+                    [],
+                    ['after empty', 1.0e-7, 2026, 12345678901234567890123, 1.25]),
+             columns: ({min: 1, max: 1, width: 14.0e0}, {min: 2, max: 3, width: 8.5e0}),
+             merged: ('A7:C7', 'D7:E8')},
+            {name: 'Ünïcode 表', rows: (['héllo 世界', 42, false],)}),
+   defined-names: ({name: 'Total', refers-to: 'Sales!$B$2:$B$3'}, {name: 'Local', refers-to: 'Sales!$A$1', sheet: 'Sales'}),
+   date-system: :epoch-1900}]
+
+[?const FEATURES-1904
+  {sheets: ({name: 'T', rows: ([1904-01-02, 2026-10-20T12:00:00, 12:00:00, 2026-10-20, 2026-10-20T00:00:00.25],)}),
+   date-system: :epoch-1904}]
+
+[; the ods features: what pandas' odf engine reads — typed values, gaps, two sheets ]
+[?const ODS-FEATURES
+  {sheets: ({name: 'Sales',
+             rows: (['sku', 'qty', 'price', 'ok', 'when'],
+                    ['A-1', 3, 1.5e0, true, 2026-10-20],
+                    ['B-2', 4, -2.25e0, false, 2026-10-21T09:30:00],
+                    ['héllo 世界', 5, 1.0e21, true, 1999-12-31T23:59:59])},
+            {name: 'Gaps', rows: (['x', null, 1.5e0], [null, 'y', 2], ['  spaced  ', 'x&y<z>"w\'', null])})}]
+
+[; ---- helpers --------------------------------------------------------------------------- ]
+
+[?def say impure ($s) [$env:write-line $s]]
+[?def note impure ($s) [$io:write-line [$env:stderr] $s]]
+[?def refuse impure ($why) [?do [$note [?str "xlsx-crosscheck: REFUSED: {$why}"]] [$env:exit 2]]]
+
+[?def opt ($args $name $default)
+  [?let [= $hits [?for [in $i [$range 1 [- [$count $args] 1]]] [where [= [$nth $args $i] $name]] [yield [$nth $args [+ $i 1]]]]]
+    [?if [$empty $hits] [then $default] [else [$first $hits]]]]]
+
+[?def run impure ($argv) [$proc:run $argv timeout-ms=600000 capture=:both]]
+
+[; the venv's python (shared with scripts/xlsx_bench.cx), built from requirements.txt with the
+   Homebrew 3.12 when absent or stale; refuses (exit 2) another interpreter or a non-PGO+LTO build ]
+[?def venv impure ($root $dir)
+  [?let [= $req [?str "{$root}/bench/xlsx/python/requirements.txt"]]
+        [= $want [$hash:sha256-hex [$io:read-file-bytes $req]]]
+        [= $py [?str "{$dir}/bin/python"]]
+        [= $stamp [?str "{$dir}/requirements.sha256"]]
+        [= $have [?if [$io:exists $stamp] [then [$str:trim [$io:read-file $stamp]]] [else '']]]
+        [= $code 'import sys,sysconfig; a=sysconfig.get_config_var("CONFIG_ARGS") or ""; print(sys.version.startswith("3.12.") and "--enable-optimizations" in a and "--with-lto" in a)']
+        [= $chk [?if [and [$io:exists PYTHON] [= [$str:trim [$run (PYTHON, '-c', $code)]@stdout] 'True']]
+                  [then null]
+                  [else [$refuse [?str "{PYTHON} is absent or not a Python 3.12 PGO+LTO build; the cross-check runs on the Homebrew python@3.12"]]]]]
+        [= $built [?if [and [$io:exists $py] [= $have $want]]
+                    [then null]
+                    [else [?let [= $n [$note [?str "xlsx-crosscheck: building {$dir} from {$req}"]]]
+                                [= $mk [$io:make-dirs [$path:dirname $dir]]]
+                                [= $v [$run (PYTHON, '-m', 'venv', '--clear', $dir)]]
+                                [= $p [?if [= $v@exit-code 0] [then [$run ($py, '-m', 'pip', 'install', '-q', '-r', $req)]] [else $v]]]
+                            [?if [= $p@exit-code 0]
+                              [then [$io:write-file $stamp $want]]
+                              [else [$refuse [?str "the venv {$dir} could not be built: {[$str:trim $p@stderr]}"]]]]]]]]
+    $py]]
+
+[?const LETTERS [$str:split 'ABCDEFGHIJKLMNOPQRSTUVWXYZ' '']]
+
+[; 1-based column number -> its letters (1 A, 27 AA) ]
+[?def col-letters ($n)
+  [?loop [= $k $n] [= $acc '']
+    [?if [= $k 0]
+      [then [break $acc]]
+      [else [continue [$idiv [- $k 1] 26] [$concat [$nth LETTERS [+ [% [- $k 1] 26] 1]] $acc]]]]]]
+
+[?def two ($n) [$str:format "{:02d}" ($n,)]]
+[?def frac ($ns) [?if [= $ns 0] [then ''] [else [$str:format ".{:06d}" ([$idiv $ns 1000],)]]]]
+[?def iso-time ($t) [?str "{[$two [$time:hour $t]]}:{[$two [$time:minute $t]]}:{[$two [$time:second $t]]}{[$frac [$time:nanosecond $t]]}"]]
+[?def iso-date ($d) [$str:format "{:04d}-{:02d}-{:02d}" ([$time:year $d], [$time:month $d], [$time:day $d])]]
+
+[; a cx value as KIND:TEXT, the spelling the dump_*.py scripts print; NUM: numbers as num: (ods) ]
+[?def render ($v $num)
+  [?let [= $k [$kind-of $v]]
+    [?match true
+      [when [= $v null] 'null']
+      [when [= $k :bool] [?if $v [then 'bool:true'] [else 'bool:false']]]
+      [when [and $num [or [= $k :int] [= $k :float] [= $k :bigint] [= $k :decimal]]] [$concat 'num:' [cast $v :string]]]
+      [when [= $k :int] [$concat 'int:' [cast $v :string]]]
+      [when [= $k :float] [$concat 'float:' [cast $v :string]]]
+      [when [= $k :string] [$concat 'str:' $v]]
+      [when [= $k :date] [$concat 'datetime:' [$iso-date $v] 'T00:00:00']]
+      [when [= $k :datetime] [$concat 'datetime:' [$iso-date $v] 'T' [$iso-time $v]]]
+      [when [= $k :time] [$concat 'time:' [$iso-time $v]]]
+      [when [= $k :duration] [$concat 'duration:' [cast [/ [cast [$time:duration-total-ms $v] :float] 1000.0e0] :string]]]
+      [else [?str "{$k}:{[cast $v :string]}"]]]]]
+
+[?def tf ($b) [?if [= $b true] [then 'true'] [else 'false']]]
+[?def atom-text ($a $default) [?if [= $a null] [then $default] [else [cast $a :string]]]]
+
+[; one side of a border map or atom ]
+[?def side ($b $s)
+  [?match true
+    [when [= $b null] 'none']
+    [when [= [$kind-of $b] :atom] [cast $b :string]]
+    [else [$atom-text [?if [$map:contains $b $s] [then [$map:get $b $s]] [else null]] 'none']]]]
+
+[; a cx :cells cell (a map, or null) as the dump's flat fields, defaults left out ]
+[?def flat ($c)
+  [?if [= $c null]
+    [then {'value': 'null'}]
+    [else [?let [= $st [?else $c.style {}]]
+                [= $b [?else $st.border null]]
+                [= $pairs (('value', [?if [= [?else $c.type :none] :error] [then [$concat 'error:' $c.value]] [else [$render $c.value false]]]),
+                           ('formula', [?else $c.formula '']),
+                           ('number-format', [?else $c.number-format '']),
+                           ('font-name', [?else $st.font-name 'Calibri']),
+                           ('font-size', [cast [?else $st.font-size 11] :string]),
+                           ('bold', [$tf [?else $st.bold false]]),
+                           ('italic', [$tf [?else $st.italic false]]),
+                           ('strike', [$tf [?else $st.strike false]]),
+                           ('underline', [$atom-text [?else $st.underline null] 'none']),
+                           ('font-color', [$str:upper [?else $st.font-color '']]),
+                           ('fill', [$str:upper [?else $st.fill '']]),
+                           ('align', [$atom-text [?else $st.align null] 'general']),
+                           ('valign', [$atom-text [?else $st.valign null] 'bottom']),
+                           ('wrap', [$tf [?else $st.wrap false]]),
+                           ('border-top', [$side $b 'top']), ('border-bottom', [$side $b 'bottom']),
+                           ('border-left', [$side $b 'left']), ('border-right', [$side $b 'right']))]
+            [?to-map [?for [in $p $pairs]
+                       [where [or [= [$nth $p 1] 'value'] [not [= [$nth $p 2] [$map:get DEFAULTS [$nth $p 1]]]]]]
+                       [yield $p]]]]]]]
+
+[; a sheet's rows (arrays of cells; CELL renders one) as {ref: fields} for every cell that carries
+   anything ]
+[?def cell-map ($rows $cell)
+  [?to-map [?for [in $ri [$range 1 [$count $rows]]]
+             [= $row [$nth $rows $ri]]
+             [in $ci [$range 1 [$count $row]]]
+             [= $f [$cell [$nth $row $ci]]]
+             [where [or [> [$count $f] 1] [not [= [$map:get $f 'value'] 'null']]]]
+             [yield ([$concat [$col-letters $ci] [cast $ri :string]], $f)]]]]
+
+[?def numeric-kind ($s)
+  [or [$str:starts-with $s 'float:'] [$str:starts-with $s 'num:'] [$str:starts-with $s 'duration:'] [$str:starts-with $s 'int:']]]
+[?def after-colon ($s) [$str:slice $s [+ [$str:find $s ':'] 1] [$str:length $s]]]
+[?def before-colon ($s) [$str:slice $s 1 [- [$str:find $s ':'] 1]]]
+
+[; two field values agree: numbers (a value of a numeric kind, a font size) by value, the
+   rest as text ]
+[?def same ($k $a $b)
+  [?match true
+    [when [= $a $b] true]
+    [when [= $k 'font-size'] [= [$str:to-float $a] [$str:to-float $b]]]
+    [when [and [= $k 'value'] [$numeric-kind $a] [$numeric-kind $b] [= [$before-colon $a] [$before-colon $b]]]
+      [= [$str:to-float [$after-colon $a]] [$str:to-float [$after-colon $b]]]]
+    [else false]]]
+
+[?def field ($m $k) [?if [$map:contains $m $k] [then [$map:get $m $k]] [else [?if [= $k 'value'] [then 'null'] [else [$map:get DEFAULTS $k]]]]]]
+
+[; every disagreement between two cell maps ({ref: fields}); WHO names the left side ]
+[?def diff-cells ($where $who $left $right)
+  [?for [in $ref [$sort [$distinct ([?splice [$map:keys $left]], [?splice [$map:keys $right]])]]]
+        [= $a [?if [$map:contains $left $ref] [then [$map:get $left $ref]] [else {'value': 'null'}]]]
+        [= $b [?if [$map:contains $right $ref] [then [$map:get $right $ref]] [else {'value': 'null'}]]]
+        [in $k [$sort [$distinct ([?splice [$map:keys $a]], [?splice [$map:keys $b]])]]]
+        [= $va [$field $a $k]]
+        [= $vb [$field $b $k]]
+        [where [not [$same $k $va $vb]]]
+        [yield [?str "  {$where}!{$ref} {$k}: {$who} {[$json:emit $va]}, cx {[$json:emit $vb]}"]]]]
+
+[; two sequences of strings, as a list of differences (sorted when ORDERED is false) ]
+[?def diff-list ($what $who $a $b)
+  [?if [= [$json:emit $a] [$json:emit $b]] [then ()]
+    [else ([?str "  {$what}: {$who} {[$json:emit $a]}, cx {[$json:emit $b]}"],)]]]
+
+[?def width-text ($w) [$str:format "{:.4f}" ([cast $w :float],)]]
+
+[; ---- the comparisons -------------------------------------------------------------------- ]
+
+[; a result: NAME, STATUS (agree, differ, not landed, failed) and its LINES ]
+[?def result ($name $lines)
+  [?let [= $errs [?to-sequence [?for [in $l $lines] [where [$is-err $l]] [yield [?str "  ERROR {$l@code}: {$l@message}"]]]]]
+        [= $ok [?to-sequence [?for [in $l $lines] [where [not [$is-err $l]]] [yield $l]]]]
+    {name: $name, lines: ([?splice $ok], [?splice $errs]),
+     status: [?match true [when [not [$empty $errs]] 'failed'] [when [$empty $ok] 'agree'] [else 'differ']]}]]
+[; a comparison that could not run: TEXT is the refusal, `code: message` (an err is never passed
+   to a function here: it would answer as that err) ]
+[?def failure ($name $text)
+  {name: $name, status: [?if [$str:contains $text NOT-LANDED] [then 'not landed'] [else 'failed']],
+   lines: ([$concat '  ' $text],)}]
+
+[; FILE read by openpyxl (dump_openpyxl.py) against FILE read here with {shape: :cells} ]
+[?def check-xlsx impure ($name $file $s)
+  [?let [= $r [$run ($s.py, [?str "{$s.pyd}/dump_openpyxl.py"], $file)]]
+        [= $wb [$xlsx:parse-with-opts [$io:read-file-bytes $file] {shape: :cells}]]
+    [?match true
+      [when [not [= $r@exit-code 0]] {name: $name, status: 'failed', lines: ([?str "  openpyxl could not read {$file}: {[$str:trim $r@stderr]}"],)}]
+      [when [$is-err $wb] [$failure $name [?str "{$wb@code}: {$wb@message}"]]]
+      [else [$compare-xlsx $name [$json:parse $r@stdout] $wb]]]]]
+
+[; the openpyxl dump P against cx's :cells reading WB ]
+[?def compare-xlsx ($name $p $wb)
+  [?let [= $ps [$map:get $p 'sheets']]
+        [= $xs $wb.sheets]
+        [= $names-p [?for [in $x $ps] [yield [$map:get $x 'name']]]]
+        [= $names-x [?for [in $x $xs] [yield $x.name]]]
+        [= $dn-p [$sort [?for [in $d [$map:get $p 'defined-names']]
+                          [yield [?str "{[$map:get $d 'sheet']}|{[$map:get $d 'name']}|{[$map:get $d 'refers-to']}"]]]]]
+        [= $dn-x [$sort [?for [in $d $wb.defined-names]
+                          [yield [?str "{[?else $d.sheet '']}|{$d.name}|{$d.refers-to}"]]]]]
+        [= $epoch-x [?if [= $wb.date-system :epoch-1904] [then '1904'] [else '1900']]]
+        [= $per-sheet [?for [in $i [$range 1 [$min ([$count $ps], [$count $xs])]]]
+                        [= $sp [$nth $ps $i]]
+                        [= $sx [$nth $xs $i]]
+                        [= $w [$map:get $sp 'name']]
+                        [yield ([?splice [$diff-cells $w 'openpyxl' [$map:get $sp 'cells'] [$cell-map $sx.rows $flat]]],
+                                [?splice [$diff-list [?str "{$w} columns"] 'openpyxl'
+                                           [?for [in $c [$map:get $sp 'columns']] [yield [?str "{[$map:get $c 'min']}-{[$map:get $c 'max']}:{[$width-text [$str:to-float [$map:get $c 'width']]]}"]]]
+                                           [?for [in $c $sx.columns] [yield [?str "{$c.min}-{$c.max}:{[$width-text $c.width]}"]]]]],
+                                [?splice [$diff-list [?str "{$w} merged"] 'openpyxl' [$map:get $sp 'merged'] [$sort $sx.merged]]])]]]
+    [$result $name ([?splice [$diff-list 'sheet names' 'openpyxl' $names-p $names-x]],
+                    [?splice [$diff-list 'defined names' 'openpyxl' $dn-p $dn-x]],
+                    [?splice [$diff-list 'epoch' 'openpyxl' ([$map:get $p 'epoch'],) ($epoch-x,)]],
+                    [?splice [?for [in $l $per-sheet] [in $x $l] [yield $x]]])]]]
+
+[; FILE read by pandas (dump_pandas_ods.py) against FILE read here by parse-ods: values ]
+[?def check-ods impure ($name $file $s)
+  [?let [= $r [$run ($s.py, [?str "{$s.pyd}/dump_pandas_ods.py"], $file)]]
+        [= $wb [$xlsx:parse-ods [$io:read-file-bytes $file]]]
+    [?match true
+      [when [not [= $r@exit-code 0]] {name: $name, status: 'failed', lines: ([?str "  pandas could not read {$file}: {[$str:trim $r@stderr]}"],)}]
+      [when [$is-err $wb] [$failure $name [?str "{$wb@code}: {$wb@message}"]]]
+      [else [?let [= $ps [$map:get [$json:parse $r@stdout] 'sheets']]
+                  [= $xs $wb.sheets]
+                  [= $value-cell [?fn ($v) {'value': [$render $v true]}]]
+                  [= $per-sheet [?for [in $i [$range 1 [$min ([$count $ps], [$count $xs])]]]
+                                  [= $sp [$nth $ps $i]]
+                                  [= $sx [$nth $xs $i]]
+                                  [yield [$diff-cells [$map:get $sp 'name'] 'pandas' [$map:get $sp 'cells'] [$cell-map $sx.rows $value-cell]]]]]
+              [$result $name ([?splice [$diff-list 'sheet names' 'pandas' [?for [in $x $ps] [yield [$map:get $x 'name']]] [?for [in $x $xs] [yield $x.name]]]],
+                              [?splice [?for [in $l $per-sheet] [in $x $l] [yield $x]]])]]]]]]
+
+[; write WB through the streaming writer to FILE: null, or the first err ]
+[?def stream-write impure ($file $wb)
+  [?let [= $h [$io:open $file "w"]]
+        [= $w [$xlsx:writer-with-opts $h {defined-names: [?else $wb.defined-names ()], date-system: [?else $wb.date-system :epoch-1900]}]]
+        [= $done [?if [$is-err $w] [then $w]
+                   [else [?reduce $wb.sheets
+                           [using [?fn ($acc $sh)
+                                    [?if [$is-err $acc] [then $acc]
+                                      [else [?let [= $st [$xlsx:write-sheet-with-opts $w $sh.name {columns: [?else $sh.columns ()], merged: [?else $sh.merged ()]}]]
+                                              [?reduce $sh.rows [using [?fn ($b $row) [?if [$is-err $b] [then $b] [else [$xlsx:write-row $w $row]]]]] [init $st]]]]]]]
+                           [init null]]]]]
+        [= $fin [?if [$is-err $done] [then $done] [else [$xlsx:finish $w]]]]
+        [= $cl [$io:close $h]]
+    $fin]]
+
+[; the streaming writer's file of WB, read by openpyxl, against emit's file of WB read by openpyxl ]
+[?def check-writer impure ($name $wb $emitted $file $s)
+  [?let [= $wr [$stream-write $file $wb]]
+    [?if [$is-err $wr] [then [$failure $name [?str "{$wr@code}: {$wr@message}"]]]
+      [else [?let [= $a [$run ($s.py, [?str "{$s.pyd}/dump_openpyxl.py"], $emitted)]]
+                  [= $b [$run ($s.py, [?str "{$s.pyd}/dump_openpyxl.py"], $file)]]
+              [?if [not [= $b@exit-code 0]]
+                [then {name: $name, status: 'failed', lines: ([?str "  openpyxl could not read the streaming writer's {$file}: {[$str:trim $b@stderr]}"],)}]
+                [else [?let [= $pa [$json:parse $a@stdout]] [= $pb [$json:parse $b@stdout]]
+                        [= $sa [$map:get $pa 'sheets']] [= $sb [$map:get $pb 'sheets']]
+                        [$result $name ([?splice [$diff-list 'everything but the cells (emit / writer)' 'emit'
+                                                   ([$json:emit [$map:get $pa 'defined-names']], [$map:get $pa 'epoch'], [$json:emit [?for [in $x $sa] [yield ([$map:get $x 'name'], [$map:get $x 'columns'], [$map:get $x 'merged'])]]])
+                                                   ([$json:emit [$map:get $pb 'defined-names']], [$map:get $pb 'epoch'], [$json:emit [?for [in $x $sb] [yield ([$map:get $x 'name'], [$map:get $x 'columns'], [$map:get $x 'merged'])]]])]],
+                                        [?splice [?for [in $i [$range 1 [$min ([$count $sa], [$count $sb])]]]
+                                                   [in $l [$diff-cells [$map:get [$nth $sa $i] 'name'] 'emit (openpyxl)' [$map:get [$nth $sa $i] 'cells'] [$map:get [$nth $sb $i] 'cells']]]
+                                                   [yield [$str:replace $l ', cx ' ', writer (openpyxl) ']]]])]]]]]]]]]
+
+[; `rows` (and `rows-with-opts` {shape: :cells}) over FILE, sheet by sheet, against `parse` ]
+[?def check-rows impure ($name $file)
+  [?let [= $bytes [$io:read-file-bytes $file]]
+        [= $names [$xlsx:sheet-names $bytes]]
+        [= $lines [?to-sequence
+                    [?for [in $shape (:values, :cells)]
+                          [= $wb [$xlsx:parse-with-opts $bytes {shape: $shape}]]
+                          [in $i [$range 1 [$count $names]]]
+                          [= $h [$io:open $file "r"]]
+                          [= $it [$xlsx:rows-with-opts $h $i {shape: $shape}]]
+                          [= $bad [$is-err $it]]
+                          [= $got [?if $bad [then ()] [else [?to-sequence $it]]]]
+                          [= $cl [$io:close $h]]
+                          [= $sheet [$nth $wb.sheets $i]]
+                          [= $want $sheet.rows]
+                          [where [or $bad [not [= $got $want]]]]
+                          [yield [?if $bad
+                                   [then [?str "ERR {$it@code}: {$it@message}"]]
+                                   [else [?str "  {[$nth $names $i]} ({$shape}): rows answers {[$count $got]} rows, parse {[$count $want]}; first difference at row {[$first-difference $got $want]}"]]]]]]]
+        [= $errs [?for [in $l $lines] [where [$str:starts-with $l 'ERR ']] [yield [$str:slice $l 5 [$str:length $l]]]]]
+    [?if [$empty $errs] [then [$result $name $lines]] [else [$failure $name [$first $errs]]]]]]
+
+[; the first row number at which two row sequences differ ]
+[?def first-difference ($a $b)
+  [?let [= $n [$max ([$count $a], [$count $b])]]
+        [= $at [?for [in $r [$range 1 $n]]
+                 [where [or [> $r [$count $a]] [> $r [$count $b]] [not [= [$nth $a $r] [$nth $b $r]]]]]
+                 [yield $r]]]
+    [$first-or $at 0]]]
+
+[?def first-or ($xs $default) [?if [$empty $xs] [then $default] [else [$first $xs]]]]
+
+[; ---- the run ---------------------------------------------------------------------------- ]
+
+[?let [= $args [$env:argv]]
+      [= $root [$path:dirname [$path:dirname [$path:absolute [$nth $args 1]]]]]
+      [= $out [$path:absolute [$opt $args '--out' [?str "{$root}/vcx/target/xlsx-crosscheck"]]]]
+      [= $mk [$io:make-dirs $out]]
+      [= $py [$venv $root [?str "{$root}/vcx/target/xlsx-bench/venv"]]]
+      [= $s {py: $py, pyd: [?str "{$root}/bench/xlsx/python"], out: $out}]
+      [= $f [?fn ($n) [?str "{$out}/{$n}"]]]
+      [; the files: cx's (emit, emit-ods) and the Python libraries' ]
+      [= $w1 [$io:write-file-bytes [$f 'cx-features.xlsx'] [$xlsx:emit FEATURES]]]
+      [= $w2 [$io:write-file-bytes [$f 'cx-features-1904.xlsx'] [$xlsx:emit FEATURES-1904]]]
+      [= $w3 [?let [= $b [$xlsx:emit-ods ODS-FEATURES]] [?if [$is-err $b] [then $b] [else [$io:write-file-bytes [$f 'cx-features.ods'] $b]]]]]
+      [= $p1 [$run ($py, [?str "{$s.pyd}/write_openpyxl.py"], [$f 'openpyxl-features.xlsx'], [$f 'openpyxl-features-1904.xlsx'])]]
+      [= $p2 [$run ($py, [?str "{$s.pyd}/write_pandas_ods.py"], [$f 'pandas-features.ods'])]]
+      [= $py-failed [?fn ($name $r) {name: $name, status: 'failed', lines: ([?str "  the Python writer failed: {[$str:trim $r@stderr]}"],)}]]
+      [= $results0 (
+          [?if [$is-err $w1] [then [$failure 'cx emit -> openpyxl' [?str "{$w1@code}: {$w1@message}"]]] [else [$check-xlsx 'cx emit -> openpyxl' [$f 'cx-features.xlsx'] $s]]],
+          [?if [$is-err $w2] [then [$failure 'cx emit (1904) -> openpyxl' [?str "{$w2@code}: {$w2@message}"]]] [else [$check-xlsx 'cx emit (1904) -> openpyxl' [$f 'cx-features-1904.xlsx'] $s]]],
+          [?if [= $p1@exit-code 0] [then [$check-xlsx 'openpyxl -> cx parse' [$f 'openpyxl-features.xlsx'] $s]] [else [$py-failed 'openpyxl -> cx parse' $p1]]],
+          [?if [= $p1@exit-code 0] [then [$check-xlsx 'openpyxl (1904) -> cx parse' [$f 'openpyxl-features-1904.xlsx'] $s]] [else [$py-failed 'openpyxl (1904) -> cx parse' $p1]]],
+          [?if [$is-err $w3] [then [$failure 'cx emit-ods -> pandas' [?str "{$w3@code}: {$w3@message}"]]] [else [$check-ods 'cx emit-ods -> pandas' [$f 'cx-features.ods'] $s]]],
+          [?if [= $p2@exit-code 0] [then [$check-ods 'pandas -> cx parse-ods' [$f 'pandas-features.ods'] $s]] [else [$py-failed 'pandas -> cx parse-ods' $p2]]],
+          [?if [$is-err $w1] [then [$failure 'cx writer -> openpyxl (= emit)' [?str "{$w1@code}: {$w1@message}"]]]
+            [else [$check-writer 'cx writer -> openpyxl (= emit)' FEATURES [$f 'cx-features.xlsx'] [$f 'cx-writer-features.xlsx'] $s]]],
+          [?if [$is-err $w2] [then [$failure 'cx writer (1904) -> openpyxl (= emit)' [?str "{$w2@code}: {$w2@message}"]]]
+            [else [$check-writer 'cx writer (1904) -> openpyxl (= emit)' FEATURES-1904 [$f 'cx-features-1904.xlsx'] [$f 'cx-writer-features-1904.xlsx'] $s]]],
+          [?if [= $p1@exit-code 0] [then [$check-rows "cx rows over the openpyxl file (= parse)" [$f 'openpyxl-features.xlsx']]]
+            [else [$py-failed "cx rows over the openpyxl file (= parse)" $p1]]])]
+      [; a comparison that answered an err rather than a result fails by name ]
+      [= $results [?to-sequence [?for [in $r $results0]
+                    [yield [?if [$is-err $r]
+                             [then {name: 'a comparison', status: 'failed', lines: ([?str "  ERROR {$r@code}: {$r@message}"],)}]
+                             [else $r]]]]]]
+      [= $printed [?to-sequence [?for [in $r $results]
+                    [yield [?do [$say [?str "{[$str:upper $r.status]}: {$r.name}"]]
+                                [?to-sequence [?for [in $l $r.lines] [yield [$say $l]]]]]]]]]
+      [= $bad [?for [in $r $results] [where [not [= $r.status 'agree']]] [yield $r.name]]]
+      [= $v [$say [?if [$empty $bad]
+                    [then [?str "xlsx-crosscheck: every comparison agrees ({[$count $results]}); files in {$out}"]]
+                    [else [?str "xlsx-crosscheck: {[$count $bad]} of {[$count $results]} comparisons did not agree: {[$str:join $bad '; ']}; files in {$out}"]]]]]
+  [$env:exit [?if [$empty $bad] [then 0] [else 1]]]]

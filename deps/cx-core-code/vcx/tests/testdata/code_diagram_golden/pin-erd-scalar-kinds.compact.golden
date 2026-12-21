@@ -1,0 +1,8 @@
+erDiagram
+  rec {
+    int i "e.g. 1"
+    float f "e.g. 1.5"
+    bool b "e.g. true"
+    string s "e.g. x"
+    atom a "e.g. :atom"
+  }

@@ -1,0 +1,48 @@
+[; spec/03-approved/xap/demos/oriel/data/allow.cx — THE ADOPTER'S CEILING for
+   a client editor (ux.md §19.3, DS-12c). A vendor-level document: it says what
+   a CLIENT may change in the product the adopter ships them. The adopter's own
+   editors are not bound by it; clients are, and the PEP enforces it per
+   command — so a client cannot exceed it from a crafted request either.
+
+     [client-may]        the whole ceiling
+       [place names="…"]   which components a client may add
+       [move names="…"]           which placed elements a client may reorder
+       [remove names="…"]         which a client may delete
+       [axes component=… names="…"]   which style axes a client may set
+       [params component=… names="…"] which content params a client may write
+       [theme names="…"]       which theme tokens a client may commit
+
+   Absent means denied: this is a ceiling, not a filter. Every rule is a NAME
+   from a closed set, which is what lets an adopter compute what a release does
+   to a client's customizations before shipping it (P0-120). ]
+
+[ux:allow
+  [client-may
+    [; a client may add copy, imagery, calls to action and rhythm — not data
+       blocks (their queries are the adopter's contract) and not chrome. ]
+    [place names="text image cta quote spacer columns feature banner"]
+    [; they may rearrange the marketing blocks of the home page, never the
+       shell's chrome and never a route's own parts. ]
+    [move names="hero featured promo depts"]
+    [remove names="promo"]
+    [; the axes they may touch: tone and air, not structure. ]
+    [axes component=text names="size tone align"]
+    [axes component=image names="ratio radius"]
+    [axes component=cta names="style size"]
+    [axes component=quote names="tone align"]
+    [axes component=banner names="tone align pad"]
+    [axes component=columns names="cols gap"]
+    [axes component=feature names="tone align"]
+    [axes component=hero names="align pad"]
+    [axes component=departments names="density"]
+    [; the words are theirs. ]
+    [params component=text names="heading text"]
+    [params component=image names="src alt"]
+    [params component=cta names="label href"]
+    [params component=quote names="text source"]
+    [params component=banner names="heading blurb cta-label cta-href"]
+    [params component=feature names="title text"]
+    [params component=hero names="heading blurb"]
+    [; brand: their accent and their ground, not the type scale or the
+       spacing system — those carry the adopter's design integrity. ]
+    [theme names="light:accent light:accent-fg light:accent-sunk light:accent-wash light:bg light:surface dark:accent dark:bg dark:surface"]]]

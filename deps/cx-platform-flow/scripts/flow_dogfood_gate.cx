@@ -1,0 +1,239 @@
+# scripts/flow_dogfood_gate.cx — the DOGFOOD FLOW gate (#1265, ladder rung 1).
+#
+# Why this exists. `flow.md` §4.16 makes three flows ABOUT THIS REPOSITORY the
+# implementation campaign's first users, and the ladder's rung-1 exit is that
+# they run on `cx flow run`. A flow document that lives in the tree and is
+# graded by nothing is exactly the liability AGENTS.md rule 2 names: it rots
+# the moment a word of the vocabulary moves, and the corpus fixtures will not
+# catch it, because they embed their own documents inline.
+#
+# So this gate reads the REAL documents in `flows/` through the REAL binary —
+# `cx flow validate` and `cx flow simulate`, the shipped surface, as
+# subprocesses — and holds four properties per document:
+#
+#   A. IT VALIDATES against its own `--env` program: every act resolves and
+#      the answer is a `[valid …]` value with the construct count this gate
+#      names. A document whose act is renamed out from under it fails here.
+#   B. EVERY PATH SIMULATES to the terminal status the table names — the
+#      green path, the `--build=no` path and a FAILED TARGET, which is
+#      `:incomplete` and not `:compensated` because the toolchain build is
+#      the pivot and a post-pivot failure is forward-only (§4.8).
+#   C. THE MAP FANS OUT over the set the document addresses: the fan-out case
+#      supplies no answer for the map, so the runner must compute
+#      `over="$steps/discover/result/targets/target"` from the record itself.
+#      This is the assertion that would have caught the address being wrong —
+#      it was, when this document was written (a silent `count=0`).
+#   D. IT CANNOT GO GREEN OVER NOTHING: every `*.flow.cx` in `flows/` must be
+#      covered by a row here, and the case list must be non-empty. A new
+#      dogfood document with no row is a failure, not a silence.
+#
+# WHAT THIS GATE DOES NOT DO, and why it is said out loud rather than left to
+# be discovered: it does not `cx flow run` the document with real acts. The
+# document's own acts are `make build-vcx` and `make <target>` — running them
+# inside `make test` would nest make inside the matrix and hand a second make
+# the jobserver. The real-run half (a `--targets=none --build=no` run, then a
+# second run answering `[deduped …]` with zero acts) is blocked on a defect
+# this gate's own authoring found: `[$flow:start]` declares
+# `[effects [read] [write]]`, and §12.2.7 narrowing is NARROW-ONLY, so no act
+# a runner performs can ever hold `subprocess`, `net`, `clock` or `env` —
+# measured, `CXER0271` at the act with `--allow-all` in hand.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/fp'      as=fp]
+
+# cat: string concatenation over a TUPLE of parts, and cry: a line to stderr.
+# Both are LOCAL defs in every check script in scripts/ because neither is a
+# builtin — `[$cat …]` and `[$cry …]` without these defs answer
+# `no callable`, and that err lands in a binding whose value nothing reads,
+# so it NEVER SURFACES: this gate exited 2 printing nothing at all until both
+# of these existed. Measured, and it is the reason the gate was authored
+# green and was not.
+[?def cat scope=public ($parts) [$strings:join $parts '']]
+
+# member: sequence membership. There is no membership builtin and no `fp`
+# verb for it (measured: `$seq-contains`, `$str-in-words`, `$fp:any` and
+# `$fp:index-of` are all undefined), so it is the same one-line comprehension
+# `stdlib/flow.cx` uses for `f--any`.
+[?def member scope=public pure [returns bool] ($x $xs)
+  [> [$count [?to-sequence [?for [in $y $xs]
+       [where [= [$string $y] [$string $x]]] [yield $y]]]] 0]]
+
+# cry: a line to stderr. It is a LOCAL def in every check script in scripts/
+# because there is no `cry` builtin — and calling one that does not exist is
+# SILENT: the err value lands in a binding nothing reads, so it never
+# surfaces, and this gate exited 2 reporting NOTHING until this def existed.
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+
+# cat-seqs: one flat sequence from a tuple of sequences (the same one-liner
+# scripts/check_code_diagram_fixtures.cx carries; there is no builtin).
+[?def cat-seqs scope=public ($ss) [$fp:flat-map $ss [?fn ($x) $x]]]
+
+# ── the case table: (document, subcommand, results file, expectations) ──────
+# `expect` items are substrings of the rendered answer. They are STRUCTURAL
+# (a status, a count) rather than a byte golden, so a wording change in an
+# unrelated field does not fail the gate while a semantic move does.
+# EACH EXPECTATION IS ITS OWN `[s …]` CHILD, and that is not decoration.
+# `[expect 'a' 'b']` holds ONE text node, not two — `cx` runs adjacent content
+# tokens together — so `$c/expect/*` answered ZERO items and this gate passed
+# over an empty loop: measured, `steps=4` flipped to `steps=99` and the gate
+# stayed green. Property E below is what makes that class of mistake red
+# instead of silent.
+[?def cases scope=public pure [returns any] ()
+  ([case flow='flows/repo-gate.flow.cx' verb='validate' results=''
+     args=''
+     [expect [s '[valid '] [s 'steps=4']
+             [s "words='flow step map pivot needs deadline'"]
+             [s "[act name='repo/build-toolchain'"]
+             [s "[act name='repo/target'"]]],
+   [case flow='flows/repo-gate.flow.cx' verb='simulate'
+     results='flows/sim/repo-gate-green.cx'
+     args='--rev=r-1 --jobs=4 --targets=none --build=yes'
+     [expect [s 'status=:done'] [s 'step name=toolchain status=:done']
+             [s 'map name=targets status=:done'] [s 'step name=verdict status=:done']]],
+   [case flow='flows/repo-gate.flow.cx' verb='simulate'
+     results='flows/sim/repo-gate-no-build.cx'
+     args='--rev=r-1 --jobs=4 --targets=none --build=no'
+     [expect [s 'status=:done'] [s 'ran=false']]],
+   [case flow='flows/repo-gate.flow.cx' verb='simulate'
+     results='flows/sim/repo-gate-red-target.cx'
+     args='--rev=r-1 --jobs=4 --targets=none --build=yes'
+     [expect [s 'status=:incomplete'] [s 'incomplete=2']]],
+   [case flow='flows/repo-gate.flow.cx' verb='simulate'
+     results='flows/sim/repo-gate-fanout.cx'
+     args='--rev=r-1 --jobs=4 --targets=none --build=yes'
+     [expect [s 'map name=targets status=:fanned-out'] [s 'count=2'] [s 'started=2']]])]
+
+# the number of expectations this table carries, stated so that an addressing
+# change cannot quietly empty it (property E).
+[?def expectations-expected scope=public pure [returns int] () 16]
+
+# one flat sequence of every expectation, then counted. `[?splice …]` is
+# valid only in a multi-sibling slot and NOT inside a `[yield]` (CXER0100,
+# measured), so the flattening is `cat-seqs`, exactly as elsewhere here.
+[?def expectation-count scope=public pure [returns int] ($cs)
+  [$count [$cat-seqs [?to-sequence [?for [in $c $cs]
+    [in $flat [?to-sequence [?for [in $e $c/expect/s] [yield $e]]]] [yield $flat]]]]]]
+
+# ── binary discovery (#929: THIS TREE's build or CX_BIN; PATH is not this
+# tree, so it is not searched) ──────────────────────────────────────────────
+[?def executable-file scope=public impure ($p)
+  [?if [not [$io:is-file $p]] [then false]
+    [else [?let [= $perms [$string [?else [$io:stat $p]@permissions ""]]]
+      [or [= $perms ""] [$strings:contains $perms "x"]]]]]]
+
+[?def locate-cx scope=public impure ()
+  [?let [= $envbin [$strings:trim [?else [$env:var "CX_BIN"] ""]]]
+    [?if [not [= $envbin ""]]
+      [then [?if [$executable-file $envbin] [then $envbin]
+        [else [?let [= $_ [$cry [$cat ("flow-dogfood-gate: CX_BIN=", $envbin,
+                                       " is not an executable file")]]]
+                [?let [= $_x [$env:exit 2]] ""]]]]]
+      [else [?let [= $cands ("vcx/target/cx", "dist/bin/cx")]
+        [= $hits [?for [in $c $cands] [where [$executable-file $c]] [yield $c]]]
+        [?if [$empty $hits]
+          [then [?let [= $_ [$cry [$cat ("flow-dogfood-gate: no cx binary in this tree ",
+                                         "(looked at vcx/target/cx, dist/bin/cx). ",
+                                         "Build it (`make build-vcx`) or point CX_BIN at ",
+                                         "the build to grade.")]]]
+                  [?let [= $_x [$env:exit 2]] ""]]]
+          [else [$first $hits]]]]]]]]
+
+# ── one case: run the surface, hold every expectation ───────────────────────
+[?def argv-of scope=public pure [returns any] ($bin $c)
+  [?let [= $extra [?if [= [$string $c@args] ''] [then ()]
+                    [else [$strings:split [$string $c@args] " "]]]]
+    [; The read grant rides AFTER the subcommand word, and that is not a
+       style choice: `cx --allow-read=. flow validate …` is refused by the
+       CLI itself ("`flow` is a subcommand, not a program file — the
+       subcommand word comes FIRST"), because flags bind before a FILE and
+       `flow` is not one. Scoped to `.`, the tree the documents live in —
+       the gate reads its own repository and nothing else (RULED: 1061-a). ]
+    [= $grant '--allow-read=.']
+    [= $head [?if [= [$string $c@verb] 'validate']
+       [then ($bin, 'flow', 'validate', [$string $c@flow],
+              '--env', 'flows/repo-gate.env.cx', $grant)]
+       [else ($bin, 'flow', 'simulate', [$string $c@flow],
+              [$string $c@results], '--env', 'flows/repo-gate.env.cx', $grant)]]]
+    [$cat-seqs ($head, $extra)]]]
+
+# ungranted — a case whose argv carries no read grant, named. Every dogfood
+# flow document resolves its acts through a PATH-form `[?lib './flows/…']`, and
+# since #1539 a path-form lib CHARGES `read`: with no grant in the argv the
+# subcommand refuses CXER0271 and exits 1, and this gate then reports "exited
+# 1 — cx flow: cx-err:CXER0271 …" once per case. That message is true and it
+# is not the shortest path to the cause: six identical refusals name the
+# capability the flow document needs and say nothing about the argv that was
+# supposed to carry it, which is where the fix goes.
+#
+# So the grant is a PROPERTY of the argv, checked BEFORE anything is run. An
+# edit that drops it fails here first, by name, in a sentence that says what
+# is missing (RULED: 1061-a — the caller's grant is the caller's to pass).
+[?def ungranted scope=public pure [returns any] ($bin $cs)
+  [?to-sequence [?for [in $c $cs]
+    [= $argv [$argv-of $bin $c]]
+    [where [= [$count [?for [in $a $argv]
+                 [where [$strings:starts-with [$string $a] '--allow-read']]
+                 [yield 1]]] 0]]
+    [yield [$cat ([$string $c@verb], ' ', [$string $c@flow],
+                  ': the argv carries no --allow-read grant — a path-form ',
+                  '[?lib] in the flow document charges read (#1539), and the ',
+                  'subcommand would refuse CXER0271 on stdout at exit 0')]]]]]
+
+[?def run-case scope=public impure [returns any] ($bin $c)
+  [?let [= $r [$process:run [$argv-of $bin $c]]]
+    [= $out [$string $r@stdout]]
+    [= $label [$cat ([$string $c@verb], ' ', [$string $c@flow],
+                     [?if [= [$string $c@results] ''] [then '']
+                       [else [$cat (' + ', [$string $c@results])]]])]]
+    [?if [not [= [$string $r@exit-code] '0']]
+      [then ([$cat ($label, ': exited ', [$string $r@exit-code], ' — ',
+                    [$strings:trim [$string $r@stderr]])])]
+      [else [?to-sequence [?for [in $e $c/expect/s]
+        [where [not [$strings:contains $out [$string $e]]]]
+        [yield [$cat ($label, ': the answer does not carry `', [$string $e],
+                      '` — got: ', [$strings:slice $out 1 240])]]]]]]]]
+
+# ── the run ─────────────────────────────────────────────────────────────────
+[?let
+  [= $bin [$locate-cx]]
+  [= $cs [$cases]]
+  # D: the case list is non-empty and every dogfood document has a row.
+  [= $docs [?for [in $f [$io:list-dir 'flows']]
+             [where [$strings:ends-with [$string $f] '.flow.cx']]
+             [yield [$cat ('flows/', [$string $f])]]]]
+  [= $covered [?to-sequence [?for [in $c $cs] [yield [$string $c@flow]]]]]
+  [= $uncovered [?to-sequence [?for [in $d $docs]
+                   [where [not [$member $d $covered]]] [yield $d]]]]
+  [= $misses [$cat-seqs
+    ([?if [= [$count $cs] 0]
+       [then ('flow-dogfood-gate: the case table is EMPTY — this gate cannot pass over nothing')]
+       [else ()]],
+     [?if [= [$count $docs] 0]
+       [then ('flow-dogfood-gate: no *.flow.cx in flows/ — the dogfood documents are gone')]
+       [else ()]],
+     [; E: the expectations are actually THERE. This gate was green with zero
+        of them, because `[expect 'a' 'b']` is one text node and `/expect/*`
+        addressed none — so the count is pinned here and a mismatch is a
+        failure, never a silence. ]
+     [?if [not [= [$expectation-count $cs] [$expectations-expected]]]
+       [then ([$cat ('flow-dogfood-gate: the case table addresses ',
+                     [$string [$expectation-count $cs]],
+                     ' expectations but names ', [$string [$expectations-expected]],
+                     ' — an expectation that is not addressable is not checked, ',
+                     'and this gate passed over an empty loop before this row existed')])]
+       [else ()]],
+     [?to-sequence [?for [in $u $uncovered]
+       [yield [$cat ($u, ': a dogfood flow document with no row in this gate')]]]],
+     [; F: every case's argv carries the caller's read grant
+        (#1539, RULED: 1061-a). ]
+     [$ungranted $bin $cs],
+     [$cat-seqs [?to-sequence [?for [in $c $cs] [yield [$run-case $bin $c]]]]])]]
+  [?if [> [$count $misses] 0]
+    [then [?let [= $_ [?for [in $m $misses] [yield [$cry [$string $m]]]]]
+            [?let [= $_x [$env:exit 2]] '']]]
+    [else [$cat ('flow-dogfood-gate OK — ', [$string [$count $docs]],
+                 ' dogfood flow document(s), ', [$string [$count $cs]],
+                 ' cases: validate, every simulated path, and the map fan-out')]]]]

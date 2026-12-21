@@ -1,0 +1,14 @@
+# What `cx deps sync` fetches. Never tracked: a pin is a sha in deps.cxd, and a
+# checked-in copy of a dependency is the stale-copy class #1589's Risks names.
+deps/
+
+# Build output and scratch.
+*.log
+*.o
+*.dSYM/
+.DS_Store
+
+# The crm-rest scenario seals its fixture credentials here for the length of one
+# run (scenario/run.sh removes it on exit); a sealed store is never tracked.
+reference/connectors/*/scenario/var/
+reference/connectors/google-workspace/var/

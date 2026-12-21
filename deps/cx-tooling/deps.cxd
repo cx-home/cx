@@ -1,0 +1,41 @@
+[deps
+  [doc [#
+The repositories cx-tooling builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is cx-private:spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+Derived 2026-09-24 (the leave step, RULED: RS-12, D59a): `grep -h "^\[?lib '"`
+over every .cx file this repository carries, resolved through
+registry/modules.cxd at the pinned sha. Real top-level imports come from
+three files: tooling/deps_sync.cx, tooling/deps_pins.cx and the LSP probe
+tooling/lsp/tests/probe.cx. The four checks that left the skeleton for cx
+(they grade cx's own surfaces, D59a) took cx-stdlib/map and cx-stdlib/path
+with them. (`stdlib/diagram.cx`, whose [?lib] lines all sat inside doc examples, moved
+to cx-core-code with cx-core-code#103.)
+
+Re-pinned 2026-10-04 (cx-private#1768; RULED: RS-7, RS-36): the row pinned
+cx-private, the pre-split front door, for eleven cx-stdlib modules, every one
+of which ships from cx-core-code now (cx's registry/modules.cxd, repo=). It
+pins cx-core-code at its main; the module list is unchanged.
+#]]
+  [dep repo=cx-core-code sha=b2dea89f8e6d4a5907b67bde6aef3352db07cd0b module='cx-stdlib/io cx-stdlib/env cx-stdlib/cx cx-stdlib/re cx-stdlib/array cx-stdlib/fp cx-stdlib/json cx-stdlib/process cx-stdlib/strings cx-stdlib/jsonrpc cx-stdlib/bytes']
+]

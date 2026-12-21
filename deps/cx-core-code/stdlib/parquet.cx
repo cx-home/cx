@@ -1,0 +1,23 @@
+[; cx-stdlib/parquet — a result's rows written to a Parquet file in one call
+   (spec/03-approved/stdlib/parquet.md; cx pivots, cx-core-code#256).
+
+   The rows are records (maps); the columns are the union of their keys in first-seen order, or
+   the {columns: (…)} listed; each column takes the Parquet type its cells give — int64, float64,
+   boolean, else utf8 (a decimal keeps its digits as text) — and a null or a missing key is a null
+   cell. The body is the table-parquet-write native (vcx/code/stdlib_parquet_write.v): the writer is
+   the columnar library's, linked where cx is built with it (cx-columnar); elsewhere the call
+   answers CXER0136 naming the library. It is a write effect: the grant and the write roots are
+   charged before anything is written. ]
+
+[?def write scope=public impure [returns null] ($rows::[sequence any] $path::string $opts::map {}) [$table-parquet-write $rows $path $opts]]
+
+[; co-located docs ]
+[module-doc name=parquet
+  [scope """Write a list of records to a Parquet file in one call: the columns are the union of the row keys in first-seen order (or those listed), each typed from its cells — int64, float64, boolean, else text — nulls kept. The Parquet writer is the columnar library's: present in cx-columnar (make columnar-cx), and an error that names the library in a cx built without it. Reading a Parquet file back into rows is cx table load; CSV out is csv:write."""]]
+
+[fn-doc name=write scope=public purity=impure
+  [sig """(rows::[sequence any], path::string, opts::map {}) -> null"""]
+  [summary """Write record rows to a Parquet file: columns the union of the row keys in first-seen order, or {columns: (…)}; a column of ints is int64, of numbers float64, of bools boolean, anything else utf8 (a decimal's digits as written); a null or missing key is null. Needs the write grant; a path that cannot be opened is an error naming it; a cx without the columnar library answers CXER0136 naming it."""]
+  [example [code """[?lib 'cx-stdlib/parquet' as=parquet]
+[$parquet:write ({id: 1, total: 19.99}) "/var/data/out.parquet"]"""] [expect """cx-err:CXER0271"""]]
+]

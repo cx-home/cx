@@ -1,0 +1,44 @@
+[; intake — every receipt of a document and every discard of one, each its own record,
+   attributed: which document (the SHA-256 of its bytes), under which name and type, from which
+   source, by whom (`by`, the subject of their token), stored or quarantined and why, when. The
+   bytes are the store's (`content`, the store's key); the records and the search text are derived
+   from the bytes, so the record never carries document text. A document is live from a receipt
+   until a later discard of it. The noun's identity is the document: the state holds ONE current
+   record per document, its last receipt or discard merged at the commit (xap.md §3.3.1), and
+   every receipt and discard stays in the journal. ]
+[feature name=intake version="1"
+ [summary 'The attributed receipts and discards of ingested documents.']
+
+ [nouns
+  [noun name=entry identity=:todo
+   [field name=id type=text]
+   [field name=document type=text doc='the SHA-256 of the bytes, 64 lowercase hex digits']
+   [field name=action type=text doc='received or discarded']
+   [field name=name type=text]
+   [field name=type type=text doc='csv, json, text or xlsx']
+   [field name=size type=text doc='the byte count']
+   [field name=source type=text doc='upload or inbox']
+   [field name=content type=text doc='the store key of the bytes']
+   [field name=state type=text doc='stored or quarantined']
+   [field name=reason type=text doc='why it was quarantined; empty when stored']
+   [field name=by type=text doc='the person who received or discarded it']
+   [field name=at type=text]
+   [field name=seq type=text doc='the order of entries: one more than the entries before it, the highest current seq plus one']]]
+
+ [verbs
+  [verb name=record-entry effect=act scope=shared consequence=irreversible
+   [intent [do :record-entry [id] [document] [action] [name] [type] [size] [source] [content] [state] [reason] [by] [at] [seq]]]
+   [writes entry]]]
+
+ [rules
+  [rule name=one-live-receipt kind=validity
+   [statement 'A document has at most one live receipt: bytes received again record nothing.']]]
+
+ [governance
+  [grant verb=record-entry to=ingest]
+  [grant verb=record-entry to=steward]]
+
+ [requirements
+  [requirement kind=functional as=ingest traces=record-entry
+   [want 'to hand in documents, by upload or through the inbox'] [so 'each is stored once, or quarantined with the reason']
+   [acceptance 'ingestion acceptance/upload.hurl, quarantine.hurl, inbox.hurl']]]]

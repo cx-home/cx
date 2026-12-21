@@ -1,0 +1,379 @@
+[test-suite name=toml ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/toml — the TOML → CX table and the
+strict-parse paragraph of conversions.md §6.1 (cx-core-data), which make
+the reader a strict reader of TOML 1.0.0 (the toml.io specification and its ABNF).
+
+   Each program imports the bundled module via [?lib 'cx-stdlib/toml']
+   then calls [$toml:fn args]; the LAST expression is the rendered result.
+   One case per class of cx-private#1875, the TOML project's own suite
+   (toml-lang/toml-test, its TOML 1.0.0 file list) run as a corpus in
+   cx-home/cx-examples conformance/toml-test/: a refusal is always
+   cx-err:CXER0100 PARSE_ERROR.
+#]]
+
+ [case id=toml-gap-327-bare-fallback level=core
+  [tags toml parse toml-test gap-327 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §1: a value TOML does not spell (a capitalised or misspelled bool, a malformed number or date, an unquoted word, text after a value, a missing separator) refuses CXER0100 — it was read as the string of the rest of the line#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+[?for-array [in $t ('a = truthy', 'a = True', 'a = 1__23', 'a = 0x', 'a = 2006-01-32', 'a = 1987-7-05', 'a = 24:00:00', 'name = value', 'answer = 42 the ultimate answer?', 'a = [1 2 3]', 't = {a = 1 b = 2}', 'a = "x" "y"')]
+  [where [?match [$toml:parse $t] [case [err$e] [!= $e@code 'cx-err:CXER0100']] [else true]]]
+  [yield $t]]
+#]]
+  [out-text [#
+[]
+#]]
+ ]
+
+ [case id=toml-gap-328-forbidden-numbers level=core
+  [tags toml parse toml-test gap-328 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §2: a leading zero, a bare point or exponent, a misplaced underscore, an empty prefixed integer and an integer outside 64 bits refuse; the grammar's own numbers read#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+([?for-array [in $t ('a = 01', 'a = +01', 'a = 03.14', 'a = .12345', 'a = 1.', 'a = 1.e2', 'a = 0.0e+', 'a = 0.0E', 'a = _1', 'a = 1_', 'a = 0x_1', 'a = 0xFFFFFFFFFFFFFFFF')]
+   [where [?match [$toml:parse $t] [case [err] false] [else true]]]
+   [yield $t]],
+ [$toml:parse 'a = 0
+b = -0
+c = +17
+d = 1_000
+e = 6.626e-34
+f = -0.0
+g = 9_224_617.445_991_228_313
+h = 1e06'])
+#]]
+  [out-text [#
+([], {a: 0, b: 0, c: 17, d: 1000, e: 6.626e-34, f: -0.0e0, g: 9.224617445991227e6, h: 1.0e6})
+#]]
+ ]
+
+ [case id=toml-gap-329-control-encoding level=core
+  [tags toml parse toml-test gap-329 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §3: a control character other than tab in a string or comment, a bare CR, a byte order mark anywhere but first and UTF-16 input refuse; a leading mark is dropped and a tab is fine#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+[?lib 'cx-stdlib/bytes' as=bytes]
+([?for-array [in $t ('a = "null\u0000"', 'a = "bs\u0008"', 'a = "us\u001F"', 'a = "del\u007F"', 'a = 1 # nul \u0000', 'a = 1 # del \u007F', 'a = 1\u000B', '\u000C', 'a = 1\rb = 2', 'a = \'\u0001\'', 'a　 = 1')]
+   [where [?match [$toml:parse $t] [case [err] false] [else true]]]
+   [yield $t]],
+ [?match [$toml:parse-bytes [$bytes:from-hex 'efbbbfefbbbf613d31']] [case [err] 'refused'] [else 'accepted']],
+ [?match [$toml:parse-bytes [$bytes:from-hex 'fffe61003d003100']] [case [err] 'refused'] [else 'accepted']],
+ [$toml:parse-bytes [$bytes:from-hex 'efbbbf613d31']],
+ [$toml:parse 'a = "tab\there" # a tab is fine'])
+#]]
+  [out-text [#
+([], refused, refused, {a: 1}, {a: 'tab\there'})
+#]]
+ ]
+
+ [case id=toml-gap-330-escapes level=core
+  [tags toml parse toml-test gap-330 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §4: basic-string escapes decode (\\b \\f \\uXXXX \\UXXXXXXXX), in multi-line strings too; an escape TOML does not define or one naming no Unicode scalar value refuses#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+[?lib 'cx-stdlib/map' as=map]
+([= [$map:get [$toml:parse 's = "Jos\\u00E9 \\U0001F600 a\\bb\\fc"'] 's'] 'José 😀 a\u0008b\u000Cc'],
+ [= [$map:get [$toml:parse 's = """line\\n"""'] 's'] 'line\n'],
+ [?for-array [in $t ('s = "\\a"', 's = "\\x33"', 's = "\\/"', 's = "\\u00e"', 's = "\\UFFFFFFFF"', 's = "\\uD801"', 's = "\\e"', 's = """\\a"""')]
+   [where [?match [$toml:parse $t] [case [err] false] [else true]]]
+   [yield $t]])
+#]]
+  [out-text [#
+(true, true, [])
+#]]
+ ]
+
+ [case id=toml-gap-331-multiline-strings level=core
+  [tags toml parse toml-test gap-331 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §5: a multi-line basic or literal string spans lines, keeps up to two quotes at its closing delimiter, and a line-ending backslash trims; six quotes at the end refuse#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+([$toml:parse 's = """
+Roses are red
+Violets are blue"""'],
+ [$toml:parse "s = '''
+first
+second'''"],
+ [$toml:parse 's = """"This," she said.""""'],
+ [$toml:parse 's = """Three: ""\\"."""'],
+ [$toml:parse 's = """The quick \\
+     brown fox"""'],
+ [?match [$toml:parse 'a = """6 quotes: """"""'] [case [err] 'refused'] [else 'accepted']],
+ [?match [$toml:parse "a = '''6 quotes: ''''''"] [case [err] 'refused'] [else 'accepted']])
+#]]
+  [out-text [#
+({s: 'Roses are red\nViolets are blue'}, {s: 'first\nsecond'}, {s: '"This," she said."'}, {s: 'Three: """.'}, {s: 'The quick brown fox'}, refused, refused)
+#]]
+ ]
+
+ [case id=toml-gap-332-dotted-keys level=core
+  [tags toml parse toml-test gap-332 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §6: a dotted key names nested tables, in a table and an inline table, with whitespace around the dot and quoted parts#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+([$toml:parse 'physical.color = "orange"
+physical.shape = "round"'],
+ [$toml:parse 'animal = { type.name = "pug" }'],
+ [$toml:parse 'fruit . flavor = "banana"
+site."google.com" = true'])
+#]]
+  [out-text [#
+({physical: {color: orange, shape: round}}, {animal: {type: {name: pug}}}, {fruit: {flavor: banana}, site: {google.com: true}})
+#]]
+ ]
+
+ [case id=toml-gap-333-quoted-keys level=core
+  [tags toml parse toml-test gap-333 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §7: a quoted key is its decoded text (quotes and escapes gone), an empty quoted key reads, and a bare and quoted spelling of one key is a redefinition#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+([$toml:parse '["key#group"]
+answer = 42'],
+ [$toml:parse "[a.'b']
+c = 1"],
+ [$toml:parse '"quoted \\"value\\"" = 1'],
+ [$toml:parse '"" = "blank"'],
+ [$toml:parse "'' = 'blank'"],
+ [?for-array [in $t ('a = 1
+"a" = 2', 'a = 1
+\'a\' = 2')]
+   [where [?match [$toml:parse $t] [case [err] false] [else true]]]
+   [yield $t]])
+#]]
+  [out-text [#
+({'key#group': {answer: 42}}, {a: {b: {c: 1}}}, {'quoted "value"': 1}, {'': blank}, {'': blank}, [])
+#]]
+ ]
+
+ [case id=toml-gap-334-empty-tables level=core
+  [tags toml parse toml-test gap-334 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §8: a table with no key/value pairs of its own is kept, as an empty map#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+([$toml:parse '[table]'],
+ [$toml:parse '[a]
+[a.b]'],
+ [$toml:parse '[x.y.z.w]'],
+ [$toml:parse 'a = {}'])
+#]]
+  [out-text [#
+({table: {}}, {a: {b: {}}}, {x: {y: {z: {w: {}}}}}, {a: {}})
+#]]
+ ]
+
+ [case id=toml-gap-335-aot-subtables level=core
+  [tags toml parse toml-test gap-335 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §9: each [[a]] starts a fresh element and the sub-table headers after it belong to that element#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+([$toml:parse '[[fruits]]
+name = "apple"
+[fruits.physical]
+color = "red"
+[[fruits]]
+name = "banana"'],
+ [$toml:parse '[[arr]]
+[arr.subtab]
+val = 1
+[[arr]]
+[arr.subtab]
+val = 2'])
+#]]
+  [out-text [#
+({fruits: [{name: apple, physical: {color: red}}, {name: banana}]}, {arr: [{subtab: {val: 1}}, {subtab: {val: 2}}]})
+#]]
+ ]
+
+ [case id=toml-gap-336-arrays-comments level=core
+  [tags toml parse toml-test gap-336 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §10: a multi-line array reads past a ] inside a comment or a string, with a trailing comma and nested arrays#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+([$toml:parse 'a = [
+  1, # ] not the end
+  2,
+]'],
+ [$toml:parse 'a = [
+  "]",
+]'],
+ [$toml:parse 'a = [ [ 1, 2 ], ["a", "b"], ]'])
+#]]
+  [out-text [#
+({a: [1, 2]}, {a: [']']}, {a: [[1, 2], ['a', 'b']]})
+#]]
+ ]
+
+ [case id=toml-gap-337-value-forms level=core
+  [tags toml parse toml-test gap-337 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §11: hex, octal and binary integers, underscored floats, a space or lowercase t/z date-time, local date-times and dates read as their kinds#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+[$toml:parse 'hex = 0xDEADBEEF
+oct = 0o755
+bin = 0b11010110
+flt = 224_617.445_991_228
+space = 1979-05-27 07:32:00Z
+lower = 1987-07-05t17:45:00z
+local = 1979-05-27T00:32:00.999999
+off = 1979-05-27T00:32:00-07:00
+day = 1979-05-27']
+#]]
+  [out-text [#
+{hex: 3735928559, oct: 493, bin: 214, flt: 2.24617445991228e5, space: 1979-05-27T07:32:00Z, lower: 1987-07-05T17:45:00Z, local: 1979-05-27T00:32:00.999999, off: 1979-05-27T00:32:00-07:00, day: 1979-05-27}
+#]]
+ ]
+
+ [case id=toml-gap-338-inf-nan level=core
+  [tags toml parse toml-test gap-338 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §12 ruled (a): TOML inf and nan (any sign) and a float that overflows refuse CXER0100 — cx floats are finite-only (conversions.md §6.1, json.md §4.4)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+[?for-array [in $t ('f = inf', 'f = +inf', 'f = -inf', 'f = nan', 'f = +nan', 'f = -nan', 'f = 1e400')]
+  [yield [?match [$toml:parse $t] [case [err$e] ($e@code, [$contains $e@message 'finite-only'])] [else :accepted]]]]
+#]]
+  [out-text [#
+[('cx-err:CXER0100', true), ('cx-err:CXER0100', true), ('cx-err:CXER0100', true), ('cx-err:CXER0100', true), ('cx-err:CXER0100', true), ('cx-err:CXER0100', true), ('cx-err:CXER0100', true)]
+#]]
+ ]
+
+ [case id=toml-gap-339-local-time level=core
+  [tags toml parse toml-test gap-339 STREAM-1 issue-1875 issue-1876]
+  [title [#cx-private#1875 §13: a TOML local time reads as the time kind since cx-private#1876 (ruling (a); it read as its text under ruling (b), the declared loss conversions.md §6.1 retired); a malformed time and a leap second refuse#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+([$toml:parse 't = 07:32:00
+u = 00:32:00.999999'],
+ [?for-array [in $t ('t = 24:00:00', 't = 07:32', 't = 7:32:00', 't = 07:32:00.', 't = 07:32:60')]
+   [where [?match [$toml:parse $t] [case [err] false] [else true]]]
+   [yield $t]],
+ [$kind-of [$toml:parse 't = 07:32:00']/t])
+#]]
+  [out-text [#
+({t: 07:32:00, u: 00:32:00.999999}, [], :time)
+#]]
+ ]
+
+ [case id=toml-gap-340-redefinition level=core
+  [tags toml parse toml-test gap-340 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §14: a table or key defined twice refuses — a repeated header, a header after dotted keys made the table, an inline table or static array extended, [[a]] after [a] and back; extending a dotted-key table by a sub-table header and a header's parent by dotted keys read#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+([?for-array [in $t ('[a]
+b = 1
+[a]
+c = 2', '[fruit]
+apple.color = "red"
+[fruit.apple]', 'a = {}
+[a.b]', 'fruit = []
+[[fruit]]', '[a.b]
+[a]
+[a]', '[a.b.c]
+z = 9
+[a]
+b.c.t = 1', 'a = {b = 1}
+a.c = 2', '[[a]]
+[a]', '[a]
+[[a]]', 'a = 1
+a.b = 2')]
+   [where [?match [$toml:parse $t] [case [err] false] [else true]]]
+   [yield $t]],
+ [$toml:parse '[fruit]
+apple.color = "red"
+apple.taste.sweet = true
+[fruit.apple.texture]
+smooth = true'],
+ [$toml:parse '[x.y.z]
+w = 1
+[x]
+y.v = 2'])
+#]]
+  [out-text [#
+([], {fruit: {apple: {color: red, taste: {sweet: true}, texture: {smooth: true}}}}, {x: {y: {z: {w: 1}, v: 2}}})
+#]]
+ ]
+
+ [case id=toml-gap-341-syntax-keys level=core
+  [tags toml parse toml-test gap-341 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §15: a malformed key refuses (a non-key character, a space inside, an empty part, a missing value, a multi-line-string key, an unclosed quote); bare keys of letters, digits, - and _ and quoted Unicode keys read#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+([?for-array [in $t ('! = 123', 'bare!key = 123', 'a b = 1', 'μ = 1', '. = 1', '.key = 1', 'key = ', 'partial"quoted" = 5', 'key = # INVALID', '"""k""" = 1', 'a. = 1', '"unclosed = 1')]
+   [where [?match [$toml:parse $t] [case [err] false] [else true]]]
+   [yield $t]],
+ [$toml:parse 'bare_key-1 = 1
+1234 = 2
+"ʎǝʞ" = 3'])
+#]]
+  [out-text [#
+([], {bare_key-1: 1, '1234': 2, 'ʎǝʞ': 3})
+#]]
+ ]
+
+ [case id=toml-gap-342-syntax-structure level=core
+  [tags toml parse toml-test gap-342 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §16: a malformed table header, array or inline table refuses (an empty part, a space in [[, text after a header, an empty array slot, a trailing comma or newline in an inline table, an unclosed bracket); whitespace inside headers reads#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/toml' as=toml]
+([?for-array [in $t ('[a.]', '[naughty..naughty]', '[ [table]]', '[error] this = 1', 'a = [1,,2]', 'a = [,]', 't = {a = 1,}', 't = {a = 1,
+b = 2}', '[a', '[[a]', 't = {,}', '[a b]')]
+   [where [?match [$toml:parse $t] [case [err] false] [else true]]]
+   [yield $t]],
+ [$toml:parse '[ a . "b" ]
+[[ c ]]
+t = { x = 1, y = [1, 2] }'])
+#]]
+  [out-text [#
+([], {a: {b: {}}, c: [{t: {x: 1, y: [1, 2]}}]})
+#]]
+ ]
+
+]

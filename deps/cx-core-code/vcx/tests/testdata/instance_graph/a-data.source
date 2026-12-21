@@ -1,0 +1,8 @@
+[order id=42 status=:open total=99.50 paid=false note='needs <review> & "sign-off" #3'
+  [customer name='Ada Lovelace' email=ada@example.org]
+  [line sku=A-1 qty=2 price=10.0]
+  [line sku=B-2 qty=1 price=2.50]
+  [greeting "hello"]
+  [memo 'a long memo string that runs well past the forty-eight character clip of the playground']
+  [wide a=1 b=2 c=3 d=4 e=5 f=6 g=7 h=8 i=9 j=10 k=11 l=12]
+]

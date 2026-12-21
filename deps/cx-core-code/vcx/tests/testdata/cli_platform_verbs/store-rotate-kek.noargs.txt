@@ -1,0 +1,3 @@
+cx store-rotate-kek: --url, --encrypt-key-id and --new-key-id are all required
+usage: cx store-rotate-kek --url <store-url> --encrypt-key-id <old> --new-key-id <new>
+exit=2

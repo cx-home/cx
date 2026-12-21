@@ -1,0 +1,35 @@
+[# docs-src/repos/cx-platform-shell.cxd — the shell's page,
+   repo-cx-platform-shell.html (cx-private#1855, from #750; RULED:
+   DOCS-41, DOCS-49; the repository renamed from cx-platform-workbench on
+   2026-10-24). Facts from the registries; the one example from its own
+   corpus (the editor's smoke case). #]
+
+[repo name=cx-platform-shell
+  [intro
+    """The shell: a host xap that loads its features by pin and
+       gives each the same verbs on the web, in the terminal and to an agent.
+       The first feature of `cx-platform-shell` is the editor. It browses a
+       document by path or CXPath, keeps comments on its nodes, and previews
+       every edit. Before a byte is written, the result must re-read to its
+       own address and pass its declared schema."""]
+  [body
+    """The editor uses verbs cx already ships. The strict canonical form and
+       its hash name every node and every version. CXPath selects. The
+       semantic diff shows what an edit does. Schema validation decides
+       whether it lands. The lossless formatter keeps the bytes a person
+       wrote. A comment is a CX element addressed by the hashes of the
+       document and its node, so it survives a reformat and is refused when
+       its node is gone."""]
+  [gives
+    """One platform package, started as its own repository. It holds its
+       vision, the editor's and the notebook's working specs and its first
+       conformance case. The module and the `cx shell` subcommand come with
+       the implementation."""]
+  [try
+    """The comment shape: a comment on node /2/1 of a document, read back as
+       its head, its attribute names in order and its one body."""]
+  [fixture id=wb-000-the-comment-shape]
+  [status
+    """A design. The editor's error band (CXER7300–7349) and the notebook's
+       (CXER7350–7399) are registered, and the repository's check runs one
+       smoke case."""]]

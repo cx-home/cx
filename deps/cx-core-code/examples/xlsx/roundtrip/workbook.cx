@@ -1,0 +1,48 @@
+[; examples/xlsx/roundtrip/workbook.cx — a workbook built as a value, emitted as
+   .xlsx and .ods, read back three ways (spec/03-approved/stdlib/xlsx.md §2, §3).
+
+   The workbook is a map: sheets in order, each with its name, rows of typed
+   cells, column widths and merged ranges; defined names; the date system. A
+   row's item is a value, or a cell map carrying a formula, a number format or
+   a style beside it. The program writes sales.xlsx beside itself and answers a map
+   of what it read back, which cx prints. Run: cx --allow-read --allow-write workbook.cx ]
+
+[?lib 'cx-stdlib/xlsx' as=xlsx]
+[?lib 'cx-stdlib/io'   as=io]
+[?lib 'cx-stdlib/map'  as=map]
+
+[?const WORKBOOK
+  {sheets: ({name: 'Sales',
+             rows: ([{value: 'sku', style: {bold: true, fill: 'FFFF00'}}, 'qty', 'price', 'when', 'paid', 'total'],
+                    ['A-1', 3, 1.5, 2026-10-20, true, {formula: 'B2*C2', value: 4.5}],
+                    ['A-2', 1, 2.25, 2026-10-21T09:30:00, false, {formula: 'B3*C3', value: 2.25}],
+                    [null, null, null, null, null, {formula: 'SUM(F2:F3)', value: 6.75, number-format: '0.00'}]),
+             columns: ({min: 1, max: 1, width: 12.0}, {min: 4, max: 4, width: 20.0}),
+             merged: ('A6:C6')},
+            {name: 'Stock', rows: (['sku', 'count'], ['A-1', 10], ['A-2', 4])}),
+   defined-names: ({name: 'GrandTotal', refers-to: 'Sales!$F$4'})}]
+
+[?let [= $path  'sales.xlsx']
+      [= $bytes [$xlsx:emit $WORKBOOK]]
+      [= $w1    [$io:write-file-bytes $path $bytes]]
+      [= $read  [$xlsx:parse [$io:read-file-bytes $path]]]
+      [= $sales [$nth $read/sheets 1]]
+      [= $cells [$nth [$xlsx:parse-with-opts $bytes {shape: :cells, sheets: ('Sales')}]/sheets 1]]
+      [= $recs  [$nth [$xlsx:parse-with-opts $bytes {shape: :records, sheets: (1)}]/sheets 1]]
+      [= $ods   [$xlsx:parse-ods [$xlsx:emit-ods $WORKBOOK]]]
+  {sheets:         [$xlsx:sheet-names $bytes],
+   row-2:          [$nth $sales/rows 2],
+   row-3:          [$nth $sales/rows 3],
+   columns:        $sales/columns,
+   merged:         $sales/merged,
+   defined-names:  $read/defined-names,
+   date-system:    $read/date-system,
+   a1-as-a-cell:   [$nth [$nth $cells/rows 1] 1],
+   f2-as-a-cell:   [$nth [$nth $cells/rows 2] 6],
+   f4-as-a-cell:   [$nth [$nth $cells/rows 4] 6],
+   record-1:       [$nth $recs/rows 1],
+   record-1-total: [$map:get [$nth $recs/rows 1] 'total'],
+   ods-sheets:     [?for [in $s $ods/sheets] [yield $s/name]],
+   ods-row-2:      [$nth [$nth $ods/sheets 1]/rows 2],
+   file:           $path,
+   file-bytes:     [$io:size $path]}]

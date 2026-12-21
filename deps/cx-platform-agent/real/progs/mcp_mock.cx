@@ -1,0 +1,9 @@
+# real/progs/mcp_mock.cx PORT — an MCP endpoint that answers every JSON-RPC
+# POST with one canned tools/call result. The mcp program's server half: it
+# stands in for a tool server so the CLIENT's composition is what is graded.
+[?lib 'cx-platform/http' as=http]
+[?lib 'cx-stdlib/env'    as=env]
+[?def handler ($req::element)
+  [response status=200
+    [body '{"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"72F and sunny"}],"isError":false}}']]]
+[$http:serve [$concat "tcp://127.0.0.1:" [$nth [$env:argv] 2]] $handler {block: true}]

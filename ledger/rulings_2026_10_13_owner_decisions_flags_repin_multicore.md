@@ -12,7 +12,7 @@
 
 ## HARDEN-1 — the loop and CI build the product with the Nix hardening set off: one binary shape for every bar (Letter 2 = (a); #1928)
 
-Under devbox the Nix clang wrapper adds `-fzero-call-used-regs=used-gpr`, `-fstrict-flex-arrays=1`, stack-clash protection and the rest of `NIX_HARDENING_ENABLE`; cx-private's Makefile stripped only `fortify fortify3` (ruling 1227). The ep-2 pin and the Linux release carry none of it, so dev2's perf-pair rows and the 10 % bars were measured on a hardened binary and the re-pin check and the ledgers on an unhardened one. The Makefile now exports an EMPTY `NIX_HARDENING_ENABLE` whenever the variable is defined (to the wrapper, empty means all hardening off). The soundness instruments are the oracle gate and the sanitizer builds (#1923), not hardening flags on the product. Rejected: (b) harden the pin and the release too (a slower product for a mitigation the sanitizer builds supersede); (c) leave the split.
+Under devbox the Nix clang wrapper adds `-fzero-call-used-regs=used-gpr`, `-fstrict-flex-arrays=1`, stack-clash protection and the rest of `NIX_HARDENING_ENABLE`; cx-private's Makefile stripped only `fortify fortify3` (ruling 1227). The ep-2 pin and the Linux release carry none of it, so box-2's perf-pair rows and the 10 % bars were measured on a hardened binary and the re-pin check and the ledgers on an unhardened one. The Makefile now exports an EMPTY `NIX_HARDENING_ENABLE` whenever the variable is defined (to the wrapper, empty means all hardening off). The soundness instruments are the oracle gate and the sanitizer builds (#1923), not hardening flags on the product. Rejected: (b) harden the pin and the release too (a slower product for a mitigation the sanitizer builds supersede); (c) leave the split.
 
 ## REPINHOLD-1 — cx-examples stays at 3fa0af357 until the 13b95ca04 regressions are fixed on a later head (Letter 3 = (a), v0.18; #1922)
 
@@ -32,7 +32,7 @@ cx-core-code#122 (the 62nd live thread corrupts memory) is the pool's first row;
 
 ## ROWS-1 — ep-2 runs the c10k wrk rows on the head side by side with 3fa0af357 for plat, after the flags A/B (Letter 7 = (a); #1922)
 
-dev2 cannot measure c10k (its loopback tail, plat 00:4xZ 10-13); ep-2 is the only box that can.
+box-2 cannot measure c10k (its loopback tail, plat 00:4xZ 10-13); ep-2 is the only box that can.
 
 ## LAND-1 — ep-2 opens the two PRs with their lanes green; the campaign's stream lands them through the build slot and the gate (landing = (a))
 
@@ -50,6 +50,6 @@ The cgen initializer form for assigned struct temporaries, the zero-init flag ta
 
 The 100 MB CSV (2,000,000 maps, 2.3 GB) is "the first record-feed consumer above ~100 MB". The bar: #1869's memory rows (csv, JSON 1 MB, SQL peak) at parity with Python.
 
-## MCORE-1 — the multi-core epic (#1923): scaling ledgers to k=56 on dev2 with Python multiprocessing baselines, the stress corpus as a ledger, sanitizer and perturbation builds, a multi-core row in the loop's union; Go-level performance by v2.0 or earlier through #1836's items 2 and 4; v0.18 does not tune the tree walker further
+## MCORE-1 — the multi-core epic (#1923): scaling ledgers to k=56 on box-2 with Python multiprocessing baselines, the stress corpus as a ledger, sanitizer and perturbation builds, a multi-core row in the loop's union; Go-level performance by v2.0 or earlier through #1836's items 2 and 4; v0.18 does not tune the tree walker further
 
 The young generation waits ("3 seems we wait on this"; cx-home/v#15). The vgc pacer's wall-time judgment is v0.18 under the standing rule that every V GC issue is v0.18 (cx-home/v#42, #1927).

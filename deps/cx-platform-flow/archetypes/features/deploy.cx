@@ -1,0 +1,57 @@
+# archetypes/features/deploy.cx — the `deploy/…` acts the flow archetypes bind (flow.md §4.29).
+# A STAND-IN for the standard feature set's deploy verbs: the set is authored and
+# published elsewhere (xap_feature_distribution_market.md §9 item 10), so the
+# archetypes are graded here against this act surface — the same names, fields
+# and [compensates]/[idempotent] declarations a tenant's composed grammar
+# carries. Each act answers its record; nothing here reaches a real system.
+
+[?def stage scope=public impure [effects [write]] [compensates unstage] [returns element]
+  ($build::string $env::string)
+  [staged build=$build env=$env]]
+
+[?def unstage scope=public impure [effects [write]] [returns element]
+  ($build::string $env::string)
+  [unstaged build=$build env=$env]]
+
+[?def smoke scope=public impure [effects [write]] [compensates unsmoke] [idempotent] [returns element]
+  ($env::string)
+  [smoked env=$env ok=true]]
+
+[?def unsmoke scope=public impure [effects [write]] [returns element]
+  ($env::string)
+  [unsmoked env=$env]]
+
+[?def scan scope=public impure [effects [write]] [compensates unscan] [idempotent] [returns element]
+  ($build::string)
+  [scanned build=$build ok=true]]
+
+[?def unscan scope=public impure [effects [write]] [returns element]
+  ($build::string)
+  [unscanned build=$build]]
+
+[?def promote scope=public impure [effects [write]] [compensates rollback] [returns element]
+  ($build::string $env::string)
+  [promoted build=$build env=$env]]
+
+[?def rollback scope=public impure [effects [write]] [returns element]
+  ($build::string $env::string)
+  [rolled-back build=$build env=$env]]
+
+[?def health scope=public impure [effects [write]] [compensates unhealth] [idempotent] [returns element]
+  ($env::string)
+  [health env=$env ok=true]]
+
+[?def unhealth scope=public impure [effects [write]] [returns element]
+  ($env::string)
+  [unhealth env=$env]]
+
+[fn-doc name=stage scope=public purity=impure [summary """Stage a build into an environment; compensated by unstage."""]]
+[fn-doc name=unstage scope=public purity=impure [summary """Remove a staged build (the compensator of deploy/stage)."""]]
+[fn-doc name=smoke scope=public purity=impure [summary """Run the smoke suite against an environment; idempotent."""]]
+[fn-doc name=unsmoke scope=public purity=impure [summary """Discard a smoke run (the compensator of deploy/smoke)."""]]
+[fn-doc name=scan scope=public purity=impure [summary """Run the security scan over a build; idempotent."""]]
+[fn-doc name=unscan scope=public purity=impure [summary """Discard a scan (the compensator of deploy/scan)."""]]
+[fn-doc name=promote scope=public purity=impure [summary """Promote a staged build to serve traffic; compensated by rollback."""]]
+[fn-doc name=rollback scope=public purity=impure [summary """Roll a promotion back (the compensator of deploy/promote)."""]]
+[fn-doc name=health scope=public purity=impure [summary """Read the health of an environment; answers [health ok=true] or ok=false. Idempotent."""]]
+[fn-doc name=unhealth scope=public purity=impure [summary """Discard a health read (the compensator of deploy/health)."""]]

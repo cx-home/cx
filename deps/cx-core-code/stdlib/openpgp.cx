@@ -1,0 +1,173 @@
+[; cx-stdlib/openpgp — OpenPGP messages, keys and signatures
+   (spec/03-approved/stdlib/openpgp.md; cx-core-code#158).
+
+   Bodies bottom out in openpgp-* natives (vcx/code/stdlib_openpgp*.v): the armor, the packet
+   layer and keys, decrypt, encrypt and sign. Version 6 (RFC 9580) is openpgp.md §9. ]
+
+[; §3.1 armor ]
+[?def armor   scope=public pure [returns string] ($data::bytes $kind::atom) [$openpgp-armor $data $kind]]
+[?def dearmor scope=public pure [returns map]    ($text::string)            [$openpgp-dearmor $text]]
+
+[; §3.2 keys — impure: a key's and a signature's expiry are judged against the clock (§8) ]
+[?def keys scope=public impure [returns any] ($ring::any) [$openpgp-keys $ring]]
+
+[; §3.3 encrypt — impure: the session key, the CFB prefix, the padding are drawn fresh ]
+[?def encrypt scope=public impure [returns any] ($data::bytes $recipients::any $opts::map {}) [$openpgp-encrypt $data $recipients $opts]]
+
+[; §3.5 sign — impure: the signature carries its creation time ]
+[?def sign scope=public impure [returns any] ($data::bytes $secret-key::any $opts::map {}) [$openpgp-sign $data $secret-key $opts]]
+
+[; §3.4 decrypt — one code (CXER7703) for every failure after the packets parse ]
+[?def decrypt scope=public impure [returns map] ($message::any $secret-key::any $opts::map {}) [$openpgp-decrypt $message $secret-key $opts]]
+
+[; §3.5 verify — fail-closed: a result, or CXER7706 ]
+[?def verify scope=public impure [returns map] ($data::any $signature::any $keys::any) [$openpgp-verify $data $signature $keys]]
+
+[; co-located docs ]
+[module-doc name=openpgp
+  [scope """OpenPGP (RFC 4880) for exchanging files with vendors that encrypt and sign them: ASCII armor with its CRC-24, transferable keys, encrypted and signed messages, detached signatures. A secret key reaches decrypt and sign as a secret value for one operation and is never answered."""]]
+[fn-doc name=armor scope=public purity=pure
+  [sig """(data::bytes, kind::atom) -> string"""]
+  [summary """ASCII armor (RFC 4880 §6.2): the BEGIN line for kind (:message, :public-key, :private-key, :signature), an empty line, the base64 body in 64-character lines, the CRC-24 line and the END line."""]
+  [example [code """[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$openpgp:armor [$bytes:from-string-utf8 "hello"] :signature]"""] [expect """'-----BEGIN PGP SIGNATURE-----\n\naGVsbG8=\n=R/WK\n-----END PGP SIGNATURE-----\n'"""]]
+]
+[fn-doc name=dearmor scope=public purity=pure
+  [sig """(text::string) -> map"""]
+  [summary """Read an ASCII armor: {kind:, headers:, data:} — the kind atom, the armor headers in order, the decoded bytes. A CRC-24 line that does not match refuses CXER7700; an armor without one reads."""]
+  [example [code """[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $d [$bytes:from-string-utf8 "hello"]] [= $a [$openpgp:dearmor [$openpgp:armor $d :message]]] ($a/kind, [$bytes:to-hex $a/data])]"""] [expect """(:message, '68656c6c6f')"""]]
+]
+[fn-doc name=keys scope=public purity=impure
+  [sig """(ring::any) -> any"""]
+  [summary """Every transferable key of a ring (bytes or armor), as a map: v4 fingerprint and key id, algorithm, bits, created, the user ids whose self-signature verifies, usage from the key flags, the subkeys whose binding verifies, whether the ring carried secret material, and the key's packets. No secret material is answered."""]
+  [example [code """[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $k [$nth [$openpgp:keys "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+xjMEU/NfCxYJKwYBBAHaRw8BAQdAPwmJlL3ZFu1AUxl5NOSofIBzOhKA1i+AEJku
+Q+47JAY=
+-----END PGP PUBLIC KEY BLOCK-----
+"] 1]] ($k/fingerprint, $k/key-id, $k/algorithm, $k/created)]"""] [expect """(C959BDBAFA32A2F89A153B678CFDE12197965A9A, '8CFDE12197965A9A', :eddsa-ed25519, 2014-08-19T14:28:27Z)"""]]
+]
+[fn-doc name=verify scope=public purity=impure
+  [sig """(data::any, signature::any, keys::any) -> map"""]
+  [summary """Verify a detached v4 signature over data (or, with signature null, a signed message) against a key, a ring or a sequence of them: {verified: true, fingerprint:, key-id:, created:, hash:}, or CXER7706 — never false."""]
+  [example [code """[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $r [$openpgp:verify [$bytes:from-string-utf8 "OpenPGP"] "-----BEGIN PGP SIGNATURE-----
+
+iF4EABYIAAYFAlX5X5UACgkQjP3hIZeWWpr2IgD/VvkMypjiECY3vZg/2xbBMd/S
+ftgr9N3lYG4NdWrtM2YBANCcT6EVJ/A44PV/IgHYLy6iyQMyZfps60iehUuuYbQE
+-----END PGP SIGNATURE-----
+" "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+xjMEU/NfCxYJKwYBBAHaRw8BAQdAPwmJlL3ZFu1AUxl5NOSofIBzOhKA1i+AEJku
+Q+47JAY=
+-----END PGP PUBLIC KEY BLOCK-----
+"]] ($r/verified, $r/key-id, $r/created, $r/hash)]"""] [expect """(true, '8CFDE12197965A9A', 2015-09-16T12:24:53Z, :sha256)"""]]
+]
+[fn-doc name=encrypt scope=public purity=impure
+  [sig """(data::bytes, recipients::any, opts::map) -> any"""]
+  [summary """Encrypt for each recipient's newest encryption key (RSA or ECDH Curve25519) as SEIPD with the MDC, AES-256 by default; options cipher, compress, filename, sign-with, passphrase, hash, armor. Impure: the session key and the prefix are drawn fresh."""]
+  [example [code """[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $pub "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qm0GEVkIFRlc3QgPGVkQGV4YW1wbGUub3JnPoiNBBMWCgA1FiEEXypn6GvF
+4XIZhZ7C0REkgRbIl4sFAmra6WcCGwMECwkIBwQVCAoJBBYCAQACHgECF4AACgkQ
+0REkgRbIl4uAPQEAhUDRLB/pYRokaJkXUW0uNastVinUc29cKRkZrczCwxwA/jm9
+p/MeN0UryrljgQoTpD1v12aqOa1I08jy3fbotaUOuDgEatrpaBIKKwYBBAGXVQEF
+AQEHQHfLRZl9oaSk4iLQK8WLBmCxrWTUfs4biVBM4zv8y5JYAwEIB4h4BBgWCgAg
+FiEEXypn6GvF4XIZhZ7C0REkgRbIl4sFAmra6WgCGwwACgkQ0REkgRbIl4u0aQEA
+1duDJoSoJrbdI/SeO2+FwoNbeYmDpCK5a8pUnDw2BZYA/2OBPgg4AnEKI5JtqAj7
+JAFrShRjW29r3ro/RRgzxiYF
+=mqL1
+-----END PGP PUBLIC KEY BLOCK-----
+"] [= $sec "-----BEGIN PGP PRIVATE KEY BLOCK-----
+
+lFgEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qkAAQC8wrp55azSxNF3pMxEuJAJaYK5wkdbFynqJbjfGPkikRHYtBhFZCBU
+ZXN0IDxlZEBleGFtcGxlLm9yZz6IjQQTFgoANRYhBF8qZ+hrxeFyGYWewtERJIEW
+yJeLBQJq2ulnAhsDBAsJCAcEFQgKCQQWAgEAAh4BAheAAAoJENERJIEWyJeLgD0B
+AIVA0Swf6WEaJGiZF1FtLjWrLVYp1HNvXCkZGa3MwsMcAP45vafzHjdFK8q5Y4EK
+E6Q9b9dmqjmtSNPI8t326LWlDpxdBGra6WgSCisGAQQBl1UBBQEBB0B3y0WZfaGk
+pOIi0CvFiwZgsa1k1H7OG4lQTOM7/MuSWAMBCAcAAP9Fz5wqON3DSPDt5vsoCw7E
+SdpgcOeYLdOwTlmFWklFIBESiHgEGBYKACAWIQRfKmfoa8XhchmFnsLRESSBFsiX
+iwUCatrpaAIbDAAKCRDRESSBFsiXi7RpAQDV24MmhKgmtt0j9J47b4XCg1t5iYOk
+IrlrylScPDYFlgD/Y4E+CDgCcQojkm2oCPskAWtKFGNbb2veuj9FGDPGJgU=
+=p7UK
+-----END PGP PRIVATE KEY BLOCK-----
+"] [= $m [$openpgp:encrypt [$bytes:from-string-utf8 "hello"] $pub]] [$bytes:to-hex [$openpgp:decrypt $m $sec]/data]]"""] [expect """'68656c6c6f'"""]]
+]
+[fn-doc name=decrypt scope=public purity=impure
+  [sig """(message::any, secret-key::any, opts::map) -> map"""]
+  [summary """Decrypt with a secret key ring (bytes, armor or a secret value): {data:, filename:, signatures:}; the MDC is checked before any plaintext; every failure after the packets parse is CXER7703; passphrase unlocks a protected key, verify-with checks inline signatures, max-bytes bounds the plaintext (CXER7700)."""]
+  [example [code """[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $pub "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qm0GEVkIFRlc3QgPGVkQGV4YW1wbGUub3JnPoiNBBMWCgA1FiEEXypn6GvF
+4XIZhZ7C0REkgRbIl4sFAmra6WcCGwMECwkIBwQVCAoJBBYCAQACHgECF4AACgkQ
+0REkgRbIl4uAPQEAhUDRLB/pYRokaJkXUW0uNastVinUc29cKRkZrczCwxwA/jm9
+p/MeN0UryrljgQoTpD1v12aqOa1I08jy3fbotaUOuDgEatrpaBIKKwYBBAGXVQEF
+AQEHQHfLRZl9oaSk4iLQK8WLBmCxrWTUfs4biVBM4zv8y5JYAwEIB4h4BBgWCgAg
+FiEEXypn6GvF4XIZhZ7C0REkgRbIl4sFAmra6WgCGwwACgkQ0REkgRbIl4u0aQEA
+1duDJoSoJrbdI/SeO2+FwoNbeYmDpCK5a8pUnDw2BZYA/2OBPgg4AnEKI5JtqAj7
+JAFrShRjW29r3ro/RRgzxiYF
+=mqL1
+-----END PGP PUBLIC KEY BLOCK-----
+"] [= $sec "-----BEGIN PGP PRIVATE KEY BLOCK-----
+
+lFgEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qkAAQC8wrp55azSxNF3pMxEuJAJaYK5wkdbFynqJbjfGPkikRHYtBhFZCBU
+ZXN0IDxlZEBleGFtcGxlLm9yZz6IjQQTFgoANRYhBF8qZ+hrxeFyGYWewtERJIEW
+yJeLBQJq2ulnAhsDBAsJCAcEFQgKCQQWAgEAAh4BAheAAAoJENERJIEWyJeLgD0B
+AIVA0Swf6WEaJGiZF1FtLjWrLVYp1HNvXCkZGa3MwsMcAP45vafzHjdFK8q5Y4EK
+E6Q9b9dmqjmtSNPI8t326LWlDpxdBGra6WgSCisGAQQBl1UBBQEBB0B3y0WZfaGk
+pOIi0CvFiwZgsa1k1H7OG4lQTOM7/MuSWAMBCAcAAP9Fz5wqON3DSPDt5vsoCw7E
+SdpgcOeYLdOwTlmFWklFIBESiHgEGBYKACAWIQRfKmfoa8XhchmFnsLRESSBFsiX
+iwUCatrpaAIbDAAKCRDRESSBFsiXi7RpAQDV24MmhKgmtt0j9J47b4XCg1t5iYOk
+IrlrylScPDYFlgD/Y4E+CDgCcQojkm2oCPskAWtKFGNbb2veuj9FGDPGJgU=
+=p7UK
+-----END PGP PRIVATE KEY BLOCK-----
+"] [= $m [$openpgp:encrypt [$bytes:from-string-utf8 "hello"] $pub]] [$bytes:to-hex [$openpgp:decrypt $m $sec]/data]]"""] [expect """'68656c6c6f'"""]]
+]
+[fn-doc name=sign scope=public purity=impure
+  [sig """(data::bytes, secret-key::any, opts::map) -> any"""]
+  [summary """A v4 signature over data with the ring's newest signing key: detached (default) or a signed message; options detached, hash, armor, passphrase. Impure: the signature carries its creation time."""]
+  [example [code """[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $pub "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qm0GEVkIFRlc3QgPGVkQGV4YW1wbGUub3JnPoiNBBMWCgA1FiEEXypn6GvF
+4XIZhZ7C0REkgRbIl4sFAmra6WcCGwMECwkIBwQVCAoJBBYCAQACHgECF4AACgkQ
+0REkgRbIl4uAPQEAhUDRLB/pYRokaJkXUW0uNastVinUc29cKRkZrczCwxwA/jm9
+p/MeN0UryrljgQoTpD1v12aqOa1I08jy3fbotaUOuDgEatrpaBIKKwYBBAGXVQEF
+AQEHQHfLRZl9oaSk4iLQK8WLBmCxrWTUfs4biVBM4zv8y5JYAwEIB4h4BBgWCgAg
+FiEEXypn6GvF4XIZhZ7C0REkgRbIl4sFAmra6WgCGwwACgkQ0REkgRbIl4u0aQEA
+1duDJoSoJrbdI/SeO2+FwoNbeYmDpCK5a8pUnDw2BZYA/2OBPgg4AnEKI5JtqAj7
+JAFrShRjW29r3ro/RRgzxiYF
+=mqL1
+-----END PGP PUBLIC KEY BLOCK-----
+"] [= $sec "-----BEGIN PGP PRIVATE KEY BLOCK-----
+
+lFgEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qkAAQC8wrp55azSxNF3pMxEuJAJaYK5wkdbFynqJbjfGPkikRHYtBhFZCBU
+ZXN0IDxlZEBleGFtcGxlLm9yZz6IjQQTFgoANRYhBF8qZ+hrxeFyGYWewtERJIEW
+yJeLBQJq2ulnAhsDBAsJCAcEFQgKCQQWAgEAAh4BAheAAAoJENERJIEWyJeLgD0B
+AIVA0Swf6WEaJGiZF1FtLjWrLVYp1HNvXCkZGa3MwsMcAP45vafzHjdFK8q5Y4EK
+E6Q9b9dmqjmtSNPI8t326LWlDpxdBGra6WgSCisGAQQBl1UBBQEBB0B3y0WZfaGk
+pOIi0CvFiwZgsa1k1H7OG4lQTOM7/MuSWAMBCAcAAP9Fz5wqON3DSPDt5vsoCw7E
+SdpgcOeYLdOwTlmFWklFIBESiHgEGBYKACAWIQRfKmfoa8XhchmFnsLRESSBFsiX
+iwUCatrpaAIbDAAKCRDRESSBFsiXi7RpAQDV24MmhKgmtt0j9J47b4XCg1t5iYOk
+IrlrylScPDYFlgD/Y4E+CDgCcQojkm2oCPskAWtKFGNbb2veuj9FGDPGJgU=
+=p7UK
+-----END PGP PRIVATE KEY BLOCK-----
+"] [= $d [$bytes:from-string-utf8 "hello"]] [$openpgp:verify $d [$openpgp:sign $d $sec] $pub]/verified]"""] [expect """true"""]]
+]

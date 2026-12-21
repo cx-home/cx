@@ -1,0 +1,8 @@
+flowchart TD
+  start([entry])
+  done([exit])
+  lt1["[= $x /root/item]"]
+  b1["$x"]
+  lt1 --> b1
+  start --> lt1
+  b1 --> done

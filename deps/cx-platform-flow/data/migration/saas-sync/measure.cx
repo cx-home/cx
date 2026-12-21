@@ -1,0 +1,22 @@
+[; saas-sync/measure.cx [N] — the README's load figure: a baseline sync of N generated invoices
+   (Ledgerly started with LEDGERLY_SEED=N LEDGERLY_PAGE_SIZE=100, the mail catcher beside it), then
+   ONE run (`RUN=sync-1 cx-columnar job.cx run`): the pages walked, every row validated and landed
+   in the Parquet warehouse, the view published, the sinks mailed. Not part of the scenario.
+   It prints one cx document: invoices landed a second over the run's wall time, and the run's
+   peak resident set (/usr/bin/time -l). make measure-check runs it (`cx migration measure-check`).
+   Run from saas-sync/:  CX=../.pin/bin/cx cx --allow-env --allow-read --allow-write --allow-subprocess measure.cx 1000 ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/path' as=path]
+
+[?def main impure ($n)
+  [todo about=main why="what `main` answers in the reference app" like=saas-sync]]
+
+[; the size this project is measured at: cx migration measure-check passes it and records it
+   (flow.md §4.32.7); the program's default when it is run by hand ]
+[?const measure-size '1000']
+
+[$r:finish [?fn () [$main [?else [$nth [?to-sequence [$env:argv]] 2] $measure-size]]]]

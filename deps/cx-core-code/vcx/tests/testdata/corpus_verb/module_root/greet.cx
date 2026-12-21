@@ -1,0 +1,4 @@
+[# The module the corpus beside it imports as './greet.cx' (cx-private#1813 §12).
+   It is resolved against THIS directory — the corpus file's — wherever
+   `cx corpus` is started from. #]
+[?def greet scope=public ($name) [$concat "hi-" $name]]

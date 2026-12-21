@@ -1,0 +1,357 @@
+[test-suite name=orders-db
+  [doc [#
+Acceptance fixtures for the orders-db reference connector — "requirements are
+the tests" (reference/connectors/README.md §2.2, §5.3; RULED: 1430-f, 1455-a).
+
+Every case reads the PACKAGE's own feature document from the repository root,
+which is the working directory both graders pin: this repository's
+`make corpus`, and the front door's acceptance-fixture runner (the
+`connectors` suite of conformance/gates.cxd). So a case graded here is a claim
+about THIS package's declaration, not about a restated copy of it.
+
+  001  the cursor COLUMN over a real sqlite file: the package's own statement
+       and the kit's walk-step; o-2 and o-3 share an instant across a page
+       boundary and neither is skipped, the continuation being the
+       (updated_at, id) key the statement answers
+  002  a cursor column that does not advance stops :cycle, CXER6303
+  003  sqlite's own state codes classify: a lock (5, class 40) retryable, a
+       constraint (19, class 23) not
+  004  the audit subject= is the qualified table, the [db] detail carries the
+       statement's NAME, and the SQL text is nowhere in the record (I-5)
+  005  the watermark: run two captures only what changed, and the cursor
+       advanced to that change's instant minus overlap=
+  006  dedup: a row re-served inside one run is emitted once
+  007  the adapter stream carries the gateway's rung=snapshot-diff, and a
+       consumer wiring :complete-ordered refuses CXER5077
+  008  the live view reflects run two's delta and nothing else
+  009  the package's `apply`, called as a program calls it, answers EVERY
+       page of its list verb over a real sqlite file — the list the host
+       performs too (WALK-1)
+
+001 opens a real sqlite file in a temporary directory: the statement and the
+continuation are the package's and the kit's, and only a real engine can show
+that `>` over the composite key keeps both rows of a shared instant. It drives
+the statement with `$sql-query` itself rather than through `connector:walk`,
+because the kit's own perform hook cannot execute a kind=db call on this tree
+(#1686): the walk DECISIONS are the kit's (walk-begin, walk-step), the bytes
+are the engine's, and the one hook between them waits on that decision.
+
+005, 006 and 008 grade cx-platform/sync's `[capture mode=polling-diff
+kind=instant]` (sync.md §2.1, §3.2, §3.6) and are enforced (RULED: SYNC-8):
+each reads the `[capture]` row from this package's own gateway through
+`sync:capture-of`, the way 001 and 007 read the gateway, so each grades the
+package's declaration and not a copy of it. The page each one diffs is the
+kit's own `[rows [row …]]`, read child by child (sync.md §6.1, RULED: SYNC-2,
+case sync-l55-002), and the deltas land on the adapter stream the deployment
+binds (sync.md §2.4, RULED: SYNC-4). 007 is enforced: the adapter-stream
+declaration and the rung refusal are live's, and the rung is read from this
+package's gateway. 001's second page binds `:since` by hand as '' before
+`:after`, because the statement names `:since` first (orders-db.feature.cxd),
+and its coalesce(:since, '') reads '' and NULL alike; 009's act carries
+list-orders' declared `[since]` slot empty, which the kit binds as
+db_access.md §7.1's absent parameter (sync.md §6.1, RULED: DBNUL-1, SYNC-4):
+the kit binds a placeholder only by a param the call carries, and one left
+unbound before a bound `:after` refuses CXER6320 (connector.md §3.8.1).
+#]]
+
+  [case id=orders-db-001-cursor-column packs=platform level=core ring=1 grant='read write'
+   [tags orders-db connector db pagination cursor keyset sqlite 1430-f 1455-a]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path']
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/orders-db/orders-db.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'order-store']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-orders']] [yield $x]]]]
+      [= $sql [$string [$first [?for [in $s $g/statement] [where [= [$string $s@name] 'list-orders']] [yield $s]]]@sql]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $d [$io:temp-dir "orders-db-001"]]
+      [= $db [$sql-open [$concat "sqlite://" [$path:join $d "orders.db"]]]]
+      [= $t [$sql-exec $db 'CREATE TABLE orders (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+      [= $i1 [$sql-exec $db 'INSERT INTO orders VALUES (?, ?, ?, ?)' 'o-1' 'ada' '41.00' '2026-09-13T09:00:00Z']]
+      [= $i2 [$sql-exec $db 'INSERT INTO orders VALUES (?, ?, ?, ?)' 'o-2' 'grace' '12.50' '2026-09-13T09:30:00Z']]
+      [= $i3 [$sql-exec $db 'INSERT INTO orders VALUES (?, ?, ?, ?)' 'o-3' 'hedy' '7.25' '2026-09-13T09:30:00Z']]
+      [= $s0 [$connector:walk-begin $p [$connector:plan $g $v [binding backend=sqlite schema=main] [do 'orders-db/list-orders']]]]
+      [= $page1 [outcome backend=sqlite [$sql-query $db $sql]]]
+      [= $s1 [$connector:walk-step $p $s0 $page1]]
+      [= $after [$string [$first [?for [in $x $s1/call/param] [where [= [$string $x@name] 'after']] [yield $x]]]@value]]
+      [= $page2 [outcome backend=sqlite [$sql-query $db $sql '' $after]]]
+      [= $w1 [$first [?for [in $x $s1/walk-state] [yield $x]]]]
+      [= $s2 [$connector:walk-step $p $w1 $page2]]
+      [= $closed [$sql-close $db]]
+      [= $rm [$io:remove-tree $d]]
+  [cursor-column
+    [page ids=[$str-join [?to-sequence [?for [in $r $page1/rows/row/id] [yield [$string $r]]]] ' '] action=$s1@action after=$after]
+    [page ids=[$str-join [?to-sequence [?for [in $r $page2/rows/row/id] [yield [$string $r]]]] ' '] action=$s2@action reason=$s2@reason]]]
+#]]
+   [out-text [#
+[cursor-column [page ids='o-1 o-2' action=:continue after='2026-09-13T09:30:00Z|o-2'] [page ids=o-3 action=:stop reason=:absent]]
+#]]
+  ]
+
+  [case id=orders-db-002-cycle packs=io level=core ring=1 grant='read'
+   [tags orders-db connector db pagination cycle attack 1430-f 1455-a]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/orders-db/orders-db.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'order-store']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-orders']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $s0 [$connector:walk-begin $p [$connector:plan $g $v [binding backend=sqlite schema=main] [do 'orders-db/list-orders']]]]
+      [= $stuck [outcome backend=sqlite [rows [row [id 'o-1'] [walk_key '2026-09-13T09:00:00Z|o-1']]
+                                            [row [id 'o-2'] [walk_key '2026-09-13T09:30:00Z|o-2']]]]]
+      [= $s1 [$connector:walk-step $p $s0 $stuck]]
+      [= $w1 [$first [?for [in $x $s1/walk-state] [yield $x]]]]
+      [= $s2 [$connector:walk-step $p $w1 $stuck]]
+  [cycle [first $s1@action]
+         [again $s2@action $s2@reason]
+         [code [$string [$first [?for [in $e $s2/err] [yield $e]]]@code]]]]
+#]]
+   [out-text [#
+[cycle [first :continue] [again :stop :cycle] [code cx-err:CXER6303]]
+#]]
+  ]
+
+  [case id=orders-db-003-classify-driver level=core ring=1 packs=time grant='read'
+   [tags orders-db connector db classify retry sqlite 1430-f 1455-a 1494-a]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/time']
+[?let [= $now [$time:datetime 2026 9 13 10 0 0]]
+      [= $locked [$connector:classify
+        [outcome backend=sqlite
+          [err code=cx-err:CXER1120 message='E_SQL: database is locked (5)' sqlite=5 sqlstate=40]] $now]]
+      [= $constraint [$connector:classify
+        [outcome backend=sqlite
+          [err code=cx-err:CXER1120 message='E_SQL: UNIQUE constraint failed: orders.id (19)' sqlite=19 sqlstate=23]] $now]]
+  [classify [deadlock [$string $locked@code] $locked@retryable]
+            [constraint [$string $constraint@code] $constraint@retryable]]]
+#]]
+   [out-text [#
+[classify [deadlock 'cx-err:CXER6307' true] [constraint 'cx-err:CXER6307' false]]
+#]]
+  ]
+
+  [case id=orders-db-004-audit-no-sql packs=io level=core ring=1 grant='read'
+   [tags orders-db connector db audit subject redaction i5 1430-f 1455-a]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/orders-db/orders-db.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'order-store']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-orders']] [yield $x]]]]
+      [= $c [$connector:plan $g $v [binding backend=sqlite schema=main] [do 'orders-db/list-orders']]]
+      [= $a [$connector:audit-record $c
+              [outcome backend=sqlite [rows [row [id 'o-1'] [customer 'ada']] [row [id 'o-2'] [customer 'grace']]]]
+              {gateway: 'order-store', verb: 'list-orders', attempts: 1, tenant: 'tenant-books'}]]
+      [= $text [$cx:serialize $a]]
+  [audit [subject [$string $a@subject]]
+         [db [$first [?for [in $x $a//db] [yield $x]]]]
+         [sql-absent [not [$str-contains $text 'SELECT']]]
+         [rows-absent [not [$str-contains $text 'grace']]]]]
+#]]
+   [out-text [#
+[audit [subject main.orders] [db [db backend=:sqlite isolation=:serializable statement=list-orders op=:read rows=2]] [sql-absent true] [rows-absent true]]
+#]]
+  ]
+
+  [case id=orders-db-005-watermark level=core ring=1 grant='read' packs=time
+   [tags orders-db sync capture polling-diff watermark overlap 1430-f 1434-a SYNC-8]
+   [; sync.md §3.2 shape (a) and §3.6, graded against THIS package's
+      [capture] (RULED: SYNC-8): run one over an empty index creates both
+      orders; run two, with o-2 changed at 10:00, emits ONE change, and
+      advance moves the instant cursor to max(version) − overlap = 09:55. The
+      page is the kit's own [rows], each [row] a record the key=/version=
+      paths read (sync.md §6.1, RULED: SYNC-2, case sync-l55-002). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/sync']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/orders-db/orders-db.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'order-store']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-orders']] [yield $x]]]]
+      [= $cap [$sync:capture-of $g $v]]
+      [= $w0 [$sync:watermark-init $cap 'orders-db/order-store' 'tenant-books']]
+      [= $d1 [$sync:diff-page $cap [index source='orders-db/order-store']
+               [rows [row [id 'o-1'] [total '41.00'] [updated_at '2026-09-13T09:00:00Z']]
+                     [row [id 'o-2'] [total '12.50'] [updated_at '2026-09-13T09:30:00Z']]] 2026-09-13T09:45:00Z]]
+      [= $w1 [$sync:advance $cap $w0
+               [observed max-version='2026-09-13T09:30:00Z' records=2 refused=0 run='r-1' tenant='tenant-books' at='2026-09-13T09:45:00Z']
+               [stop reason=:absent pages=1]]]
+      [= $d2 [$sync:diff-page $cap [$first [?for [in $x $d1/index] [yield $x]]]
+               [rows [row [id 'o-2'] [total '13.00'] [updated_at '2026-09-13T10:00:00Z']]] 2026-09-13T10:05:00Z]]
+      [= $w2 [$sync:advance $cap $w1
+               [observed max-version='2026-09-13T10:00:00Z' records=1 refused=0 run='r-2' tenant='tenant-books' at='2026-09-13T10:05:00Z']
+               [stop reason=:absent pages=1]]]
+  [watermark [run1 deltas=[$count [?for [in $x $d1/delta] [yield $x]]] cursor=[$string $w1@cursor]]
+             [run2 deltas=[$count [?for [in $x $d2/delta] [yield $x]]]
+                   op=[$first [?for [in $x $d2/delta] [yield $x@op]]]
+                   identity=[$string [$first [?for [in $x $d2/delta] [yield $x]]]@identity]
+                   cursor=[$string $w2@cursor]]]]
+#]]
+   [out-text [#
+[watermark [run1 deltas=2 cursor='2026-09-13T09:25:00Z'] [run2 deltas=1 op=:change identity=o-2 cursor='2026-09-13T09:55:00Z']]
+#]]
+  ]
+
+  [case id=orders-db-006-dedup packs=io level=core ring=1 grant='read'
+   [tags orders-db sync capture dedup content-address overlap 1430-f 1434-a SYNC-8]
+   [; sync.md §2.5 and §3.6, graded against THIS package's [capture]
+      (RULED: SYNC-8): the overlap RE-SERVES o-2 on the run's second page,
+      byte-identical, and the index built from page one suppresses it —
+      emitted once, counted once as suppressed. The content address is the
+      dedup key, never a stamp comparison. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/sync']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/orders-db/orders-db.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'order-store']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-orders']] [yield $x]]]]
+      [= $cap [$sync:capture-of $g $v]]
+      [= $o2 [row [id 'o-2'] [total '12.50'] [updated_at '2026-09-13T09:30:00Z']]]
+      [= $p1 [$sync:diff-page $cap [index source='orders-db/order-store']
+               [rows [row [id 'o-1'] [total '41.00'] [updated_at '2026-09-13T09:00:00Z']] $o2] 2026-09-13T09:45:00Z]]
+      [= $p2 [$sync:diff-page $cap [$first [?for [in $x $p1/index] [yield $x]]] [rows $o2] 2026-09-13T09:45:00Z]]
+  [dedup [page1 [$count [?for [in $x $p1/delta] [yield $x]]]]
+         [page2 [$count [?for [in $x $p2/delta] [yield $x]]] suppressed=[$string $p2@suppressed]]]]
+#]]
+   [out-text [#
+[dedup [page1 2] [page2 suppressed='1' 0]]
+#]]
+  ]
+
+  [case id=orders-db-007-journal-rung packs=platform level=core ring=1 grant='eval read write'
+   [tags orders-db live journal rung adapter-stream CXER5077 1430-f 1434-a]
+   [; live.md §8 and sync.md §2.1: the gateway's rung= is what its ingestion
+      DECLARES, and polling-diff supports exactly snapshot-diff. The adapter
+      stream is declared with the rung READ FROM THIS PACKAGE'S GATEWAY.
+      sync:open is the declarer once #1434 lands, and the refusal is live's
+      either way. A consumer wiring :complete-ordered is told no, CXER5077,
+      and one asking for :snapshot-diff subscribes. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/live']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/orders-db/orders-db.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'order-store']] [yield $x]]]]
+      [= $rung [$concat ":" [$string $g@rung]]]
+      [= $j [$journal:open "mem://orders-db-007" "orders-db"
+              {declare: [adapter-stream stream="orders-db/orders" rung=$rung writer="service:order-store-connector"]}]]
+      [= $q [?quote [?for [in $e [$journal:source $jrn "orders-db/orders"]] [yield [order seq=$e@seq]]]]]
+      [= $strong [$live:observe $q {jrn: $j} [head-set] {rung: ":complete-ordered"}]]
+      [= $honest [$live:observe $q {jrn: $j} [head-set] {rung: ":snapshot-diff"}]]
+  [journal-rung [declared $rung]
+                [complete-ordered [?match $strong [case [err @code=$c] [$string $c]] [else 'subscribed']]]
+                [snapshot-diff [?match $honest [case [err @code=$c] [$string $c]] [else [$string $honest@rung]]]]]]
+#]]
+   [out-text [#
+[journal-rung [declared ':snapshot-diff'] [complete-ordered cx-err:CXER5077] [snapshot-diff ':snapshot-diff']]
+#]]
+  ]
+
+  [case id=orders-db-008-live-view packs=platform level=core ring=1 grant='eval read write'
+   [tags orders-db sync live view journal delta 1430-f 1434-a SYNC-8]
+   [; README §2.2 and sync.md §2.4 (RULED: SYNC-4, SYNC-8): each run's deltas
+      land as delta-record events on the adapter stream the deployment binds —
+      `orders-db/orders`, README §2.2's — and the deployment reads them
+      through live. The events are built from THIS package's [capture]. After
+      run one (two creates) and run two (one change to o-2), a view opened at
+      run one's head reads exactly run two's delta. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/live']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/orders-db/orders-db.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'order-store']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-orders']] [yield $x]]]]
+      [= $cap [$sync:capture-of $g $v]]
+      [= $j [$journal:open "mem://orders-db-008" "orders-db"
+              {declare: [adapter-stream stream="orders-db/orders" rung=":snapshot-diff" writer="service:order-store-connector"]}]]
+      [= $one [$sync:delta-record $cap [delta source='orders-db/order-store' op=:create identity='o-1' observed-at='2026-09-13T09:45:00Z'
+                                          [record [row [id 'o-1'] [total '41.00']]]]]]
+      [= $two [$sync:delta-record $cap [delta source='orders-db/order-store' op=:change identity='o-2' observed-at='2026-09-13T10:05:00Z'
+                                          [record [row [id 'o-2'] [total '13.00']]]]]]
+      [= $a1 [$journal:append $j $one {actor: "service:order-store-connector" authority: "adapter" stream: "orders-db/orders"}]]
+      [= $q [?quote [?for [in $e [$journal:source $jrn "orders-db/orders"]] [yield $e]]]]
+      [= $mark [?element "head-set" [$live:changes-since $q {jrn: $j} [head-set]]/head-set]]
+      [= $a2 [$journal:append $j $two {actor: "service:order-store-connector" authority: "adapter" stream: "orders-db/orders"}]]
+      [= $view [$live:changes-since $q {jrn: $j} $mark]]
+  [live-view [changes [$count [?for [in $x $view//delta] [yield $x]]]]
+             [identity [$string [$first [?for [in $x $view//delta] [yield $x]]]@identity]]]]
+#]]
+   [out-text [#
+[live-view [changes 1] [identity o-2]]
+#]]
+  ]
+
+  [case id=orders-db-009-a-list-verb-answers-every-page packs='time platform' level=core ring=1 gate=enforced grant='read write env random subprocess clock'
+   [tags orders-db connector db walk list apply library sqlite WALK-1]
+   [; connector.md §13.2 (RULED: WALK-1): the package's `apply`, called as a
+      PROGRAM calls it — the library face — over a real sqlite file, answers
+      EVERY page of its list verb: the kit's walk under the one stop rule,
+      two rows a page, so o-1 o-2 and then o-3, the continuation the
+      (updated_at, id) key the statement answers, ONE record for the walk.
+      The XAP host performs the same `apply` for a list act (the host face),
+      so both answer this list. count-orders is an observe verb too: its
+      walk is one page, its row count. The URL is sealed in a `kind=sealed`
+      provider and bound as a credential HANDLE (§3.8.6, SEC-1), as
+      connector-350 binds it; the temporary tree is removed before the case
+      answers. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib './reference/connectors/orders-db/orders-db.cx' as=odb]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/orders-db/orders-db.feature.cxd']]//feature] [yield $x]]]]
+      [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://orders-db-009" "tenant-books"]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $d [$io:temp-dir "orders-db-009"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$concat "sqlite://" [$path:join $d "orders.db"]]]
+      [= $db [$sql-open $url]]
+      [= $t [$sql-exec $db 'CREATE TABLE orders (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+      [= $r [$sql-exec $db 'INSERT INTO orders VALUES (?, ?, ?, ?), (?, ?, ?, ?), (?, ?, ?, ?)'
+              'o-1' 'ada' '41.00' '2026-09-13T09:00:00Z' 'o-2' 'grace' '12.50' '2026-09-13T09:30:00Z' 'o-3' 'hedy' '7.25' '2026-09-13T09:30:00Z']]
+      [= $c [$sql-close $db]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=main]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $host [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep]]
+      [= $list [$odb:apply 'orders-db/list-orders' [do 'orders-db/list-orders' [since]] $host]]
+      [= $n [$odb:apply 'orders-db/count-orders' [do 'orders-db/count-orders'] $host]]
+      [= $q [$audit:query {module: "connector"}]]
+      [= $rm [$io:remove-tree $d]]
+  [library
+    [list-orders [?splice [?for [in $o $list] [yield [page [?splice [?for [in $row $o/rows/row] [yield [$string $row/id]]]]]]]]]
+    [count-orders [?splice [?for [in $o $n] [in $row $o/rows/row] [yield [$string $row/n]]]]]
+    [records [?splice [?for [in $x $q/audit] [yield [$string [$first $x//outbound]@pages]]]]]]]
+#]]
+   [out-text [#
+[library [list-orders [page 'o-1' 'o-2'] [page o-3]] [count-orders '3'] [records '2' '1']]
+#]]
+  ]
+]

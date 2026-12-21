@@ -1,0 +1,23 @@
+[services
+  [doc [#
+The shop's order database on MYSQL (cx-home/cx-platform-reference#18): the official mysql image,
+pinned by tag to the libmysqlclient version devbox.json pins (mysql84, 8.4.11), the pairing
+cx-platform-db's own real-server step uses. The inventory database is a sqlite file and needs no
+service.
+
+Log-based capture reads the server's BINARY LOG (cx-platform/sync §3.4.3), which wants four
+settings: `log_bin` ON, `binlog_format` ROW and `binlog_row_image` FULL are mysql 8.4's defaults,
+and `--binlog-row-metadata=FULL` is the one the image needs (`[args]`); the kit's log install reads
+all four back and refuses naming the one that differs. Reading the log needs REPLICATION SLAVE and
+REPLICATION CLIENT, which the root account the URL names holds.
+
+The probe asks the server over TCP: the image's first-boot server takes no TCP connection, so the
+probe answers only once the real server is up (mysqladmin answers 0 for a live server, even one
+that refuses the probe's anonymous login).
+#]]
+  [service name=orders-db image=:todo port=3306
+    [args '--binlog-row-metadata=FULL']
+    [env [var name=MYSQL_ROOT_PASSWORD value='{password}'] [var name=MYSQL_DATABASE value=shop]]
+    [ready 'mysqladmin ping -h 127.0.0.1 --silent']
+    [export name=CX_ORDERS_DB_URL value='mysql://root:{password}@127.0.0.1:{port}/shop']]
+]

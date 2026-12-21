@@ -1,0 +1,54 @@
+# The repository's own build/gate flow, as a flow DOCUMENT
+# (platform/flow.md §4.16 flow 3 — the Makefile-shaped dogfood case).
+#
+# A flow document is DATA: a closed vocabulary (§2.3), no [?lib] of its own
+# (RULED: 789-WF-1), and every act named by its QUALIFIED NAME in the
+# canonical [do 'ns/verb' [field value]…] form (RULED: #1260 CA-1, CA-2).
+# The acts live in the module tree of flows/repo-gate.env.cx, which the
+# command line names:
+#
+#   cx flow validate flows/repo-gate.flow.cx --env flows/repo-gate.env.cx --allow-read=.
+#   cx flow run      flows/repo-gate.flow.cx --env flows/repo-gate.env.cx \
+#                    --allow-all --rev=$(git rev-parse HEAD) --jobs=8 --targets=all --build=yes
+#
+# The grants ride AFTER the subcommand word (`cx --allow-read flow …` is
+# refused: the subcommand comes first). Every declared [args …] is supplied —
+# `--build=` included (a missing one is CXER4965) — and the target set is
+# SPELLED: `all` is the Makefile's TEST_TARGETS row, `none` the empty set, else
+# the names; the empty string is an act field the runner refuses, so it never
+# meant "all" (cx-private#1688). cx's check-flow-doc-lines runs the validate
+# line as written; the run is graded by real/flow_cli.cx's GRANT case.
+#
+# ORDER IS A DAG, NOT A LEVEL SCHEDULE. `needs=` names the preceding
+# siblings a construct waits for and RELAXES document order (§4.19, RULED:
+# 789-WF-20a) — which is exactly why make is not level-scheduled. The target
+# set fans out through `map` into child runs, bounded by `max-parallel=`
+# (§4.12), with `tolerate=0`: one failed target fails the gate.
+#
+# THE PIVOT IS THE TOOLCHAIN BUILD. Nothing in this flow is compensable —
+# a build cannot be un-built to its prior bytes and a target's verdict cannot
+# be un-measured — so the document says so in the one word the vocabulary
+# has for it: the first step is the irreversible point (§4.7), and every
+# construct after it is forward-only. A post-pivot failure lands
+# `:incomplete` with the count visible, and the next run of the SAME command
+# line re-attempts only that tail (§4.15) — a resumed gate, not a fresh one.
+#
+# `--build=no` is make's `-o`: the caller already has the toolchain this rev
+# builds and says so. It is an ARGUMENT of the ACT and NOT a `when=` guard
+# on the step, and that is not a style choice — a guarded pivot is a hole
+# between the static compensability check and the runtime partition
+# (measured 2026-09-08: `validate` accepts `pivot=true when=…`, and a run
+# whose guard is false then treats every later step as PRE-pivot and lands
+# `:conflict` on the first one with no `[compensates]` pairing). The pivot
+# is a point in a TOTAL order (§4.7); it does not get to be conditional.
+[flow name="repo-gate" stall-after=2h
+  [args [rev::string] [jobs::string] [targets::string] [build::string]]
+  [step name="toolchain" pivot=true
+        [do 'repo/build-toolchain' [jobs $args/jobs] [build $args/build]]]
+  [step name="discover" needs="toolchain"
+        [do 'repo/discover-targets' [targets $args/targets]]]
+  [map name="targets" needs="discover" over="$steps/discover/result/targets/target"
+       max-parallel=4 tolerate=0
+    [step name="run-target" [do 'repo/target' [name $item] [jobs $args/jobs]]]]
+  [step name="verdict" needs="targets"
+        [do 'repo/verdict' [rev $args/rev]]]]

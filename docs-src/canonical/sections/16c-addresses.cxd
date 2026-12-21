@@ -1,0 +1,120 @@
+[# Section 16c — files at an address (cx-private#2125, DESIGN-2125 piece P6).
+   One page, one example per protocol: the io calls a program uses on a local file take an
+   address too (io.md §4.7). Every [example lang=cx] is run by `make guide-snippets-check`
+   with no grants: each reaches its effect point and answers the capability denial there,
+   which is what proves the call text parses and dispatches on that address. The 16c.3
+   entry points are read cell by cell (plain path vs file:// vs http://) by cx-core-code's
+   vcx/tests/data_address_test.v. The real-server read of the remote examples is piece
+   P5's (make test-ortho-files).
+   File extension .cxd — data-only source. #]
+
+[section id=addresses group='Ring 1 — Code' n='16c' title='Files at an address'
+
+  [intro
+    """The calls that read, write and update a local file work on a file anywhere else as
+       well. Change the string, keep the call: `[$io:read-file "orders.cx"]` and
+       `[$io:read-file "sftp://files.example.com/in/orders.cx"]` are the same call."""]
+  [body
+    """Seven address forms are carried: a local path (or `file://`), `http://`, `https://`,
+       `ftp://`, `ftps://`, `sftp://` and `s3://`. Anything that does not start with one of
+       those schemes is a local path, exactly as before."""]
+
+  [child id=addresses-forms n='16c.1' title='One call, seven address forms'
+    [body
+      """A local file, by its path and by its `file://` address:"""]
+    [example lang=cx
+      """[?lib 'cx-stdlib/io']
+         [$io:read-file "orders.cx"]"""]
+    [example lang=cx
+      """[?lib 'cx-stdlib/io']
+         [$io:read-file "file:///srv/data/orders.cx"]"""]
+    [body
+      """A web server, plain and over TLS. A read is a `GET`. A write is a `PUT` of the whole
+         body, and an update is a `PUT` with `If-Match`:"""]
+    [example lang=cx
+      """[?lib 'cx-stdlib/io']
+         [$io:read-file "http://intranet.example.com/reports/orders.cx"]"""]
+    [example lang=cx
+      """[?lib 'cx-stdlib/io']
+         [$io:update-file "https://data.example.com/orders.cx" "[orders]"]"""]
+    [body
+      """An ftp server, plain and with explicit TLS. A write goes to a temporary name and is
+         renamed into place, so a reader never sees half of it:"""]
+    [example lang=cx
+      """[?lib 'cx-stdlib/io']
+         [$io:read-file "ftp://ftp.example.com/pub/orders.cx"]"""]
+    [example lang=cx
+      """[?lib 'cx-stdlib/io']
+         [$io:write-file "ftps://drop.example.com/in/orders.cx" "[orders]"]"""]
+    [body
+      """An sftp server and an s3 bucket:"""]
+    [example lang=cx
+      """[?lib 'cx-stdlib/io']
+         [$io:append-file "sftp://files.example.com/in/log.txt" "one more line"]"""]
+    [example lang=cx
+      """[?lib 'cx-stdlib/io']
+         [$io:read-file-bytes "s3://reports-bucket/2026/12/orders.parquet"]"""]
+    [table
+      [tr [th 'Call'] [th 'local'] [th 'http(s)'] [th 'ftp / ftps'] [th 'sftp'] [th 's3']]
+      [tr [td '`read-file*`'] [td 'yes'] [td '`GET`'] [td '`RETR`'] [td 'yes'] [td '`GET`']]
+      [tr [td '`write-file*`'] [td 'temp + rename'] [td '`PUT`'] [td '`STOR` temp + rename'] [td 'temp + rename'] [td '`PUT`']]
+      [tr [td '`update-file`'] [td 'version = mtime + size'] [td '`If-Match`'] [td '`MDTM` + `SIZE`'] [td 'mtime + size'] [td '`If-Match`']]
+      [tr [td '`append-file*`, `stat`, `exists`, `remove`'] [td 'yes'] [td 'yes'] [td 'yes'] [td 'yes'] [td 'yes']]
+      [tr [td '`rename`, `list-dir`'] [td 'yes'] [td '`CXER3412`'] [td 'yes'] [td 'yes'] [td 'yes']]
+      [tr [td '`make-dir`'] [td 'yes'] [td '`CXER3412`'] [td 'yes'] [td 'yes'] [td '`CXER3412`']]]]
+
+  [child id=addresses-bind n='16c.2' title='Say once how to reach a place'
+    [body
+      """The address says *where*, never *with what*: a password inside an address is
+         refused (`CXER6310`). Credentials, sftp's host keys, a TLS setting and s3's region
+         and endpoint are bound once to an address prefix with `io:bind`. Every call under
+         that prefix uses them, and the call itself does not change. A credential is a
+         `[?secret]` value. sftp never trusts a host key on first use: bind its row."""]
+    [example lang=cx
+      """[?lib 'cx-stdlib/io']
+         [$io:bind "sftp://files.example.com/in/"
+           {user: "drop",
+            auth: [?secret "drop-password"],
+            known-hosts: "files.example.com 22 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIExample"}]
+         [$io:read-file "sftp://files.example.com/in/orders.cx"]"""]
+    [body
+      """http(s) and anonymous ftp need no binding. s3 with no binding uses the `AWS_*`
+         environment variables."""]]
+
+  [child id=addresses-data n='16c.3' title='cx data files at an address'
+    [body
+      """Every command and builtin that reads a cx data document takes an address too:"""]
+    [example lang=sh check=none
+      """$ cx --data=https://data.example.com/orders.cx report.cx
+         $ cx canonical sftp://files.example.com/in/orders.cx
+         $ cx diff s3://reports-bucket/orders-old.cx s3://reports-bucket/orders.cx
+         $ cx https://data.example.com/orders.json --from=json"""]
+    [body
+      """The full list is `--data=`, `cx eval --data=`, the input of `cx FILE --from=FMT`,
+         `cx table`, `cx select`, `cx canonical`, `cx hash`, `cx eq`, `cx diff`, the document
+         of `cx validate`, the samples of `cx schema infer`, and the builtins
+         `test:fixture-load`, `i18n:load-catalog` and `mime:load-mime-types`. A command you
+         type reads with your authority, for that one host. A builtin a program calls
+         needs the program's `net` grant for the host, as `io:read-file` does
+         ([[capabilities]])."""]
+    [body
+      """A program is never loaded from an address: `cx https://…/report.cx` is refused. The
+         same goes for `[?lib]`, imports and schemas."""]]
+
+  [child id=addresses-errors n='16c.4' title='One error code for each situation'
+    [body
+      """The same situation answers the same code whatever the protocol. The protocol's own
+         code is kept in the error's `cause=` attribute:"""]
+    [table
+      [tr [th 'Situation'] [th 'Code']]
+      [tr [td 'missing file'] [td '`CXER3401`']]
+      [tr [td 'no permission (401 / 403, `EACCES`)'] [td '`CXER3402`']]
+      [tr [td 'read-only source (a read-only mount or account, http 405 / 501)'] [td '`CXER3415`']]
+      [tr [td 'refused or unreachable (connection refused, DNS, timeout)'] [td '`CXER3416`']]
+      [tr [td 'changed since the version given to `update-file`'] [td '`CXER3417`']]
+      [tr [td 'no binding, or sftp host key not bound'] [td '`CXER3418`']]
+      [tr [td 'not carried on this address, or not in this build'] [td '`CXER3412`']]]
+    [body
+      """A remote address needs the `net` grant for its host, never `read` or `write`, so
+         `--allow-read` alone never opens a network connection."""]]
+]

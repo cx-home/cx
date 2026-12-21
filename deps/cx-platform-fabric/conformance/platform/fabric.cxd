@@ -1,0 +1,1440 @@
+[test-suite name=fabric ring=2
+  [doc [#
+conformance fixtures for cx-fabric — platform eventing, embedded tier P0
+   (spec/02-working/fabric.md; #518/#531; band CXER4920-4949).
+
+   HERMETIC. Every case rides a mem:// journal (capability-free,
+   deterministic, offline). The durable plane delegates to journal (a fabric
+   stream IS a journal stream): publish -> journal-append (receipt carries
+   the per-stream seq), receive -> journal-since filtered by the bus §2.2
+   pattern vocabulary (topic atom incl. terminal .* prefix-glob, head-name
+   string, arity-1 predicate fn), ack -> cumulative committed offset
+   persisted as store data through the journal's own store (the doc-backed
+   alias pattern). The transient plane is latest-wins channels.
+
+   Contract lanes: at-least-once (an uncommitted tail REDELIVERS to a fresh
+   group subscription; an acked tail does not — including across fabric
+   handles, proving the offset is store data, not process memory),
+   observe-only refusal (CXER4922), group-less ack refusal (CXER4923),
+   closed-handle refusal (CXER4921), plane/arg guards (CXER4920), and
+   composition honesty (journal's own attribution/lifecycle errors surface
+   verbatim, e.g. CXER4609).
+
+   Cases 001-009 and 031-033 are the stdlib/fabric.cx [fn-doc] examples
+   VERBATIM (example-backing, stdlib_docs_check). Cases 024-030 are the §9.1
+   DLQ/redelivery-policy lanes (poison exhaustion, group-state inheritance,
+   envelope shape, refusal lanes CXER4931); 031-036 are the §12.1
+   request-reply lanes (synchronous embedded call, sticky-exclusive
+   registration CXER4933, no-responder CXER4932, failure-channel
+   propagation).
+  #]]
+
+ [case id=fabric-001-open-state level=core gate=enforced
+  [tags fabric open handle]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  $f@state]
+#]]
+  [out-text [#
+open
+#]]
+ ]
+
+ [case id=fabric-002-close-then-use level=core gate=enforced
+  [tags fabric close idempotent handle error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $c [$fabric:close $f]]
+  [$fabric:read $f "acme/coord/map"]]
+#]]
+  [out-err [#
+cx-err:CXER4921
+#]]
+ ]
+
+ [case id=fabric-003-publish-receipt level=core gate=enforced
+  [tags fabric publish durable receipt seq]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "orders" [do :order.placed] {actor: "u" authority: "g"}]]
+  $r@seq]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=fabric-004-subscribe-glob-receive level=core gate=enforced
+  [tags fabric subscribe receive pattern glob]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "orders" [do :order.placed] {actor: "u" authority: "g"}]]
+  [= $s [$fabric:subscribe $f "orders" :order.*]]
+  [$count [?receive from=$s max=9]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=fabric-005-observe-ack-refused level=core gate=enforced
+  [tags fabric observe ack refusal error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "orders" [do :order.placed] {actor: "u" authority: "g"}]]
+  [= $s [$fabric:observe $f "orders" :order.placed]]
+  [$fabric:ack $s 1]]
+#]]
+  [out-err [#
+cx-err:CXER4922
+#]]
+ ]
+
+ [case id=fabric-006-receive-head-pattern level=core gate=enforced
+  [tags fabric receive pattern head]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "orders" [do :order.placed] {actor: "u" authority: "g"}]]
+  [= $s [$fabric:subscribe $f "orders" "do"]]
+  [$count [?receive from=$s max=9]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=fabric-007-ack-resume level=core gate=enforced
+  [tags fabric ack offset group resume at-least-once]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "orders" [do :order.placed] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f "orders" :order.placed {group: "g1"}]]
+  [= $e1 [?receive from=$s1 max=9]]
+  [= $a [$fabric:ack $s1 1]]
+  [= $s2 [$fabric:subscribe $f "orders" :order.placed {group: "g1"}]]
+  [$count [?receive from=$s2 max=9]]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=fabric-008-emit-latest-wins level=core gate=enforced
+  [tags fabric emit transient latest-wins]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $e1 [$fabric:emit $f "acme/coord/map" [viewport zoom=12]]]
+  [= $e2 [$fabric:emit $f "acme/coord/map" [viewport zoom=13]]]
+  [$fabric:read $f "acme/coord/map"]]
+#]]
+  [out-text [#
+[viewport zoom=13]
+#]]
+ ]
+
+ [case id=fabric-009-read-transient level=core gate=enforced
+  [tags fabric read transient]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $e [$fabric:emit $f "acme/coord/map" [viewport zoom=12]]]
+  [$fabric:read $f "acme/coord/map"]]
+#]]
+  [out-text [#
+[viewport zoom=12]
+#]]
+ ]
+
+ [; ── contract lanes beyond the doc examples ── ;]
+
+ [case id=fabric-010-uncommitted-tail-redelivers level=core gate=enforced
+  [tags fabric ack offset group redelivery at-least-once]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "orders" [do :order.placed] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f "orders" :order.placed {group: "g1"}]]
+  [= $e1 [?receive from=$s1 max=9]]
+  [= $s2 [$fabric:subscribe $f "orders" :order.placed {group: "g1"}]]
+  [$count [?receive from=$s2 max=9]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=fabric-011-offset-is-store-data level=core gate=enforced
+  [tags fabric ack offset store persistence cross-handle]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f1 [$fabric:open $j]]
+  [= $r [$fabric:publish $f1 "orders" [do :order.placed] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f1 "orders" :order.placed {group: "g1"}]]
+  [= $e1 [?receive from=$s1 max=9]]
+  [= $a [$fabric:ack $s1 1]]
+  [= $f2 [$fabric:open $j]]
+  [= $s2 [$fabric:subscribe $f2 "orders" :order.placed {group: "g1"}]]
+  [$count [?receive from=$s2 max=9]]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=fabric-012-ungrouped-ack-refused level=core gate=enforced
+  [tags fabric ack group refusal error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $s [$fabric:subscribe $f "orders" :order.placed]]
+  [$fabric:ack $s 1]]
+#]]
+  [out-text [#
+[err code=cx-err:CXER4923 message='E_FABRIC_GROUP: ack needs a group subscription (no group, no committable offset)' at='6:3']
+#]]
+ ]
+
+ [case id=fabric-013-predicate-pattern level=core gate=enforced
+  [tags fabric receive pattern predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "m" [evt kind=a] {actor: "u" authority: "g"}]]
+  [= $s [$fabric:subscribe $f "m" [?fn ($m) [= $m@kind "a"]]]]
+  [$count [?receive from=$s max=9]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=fabric-014-receive-max-then-rest level=core gate=enforced
+  [tags fabric receive max cursor batch]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r1 [$fabric:publish $f "m" [a 1] {actor: "u" authority: "g"}]]
+  [= $r2 [$fabric:publish $f "m" [a 2] {actor: "u" authority: "g"}]]
+  [= $r3 [$fabric:publish $f "m" [a 3] {actor: "u" authority: "g"}]]
+  [= $s [$fabric:subscribe $f "m" "a"]]
+  [= $c1 [$count [?receive from=$s max=2]]]
+  [= $c2 [$count [?receive from=$s max=9]]]
+  [+ [* 10 $c1] $c2]]
+#]]
+  [out-text [#
+21
+#]]
+ ]
+
+ [case id=fabric-015-subscribe-from level=core gate=enforced
+  [tags fabric subscribe from cursor]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r1 [$fabric:publish $f "m" [a 1] {actor: "u" authority: "g"}]]
+  [= $r2 [$fabric:publish $f "m" [a 2] {actor: "u" authority: "g"}]]
+  [= $s [$fabric:subscribe $f "m" "a" {from: 2}]]
+  [$count [?receive from=$s max=9]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=fabric-016-stream-isolation level=core gate=enforced
+  [tags fabric publish subscribe stream isolation]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $ra [$fabric:publish $f "a" [do :x] {actor: "u" authority: "g"}]]
+  [= $rb [$fabric:publish $f "b" [do :y] {actor: "u" authority: "g"}]]
+  [= $s [$fabric:subscribe $f "a" "do"]]
+  [$count [?receive from=$s max=9]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=fabric-017-per-stream-seq level=core gate=enforced
+  [tags fabric publish stream seq ordering]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $ra [$fabric:publish $f "a" [do :x] {actor: "u" authority: "g"}]]
+  [= $rb [$fabric:publish $f "b" [do :y] {actor: "u" authority: "g"}]]
+  $rb@seq]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=fabric-018-publish-bad-handle level=core gate=enforced
+  [tags fabric publish handle error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/fabric' as=fabric]
+[$fabric:publish [nope] "s" [e 1] {actor: "u" authority: "g"}]
+#]]
+  [out-text [#
+[err code=cx-err:CXER4920 message='E_FABRIC_ARG_INVALID: not a [fabric] handle' at='2:1']
+#]]
+ ]
+
+ [case id=fabric-019-emit-empty-channel level=core gate=enforced
+  [tags fabric emit channel arg error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [$fabric:emit $f "" [v 1]]]
+#]]
+  [out-text [#
+[err code=cx-err:CXER4920 message='E_FABRIC_ARG_INVALID: channel must be a non-empty string' at='5:3']
+#]]
+ ]
+
+ [case id=fabric-020-attribution-honesty level=core gate=enforced
+  [tags fabric publish attribution journal composition error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [$fabric:publish $f "orders" [do :order.placed] {actor: "u"}]]
+#]]
+  [out-text [#
+[err code=cx-err:CXER4609 message='E_JOURNAL_ATTRIBUTION_INVALID: append requires non-empty actor + authority (no anonymous appends)' at='5:3']
+#]]
+ ]
+
+ [case id=fabric-021-remote-open-net-denied level=core gate=enforced
+  [tags fabric remote open capability net denial]
+  [doc [#
+The remote tier (spec §15 "embedded or remote"; #531 P3) is NET-gated at the
+dial, deny-by-default — the exact posture the embedded tier documents (mem://
+free, remote by net). The denial fires at the capability gate, before any
+I/O, so this lane is offline-deterministic.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/fabric' as=fabric]
+[$fabric:open "xsp://127.0.0.1:1" {tenant: "acme"}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=fabric-022-remote-open-bad-scheme level=core gate=enforced
+  [tags fabric remote open arg error]
+  [doc [#
+A string open target must name a fabric daemon (xsp:// or xsps://) — any
+other string refuses as an invalid target, never a silent embedded fallback.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/fabric' as=fabric]
+[$fabric:open "http://127.0.0.1:1" {tenant: "acme"}]
+#]]
+  [out-text [#
+[err code=cx-err:CXER4920 message='E_FABRIC_ARG_INVALID: a string open target must be an xsp:// or xsps:// daemon URL (got "http://127.0.0.1:1")' at='2:1']
+#]]
+ ]
+
+ [case id=fabric-023-remote-open-needs-tenant level=core gate=enforced
+  [tags fabric remote open tenant arg error]
+  [doc [#
+Tenant is the leading structural partition (§19.4): a remote open without
+opts.tenant refuses before dialing — nothing to attach.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/fabric' as=fabric]
+[$fabric:open "xsp://127.0.0.1:1" {}]
+#]]
+  [out-text [#
+[err code=cx-err:CXER4920 message='E_FABRIC_ARG_INVALID: remote open needs opts.tenant (the mount to attach)' at='2:1']
+#]]
+ ]
+
+ [case id=fabric-024-dlq-poison-dead-letters level=core gate=enforced
+  [tags fabric dlq policy redelivery dead-letter group]
+  [doc [#
+The §9.1 poison loop end to end: a group subscription declares
+{max-deliveries: 2, dlq: "m.dlq"}; the head event is delivered twice as the
+resume head (crash-simulated by resubscribing WITHOUT ack — the uncommitted
+tail redelivers, §19.3); the third resume exhausts the policy — the head is
+NOT delivered (count 0), it publishes to the DLQ stream as a [dead-letter]
+envelope (count 1 there), and the group offset auto-commits through it. The
+second subscription declares no policy keys — it INHERITS the group's
+persisted policy (group state, not subscription state).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "m" [do :boom] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 2 dlq: "m.dlq"}]]
+  [= $e1 [$count [?receive from=$s1 max=9]]]
+  [= $s2 [$fabric:subscribe $f "m" :boom {group: "w"}]]
+  [= $e2 [$count [?receive from=$s2 max=9]]]
+  [= $s3 [$fabric:subscribe $f "m" :boom {group: "w"}]]
+  [= $e3 [$count [?receive from=$s3 max=9]]]
+  [= $d [$fabric:subscribe $f "m.dlq" "dead-letter"]]
+  [= $e4 [$count [?receive from=$d max=9]]]
+  [+ [* 1000 $e1] [+ [* 100 $e2] [+ [* 10 $e3] $e4]]]]
+#]]
+  [out-text [#
+1101
+#]]
+ ]
+
+ [case id=fabric-025-dlq-group-unblocks level=core gate=enforced
+  [tags fabric dlq policy offset unblock]
+  [doc [#
+Dead-lettering commits the group offset THROUGH the poison seq: a fresh
+group subscription after exhaustion resumes PAST it and receives the next
+event — the group unblocks. The poison event (seq 1) never redelivers; the
+survivor (seq 2) does.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r1 [$fabric:publish $f "m" [do :boom] {actor: "u" authority: "g"}]]
+  [= $r2 [$fabric:publish $f "m" [do :fine] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 1 dlq: "m.dlq"}]]
+  [= $e1 [?receive from=$s1 max=1]]
+  [= $s2 [$fabric:subscribe $f "m" [?fn ($m) true] {group: "w"}]]
+  [= $es [?receive from=$s2 max=9]]
+  [$count $es]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=fabric-026-dlq-envelope-shape level=core gate=enforced
+  [tags fabric dlq dead-letter envelope attribution]
+  [doc [#
+The dead-letter envelope is delivery metadata plus a pointer: stream/seq
+name the original entry (which stays in the source journal untouched),
+attempts records the head-deliveries that occurred, and the original event
+rides as the child. Attribution of the DLQ append is fabric-constructed:
+actor = the group whose policy fired, authority = fabric:dlq.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "m" [do :boom] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 1 dlq: "m.dlq"}]]
+  [= $e1 [?receive from=$s1 max=9]]
+  [= $s2 [$fabric:subscribe $f "m" :boom {group: "w"}]]
+  [= $e2 [?receive from=$s2 max=9]]
+  [= $d [$fabric:subscribe $f "m.dlq" "dead-letter"]]
+  [= $dl [$first [?receive from=$d max=9]]]
+  [= $env $dl/event]
+  $env@attempts]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=fabric-027-dlq-policy-keys-together level=core gate=enforced
+  [tags fabric dlq policy arg error]
+  [doc [#
+The policy keys come together or not at all: a redelivery limit without a
+destination would discard truth, a destination without a limit never fires
+— both refuse loudly (§9.1, CXER4931).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 3}]]
+#]]
+  [out-err [#
+cx-err:CXER4931
+#]]
+ ]
+
+ [case id=fabric-028-dlq-policy-needs-group level=core gate=enforced
+  [tags fabric dlq policy group error]
+  [doc [#
+A redelivery policy is group state (§9.1): an ungrouped subscription has no
+offset, no redelivery, and therefore no policy to carry.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [$fabric:subscribe $f "m" :boom {max-deliveries: 3 dlq: "m.dlq"}]]
+#]]
+  [out-err [#
+cx-err:CXER4931
+#]]
+ ]
+
+ [case id=fabric-029-dlq-conflicting-redeclaration level=core gate=enforced
+  [tags fabric dlq policy conflict error]
+  [doc [#
+The policy persists as group state: an identical redeclaration is
+idempotent, a CONFLICTING one refuses — group siblings never run divergent
+policies silently (§9.1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $s1 [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 2 dlq: "m.dlq"}]]
+  [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 5 dlq: "m.dlq"}]]
+#]]
+  [out-err [#
+cx-err:CXER4931
+#]]
+ ]
+
+ [case id=fabric-030-dlq-self-loop-refused level=core gate=enforced
+  [tags fabric dlq policy self-loop error]
+  [doc [#
+The DLQ must be a DIFFERENT stream: dead-lettering into the source stream
+would re-enter the same group's tail as a fresh poison candidate (§9.1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 2 dlq: "m"}]]
+#]]
+  [out-err [#
+cx-err:CXER4931
+#]]
+ ]
+
+ [case id=fabric-031-respond-register level=core gate=enforced
+  [tags fabric request-reply respond responder]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:respond $f "acme/svc/echo" [?fn ($v) $v]]]
+  $r@channel]
+#]]
+  [out-text [#
+acme/svc/echo
+#]]
+ ]
+
+ [case id=fabric-032-request-synchronous-call level=core gate=enforced
+  [tags fabric request-reply request call]
+  [doc [#
+The embedded request applies the registered callable synchronously — the
+degenerate but fully working form (§12.1/§13): deterministic, in-proc, the
+reply is the callable's return value.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:respond $f "acme/svc/sum" [?fn ($v) [+ $v/a $v/b]]]]
+  [$fabric:request $f "acme/svc/sum" [args [a 2] [b 3]]]]
+#]]
+  [out-text [#
+5
+#]]
+ ]
+
+ [case id=fabric-033-serve-embedded-degenerate level=core gate=enforced
+  [tags fabric request-reply serve pump]
+  [doc [#
+serve is the REMOTE responder's pump; embedded calls are answered at the
+request site, so the embedded pump reports 0 by construction (§12.1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:respond $f "acme/svc/echo" [?fn ($v) $v]]]
+  [$fabric:serve $r]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=fabric-034-request-no-responder level=core gate=enforced
+  [tags fabric request-reply request error]
+  [doc [#
+A request on a channel with no live responder refuses immediately —
+CXER4932, never a silent hang (§12.1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [$fabric:request $f "acme/svc/none" [ping]]]
+#]]
+  [out-err [#
+cx-err:CXER4932
+#]]
+ ]
+
+ [case id=fabric-035-respond-sticky-exclusive level=core gate=enforced
+  [tags fabric request-reply respond exclusive error]
+  [doc [#
+Responder registration is sticky-exclusive per channel (§12.1, the §19.3
+posture): a second respond while the holder lives refuses loudly — never a
+silent replacement.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r1 [$fabric:respond $f "acme/svc/echo" [?fn ($v) $v]]]
+  [$fabric:respond $f "acme/svc/echo" [?fn ($v) null]]]
+#]]
+  [out-err [#
+cx-err:CXER4933
+#]]
+ ]
+
+ [case id=fabric-036-responder-err-propagates level=core gate=enforced
+  [tags fabric request-reply request error failure-channel]
+  [doc [#
+The failure channel (§12.1): an err value the responder callable returns
+travels to the requester VERBATIM — composition honesty, never swallowed.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:respond $f "acme/svc/bad" [?fn ($v) [$fabric:read $v "x"]]]]
+  [$fabric:request $f "acme/svc/bad" [not-a-handle]]]
+#]]
+  [out-err [#
+cx-err:CXER4920
+#]]
+ ]
+
+ [case id=fabric-037-sub-is-delivery-contract level=core gate=enforced
+  [tags fabric receive select delivery contract u1-2a u1-5a 762]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://fab-037" "acme"]]
+[= $f [$fabric:open $j]]
+[= $p1 [$fabric:publish $f "orders" [do id=1 :order.placed] {actor: "u" authority: "g"}]]
+[= $s [$fabric:subscribe $f "orders" :order.placed {group: "g1"}]]
+[= $r1 [?receive from=$s]]
+[= $sel1 [?select [case [from $s $m] [got n=[$count $m]]] [case [timeout 0] [idle]]]]
+[= $p2 [$fabric:publish $f "orders" [do id=2 :order.placed] {actor: "u" authority: "g"}]]
+[= $sel2 [?select [case [from $s $m] [got seq=$m/@seq]] [case [timeout 0] [idle]]]]
+  ([r1 seq=$r1/@seq], $sel1, $sel2)]
+#]]
+  [out-text [#
+([r1 seq=1], [idle], [got seq=2])
+#]]
+ ]
+
+ [# ── fab-cst-001..003: the stream-7 per-subscription consistency floor
+       (consistency_vocabulary.md L122/L123/F2, #679/#714): declare-and-verify
+       at subscribe, the at-least-once plane discriminator, and the declared
+       :gapless resume guard vs the silent clamp-to-seam pair. ──────────── #]
+
+ [case id=fab-cst-001-floor-declared-satisfied level=core gate=enforced
+  [tags fabric consistency floor declare-and-verify stream-7 679 L123]
+  [; a durable observe subscription advertises the journal-stream read
+     guarantees; declared tokens echo on the sub element. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://fab-cst-001" "acme"]]
+[= $f [$fabric:open $j]]
+[= $p [$fabric:publish $f "orders" [do id=1 :order.placed] {actor: "u" authority: "g"}]]
+[= $s [$fabric:observe $f "orders" :order.placed {consistency: (:prefix-consistent, :monotonic-reads, :gapless)}]]
+[= $r [?receive from=$s]]
+  [floor tokens=$s@consistency seq=$r/@seq]]
+#]]
+  [out-text [#
+[floor tokens=':prefix-consistent :monotonic-reads :gapless' seq=1]
+#]]
+ ]
+
+ [case id=fab-cst-002-at-least-once-plane-discriminator level=core gate=enforced
+  [tags fabric consistency at-least-once plane-discriminator CXER4990 stream-7 679 L122]
+  [; :at-least-once is the GROUP plane delivery class (redelivery-until-ack)
+     — a group subscription accepts it; an observe subscription is a cursor
+     replay with NO redelivery contract and refuses it loudly, the advert
+     carried. The two honestly-different planes, no silent promotion. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://fab-cst-002" "acme"]]
+[= $f [$fabric:open $j]]
+[= $g [$fabric:subscribe $f "orders" :order.* {group: "g1" consistency: (:at-least-once)}]]
+[= $r [?fallback [$fabric:observe $f "orders" :order.*  {consistency: (:at-least-once)}]
+  [recover-with [refused code=$err/@code stage=$err/context/stage token=$err/context/token $err/context/guarantees]]]]
+  [pair group-floor=$g@consistency $r]]
+#]]
+  [out-text [#
+[pair group-floor=':at-least-once' [refused code=cx-err:CXER4990 stage=:floor token=:at-least-once [guarantees :prefix-consistent :at-seq-pinned :monotonic-reads :gapless]]]
+#]]
+ ]
+
+ [case id=fab-cst-003-gapless-resume-guard-vs-silent-pair level=core gate=enforced
+  [tags fabric consistency gapless resume-guard CXER4991 discriminator-pair stream-7 679 714 F2]
+  [; the F2 pair on one compacted segment: an UNDECLARED subscription with
+     from=1 silently replays from the seam (the pre-vocabulary behavior,
+     preserved); a subscription declaring :gapless with the same from=
+     refuses CXER4991 naming the requested position and the retained floor. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://fab-cst-003" "acme"]]
+[= $a [$journal:append $j [do :order.a] {actor: "u" authority: "g" stream: "s1"}]]
+[= $b [$journal:append $j [do :order.b] {actor: "u" authority: "g" stream: "s1"}]]
+[= $c [$journal:append $j [do :order.c] {actor: "u" authority: "g" stream: "s1"}]]
+[= $snap [$journal:snapshot $j [?fn ($acc $e) [+ $acc 1]] 0 {stream: "s1" at-seq: 1 signing-key: "0101010101010101010101010101010101010101010101010101010101010101"}]]
+[= $ret [$journal:retain $j {keep-after-seq: 1 stream: "s1" snapshot: $snap}]]
+[= $seg [$journal:compact $j {retention: $ret target: "mem://fab-cst-003-seg"}]]
+[= $f [$fabric:open $seg]]
+[= $silent [$fabric:observe $f "s1" "do" {from: 1}]]
+[= $r1 [?receive from=$silent]]
+[= $loud [?fallback [$fabric:observe $f "s1" "do" {from: 1 consistency: (:gapless)}]
+  [recover-with [refused code=$err/@code requested=$err/context/requested floor=$err/context/floor]]]]
+  [pair silent-first-seq=$r1/@seq $loud]]
+#]]
+  [out-text [#
+[pair silent-first-seq=2 [refused code=cx-err:CXER4991 requested=1 floor=1]]
+#]]
+ ]
+
+ [; RULED: CO-8 — fabric emit/publish is channel-shaped fan-out, so the CO-2
+    channel exemption applies: an event carrying an [err] at rest publishes
+    green, never CXER0275. The err rides a resting position (map value as
+    element content); a bare err argument propagates per the frozen position
+    table before publish is reached — that is the general rule. Pinned
+    because publish rides the journal's internal store write, which once hit
+    the CO-2 guard and defeated this exemption from the plumbing. ]
+ [case id=fabric-040-err-value-publishes-green level=core gate=enforced
+  [tags fabric publish err boundary exemption CO-2 CO-8 CXER0275]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://co8-fabric" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $evt [do :err.seen {cause: [err code=cx-err:CXER9999 message='an err transiting fan-out']}]]
+  [= $p [$fabric:publish $f "errors" $evt {actor: "u" authority: "g"}]]
+  [ok seq=$p/@seq]]
+#]]
+  [out-text [#
+[ok seq=1]
+#]]
+ ]
+ [; RULED: RS-4 — `cx-fabric` gave up its own namespace and imports as
+    `cx-platform/fabric`. The retired bare name refuses at load with code.md
+    §12.1's code for a resolver that matches no module (041), and the refusal
+    names the spelling that replaced it (042). ]
+ [case id=fabric-041-retired-bare-namespace-refuses level=core gate=enforced
+  [tags fabric namespace retired loader CXER0213 RS-4]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-fabric' as=fabric] [; migrate-namespace: keep -- the retired spelling IS this case ]
+[$fabric:open [$journal:open "mem://rs4-fabric" "acme"]]
+#]]
+  [out-err [#
+cx-err:CXER0213
+#]]
+ ]
+ [case id=fabric-042-retired-bare-namespace-names-the-new-spelling level=core gate=enforced
+  [tags fabric namespace retired loader sentence RS-4]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-fabric' as=fabric] [; migrate-namespace: keep -- the retired spelling IS this case ]
+[$fabric:open [$journal:open "mem://rs4-fabric" "acme"]]
+#]]
+  [out-err [#
+the namespace `cx-fabric` was retired (RS-4) — import `cx-platform/fabric` instead
+#]]
+ ]
+
+ [case id=fabric-043-a-counted-head-carries-its-attempts level=core gate=enforced
+  [tags fabric dlq policy redelivery attempts group 1684]
+  [title [#cx-private#1684: under a §9.1 policy the delivered resume head carries attempts=N — 1, then 2 on the resume that redelivers it; a group with no policy keeps no count, so its entry carries no attempts=#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t1684" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "m" [do :boom] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 3 dlq: "m.dlq"}]]
+  [= $e1 [$first [?receive from=$s1 max=9]]]
+  [= $s2 [$fabric:subscribe $f "m" :boom {group: "w"}]]
+  [= $e2 [$first [?receive from=$s2 max=9]]]
+  [= $s3 [$fabric:subscribe $f "m" :boom {group: "plain"}]]
+  [= $e3 [$first [?receive from=$s3 max=9]]]
+  ([$string $e1@attempts], [$string $e2@attempts], [$string $e3@attempts])]
+#]]
+  [out-text [#
+('1', '2', '')
+#]]
+ ]
+
+ [case id=fabric-044-redrive-puts-a-dead-letter-back-through-its-group level=core gate=enforced
+  [tags fabric dlq redrive group 4]
+  [doc [#
+fabric.md §9.2 (cx-platform-fabric#4): a dead-lettered event, once its cause is fixed, is
+REDRIVEN — published afresh to its source stream under the operator's attribution — and the
+dead-lettered group receives it on its next resume and acks it. The DLQ gains a [redriven …]
+marker naming the dead-letter and the new seq.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "m" [do :boom [id 7]] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 1 dlq: "m.dlq"}]]
+  [= $e1 [?receive from=$s1 max=9]]
+  [= $s2 [$fabric:subscribe $f "m" :boom {group: "w"}]]
+  [= $e2 [?receive from=$s2 max=9]]
+  [= $rd [$fabric:redrive $f "m.dlq" 1 {actor: "principal:ops" authority: "cap:ops"}]]
+  [= $s3 [$fabric:subscribe $f "m" :boom {group: "w"}]]
+  [= $e3 [?receive from=$s3 max=9]]
+  [= $a [$fabric:ack $s3 [$first $e3]@seq]]
+  [= $s4 [$fabric:subscribe $f "m" :boom {group: "w"}]]
+  [probe [redriven $rd] [received [$count $e3] [$string [$first $e3]@actor] [$first $e3]/event]
+         [acked-not-redelivered [$count [?receive from=$s4 max=9]]]]]
+#]]
+  [out-text [#
+[probe [redriven [redriven dlq-seq=1 stream=m seq=1 group=w to-seq=2]] [received 1 'principal:ops' [do :boom [id 7]]] [acked-not-redelivered 0]]
+#]]
+ ]
+
+ [case id=fabric-045-a-dead-letter-is-redriven-once level=core gate=enforced
+  [tags fabric dlq redrive refusal CXER4920 4]
+  [doc [#
+fabric.md §9.2: a second redrive of the same dead-letter refuses CXER4920 — the marker on the
+DLQ stream is the record that it was put back — and so does a DLQ seq that is no dead-letter
+(the marker itself).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "m" [do :boom] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 1 dlq: "m.dlq"}]]
+  [= $e1 [?receive from=$s1 max=9]]
+  [= $s2 [$fabric:subscribe $f "m" :boom {group: "w"}]]
+  [= $e2 [?receive from=$s2 max=9]]
+  [= $rd [$fabric:redrive $f "m.dlq" 1 {actor: "principal:ops" authority: "cap:ops"}]]
+  [probe [again [?match [$fabric:redrive $f "m.dlq" 1 {actor: "principal:ops" authority: "cap:ops"}] [case [err @code=$c] [refused $c]] [else [ran]]]]
+         [the-marker [?match [$fabric:redrive $f "m.dlq" 2 {actor: "principal:ops" authority: "cap:ops"}] [case [err @code=$c] [refused $c]] [else [ran]]]]]]
+#]]
+  [out-text [#
+[probe [again [refused cx-err:CXER4920]] [the-marker [refused cx-err:CXER4920]]]
+#]]
+ ]
+
+ [case id=fabric-046-parked-is-what-is-still-waiting level=core gate=enforced
+  [tags fabric dlq parked redrive readout 4]
+  [doc [#
+fabric.md §9.2: parked answers one [parked dlq-seq= [dead-letter …]] per dead-letter no
+[redriven …] marker names — two parked, one redriven, one left.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $ra [$fabric:publish $f "m" [do :boom [id 1]] {actor: "u" authority: "g"}]]
+  [= $rb [$fabric:publish $f "m" [do :boom [id 2]] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 1 dlq: "m.dlq"}]]
+  [= $e1 [?receive from=$s1 max=1]]
+  [= $s2 [$fabric:subscribe $f "m" :boom {group: "w"}]]
+  [= $e2 [?receive from=$s2 max=1]]
+  [= $s3 [$fabric:subscribe $f "m" :boom {group: "w"}]]
+  [= $e3 [?receive from=$s3 max=1]]
+  [= $before [$fabric:parked $f "m.dlq"]]
+  [= $rd [$fabric:redrive $f "m.dlq" [$first $before]@dlq-seq {actor: "principal:ops" authority: "cap:ops"}]]
+  [= $after [$fabric:parked $f "m.dlq"]]
+  [probe [before [$count $before]] [after [$count $after]] [?splice $after]]]
+#]]
+  [out-text [#
+[probe [before 2] [after 1] [parked dlq-seq=2 [dead-letter stream=m seq=2 group=w attempts=1 [do :boom [id 2]]]]]
+#]]
+ ]
+ [case id=fabric-047-a-first-declaration-is-version-1 level=core gate=enforced
+  [tags fabric schema declare first 7]
+  [doc [#
+fabric.md §9.3: the first declaration of a durable stream is version 1, recorded as one
+[schema-version] marker entry on the stream; redeclaring the current address is idempotent
+(same version, same address, no second marker); declared answers the head.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]] [= $f [$fabric:open $j]]
+  [= $d1 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]]]\n"]]
+  [= $d2 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]]]\n"]]
+  [= $o [$fabric:observe $f "orders" "schema-version"]]
+  [= $es [?receive from=$o max=9]]
+  [probe [version [$string $d1@version] [$string $d2@version]] [same [= [$string $d1@schema] [$string $d2@schema]]] [markers [$count $es]]
+         [marker [?for [in $e $es] [in $m $e/event/*] [yield ($m@version, [= [$string $m@schema] [$string $d1@schema]])]]]
+         [declared [$string [$fabric:declared $f "orders"]@version]]]]
+#]]
+  [out-text [#
+[probe [version '1' '1'] [same true] [markers 1] [marker (1, true)] [declared '1']]
+#]]
+ ]
+ [case id=fabric-048-an-additive-address-lands-the-next-version level=core gate=enforced
+  [tags fabric schema declare additive lineage 7]
+  [doc [#
+fabric.md §9.3: a new address whose verdict old -> new is derivable (an added optional field)
+lands version 2; its row carries the derived [schema-lineage] claim — from the previous row's
+address, to the new one, relation :additive, an upcaster and the derived rules.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]] [= $f [$fabric:open $j]]
+  [= $d1 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]]]\n"]]
+  [= $d2 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]] [attr note::string [opt]]]\n"]]
+  [= $d [$fabric:declared $f "orders"]]
+  [probe [d2 [$string $d2@version] $d2@relation] [head [$string $d@version] [= [$string $d@schema] [$string $d2@schema]]]
+         [rows [?for [in $v $d/version] [yield ([$string $v@n], $v@relation)]]]
+         [lineage [?for [in $l $d/version/schema-lineage] [yield ([= [$string [$first $l/from]] [$string $d1@schema]], [= [$string [$first $l/to]] [$string $d2@schema]], [$first $l/relation], [$string [$first $l/upcaster]], $l/derived@root)]]]]]
+#]]
+  [out-text [#
+[probe [d2 '2' :additive] [head '2' true] [rows ('1') ('2', :additive)] [lineage (true, true, :additive, upcast-09448d8a-to-f67c973f, order)]]
+#]]
+ ]
+ [case id=fabric-049-a-removed-field-is-refused-naming-it-and-a-claim-overrides level=core gate=enforced
+  [tags fabric schema declare refused override 7]
+  [doc [#
+fabric.md §9.3: removing a field is refused CXER4938 with every missing rule (class remove,
+field id); an authored [schema-lineage] claim of exactly this pair lands version 2 with the
+claim's relation (:narrowing).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]] [= $f [$fabric:open $j]]
+  [= $d1 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]] [attr note::string [opt]]]\n"]]
+  [= $r [$fabric:declare $f "orders" "[schema of=order]\n[order [attr note::string [opt]]]\n"]]
+  [= $to [$string [$cx:schema-compat "[schema of=order]\n[order [attr note::string [opt]]]\n" "[schema of=order]\n[order [attr note::string [opt]]]\n"]@from]]
+  [= $claim [schema-lineage [from [$string $d1@schema]] [to $to] [relation :narrowing] [upcaster drop-id]]]
+  [= $ok [$fabric:declare $f "orders" "[schema of=order]\n[order [attr note::string [opt]]]\n" {claim: $claim}]]
+  [probe [refused [$string $r@code] [?for [in $m $r/*] [yield ([$string $m@class], [$string $m@field])]]]
+         [landed [$string $ok@version] $ok@relation]]]
+#]]
+  [out-text [#
+[probe [refused 'cx-err:CXER4938' (remove, id)] [landed '2' :narrowing]]
+#]]
+ ]
+ [case id=fabric-050-a-claim-with-other-endpoints-is-refused level=core gate=enforced
+  [tags fabric schema declare claim refused 7]
+  [doc [#
+fabric.md §9.3: an authored claim whose [from]/[to] are not exactly the pair being declared
+refuses CXER4610 (journal.md's malformed lineage claim).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]] [= $f [$fabric:open $j]]
+  [= $d1 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]] [attr note::string [opt]]]\n"]]
+  [= $claim [schema-lineage [from "sha2-256:00"] [to "sha2-256:11"] [relation :narrowing] [upcaster drop-id]]]
+  [= $r [$fabric:declare $f "orders" "[schema of=order]\n[order [attr note::string [opt]]]\n" {claim: $claim}]]
+  [$string $r@code]]
+#]]
+  [out-text [#
+'cx-err:CXER4610'
+#]]
+ ]
+ [case id=fabric-051-a-transient-channel-has-no-schema-to-evolve level=core gate=enforced
+  [tags fabric schema declare transient refused 7]
+  [doc [#
+fabric.md §9.3: declare on a transient channel refuses CXER4938 — no history, nothing
+to evolve.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]] [= $f [$fabric:open $j]]
+  [= $e [$fabric:emit $f "acme/coord/map" [viewport zoom=1]]]
+  [= $r [$fabric:declare $f "acme/coord/map" "[schema of=order]\n[order [attr id::int [req]]]\n"]]
+  [$string $r@code]]
+#]]
+  [out-text [#
+'cx-err:CXER4938'
+#]]
+ ]
+ [case id=fabric-052-an-undeclared-stream-answers-empty level=core gate=enforced
+  [tags fabric schema declared empty 7]
+  [doc [#
+fabric.md §9.3: declared on a stream that was never declared answers [empty].
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [$fabric:declared $f "orders"]]
+#]]
+  [out-text [#
+[empty]
+#]]
+ ]
+ [case id=fabric-053-publish-admits-recorded-versions-only level=core gate=enforced
+  [tags fabric schema publish schema mismatch 7]
+  [doc [#
+fabric.md §9.3: on a declared stream publish appends an event under the current or any
+recorded version (a producer behind the head keeps working); an unknown address, an event
+with no schema=, or a non-element refuses CXER4937; an undeclared stream is unchanged.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]] [= $f [$fabric:open $j]]
+  [= $d1 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]]]\n"]]
+  [= $a1 [$string $d1@schema]]
+  [= $d2 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]] [attr note::string [opt]]]\n"]]
+  [= $a2 [$string $d2@schema]]
+  [= $att {actor: "u" authority: "g"}]
+  [= $p2 [$fabric:publish $f "orders" [order schema=$a2 id=1] $att]]
+  [= $p1 [$fabric:publish $f "orders" [order schema=$a1 id=2] $att]]
+  [= $px [$fabric:publish $f "orders" [order schema="sha2-256:00" id=3] $att]]
+  [= $pn [$fabric:publish $f "orders" [order id=4] $att]]
+  [= $ps [$fabric:publish $f "orders" 5 $att]]
+  [= $pu [$fabric:publish $f "free" [order id=6] $att]]
+  [probe [current [$name $p2]] [older [$name $p1]] [unknown [$string $px@code]] [none [$string $pn@code]] [scalar [$string $ps@code]] [undeclared [$name $pu]]]]
+#]]
+  [out-text [#
+[probe [current receipt] [older receipt] [unknown cx-err:CXER4937] [none cx-err:CXER4937] [scalar cx-err:CXER4937] [undeclared receipt]]
+#]]
+ ]
+ [case id=fabric-054-subscribe-and-observe-upcast-through-the-declared-chain level=core gate=enforced
+  [tags fabric schema subscribe observe upcast lineage-path 7]
+  [doc [#
+fabric.md §9.3: a consumer builds its chain with lineage-path over the declared versions'
+[schema-lineage] claims; subscribe and observe with opts.upcast deliver an event published
+under version 1 at the head's address.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-stdlib/cx' as=c]
+[?let [= $j [$journal:open "mem://t" "acme"]] [= $f [$fabric:open $j]]
+  [= $d1 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]]]\n"]]
+  [= $a1 [$string $d1@schema]]
+  [= $p1 [$fabric:publish $f "orders" [order schema=$a1 id=1] {actor: "u" authority: "g"}]]
+  [= $d2 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]] [attr note::string [opt]]]\n"]]
+  [= $d [$fabric:declared $f "orders"]]
+  [= $chain [$journal:lineage-path [?to-sequence $d/version/schema-lineage] $a1 $d@schema]]
+  [= $s [$fabric:subscribe $f "orders" "order" {group: "w", upcast: $chain}]]
+  [= $es [?receive from=$s max=9]]
+  [= $o [$fabric:observe $f "orders" "order" {upcast: $chain}]]
+  [= $os [?receive from=$o max=9]]
+  [probe [sub [?for [in $e $es] [in $m $e/event/*] [yield ([= [$string $m@schema] [$string $d@schema]], [$string $m@id])]]]
+         [obs [?for [in $e $os] [in $m $e/event/*] [yield [= [$string $m@schema] [$string $d@schema]]]]]]]
+#]]
+  [out-text [#
+[probe [sub (true, '1')] [obs true]]
+#]]
+ ]
+ [case id=fabric-055-an-uncovered-entry-stays-the-head level=core gate=enforced
+  [tags fabric schema subscribe upcast uncovered 7]
+  [doc [#
+fabric.md §9.3: an entry the chain does not cover is CXER4641 at the receive — the entry
+before it is delivered, and the refused entry stays the head of the uncommitted tail, so
+every next receive meets it first.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]] [= $f [$fabric:open $j]]
+  [= $d1 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]]]\n"]]
+  [= $a1 [$string $d1@schema]]
+  [= $d2 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]] [attr note::string [opt]]]\n"]]
+  [= $a2 [$string $d2@schema]]
+  [= $d3 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]] [attr note::string [opt]] [attr qty::int [opt]]]\n"]]
+  [= $d [$fabric:declared $f "orders"]]
+  [= $att {actor: "u" authority: "g"}]
+  [= $p2 [$fabric:publish $f "orders" [order schema=$a2 id=1] $att]]
+  [= $p1 [$fabric:publish $f "orders" [order schema=$a1 id=2] $att]]
+  [= $chain [$journal:lineage-path [?to-sequence $d/version/schema-lineage] $a2 [$string $d@schema]]]
+  [= $s [$fabric:subscribe $f "orders" "order" {group: "w", upcast: $chain}]]
+  [= $e1 [?receive from=$s max=9]]
+  [= $e2 [?fallback [?receive from=$s max=9] [recover-with [refused code=$err/@code]]]]
+  [= $e3 [?fallback [?receive from=$s max=9] [recover-with [refused code=$err/@code]]]]
+  [probe [first [?for [in $e $e1] [in $m $e/event/*] [yield [$string $m@id]]]] $e2 $e3]]
+#]]
+  [out-text [#
+[probe [first '1'] [refused code=cx-err:CXER4641] [refused code=cx-err:CXER4641]]
+#]]
+ ]
+ [case id=fabric-056-redrive-republishes-a-recorded-version level=core gate=enforced
+  [tags fabric schema dlq redrive declare 7]
+  [doc [#
+fabric.md §9.3: redrive republishes the original event, whose schema= is a recorded version
+by construction — admitted after the stream has moved on to version 2.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]] [= $f [$fabric:open $j]]
+  [= $d1 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]]]\n"]]
+  [= $a1 [$string $d1@schema]]
+  [= $p1 [$fabric:publish $f "orders" [order schema=$a1 id=1] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f "orders" "order" {group: "w" max-deliveries: 1 dlq: "orders.dlq"}]]
+  [= $e1 [?receive from=$s1 max=1]]
+  [= $s2 [$fabric:subscribe $f "orders" "order" {group: "w"}]]
+  [= $e2 [?receive from=$s2 max=1]]
+  [= $d2 [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]] [attr note::string [opt]]]\n"]]
+  [= $parked [$fabric:parked $f "orders.dlq"]]
+  [= $rd [$fabric:redrive $f "orders.dlq" [$first $parked]@dlq-seq {actor: "principal:ops" authority: "cap:ops"}]]
+  [= $o [$fabric:observe $f "orders" "order"]]
+  [= $os [?receive from=$o max=9]]
+  [probe [parked [$count $parked]] [redrive [$name $rd]] [version [$string $d2@version]]
+         [seen [?for [in $e $os] [in $m $e/event/*] [yield ([$string $m@id], [= [$string $m@schema] $a1])]]]]]
+#]]
+  [out-text [#
+[probe [parked 1] [redrive redriven] [version '2'] [seen ('1', true) ('1', true)]]
+#]]
+ ]
+ [case id=fabric-057-declare-answers-the-version level=core gate=enforced
+  [tags fabric schema declare 7]
+  [doc [#
+fabric.md §9.3: declare answers [declared stream= schema= version=N …]; the first declaration of a
+stream is version 1 (the stdlib example of fabric.cx's declare).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $d [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]]]\n"]]
+  $d@version]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+ [case id=fabric-058-an-authored-claim-read-from-a-document-lands level=core gate=enforced
+  [tags fabric schema declare claim override parsed 9]
+  [doc [#
+fabric.md §9.3 (cx-platform-fabric#9): the override is an authored claim, and a claim a person
+writes is read from a document — its [from]/[to] carry text, not a program's string values. A
+claim parsed from text of exactly this pair lands version 2 with its relation; one parsed with
+other endpoints still refuses CXER4610.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]] [= $f [$fabric:open $j]]
+  [= $v1 "[schema of=order]\n[order [attr id::int [req]] [attr note::string [opt]]]\n"]
+  [= $v2 "[schema of=order]\n[order [attr note::string [opt]]]\n"]
+  [= $a1 [$string [$cx:schema-compat $v1 $v1]@from]]
+  [= $a2 [$string [$cx:schema-compat $v2 $v2]@from]]
+  [= $d1 [$fabric:declare $f "orders" $v1]]
+  [= $other [$cx:parse [?str "[schema-lineage [from '{$a2}'] [to '{$a1}'] [relation :narrowing] [upcaster drop-id] [derived root=order [drop-attr attr=id]]]"]]]
+  [= $r [$fabric:declare $f "orders" $v2 {claim: $other}]]
+  [= $claim [$cx:parse [?str "[schema-lineage [from '{$a1}'] [to '{$a2}'] [relation :narrowing] [upcaster drop-id] [derived root=order [drop-attr attr=id]]]"]]]
+  [= $ok [$fabric:declare $f "orders" $v2 {claim: $claim}]]
+  [probe [other [$string $r@code]] [landed [$string $ok@version] $ok@relation [= [$string $ok@schema] $a2]]]]
+#]]
+  [out-text [#
+[probe [other cx-err:CXER4610] [landed '2' :narrowing true]]
+#]]
+ ]
+
+ [case id=fabric-059-dlq-group-unblocks-under-collections level=core gate=enforced
+  [tags fabric dlq policy offset unblock gc]
+  [doc [#
+cx-platform-fabric#10, fabric.md §9.1: dead-lettering commits the group
+offset through the poison seq, and the same receive goes on to the next
+event, whenever the collector runs. fabric-025's scenario 401 times, each
+after a list of k elements (k = 0..400), so that collections land at
+different points of the receive, among them inside the dead-letter append
+while the receive's window is being read. Each run answers the survivor:
+1. Before the fix, 6 of the 401 runs answered 0 with the merged head's
+release build.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?def once impure ($k)
+  [?let [= $junk [?for [in $i [$range 1 $k]] [yield [item $i]]]]
+    [= $j [$journal:open "mem://t" "acme"]]
+    [= $f [$fabric:open $j]]
+    [= $r1 [$fabric:publish $f "m" [do :boom] {actor: "u" authority: "g"}]]
+    [= $r2 [$fabric:publish $f "m" [do :fine] {actor: "u" authority: "g"}]]
+    [= $s1 [$fabric:subscribe $f "m" :boom {group: "w" max-deliveries: 1 dlq: "m.dlq"}]]
+    [= $e1 [?receive from=$s1 max=1]]
+    [= $s2 [$fabric:subscribe $f "m" [?fn ($m) true] {group: "w"}]]
+    [= $es [?receive from=$s2 max=9]]
+    [$count $es]]]
+[$sum [?for [in $k [$range 0 400]] [yield [$once $k]]]]
+#]]
+  [out-text [#
+401
+#]]
+ ]
+
+ [case id=fabric-060-a-received-entry-carries-its-payloads-byte-count level=core gate=enforced
+  [tags fabric receive entry bytes 33]
+  [title [#cx-platform-fabric#33: a received entry carries bytes=N, the byte count of $cx:serialize of its event#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-stdlib/strings' as=str]
+[?let [= $j [$journal:open "mem://t33" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r1 [$fabric:publish $f "m" [do :boom] {actor: "u" authority: "g"}]]
+  [= $r2 [$fabric:publish $f "m" [order k=2 [line 1] [line 2]] {actor: "u" authority: "g"}]]
+  [= $s [$fabric:subscribe $f "m" [?fn ($m) true] {from: 1}]]
+  [= $es [?to-sequence [?receive from=$s max=9]]]
+  [?for [in $e $es] [yield [= $e@bytes [$str:length-bytes [$cx:serialize [$first $e/event/*]]]]]]]
+#]]
+  [out-text [#
+true
+true
+#]]
+ ]
+]

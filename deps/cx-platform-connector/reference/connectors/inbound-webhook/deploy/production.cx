@@ -1,0 +1,42 @@
+[; reference/connectors/inbound-webhook/deploy/production.cx — THE PRODUCTION
+   DEPLOYMENT of the same inbound-webhook package (connector.md §4.6, §3.10.6;
+   RULED: 1466-a, 1430-f, 1430-e, SEC-1).
+
+   It differs from deploy/sandbox.cx in exactly the facts §3.10.6 says are a
+   deployment's: the service surface that mounts the route (the deployment's
+   own service, not a loopback one) and the MOUNT PREFIX it serves it under —
+   `/v1`, so the sender pushes at `/v1/hooks/orders`: a deployment may PREFIX
+   the declared route and may not replace it — different verification-key
+   handles in its own sealed store, larger sender budgets, and a TIGHTENED
+   bound: `[bounds body-bytes=1048576]` lowers §8's 64 MiB payload ceiling to
+   one MiB, which a deployment may do and never the other way (§3.10.7).
+
+   ONE TENANT: production serves tenant-north alone. scenario/run.sh OPENS
+   this document for it — the declaration checker, the fragment, the bounds
+   against the feature's and the resolution of the bound key through the seam,
+   every boot-time check — and reads the answer; nothing here listens, and
+   nothing dials.
+
+   The received event is published onward onto a fabric stream in production
+   — DECLARED as the README's §1.2 row says, and not part of this binding:
+   that is a second feature's `kind=bus` gateway (order-pipeline's shape), not
+   a fact this connector's deployment carries. ]
+[deployment name=inbound-webhook-production
+ [runtime
+  [journal url='file://./var/production/deliveries' stream=acts]
+  [secrets
+   [provider name=hooks kind=sealed path='./var/hooks-production.sealed' key-from='env:CX_PRODUCTION_MASTER_KEY']]
+  [authz tenant=inbound-webhook-production
+   [delegation d-hooks-production [tenant inbound-webhook-production] [from [principal hooks-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:hooks/production'] [assurance :t1] [signature s]]]
+  [connectors
+   [connector feature=inbound-webhook
+     [gateway name=hook service='hooks-production' mount-prefix='/v1'
+       [retry max=1 delay=10ms backoff=constant jitter=none]
+       [timeout per-attempt=5s]
+       [budget max=6000 per=1m]
+       [bounds body-bytes=1048576]]
+     [tenant name=tenant-north
+       [credential gateway=hook handle='handle:hooks/production/north-signing']
+       [budget gateway=hook max=1200 per=1m]]]]]]

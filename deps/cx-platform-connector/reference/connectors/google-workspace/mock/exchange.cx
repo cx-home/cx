@@ -1,0 +1,108 @@
+# reference/connectors/google-workspace/mock/exchange.cx — one HTTP exchange
+# as the recorded-responses lane keeps it (cx-platform-connector#34: "a unit
+# lane that runs without network against recorded responses"). record.cx
+# writes these and replay.cx answers from them; both read this one rule.
+#
+# A recording is scenario/recorded/<program>.jsonl, one JSON object a line,
+# in the order the program sent them:
+#
+#   {"n": 1, "method": "POST", "path": "/v4/spreadsheets",
+#    "query": [["fields", "spreadsheetId"]],
+#    "body": {"text": "…"} | {"base64": "…"} | {},
+#    "status": 200, "type": "application/json; charset=UTF-8",
+#    "response": {"text": "…"} | {"base64": "…"} | {}}
+#
+# A body is text when its bytes are UTF-8, else base64. Request headers are
+# never kept (the Authorization header is the minted token), nor any response
+# header but the media type.
+#
+# REDACTION, before anything is written and on every incoming request at
+# replay alike: the share address (GW_SHARE_WITH) becomes reviewer@example.com,
+# the Shared Drive's id (GW_SHARED_DRIVE_ID) becomes gw-shared-drive, and a
+# service account's address (…@….iam.gserviceaccount.com) becomes
+# gw-ci@gw-ci.iam.gserviceaccount.com. The replay lane runs with
+# GW_SHARED_DRIVE_ID=gw-shared-drive and the mock lane's share address, so a
+# recorded request and the replayed program's request meet in the same words.
+#
+# The host a path belongs to (the recorder forwards by it; the deployment
+# points the three API gateways at the recorder, and the token URL stays
+# Google's, whose assertion names that URL as its audience):
+#   /v4/…              sheets.googleapis.com
+#   /v1/…              docs.googleapis.com
+#   /drive/…, /upload/…  www.googleapis.com
+
+[?lib 'cx-stdlib/env'    as=env]
+[?lib 'cx-stdlib/bytes'  as=bytes]
+[?lib 'cx-stdlib/json'   as=json]
+[?lib 'cx-stdlib/url'    as=url]
+[?lib 'cx-stdlib/re'     as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def share-address scope=public pure [returns string] () "reviewer@example.com"]
+[?def shared-drive scope=public pure [returns string] () "gw-shared-drive"]
+[?def account-address scope=public pure [returns string] () "gw-ci@gw-ci.iam.gserviceaccount.com"]
+
+# the Google host a request path is forwarded to; "" when none
+[?def host-of scope=public pure [returns string] ($path::string)
+  [?if [$strings:starts-with $path "/v4/"] [then "sheets.googleapis.com"]
+    [else [?if [$strings:starts-with $path "/v1/"] [then "docs.googleapis.com"]
+      [else [?if [or [$strings:starts-with $path "/drive/"] [$strings:starts-with $path "/upload/"]] [then "www.googleapis.com"]
+        [else ""]]]]]]]
+
+[?def x--env-value scope=private impure [effects [env]] [returns string] ($name::string)
+  [?else [$env:var $name] ""]]
+
+# every redaction, in one pass over a text
+[?def redact scope=public impure [effects [env]] [returns string] ($s::string)
+  [?let [= $share [$x--env-value "GW_SHARE_WITH"]]
+        [= $drive [$x--env-value "GW_SHARED_DRIVE_ID"]]
+        [= $a [?if [= $share ""] [then $s] [else [$strings:replace $s $share [$share-address]]]]]
+        [= $b [?if [= $drive ""] [then $a] [else [$strings:replace $a $drive [$shared-drive]]]]]
+    [$re:replace [$re:compile "[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+\\.iam\\.gserviceaccount\\.com"] $b [$account-address]]]]
+
+# a message body (bytes or text) as the recording keeps it
+[?def body-of scope=public impure [effects [env]] [returns map] ($raw)
+  [?let [= $b [?if [= [$kind-of $raw] :bytes] [then $raw] [else [$bytes:from-string-utf8 [$string $raw]]]]]
+    [?if [= [$bytes:length $b] 0] [then {}]
+      [else [?match [$bytes:to-string-utf8 $b]
+              [case [err] {base64: [$bytes:to-base64 $b]}]
+              [else {text: [$redact [$bytes:to-string-utf8 $b]]}]]]]]]
+
+# a kept body back to bytes
+[?def bytes-of scope=public pure [returns bytes] ($m)
+  [?if [$map-contains $m "text"] [then [$bytes:from-string-utf8 [$string [$map-get $m "text"]]]]
+    [else [?if [$map-contains $m "base64"] [then [$bytes:from-base64 [$string [$map-get $m "base64"]]]]
+      [else [$bytes:from-string-utf8 ""]]]]]]
+
+# a server-received request's body, whatever form the listener handed it in
+[?def request-body scope=public pure [returns any] ($req)
+  [?if [= [$count $req/body] 0] [then ""]
+    [else [?if [= [$kind-of $req/body/node()] :bytes] [then $req/body/node()] [else [$string $req/body]]]]]]
+
+# the query string's pairs, in wire order, redacted
+[?def query-of scope=public impure [effects [env]] [returns any] ($req)
+  [?to-sequence [?for [in $q $req/query-params/*] [yield [?to-array ([$redact [$name $q]], [$redact [$string $q]])]]]]]
+
+# the pairs as a query string ("" when none), each name and value encoded
+[?def query-string scope=public pure [returns string] ($pairs)
+  [$strings:join [?for [in $p $pairs] [yield [$concat [$url:encode [$string [$nth $p 1]]] [$concat "=" [$url:encode [$string [$nth $p 2]]]]]]] "&"]]
+
+# the request side of an exchange, as both programs compare it
+[?def request-of scope=public impure [effects [env]] [returns map] ($req)
+  {method: [$string $req@method], path: [$redact [$string $req@path]], query: [$query-of $req], body: [$body-of [$request-body $req]]}]
+
+# the first field in which two request sides differ, "" when they are equal
+[?def differs scope=public pure [returns string] ($want::map $got::map)
+  [?if [not [= [$map-get $want "method"] [$map-get $got "method"]]] [then "method"]
+    [else [?if [not [= [$map-get $want "path"] [$map-get $got "path"]]] [then "path"]
+      [else [?if [not [= [$json:emit [$map-get $want "query"]] [$json:emit [$map-get $got "query"]]]] [then "query"]
+        [else [?if [not [= [$json:emit [$map-get $want "body"]] [$json:emit [$map-get $got "body"]]]] [then "body"]
+          [else ""]]]]]]]]]
+
+# a kept exchange's answer as the listener returns it
+[?def response-of scope=public pure [returns element] ($x::map)
+  [?let [= $type [$string [?if [$map-contains $x "type"] [then [$map-get $x "type"]] [else ""]]]]
+        [= $body [$bytes-of [$map-get $x "response"]]]
+    [?if [= $type ""]
+      [then [response status=[$map-get $x "status"] [body $body]]]
+      [else [response status=[$map-get $x "status"] [headers [header name="Content-Type" value=$type]] [body $body]]]]]]

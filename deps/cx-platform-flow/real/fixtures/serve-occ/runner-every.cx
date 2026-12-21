@@ -1,0 +1,7 @@
+[runner name="occ-every"
+  [journal url="file://@DIR@/je"]
+  [docs url="file://@DIR@/flows"]
+  [env 'env.cx']
+  [ingress bind="127.0.0.1:@PORT@"]
+  [on kind=schedule every=1h start="@OADDR@" as=principal:did:key:z6MkSched]
+  [courier every=150ms]]

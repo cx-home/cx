@@ -1,0 +1,118 @@
+# reference/connectors/legacy-soap/mock/soap.cx — THE FICTIONAL ORDER SERVICE
+# (reference/connectors/README.md §2.5, §5.2; connector.md §3.12; RULED:
+# 1430-f).
+#
+# An ordinary [?http-service] on loopback answering SOAP 1.1 envelopes on one
+# path, its WSDL beside it, and a Fault behind a 500 — the same
+# [?http-service] technique as crm-rest, because the transport IS http's and
+# only the envelope is SOAP's. The service reads every request through
+# cx-stdlib/soap and CHECKS its UsernameToken: the digest is recomputed from
+# the password this service holds, the nonce and the created instant the
+# token carries, so a token the kit built from anything but the sealed
+# credential is refused here, on the wire, the way a real service refuses it.
+#
+#   POST /OrderService   dispatched on the SOAPAction header:
+#                        urn:orders:ListOrders — two orders a page: PAGE 1
+#                          (o-1, o-2, nextCursor c2), then PAGE 2 (o-3, o-4,
+#                          an EMPTY nextCursor) for a request carrying c2;
+#                        urn:orders:PlaceOrder — a soap:Client Fault behind
+#                          the 500 SOAP 1.1 mandates, every time, and a count
+#                          of how many times it was asked;
+#                        a request whose UsernameToken does not verify — a
+#                          wsse:FailedAuthentication Fault.
+#   GET  /OrderService   with ?wsdl: the service's WSDL (mock/service.wsdl)
+#   GET  /__ping__       the readiness probe the scenario polls
+#   GET  /__placed__     how many PlaceOrder requests reached the service (the
+#                        scenario's proof a permanent Fault was not retried)
+#
+# The port is CX_SOAP_PORT (default 8841); CX_SOAP_STATE names a directory the
+# PlaceOrder count lives in.
+
+[?lib 'cx-stdlib/env'   as=env]
+[?lib 'cx-stdlib/io'    as=io]
+[?lib 'cx-stdlib/path'  as=path]
+[?lib 'cx-stdlib/soap'  as=soap]
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+# body-text — a body's text: a transport's octets (a bytes value) decoded as
+# UTF-8, a text body as itself — `$string` of bytes is its 0x literal
+# (cx-private#1843 §18), and a journalled body comes back as text.
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+
+[?def soap-port scope=private impure [effects [read] [env]] [returns int] ()
+  [?let [= $s [?else [$env:var "CX_SOAP_PORT"] "8841"]]
+    [?match [$str-to-int $s] [case [err] 8841] [else [$str-to-int $s]]]]]
+
+[?def soap-state scope=private impure [effects [read] [env]] [returns string] ()
+  [?else [$env:var "CX_SOAP_STATE"] "/tmp/cx-soap-mock"]]
+
+[?def soap-xml scope=private pure [returns element] ($status::int $body::string)
+  [response status=$status
+    [headers [header name="Content-Type" value="text/xml; charset=utf-8"]]
+    [body $body]]]
+
+[?def soap-header scope=private pure [returns string] ($req $name::string)
+  [?let [= $want [$strings:lower $name]]
+        [= $hits [?for [in $h $req/headers/*]
+                   [where [= [$strings:lower [$string $h@name]] $want]]
+                   [yield [$string $h@value]]]]
+    [?if [$exists $hits] [then [$first $hits]] [else ""]]]]
+
+[?def soap-env scope=private pure [returns string] ($inner::string)
+  [$concat "<soap:Envelope xmlns:soap=\"http://schemas.xmlsoap.org/soap/envelope/\"><soap:Body>" [$concat $inner "</soap:Body></soap:Envelope>"]]]
+
+[?def soap-fault scope=private pure [returns string] ($code::string $reason::string)
+  [$soap-env [$concat "<soap:Fault><faultcode>" [$concat $code [$concat "</faultcode><faultstring>" [$concat $reason "</faultstring></soap:Fault>"]]]]]]
+
+[?def soap-page scope=private pure [returns string] ($cursor::string)
+  [$soap-env [?if [= $cursor "c2"]
+    [then "<o:ListOrdersResponse xmlns:o=\"urn:orders\"><o:order id=\"o-3\"/><o:order id=\"o-4\"/><o:nextCursor></o:nextCursor></o:ListOrdersResponse>"]
+    [else "<o:ListOrdersResponse xmlns:o=\"urn:orders\"><o:order id=\"o-1\"/><o:order id=\"o-2\"/><o:nextCursor>c2</o:nextCursor></o:ListOrdersResponse>"]]]]
+
+# The token this service accepts: the codec's own digest over the password the
+# service holds and the nonce and instant the token carries.
+[?def soap-token-ok scope=private pure [returns bool] ($env)
+  [?let [= $ts [?to-sequence [?for [in $h $env/header] [in $s $h/security] [in $t $s/username-token] [yield $t]]]]
+    [?if [= [$count $ts] 0] [then false]
+      [else [?let [= $t [$first $ts]]
+                  [= $want [$soap:username-token {username: [$string $t@username], password: "orders-secret", mode: :digest,
+                                                  nonce: [$string $t@nonce], created: [$string $t@created]}]]
+        [and [= [$string $t@username] "orders-svc"] [= [$string $want@password-digest] [$string $t@password-digest]]]]]]]]
+
+[?def soap-cursor-of scope=private pure [returns string] ($env)
+  [?let [= $cs [?to-sequence [?for [in $b $env/body] [in $r $b/element] [in $c $r/element]
+                               [where [= [$string $c@name] "cursor"]] [yield [$string [$text $c]]]]]]
+    [?if [= [$count $cs] 0] [then ""] [else [$first $cs]]]]]
+
+[?def soap-bump scope=private impure [effects [read] [write] [env]] [returns int] ()
+  [?let [= $f [$path:join [$soap-state] "placed"]]
+        [= $n [?if [$io:exists $f] [then [?else [$str-to-int [$str-trim [$io:read-file $f]]] 0]] [else 0]]]
+        [= $w [$io:write-file $f [$string [+ $n 1]]]]
+    [+ $n 1]]]
+
+[?def soap-placed scope=private impure [effects [read] [env]] [returns string] ()
+  [?let [= $f [$path:join [$soap-state] "placed"]]
+    [?if [$io:exists $f] [then [$str-trim [$io:read-file $f]]] [else "0"]]]]
+
+[?def soap-answer scope=private impure [effects [read] [write] [env]] [returns element] ($req)
+  [?let [= $env [$soap:parse [?else [$body-text [$first $req/body/node()]] ""]]]
+        [= $action [$str-trim-chars [$soap-header $req "SOAPAction"] "\""]]
+    [?match $env
+      [case [err] [$soap-xml 500 [$soap-fault "soap:Client" "not a SOAP envelope"]]]
+      [else [?if [not [$soap-token-ok $env]]
+        [then [$soap-xml 500 [$soap-fault "wsse:FailedAuthentication" "the security token could not be authenticated"]]]
+        [else [?if [= $action "urn:orders:ListOrders"] [then [$soap-xml 200 [$soap-page [$soap-cursor-of $env]]]]
+          [else [?if [= $action "urn:orders:PlaceOrder"]
+            [then [?let [= $n [$soap-bump]] [$soap-xml 500 [$soap-fault "soap:Client" "unknown customer"]]]]
+            [else [$soap-xml 500 [$soap-fault "soap:Client" "unknown action"]]]]]]]]]]]]
+
+[?http-service on=http port=[$soap-port] name="soap-mock"
+  [bind-host "127.0.0.1"]
+  [block true]
+  [resource [get "/__ping__"] [response status=200 [body "ok"]]]
+  [resource [get "/__placed__"] [response status=200 [body [$soap-placed]]]]
+  [resource [get "/OrderService"] [$soap-xml 200 [$io:read-file "../mock/service.wsdl"]]]
+  [resource [post "/OrderService"] [$soap-answer $request]]]

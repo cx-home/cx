@@ -1,0 +1,4582 @@
+[test-suite name=store ring=2
+  [doc [#
+conformance fixtures for cx-platform/store (spec/03-approved/platform/store.md §8).
+
+   Each program imports the bundled module via [?lib 'cx-platform/store']
+   (resolver MUST be quoted) then calls [$store:fn args]. The LAST
+   expression is the rendered result. Multi-step programs thread a single
+   Store handle through nested [?let [= $s …] …] bindings.
+
+   TWO FIXTURE FAMILIES, split by backend tier (§2.2):
+
+   (A) mem:// FUNCTIONAL MATRIX — the Memory tier (§2.2.1) is pure
+   in-process: no filesystem, no network. Per §9 it requires NO host
+   capability (D-STORE-1), so these run to completion under the runner's
+   empty capability set and assert real content-addressed behavior:
+   round-trip, automatic dedup, doc identity (SHA-256 of strict canonical
+   bytes, §2.1), not-found / read-only / closed errors, the alias layer
+   (§3.9), immutable modify (§3.6), and lossless migrate (§3.10). The
+   `golden-hash`-tagged case pins the exact 64-char hex identity recorded
+   from the live binary; it equals `cx hash` of the same doc's canonical
+   form, confirming the Layer-1 hash surface (spec/misc/bindings.md).
+
+   (B) file:// CAPABILITY-DENY PATHS — a file/local backend touches the
+   filesystem, so per §9 `open`/`open-opts` are capability-gated. With no
+   active grant in the evaluator (deny-by-default, security.md §2/§4) the
+   gated open raises E_CAP_DENIED = cx-err:CXER0271. Only `open` and
+   `open-opts` are observable here: every other function takes a
+   $store::element that can only be produced by a SUCCESSFUL open, and CX
+   errors are values (not propagating exceptions) — a denied open in the
+   store-argument position yields an err-node VALUE, which the outer call
+   rejects as a bad operand (CXER0100), not a capability denial. The
+   per-function file:// deny paths (put/get/list/modify/delete/alias/
+   migrate requiring read/write) therefore need a backend whose open
+   SUCCEEDS under a partial grant; they are deferred to the
+   capability-granted integration harness along with the grant surface.
+
+   STORE-SPECIFIC ERROR CODES on the file:// backend (CXER1100/1101/1120/
+   1131/1132; §7) likewise fire only behind a granted open and are
+   deferred. The mem:// matrix asserts the store-specific codes it can
+   reach without a grant: CXER1110 (read-only), CXER1121 (not-found),
+   CXER1130 (closed).
+
+   DEFERRED to the integration suite (flagged, not dropped): cross-backend
+   / cross-encoding / cross-binding parity, compression, sharded layout,
+   integrity-corruption (CXER1120), auth (CXER1131), rate-limit (CXER1132),
+   alias-persistence-across-reopen, concurrent writers, streaming-memory
+   bounds, and `query` over CXPath (§3.5) — the path argument is evaluated
+   before reaching the call, so query needs CXPath-as-value semantics +
+   the full path engine, out of scope for this landing.
+
+   THE SPEND LEDGER AND THE CAP GUARD (store-042..045; RULED: RS-6, #1589,
+   #1591 item 9) are the half of the connector kit native code that moved down
+   here: a bounded per-(binding, gateway, tenant) window of recorded instants,
+   and the capability check taken at the effect point. Both are process state,
+   neither reaches a backend, and the binding id is OPAQUE — this ledger mints
+   none and looks none up. The cap-guard deny case runs under the empty
+   capability set of the runner like the file:// deny paths.
+
+   NOTE: no inter-fixture comment blocks appear between cases (a comment
+   between sections risks capture into the preceding section payload);
+   all explanatory prose lives in this doc header or in tags.
+#]]
+
+ [; ── (A) mem:// functional matrix — capability-free (§9, D-STORE-1) ── ]
+
+ [case id=store-rt-001-round-trip-get level=core
+  [tags store mem put-doc get-doc round-trip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "hello"]]]] [$store:get-doc $s $h]]
+#]]
+  [out-text [#
+[doc [item hello]]
+#]]
+ ]
+
+ [case id=store-rt-003-round-trip-quote-bearing-attrs level=core
+  [tags store mem put-doc get-doc round-trip attr quoting issue-564]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $doc [?element "rows" [?splice ([?element "row" [?attr "id" "a"] [?attr "title" "has 'quotes' — tricky"]], [?element "row" [?attr "id" "b"] [?attr "title" "has 'quotes' — tricky"]])]]] [= $h [$store:put-doc $s $doc]] [$cx:equal [$store:get-doc $s $h] $doc]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+[case id=store-rt-007-a-document-holding-lists-reads-back-equal level=core
+  [tags store mem put-doc get-doc round-trip list sequence issue-36]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $t [?for [in $i [1, 2, 3]] [yield {id: $i}]]] [= $p {rows: [1, 2, 3]}] [= $c {rows: $t}] [= $n {a: [[1, 2], [3]], b: ([4], 5)}] [= $hp [$store:put-doc $s $p]] [= $hc [$store:put-doc $s $c]] [= $hn [$store:put-doc $s $n]] [= $g [$store:get-doc $s $hp]] [?str "{[= $g $p]} {[= [$store:get-doc $s $hc] $c]} {[= [$store:get-doc $s $hn] $n]} {[$count $g.rows]}"]]
+#]]
+  [out-text [#
+'true true true 3'
+#]]
+ ]
+
+ [case id=store-rt-004-round-trip-multiword-attr-multiple-docs level=core
+  [tags store mem put-doc get-doc round-trip issue-564]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $e1 [?element "note" [?attr "txt" "two words"]]] [= $e2 [?element "notes" [?element "note" [?attr "id" "n1"]]]] [= $h1 [$store:put-doc $s $e1]] [= $h2 [$store:put-doc $s $e2]] ([$cx:equal [$store:get-doc $s $h1] $e1], [$cx:equal [$store:get-doc $s $h2] $e2])]
+#]]
+  [out-text [#
+(true, true)
+#]]
+ ]
+
+ [case id=store-rt-006-bare-collection-item-re-reads-as-the-same-string level=core
+  [tags store mem put-doc get-doc round-trip canonical string bare collection-item R6 issue-1420]
+  [title a string in `(…)` item position survives the store's canonicalize/re-read as THE SAME STRING — it splices back as its own item]
+  [; #1420 (RULED: 831-1a′). put-doc canonicalizes, get-doc re-READS, so this
+     is the DATA reading of code.md §11.1a R6's bare-safe set. The canonical
+     form is `(staff, storefront-admins)` — bare, per R6, and UNCHANGED by
+     this fixture's landing (the emitter was never the defect). What moved is
+     the read: the items used to come back as TEXT RUNS, so re-splicing them
+     into element content coalesced them into ONE group named
+     "staff storefront-admins" — the value a persisted `groups` claim handed
+     an authz decision. RED before: arm 2 read `[groups 'staff storefront-admins']`. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [rec {g: ('staff', 'storefront-admins')}]]] [= $back [$store:get-doc $s $h]] ([$cx:canonical $back], [groups [?splice [$first $back/*]/g]], [$cx:equal $back [rec {g: ('staff', 'storefront-admins')}]])]
+#]]
+  [out-text [#
+('[rec {g: (staff, storefront-admins)}]\n', [groups 'staff' 'storefront-admins'], true)
+#]]
+ ]
+
+ [case id=store-rt-005-round-trip-for-built-body-kind-stable level=core
+  [tags store mem put-doc get-doc round-trip for-comprehension issue-566]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $kids [?for [in $i ("a", "b")] [yield [?element "row" [?attr "id" $i]]]]] [= $doc [?element "rows" [?splice $kids]]] [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s $doc]] ([$cx:equal [$store:get-doc $s $h] $doc], [$eq [$cx:serialize [$store:get-doc $s $h]] [$cx:serialize $doc]])]
+#]]
+  [out-text [#
+(true, true)
+#]]
+ ]
+
+ [case id=store-rt-002-dedup-list level=core
+  [tags store mem put-doc list-docs dedup]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h1 [$store:put-doc $s [doc [item "hello"]]]] [= $h2 [$store:put-doc $s [doc [item "hello"]]]] [$store:list-docs $s]]
+#]]
+  [out-text [#
+('sha2-256:6d8460dd10c5fb09c542c81d617efef1eba054a71755f4e1c96a6af7830ddeeb')
+#]]
+ ]
+
+ [case id=store-id-001-golden-hash level=core
+  [tags store mem put-doc identity golden-hash]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:put-doc $s [doc [item "hello"]]]]
+#]]
+  [out-text [#
+'sha2-256:6d8460dd10c5fb09c542c81d617efef1eba054a71755f4e1c96a6af7830ddeeb'
+#]]
+ ]
+
+ [case id=store-id-002-put-twice-same-hash level=core
+  [tags store mem put-doc identity dedup]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h1 [$store:put-doc $s [doc [item "hello"]]]] [= $h2 [$store:put-doc $s [doc [item "hello"]]]] [= $h1 $h2]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-id-003-distinct-docs-distinct-hash level=core
+  [tags store mem put-doc identity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h1 [$store:put-doc $s [doc [item "a"]]]] [= $h2 [$store:put-doc $s [doc [item "b"]]]] [= $h1 $h2]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-ex-001-exists-true level=core
+  [tags store mem exists]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "hello"]]]] [$store:exists $s $h]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-ex-002-exists-false level=core
+  [tags store mem exists]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:exists $s "sha2-256:0000000000000000000000000000000000000000000000000000000000000000"]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-err-001-get-not-found level=core
+  [tags store mem get-doc CXER1121]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:get-doc $s "sha2-256:0000000000000000000000000000000000000000000000000000000000000000"]]
+#]]
+  [out-err [#
+cx-err:CXER1121
+#]]
+ ]
+
+ [case id=store-err-004-get-bare-hex-rejected level=core
+  [tags store mem get-doc CXER0130 bare-hex address-shape negative crypto-agility]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:get-doc $s "deadbeef"]]
+#]]
+  [out-err [#
+cx-err:CXER0130
+#]]
+ ]
+
+ [case id=store-err-005-get-unknown-algo-rejected level=core
+  [tags store mem get-doc CXER0131 address-shape fail-closed negative crypto-agility]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:get-doc $s "md5:d41d8cd98f00b204e9800998ecf8427e"]]
+#]]
+  [out-err [#
+cx-err:CXER0131
+#]]
+ ]
+
+ [case id=store-ro-001-readonly-put level=core
+  [tags store mem put-doc read-only CXER1110]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map read-only="true"]]] [$store:put-doc $s [doc [item "x"]]]]
+#]]
+  [out-err [#
+cx-err:CXER1110
+#]]
+ ]
+
+ [case id=store-ro-002-readonly-delete level=core
+  [tags store mem delete-doc read-only CXER1110]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map read-only="true"]]] [$store:delete-doc $s "sha2-256:0000000000000000000000000000000000000000000000000000000000000000"]]
+#]]
+  [out-err [#
+cx-err:CXER1110
+#]]
+ ]
+
+ [case id=store-life-001-capabilities-shape level=core
+  [tags store mem capabilities]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:capabilities $s]]
+#]]
+  [out-text [#
+[map read=true write=true list=true backend=mem url='mem://' compression=none encoding=cxbin]
+#]]
+ ]
+
+ [case id=store-life-002-closed-store-errors level=core
+  [tags store mem close CXER1130]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $c [$store:close $s]] [$store:list-docs $s]]
+#]]
+  [out-err [#
+cx-err:CXER1130
+#]]
+ ]
+
+ [case id=store-013-close-granted-behavior level=core
+  [tags store mem close]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:close $s]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=store-del-001-delete-true level=core
+  [tags store mem delete-doc]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "hello"]]]] [$store:delete-doc $s $h]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-del-002-delete-missing-false level=core
+  [tags store mem delete-doc]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:delete-doc $s "sha2-256:0000000000000000000000000000000000000000000000000000000000000000"]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-del-003-delete-then-absent level=core
+  [tags store mem delete-doc exists]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "hello"]]]] [= $d [$store:delete-doc $s $h]] [$store:exists $s $h]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-alias-001-set-get level=core
+  [tags store mem set-alias get-alias]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "hello"]]]] [= $a [$store:set-alias $s "latest" $h]] [$store:get-alias $s "latest"]]
+#]]
+  [out-text [#
+'sha2-256:6d8460dd10c5fb09c542c81d617efef1eba054a71755f4e1c96a6af7830ddeeb'
+#]]
+ ]
+
+ [; SAP C1 §1: an alias miss is the ABSENCE channel (the empty sequence
+    `()`, code.md §9.1.2), NEVER `null` (the §9.1.2.1 no-conflation guard). ]
+ [case id=store-alias-002-get-missing-absence level=core
+  [tags store mem get-alias absence sap c1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:get-alias $s "nope"]]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [; SAP C1: getOrElse over an alias miss — `[?else]` coalesces absence to the
+    default (§8.13), proving the alias-miss empty IS the absence channel. ]
+ [case id=sap-absence-store-01-alias-miss-else level=core
+  [tags store mem get-alias absence else getorelse sap c1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [?else [$store:get-alias $s "nope"] "fallback"]]
+#]]
+  [out-text [#
+fallback
+#]]
+ ]
+
+ [; SAP C1: a RESOLVED alias still returns its hash (present value flows) —
+    pins that the cutover did not turn every alias return into absence. ]
+ [case id=sap-absence-store-02-alias-hit-value level=core
+  [tags store mem get-alias set-alias absence sap c1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "hello"]]]] [= $a [$store:set-alias $s "head" $h]] [$count [$store:get-alias $s "head"]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=store-alias-003-list level=core
+  [tags store mem list-aliases]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "hello"]]]] [= $a [$store:set-alias $s "latest" $h]] [$store:list-aliases $s]]
+#]]
+  [out-text [#
+([alias name=latest hash='sha2-256:6d8460dd10c5fb09c542c81d617efef1eba054a71755f4e1c96a6af7830ddeeb'])
+#]]
+ ]
+
+ [case id=store-alias-004-delete-true level=core
+  [tags store mem delete-alias]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "hello"]]]] [= $a [$store:set-alias $s "latest" $h]] [$store:delete-alias $s "latest"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-alias-005-set-missing-hash level=core
+  [tags store mem set-alias CXER1121]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:set-alias $s "x" "sha2-256:0000000000000000000000000000000000000000000000000000000000000000"]]
+#]]
+  [out-err [#
+cx-err:CXER1121
+#]]
+ ]
+
+ [case id=store-alias-006-delete-missing-false level=core
+  [tags store mem delete-alias]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:delete-alias $s "nope"]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-mod-001-immutable-new-hash level=core
+  [tags store mem modify-doc immutability]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "hello"]]]] [= $h2 [$store:modify-doc $s $h [set-attr name=v value="x"]]] [= $h $h2]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-mod-002-original-retained level=core
+  [tags store mem modify-doc immutability]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "hello"]]]] [= $h2 [$store:modify-doc $s $h [set-attr name=v value="x"]]] [$store:exists $s $h]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-code-001-put-get-def level=core
+  [tags store mem code-identity computation-id put-blob opaque f1-prime]
+  [; F1' (ruled 2026-08-08): code is an OPAQUE document — stored byte-exact
+     by put-blob (identity = hash of the RAW bytes). COMPUTATION identity
+     ("same function?") is orthogonal and survives storage trivially,
+     because the bytes do: the claim recomputed on the retrieved source
+     equals the claim on the original. The def here is the representative
+     that MANGLES through the structured path (string-literal body), so
+     this pins the opaque carriage, not a lucky canonicalization survivor.
+     Byte-exactness itself is pinned by store-blob-001; this replaces the
+     retired put-def/get-def round-trip. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $src "[?def greet ($name) [str-format 'hello, {}' $name]]"] [$eq [$cx:computation-id [$store:get-blob $s [$store:put-blob $s $src]]] [$cx:computation-id $src]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-code-002-tier2-alpha-dedup level=core
+  [tags code-identity computation-id dedup]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:computation-id '[?def f ($x) $x]'] [$cx:computation-id '[?def f ($y) $y]']]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [; ── Computation-identity participating-field pins (I1 manifest row 13;
+      audit C2 rule 6). Each pair records the shipped computation-identity
+      equality: default values + presence join the identity; arity-SHAPE
+      incl. rest-kind joins; returns-type contributes its strict-canonical
+      source bytes; arity and body are invariants that must NOT move. ]
+
+ [case id=store-code-003-tier2-default-values-distinct level=core
+  [tags code-identity computation-id i1 c2]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:computation-id '[?def f ($x=1) $x]'] [$cx:computation-id '[?def f ($x=2) $x]']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-code-004-tier2-default-presence-distinct level=core
+  [tags code-identity computation-id i1 c2]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:computation-id '[?def f ($x) $x]'] [$cx:computation-id '[?def f ($x=1) $x]']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-code-005-tier2-rest-kind-distinct level=core
+  [tags code-identity computation-id i1 c2 w23]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:computation-id '[?def f ($a $b) $a]'] [$cx:computation-id '[?def f ($a *$b) $a]']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-code-006-tier2-returns-type-distinct level=core
+  [tags code-identity computation-id i1 c2]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:computation-id '[?def f [returns int] ($x) $x]'] [$cx:computation-id '[?def f [returns string] ($x) $x]']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-code-007-tier2-arity-distinct-invariant level=core
+  [tags code-identity computation-id pre-i1 invariant c2]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:computation-id '[?def f ($a) $a]'] [$cx:computation-id '[?def f ($a $b) $a]']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-code-008-tier2-body-distinct-invariant level=core
+  [tags code-identity computation-id pre-i1 invariant c2]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:computation-id '[?def f ($x) $x]'] [$cx:computation-id '[?def f ($x) [+ $x 1]]']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-code-009-tier2-named-param-name-distinct level=core
+  [tags code-identity computation-id i1 c2]
+  [; C2 rule 1: a NAMED parameter's name is part of the call contract
+     (the shipped named spelling is the `=`-default form) — two defs
+     whose named params differ only in NAME cannot be called
+     interchangeably and must not share an identity. Positional names
+     stay alpha-normalized (store-code-002). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:computation-id '[?def f ($x=1) 7]'] [$cx:computation-id '[?def f ($y=1) 7]']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=store-code-010-tier2-excluded-clause-invariant level=core
+  [tags code-identity computation-id i1 c2 excluded]
+  [; C2 rule 4 (closed participation list, EXCLUDED-by-default): a clause
+     not in the enumerated participating set — [throws] here — is OUTSIDE
+     computation identity; two defs differing only in it SHARE an identity. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:computation-id '[?def f [returns int] ($a) $a]'] [$cx:computation-id '[?def f [returns int] [throws overflow] ($a) $a]']]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+
+ [case id=store-blob-001-byte-exact-round-trip level=core
+  [tags store mem put-blob get-blob opaque f1-prime byte-exact]
+  [; F1' (ruled 2026-08-08): an OPAQUE document — CX code here — round-trips
+     BYTE-EXACT through put-blob/get-blob (identity = hash of the RAW bytes;
+     no canonicalization). This exact def MANGLES through put-doc-text (the
+     structured path — see store_verbatim_roundtrip_evidence_test.v). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $src "[?def greet ($name) [str-format 'hello, {}' $name]]"] [$eq [$store:get-blob $s [$store:put-blob $s $src]] $src]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-blob-002-no-canonicalization level=core
+  [tags store mem put-blob get-blob opaque f1-prime]
+  [; a blob of NON-canonical data text stays byte-exact — the raw-bytes
+     identity rule never normalizes (contrast store-rt-*: the structured
+     path canonicalizes by contract). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $raw "[order   id=1    total=99.5]"] [$eq [$store:get-blob $s [$store:put-blob $s $raw]] $raw]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-blob-003-dedup-same-key level=core
+  [tags store mem put-blob dedup opaque f1-prime]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $src "[?def greet ($name) [str-format 'hello, {}' $name]]"] [$eq [$store:put-blob $s $src] [$store:put-blob $s $src]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-blob-004-get-absent-not-found level=core
+  [tags store mem get-blob CXER1121 opaque f1-prime]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:get-blob $s "sha2-256:0000000000000000000000000000000000000000000000000000000000000000"]]
+#]]
+  [out-err [#
+cx-err:CXER1121
+#]]
+ ]
+
+ [case id=store-blob-005-structured-read-refuses level=core
+  [tags store mem get-doc-text opaque f1-prime CXER0100]
+  [; F1' no-leak rule: a structured verb on an opaque key is ONE typed
+     refusal on every model — never model-divergent, never silent bytes. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:get-doc-text $s [$store:put-blob $s "raw bytes"]]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=store-blob-006-iter-and-query-walk-structured-only level=core
+  [tags store mem iter-docs query opaque f1-prime]
+  [; a mixed store: iter-docs yields the ONE structured entry (the blob is
+     get-blob's domain); query matches structured data only. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $b [$store:put-blob $s "[not parseable ["]] [= $d [$store:put-doc-text $s "[root [order id=1]]"]] ([$count [$store:iter-docs $s]], [$count [$store:query $s "//order"]], [$count [$store:list-docs $s]])]
+#]]
+  [out-text [#
+(1, 1, 2)
+#]]
+ ]
+
+ [case id=store-blob-007-delete-then-reput level=core
+  [tags store mem put-blob delete-doc opaque f1-prime]
+  [; the kind mark dies with the entry: delete-doc of a blob, then the SAME
+     bytes re-put, must re-store and read back — dedup never hits a deleted
+     entry. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $k [$store:put-blob $s "opaque payload"]] [= $del [$store:delete-doc $s $k]] [= $k2 [$store:put-blob $s "opaque payload"]] [$eq [$store:get-blob $s $k2] "opaque payload"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-blob-008-modify-refuses level=core
+  [tags store mem modify-doc opaque f1-prime CXER0100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:modify-doc $s [$store:put-blob $s "raw bytes"] [set-attr name=x value=1]]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=store-blob-009-a-bytes-value-is-stored-as-its-octets level=core
+  [tags store mem put-blob get-blob opaque bytes 13]
+  [; cx-platform-store#13: put-blob of a bytes value stores its OCTETS — the
+     key is their SHA-256, the same key the string of the same octets has
+     (content addressing), and get-blob reads them back. Before the fix the
+     bytes' 0x… image was stored: key sha2-256('0x616263') and get-blob
+     answered the hex text. Octets that are not UTF-8 come back as a bytes
+     value, never as a string holding invalid UTF-8. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $s [$store:open "mem://"]]
+      [= $k [$store:put-blob $s [$bytes:from-string-utf8 "abc"]]]
+      [= $k2 [$store:put-blob $s "abc"]]
+      [= $bin [$bytes:from-hex "ff00fe"]]
+      [= $k3 [$store:put-blob $s $bin]]
+  [probe [key [$string $k]] [same [= $k $k2]] [text [$store:get-blob $s $k]]
+         [binary [$eq [$store:get-blob $s $k3] $bin]]]]
+#]]
+  [out-text [#
+[probe [key sha2-256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad] [same true] [text abc] [binary true]]
+#]]
+ ]
+
+ [case id=store-mig-001-report level=core
+  [tags store mem migrate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $a [$store:open "mem://"]] [= $h [$store:put-doc $a [doc [item "hello"]]]] [= $b [$store:open "mem://"]] [$store:migrate $a $b]]
+#]]
+  [out-text [#
+[migration-report doc-count=1 hashes-verified=1 bytes-written=18]
+#]]
+ ]
+
+ [case id=store-mig-002-doc-preserved level=core
+  [tags store mem migrate get-doc]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $a [$store:open "mem://"]] [= $h [$store:put-doc $a [doc [item "hello"]]]] [= $b [$store:open "mem://"]] [= $m [$store:migrate $a $b]] [$store:get-doc $b $h]]
+#]]
+  [out-text [#
+[doc [item hello]]
+#]]
+ ]
+
+ [case id=store-clone-001-into-empty level=core
+  [tags store mem clone porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $a [$store:open "mem://"]] [= $h [$store:put-doc $a [doc [item "hello"]]]] [= $b [$store:open "mem://"]] [= $r [$store:clone $a $b]] [$store:get-doc $b $h]]
+#]]
+  [out-text [#
+[doc [item hello]]
+#]]
+ ]
+
+ [case id=store-push-001-local-to-remote level=core
+  [tags store mem push porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $l [$store:open "mem://"]] [= $h [$store:put-doc $l [doc [v 1]]]] [= $rm [$store:open "mem://"]] [= $r [$store:push $l $rm]] [$store:get-doc $rm $h]]
+#]]
+  [out-text [#
+[doc [v 1]]
+#]]
+ ]
+
+ [case id=store-pull-001-remote-to-local level=core
+  [tags store mem pull porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $rm [$store:open "mem://"]] [= $h [$store:put-doc $rm [doc [v 2]]]] [= $l [$store:open "mem://"]] [= $r [$store:pull $l $rm]] [$store:get-doc $l $h]]
+#]]
+  [out-text [#
+[doc [v 2]]
+#]]
+ ]
+
+ [case id=store-fetch-001-remote-to-local level=core
+  [tags store mem fetch porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $rm [$store:open "mem://"]] [= $h [$store:put-doc $rm [doc [v 3]]]] [= $l [$store:open "mem://"]] [= $r [$store:fetch $l $rm]] [$store:get-doc $l $h]]
+#]]
+  [out-text [#
+[doc [v 3]]
+#]]
+ ]
+
+ [case id=store-status-001-heads-and-dedup level=core
+  [tags store mem status porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [v 1]]]] [$store:status $s]]
+#]]
+  [out-text [#
+[status backend=mem docs=1 objects=2 logical=2 distinct=2 unflushed=1 [heads [stream name=docs pos=1]]]
+#]]
+ ]
+
+ [case id=store-status-002-refs-plane-head-set level=core
+  [tags store mem status heads head-set refs-plane 719]
+  [; the per-stream HEAD-SET (distributed_store L177: a staleness scalar is
+     insufficient; store.md's status sentence promises 'heads' and porcelain
+     emitted none — #719 item 1's local half). Streams are the E3 lineage
+     streams: 'docs' plus one 'aliases/<name>' per ref; a ref stream carries
+     its current head hash. The ahead/behind comparison against a peer rides
+     stream 9 (#681) — this is the local coordinate it compares. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h1 [$store:put-doc $s [doc [v 1]]]] [= $h2 [$store:put-doc $s [doc [v 2]]]] [= $a1 [$store:set-alias $s "main" $h1]] [= $a2 [$store:set-alias $s "main" $h2]] [?let [= $st [$store:status $s]] [= $ref $st/heads/stream[= $_@name 'aliases/main']] [= $docs $st/heads/stream[= $_@name 'docs']] ($ref/@pos, [$eq $ref/@hash $h2], $docs/@pos)]]
+#]]
+  [out-text [#
+(2, true, 2)
+#]]
+ ]
+
+ [case id=store-reconcile-001-fast-forward level=core gate=enforced
+  [tags store sync reconcile fast-forward stream-9 681 L175 L176]
+  [; ── stream 9 (distributed_store §4/§5): per-ref reconciliation of the
+     alias plane — the fast-forward leg of the discriminator pair. Ours
+     never moved past the common base while theirs did, so the advance
+     APPLIES: the target doc lands (content-addressed copy) and the ref
+     advances through the one live-mutation seam, durably. A second
+     reconcile is idempotent (identical=1, nothing applied twice). The
+     report is the balanced examination account: refs = identical +
+     advanced + ahead + conflicts.]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let
+[= $a [$store:open "mem://rc-a"]]
+[= $b [$store:open "mem://rc-b"]]
+[= $d1 [$store:put-doc $a [order [id 1]]]]
+[= $d1b [$store:put-doc $b [order [id 1]]]]
+[= $x1 [$store:set-alias $a "head" $d1]]
+[= $x2 [$store:set-alias $b "head" $d1]]
+[= $d2 [$store:put-doc $a [order [id 1] [line "x"]]]]
+[= $x3 [$store:set-alias $a "head" $d2]]
+[= $ff [$store:reconcile-report $b $a]]
+[= $again [$store:reconcile-report $b $a]]
+  [probe [ff $ff] [target [$store:get-alias $b "head"]] [again $again]]]
+#]]
+  [out-text [#
+[probe [ff [reconcile-report ok=true refs=1 identical=0 advanced=1 ahead=0 conflicts=0 [advance name=head from='sha2-256:59f4fc9c5c13e45e4f86a3c3b89087184d8cb442c919adb6e633c376061cc056' to='sha2-256:312707dfc6c3239450adc15165c83202db4d98c2b6fba3ccceb4a54a17d6bc7b']]] [target sha2-256:312707dfc6c3239450adc15165c83202db4d98c2b6fba3ccceb4a54a17d6bc7b] [again [reconcile-report ok=true refs=1 identical=1 advanced=0 ahead=0 conflicts=0]]]
+#]]
+ ]
+
+ [case id=store-reconcile-002-diverged-conflict-value level=core gate=enforced
+  [tags store sync reconcile conflict diverged stream-9 681 L174 L175 CXER5053]
+  [; ── stream 9 (distributed_store §3/§4): the diverged leg — BOTH sides
+     moved past the common base, so the ref applies NOTHING and the report
+     carries the ONE Ring-0 conflict value: [conflict subject=
+     kind=:diverged-advance [base position= hash=] [ours position= hash=
+     [diff …]] [theirs position= hash= [diff …]] [cas code=CXER1114
+     expect-pos= actual-pos=]]. The base is the NORMATIVE common base
+     (L174: greatest position at which both lineages record the same
+     target); ours/theirs carry navigable, PATCHABLE diffs against it —
+     the cx module's §5 law holds on the conflict's own payload
+     (patch(base, ours-diff) ≡ ours, probed [law true]); the value
+     canonicalizes and hashes stably ([stable true] — a data-profile
+     citizen); ours' ref is UNMOVED ([unmoved true] — diverged applies
+     nothing). The enforcing twin obeys the agreement law: raise ⟺ the
+     report says ok=false — CXER5053 E_SYNC_DIVERGED carrying every
+     [conflict] as err children.]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/cx']
+[?let
+[= $a [$store:open "mem://rc3-a"]]
+[= $b [$store:open "mem://rc3-b"]]
+[= $d1 [$store:put-doc $a [order [id 1]]]]
+[= $d1b [$store:put-doc $b [order [id 1]]]]
+[= $x1 [$store:set-alias $a "head" $d1]]
+[= $x2 [$store:set-alias $b "head" $d1]]
+[= $d3 [$store:put-doc $a [order [id 1] [line "y"]]]]
+[= $x4 [$store:set-alias $a "head" $d3]]
+[= $d4 [$store:put-doc $b [order [id 1] [note "rush"]]]]
+[= $x5 [$store:set-alias $b "head" $d4]]
+[= $dv [$store:reconcile-report $b $a]]
+[= $conf $dv/conflict]
+[= $basedoc [$store:get-doc $b $conf/base/@hash]]
+[= $oursdoc [$store:get-doc $b $conf/ours/@hash]]
+[= $law [$cx:equal [$cx:patch $basedoc [$first $conf/ours/*]] $oursdoc]]
+[= $ctext [$cx:canonical $conf]]
+[= $stable [= $ctext [$cx:canonical [$cx:parse $ctext]]]]
+[= $unmoved [$cx:equal [$store:get-alias $b "head"] $d4]]
+[= $enf [?fallback [$store:reconcile $b $a] [recover-with [context] [code $err@code]]]]
+  [probe [diverged $dv] [law $law] [stable $stable] [unmoved $unmoved] [enforcing $enf]]]
+#]]
+  [out-text [#
+[probe [diverged [reconcile-report ok=false refs=1 identical=0 advanced=0 ahead=0 conflicts=1 [conflict subject=head kind=:diverged-advance [base position=1 hash='sha2-256:59f4fc9c5c13e45e4f86a3c3b89087184d8cb442c919adb6e633c376061cc056'] [ours position=2 hash=sha2-256:ab9d7a9879bcf3cf2493ed198944893dd954d402fcb7bb68f250a24f40075b08 [diff [change kind=element-added path='/order/note' after=note payload=subtree [after [note rush]]]]] [theirs position=2 hash='sha2-256:150a51655bdea44c80a0f7f4960573b09f51702c47f078310fb23b344124f03b' [diff [change kind=element-added path='/order/line' after=line payload=subtree [after [line y]]]]] [cas code=CXER1114 expect-pos=1 actual-pos=2]]]] [law true] [stable true] [unmoved true] [enforcing [code cx-err:CXER5053]]]
+#]]
+ ]
+
+ [case id=store-reconcile-003-resolution-merge-entry level=core gate=enforced
+  [tags store sync reconcile resolution merge-entry stream-9 681 L174]
+  [; ── stream 9 (distributed_store §3/§4, ruling L174): merge-as-an-entry.
+     A diverged ref resolves through the resolutions INPUT TABLE
+     ({resolutions: [resolve ref= target=]}): the join is RECORDED — a
+     stored [merge] doc naming base/ours/theirs as locator triples
+     (stream, position, hash — the #717 rule) plus the resolved target —
+     and the lineage ADOPTS theirs before advancing to the target, so the
+     NEXT reconcile finds theirs' tip as the common base and answers
+     AHEAD: converged, never a re-conflict (pure + replayable — identical
+     input + identical resolutions ⇒ identical end state). The lineage
+     stays LINEAR; no merge NODE exists — the join lives in an ordinary,
+     addressable, inspectable value. resolved= appears on the report only
+     when the seam engaged (the L119 posture).]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/cx']
+[?let
+[= $a [$store:open "mem://mr-a"]]
+[= $b [$store:open "mem://mr-b"]]
+[= $d1 [$store:put-doc $a [order [id 1]]]]
+[= $d1b [$store:put-doc $b [order [id 1]]]]
+[= $x1 [$store:set-alias $a "head" $d1]]
+[= $x2 [$store:set-alias $b "head" $d1]]
+[= $d3 [$store:put-doc $a [order [id 1] [line "y"]]]]
+[= $x4 [$store:set-alias $a "head" $d3]]
+[= $d4 [$store:put-doc $b [order [id 1] [note "rush"]]]]
+[= $x5 [$store:set-alias $b "head" $d4]]
+[= $dm [$store:put-doc $b [order [id 1] [line "y"] [note "rush"]]]]
+[= $r [$store:reconcile-report $b $a {resolutions: [resolve ref="head" target=$dm]}]]
+[= $rv [$first $r/*]]
+[= $rec [$store:get-doc $b $rv/@record]]
+[= $again [$store:reconcile-report $b $a]]
+[= $t [$cx:equal [$store:get-alias $b "head"] $dm]]
+  [probe [resolved $r] [record $rec] [again $again] [target $t]]]
+#]]
+  [out-text [#
+[probe [resolved [reconcile-report ok=true refs=1 identical=0 advanced=0 ahead=0 conflicts=0 resolved=1 [resolved name=head to='sha2-256:766f390f523fa864a370bf0fecd7e0b2d6309e63654941e95d05ebcb204b88c7' record=sha2-256:d642b04715c7e0dbcced6f0e4ee2431c85339a9b97a3418dfe3d08af9e9f9d4a]]] [record [merge ref=head [base stream='aliases/head' position=1 hash='sha2-256:59f4fc9c5c13e45e4f86a3c3b89087184d8cb442c919adb6e633c376061cc056'] [ours stream='aliases/head' position=2 hash=sha2-256:ab9d7a9879bcf3cf2493ed198944893dd954d402fcb7bb68f250a24f40075b08] [theirs stream='aliases/head' position=2 hash='sha2-256:150a51655bdea44c80a0f7f4960573b09f51702c47f078310fb23b344124f03b'] [target hash='sha2-256:766f390f523fa864a370bf0fecd7e0b2d6309e63654941e95d05ebcb204b88c7']]] [again [reconcile-report ok=true refs=1 identical=0 advanced=0 ahead=1 conflicts=0]] [target true]]
+#]]
+ ]
+
+ [case id=store-pull-002-split-and-agreement level=core gate=enforced
+  [tags store sync pull fetch split stream-9 681 719 L176 CXER5053]
+  [; ── stream 9 (distributed_store §5, L176 — #719 items 4+5): the
+     pull/fetch split, on the record. PULL = FETCH + per-ref
+     reconciliation: the first pull moves objects + doc-refs AND
+     fast-forwards the alias plane (the composed [pull-result ok=
+     [heads …] [reconcile-report …]] — head-set-bearing, never a bare
+     counter). Under divergence the ENFORCING pull raises CXER5053
+     carrying the [conflict] (its fetch half already landed — partial
+     success is the design); pull-report answers the same composition as
+     data (ok=false). FETCH stays the immutable-plane verb (objects +
+     doc-refs only, heads-bearing). A transferred doc is a LIVE insert:
+     it feeds the E3 docs stream exactly like a local put (docs pos
+     counts pulled + fetched + local docs — a changes-since consumer
+     over a synced store sees every landed doc).]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let
+[= $a [$store:open "mem://pl-a"]]
+[= $b [$store:open "mem://pl-b"]]
+[= $d1 [$store:put-doc $a [order [id 1]]]]
+[= $x1 [$store:set-alias $a "head" $d1]]
+[= $p1 [$store:pull $b $a]]
+[= $t [$store:get-alias $b "head"]]
+[= $d2 [$store:put-doc $a [order [id 1] [line "x"]]]]
+[= $x2 [$store:set-alias $a "head" $d2]]
+[= $d4 [$store:put-doc $b [order [id 1] [note "n"]]]]
+[= $x5 [$store:set-alias $b "head" $d4]]
+[= $div [?fallback [$store:pull $b $a] [recover-with [context] [refused [code $err@code] [$count $err/*]]]]]
+[= $rep [$store:pull-report $b $a]]
+[= $f [$store:fetch $b $a]]
+  [probe [first-pull $p1] [ff-target [$eq $t $d1]] [diverged $div] [report-ok $rep/@ok] [fetch $f]]]
+#]]
+  [out-text [#
+[probe [first-pull [pull-result objects=2 refs=1 ok=true [heads [stream name='aliases/head' pos=1 hash='sha2-256:59f4fc9c5c13e45e4f86a3c3b89087184d8cb442c919adb6e633c376061cc056'] [stream name=docs pos=1]] [reconcile-report ok=true refs=1 identical=0 advanced=1 ahead=0 conflicts=0 [advance name=head from='' to='sha2-256:59f4fc9c5c13e45e4f86a3c3b89087184d8cb442c919adb6e633c376061cc056']]]] [ff-target true] [diverged [refused [code cx-err:CXER5053] 1]] [report-ok false] [fetch [fetch-result objects=0 refs=2 [heads [stream name='aliases/head' pos=2 hash='sha2-256:23b6269f0ab5dd75c6d6ddffe3bd5d50b7a6604ec8758870bac69c09c5942a0c'] [stream name=docs pos=3]]]]]
+#]]
+ ]
+
+ [case id=store-status-003-peer-ahead-behind level=core gate=enforced
+  [tags store sync status ahead-behind peer stream-9 681 719 L177]
+  [; ── stream 9 (L177 — #719 item 1 complete): status opts.peer engages
+     the ahead/behind classification — the DRY reconcile examination
+     (nothing applied) against a peer handle. Per branch-class alias
+     stream: :identical / :ahead (ours moved past the common base) /
+     :behind (the fast-forward case) / :diverged (both moved), with each
+     side's OWN dense E3 position (positions are local coordinates —
+     the CLASSIFICATION is the cross-store fact; a staleness scalar is
+     ruled insufficient, the per-stream HEAD-SET is the answer).]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let
+[= $a [$store:open "mem://st3-a"]]
+[= $b [$store:open "mem://st3-b"]]
+[= $d1 [$store:put-doc $a [order [id 1]]]]
+[= $d1b [$store:put-doc $b [order [id 1]]]]
+[= $x1 [$store:set-alias $a "main" $d1]]
+[= $x2 [$store:set-alias $b "main" $d1]]
+[= $d2 [$store:put-doc $a [order [id 1] [line "x"]]]]
+[= $x3 [$store:set-alias $a "main" $d2]]
+[= $d4 [$store:put-doc $b [order [id 2]]]]
+[= $x4 [$store:set-alias $b "extra" $d4]]
+[= $d5 [$store:put-doc $b [order [id 1] [note "n"]]]]
+[= $x5 [$store:set-alias $b "boat" $d1]]
+[= $x6 [$store:set-alias $a "boat" $d1]]
+[= $x7 [$store:set-alias $b "boat" $d5]]
+[= $x8 [$store:set-alias $a "boat" $d2]]
+[= $st [$store:status $b {peer: $a}]]
+  [probe [status $st]]]
+#]]
+  [out-text [#
+[probe [status [status backend=mem docs=3 objects=6 logical=7 distinct=6 unflushed=3 [heads [stream name='aliases/boat' pos=2 hash='sha2-256:23b6269f0ab5dd75c6d6ddffe3bd5d50b7a6604ec8758870bac69c09c5942a0c'] [stream name='aliases/extra' pos=1 hash='sha2-256:3c8f5f782a4735fa4313e262e55a07755f13c89fb663775914f748c5ed7d1f75'] [stream name='aliases/main' pos=1 hash='sha2-256:59f4fc9c5c13e45e4f86a3c3b89087184d8cb442c919adb6e633c376061cc056'] [stream name=docs pos=3]] [peer url='mem://st3-a' identical=0 ahead=1 behind=1 diverged=1 [stream name='aliases/boat' state=:diverged ours-pos=2 theirs-pos=2] [stream name='aliases/extra' state=:ahead ours-pos=1 theirs-pos=0] [stream name='aliases/main' state=:behind ours-pos=1 theirs-pos=2]]]]]
+#]]
+ ]
+
+ [case id=store-replica-001-declaration-profile level=core gate=enforced
+  [tags store sync replica consistency declaration stream-9 681 L177 M8 CXER4990]
+  [; ── stream 9 (audit M8 — stream 7's replica profile, received): a
+     handle opened with replica: "true" is a REPLICA surface whose
+     guarantee advert is the replica set — it CAN declare
+     :prefix-consistent (chain-checkable), :at-seq-pinned (up to the
+     synced head), and :monotonic-reads; it MUST refuse
+     :read-your-writes and :linearizable-ref (offline ref advance is
+     exactly where the conflict values land). The refusals are
+     WIRING-TIME (CXER4990 at open — never a runtime surprise); the
+     accepted floor echoes on the handle.]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let
+[= $refused [?fallback [$store:open-opts "mem://rep-1" {replica: "true" consistency: (:read-your-writes)}] [recover-with [context] [code $err@code]]]]
+[= $refused2 [?fallback [$store:open-opts "mem://rep-1" {replica: "true" consistency: (:linearizable-ref)}] [recover-with [context] [code $err@code]]]]
+[= $ok [$store:open-opts "mem://rep-2" {replica: "true" consistency: (:prefix-consistent, :at-seq-pinned, :monotonic-reads)}]]
+  [probe [ryw $refused] [linref $refused2] [profile $ok@consistency]]]
+#]]
+  [out-text [#
+[probe [ryw [code cx-err:CXER4990]] [linref [code cx-err:CXER4990]] [profile ':prefix-consistent :at-seq-pinned :monotonic-reads']]
+#]]
+ ]
+
+ [case id=store-mounts-001-local-handle-refuses level=core
+  [tags store mem mounts service-tier CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:mounts $s]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-group-change-001-local-handle-refuses level=core
+  [tags store mem group-change service-tier CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:group-change $s "g" [voters [voter id=1] [voter id=2] [voter id=4]]]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-group-transfer-001-local-handle-refuses level=core
+  [tags store mem group-transfer CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:group-transfer $s "g" "2"]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-group-restore-001-no-backup-refuses level=core
+  [tags store mem group-restore CXER5061]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:group-restore "mem://no-backup-here" "g" $s [at [head stream="a" seq=1]]]]
+#]]
+  [out-err [#
+cx-err:CXER5061
+#]]
+ ]
+
+ [case id=store-group-move-001-local-handle-refuses level=core
+  [tags store mem group-move CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:group-move $s "t" "a" "g2"]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-shred-reach-001-local-handle-refuses level=core
+  [tags store mem shred-reach CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:shred-reach $s "t" "a" "did:ex:dana" {actor: "dpo" authority: "rtbf-1"}]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-register-replica-001-local-handle-refuses level=core
+  [tags store mem register-replica CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:register-replica $s "t" "a" "laptop-9"]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-replica-pull-001-local-handle-refuses level=core
+  [tags store mem replica-pull CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?let [= $s [$store:open "mem://"]] [= $r [$journal:open "mem://" "t"]] [$store:replica-pull $s "t" "a" $r {id: "laptop-9"}]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-shred-reach-check-001-local-handle-refuses level=core
+  [tags store mem shred-reach-check CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:shred-reach-check $s {}]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-cold-copy-001-local-handle-refuses level=core
+  [tags store mem cold-copy CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:cold-copy $s "t" "a" "file:///tmp/cold-a" {encrypt-key-id: "tenant_a"}]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-group-replica-move-001-local-handle-refuses level=core
+  [tags store mem group-replica-move CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:group-replica-move $s "g1" "1" [voter id="4" url="xsp://127.0.0.1:1" did="did:key:z"]]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-placement-split-001-local-handle-refuses level=core
+  [tags store mem placement-split CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:placement-split $s]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-rebalance-001-local-handle-refuses level=core
+  [tags store mem rebalance CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:rebalance $s {}]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-config-reload-001-local-handle-refuses level=core
+  [tags store mem config-reload service-tier CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:config-reload $s]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-log-001-one-epoch level=core
+  [tags store mem log porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [v 1]]]] [$count [$store:log $s]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=store-log-002-advance-order level=core
+  [tags store mem log porcelain e3 lineage i5-stream4]
+  [doc [#
+#708 fixed: store:log reports PER-REF ADVANCE ORDER - one row per
+recorded act, not one row per held doc-ref. put A, put B, delete A =
+THREE rows; the retract is an act in the history (docs-plane pos 3),
+never a silent disappearance. This is the E3 lineage the wire feed
+reads too (one log, two readers - the local view and the remote
+subscription can never disagree).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]]
+  [= $h1 [$store:put-doc $s [doc [v 1]]]]
+  [= $h2 [$store:put-doc $s [doc [v 2]]]]
+  [= $del [$store:delete-doc $s $h1]]
+  [= $l [$store:log $s]]
+  [= $r [$first $l//ref[= $_@kind "retract"]]]
+  [seq [$count $l] [$text $r/@pos] [$text $r/@plane]]]
+#]]
+  [out-text [#
+[seq 3 '3' 'docs']
+#]]
+ ]
+
+ [case id=store-log-003-branch-advances-appear level=core
+  [tags store mem log porcelain e3 branch-force lineage i5-stream4]
+  [doc [#
+E3 position semantics (semantic_value_model §4): aliases are per-name
+streams with dense positions - branch then branch-force on one name
+are pos 1 and pos 2, and the FORCE advance APPEARS in the history (an
+invisible force-move hollows the audit story).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]]
+  [= $h1 [$store:put-doc $s [doc [v 1]]]]
+  [= $h2 [$store:put-doc $s [doc [v 2]]]]
+  [= $b1 [$store:branch $s "main" $h1]]
+  [= $b2 [$store:branch-force $s "main" $h2]]
+  [= $l [$store:log $s]]
+  [?for [in $r $l//ref[= $_@plane "aliases"]]
+    [yield [$text $r/@pos]]]]
+#]]
+  [out-text [#
+'1'
+'2'
+#]]
+ ]
+
+ [case id=store-verify-001-whole-graph-pass level=core
+  [tags store mem verify integrity porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "x"]]]] [$store:verify $s]]
+#]]
+  [out-text [#
+[verification valid=true docs=1 objects=2]
+#]]
+ ]
+
+ [case id=store-gc-001-reclaims-unreachable level=core
+  [tags store mem gc porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $a [$store:put-doc $s [doc [item "x"]]]] [= $b [$store:put-doc $s [doc [item "y"]]]] [= $d [$store:delete-doc $s $a]] [$store:gc $s]]
+#]]
+  [out-text [#
+[gc-result reclaimed=2 objects=2]
+#]]
+ ]
+
+ [case id=store-prune-001-reclaims-unreachable level=core
+  [tags store mem prune porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $a [$store:put-doc $s [doc [item "x"]]]] [= $b [$store:put-doc $s [doc [item "y"]]]] [= $d [$store:delete-doc $s $a]] [$store:prune $s]]
+#]]
+  [out-text [#
+[prune-result reclaimed=2 objects=2]
+#]]
+ ]
+
+ [case id=store-rotate-kek-001-plaintext-unsupported level=core
+  [tags store mem rotate-kek encryption CXER1141]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:rotate-kek $s "tenant-b"]]
+#]]
+  [out-err [#
+cx-err:CXER1141
+#]]
+ ]
+
+ [; ── #290: gc/prune succeed on the flat file:// document model (the legacy
+    on-disk form) — §15 lists both under write (file/local), so the capability
+    table is the contract. Flat semantics mirror pc_reclaim's obj_roots
+    semantics: every present doc is its own object AND a root, so there is
+    never a sub-doc object to reclaim (reclaimed=0, objects=<live docs>);
+    gc additionally compacts the append log to a snapshot. ── ]
+ [case id=store-gc-002-flat-file-succeeds level=core grant='read write'
+  [tags store gc porcelain file-backend document-model granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $u [$strings:join ("document+file://", [$path:join [$io:temp-dir "cxstore"] "s/"]) ""]] [= $s [$store:open $u]] [= $a [$store:put-doc $s [doc [item "x"]]]] [= $b [$store:put-doc $s [doc [item "y"]]]] [= $d [$store:delete-doc $s $a]] [$store:gc $s]]
+#]]
+  [out-text [#
+[gc-result reclaimed=0 objects=1]
+#]]
+ ]
+
+ [case id=store-prune-002-flat-file-succeeds level=core grant='read write'
+  [tags store prune porcelain file-backend document-model granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $u [$strings:join ("document+file://", [$path:join [$io:temp-dir "cxstore"] "s/"]) ""]] [= $s [$store:open $u]] [= $a [$store:put-doc $s [doc [item "x"]]]] [= $b [$store:put-doc $s [doc [item "y"]]]] [= $d [$store:delete-doc $s $a]] [$store:prune $s]]
+#]]
+  [out-text [#
+[prune-result reclaimed=0 objects=1]
+#]]
+ ]
+
+ [; ── #291/#298: delete-doc / delete-alias on the flat model are durable
+    across opens — the append log carries T (doc) / X (alias) tombstone
+    records that store_read_index replays. ── ]
+ [case id=store-delete-002-flat-file-persists-across-opens level=core grant='read write'
+  [tags store delete-doc file-backend document-model persistence tombstone granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $u [$strings:join ("document+file://", [$path:join [$io:temp-dir "cxstore"] "s/"]) ""]] [= $s1 [$store:open $u]] [= $h [$store:put-doc $s1 [user name=z]]] [= $d [$store:delete-doc $s1 $h]] [= $s2 [$store:open $u]] [$count [$store:list-docs $s2]]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=store-delete-alias-002-flat-file-persists-across-opens level=core grant='read write'
+  [tags store delete-alias file-backend document-model persistence tombstone granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $u [$strings:join ("document+file://", [$path:join [$io:temp-dir "cxstore"] "s/"]) ""]] [= $s1 [$store:open $u]] [= $h [$store:put-doc $s1 [user name=z]]] [= $a [$store:set-alias $s1 "current" $h]] [= $d [$store:delete-alias $s1 "current"]] [= $s2 [$store:open $u]] [$count [$store:list-aliases $s2]]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=store-diff-001-modified-leaf level=core
+  [tags store mem diff porcelain hash-skip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $a [$store:put-doc $s [order [id 1] [amt 100]]]] [= $b [$store:put-doc $s [order [id 1] [amt 200]]]] [$store:diff $s $a $b]]
+#]]
+  [out-text [#
+[diff [change path='/order/amt/[0]' kind=modified]]
+#]]
+ ]
+
+ [case id=store-diff-002-identical-empty level=core
+  [tags store mem diff porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $a [$store:put-doc $s [order [id 1]]]] [$store:diff $s $a $a]]
+#]]
+  [out-text [#
+[diff]
+#]]
+ ]
+
+ [case id=store-branch-001-create-and-resolve level=core
+  [tags store mem branch porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [v 1]]]] [= $br [$store:branch $s "main" $h]] [= [$store:get-alias $s "main"] $h]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [; E3/L84 (I5 stream 1 W5): a non-fast-forward `branch` move is THE
+    ref-conflict — CXER1114, the ONE optimistic-concurrency code
+    (store.md §6.2; the wire refs-set/alias CAS and the journal's
+    expect-pos raise the SAME code — one vocabulary). ]
+ [case id=store-branch-003-cas-conflict level=core
+  [tags store mem branch cas CXER1114 e3 i5-s1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h1 [$store:put-doc $s [doc [v 1]]]] [= $h2 [$store:put-doc $s [doc [v 2]]]] [= $b1 [$store:branch $s "main" $h1]]
+  [$store:branch $s "main" $h2]]
+#]]
+  [out-err [#
+cx-err:CXER1114
+#]]
+ ]
+
+ [case id=store-branch-002-force-moves level=core
+  [tags store mem branch branch-force porcelain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h1 [$store:put-doc $s [doc [v 1]]]] [= $h2 [$store:put-doc $s [doc [v 2]]]] [= $b1 [$store:branch $s "main" $h1]] [= $b2 [$store:branch-force $s "main" $h2]] [= [$store:get-alias $s "main"] $h2]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-list-001-two-docs level=core
+  [tags store mem list-docs]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h1 [$store:put-doc $s [doc [item "a"]]]] [= $h2 [$store:put-doc $s [doc [item "b"]]]] [$store:list-docs $s]]
+#]]
+  [out-text [#
+('sha2-256:be1d34c4efb99664ba2d8501eda35ccce04faafde3ffc21a1dc6820017d6b7bd', 'sha2-256:78629e193db27cf629a8e9c357d4b8ef0c6d22a5bb8ad3a33e5188d3ee8fd0dd')
+#]]
+ ]
+
+ [case id=store-iter-001-entry-pairs level=core
+  [tags store mem iter-docs]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [doc [item "hello"]]]] [$store:iter-docs $s]]
+#]]
+  [out-text [#
+([entry hash='sha2-256:6d8460dd10c5fb09c542c81d617efef1eba054a71755f4e1c96a6af7830ddeeb' [doc [item hello]]])
+#]]
+ ]
+
+ [; ── (B) file:// open / open-opts capability-deny paths (CXER0271) ── ]
+
+ [case id=store-001-open-cap-denied level=core
+  [tags store open capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open "file:///var/data/store/"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=store-002-open-opts-cap-denied level=core
+  [tags store open-opts capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open-opts "file:///var/data/store/" [map compression="zst" encoding="cxbin"]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; ── Effort B granted-harness pilot: `grant=` injects a least-privilege
+    capability set for this case (vs the empty deny-lane default). With the
+    read/write grant the file:// open clears the capability gate (no longer
+    CXER0271, cf. store-001) and reaches the now-functional file:// backend
+    (§2.2.1 LocalFiles), which opens a real on-disk Store. This proves the
+    per-fixture [grant] path end-to-end against the same effect point
+    store-001 denies. The file:// behavior cases below are kept hermetic by
+    rooting each Store at a fresh `io/temp-dir`. ── ]
+ [case id=store-003-open-file-granted-reaches-backend level=core grant='read write'
+  [tags store open capability grant effort-b file-backend]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $u [$strings:join ("file://", [$path:join [$io:temp-dir "cxstore"] "s/"]) ""]] [?let [= $s [$store:open $u]] $s@backend]]
+#]]
+  [out-text [#
+file
+#]]
+ ]
+
+ [case id=store-014-file-put-get-roundtrip-granted level=core grant='read write'
+  [tags store put-doc get-doc file-backend roundtrip granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $u [$strings:join ("file://", [$path:join [$io:temp-dir "cxstore"] "s/"]) ""]] [= $s [$store:open $u]] [= $h [$store:put-doc $s [user name=z]]] [$store:get-doc $s $h]]
+#]]
+  [out-text [#
+[user name=z]
+#]]
+ ]
+
+ [case id=store-015-file-persists-across-opens-granted level=core grant='read write'
+  [tags store put-doc list-docs file-backend persistence granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $u [$strings:join ("file://", [$path:join [$io:temp-dir "cxstore"] "s/"]) ""]] [= $s1 [$store:open $u]] [= $h [$store:put-doc $s1 [user name=z]]] [= $s2 [$store:open $u]] [$count [$store:list-docs $s2]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=store-016-file-alias-persists-granted level=core grant='read write'
+  [tags store set-alias get-alias file-backend persistence granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $u [$strings:join ("file://", [$path:join [$io:temp-dir "cxstore"] "s/"]) ""]] [= $s1 [$store:open $u]] [= $h [$store:put-doc $s1 [user name=z]]] [= $a [$store:set-alias $s1 "current" $h]] [= $s2 [$store:open $u]] [= [$store:get-alias $s2 "current"] $h]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [; ── put-doc-stream + query (mem://, no host capability; §3.2 / §3.5) ── ]
+ [case id=store-017-put-doc-stream-equals-put-doc level=core
+  [tags store put-doc-stream put-doc mem]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $a [$store:put-doc $s [user name=al]]] [= $b [$store:put-doc-stream $s [user name=al]]] [= $a $b]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-018-query-descendant-match level=core
+  [tags store query mem cxpath]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [root [user name=al]]]] [$count [$store:query $s "//user"]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=store-019-query-no-match-empty level=core
+  [tags store query mem empty edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [root [user name=al]]]] [$count [$store:query $s "//missing"]]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=store-020-query-flat-provenance-tuples level=core
+  [tags store query mem cxpath planar l97]
+  [; L97 flat provenance-bearing relation: one [result doc= source= MATCH]
+     tuple per MATCH — the multi-match doc yields TWO tuples (the retired
+     doc-keyed nesting yielded one [result] per doc); doc= is the containing
+     document's content address, source= is store-url#cxpath. Tuple order =
+     doc insertion order x document order. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://flatq"]] [= $h1 [$store:put-doc $s [users [user name=al] [user name=bo]]]] [= $h2 [$store:put-doc $s [root [user name=cy]]]] [$store:query $s "//user"]]
+#]]
+  [out-text [#
+([result doc='sha2-256:49b5b783474fc557326738a6e15aef98585b573e195006bb24577ec9fce2b092' source='mem://flatq#//user' [user name=al]], [result doc='sha2-256:49b5b783474fc557326738a6e15aef98585b573e195006bb24577ec9fce2b092' source='mem://flatq#//user' [user name=bo]], [result doc='sha2-256:419ece31678d2867eea20972a9f7c6eeb676a9d928cedb0dcc78e38a2a8201ab' source='mem://flatq#//user' [user name=cy]])
+#]]
+ ]
+
+ [case id=store-022-query-multi-segment-path level=core
+  [tags store query mem cxpath multiseg document-node]
+  [; multi-segment name paths walk STEPWISE from the DOCUMENT node (#768):
+     /rec/meta/src anchors at the root (named rec) then walks children;
+     //meta/src = src children of meta elements at any depth; /meta/src is
+     EMPTY (the root is rec, not meta — absolute paths address the root,
+     never silently its children). The pre-fix engine matched the LAST
+     segment's name only ([src stray] answered /meta/src). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://mseg"]] [= $h1 [$store:put-doc $s [rec [meta [src alpha]] [src stray]]]] ([$store:query $s "/rec/meta/src"], [$store:query $s "//meta/src"], [$count [$store:query $s "/meta/src"]])]
+#]]
+  [out-text [#
+(([result doc='sha2-256:06dbe1d2eacc5dc2adb09d0d0451b62727a38a36eb9e96431cf381716a6adfec' source='mem://mseg#/rec/meta/src' [src alpha]]), ([result doc='sha2-256:06dbe1d2eacc5dc2adb09d0d0451b62727a38a36eb9e96431cf381716a6adfec' source='mem://mseg#//meta/src' [src alpha]]), 0)
+#]]
+ ]
+
+ [case id=store-025-query-per-entity-root level=core
+  [tags store query source mem cxpath document-node planar]
+  [; document-node anchoring (#768): a per-entity document — the root IS the
+     entity — is queryable by name: //order matches each [order …] root
+     (descendant-or-self includes the root), /order selects it absolutely,
+     and [$store:source] scans it as a planar generator source with no
+     wrapping convention. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://ent"]] [= $h1 [$store:put-doc $s [order sku=a [line qty=2]]]] [= $h2 [$store:put-doc $s [order sku=b [line qty=1]]]] ([$count [$store:query $s "//order"]], [$count [$store:query $s "/order"]], [$store:source $s "//order/line"])]
+#]]
+  [out-text [#
+(2, 2, ([line qty=2], [line qty=1]))
+#]]
+ ]
+
+ [case id=store-022b-predicate-exact-numerals level=core
+  [tags store query mem cxpath predicate numeric]
+  [; cx-private#1842: a CXPath predicate compares two exact-family numerals
+     MATHEMATICALLY, as the comprehension's [where] does — 10.0 > 9.6 (not
+     text order) and 3000000000 > 2147483647 (no 32-bit wrap). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://exactnum"]] [= $h1 [$store:put-doc $s [item price=10.0 n=3000000000]]] [= $h2 [$store:put-doc $s [item price=9.5 n=5]]] ([$store:source $s "//item[> $_@price 9.6]"], [$store:source $s "//item[> $_@n 2147483647]"], [$count [$store:query $s "//item[= $_@price 9.50]"]])]
+#]]
+  [out-text [#
+(([item price=10.0 n=3000000000]), ([item price=10.0 n=3000000000]), 1)
+#]]
+ ]
+
+ [case id=store-022e-path-predicates-answer-as-in-memory level=core
+  [tags store query source mem cxpath predicate position]
+  [; store.md 12 (cx-platform-store#38): a store path query answers, per
+     document, what the in-memory CXPath evaluator answers over that document.
+     A child-path predicate reads the candidate's children (one open order, not
+     none) and a position counts within each document's step sequence (the
+     first t of each document: two rows, not every t). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://p38"]] [= $h1 [$store:put-doc $s [orders [order id=1 [status open]] [order id=2 [status closed]]]]] [= $h2 [$store:put-doc $s [r [g [t a=1] [t a=2]] [g [t a=3]]]]] [= $h3 [$store:put-doc $s [t a=9]]] ([$count [$store:query $s "//order[= $_/status 'open']"]], [$store:source $s "//order[= $_/status 'open']/@id"], [$store:source $s "//t[1]"], [$count [$store:query $s "//t[= $_position $_last]"]])]
+#]]
+  [out-text [#
+(1, (1), ([t a=1], [t a=9]), 2)
+#]]
+ ]
+
+ [case id=store-022c-range-index-equals-scan level=core
+  [tags store query mem cxpath predicate range-index]
+  [; store.md 6.5 (cx-private#800 member 2, #798): a declared range index
+     (open-opt range-index, PATH/@attr) only PRUNES the documents a final-step
+     range predicate visits — the relation is the scan's, row for row, on a
+     numeral, a decimal past text order, a negative, an and-conjunction. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $p [$store:open "mem://rix-p"]] [= $i [$store:open-opts "mem://rix-i" {range-index: "//line/@price"}]]
+      [= $docs ([order [line price=10.0]], [order [line price=9.5]], [order [line price=-7.25]], [order [line qty=1]], [order [line price=3000000000]])]
+      [= $w1 [?for [in $d $docs] [yield [$store:put-doc $p $d]]]] [= $w2 [?for [in $d $docs] [yield [$store:put-doc $i $d]]]]
+  [same [?splice [?for [in $q ("//line[> $_@price 9.6]", "//line[<= $_@price 10]", "//line[= $_@price 9.50]", "//line[< $_@price 0]", "//line[and [> $_@price 1] [< $_@price 11]]")]
+    [yield [= [$store:source $p $q] [$store:source $i $q]]]]]]]
+#]]
+  [out-text [#
+[same true true true true true]
+#]]
+ ]
+
+ [case id=store-022f-range-index-serves-comprehension-and-sql level=core grant='eval'
+  [tags store query planar sql range-index explain-query]
+  [; store.md 6.5 (cx-platform-store#42): a comprehension's where and a SQL
+     WHERE over an indexed attribute seek the range index — the generator's
+     path narrowed, the where kept — so the rows are the scan's, and
+     explain-query names the rewrite (a SQL SELECT explained as the
+     comprehension sql-plan answers); a store without the index reports none. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $p [$store:open "mem://rw-p"]] [= $i [$store:open-opts "mem://rw-i" {range-index: "//line/@price"}]]
+      [= $docs ([order [line price=10.0 qty=1]], [order [line price=9.5 qty=2]], [order [line price=-7.25 qty=3]], [order [line qty=4]], [order [line price=3000000000 qty=5]])]
+      [= $w1 [?for [in $d $docs] [yield [$store:put-doc $p $d]]]] [= $w2 [?for [in $d $docs] [yield [$store:put-doc $i $d]]]]
+      [= $sql "SELECT qty FROM line WHERE price < 10"]
+  [seek same=[= [$store:query $p [?quote [?for [in $l [$store:source $s "//line"]] [where [> $l@price 9.6]] [yield $l@qty]]]]
+                [$store:query $i [?quote [?for [in $l [$store:source $s "//line"]] [where [> $l@price 9.6]] [yield $l@qty]]]]]
+        rows=[$count [$store:query $i [?quote [?for [in $l [$store:source $s "//line"]] [where [> $l@price 9.6]] [yield $l@qty]]]]]
+        named=[$count [$store:explain-query $i [?quote [?for [in $l [$store:source $s "//line"]] [where [> $l@price 9.6]] [yield $l@qty]]]]//applied[= $_@kind "range-seek"]]
+        plain=[$count [$store:explain-query $p [?quote [?for [in $l [$store:source $s "//line"]] [where [> $l@price 9.6]] [yield $l@qty]]]]//applied[= $_@kind "range-seek"]]
+        sql-same=[= [$store:sql $p $sql] [$store:sql $i $sql]]
+        sql-rows=[$count [$store:sql $i $sql]]
+        sql-named=[$count [$store:explain-query $i $sql]//applied[= $_@kind "range-seek"]]]]
+#]]
+  [out-text [#
+[seek same=true rows=2 named=1 plain=0 sql-same=true sql-rows=2 sql-named=1]
+#]]
+ ]
+
+ [case id=store-022g-name-index-prunes-to-the-named-documents level=core grant='eval'
+  [tags store query planar name-index explain-query]
+  [; store.md 6.5a (cx-platform-store#43): a store opened with name-index
+     answers every path query as the same documents do without it, rows and
+     order alike (each row's payload and its document; a row's source names
+     its own handle, so rows are compared by those two), the evaluator's
+     error included; explain-query names the
+     pruning for a generator whose path's leading steps name elements; a store
+     without the index reports none. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $p [$store:open "mem://nx-p"]] [= $i [$store:open-opts "mem://nx-i" {name-index: true}]]
+      [= $docs ([doc id=1 [status held] [t s=d1]], [order id=2 [line qty=1 price=3]], [doc id=3 [status open]], [doc id=4 [status held] [line price=abc]], [order id=5 [line qty=5 price=9]])]
+      [= $w1 [?for [in $d $docs] [yield [$store:put-doc $p $d]]]] [= $w2 [?for [in $d $docs] [yield [$store:put-doc $i $d]]]]
+      [= $q "//doc[= $_/status 'held']"] [= $l "//order/line/@qty"]
+  [names same=[and [= [$store:source $p $q] [$store:source $i $q]] [= [?for [in $r [$store:query $p $q]] [yield $r@doc]] [?for [in $r [$store:query $i $q]] [yield $r@doc]]]]
+         rows=[$count [$store:query $i $q]]
+         lines=[and [= [$store:source $p $l] [$store:source $i $l]] [= [?for [in $r [$store:query $p $l]] [yield $r@doc]] [?for [in $r [$store:query $i $l]] [yield $r@doc]]]]
+         raise=[= [?match [$store:query $p "//line[> $_@price 1]"] [case [err code=$c message=$m] $c] [case $v 'rows']]
+                  [?match [$store:query $i "//line[> $_@price 1]"] [case [err code=$c message=$m] $c] [case $v 'rows']]]
+         raised=[?match [$store:query $i "//line[> $_@price 1]"] [case [err code=$c message=$m] true] [case $v false]]
+         none=[$count [$store:query $i "//nope"]]
+         named=[$count [$store:explain-query $i [?quote [?for [in $d [$store:source $s "//doc[= $_/status 'held']"]] [yield $d@id]]]]//applied[= $_@kind "name-index"]]
+         plain=[$count [$store:explain-query $p [?quote [?for [in $d [$store:source $s "//doc[= $_/status 'held']"]] [yield $d@id]]]]//applied[= $_@kind "name-index"]]]]
+#]]
+  [out-text [#
+[names same=true rows=2 lines=true raise=true raised=true none=0 named=1 plain=0]
+#]]
+ ]
+
+ [case id=store-022d-range-index-malformed-spec level=core
+  [tags store range-index refusal]
+  [; a range-index spec names a final attribute step and no predicate — a
+     malformed one refuses the open by name, never a silently dropped index. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?fallback [$store:open-opts "mem://rix-bad" {range-index: "//line"}] [recover-with [context] [code $err@code]]]
+#]]
+  [out-text [#
+[code cx-err:CXER0108]
+#]]
+ ]
+
+ [case id=store-023-source-payload-scan level=core
+  [tags store source mem cxpath planar l97]
+  [; [$store:source] = the same CXPath scan as query, returning the matched
+     VALUES only (the tuples' payloads, same order, no provenance wrapper) —
+     THE store-side generator source form for planar comprehensions
+     (code.md 7.8; backs the fn-doc example verbatim). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://src"]] [= $h1 [$store:put-doc $s [orders [order sku=a total=5] [order sku=b total=7]]]] [$store:source $s "//order"]]
+#]]
+  [out-text [#
+([order sku=a total=5], [order sku=b total=7])
+#]]
+ ]
+
+ [case id=store-024-source-planar-revenue-by-region level=core
+  [tags store source mem planar m5 group-by aggregate l97 document-node]
+  [; the ruled M5 worked example (planar_algebra.md) LIVE over a real store:
+     a planar comprehension whose generator scans [$store:source], joined by
+     correlated unnest ($o/line), grouped by a navigated key, aggregated with
+     $sum over $group — east = 2*10+1*5+4*25 = 125, west = 12. The docs are
+     NATURAL per-entity roots ([order …] IS the doc) — queryable by name
+     under document-node anchoring (#768), no wrapping convention. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://m5"]]
+  [= $h1 [$store:put-doc $s [order [line qty=2 price=10] [line qty=1 price=5] [customer region=east]]]]
+  [= $h2 [$store:put-doc $s [order [line qty=4 price=25] [customer region=east]]]]
+  [= $h3 [$store:put-doc $s [order [line qty=1 price=12] [customer region=west]]]]
+  [?for [in $o [$store:source $s "//order"]] [in $l $o/line]
+    [= $r [* $l@qty $l@price]]
+    [group-by $o/customer/@region]
+    [yield [row region=$key revenue=[$sum $group/r]]]]]
+#]]
+  [out-text [#
+[row region=east revenue=125]
+[row region=west revenue=12]
+#]]
+ ]
+
+ [; ── Quoted planar queries (stream-2 L99, store.md §6.2): [$store:query]
+    accepts a QUOTED planar comprehension — membership-gated (CXER0120),
+    executed by the sandboxed [?eval] under the narrowed cap set (the
+    `eval` grant is the host-capability layer), authorize-before-execute
+    over the statically extracted slice set. The corpus membership
+    negatives land HERE (the ruled entry-5 sequencing, W6 half). ── ]
+ [case id=store-sql-001-plan-is-a-planar-comprehension level=core
+  [tags store sql facade sql-plan translation issue-800 issue-786]
+  [; store.md 6.6: [$store:sql-plan] answers the planar comprehension a SELECT reads as — a table is the elements of that name, a column an attribute; pure (no store is read). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:sql-plan "SELECT id, total FROM orders WHERE region = 'east' AND total > 15 ORDER BY total DESC LIMIT 5"]
+#]]
+  [out-text [#
+'[?for [in $t-orders [$store:source $srv "//orders"]] [where [and [= $t-orders@region "east"] [> $t-orders@total 15]]] [order-by $t-orders@total desc] [take 5] [yield [row id=[$coalesce $t-orders@id null] total=[$coalesce $t-orders@total null]]]]'
+#]]
+ ]
+
+ [case id=store-sql-002-select-where-order level=core grant='eval'
+  [tags store sql facade select where order-by issue-800 issue-786]
+  [; a filtered, ordered projection runs as its planar query; an exact numeral compares mathematically. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://sql"]]
+      [= $docs ([orders id=1 region=east total=10.5 cust=7], [orders id=2 region=west total=5 cust=8], [orders id=3 region=east total=30 cust=7], [orders id=4 region=east total=20], [customers id=7 name=ann], [customers id=8 name=bob])]
+      [= $w [?for [in $d $docs] [yield [$store:put-doc $s $d]]]]
+  [$store:sql $s "SELECT id, total FROM orders WHERE region = 'east' AND total > 15 ORDER BY total DESC"]]
+#]]
+  [out-text [#
+([row id=3 total=30], [row id=4 total=20])
+#]]
+ ]
+
+ [case id=store-sql-003-group-by-aggregates level=core grant='eval'
+  [tags store sql facade group-by count sum having issue-800 issue-786]
+  [; GROUP BY runs as [group-by] with the aggregates over $group columns; HAVING filters the groups; ORDER BY a select alias. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://sql"]]
+      [= $docs ([orders id=1 region=east total=10.5 cust=7], [orders id=2 region=west total=5 cust=8], [orders id=3 region=east total=30 cust=7], [orders id=4 region=east total=20], [customers id=7 name=ann], [customers id=8 name=bob])]
+      [= $w [?for [in $d $docs] [yield [$store:put-doc $s $d]]]]
+  ([$store:sql $s "select region, count(*) as n, sum(total) as revenue from orders group by region order by revenue desc"],
+   [$store:sql $s "SELECT region FROM orders GROUP BY region HAVING count(*) > 1"])]
+#]]
+  [out-text [#
+(([row region=east n=3 revenue=60.5], [row region=west n=1 revenue=5]), ([row region=east]))
+#]]
+ ]
+
+ [case id=store-sql-004-inner-join level=core grant='eval'
+  [tags store sql facade join issue-800 issue-786]
+  [; an INNER JOIN on an equality is a keyed [join] clause (store.md §6.6 the join plan, cx-platform-store#93); a row whose key matches nothing (order 4) is dropped. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://sql"]]
+      [= $docs ([orders id=1 region=east total=10.5 cust=7], [orders id=2 region=west total=5 cust=8], [orders id=3 region=east total=30 cust=7], [orders id=4 region=east total=20], [customers id=7 name=ann], [customers id=8 name=bob])]
+      [= $w [?for [in $d $docs] [yield [$store:put-doc $s $d]]]]
+  [$store:sql $s "SELECT o.id, c.name FROM orders o JOIN customers c ON c.id = o.cust ORDER BY o.id"]]
+#]]
+  [out-text [#
+([row id=1 name=ann], [row id=2 name=bob], [row id=3 name=ann])
+#]]
+ ]
+
+ [case id=store-sql-005-window-functions level=core grant='eval'
+  [tags store sql facade window rank rows issue-800 issue-786]
+  [; rank() and an aggregate OVER (PARTITION BY … ORDER BY … ROWS …) run as [window] clauses (code.md 7.2a). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://sql"]]
+      [= $docs ([orders id=1 region=east total=10.5 cust=7], [orders id=2 region=west total=5 cust=8], [orders id=3 region=east total=30 cust=7], [orders id=4 region=east total=20], [customers id=7 name=ann], [customers id=8 name=bob])]
+      [= $w [?for [in $d $docs] [yield [$store:put-doc $s $d]]]]
+  [$store:sql $s "SELECT id, rank() OVER (PARTITION BY region ORDER BY total DESC) AS rk, sum(total) OVER (PARTITION BY region ORDER BY id ROWS BETWEEN UNBOUNDED PRECEDING AND CURRENT ROW) AS run FROM orders ORDER BY id"]]
+#]]
+  [out-text [#
+([row id=1 rk=3 run=10.5], [row id=2 rk=1 run=5], [row id=3 rk=1 run=40.5], [row id=4 rk=2 run=60.5])
+#]]
+ ]
+
+ [case id=store-sql-006-null-is-absence level=core grant='eval'
+  [tags store sql facade null is-null count issue-800 issue-786]
+  [; SQL NULL is absence: IS NULL is the missing attribute, COUNT(col) counts the rows that carry it, a whole-table aggregate is one group. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://sql"]]
+      [= $docs ([orders id=1 region=east total=10.5 cust=7], [orders id=2 region=west total=5 cust=8], [orders id=3 region=east total=30 cust=7], [orders id=4 region=east total=20], [customers id=7 name=ann], [customers id=8 name=bob])]
+      [= $w [?for [in $d $docs] [yield [$store:put-doc $s $d]]]]
+  ([$store:sql $s "SELECT id FROM orders WHERE cust IS NULL"],
+   [$store:sql $s "SELECT count(*) AS n, count(cust) AS withcust, avg(total) AS mean, min(total) AS lo, max(total) AS hi FROM orders"])]
+#]]
+  [out-text [#
+(([row id=4]), ([row n=4 withcust=3 mean=16.375 lo=5 hi=30]))
+#]]
+ ]
+
+ [case id=store-sql-007-in-between-limit-offset level=core grant='eval'
+  [tags store sql facade in between limit offset issue-800 issue-786]
+  [; IN and BETWEEN read as disjunction and range; LIMIT/OFFSET are [take]/[drop]. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://sql"]]
+      [= $docs ([orders id=1 region=east total=10.5 cust=7], [orders id=2 region=west total=5 cust=8], [orders id=3 region=east total=30 cust=7], [orders id=4 region=east total=20], [customers id=7 name=ann], [customers id=8 name=bob])]
+      [= $w [?for [in $d $docs] [yield [$store:put-doc $s $d]]]]
+  [$store:sql $s "SELECT id FROM orders WHERE id IN (1, 3) OR total BETWEEN 4 AND 6 LIMIT 2 OFFSET 1"]]
+#]]
+  [out-text [#
+([row id=2], [row id=3])
+#]]
+ ]
+
+ [case id=store-sql-008-unsupported-refused level=core
+  [tags store sql facade refusal distinct issue-800 issue-786]
+  [; a construct outside the subset refuses by name (CXER5012) — never a partial or silently re-read query. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:sql-plan "SELECT DISTINCT region FROM orders"]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-sql-009-range-default-refused level=core
+  [tags store sql facade refusal window frame issue-800 issue-786]
+  [; an aggregate window with ORDER BY and no frame is the SQL peer-RANGE default, which the ROWS frames of the facade cannot spell — refused, asking for the ROWS frame meant. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:sql-plan "SELECT sum(total) OVER (ORDER BY id) FROM orders"]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-sql-010-ungrouped-column-refused level=core
+  [tags store sql facade refusal group-by issue-800 issue-786]
+  [; a selected column neither grouped nor aggregated is the refusal SQL itself makes. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:sql-plan "SELECT region, id FROM orders GROUP BY region"]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-sql-011-null-cell level=core grant='eval'
+  [tags store sql facade null issue-800 issue-786 issue-1844]
+  [; a selected column a row lacks is a NULL cell — the `null` scalar in the
+     answered row (an attribute cannot be absent from a constructed row). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://sql11"]]
+      [= $w [?for [in $d ([orders id=1 cust=7], [orders id=4])] [yield [$store:put-doc $s $d]]]]
+  [$store:sql $s "SELECT id, cust FROM orders ORDER BY id"]]
+#]]
+  [out-text [#
+([row id=1 cust=7], [row id=4 cust=null])
+#]]
+ ]
+
+ [case id=store-sql-012-information-schema level=core grant='eval'
+  [tags store sql facade catalog issue-1844]
+  [; information_schema.tables / .columns are the catalog DERIVED from the
+     documents — an element name that carries an attribute is a table, its
+     attribute names the columns in first-appearance order, the types
+     inferred from the values; never authority, rebuilt per query. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://sql12"]]
+      [= $w [?for [in $d ([orders id=1 total=10.5 cust=7], [orders id=4 total=20])] [yield [$store:put-doc $s $d]]]]
+  ([$store:sql $s "SELECT table_name FROM information_schema.tables"],
+   [$store:sql $s "SELECT column_name, data_type, is_nullable FROM information_schema.columns WHERE table_name = 'orders' ORDER BY ordinal_position"])]
+#]]
+  [out-text [#
+(([row table_name=orders]), ([row column_name=id data_type=bigint is_nullable=NO], [row column_name=total data_type=numeric is_nullable=NO], [row column_name=cust data_type=bigint is_nullable=YES]))
+#]]
+ ]
+
+ [case id=store-sql-013-bounded-writes-attributed level=core grant='eval'
+  [tags store sql facade write audit issue-1846]
+  [; cx-private#1846, the bounded write side: INSERT / UPDATE / DELETE of ONE
+     per-entity record (the root element IS the record), each attributed —
+     the cx-platform/audit module=sql record carries the writer, the table
+     and the record's addresses. A statement touching several records, a
+     multi-row VALUES and an unattributed write refuse BEFORE writing. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://sql13-audit" "acme"]]
+      [= $b [$audit:bind $j {tenant: "acme"}]]
+      [= $s [$store:open "mem://sql13"]]
+      [= $o {writer: "principal:alice"}]
+      [= $a [$store:sql $s "INSERT INTO orders (id, region, total) VALUES (1, 'east', 10.5)" $o]]
+      [= $a2 [$store:sql $s "INSERT INTO orders (id, region, total) VALUES (2, 'east', 4)" $o]]
+      [= $c [$store:sql $s "UPDATE orders SET total = total * 2, note = 'x' WHERE id = 1" $o]]
+      [= $d [$store:sql $s "DELETE FROM orders WHERE id = 2" $o]]
+      [= $many [$store:sql $s "INSERT INTO orders (id) VALUES (3), (4)" $o]]
+      [= $anon [$store:sql $s "DELETE FROM orders WHERE id = 1"]]
+      [= $q [$audit:query {actor: "principal:alice"}]]
+  [probe [tags [$string $a@tag] [$string $c@tag] [$string $d@tag]]
+         [rows [?splice [$store:sql $s "SELECT id, total, note FROM orders"]]]
+         [refused [$string $many@code] [$string $anon@code]]
+         [audit total=$q@total [?splice [?for [in $r $q/audit] [yield [r action=$r@action subject=$r@subject]]]]]]]
+#]]
+  [out-text [#
+[probe [tags 'INSERT 0 1' 'UPDATE 1' 'DELETE 1'] [rows [row id=1 total=21.0 note=x]] [refused 'cx-err:CXER5012' 'cx-err:CXER5012'] [audit total=4 [r action=:insert subject='store:mem://sql13/orders'] [r action=:insert subject='store:mem://sql13/orders'] [r action=:update subject='store:mem://sql13/orders'] [r action=:delete subject='store:mem://sql13/orders']]]
+#]]
+ ]
+
+ [case id=store-027-planar-window-reads-a-binder level=core grant='eval'
+  [tags store query planar quoted window issue-800 issue-797]
+  [; a [= …] binder read only through a window column ($w/v) survives the
+     planar executor π pruning — every binder before a [window] is a named
+     child of its rows (code.md 7.2a); it answered 0 before. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://w27"]]
+      [= $p [?for [in $d ([s a=1], [s a=2])] [yield [$store:put-doc $s $d]]]]
+  [$store:query $s [?quote [?for [in $x [$store:source $s "//s"]] [= $v $x@a] [window $w [rows unbounded 0]] [yield [$sum $w/v]]]]]]
+#]]
+  [out-text [#
+(1, 3)
+#]]
+ ]
+
+ [case id=store-026-planar-query-quoted-m5 level=core grant='eval'
+  [tags store query planar quoted m5 l99 stream-2]
+  [; the ruled M5 revenue example through the LIVE quoted-query verb —
+     same store, same ruled numbers as store-024, but the comprehension
+     arrives as a value and executes in the L99 sandbox. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://pq26"]]
+  [= $h1 [$store:put-doc $s [order [line qty=2 price=10] [line qty=1 price=5] [customer region=east]]]]
+  [= $h2 [$store:put-doc $s [order [line qty=4 price=25] [customer region=east]]]]
+  [= $h3 [$store:put-doc $s [order [line qty=1 price=12] [customer region=west]]]]
+  [$store:query $s [?quote [?for [in $o [$store:source $s "//order"]] [in $l $o/line]
+    [= $r [* $l@qty $l@price]]
+    [group-by $o/customer/@region]
+    [yield [row region=$key revenue=[$sum $group/r]]]]]]]
+#]]
+  [out-text [#
+([row region=east revenue=125], [row region=west revenue=12])
+#]]
+ ]
+
+ [case id=store-027-planar-query-eval-cap-denied level=core
+  [tags store query planar quoted capability deny l99 stream-2 CXER0271]
+  [; the HOST-CAPABILITY layer: no `eval` grant (the empty deny-lane
+     default) — the sandboxed executor refuses BEFORE anything runs.
+     mem:// itself is capability-free, so the refusal is exactly the
+     executor's gate. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://pq27"]]
+  [$store:query $s [?quote [?for [in $o [$store:source $s "//order"]] [yield $o]]]]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=store-028-planar-query-ambient-refused level=core
+  [tags store query planar quoted membership negative ambient l99 stream-2 CXER0120]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://pq28"]]
+  [$store:query $s [?quote [?for [user] [yield 1]]]]]
+#]]
+  [out-err [#
+cx-err:CXER0120
+#]]
+ ]
+
+ [case id=store-029-planar-query-impure-refused level=core
+  [tags store query planar quoted membership negative purity l99 stream-2 CXER0120]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://pq29"]]
+  [$store:query $s [?quote [?for [in $o [$store:source $s "//order"]] [where [> [$random] 0.5]] [yield $o]]]]]
+#]]
+  [out-err [#
+cx-err:CXER0120
+#]]
+ ]
+
+ [case id=store-030-planar-query-eval-body-refused level=core
+  [tags store query planar quoted membership negative eval l99 stream-2 CXER0120]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://pq30"]]
+  [$store:query $s [?quote [?for [in $o [$store:source $s "//order"]] [yield [?eval "1"]]]]]]
+#]]
+  [out-err [#
+cx-err:CXER0120
+#]]
+ ]
+
+ [case id=store-031-planar-query-nonliteral-path-refused level=core
+  [tags store query planar quoted slice-extraction negative l99 stream-2 CXER5012]
+  [; authorize-before-execute needs a STATIC slice set — a computed source
+     path defeats extraction and refuses honestly. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://pq31"]] [= $p "//order"]
+  [$store:query $s [?quote [?for [in $o [$store:source $s $p]] [yield $o]]]]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-032-planar-query-formal-handle-names level=core grant='eval'
+  [tags store query planar quoted handle formal-parameter l99 stream-2]
+  [; handle names in a quoted query are FORMAL parameters — a quote
+     captures no environment, so EVERY store-source handle name binds to
+     the QUERIED store at execution (identically local and remote): the
+     quoted text says $t, the call site queries $s, and the query runs
+     against $s. A journal source refuses (the twin below). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://pq32"]]
+  [= $h [$store:put-doc $s [order id=7]]]
+  [$store:query $s [?quote [?for [in $o [$store:source $t "//order"]] [yield $o]]]]]
+#]]
+  [out-text [#
+([order id=7])
+#]]
+ ]
+
+ [case id=store-032b-planar-query-journal-source-refused level=core
+  [tags store query planar quoted journal negative l99 stream-2 CXER5012]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://pq32b"]]
+  [$store:query $s [?quote [?for [in $e [$journal:source $j "orders"]] [yield $e]]]]]
+#]]
+  [out-err [#
+cx-err:CXER5012
+#]]
+ ]
+
+ [case id=store-033-explain-query-plan-cross-pin level=core
+  [tags store explain-query planar quoted plan-address l99 l93 stream-2]
+  [; the introspection twin executes NOTHING (no eval grant here) and its
+     plan= IS the §7.9 plan address — pinned equal to cx:plan-address of
+     the same source text. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://pq33"]]
+  [= $qp [$store:explain-query $s [?quote [?for [in $o [$store:source $s "//order"]] [yield $o]]]]]
+  [$eq $qp@plan [$cx:plan-address '[?for [in $o [$store:source $s "//order"]] [yield $o]]']]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-034-explain-query-slices-and-rewrites level=core
+  [tags store explain-query planar quoted slices rewrites l99 l96 stream-2]
+  [; R-A1 migration: envelope → spliced children (2026-08-25) ]
+  [; the slice set is extracted statically (kind/handle/path) and the L96
+     rewrite report rides the same element — an order-by/where pair shows
+     one APPLIED σ-pushdown (the honest-reporting surface). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://pq34"]]
+  [= $qp [$store:explain-query $s [?quote [?for [in $o [$store:source $s "//order"]]
+    [order-by $o@n] [where [= $o@k "x"]] [yield $o]]]]]
+  [report slices=[$count $qp//slice]
+    pushdown=[$count $qp//applied[= $_@kind "sigma-pushdown-below-tau"]]
+    [p [?splice $qp//slice/@path]]]]
+#]]
+  [out-text [#
+[report slices=1 pushdown=1 [p [path //order]]]
+#]]
+ ]
+
+ [case id=store-037-explain-query-fn-doc-example level=core
+  [tags store explain-query planar quoted fn-doc l99 stream-2]
+  [; the fn-doc example, byte-verbatim (guide-check backing). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $qp [$store:explain-query $s [?quote [?for [in $o [$store:source $s "//order"]] [yield $o]]]]] [$count $qp//slice]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=store-035-planar-query-authz-permit level=core grant='eval'
+  [tags store query planar quoted authz permit l99 stream-2]
+  [; the AUTHZ-SLICE layer, permit lane: a delegation of `read` over the
+     extracted slice admits the query; the relation flows. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/authz-store']
+[?let [= $s [$store:open "mem://pq35"]]
+  [= $h [$store:put-doc $s [order id=1]]]
+  [= $az [$authz-store:store {tenant: 'acme'}]]
+  [= $d [$authz-store:delegate $az
+    [delegation d-q1 [tenant acme] [from [principal dana]] [to [agent q-runner]]
+      [capabilities [read]] [over '//order'] [assurance :t1] [signature sig-dana]]]]
+  [$store:query $s [?quote [?for [in $o [$store:source $s "//order"]] [yield $o]]]
+    opts={authz: $az, actor: [agent q-runner], tenant: 'acme'}]]
+#]]
+  [out-text [#
+([order id=1])
+#]]
+ ]
+
+ [case id=store-036-planar-query-authz-deny level=core
+  [tags store query planar quoted authz deny fail-closed l99 stream-2 CXER4700]
+  [; the AUTHZ-SLICE layer, deny lane: no delegation for the actor — the
+     check denies, the refusal carries CXER4700 with the [deny] as cause,
+     and NOTHING executes (no eval grant here: authorize-before-execute
+     fires before the executor's own capability gate). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/authz-store']
+[?let [= $s [$store:open "mem://pq36"]]
+  [= $az [$authz-store:store {tenant: 'acme'}]]
+  [$store:query $s [?quote [?for [in $o [$store:source $s "//order"]] [yield $o]]]
+    opts={authz: $az, actor: [agent ghost], tenant: 'acme'}]]
+#]]
+  [out-err [#
+cx-err:CXER4700
+#]]
+ ]
+
+ [; ── the daemon's `[grants]` table, as authority (xsp_store_profile.md §6.2,
+    RULED: RS-21 / RS-6) ──────────────────────────────────────────────────────
+    The store-profile listener has no CX-reachable verb that parses `[xsp
+    [grants …]]`: the table is the daemon's own configuration and its reader is
+    `svc_parse_xsp`. What IS CX-reachable — and what §6.2's normative claims are
+    about — is the AUTHORITY the table produces. `sx_authority_new` compiles each
+    matching `[grant …]` row into an ORDINARY delegation, issued by the daemon's
+    inherent authority to the session principal, and from there every question the
+    operator can ask is the one Ring-1 decision function's (RS-6: the server
+    authenticates through the Ring-1 trust primitives, not through session
+    tables). These five cases carry the compiled record verbatim and take the
+    decision on it — one per lane §6.2 names: accept, unmatched principal, refuse,
+    expired, escalation. They are OFFLINE and clock-free: every window is decided
+    against an explicit `[as-of]`, so no case reads a clock and none needs a
+    capability. The document GRAMMAR the other half of §6.2 states — which
+    attributes are spellable, `did=` XOR `floor=true`, the capability-class list —
+    is pinned by the in-module offline cases store-auth-001…011
+    (vcx/platform/store_xsp_auth_test.v), which drive the shipped functions the
+    XSP listener and the gRPC edge both call. ]
+
+ [case id=store-grants-001-row-compiles-to-one-root-delegation level=core gate=enforced
+  [tags store xsp grants authz permit rs-6 rs-21]
+  [; ACCEPT. A `[grant did=… caps="read write" over='/orders']` row becomes ONE
+     ordinary delegation — issuer the daemon's identity as a PRINCIPAL, subject
+     the session principal as an AGENT, assurance :t1, the row's `over=` as the
+     slice. The PEP then permits a `read` inside that slice and names the root it
+     is rooted at. This is the whole of "the DidGrant table become ordinary
+     delegations": no special case anywhere in the calculus. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/authz']
+[?lib 'cx-platform/authz-store']
+[?let [= $az [$authz-store:store {tenant: 'docs'}]]
+  [= $g [$authz-store:delegate $az
+    [delegation grant-1 [tenant docs]
+      [from [principal 'did:key:z6Mkgxj2R3HLtQRpPnvfvpuKEceSqf3tZHBjdmZ3fFz3JHGG']]
+      [to [agent 'did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7']]
+      [capabilities [read] [write]] [over '/orders'] [assurance :t1] [signature sig-daemon]]]]
+  [$authz:check $az [authz-request
+    [actor [agent 'did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7']]
+    [capability read] [slice '/orders/9'] [tenant docs]]]]
+#]]
+  [out-text [#
+[permit rooted-principal=did:key:z6Mkgxj2R3HLtQRpPnvfvpuKEceSqf3tZHBjdmZ3fFz3JHGG [delegation grant-1] [via grant-1] [tier :t1] [capability read]]
+#]]
+ ]
+
+ [case id=store-grants-002-unmatched-principal-has-an-empty-basis level=core gate=enforced
+  [tags store xsp grants authz deny no-grant fail-closed rs-6 rs-21]
+  [; UNMATCHED PRINCIPAL. A table that names someone else compiles NOTHING for
+     this principal, and an empty basis is a DENY — never the open posture. The
+     open posture is the property of a config with no `[grants]` section at all;
+     a table present is deny-by-default for everyone it does not name. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/authz']
+[?lib 'cx-platform/authz-store']
+[?let [= $az [$authz-store:store {tenant: 'docs'}]]
+  [= $g [$authz-store:delegate $az
+    [delegation grant-1 [tenant docs]
+      [from [principal 'did:key:z6Mkgxj2R3HLtQRpPnvfvpuKEceSqf3tZHBjdmZ3fFz3JHGG']]
+      [to [agent 'did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7']]
+      [capabilities [read]] [over '/'] [assurance :t1] [signature sig-daemon]]]]
+  [$authz:check $az [authz-request
+    [actor [agent 'did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH']]
+    [capability read] [slice '/orders/9'] [tenant docs]]]]
+#]]
+  [out-text [#
+[deny actor=did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH [code cx-err:CXER4700] [reason :no-grant] [capability read] [slice /orders/9] [tenant id=docs]]
+#]]
+ ]
+
+ [case id=store-grants-003-ungranted-class-denies-as-a-value level=core gate=enforced
+  [tags store xsp grants authz deny unheld-capability CXER4700 rs-6 rs-21]
+  [; REFUSE. The row grants `read`; a `put` resolves to the `write` class, which
+     the row does not hold. The answer is a `[deny …]` VALUE carrying CXER4700 as
+     DATA — not an [err] — which is exactly why §6.1 can send it across the wire
+     VERBATIM in an error frame. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/authz']
+[?lib 'cx-platform/authz-store']
+[?let [= $az [$authz-store:store {tenant: 'docs'}]]
+  [= $g [$authz-store:delegate $az
+    [delegation grant-1 [tenant docs]
+      [from [principal 'did:key:z6Mkgxj2R3HLtQRpPnvfvpuKEceSqf3tZHBjdmZ3fFz3JHGG']]
+      [to [agent 'did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7']]
+      [capabilities [read]] [over '/orders'] [assurance :t1] [signature sig-daemon]]]]
+  [$authz:check $az [authz-request
+    [actor [agent 'did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7']]
+    [capability write] [slice '/orders/9'] [tenant docs]]]]
+#]]
+  [out-text [#
+[deny actor=did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7 [code cx-err:CXER4700] [reason :no-grant] [capability write] [slice /orders/9] [tenant id=docs]]
+#]]
+ ]
+
+ [case id=store-grants-004-presented-window-expires-at-the-decision-instant level=core gate=enforced
+  [tags store xsp grants authz deny expired time-bound rs-6 rs-21]
+  [; EXPIRED. A presentation attenuates a config root into a further delegation
+     that carries `[until]`. The decision is taken AT an instant, and past the
+     window it denies with [reason :expired] — the daemon feeds its own clock as
+     that instant, which is what #1606 restored; with no instant the window would
+     be vacuous. The config root is untouched by the expiry (store-auth-007). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/authz']
+[?lib 'cx-platform/authz-store']
+[?let [= $az [$authz-store:store {tenant: 'docs'}]]
+  [= $g [$authz-store:delegate $az
+    [delegation grant-1 [tenant docs]
+      [from [principal 'did:key:z6Mkgxj2R3HLtQRpPnvfvpuKEceSqf3tZHBjdmZ3fFz3JHGG']]
+      [to [agent 'did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7']]
+      [capabilities [read]] [over '/'] [assurance :t1] [signature sig-daemon]]]]
+  [= $p [$authz-store:delegate $az
+    [delegation vp-1 [tenant docs]
+      [from [agent 'did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7']]
+      [to [agent 'did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH']]
+      [capabilities [read]] [over '/'] [until 1700000000] [attenuates grant-1]
+      [assurance :t1] [signature sig-alice]]]]
+  [$authz:check $az [authz-request
+    [actor [agent 'did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH']]
+    [capability read] [slice '/orders/9'] [tenant docs] [as-of 1800000000]]]]
+#]]
+  [out-text [#
+[deny actor=did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH [code cx-err:CXER4700] [reason :expired] [capability read] [slice /orders/9] [tenant id=docs]]
+#]]
+ ]
+
+ [case id=store-grants-005-presented-escalation-compiles-nothing level=core gate=enforced
+  [tags store xsp grants authz negative escalation attenuation CXER4703 rs-6 rs-21]
+  [; ESCALATION. A presented link claiming a class its parent does not hold is a
+     FAULT at authoring, not a denial at decision time: CXER4703, and NOTHING is
+     compiled into the session's basis. Strict attenuation is what makes the
+     config root the ceiling of everything a presentation can add. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/authz']
+[?lib 'cx-platform/authz-store']
+[?let [= $az [$authz-store:store {tenant: 'docs'}]]
+  [= $g [$authz-store:delegate $az
+    [delegation grant-1 [tenant docs]
+      [from [principal 'did:key:z6Mkgxj2R3HLtQRpPnvfvpuKEceSqf3tZHBjdmZ3fFz3JHGG']]
+      [to [agent 'did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7']]
+      [capabilities [read]] [over '/'] [assurance :t1] [signature sig-daemon]]]]
+  [$authz-store:delegate $az
+    [delegation vp-1 [tenant docs]
+      [from [agent 'did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7']]
+      [to [agent 'did:key:z6Mko9hTggMwjSTEaJaPUfE6tqcy2xvU6BnNq3e3o8qVBiyH']]
+      [capabilities [write]] [over '/'] [attenuates grant-1]
+      [assurance :t1] [signature sig-alice]]]]
+#]]
+  [out-err [#
+cx-err:CXER4703
+#]]
+ ]
+
+ [case id=store-021-query-attr-axis-flat-tuple level=core
+  [tags store query mem cxpath attribute planar l97]
+  [; a trailing attribute-axis step yields the attribute VALUE (a scalar) as
+     the tuple's single child — same flat relation, scalar payload. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://flata"]] [= $h1 [$store:put-doc $s [users [user name=al] [user name=bo]]]] [$store:query $s "//user/@name"]]
+#]]
+  [out-text [#
+([result doc='sha2-256:49b5b783474fc557326738a6e15aef98585b573e195006bb24577ec9fce2b092' source='mem://flata#//user/@name' al], [result doc='sha2-256:49b5b783474fc557326738a6e15aef98585b573e195006bb24577ec9fce2b092' source='mem://flata#//user/@name' bo])
+#]]
+ ]
+
+ [; ── (C) remote byte-source backends (#91/#106/#78) — deny-by-default lane +
+    backend-status checks behind a `net` grant. The `net` capability gate is the
+    FIRST thing for every remote scheme (security.md §2): an ungranted `open`
+    yields CXER0271 and reveals nothing about backend availability. Live
+    round-trips (s3/store-wire) need real services and live in the
+    env-gated V integration tests (the env-gated per-scheme V integration tests),
+    out of this language-neutral corpus. ── ]
+
+ [case id=store-020-open-s3-cap-denied level=core
+  [tags store open remote s3 capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open "s3://bucket/prefix/"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; cx-platform-store#144: a store does not live on http(s) — the operator,
+    verbatim: "No HTTP cx store, just ability to read documents from it as
+    well as all the others". The open refuses `http://` / `https://` CXER1100
+    with NO grant (before the net gate), in either model (the document byte
+    source and the model=subtree reader are both gone); a document at an
+    http(s) address is read with cx-stdlib/io. The store service is
+    `cx-store://` (store-022). ]
+ [case id=store-144-http-is-not-a-store-location level=core
+  [tags store open location 144 http CXER1100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open "http://example.com/objects/"]
+#]]
+  [out-err [#
+cx-err:CXER1100
+#]]
+ ]
+
+ [case id=store-022-open-service-cap-denied level=core
+  [tags store open remote cx-store xsp capability CXER0271]
+  [; deny-by-default on the service wire: opening the XSP store profile
+     (THE store wire) without a net grant is refused BEFORE any dial. The
+     retired cx-store+http(s) tokens no longer name a transport (stream-4
+     S3); the live scheme is cx-store:// / cx-store+xsp://. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open "cx-store+xsp://127.0.0.1:9099/teststore/"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; cx-platform-store#144: a store does not live on sqlite. The open refuses
+    `sqlite://` CXER1100 with NO grant, in every build (the store carries no
+    sqlite backend; `-d cxstore_sqlite` is gone). Relational access to a
+    sqlite file stays `sql-open` (cx-platform-db). ]
+ [case id=store-144-sqlite-is-not-a-store-location level=core
+  [tags store open location 144 sqlite CXER1100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open "sqlite:///tmp/never-created.db"]
+#]]
+  [out-err [#
+cx-err:CXER1100
+#]]
+ ]
+
+ [; cx-platform-store#144: a store does not live on ftp. The open refuses
+    `ftp://` (and `document+ftp://`) CXER1100 with NO grant (before the net
+    gate); a file on an ftp server is read and written with cx-stdlib/io
+    (cx-platform-net's ftp carrier). ]
+ [case id=store-144-ftp-is-not-a-store-location level=core
+  [tags store open location 144 ftp CXER1100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open "document+ftp://h/dir/"]
+#]]
+  [out-err [#
+cx-err:CXER1100
+#]]
+ ]
+
+ [; cx-platform-store#144: a store does not live on ftps. The open refuses
+    `ftps://` CXER1100 with NO grant (before the net gate); a file on an ftps
+    server is read and written with cx-stdlib/io. ]
+ [case id=store-144-ftps-is-not-a-store-location level=core
+  [tags store open location 144 ftps CXER1100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open "ftps://h/dir/"]
+#]]
+  [out-err [#
+cx-err:CXER1100
+#]]
+ ]
+
+ [; cx-platform-store#144: a store does not live on sftp. The open refuses
+    `sftp://` CXER1100 with NO grant (before the net gate) in every build — the
+    store carries no SSH reader at all; a file on an sftp server is read and
+    written with cx-stdlib/io (cx-platform-net's sftp carrier). ]
+ [case id=store-144-sftp-is-not-a-store-location level=core
+  [tags store open location 144 sftp CXER1100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open "sftp://h/dir/"]
+#]]
+  [out-err [#
+cx-err:CXER1100
+#]]
+ ]
+
+ [; §B unknown-scheme dispatch (#208.3): an unrecognized backend scheme is a hard
+    CXER1100 E_STORE_UNRESOLVED_BACKEND — NOT a silent attempt and NOT a cap denial.
+    Granted `net` so this exercises SCHEME DISPATCH (the resolver rejecting an
+    unknown scheme), not the capability gate. ]
+ [case id=store-025b-open-unknown-scheme-dispatch level=core grant='net'
+  [tags store open remote unknown-scheme dispatch CXER1100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open "gopher://h/dir/"]
+#]]
+  [out-err [#
+cx-err:CXER1100
+#]]
+ ]
+
+ [; cx-platform-store#144 (the operator's decisions of 2026-12-05): a store
+    does not live on WebDAV. The open refuses `http+dav://` / `https+dav://`
+    CXER1100 with NO grant — before the net gate, so the answer is the same for
+    every caller and nothing is reached. A file there is read and written with
+    cx-stdlib/io. ]
+ [case id=store-144-webdav-is-not-a-store-location level=core
+  [tags store open location 144 webdav CXER1100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open "https+dav://h/dir/"]
+#]]
+  [out-err [#
+cx-err:CXER1100
+#]]
+ ]
+
+ [; ── (D) text doc-I/O enabling verbs (#78, the store's text doc wire) — put-doc-text / get-doc-text.
+    A CX-program store server has no ast_bin/parse-text→doc verb, so it handles
+    cxd-text bodies via these. put-doc-text canonicalizes its text (parse +
+    render-canonical) then hashes+stores, so it dedups with put-doc of the same
+    doc (one stored object). get-doc-text returns the stored canonical text, or
+    the absence channel () for a miss (never null, never an err). mem:// is
+    capability-free, so these run under the empty set. ── ]
+
+ [case id=store-026-put-doc-text-stores level=core
+  [tags store put-doc-text mem text-wire text]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $a [$store:put-doc-text $s "[doc [v 1]]"]] [$count [$store:list-docs $s]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=store-027-get-doc-text-roundtrips-to-same-hash level=core
+  [tags store put-doc-text get-doc-text mem text-wire text dedup]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h1 [$store:put-doc-text $s "[doc [v 1]]"]] [= $t [$store:get-doc-text $s $h1]] [= $h2 [$store:put-doc-text $s $t]] [$count [$store:list-docs $s]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=store-028-get-doc-text-miss-is-absence level=core
+  [tags store get-doc-text mem absence text-wire]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$count [$store:get-doc-text $s "sha2-256:0000000000000000000000000000000000000000000000000000000000000000"]]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [; store-029 (the store-handle cap-denied case) RETIRED with the retired store data plane
+    (stream-4 S3): the verb is gone — the store service wire is the XSP
+    store profile (cx-store://) with the gRPC edge. ]
+
+ [; ── the computation-identity cache (stream 5, #677 — L102/L106,
+    computation_identity.md). The [computation] record is constructed
+    IN-LANGUAGE from shipped pieces (cx:computation-id, cx:hash, store
+    addresses, cx:env, caps); the cache is an alias in the
+    computation/<addr> namespace on the EXISTING alias verbs — no new
+    store API. Admission into that namespace validates FAIL-LOUD:
+    the name must be the record Tier-1 address of a stored, well-shaped
+    record (CXER1117); the record fn must resolve to a stored def that
+    declares pure AND passes the checker, with the Tier-2 claim
+    recomputing (CXER1118); the aliased result must not be a
+    never-cacheable err class — the CXER0270-0279 runtime-environment
+    band + host-tunable CXER0153 (CXER1119). Assertions are
+    version-agnostic (no literal addresses: cx:env varies by build). ]
+
+ [case id=store-comp-001-m5-end-to-end level=core
+  [tags store computation cache m5 L102 L106 stream-5]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?def price-order scope=public pure [returns float] ($o) [* $o/qty $o/price]]
+[?let
+ [= $src '[?def price-order scope=public pure [returns float] ($o) [* $o/qty $o/price]]']
+ [= $s [$store:open 'mem://m5']]
+ [= $fsrc [$store:put-blob $s $src]]
+ [= $order [$store:put-doc-text $s '[order [qty 3] [price 4.5]]']]
+ [= $rec {computation: {fn: {code: [$cx:computation-id $src], source: $fsrc}, inputs: {order: $order}, env: [$cx:env], caps: [$caps]}}]
+ [= $rid [$store:put-doc $s $rec]]
+ [= $price [$price-order [order [qty 3] [price 4.5]]]]
+ [= $result [$store:put-doc $s [total $price]]]
+ [= $set [$store:set-alias $s [$concat 'computation/' $rid] $result]]
+ [= $hit [$store:get-alias $s [$concat 'computation/' $rid]]]
+ [= $rec2 {computation: {fn: {code: [$cx:computation-id $src], source: $fsrc}, inputs: {order: [$store:put-doc-text $s '[order [qty   3] [price   4.5]]']}, env: [$cx:env], caps: [$caps]}}]
+ [r [$eq [$cx:hash $rec] $rid]
+    [$eq $hit $result]
+    [$eq [$store:get-doc $s $hit] [total 13.5]]
+    [$eq [$cx:hash $rec2] $rid]]]
+#]]
+  [out-text [#
+[r true true true true]
+#]]
+ ]
+note: the four assertions — the record doc address IS its plain Tier-1
+note: (put-doc of canonical text = cx:hash, no computation: prefix, no
+note: new registry row); the explicit store-mediated lookup returns the
+note: bound result; the cached value reads back; and a REFORMATTED order
+note: (same canonical text) yields the SAME computation address — the
+note: M5 reformat-is-a-hit property, with zero literal addresses so the
+note: case is build-version-agnostic.
+
+ [case id=store-comp-002-impure-fn-refused level=core
+  [tags store computation cache negative impure CXER1118 L106 stream-5]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let
+ [= $src '[?def f scope=public impure [returns any] ($x) $x]']
+ [= $s [$store:open 'mem://imp']]
+ [= $fsrc [$store:put-blob $s $src]]
+ [= $in [$store:put-doc $s [v 1]]]
+ [= $rec {computation: {fn: {code: [$cx:computation-id $src], source: $fsrc}, inputs: {x: $in}, env: [$cx:env], caps: [$caps]}}]
+ [= $rid [$store:put-doc $s $rec]]
+ [= $result [$store:put-doc $s [v 1]]]
+ [$store:set-alias $s [$concat 'computation/' $rid] $result]]
+#]]
+  [out-err [#
+cx-err:CXER1118
+#]]
+ ]
+
+ [case id=store-comp-003-non-record-name-refused level=core
+  [tags store computation cache negative shape CXER1117 L106 stream-5]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let
+ [= $s [$store:open 'mem://shape']]
+ [= $doc [$store:put-doc $s [order [qty 1]]]]
+ [$store:set-alias $s [$concat 'computation/' $doc] $doc]]
+#]]
+  [out-err [#
+cx-err:CXER1117
+#]]
+ ]
+
+ [case id=store-comp-004-uncacheable-result-refused level=core
+  [tags store computation cache negative never-cached CXER1119 L106 stream-5]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?def g scope=public pure [returns any] ($x) $x]
+[?let
+ [= $src '[?def g scope=public pure [returns any] ($x) $x]']
+ [= $s [$store:open 'mem://nc']]
+ [= $fsrc [$store:put-blob $s $src]]
+ [= $in [$store:put-doc $s [v 1]]]
+ [= $rec {computation: {fn: {code: [$cx:computation-id $src], source: $fsrc}, inputs: {x: $in}, env: [$cx:env], caps: [$caps]}}]
+ [= $rid [$store:put-doc $s $rec]]
+ [; CO-2 migration: storing a bare err document is a deliberate act — the
+    setup step names it with errs=:permit so the case still reaches the
+    CXER1119 uncacheable-result refusal it exists to pin. ]
+ [= $bad [$store:put-doc-text $s "[err code='cx-err:CXER0273' message='evaluation budget exceeded']" {errs: :permit}]]
+ [$store:set-alias $s [$concat 'computation/' $rid] $bad]]
+#]]
+  [out-err [#
+cx-err:CXER1119
+#]]
+ ]
+note: budget exhaustion is input-INDEPENDENT state (the never-cached
+note: class): caching it would serve a host artifact as the computation
+note: answer. Input-dependent [err]s (divide-by-zero) remain cacheable —
+note: they are deterministic per the pure => deterministic theorem.
+
+ [case id=store-comp-005-env-axis-discriminates level=core
+  [tags store computation identity env-axis L103 stream-5]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let
+ [= $e [$cx:env]]
+ [= $mk [?fn $rt {computation: {fn: {code: 'computes-as:sha2-256:ab', source: 'sha2-256:cd'}, inputs: {x: 'sha2-256:ef'}, env: {builtins: $e/builtins, runtime: $rt, schema-dialect: '0.8'}, caps: {}}}]]
+ [r [$eq [$cx:hash [$mk '1.0.0']] [$cx:hash [$mk '1.0.0']]]
+    [$eq [$cx:hash [$mk '1.0.0']] [$cx:hash [$mk '1.0.1']]]]]
+#]]
+  [out-text [#
+[r true false]
+#]]
+ ]
+note: the patch-bump axis pinned without a rebuild: identical records
+note: hash identically; a runtime PATCH difference alone moves the
+note: address (a patch can fix a determinism bug — cold cache, never a
+note: wrong answer).
+
+ [case id=store-comp-006-field-order-irrelevant level=core
+  [tags store computation identity canonicalization map L102 stream-5]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq
+ [$cx:hash {computation: {fn: {code: 'computes-as:sha2-256:ab', source: 'sha2-256:cd'}, inputs: {x: 'sha2-256:ef'}, env: {runtime: '1.0.0'}, caps: {}}}]
+ [$cx:hash {computation: {caps: {}, env: {runtime: '1.0.0'}, inputs: {x: 'sha2-256:ef'}, fn: {source: 'sha2-256:cd', code: 'computes-as:sha2-256:ab'}}}]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+note: the L102 map-shaped-record rationale pinned: field containers are
+note: maps, self-canonicalizing under the canonical key sort — no
+note: bespoke field order to specify or drift.
+
+ [case id=store-comp-007-meta-does-not-move-id level=core
+  [tags store computation identity meta L102 stream-5 708]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let
+ [= $s [$store:open 'mem://meta']]
+ [= $plain [$store:put-doc $s [order [qty 3]]]]
+ [= $meta  [$store:put-doc $s [?meta {reviewed: true} [order [qty 3]]]]]
+ [$eq $plain $meta]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+note: meta-does-not-participate at the STORE boundary (the #708 item-1
+note: lane-1 exclusion riding into the record: a VALUE annotated [?meta]
+note: keeps its store address, so the computation address holds — the M5
+note: meta => hit negative, pinned via input-address equality. The lane-1
+note: form is the EVALUATED annotation (idh-032); a raw-text document
+note: carrying a literal [?meta …] node is data, not an annotation.
+
+
+ [# ── store-cst-001..004: the stream-7 consistency floor on store open
+       (consistency_vocabulary.md L122/L123/F5, #679/#714): declare-and-verify
+       at open-opts, the F5 linearizable-ref write discipline, and the shared
+       teaching-refusal authority. ──────────────────────────────────────── #]
+
+ [case id=store-cst-001-floor-declared-satisfied level=core gate=enforced
+  [tags store consistency floor declare-and-verify stream-7 679 L123]
+  [; the store floor: tokens the surface advertises are accepted at open,
+     echoed on the handle, and the handle behaves normally. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" {consistency: (:linearizable-ref, :read-your-writes, :monotonic-reads)}]]
+[= $h [$store:put-doc $s [doc [item "x"]]]]
+  [floor tokens=$s@consistency ok=[$store:exists $s $h]]]
+#]]
+  [out-text [#
+[floor tokens=':linearizable-ref :read-your-writes :monotonic-reads' ok=true]
+#]]
+ ]
+
+ [case id=store-cst-002-linearizable-ref-write-discipline level=core gate=enforced
+  [tags store consistency linearizable-ref F5 CXER4990 discriminator-pair stream-7 679 714]
+  [; the F5 pair on one root: an UNDECLARED handle keeps the silent LWW
+     set-alias (pre-vocabulary behavior); a declaring handle refuses
+     expect-less set-alias AND branch-force at stage write, while plain
+     branch (fast-forward guarded — the CAS discipline) stays available. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $u [$store:open "mem://"]]
+[= $h1 [$store:put-doc $u [doc [v 1]]]]
+[= $h2 [$store:put-doc $u [doc [v 2]]]]
+[= $a1 [$store:set-alias $u "head" $h1]]
+[= $a2 [$store:set-alias $u "head" $h2]]
+[= $d [$store:open-opts "mem://" {consistency: (:linearizable-ref)}]]
+[= $g1 [$store:put-doc $d [doc [v 1]]]]
+[= $b [$store:branch $d "main" $g1]]
+[= $r1 [?fallback [$store:set-alias $d "main" $g1]
+  [recover-with [refused op=set-alias code=$err/@code stage=$err/context/stage token=$err/context/token]]]]
+[= $r2 [?fallback [$store:branch-force $d "main" $g1]
+  [recover-with [refused op=branch-force code=$err/@code]]]]
+  [pair lww=[$store:get-alias $u "head"] branch-name=$b@name $r1 $r2]]
+#]]
+  [out-text [#
+[pair lww='sha2-256:34bb7bd03048150a5f9b3fc52fb264f378d71d6f03a1ac0b0bfbdab43d1dac35' branch-name=main [refused op=set-alias code=cx-err:CXER4990 stage=:write token=:linearizable-ref] [refused op=branch-force code=cx-err:CXER4990]]
+#]]
+ ]
+
+ [case id=store-cst-003-linearizable-ref-delete-refused level=core gate=enforced
+  [tags store consistency linearizable-ref delete-alias F5 CXER4990 stream-7 679 714]
+  [; ref deletion has no expect-bearing form, so a declaring handle refuses
+     it — CAS-only means CAS-only. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $d [$store:open-opts "mem://" {consistency: (:linearizable-ref)}]]
+[= $h [$store:put-doc $d [doc [v 1]]]]
+[= $b [$store:branch $d "main" $h]]
+[?fallback [$store:delete-alias $d "main"]
+  [recover-with [refused code=$err/@code stage=$err/context/stage token=$err/context/token]]]]
+#]]
+  [out-text [#
+[refused code=cx-err:CXER4990 stage=:write token=:linearizable-ref]
+#]]
+ ]
+
+ [case id=store-cst-004-teaching-refusal-shared-authority level=core gate=enforced
+  [tags store consistency exactly-once teaching-refusal CXER4990 stream-7 679 L122]
+  [; ONE vocabulary authority across surfaces: the store floor answers the
+     SAME exactly-once teaching refusal as the journal floor, naming
+     [idempotent]. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?fallback [$store:open-opts "mem://" {consistency: (:exactly-once)}]
+  [recover-with [refused code=$err/@code token=$err/context/token answer=$err/context/answer]]]
+#]]
+  [out-text [#
+[refused code=cx-err:CXER4990 token=:exactly-once answer='[idempotent]']
+#]]
+ ]
+
+ [case id=store-mig-001-batch-migration-mechanics level=core gate=enforced
+  [tags store migration modify-doc using dedup claim stream-21 693 L148 L152]
+  [; stored-doc migration = get, pure transform, put, ref advance — and
+     stores migrate in BATCH, non-destructively by construction: the
+     transform is modify-doc with a pure using-FN; the new doc gets its
+     own content address; the OLD doc remains addressable (immutable
+     substrate — nothing is overwritten, migration is always additive);
+     re-migrating the unchanged doc yields the SAME address (dedup makes
+     it free); and the migration provenance is a Lane-2 claim VALUE
+     linking new to old BY CONTENT ADDRESS — a plain stored value, never
+     store metadata, the same hash-linkage discipline the journal's
+     supersedes vocabulary uses. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://se-mig1"]]
+[= $h1 [$store:put-doc $s [order id="A-1" total=107]]]
+[= $h2 [$store:modify-doc $s $h1 [using [?fn ($d) [order id=$d@id subtotal=[- $d@total 10] tax=10]]]]]
+[= $od [$store:get-doc $s $h1]]
+[= $old-alive [= $od@total 107]]
+[= $h3 [$store:modify-doc $s $h1 [using [?fn ($d) [order id=$d@id subtotal=[- $d@total 10] tax=10]]]]]
+[= $claim [migrated-from hash=$h1 to=$h2]]
+[= $ch [$store:put-doc $s $claim]]
+[= $back [$store:get-doc $s $ch]]
+  [probe distinct=[!= $h1 $h2] old-alive=$old-alive dedup=[= $h2 $h3] claim-links=[= $back@hash $h1]]]
+#]]
+  [out-text [#
+[probe distinct=true old-alive=true dedup=true claim-links=true]
+#]]
+ ]
+
+ [; ── stream 20 (#692, erasure_compliance §3/§4): the reserved subject
+    vocabulary on the write surface. A payload carrying subject= MUST carry a
+    ≥128-bit CSPRNG nonce= (the digest-oracle defense) — missing/short/derived
+    = CXER4619, never a warning (audit C7: dedup/parity witnesses alone pass
+    for nonce=1). Custody is fail-closed: a plaintext store refuses a subject
+    declaration it could never crypto-shred (CXER1144). The sealed round-trip
+    + shred + rotation-balance behavior is pinned at the V layer
+    (store_subject_test.v) — it needs env KEK custody.]
+
+ [case id=store-subject-001-nonce-required level=core gate=enforced
+  [tags store erasure subject nonce CXER4619]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:put-doc $s [order subject="did:ex:dana" [item "x"]]]]
+#]]
+  [out-err [#
+cx-err:CXER4619
+#]]
+ ]
+
+ [case id=store-subject-002-short-nonce-refused level=core gate=enforced
+  [tags store erasure subject nonce CXER4619]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:put-doc $s [order subject="did:ex:dana" nonce="1" [item "x"]]]]
+#]]
+  [out-err [#
+cx-err:CXER4619
+#]]
+ ]
+
+ [case id=store-subject-003-derived-nonce-refused level=core gate=enforced
+  [tags store erasure subject nonce CXER4619]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:put-doc $s [order subject="did:ex:dana-8f2c1a90" nonce="did:ex:dana-8f2c1a90" [item "x"]]]]
+#]]
+  [out-err [#
+cx-err:CXER4619
+#]]
+ ]
+
+ [case id=store-subject-004-plaintext-unsupported level=core gate=enforced
+  [tags store erasure subject custody CXER1144]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:put-doc $s [order subject="did:ex:dana" nonce="f3a9c2e77b104d5c8e6f0a1b2c3d4e5f" [item "x"]]]]
+#]]
+  [out-err [#
+cx-err:CXER1144
+#]]
+ ]
+
+ [; CO-2 975: the err-at-boundary rule — a store document write is an
+    externalizing effect; an err element at any depth refuses CXER0275
+    unless the effect form carries errs=:permit. commands_effects §7.5. ]
+
+ [case id=store-err-boundary-001-put-doc-nested-err-refuses level=core gate=enforced
+  [tags store err-boundary CXER0275 975]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]]
+      [= $rows ([row [v 2.5]], [err code=cx-err:CXER0100 message="a refusal at rest"], [row [v 4.5]])]
+  [$store:put-doc $s [report [count [$count $rows]] [?splice $rows]]]]
+#]]
+  [out-err [#
+cx-err:CXER0275
+#]]
+ ]
+
+ [case id=store-err-boundary-002-put-doc-permit-externalizes level=core gate=enforced
+  [tags store err-boundary permit 975]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]]
+      [= $h [$store:put-doc $s [report [err code=cx-err:CXER0100 message="stored deliberately"]] {errs: :permit}]]
+  [$store:get-doc $s $h]]
+#]]
+  [out-text [#
+[report [err code=cx-err:CXER0100 message='stored deliberately']]
+#]]
+ ]
+
+ [case id=store-err-boundary-003-modify-action-err-refuses level=core gate=enforced
+  [tags store err-boundary modify CXER0275 975]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]]
+      [= $h [$store:put-doc $s [doc [item "x"]]]]
+  [$store:modify-doc $s $h [append [err code=cx-err:CXER0100 message="injected"]]]]
+#]]
+  [out-err [#
+cx-err:CXER0275
+#]]
+ ]
+
+ [case id=store-err-boundary-004-err-stays-a-value-in-process level=core gate=enforced
+  [tags store err-boundary regression collection-literal 975]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $rows ([row [v 2.5]], [err code=cx-err:CXER0100 message="a value, in process"], [row [v 4.5]])]
+  [summary [n [$count $rows]] [first-err-code [?for [in $e $rows] [where [?match $e [case [err] true] [else false]]] [yield [$concat "" $e@code]]]]]]
+#]]
+  [out-text [#
+[summary [n 3] [first-err-code cx-err:CXER0100]]
+#]]
+ ]
+
+ [case id=store-operand-fault-001-wrong-kind-operand-is-not-a-name-miss level=core gate=enforced
+  [tags store operand-fault else regression 1192]
+  [; A Ring-2 verb handed a wrong-kind operand is an OPERAND fault (CXER0100,
+     E_ARG), never a name miss: `[?else]` propagates only CXER0136 E_NO_CALLABLE
+     (RULED 1192-a), so the absent-alias default idiom keeps defaulting and a
+     genuinely misspelled verb keeps propagating. Before this, store's argument
+     readers bailed with a bare none and the chain reported the verb as missing. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store' as=store]
+[?let [= $st [$store:open "mem://"]]
+      [= $h [$store:get-alias $st 'missing']]
+  [probe [defaulted [?else [$store:get-doc $st $h] '0']]
+         [code [?fallback [$store:get-doc $st $h] [recover-with [$string $err/@code]]]]
+         [miss [?fallback [$store:get-dco $st 'x'] [recover-with [$string $err/@code]]]]]]
+#]]
+  [out-text [#
+[probe [defaulted '0'] [code cx-err:CXER0100] [miss cx-err:CXER0136]]
+#]]
+ ]
+
+ [case id=store-042-spend-ledger-records-both-windows level=core
+  [tags store spend ledger window tenant RS-6 1591]
+  [; RULED: RS-6 (#1589, #1591 item 9). The spend ledger the connector kit
+     native half used to hold: one call is recorded against BOTH windows — the
+     vendor window (the empty tenant) and the tenant window — because a call must pass
+     both, and the two are never conflated. The ledger DECIDES nothing: it
+     answers the instants in one window and the arithmetic over them belongs to the
+     caller. The binding id is opaque here — this ledger mints none. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $one [$store-spend-record 990042 "gw" "t1" "2026-11-22T10:00:00Z"]]
+      [= $two [$store-spend-record 990042 "gw" "t1" "2026-11-22T10:00:30Z"]]
+      [= $other [$store-spend-record 990042 "gw" "t2" "2026-11-22T10:00:45Z"]]
+  [probe
+    [record $one]
+    [vendor-window [$store-spend-window 990042 "gw" ""]]
+    [tenant-window [$store-spend-window 990042 "gw" "t1"]]
+    [other-tenant [$store-spend-window 990042 "gw" "t2"]]
+    [another-gateway [$store-spend-window 990042 "other" ""]]]]
+#]]
+  [out-text [#
+[probe [record null] [vendor-window [ledger [at '2026-11-22T10:00:00Z'] [at '2026-11-22T10:00:30Z'] [at '2026-11-22T10:00:45Z']]] [tenant-window [ledger [at '2026-11-22T10:00:00Z'] [at '2026-11-22T10:00:30Z']]] [other-tenant [ledger [at '2026-11-22T10:00:45Z']]] [another-gateway [ledger]]]
+#]]
+ ]
+
+ [case id=store-043-spend-ledger-release-drops-one-binding level=core
+  [tags store spend ledger release idempotent RS-6 1591]
+  [; Releasing a binding drops its own windows and no other, and releasing a
+     binding that holds none is null, never an error. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $a [$store-spend-record 990043 "gw" "t1" "2026-11-22T10:00:00Z"]]
+      [= $b [$store-spend-record 990143 "gw" "t1" "2026-11-22T10:00:00Z"]]
+      [= $rel [$store-spend-release 990043]]
+      [= $again [$store-spend-release 990043]]
+  [probe
+    [release $rel]
+    [release-again $again]
+    [released [$store-spend-window 990043 "gw" "t1"]]
+    [untouched [$store-spend-window 990143 "gw" "t1"]]]]
+#]]
+  [out-text [#
+[probe [release null] [release-again null] [released [ledger]] [untouched [ledger [at '2026-11-22T10:00:00Z']]]]
+#]]
+ ]
+
+ [case id=store-044-cap-guard-admits-a-granted-capability grant='net read' level=core
+  [tags store cap-guard capability admission RS-6 1591]
+  [; RULED: RS-6. The capability check at the effect point, taken BEFORE the
+     caller plans, builds or dials anything and BEFORE pack availability, so
+     "may I take this effect" never varies with which packs a build included.
+     A granted capability answers null and the effect proceeds. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[probe [net [$store-cap-guard "net" "connector:acme/list-contacts"]]
+       [read [$store-cap-guard "read" "connector:acme/import"]]]
+#]]
+  [out-text [#
+[probe [net null] [read null]]
+#]]
+ ]
+
+ [case id=store-045-cap-guard-denies-an-ungranted-capability level=core
+  [tags store cap-guard capability denial CXER0271 RS-6 1591]
+  [; The deny lane pins the CXER0271 contract and nothing else: the denial is
+     the ENGINE code and not of this module, so it reaches a caller as the
+     bare code and never as a wrapped one. The runner grades this case under
+     the EMPTY capability set. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$store-cap-guard "net" "connector:acme/list-contacts"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=store-046-planar-query-authz-handle-survives-the-sandbox level=core grant='eval'
+  [tags store query planar quoted authz sandbox env-reset l99 1665]
+  [; cx-private#1665: a permitted quoted query EXECUTES in the L99 sandbox, and
+     the sandbox was built by the PROGRAM constructor, whose per-program resets
+     closed the caller's open [authz-store] handle — the second, identical
+     query was refused CXER4711. A sandbox construction is not a program start
+     (new_sandbox_env): both queries answer. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/authz-store']
+[?let [= $s [$store:open "mem://pq46"]]
+  [= $h [$store:put-doc $s [order id=1]]]
+  [= $az [$authz-store:store {tenant: 'acme'}]]
+  [= $d [$authz-store:delegate $az
+    [delegation d-q1 [tenant acme] [from [principal dana]] [to [agent q-runner]]
+      [capabilities [read]] [over '//order'] [assurance :t1] [signature sig-dana]]]]
+  [= $q [?quote [?for [in $o [$store:source $s "//order"]] [yield $o]]]]
+  ([$store:query $s $q opts={authz: $az, actor: [agent q-runner], tenant: 'acme'}],
+   [$store:query $s $q opts={authz: $az, actor: [agent q-runner], tenant: 'acme'}])]
+#]]
+  [out-text [#
+(([order id=1]), ([order id=1]))
+#]]
+ ]
+
+ [; ── cx-platform/store#3: the one-writer + N-read-only-readers shape (§2.4) has
+    a URL — `?read-only=true` (§2.2's URI grammar names it) opens the root a
+    writer holds read-only, sees what the writer has flushed, and refuses a
+    write CXER1110. It was refused CXER1100 as an unknown query parameter,
+    so a second process could reach a live writer's root only through the
+    open-opts map. ── ]
+ [case id=store-uri-read-only-001-a-read-only-url-reads-a-held-root level=core grant='read write'
+  [tags store uri read-only one-writer file-backend cx-platform-store-3]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $d [$path:join [$io:temp-dir "cxstore-ro"] "s/"]]
+      [= $w [$store:open [$strings:join ("file://", $d) ""]]]
+      [= $h [$store:put-doc $w [doc [item "x"]]]]
+      [= $r [$store:open [$strings:join ("file://", $d, "?read-only=true") ""]]]
+      [= $bad [$store:open [$strings:join ("file://", $d, "?read-only=maybe") ""]]]
+  ([$store:get-doc $r $h], [$string [$store:put-doc $r [doc [item "y"]]]@code], [$string $bad@code])]
+#]]
+  [out-text [#
+([doc [item x]], 'cx-err:CXER1110', 'cx-err:CXER1100')
+#]]
+ ]
+
+ [; cx-platform-store#144: a store does not live on postgres. The open refuses
+    `postgres://` CXER1100 with NO grant, in every build, and the password in
+    the URL never reaches the message. sql-open against postgres (cx-platform-db)
+    and the store's Postgres-wire listener are untouched. ]
+ [case id=store-144-postgres-is-not-a-store-location level=core
+  [tags store open location 144 postgres CXER1100 redaction]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/strings' as=str]
+[?let [= $p [$store:open "postgres://cx:hunter2@127.0.0.1:1/cx"]]
+  ([$string $p@code], [$str:contains [$string $p@message] 'cx-platform-store#144'],
+   [$str:contains [$string $p@message] 'hunter2'])]
+#]]
+  [out-text [#
+('cx-err:CXER1100', true, false)
+#]]
+ ]
+
+ [; cx-platform-store#144: a store does not live on mysql. The open refuses
+    `mysql://` CXER1100 with NO grant, in every build, its password redacted —
+    the store's SQL-server substrate (cx-private#1814 §6, gap-030) is gone with
+    postgres and mysql. sql-open against mysql (cx-platform-db) is untouched. ]
+ [case id=store-144-mysql-is-not-a-store-location level=core
+  [tags store open location 144 mysql CXER1100 redaction]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/strings' as=str]
+[?let [= $m [$store:open "mysql://cx:hunter2@127.0.0.1:1/cx?store=a"]]
+  ([$string $m@code], [$str:contains [$string $m@message] 'cx-platform-store#144'],
+   [$str:contains [$string $m@message] 'hunter2'])]
+#]]
+  [out-text [#
+('cx-err:CXER1100', true, false)
+#]]
+ ]
+
+ [case id=store-vis-001-class-views level=core
+  [tags store mem visibility 801]
+  [desc [#
+three classes read one document: each concealed element is the bare [cx:redacted vis=<label>] marker, descendants with it (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]] [= $h [$store:put-doc $s [rec id=1 [name "a"] [note cx:vis=staff "n" [pay cx:vis=secret amount=5]] [salary cx:vis=secret 100]]]] [views [$store:get-doc $s [$concat $h "@public"]] [$store:get-doc $s [$concat $h "@staff"]] [$store:get-doc $s [$concat $h "@top"]]]]
+#]]
+  [out-text [#
+[views [rec id=1 [name a] [cx:redacted vis=staff] [cx:redacted vis=secret]] [rec id=1 [name a] [note cx:vis=staff 'n' [cx:redacted vis=secret]] [cx:redacted vis=secret]] [rec id=1 [name a] [note cx:vis=staff 'n' [pay cx:vis=secret amount=5]] [salary cx:vis=secret 100]]]
+#]]
+ ]
+
+ [case id=store-vis-002-undeclared-label-refused level=core
+  [tags store mem visibility 801 CXER1146]
+  [desc [#
+fail-closed: a write carrying a label the lattice does not declare refuses, never stored unlabeled (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]] [$store:put-doc $s [rec [salary cx:vis=board 100]]]]
+#]]
+  [out-err [#
+cx-err:CXER1146
+#]]
+ ]
+
+ [case id=store-vis-003-lattice-over-cap-refused level=core
+  [tags store mem visibility 801 CXER1147]
+  [desc [#
+the lattice is capped at 16 classes; beyond it the open refuses rather than degrades (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open-opts "mem://" [map visibility="c1=a c2=a c3=a c4=a c5=a c6=a c7=a c8=a c9=a c10=a c11=a c12=a c13=a c14=a c15=a c16=a c17=a+b"]]
+#]]
+  [out-err [#
+cx-err:CXER1147
+#]]
+ ]
+
+ [case id=store-vis-004-lattice-needs-one-top-class level=core
+  [tags store mem visibility 801 CXER1147]
+  [desc [#
+exactly one class sees every label (the top class, the one journal reader, VIS801 (a)) (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open-opts "mem://" [map visibility="public=public staff=public+staff audit=public+audit"]]
+#]]
+  [out-err [#
+cx-err:CXER1147
+#]]
+ ]
+
+ [case id=store-vis-005-class-counts level=core
+  [tags store mem visibility 801 query]
+  [desc [#
+counts over a class answer are visibility-consistent by construction: a concealed element is a marker, a path never matches it (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]]
+      [= $a [$store:put-doc $s [order id=1 [line amount=10] [line cx:vis=staff amount=20] [line cx:vis=secret amount=40]]]]
+      [= $b [$store:put-doc $s [order id=2 cx:vis=staff [line amount=1] [line cx:vis=secret amount=2]]]]
+      [= $c [$store:put-doc $s [order id=3 [line amount=100]]]]
+  [counts
+    [class name=public lines=[$count [$store:query $s "//line" opts=[map class="public"]]] orders=[$count [$store:query $s "//order" opts=[map class="public"]]]]
+    [class name=staff lines=[$count [$store:query $s "//line" opts=[map class="staff"]]] orders=[$count [$store:query $s "//order" opts=[map class="staff"]]]]
+    [class name=top lines=[$count [$store:query $s "//line" opts=[map class="top"]]] orders=[$count [$store:query $s "//order" opts=[map class="top"]]]]
+    [true-corpus lines=[$count [$store:query $s "//line"]]]]]
+#]]
+  [out-text [#
+[counts [class name=public lines=2 orders=2] [class name=staff lines=4 orders=3] [class name=top lines=6 orders=3] [true-corpus lines=6]]
+#]]
+ ]
+
+ [case id=store-vis-006-class-aggregates level=core
+  [tags store mem visibility 801 source]
+  [desc [#
+an aggregate over a class reads only what the class sees (the top class equals the true corpus) (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]]
+      [= $a [$store:put-doc $s [order id=1 [line amount=10] [line cx:vis=staff amount=20] [line cx:vis=secret amount=40]]]]
+      [= $b [$store:put-doc $s [order id=2 cx:vis=staff [line amount=1] [line cx:vis=secret amount=2]]]]
+      [= $c [$store:put-doc $s [order id=3 [line amount=100]]]]
+  [sums
+    [class name=public total=[$sum [$store:source $s "//line/@amount" opts=[map class="public"]]]]
+    [class name=staff total=[$sum [$store:source $s "//line/@amount" opts=[map class="staff"]]]]
+    [class name=top total=[$sum [$store:source $s "//line/@amount" opts=[map class="top"]]]]
+    [true-corpus total=[$sum [$store:source $s "//line/@amount"]]]]]
+#]]
+  [out-text [#
+[sums [class name=public total=110] [class name=staff total=131] [class name=top total=173] [true-corpus total=173]]
+#]]
+ ]
+
+ [case id=store-vis-007-per-class-verify level=core
+  [tags store mem visibility 801 verify]
+  [desc [#
+the per-class verify: the integrity pass plus every class view closed, concealed elements counted visibly (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]]
+      [= $a [$store:put-doc $s [order id=1 [line amount=10] [line cx:vis=staff amount=20] [line cx:vis=secret amount=40]]]]
+      [= $b [$store:put-doc $s [order id=2 cx:vis=staff [line amount=1] [line cx:vis=secret amount=2]]]]
+  [verifies [$store:verify $s opts=[map class="public"]] [$store:verify $s opts=[map class="staff"]] [$store:verify $s opts=[map class="top"]] [$store:verify $s]]]
+#]]
+  [out-text [#
+[verifies [verification valid=true docs=2 objects=7 class=public concealed=3] [verification valid=true docs=2 objects=7 class=staff concealed=2] [verification valid=true docs=2 objects=7 class=top concealed=0] [verification valid=true docs=2 objects=7]]
+#]]
+ ]
+
+ [case id=store-vis-008-unknown-class-refused level=core
+  [tags store mem visibility 801 CXER1148]
+  [desc [#
+an undeclared class refuses, never an empty view (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]] [= $h [$store:put-doc $s [rec [name "a"]]]] [$store:get-doc $s [$concat $h "@board"]]]
+#]]
+  [out-err [#
+cx-err:CXER1148
+#]]
+ ]
+
+ [case id=store-vis-009-no-lattice-class-refused level=core
+  [tags store mem visibility 801 CXER1148]
+  [desc [#
+a class asked of a store with no lattice refuses (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [rec [name "a"]]]] [$store:verify $s opts=[map class="public"]]]
+#]]
+  [out-err [#
+cx-err:CXER1148
+#]]
+ ]
+
+ [case id=store-vis-010-unconcealed-keeps-hash level=core
+  [tags store mem visibility 801]
+  [desc [#
+a document with nothing concealed projects to itself in every class (same value, same address) (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]] [= $h [$store:put-doc $s [rec [name "a"] [note cx:vis=public "p"]]]] [same [$eq [$store:get-doc $s [$concat $h "@public"]] [$store:get-doc $s $h]] [$eq [$count [$store:query $s "//rec" opts=[map class="public"]]] 1]]]
+#]]
+  [out-text [#
+[same true true]
+#]]
+ ]
+
+ [case id=store-vis-011-query-names-class-address level=core
+  [tags store mem visibility 801 query]
+  [desc [#
+a class query names each document by its class-corpus address (the projected hash), never the true hash below the class (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]] [= $h [$store:put-doc $s [rec [name "a"] [salary cx:vis=secret 100]]]] [= $q [$store:query $s "//rec" opts=[map class="public"]]] $q]
+#]]
+  [out-text [#
+([result doc='sha2-256:65e80efdd25b3d8adb8f2f37917bebffc255475c7d8b147535d8c57a64e5e841' source='mem://#//rec' [rec [name a] [cx:redacted vis=secret]]])
+#]]
+ ]
+
+ [case id=store-vis-012-class-address-resolves level=core
+  [tags store mem visibility 801 get-doc]
+  [desc [#
+a class-corpus address the handle served resolves through get-doc to the same class view (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]] [= $h [$store:put-doc $s [rec [name "a"] [salary cx:vis=secret 100]]]] [= $q [$store:query $s "//rec" opts=[map class="public"]]] [= $r [$store:get-doc $s [$concat $h "@public"]]] [= $ph [$store:get-doc $s "sha2-256:65e80efdd25b3d8adb8f2f37917bebffc255475c7d8b147535d8c57a64e5e841"]] [same [$eq $ph $r]]]
+#]]
+  [out-text [#
+[same true]
+#]]
+ ]
+
+ [case id=store-vis-013-marker-write-back-refused level=core
+  [tags store mem visibility 801 E210]
+  [desc [#
+the marker is the store image, never authored: writing a class view back refuses E210 (VIS801-2 = (a)) (store.md §6.7, cx-private#801 slice 1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]] [= $h [$store:put-doc $s [rec [name "a"] [salary cx:vis=secret 100]]]] [= $v [$store:get-doc $s [$concat $h "@public"]]] [$store:put-doc $s $v]]
+#]]
+  [out-err [#
+cx-err:E210
+#]]
+ ]
+
+ [case id=store-vis-014-hash-links-rewritten-in-class level=core
+  [tags store mem visibility 801 1939]
+  [desc [#
+a class view rewrites the content address of a stored document it carries to that document's class address — each class is a closed hash world, a true hash below the class never appears in it; the top class reads the true link (store.md §6.7 slice 2, cx-private#1939).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public top=public+secret"]]] [= $a [$store:put-doc $s [rec [name "a"] [salary cx:vis=secret 100]]]] [= $b [$store:put-doc $s [idx [to $a]]]] [read $a [$store:get-doc $s [$concat $b "@public"]] [$store:get-doc $s [$concat $b "@top"]] [$store:get-doc $s [$concat $a "@public"]]]]
+#]]
+  [out-text [#
+[read 'sha2-256:39f419c1a9681cf02f720e52ad7a6e1139a298e0d5db7b271b9c8009a8c88abb' [idx [to sha2-256:65e80efdd25b3d8adb8f2f37917bebffc255475c7d8b147535d8c57a64e5e841]] [idx [to sha2-256:39f419c1a9681cf02f720e52ad7a6e1139a298e0d5db7b271b9c8009a8c88abb]] [rec [name a] [cx:redacted vis=secret]]]
+#]]
+ ]
+
+ [case id=store-vis-015-class-query-and-verify-in-class level=core
+  [tags store mem visibility 801 1939 verify]
+  [desc [#
+a class query walks link-rewritten views: below the top a result names the document's class address and carries its links' class addresses, the top class reads the true ones, and the per-class verify of the corpus stays valid (store.md §6.7 slice 2, cx-private#1939).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public top=public+secret"]]] [= $a [$store:put-doc $s [rec [name "a"] [salary cx:vis=secret 100]]]] [= $b [$store:put-doc $s [idx [to $a]]]] [read [?splice [$store:query $s "//to" opts=[map class="public"]]] [?splice [$store:query $s "//to" opts=[map class="top"]]] [$store:verify $s opts=[map class="public"]]]]
+#]]
+  [out-text [#
+[read [result doc='sha2-256:37f6cf6345c7845e536a7c4c2a573744094aaddf9206921ea89abf79bc6f8869' source='mem://#//to' [to sha2-256:65e80efdd25b3d8adb8f2f37917bebffc255475c7d8b147535d8c57a64e5e841]] [result doc=sha2-256:e467891c949d7b715175911793b553a84d3471a384ac8955b219b2b7735cf786 source='mem://#//to' [to sha2-256:39f419c1a9681cf02f720e52ad7a6e1139a298e0d5db7b271b9c8009a8c88abb]] [verification valid=true docs=2 objects=6 class=public concealed=1]]
+#]]
+ ]
+
+ [case id=store-vis-016-wire-classes-served-to-bound-principals level=core grant='net=127.0.0.1'
+  [tags store mem visibility 1939 store-wire serve-local counts verify]
+  [desc [#
+a 3-class corpus served through the store wire to principals bound to each class (serve-local: an unbound principal, staff, top): each principal's docs/lines/amounts equal the embedded class answers of slice 1, and the corpus each one receives (a fetch over its session) verifies (store.md §6.7 slice 2, cx-private#1939).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]]
+      [= $o1 [$store:put-doc $s [order [line [sku a]] [line cx:vis=staff [sku b]] [pay cx:vis=secret [amount 914]]]]]
+      [= $o2 [$store:put-doc $s [order [line [sku d]] [line cx:vis=staff [sku e]] [line cx:vis=staff [sku f]]]]]
+      [= $u [$store:serve-local $s [map anon="" staff="staff" top="top"]]]
+      [= $pa [$store:open-opts $u [$store:principal-opts $u "anon"]]]
+      [= $ps [$store:open-opts $u [$store:principal-opts $u "staff"]]]
+      [= $pt [$store:open-opts $u [$store:principal-opts $u "top"]]]
+      [= $ra [$store:open "mem://"]] [= $fa [$store:fetch $ra $pa]]
+      [= $rs [$store:open "mem://"]] [= $fs [$store:fetch $rs $ps]]
+      [= $rt [$store:open "mem://"]] [= $ft [$store:fetch $rt $pt]]
+  [read
+    [wire class=anon docs=[$count [$store:list-docs $pa]] lines=[$count [$store:query $pa "//line"]] amounts=[$count [$store:query $pa "//amount"]] [$store:verify $ra]]
+    [wire class=staff docs=[$count [$store:list-docs $ps]] lines=[$count [$store:query $ps "//line"]] amounts=[$count [$store:query $ps "//amount"]] [$store:verify $rs]]
+    [wire class=top docs=[$count [$store:list-docs $pt]] lines=[$count [$store:query $pt "//line"]] amounts=[$count [$store:query $pt "//amount"]] [$store:verify $rt]]
+    [embedded class=public lines=[$count [$store:query $s "//line" opts=[map class="public"]]] amounts=[$count [$store:query $s "//amount" opts=[map class="public"]]]]
+    [embedded class=staff lines=[$count [$store:query $s "//line" opts=[map class="staff"]]] amounts=[$count [$store:query $s "//amount" opts=[map class="staff"]]]]
+    [embedded class=top lines=[$count [$store:query $s "//line" opts=[map class="top"]]] amounts=[$count [$store:query $s "//amount" opts=[map class="top"]]]]]]
+#]]
+  [out-text [#
+[read [wire class=anon docs=2 lines=2 amounts=0 [verification valid=true docs=2 objects=8]] [wire class=staff docs=2 lines=5 amounts=0 [verification valid=true docs=2 objects=13]] [wire class=top docs=2 lines=5 amounts=1 [verification valid=true docs=2 objects=14]] [embedded class=public lines=2 amounts=0] [embedded class=staff lines=5 amounts=0] [embedded class=top lines=5 amounts=1]]
+#]]
+ ]
+
+ [case id=store-vis-017-wire-unbound-principal-reads-the-bottom-class level=core grant='net=127.0.0.1'
+  [tags store mem visibility 1939 store-wire serve-local unbound]
+  [desc [#
+a principal no grant binds to a class (vis= absent) reads the BOTTOM class through the store wire: its docs are exactly the embedded public views, by the same class addresses (store.md §6.7 slice 2, cx-private#1939).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]]
+      [= $a [$store:put-doc $s [memo [title q3] [pay cx:vis=secret [amount 914]] [plan cx:vis=staff [step one]]]]]
+      [= $u [$store:serve-local $s [map anon=""]]]
+      [= $pa [$store:open-opts $u [$store:principal-opts $u "anon"]]]
+      [= $ls [$store:list-docs $pa]]
+  [read [?splice [?for [in $h $ls] [yield [$store:get-doc $pa $h]]]]
+        [same [$eq [$store:get-doc $pa [$first $ls]] [$store:get-doc $s [$concat $a "@public"]]]]
+        [true-hash-served [$store:exists $pa $a]]]]
+#]]
+  [out-text [#
+[read [memo [title q3] [cx:redacted vis=secret] [cx:redacted vis=staff]] [same true] [true-hash-served false]]
+#]]
+ ]
+
+ [case id=store-vis-018-wire-class-above-binding-refused level=core grant='net=127.0.0.1'
+  [tags store mem visibility 1939 store-wire serve-local CXER1149]
+  [desc [#
+a principal bound to staff asking the top class through the store wire is refused CXER1149 E_STORE_VIS_ABOVE_BINDING by the server — never answered from the true corpus (store.md §6.7 slice 2, cx-private#1939).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]]
+      [= $a [$store:put-doc $s [memo [pay cx:vis=secret [amount 914]]]]]
+      [= $u [$store:serve-local $s [map staff="staff"]]]
+      [= $ps [$store:open-opts $u [$store:principal-opts $u "staff"]]]
+  [$store:query $ps "//memo" opts=[map class="top"]]]
+#]]
+  [out-err [#
+cx-err:CXER1149
+#]]
+ ]
+
+ [case id=store-vis-019-wire-class-peer-sync-closed level=core grant='net=127.0.0.1'
+  [tags store mem visibility 1939 store-wire serve-local sync fetch verify]
+  [desc [#
+a class-C peer sync (a fetch over a public-bound session) yields a replica that verifies as a closed, hash-consistent corpus and holds no true hash below C: a concealing doc and the doc that links to it arrive only by their class addresses, the link resolves inside the replica, and no concealed value arrives (store.md §6.7 slice 2, cx-private#1939).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]]
+      [= $a [$store:put-doc $s [memo [title q3] [pay cx:vis=secret [amount 914]]]]]
+      [= $b [$store:put-doc $s [index [entry to=$a]]]]
+      [= $u [$store:serve-local $s [map anon=""]]]
+      [= $pa [$store:open-opts $u [$store:principal-opts $u "anon"]]]
+      [= $r [$store:open "mem://"]]
+      [= $f [$store:fetch $r $pa]]
+  [read $f [$store:verify $r]
+        [true-a [$store:exists $r $a]] [true-b [$store:exists $r $b]]
+        [amounts [$count [$store:query $r "//amount"]]]
+        [?splice [?for [in $h [$store:list-docs $r]] [yield [$store:get-doc $r $h]]]]]]
+#]]
+  [out-text [#
+[read [fetch-result objects=5 refs=2 [heads [stream name=docs pos=2]]] [verification valid=true docs=2 objects=5] [true-a false] [true-b false] [amounts 0] [memo [title q3] [cx:redacted vis=secret]] [index [entry to='sha2-256:080ec8c5159e58ea8306a35df7f8fb330268c4991ffddee930fbda42a55b75a1']]]
+#]]
+ ]
+
+ [case id=store-vis-020-wire-log-answers-by-class-address level=core grant='net=127.0.0.1'
+  [tags store mem visibility 1939 store-wire serve-local log]
+  [desc [#
+below the top class the per-epoch history answers by reference at the class: each epoch of a public-bound principal's log names a class address, never the true hash of a concealing doc, while the top-bound principal's log names the true one (store.md §6.7 slice 2, cx-private#1939).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]]
+      [= $a [$store:put-doc $s [memo [title q3] [pay cx:vis=secret [amount 914]]]]]
+      [= $u [$store:serve-local $s [map anon="" top="top"]]]
+      [= $pa [$store:open-opts $u [$store:principal-opts $u "anon"]]]
+      [= $pt [$store:open-opts $u [$store:principal-opts $u "top"]]]
+  [read [anon [?splice [$store:log $pa]]]
+        [top [?splice [$store:log $pt]]]
+        [true-hash $a]]]
+#]]
+  [out-text [#
+[read [anon [ref epoch=0 plane=docs kind=insert pos=1 key='sha2-256:080ec8c5159e58ea8306a35df7f8fb330268c4991ffddee930fbda42a55b75a1' root='95c5f66044b0fbfb4f5c9bcd1e10f91cf2822293c427ed369c25e257b8d5b611']] [top [ref epoch=0 plane=docs kind=insert key='sha2-256:52a07510fee374ff5abcf8d98b90a553c0b0cb5892ac8ff3329072e1a9a2a9d3' pos=1 root=a026634cd66b75610b4e9b45528afc1b5342880a3506c6122b1b0c3fa1600473]] [true-hash sha2-256:52a07510fee374ff5abcf8d98b90a553c0b0cb5892ac8ff3329072e1a9a2a9d3]]
+#]]
+ ]
+
+ [case id=store-vis-021-wire-journal-refused-below-the-top level=core grant='net=127.0.0.1'
+  [tags store mem visibility 1939 store-wire serve-local journal CXER1149]
+  [desc [#
+a journal read from a non-top class through the store wire refuses CXER1149 with the journal diagnostic (VIS801 (a): the journal is top-class only) — never an empty or partial journal (store.md §6.7 slice 2, cx-private#1939).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public staff=public+staff top=public+staff+secret"]]]
+      [= $u [$store:serve-local $s [map anon="" top="top"]]]
+      [= $jt [$journal:open $u "acme" [$store:principal-opts $u "top"]]]
+      [= $e1 [$journal:append $jt [do :a] {actor: "did:key:test", authority: "t-1"}]]
+      [= $ja [$journal:open $u "acme" [$store:principal-opts $u "anon"]]]
+  [$journal:read $ja 1]]
+#]]
+  [out-err [#
+cx-err:CXER1149
+#]]
+ ]
+
+ [case id=store-dur-001-named-levels-commit level=core
+  [tags store mem durability W1-DUR 784]
+  [desc [#
+W1-DUR (store.md §10.1): the open's `durability` names the store's default level and a put-doc's `durability` opt names its own; every level commits and reads back (the flush each makes is the V test's, store_durability_test.v).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map durability="none"]]] [= $a [$store:put-doc $s [like i="1"]]] [= $b [$store:put-doc $s [like i="2"] {durability: "barrier"}]] [= $c [$store:put-doc $s [like i="3"] {durability: "full"}]] [read [$store:get-doc $s $a] [$store:get-doc $s $b] [$store:get-doc $s $c]]]
+#]]
+  [out-text [#
+[read [like i='1'] [like i='2'] [like i='3']]
+#]]
+ ]
+
+ [case id=store-dur-002-open-level-unknown-refused level=core
+  [tags store mem durability W1-DUR 784 CXER1100]
+  [desc [#
+W1-DUR: an open whose `durability` names no level refuses CXER1100 — a misspelt level never silently weakens a commit (store.md §10.1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[$store:open-opts "mem://" [map durability="sometimes"]]
+#]]
+  [out-err [#
+cx-err:CXER1100
+#]]
+ ]
+
+ [case id=store-dur-003-commit-level-unknown-refused level=core
+  [tags store mem durability W1-DUR 784 CXER1100]
+  [desc [#
+W1-DUR: a put-doc whose `durability` opt names no level refuses CXER1100 before it stages (store.md §10.1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [$store:put-doc $s [like i="1"] {durability: "mostly"}]]
+#]]
+  [out-err [#
+cx-err:CXER1100
+#]]
+ ]
+
+ [case id=store-vis-022-serve-local-fn-doc-example level=core grant='net=127.0.0.1'
+  [tags store mem visibility 1939 store-wire serve-local fn-doc]
+  [; the serve-local fn-doc example, byte-verbatim (guide-check backing). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" [map visibility="public=public top=public+secret"]]] [= $u [$store:serve-local $s [map anon="" top="top"]]] [$str-starts-with $u "cx-store+xsp://127.0.0.1:"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-vis-023-principal-opts-fn-doc-example level=core grant='net=127.0.0.1'
+  [tags store mem visibility 1939 store-wire principal-opts fn-doc CXER1131 negative]
+  [; the principal-opts fn-doc example, byte-verbatim (guide-check backing): a name serve-local did not mint is refused. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $u [$store:serve-local $s [map a=""]]] [$store:principal-opts $u "b"]]
+#]]
+  [out-err [#
+cx-err:CXER1131
+#]]
+ ]
+
+ [case id=store-047-put-docs-aliases-fn-doc-example level=core
+  [tags store mem put-docs aliases get-alias fn-doc]
+  [; the put-docs fn-doc example, byte-verbatim (guide-check backing): one commit of two documents, aliases= naming each; the second alias reads the second document. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $hs [$store:put-docs $s ([doc [item "a"]], [doc [item "b"]]) {aliases: ("first", "second")}]] [$store:get-doc $s [$store:get-alias $s "second"]]]
+#]]
+  [out-text [#
+[doc [item b]]
+#]]
+ ]
+
+ [case id=store-geo-001-quoted-query-construction level=core grant='eval net=127.0.0.1'
+  [tags store query planar quoted geo remote serve-local cx-core-code-238]
+  [desc [#
+the geo.md §3.1 construction: point, bbox, polygon, polygon-with-holes — called inside a quoted store query: the relation equals the same comprehension evaluated in memory (local=), and the same quoted query on a remote handle through the store wire (remote=); the rows shown are the in-memory answer. The sandbox activates the pure geo module under its default name (store.md §6.2, cx-core-code#238).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/geo']
+[?let [= $s [$store:open "mem://"]]
+      [= $h [$store:put-doc $s [places [place name=sf lat=37.7749 lon=-122.4194] [place name=ny lat=40.7128 lon=-74.006]]]]
+      [= $m [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [yield [r n=$p@name $a
+       [$geo:bbox ([$geo:point 30.0 -125.0], [$geo:point 41.0 -70.0])]
+       [$geo:polygon ($a, [$geo:point 34.0522 -118.2437], [$geo:point 36.0 -100.0])]
+       [$geo:polygon-with-holes ($a, [$geo:point 0.0 0.0], [$geo:point 0.0 10.0], $a) (([$geo:point 2.0 2.0], [$geo:point 4.0 2.0], [$geo:point 2.0 4.0], [$geo:point 2.0 2.0]),)]]]]]
+      [= $u [$store:serve-local $s [map anon=""]]]
+      [= $r [$store:open-opts $u [$store:principal-opts $u "anon"]]]
+      [= $q [$store:query $s [?quote [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [yield [r n=$p@name $a
+       [$geo:bbox ([$geo:point 30.0 -125.0], [$geo:point 41.0 -70.0])]
+       [$geo:polygon ($a, [$geo:point 34.0522 -118.2437], [$geo:point 36.0 -100.0])]
+       [$geo:polygon-with-holes ($a, [$geo:point 0.0 0.0], [$geo:point 0.0 10.0], $a) (([$geo:point 2.0 2.0], [$geo:point 4.0 2.0], [$geo:point 2.0 4.0], [$geo:point 2.0 2.0]),)]]]]]]]
+      [= $w [$store:query $r [?quote [?for [in $p [$store:source $r "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [yield [r n=$p@name $a
+       [$geo:bbox ([$geo:point 30.0 -125.0], [$geo:point 41.0 -70.0])]
+       [$geo:polygon ($a, [$geo:point 34.0522 -118.2437], [$geo:point 36.0 -100.0])]
+       [$geo:polygon-with-holes ($a, [$geo:point 0.0 0.0], [$geo:point 0.0 10.0], $a) (([$geo:point 2.0 2.0], [$geo:point 4.0 2.0], [$geo:point 2.0 4.0], [$geo:point 2.0 2.0]),)]]]]]]]
+  [probe local=[$cx:equal $q ([?splice $m])] remote=[$cx:equal $w ([?splice $m])] [?splice $q]]]
+#]]
+  [out-text [#
+[probe local=true remote=true [r n=sf [point [lat 3.77749e1] [lon -1.224194e2]] [bbox [min-lat 3.0e1] [max-lat 4.1e1] [min-lon -1.25e2] [max-lon -7.0e1]] [polygon [ring [point [lat 3.77749e1] [lon -1.224194e2]] [point [lat 3.40522e1] [lon -1.182437e2]] [point [lat 3.6e1] [lon -1.0e2]] [point [lat 3.77749e1] [lon -1.224194e2]]]] [polygon [ring [point [lat 3.77749e1] [lon -1.224194e2]] [point [lat 0.0e0] [lon 0.0e0]] [point [lat 0.0e0] [lon 1.0e1]] [point [lat 3.77749e1] [lon -1.224194e2]]] [hole [point [lat 2.0e0] [lon 2.0e0]] [point [lat 4.0e0] [lon 2.0e0]] [point [lat 2.0e0] [lon 4.0e0]] [point [lat 2.0e0] [lon 2.0e0]]]]] [r n=ny [point [lat 4.07128e1] [lon -7.4006e1]] [bbox [min-lat 3.0e1] [max-lat 4.1e1] [min-lon -1.25e2] [max-lon -7.0e1]] [polygon [ring [point [lat 4.07128e1] [lon -7.4006e1]] [point [lat 3.40522e1] [lon -1.182437e2]] [point [lat 3.6e1] [lon -1.0e2]] [point [lat 4.07128e1] [lon -7.4006e1]]]] [polygon [ring [point [lat 4.07128e1] [lon -7.4006e1]] [point [lat 0.0e0] [lon 0.0e0]] [point [lat 0.0e0] [lon 1.0e1]] [point [lat 4.07128e1] [lon -7.4006e1]]] [hole [point [lat 2.0e0] [lon 2.0e0]] [point [lat 4.0e0] [lon 2.0e0]] [point [lat 2.0e0] [lon 4.0e0]] [point [lat 2.0e0] [lon 2.0e0]]]]]]
+#]]
+ ]
+
+ [case id=store-geo-002-quoted-query-distance-bearing level=core grant='eval net=127.0.0.1'
+  [tags store query planar quoted geo remote serve-local cx-core-code-238]
+  [desc [#
+the geo.md §3.2 distance and bearing: distance, distance-vincenty, bearing, destination — called inside a quoted store query: the relation equals the same comprehension evaluated in memory (local=), and the same quoted query on a remote handle through the store wire (remote=); the rows shown are the in-memory answer. The sandbox activates the pure geo module under its default name (store.md §6.2, cx-core-code#238).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/geo']
+[?let [= $s [$store:open "mem://"]]
+      [= $h [$store:put-doc $s [places [place name=sf lat=37.7749 lon=-122.4194] [place name=ny lat=40.7128 lon=-74.006]]]]
+      [= $m [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [= $la [$geo:point 34.0522 -118.2437]]
+     [yield [r n=$p@name
+       [$geo:distance $a $la "km"]
+       [$geo:distance-vincenty $a $la "km"]
+       [$geo:bearing $a $la]
+       [$geo:destination $a 90.0 100.0 "km"]]]]]
+      [= $u [$store:serve-local $s [map anon=""]]]
+      [= $r [$store:open-opts $u [$store:principal-opts $u "anon"]]]
+      [= $q [$store:query $s [?quote [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [= $la [$geo:point 34.0522 -118.2437]]
+     [yield [r n=$p@name
+       [$geo:distance $a $la "km"]
+       [$geo:distance-vincenty $a $la "km"]
+       [$geo:bearing $a $la]
+       [$geo:destination $a 90.0 100.0 "km"]]]]]]]
+      [= $w [$store:query $r [?quote [?for [in $p [$store:source $r "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [= $la [$geo:point 34.0522 -118.2437]]
+     [yield [r n=$p@name
+       [$geo:distance $a $la "km"]
+       [$geo:distance-vincenty $a $la "km"]
+       [$geo:bearing $a $la]
+       [$geo:destination $a 90.0 100.0 "km"]]]]]]]
+  [probe local=[$cx:equal $q ([?splice $m])] remote=[$cx:equal $w ([?splice $m])] [?splice $q]]]
+#]]
+  [out-text [#
+[probe local=true remote=true [r n=sf 5.591213493517868e2 5.590423365044102e2 1.365029105734901e2 [point [lat 3.7769430587594044e1] [lon -1.2128168574338915e2]]] [r n=ny 3.935751690893985e3 3.944422231512696e3 2.736871323393308e2 [point [lat 4.070672689596785e1] [lon -7.281961587893713e1]]]]
+#]]
+ ]
+
+ [case id=store-geo-003-quoted-query-bbox-operations level=core grant='eval net=127.0.0.1'
+  [tags store query planar quoted geo remote serve-local cx-core-code-238]
+  [desc [#
+the geo.md §3.3 bounding-box operations: bbox-of, bbox-of-polygon, within-bbox, bbox-intersects, bbox-area, bbox-expand, bbox-center — called inside a quoted store query: the relation equals the same comprehension evaluated in memory (local=), and the same quoted query on a remote handle through the store wire (remote=); the rows shown are the in-memory answer. The sandbox activates the pure geo module under its default name (store.md §6.2, cx-core-code#238).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/geo']
+[?let [= $s [$store:open "mem://"]]
+      [= $h [$store:put-doc $s [places [place name=sf lat=37.7749 lon=-122.4194] [place name=ny lat=40.7128 lon=-74.006]]]]
+      [= $m [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [= $la [$geo:point 34.0522 -118.2437]]
+     [= $bb [$geo:bbox ([$geo:point 30.0 -125.0], [$geo:point 39.0 -110.0])]]
+     [yield [r n=$p@name
+       [$geo:bbox-of ($a, $la)]
+       [$geo:bbox-of-polygon [$geo:polygon ($a, $la, [$geo:point 36.0 -100.0])]]
+       [$geo:within-bbox $a $bb]
+       [$geo:bbox-intersects [$geo:bbox-of ($a, $la)] $bb]
+       [$geo:bbox-area $bb "km2"]
+       [$geo:bbox-expand $bb 1000.0]
+       [$geo:bbox-center $bb]]]]]
+      [= $u [$store:serve-local $s [map anon=""]]]
+      [= $r [$store:open-opts $u [$store:principal-opts $u "anon"]]]
+      [= $q [$store:query $s [?quote [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [= $la [$geo:point 34.0522 -118.2437]]
+     [= $bb [$geo:bbox ([$geo:point 30.0 -125.0], [$geo:point 39.0 -110.0])]]
+     [yield [r n=$p@name
+       [$geo:bbox-of ($a, $la)]
+       [$geo:bbox-of-polygon [$geo:polygon ($a, $la, [$geo:point 36.0 -100.0])]]
+       [$geo:within-bbox $a $bb]
+       [$geo:bbox-intersects [$geo:bbox-of ($a, $la)] $bb]
+       [$geo:bbox-area $bb "km2"]
+       [$geo:bbox-expand $bb 1000.0]
+       [$geo:bbox-center $bb]]]]]]]
+      [= $w [$store:query $r [?quote [?for [in $p [$store:source $r "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [= $la [$geo:point 34.0522 -118.2437]]
+     [= $bb [$geo:bbox ([$geo:point 30.0 -125.0], [$geo:point 39.0 -110.0])]]
+     [yield [r n=$p@name
+       [$geo:bbox-of ($a, $la)]
+       [$geo:bbox-of-polygon [$geo:polygon ($a, $la, [$geo:point 36.0 -100.0])]]
+       [$geo:within-bbox $a $bb]
+       [$geo:bbox-intersects [$geo:bbox-of ($a, $la)] $bb]
+       [$geo:bbox-area $bb "km2"]
+       [$geo:bbox-expand $bb 1000.0]
+       [$geo:bbox-center $bb]]]]]]]
+  [probe local=[$cx:equal $q ([?splice $m])] remote=[$cx:equal $w ([?splice $m])] [?splice $q]]]
+#]]
+  [out-text [#
+[probe local=true remote=true [r n=sf [bbox [min-lat 3.40522e1] [max-lat 3.77749e1] [min-lon -1.224194e2] [max-lon -1.182437e2]] [bbox [min-lat 3.40522e1] [max-lat 3.77749e1] [min-lon -1.224194e2] [max-lon -1.0e2]] true true 1.374206637430957e6 [bbox [min-lat 2.999101688825009e1] [max-lat 3.900898311174991e1] [min-lon -1.2501090016537992e2] [max-lon -1.0998909983462008e2]] [point [lat 3.45e1] [lon -1.175e2]]] [r n=ny [bbox [min-lat 3.40522e1] [max-lat 4.07128e1] [min-lon -1.182437e2] [max-lon -7.4006e1]] [bbox [min-lat 3.40522e1] [max-lat 4.07128e1] [min-lon -1.182437e2] [max-lon -7.4006e1]] false true 1.374206637430957e6 [bbox [min-lat 2.999101688825009e1] [max-lat 3.900898311174991e1] [min-lon -1.2501090016537992e2] [max-lon -1.0998909983462008e2]] [point [lat 3.45e1] [lon -1.175e2]]]]
+#]]
+ ]
+
+ [case id=store-geo-004-quoted-query-polygon-operations level=core grant='eval net=127.0.0.1'
+  [tags store query planar quoted geo remote serve-local cx-core-code-238]
+  [desc [#
+the geo.md §3.4 polygon operations: polygon-area, polygon-perimeter, polygon-centroid, point-in-polygon, polygon-is-valid, polygon-is-closed — called inside a quoted store query: the relation equals the same comprehension evaluated in memory (local=), and the same quoted query on a remote handle through the store wire (remote=); the rows shown are the in-memory answer. The sandbox activates the pure geo module under its default name (store.md §6.2, cx-core-code#238).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/geo']
+[?let [= $s [$store:open "mem://"]]
+      [= $h [$store:put-doc $s [places [place name=sf lat=37.7749 lon=-122.4194] [place name=ny lat=40.7128 lon=-74.006]]]]
+      [= $m [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [= $poly [$geo:polygon ([$geo:point 30.0 -125.0], [$geo:point 30.0 -110.0], [$geo:point 39.0 -110.0], [$geo:point 39.0 -125.0])]]
+     [yield [r n=$p@name
+       [$geo:polygon-area $poly "km2"]
+       [$geo:polygon-perimeter $poly "km"]
+       [$geo:polygon-centroid $poly]
+       [$geo:point-in-polygon $a $poly]
+       [$geo:polygon-is-valid $poly]
+       [$geo:polygon-is-closed $poly]]]]]
+      [= $u [$store:serve-local $s [map anon=""]]]
+      [= $r [$store:open-opts $u [$store:principal-opts $u "anon"]]]
+      [= $q [$store:query $s [?quote [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [= $poly [$geo:polygon ([$geo:point 30.0 -125.0], [$geo:point 30.0 -110.0], [$geo:point 39.0 -110.0], [$geo:point 39.0 -125.0])]]
+     [yield [r n=$p@name
+       [$geo:polygon-area $poly "km2"]
+       [$geo:polygon-perimeter $poly "km"]
+       [$geo:polygon-centroid $poly]
+       [$geo:point-in-polygon $a $poly]
+       [$geo:polygon-is-valid $poly]
+       [$geo:polygon-is-closed $poly]]]]]]]
+      [= $w [$store:query $r [?quote [?for [in $p [$store:source $r "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [= $poly [$geo:polygon ([$geo:point 30.0 -125.0], [$geo:point 30.0 -110.0], [$geo:point 39.0 -110.0], [$geo:point 39.0 -125.0])]]
+     [yield [r n=$p@name
+       [$geo:polygon-area $poly "km2"]
+       [$geo:polygon-perimeter $poly "km"]
+       [$geo:polygon-centroid $poly]
+       [$geo:point-in-polygon $a $poly]
+       [$geo:polygon-is-valid $poly]
+       [$geo:polygon-is-closed $poly]]]]]]]
+  [probe local=[$cx:equal $q ([?splice $m])] remote=[$cx:equal $w ([?splice $m])] [?splice $q]]]
+#]]
+  [out-text [#
+[probe local=true remote=true [r n=sf 1.374206637430957e6 4.739692009701573e3 [point [lat 3.45e1] [lon -1.175e2]] true true true] [r n=ny 1.374206637430957e6 4.739692009701573e3 [point [lat 3.45e1] [lon -1.175e2]] false true true]]
+#]]
+ ]
+
+ [case id=store-geo-005-quoted-query-normalization level=core grant='eval net=127.0.0.1'
+  [tags store query planar quoted geo remote serve-local cx-core-code-238]
+  [desc [#
+the geo.md §3.5 normalization: normalize-lat, normalize-lon, normalize-point, normalize-bbox, is-valid-lat, is-valid-lon — called inside a quoted store query: the relation equals the same comprehension evaluated in memory (local=), and the same quoted query on a remote handle through the store wire (remote=); the rows shown are the in-memory answer. The sandbox activates the pure geo module under its default name (store.md §6.2, cx-core-code#238).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/geo']
+[?let [= $s [$store:open "mem://"]]
+      [= $h [$store:put-doc $s [places [place name=sf lat=37.7749 lon=-122.4194] [place name=ny lat=40.7128 lon=-74.006]]]]
+      [= $m [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat [- $p@lon 200.0]]]
+     [yield [r n=$p@name
+       [$geo:normalize-lat [+ $p@lat 60.0]]
+       [$geo:normalize-lon [- $p@lon 100.0]]
+       [$geo:normalize-point $a]
+       [$geo:normalize-bbox [$geo:bbox-of ($a, [$geo:point 34.0522 -118.2437])]]
+       [$geo:is-valid-lat [+ $p@lat 60.0]]
+       [$geo:is-valid-lon $p@lon]]]]]
+      [= $u [$store:serve-local $s [map anon=""]]]
+      [= $r [$store:open-opts $u [$store:principal-opts $u "anon"]]]
+      [= $q [$store:query $s [?quote [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat [- $p@lon 200.0]]]
+     [yield [r n=$p@name
+       [$geo:normalize-lat [+ $p@lat 60.0]]
+       [$geo:normalize-lon [- $p@lon 100.0]]
+       [$geo:normalize-point $a]
+       [$geo:normalize-bbox [$geo:bbox-of ($a, [$geo:point 34.0522 -118.2437])]]
+       [$geo:is-valid-lat [+ $p@lat 60.0]]
+       [$geo:is-valid-lon $p@lon]]]]]]]
+      [= $w [$store:query $r [?quote [?for [in $p [$store:source $r "//place"]]
+     [= $a [$geo:point $p@lat [- $p@lon 200.0]]]
+     [yield [r n=$p@name
+       [$geo:normalize-lat [+ $p@lat 60.0]]
+       [$geo:normalize-lon [- $p@lon 100.0]]
+       [$geo:normalize-point $a]
+       [$geo:normalize-bbox [$geo:bbox-of ($a, [$geo:point 34.0522 -118.2437])]]
+       [$geo:is-valid-lat [+ $p@lat 60.0]]
+       [$geo:is-valid-lon $p@lon]]]]]]]
+  [probe local=[$cx:equal $q ([?splice $m])] remote=[$cx:equal $w ([?splice $m])] [?splice $q]]]
+#]]
+  [out-text [#
+[probe local=true remote=true [r n=sf 9.0e1 1.375806e2 [point [lat 3.77749e1] [lon 3.7580600000000004e1]] [bbox [min-lat 3.40522e1] [max-lat 3.77749e1] [min-lon -1.182437e2] [max-lon 3.7580600000000004e1]] false true] [r n=ny 9.0e1 -1.74006e2 [point [lat 4.07128e1] [lon 8.599400000000003e1]] [bbox [min-lat 3.40522e1] [max-lat 4.07128e1] [min-lon -1.182437e2] [max-lon 8.599400000000003e1]] false true]]
+#]]
+ ]
+
+ [case id=store-geo-006-quoted-query-wkt level=core grant='eval net=127.0.0.1'
+  [tags store query planar quoted geo remote serve-local cx-core-code-238]
+  [desc [#
+the geo.md §3.6 WKT: format-wkt, parse-wkt — called inside a quoted store query: the relation equals the same comprehension evaluated in memory (local=), and the same quoted query on a remote handle through the store wire (remote=); the rows shown are the in-memory answer. The sandbox activates the pure geo module under its default name (store.md §6.2, cx-core-code#238).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/geo']
+[?let [= $s [$store:open "mem://"]]
+      [= $h [$store:put-doc $s [places [place name=sf lat=37.7749 lon=-122.4194] [place name=ny lat=40.7128 lon=-74.006]]]]
+      [= $m [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [yield [r n=$p@name [$geo:format-wkt $a] [$geo:parse-wkt [$geo:format-wkt $a]]]]]]
+      [= $u [$store:serve-local $s [map anon=""]]]
+      [= $r [$store:open-opts $u [$store:principal-opts $u "anon"]]]
+      [= $q [$store:query $s [?quote [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [yield [r n=$p@name [$geo:format-wkt $a] [$geo:parse-wkt [$geo:format-wkt $a]]]]]]]]
+      [= $w [$store:query $r [?quote [?for [in $p [$store:source $r "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [yield [r n=$p@name [$geo:format-wkt $a] [$geo:parse-wkt [$geo:format-wkt $a]]]]]]]]
+  [probe local=[$cx:equal $q ([?splice $m])] remote=[$cx:equal $w ([?splice $m])] [?splice $q]]]
+#]]
+  [out-text [#
+[probe local=true remote=true [r n=sf 'POINT(-122.4194 37.7749)' [point [lat 3.77749e1] [lon -1.224194e2]]] [r n=ny 'POINT(-74.006 40.7128)' [point [lat 4.07128e1] [lon -7.4006e1]]]]
+#]]
+ ]
+
+ [case id=store-geo-007-quoted-query-geojson level=core grant='eval net=127.0.0.1'
+  [tags store query planar quoted geo remote serve-local cx-core-code-238]
+  [desc [#
+the geo.md §3.7 GeoJSON: format-geojson, parse-geojson — called inside a quoted store query: the relation equals the same comprehension evaluated in memory (local=), and the same quoted query on a remote handle through the store wire (remote=); the rows shown are the in-memory answer. The sandbox activates the pure geo module under its default name (store.md §6.2, cx-core-code#238).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/geo']
+[?let [= $s [$store:open "mem://"]]
+      [= $h [$store:put-doc $s [places [place name=sf lat=37.7749 lon=-122.4194] [place name=ny lat=40.7128 lon=-74.006]]]]
+      [= $m [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [yield [r n=$p@name [$geo:format-geojson $a] [$geo:parse-geojson [$geo:format-geojson $a]]]]]]
+      [= $u [$store:serve-local $s [map anon=""]]]
+      [= $r [$store:open-opts $u [$store:principal-opts $u "anon"]]]
+      [= $q [$store:query $s [?quote [?for [in $p [$store:source $s "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [yield [r n=$p@name [$geo:format-geojson $a] [$geo:parse-geojson [$geo:format-geojson $a]]]]]]]]
+      [= $w [$store:query $r [?quote [?for [in $p [$store:source $r "//place"]]
+     [= $a [$geo:point $p@lat $p@lon]]
+     [yield [r n=$p@name [$geo:format-geojson $a] [$geo:parse-geojson [$geo:format-geojson $a]]]]]]]]
+  [probe local=[$cx:equal $q ([?splice $m])] remote=[$cx:equal $w ([?splice $m])] [?splice $q]]]
+#]]
+  [out-text [#
+[probe local=true remote=true [r n=sf '{"type":"Point","coordinates":[-122.4194,37.7749]}' [point [lat 3.77749e1] [lon -1.224194e2]]] [r n=ny '{"type":"Point","coordinates":[-74.006,40.7128]}' [point [lat 4.07128e1] [lon -7.4006e1]]]]
+#]]
+ ]
+
+ [case id=store-geo-008-explain-query-admits-geo level=core
+  [tags store query planar quoted geo explain cx-core-code-238]
+  [desc [#
+explain-query admits a quoted store query that calls the geo module: it reports the plan, the one extracted slice and no refusal, without executing (store.md §6.2, cx-core-code#238).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]]
+  [$store:explain-query $s [?quote [?for [in $p [$store:source $s "//place"]] [yield [$geo:distance [$geo:point $p@lat $p@lon] [$geo:point 34.0522 -118.2437] "km"]]]]]]
+#]]
+  [out-text [#
+[query-plan plan='plan:sha2-256:789ab7218ea99098f56645ba6a13639f50a4490c7aebd2f085533e600e15958d' [slices [slice kind=store handle=s path='//place']] [rewrites] [scans [column-scan var=p source='//place' columns='lat lon' tolerant='lat lon' when='every element carries the columns']]]
+#]]
+ ]
+
+ [; the [fn-doc] examples of facets (store.md §6.5b), get-alias-doc (§6.2,
+    cx-platform-store#61) and query-count (§6.5c, cx-platform-store#62/#65),
+    backed verbatim (make guide-check) ]
+ [case id=store-doc-facets-001 level=core
+  [tags store mem facets range-index fn-doc]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" {range-index: "//line/@sku"}]] [= $h [$store:put-doc $s [order [line sku=7] [line sku=7] [line sku=9]]]] [= $f [$store:facets $s "//line/@sku"]] [$count $f/facet]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+ [case id=store-facets-child-text-001 level=core
+  [tags store mem facets]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $a [$store:put-doc $s [doc [status open]]]] [= $b [$store:put-doc $s [doc [status held]]]] [= $c [$store:put-doc $s [doc [status open]]]] [= $f [$store:facets $s "//doc/status"]] [$count $f/facet]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=store-doc-get-alias-doc-001 level=core
+  [tags store mem get-alias-doc fn-doc]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://"]] [= $h [$store:put-doc $s [user name=al]]] [= $a [$store:set-alias $s "u1" $h]] [= $d [$store:get-alias-doc $s "u1"]] [= $d@name "al"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=store-doc-query-count-001 level=core
+  [tags store mem query-count range-index fn-doc]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open-opts "mem://" {range-index: "//doc/status"}]] [= $a [$store:put-doc $s [doc [status held]]]] [= $b [$store:put-doc $s [doc [status open]]]] [$store:query-count $s "//doc[= $_/status 'held']"]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [; the [fn-doc] example of columns (store.md §6.2, cx-platform-store#93),
+    backed verbatim (make guide-check) ]
+ [case id=store-doc-columns-001 level=core
+  [tags store mem columns fn-doc]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem://cols"]] [= $h1 [$store:put-doc $s [orders [order sku=a total=5] [order sku=b total=7 paid=true]]]] [?to-array [?for [in $r [$store:columns $s "//order" ["sku", "total"]]] [yield $r.total]]]]
+#]]
+  [out-text [#
+[5, 7]
+#]]
+ ]
+
+]

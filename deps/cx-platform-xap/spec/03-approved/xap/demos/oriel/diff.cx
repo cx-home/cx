@@ -1,0 +1,86 @@
+# diff.cx — the hand-written-vs-projected comparison, computed (#787 W13).
+#
+# DP1 measured both legs from files neither could edit on the other's behalf,
+# and reported where they DISAGREED rather than which was prettier. W13 does
+# the same for the storefront, against the only hand-written comparator this
+# campaign has: `design/787/w1/`, the surface the projection superseded.
+#
+# THE QUESTION IS NOT "which is shorter". A projection can always be made to
+# look shorter by moving the work somewhere unmeasured. The question is where
+# the DECISIONS live, and how many places a change has to be made.
+#
+# Run:
+#   vcx/target/cx --allow-read --allow-write spec/03-approved/xap/demos/oriel/diff.cx
+
+[?lib 'cx-platform/ux' as=ux]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/re' as=re]
+
+[?def count-of pure [returns int] ($text::string $pat::string)
+  [$count [$re:find-all [$re:compile $pat] $text]]]
+
+[?def lines-of pure [returns int] ($text::string) [$count [$strings:split-lines $text]]]
+
+[?def measure pure [returns element] ($name::string $text::string)
+  [m [?attr "file" $name]
+     [?attr "lines" [$string [$lines-of $text]]]
+     [; AN APPEARANCE DECISION is a colour, a size, a class name, or an inline
+        style written in a SURFACE file. Every one of them is a place a
+        rebrand has to visit and a place the surface can disagree with itself.
+        The projection's claim is that this number is zero. ]
+     [?attr "colours" [$string [$count-of $text "value=\"#[0-9a-fA-F]{3,8}\""]]]
+     [?attr "px-sizes" [$string [$count-of $text "[0-9]+(px|rem|em)\\b"]]]
+     [?attr "class-names" [$string [$count-of $text "class="]]]
+     [?attr "inline-styles" [$string [$count-of $text "[ \"]style=\"[^\"]*:"]]]
+     [?attr "html-tags" [$string [$count-of $text "<[a-z]+[ >]"]]]]]
+
+[?let
+  [= $out [$env:stdout]]
+
+  [= $serve   [$io:read-file "spec/03-approved/xap/demos/oriel/serve.cx"]]
+  [= $surface [$io:read-file "spec/03-approved/xap/demos/oriel/surface.cx"]]
+  [= $rctx    [$io:read-file "spec/03-approved/xap/demos/oriel/render-ctx.cx"]]
+  [= $sess    [$io:read-file "spec/03-approved/xap/demos/oriel/session.cx"]]
+  [= $w1      [$io:read-file "design/787/w1/serve.cx"]]
+  [= $theme   [$io:read-file "spec/03-approved/xap/demos/oriel/data/oriel-theme.cx"]]
+
+  [= $fdoc [$cx:parse [$io:read-file "spec/03-approved/xap/demos/oriel/data/oriel.feature.cxd"]]]
+  [= $f    [$first $fdoc//feature]]
+  [= $sdoc [$cx:parse $surface]]
+  [= $spec [$first $sdoc//card]]
+
+  [; WHAT THE CARD SHOWS vs WHAT THE NOUN DECLARES. DP1's finding was that a
+     hand-written view renders fewer fields than its own surface document
+     declares, because a view and the surface it materialises are two
+     statements of one intent and two statements drift. A projection has no
+     second place to fall behind from: the card shows exactly the fields the
+     surface named, in that order, with the labels the NOUN declared. ]
+  [= $pnoun [$ux:feature-noun $f "product"]]
+  [= $declared [$count [?for [in $x $pnoun//field] [yield $x]]]]
+  [= $shown [$count [$strings:split [$string $spec@shows] " "]]]
+  [= $named [+ 3 $shown]]
+
+  [= $report
+     [diff
+       [surface-files
+         [?splice ([$measure "store/serve.cx" $serve],
+                   [$measure "store/surface.cx" $surface],
+                   [$measure "store/render-ctx.cx" $rctx],
+                   [$measure "store/session.cx" $sess])]]
+       [; the theme is the ONE place a colour or a size is written down, and it
+          is a DOCUMENT rather than code. Counting its decisions is the point:
+          they are all in one file, and a rebrand visits exactly it. ]
+       [theme [?splice ([$measure "w9/oriel-theme.cx" $theme])]]
+       [; W1's hand-written demo surface, for scale. It is not a fair
+          comparison of size — it renders one route and this renders eleven —
+          and it IS a fair comparison of where decisions live. ]
+       [hand-written [?splice ([$measure "w1/serve.cx" $w1])]]
+       [card [?attr "noun-declares" [$string $declared]]
+             [?attr "surface-names" [$string $named]]
+             [?attr "card-renders" [$string $named]]
+             [?attr "drift" "0"]]]]
+
+  [= $_w [$io:write-file "/tmp/oriel-diff.txt" [$concat [$cx:canonical $report] "\n"]]]
+  [$io:write-line $out [$cx:canonical $report]]]

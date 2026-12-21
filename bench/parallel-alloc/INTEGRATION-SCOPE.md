@@ -6,7 +6,7 @@ only the first box. This file is the authoritative "what" so nothing is lost whe
 integration starts from a green, trustworthy collector.
 
 Current state (2026-06-12): P0 shipped in cx's fork. P1/P2 (Perceus) + P3 (vgc
-backstop) live ONLY on the upstream-master clone (`/Users/ep/git-repos/cx/vlang-v-latest`),
+backstop) live ONLY on the upstream-master clone (`/home/build/git-repos/cx/vlang-v-latest`),
 gated `-autofree -d perceus` and `-gc vgc`, NOT in cx's shipping fork. cx builds
 against its 0.7.0-era fork (`third_party/v`, branch `cx-home/v0.7.0-cx-patches`)
 with P0 + DTLS + codegen patches.

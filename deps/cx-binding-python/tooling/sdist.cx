@@ -1,0 +1,87 @@
+# tooling/sdist.cx — the cxlib source distribution, built in cx (LANG-1; cx-private#2043).
+#
+#   cx --allow-all tooling/sdist.cx --version=PEP440 --out=DIR
+#
+# Writes DIR/cxlib-<version>.tar.gz (PEP 625) and prints its path. Every member
+# sits under cxlib-<version>/: PKG-INFO (the same metadata as tooling/wheel.cx's
+# METADATA), pyproject.toml with its [project] version set to <version>, and
+# cxlib/*.py + cxlib/README.md. No libcx: the native library ships inside the
+# platform wheels only, so pip on a platform with no wheel builds this sdist with
+# the setuptools backend pyproject.toml names, and cxlib then needs a libcx
+# through LIBCX_PATH / LIBCX_LIB_DIR (cxlib/cx.py's search order).
+# Deterministic: members sorted, mtime 0, fixed modes — a re-run writes the same
+# bytes, so the release publish step skips a file PyPI already holds.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/bytes'   as=bytes]
+[?lib 'cx-stdlib/tar'     as=tar]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/path'    as=path]
+
+[?def cat scope=public pure ($parts) [$strings:join $parts '']]
+[?def die scope=public impure ($s) [?do [$io:write-line [$env:stderr] $s] [$env:exit 2]]]
+
+[?def flag scope=public impure ($name $d)
+  [?let [= $p [$cat ('--', $name, '=')]]
+        [= $hits [?to-sequence [?for [in $a [$env:argv]] [where [$strings:starts-with $a $p]]
+                   [yield [$strings:slice $a [+ [$strings:length $p] 1] [$strings:length $a]]]]]]
+    [?if [= [$count $hits] 0] [then $d] [else [$nth $hits 1]]]]]
+
+[?def here scope=public impure ()
+  [?let [= $d [$path:dirname [$path:dirname [$nth [$env:argv] 1]]]]
+    [?if [= $d ''] [then '.'] [else $d]]]]
+
+# a `key = "value"` line of pyproject.toml's [project] table.
+[?def py-field scope=public pure ($toml $key)
+  [?let [= $hits [?to-sequence [?for [in $l [$strings:split-lines $toml]]
+                   [where [$strings:starts-with [$strings:trim $l] [$cat ($key, ' = "')]]]
+                   [yield [?let [= $t [$strings:trim $l]] [= $q [+ [$strings:length $key] 5]]
+                            [$strings:slice $t $q [- [$strings:length $t] 1]]]]]]]
+    [?if [= [$count $hits] 0] [then ''] [else [$nth $hits 1]]]]]
+
+# with-version: pyproject.toml with its first `version = "…"` line set to VER.
+[?def with-version scope=public pure ($toml $ver)
+  [$re:replace-first [$re:compile '(?m)^version = "[^"]*"$'] $toml [$cat ('version = "', $ver, '"')]]]
+
+[?def as-bytes scope=public pure ($s) [$bytes:from-string-utf8 $s]]
+
+[?let
+  [= $ver [$flag 'version' '']]
+  [= $out [$flag 'out' '.']]
+  [= $_a [?if [= $ver ''] [then [$die 'sdist.cx: --version=PEP440 is required']] [else null]]]
+  [= $_v [?if [not [$re:matches [$re:compile '^[0-9]+(\.[0-9]+)*((a|b|rc)[0-9]+)?(\.post[0-9]+)?(\.dev[0-9]+)?$'] $ver]]
+           [then [$die [$cat ('sdist.cx: --version=', $ver, ' is not a normalized PEP 440 version')]]] [else null]]]
+  [= $root [$here]]
+  [= $pkg [$cat ($root, '/lang/python/cxlib')]]
+  [= $toml0 [$io:read-file [$cat ($root, '/lang/python/pyproject.toml')]]]
+  [= $toml [$with-version $toml0 $ver]]
+  [= $_t [?if [not [$strings:contains $toml [$cat ("\nversion = \"", $ver, "\"\n")]]]
+           [then [$die 'sdist.cx: lang/python/pyproject.toml has no [project] version = "…" line to set']] [else null]]]
+  [= $name [$py-field $toml 'name']]
+  [= $summary [$py-field $toml 'description']]
+  [= $requires [$py-field $toml 'requires-python']]
+  [= $readme [$io:read-file [$cat ($pkg, '/README.md')]]]
+  [= $top [$cat ($name, '-', $ver)]]
+  [= $ent [?fn ($n $data) {name: [$cat ($top, '/', $n)], data: $data, mode: 420, mtime-unix: 0}]]
+  [= $srcs [$sort [?to-sequence [?for [in $f [$io:list-dir $pkg]] [where [or [$strings:ends-with $f '.py'] [= $f 'README.md']]] [yield $f]]]]]
+  [= $pkginfo [$cat (
+                "Metadata-Version: 2.1\n",
+                'Name: ', $name, "\n",
+                'Version: ', $ver, "\n",
+                'Summary: ', $summary, "\n",
+                "License: Apache-2.0\n",
+                'Requires-Python: ', $requires, "\n",
+                "Provides-Extra: arrow\n",
+                "Requires-Dist: pyarrow>=14; extra == \"arrow\"\n",
+                "Description-Content-Type: text/markdown\n",
+                "\n", $readme)]]
+  [= $members ([$ent 'PKG-INFO' [$as-bytes $pkginfo]],
+               [$ent 'pyproject.toml' [$as-bytes $toml]],
+               [?splice [?to-sequence [?for [in $f $srcs] [yield [$ent [$cat ($name, '/', $f)] [$io:read-file-bytes [$cat ($pkg, '/', $f)]]]]]]])]
+  [= $sd [$cat ($out, '/', $top, '.tar.gz')]]
+  [= $_d [$io:make-dirs $out]]
+  [= $_w [$io:write-file-bytes $sd [$bytes:gzip-compress [$tar:pack $members]]]]
+  [= $_s [$io:write-line [$env:stdout] $sd]]
+  [$env:exit 0]]

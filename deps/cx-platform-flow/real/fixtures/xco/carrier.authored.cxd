@@ -1,0 +1,17 @@
+[xap name=carrier
+  [features [feature name=ship package='ship']]
+  [roles [role name=partner rank=10]]
+  [runtime
+    [journal url='file://@DIR@/j-carrier' stream=acts]
+    [secrets [provider name=carrier kind=sealed path='@DIR@/carrier.sealed' key-from='env:CARRIER_SEALED_KEY']]
+    [authz tenant=carrier
+      [delegation d-carrier-identity [tenant carrier] [from [principal carrier-operator]]
+        [to [module 'cx-platform/xap']] [capabilities [secrets:resolve]]
+        [over 'handle:carrier'] [assurance :t1] [signature s]]]]
+  [host-auth
+    [identity did='did:web:127.0.0.1%3A@DPORT@' key='handle:carrier/identity']
+    [policy mode=mutual]
+    [principals [principal did='@ACME@' role=partner]]]
+  [docs url='file://@DIR@/carrier-flows']
+  [courier every=150ms]
+  [on kind=intent intent=acts start="@FULFIL@" as=principal:did:key:z6MkCarrierOps]]

@@ -1,0 +1,14 @@
+[; scheduled-batch/mail-sinks.cx — THE JOB'S EVENTS TO MAIL, declared (smtp.md §3.9,
+   cx-platform-mail#7). The job publishes [job-started], [records-parked], [job-finished] and, when
+   a run winds back, [job-failed] on the `batch.events` fabric stream; each row drains that stream
+   as a consumer group named for the sink, so each event is mailed once and an outage redelivers
+   rather than loses. `cx job.cx notify` pumps them; the scenario points url= at the in-process
+   SMTP test server (§3.8).
+
+     ops      every event, to the operations mailbox
+     alarms   only [job-failed], to the on-call mailbox ]
+[mail-sinks
+  [mail-sink name="ops" stream="batch.events" from=:todo to=:todo
+             subject="[daily-sales-report]" url="smtps://mail.acme.example:465"]
+  [mail-sink name="alarms" stream="batch.events" pattern="job-failed" from=:todo to=:todo
+             subject="[daily-sales-report alarm]" url="smtps://mail.acme.example:465"]]

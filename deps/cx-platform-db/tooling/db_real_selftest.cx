@@ -1,0 +1,224 @@
+# tooling/db_real_selftest.cx — the fixture for cx-home/cx-platform-db#6
+# (DBSRV-1): `docker rm -f` without `-v` leaks the anonymous data volume an
+# image declares — `--rm` only reclaims it on the container's OWN exit, never
+# a forced one. 137 of them filled colima's 20 GiB disk; a fresh server then
+# exited at init, `--rm` deleted it, and the readiness failure said only
+# "No such container" (never a word about the disk).
+#
+# WHAT IT PROVES, against the real VM — no mock, no stub:
+#
+#   (1) `docker volume ls -q` is IDENTICAL before and after one real
+#       start-then-remove of a server container, using `db_real.cx`'s own
+#       `start` and `remove` (not a reimplementation of them, so a future
+#       regression in the actual driver is caught here too). RED on the
+#       pinned (pre-fix) driver — its `remove` ran `docker rm -f` without
+#       `-v` and left one anonymous volume behind every time; GREEN after
+#       the fix.
+#
+#   (2) a readiness failure whose container has already vanished (the
+#       full-disk case: `--rm` reclaimed it before the probe could ask) is
+#       reported by `db_real.cx`'s `vanished-detail` with the exit the
+#       daemon still has — never a bare "No such container" (CXF-8's
+#       bare-refusal class). Manufactured here by starting a container that
+#       exits at once and force-removing it ourselves — the same shape a
+#       full disk leaves `start` to discover on its own. The message must
+#       name `docker inspect`, `docker events` AND the exit code itself.
+#
+#   (3) the postgres server `start` brings up runs wal_level=logical — the
+#       setting logical decoding needs (cx-platform-connector#27: sync's
+#       mode=log over a replication slot, sync.md §3.4). Read back with
+#       `SHOW wal_level` inside the container, through `db_real.cx`'s own
+#       `start`; RED on a driver that starts the image's default
+#       (wal_level=replica).
+#
+#   (4) a run leaves the docker context it found and the VM as it found it
+#       (cx-platform-db#13): `docker context show` (read with DOCKER_HOST
+#       unset — devbox sets it, and the CLI then answers `default`) is the
+#       same after `db_real.cx`'s own `vm-up` as before it, and again after
+#       its `vm-down`; a VM that was stopped before `vm-up` is stopped again
+#       after `vm-down`, a VM that was running is left running. RED on the
+#       pinned driver: its `colima start` (the flag `--activate` defaults to
+#       true) switched the context to `colima`, and the VM it started stayed
+#       up — on 11-12 another seat's docker reads then landed on the 8 GB VM.
+#       The check runs with DOCKER_CONFIG naming a scratch copy of the docker
+#       configuration (`make fixture-db-real-vol` makes one), so a red never
+#       switches the box's own context; without one the self-test refuses
+#       (exit 2) before it touches the VM.
+#
+# All three checks run on the real colima VM — the shared slot's own VM
+# (AGENT-PREAMBLE-2026-09-24.md's addendum (b): read the gate loop's last
+# RUN line first; never run while a RUN-START is the last line, the loop's
+# own test-db-real uses the same VM).
+#
+# Exit: 0 every check passes; 1 any check reds (the defect, or a
+# regression of it); 2 the VM or a probe container could not be brought up
+# at all (environment, not the defect under test — never printed as a red).
+#
+# Run from the repository root:
+#   cx --allow-all tooling/db_real_selftest.cx
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/random'  as=random]
+[; From the CHECKOUT ROOT — the deps_sync.cx precedent (#1604): a `./`-form
+   [?lib] resolves against the process working directory, not this file's
+   own directory. ]
+[?lib './tooling/db_real.cx' as=real]
+
+[?def cat scope=private ($parts) [$strings:join [?to-sequence [?for [in $p $parts] [yield [$string $p]]]] '']]
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=private impure ($s) [$io:write-line [$env:stderr] $s]]
+
+# ── docker volume census ────────────────────────────────────────────────────
+
+[?def volumes scope=private impure ()
+  [?let [= $r [$real:run ('docker', 'volume', 'ls', '-q') 20000]]
+    [?if [not [= $r@exit 0]]
+      [then [bad detail=[$cat ('docker volume ls -q exited ', $r@exit, ': ', [$strings:trim $r@err])]]]
+      [else [?let [= $ids [?to-sequence [?for [in $l [$strings:split-lines $r@out]]
+                                          [where [not [= [$strings:trim $l] '']]]
+                                          [yield [$strings:trim $l]]]]]
+        [ok count=[$count $ids] list=[$strings:join $ids ',']]]]]]]
+
+# ── the docker context and the VM (check 4) ─────────────────────────────────
+
+# the active docker context of the configuration in force, read with DOCKER_HOST unset; '' when
+# the CLI cannot say
+[?def docker-context scope=private impure ()
+  [?let [= $r [$real:run ('env', '-u', 'DOCKER_HOST', 'docker', 'context', 'show') 20000]]
+    [?if [= $r@exit 0] [then [$strings:trim $r@out]] [else '']]]]
+
+[?def vm-running scope=private impure () [= [$real:run ('colima', 'status') 30000]@exit 0]]
+
+[?def is-bad scope=private pure ($v) [?match $v [case [bad] true] [else false]]]
+[?def is-step-fail scope=private pure ($v) [?match $v [case [step-fail] true] [else false]]]
+
+# ── check 1: no volume survives a start+remove ──────────────────────────────
+
+[?def check-no-leak scope=private impure ()
+  [?let [= $before [$volumes]]
+    [?if [$is-bad $before]
+      [then [fail detail=$before@detail]]
+      [else [?let [= $pw [$random:crypto-hex 16]]
+                  [= $name [$cat ('cx-dbreal-selftest-', [$env:pid], '-pg')]]
+                  [= $srv [$real:start 'postgres' $name $pw]]
+        [?if [$is-step-fail $srv]
+          [then [skip detail=[$cat ('could not start the probe postgres (environment, not the defect under test): ', $srv@detail)]]]
+          [else [?let [= $_rm [$real:remove ($name,)]]
+                      [= $after [$volumes]]
+            [?if [$is-bad $after]
+              [then [fail detail=$after@detail]]
+              [else [?if [= $before@count $after@count]
+                [then [pass detail=[$cat ('docker volume ls -q unchanged across one start+remove — ',
+                                          [$string $before@count], ' volume(s) before and after')]]]
+                [else [fail detail=[$cat ('docker volume ls -q changed by one start+remove: ',
+                                          [$string $before@count], ' before [', $before@list, '] -> ',
+                                          [$string $after@count], ' after [', $after@list, ']')]]]]]]]]]]]]]]
+
+# ── check 2: the vanished-container message names the exit ─────────────────
+
+[?def check-vanished-message scope=private impure ()
+  [?let [= $name [$cat ('cx-dbreal-selftest-', [$env:pid], '-vanish')]]
+        [= $up [$real:run ('docker', 'run', '-d', '--name', $name, '-e', 'POSTGRES_PASSWORD=x',
+                           'postgres:18.6', 'false') 60000]]
+    [?if [not [= $up@exit 0]]
+      [then [skip detail=[$cat ('could not start the probe container (environment, not the defect under test): ',
+                                [$strings:trim $up@err])]]]
+      [else [?let [= $_s [?sleep 1s]]
+                  [= $rm [$real:run ('docker', 'rm', '-f', '-v', $name) 30000]]
+        [?if [not [= $rm@exit 0]]
+          [then [skip detail=[$cat ('could not force-remove the probe container to manufacture the vanished case: ',
+                                    [$strings:trim $rm@err])]]]
+          [else [?let [= $detail [$real:vanished-detail $name]]
+            [?if [and [$strings:contains $detail 'docker inspect']
+                      [and [$strings:contains $detail 'docker events'] [$strings:contains $detail 'exitCode=']]]
+              [then [pass detail=[$cat ('the vanished-container message names docker inspect, docker events AND the exit code: ', $detail)]]]
+              [else [fail detail=[$cat ('the vanished-container message does not name the exit (CXF-8 bare-refusal class): ', $detail)]]]]]]]]]]]]
+
+# ── check 3: the postgres server runs wal_level=logical ────────────────────
+
+[?def check-wal-level scope=private impure ()
+  [?let [= $pw [$random:crypto-hex 16]]
+        [= $name [$cat ('cx-dbreal-selftest-', [$env:pid], '-wal')]]
+        [= $srv [$real:start 'postgres' $name $pw]]
+    [?if [$is-step-fail $srv]
+      [then [skip detail=[$cat ('could not start the probe postgres (environment, not the defect under test): ', $srv@detail)]]]
+      [else [?let [= $q [$real:run ('docker', 'exec', $name, 'psql', '-U', 'cx', '-d', 'cx', '-tAc', 'SHOW wal_level') 30000]]
+                  [= $_rm [$real:remove ($name,)]]
+                  [= $lvl [$strings:trim $q@out]]
+        [?if [not [= $q@exit 0]]
+          [then [fail detail=[$cat ('SHOW wal_level exited ', $q@exit, ': ', [$strings:trim $q@err])]]]
+          [else [?if [= $lvl 'logical']
+            [then [pass detail='the postgres server db_real.cx starts answers SHOW wal_level = logical (a replication slot can be made)']]
+            [else [fail detail=[$cat ('the postgres server db_real.cx starts answers SHOW wal_level = ', $lvl,
+                                      ' — logical decoding (sync mode=log, cx-platform-connector#27) needs logical')]]]]]]]]]]]
+
+# ── check 4: the docker context and the VM are left as they were found ─────
+
+# ctx0 / was-up: before `vm-up`; ctx1: after it; `down`: what `vm-down` answered
+[?def check-context-vm scope=private impure ($ctx0 $was-up $ctx1 $down)
+  [?let [= $ctx2 [$docker-context]]
+        [= $up-after [$vm-running]]
+    [?if [= $ctx0 '']
+      [then [skip detail='`docker context show` answered nothing before the run (environment, not the defect under test)']]
+      [else [?if [not [= $ctx1 $ctx0]]
+        [then [fail detail=[$cat ('vm-up switched the active docker context from `', $ctx0, '` to `', $ctx1,
+                                  '` (colima start --activate defaults to true: every other docker client on the box follows it)')]]]
+        [else [?if [$is-step-fail $down]
+          [then [fail detail=[$cat ('vm-down failed: ', $down@detail)]]]
+          [else [?if [not [= $ctx2 $ctx0]]
+            [then [fail detail=[$cat ('after vm-down the active docker context is `', $ctx2, '`, not the `', $ctx0, '` the run found')]]]
+            [else [?if [and [not $was-up] $up-after]
+              [then [fail detail='the VM vm-up started is still running after vm-down (about 8 GB the box never gets back)']]
+              [else [?if [and $was-up [not $up-after]]
+                [then [fail detail='vm-down stopped a VM that was running before the run (another run may be using it)']]
+                [else [pass detail=[$cat ('the docker context stays `', $ctx0, '` through vm-up and vm-down, and the VM is left as found (',
+                                         [?if $was-up [then 'running before: left running'] [else 'stopped before: started, then stopped again']], ')')]]]]]]]]]]]]]]]]
+
+# ── the driver ───────────────────────────────────────────────────────────────
+
+[?def render scope=private impure ($r)
+  [?match $r
+    [case [pass] [$say [$cat ('PASS — ', $r@detail)]]]
+    [case [skip] [$cry [$cat ('SKIP (environment, not the defect) — ', $r@detail)]]]
+    [case [fail] [$cry [$cat ('FAIL — ', $r@detail)]]]
+    [else [$cry [$cat ('FAIL (unexpected value) — ', [$string $r])]]]]]
+
+[?def is-fail scope=private pure ($r) [?match $r [case [fail] true] [else false]]]
+[?def is-skip scope=private pure ($r) [?match $r [case [skip] true] [else false]]]
+
+[; check 4 reads the context of a SCRATCH docker configuration, so a red never switches the box's own:
+   without DOCKER_CONFIG the self-test refuses before it touches the VM ]
+[?if [= [$env:var-or-default 'DOCKER_CONFIG' ''] '']
+  [then [?let [= $_c [$cry 'db-real-selftest: DOCKER_CONFIG names no scratch copy of the docker configuration — `make fixture-db-real-vol` makes one; without it a red would switch the docker context of the whole box (cx-platform-db#13)']]
+              [= $_x [$env:exit 2]] null]]
+  [else
+[?let [= $ctx0 [$docker-context]]
+      [= $was-up [$vm-running]]
+      [= $vm [$real:vm-up]]
+      [= $ctx1 [$docker-context]]
+  [?if [$is-step-fail $vm]
+    [then [?let [= $_c [$cry [$cat ('db-real-selftest: colima would not start: ', $vm@detail)]]]
+                [= $_x [$env:exit 2]] null]]
+    [else [?let [= $r1 [$check-no-leak]]
+                [= $r2 [$check-vanished-message]]
+                [= $r3 [$check-wal-level]]
+                [= $down [$real:vm-down $vm]]
+                [= $r4 [$check-context-vm $ctx0 $was-up $ctx1 $down]]
+                [= $_1 [$render $r1]]
+                [= $_2 [$render $r2]]
+                [= $_3 [$render $r3]]
+                [= $_4 [$render $r4]]
+                [= $results ($r1, $r2, $r3, $r4)]
+                [= $fails [?to-sequence [?for [in $x $results] [where [$is-fail $x]] [yield $x]]]]
+                [= $skips [?to-sequence [?for [in $x $results] [where [$is-skip $x]] [yield $x]]]]
+      [?if [> [$count $fails] 0]
+        [then [?let [= $_c [$cry [$cat ('db-real-selftest: ', [$string [$count $fails]], ' of ',
+                                        [$string [$count $results]], ' check(s) FAILED')]]]
+                    [= $_x [$env:exit 1]] null]]
+        [else [?if [> [$count $skips] 0]
+          [then [?let [= $_c [$cry [$cat ('db-real-selftest: ', [$string [$count $skips]],
+                                          ' check(s) SKIPPED (environment) — not a verdict')]]]
+                      [= $_x [$env:exit 2]] null]]
+          [else [?let [= $_o [$say 'db-real-selftest OK — docker volume ls -q unchanged, the vanished-container message names the exit, postgres runs wal_level=logical, the docker context and the VM left as found']]
+                      [= $_x [$env:exit 0]] null]]]]]]]]]]]

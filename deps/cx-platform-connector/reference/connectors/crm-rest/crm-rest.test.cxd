@@ -1,0 +1,452 @@
+[test-suite name=crm-rest
+  [doc [#
+Acceptance fixtures for the crm-rest reference connector — "requirements are
+the tests" (reference/connectors/README.md §2.1, §5.3; RULED: 1430-f).
+
+Every case reads the PACKAGE's own documents — the feature declaration and the
+two deployment documents — from the repository root, which is the working
+directory both graders pin: this repository's `make corpus`, and the front
+door's acceptance-fixture runner (vcx/tests/code_eval_fixtures_test.v, the
+`connectors` suite of conformance/gates.cxd). So a case graded here is a claim
+about THIS package's declaration, not about a restated copy of it.
+
+They are HERMETIC: no port, no socket, no wall clock. Each mechanism is graded
+through the kit's pure half over a RECORDED response — the mock's own bytes —
+because every decision the engine takes lives there (connector.md §6.1, §7.1).
+The same ten mechanisms reaching a real socket against mock/crm.cx are the
+scenario (scenario/run.sh + expected.txt), which verify-examples grades.
+
+  001  the cursor walk: three pages, :continue, :continue, :stop :absent
+  002  the Link walk: rel="next" followed once, its absence stops the walk
+  003  the page walk: page=1 upward from start=1, stops on the empty page
+  004  the offset walk: advances by size=2, stops on :empty
+  005  the token cadence: the first call mints, the second re-uses, a token
+       inside skew= of its expiry re-mints
+  006  the 429 with Retry-After: 2 classifies to CXER6307 retry-after=2s,
+       retryable — the retry is taken
+  007  tenant-south's window refuses at 60 while tenant-north's is still open,
+       scope=tenant in the refusal
+  008  discovery answers a [schema]; a document over the depth bound refuses
+       CXER6316
+  009  the audit subject= is scheme, host and path, with the query stripped
+  010  one package, two deployments: two base URLs, two budgets, and
+       production's max-pages=20 is a TIGHTENING of the feature's 50
+  011  validate: the package's feature has no finding, and a draft verb with
+       no [summary] reports CXER6325
+  012  the wire probe: the bearer written into list-events' header from the
+       seam's secret emits '‹redacted›' with no secret-reveal
+  013  a list verb answers every page: every observe verb walks and the one
+       act runs, and a walk that stopped :absent answers all three pages
+  014  a list is never clipped: a walk stopped by max-pages (CXER6302), a
+       cycle (CXER6303) or a spent budget (CXER6307) answers that err
+
+Discovery (008), the token cadence (005), validate (011) and the wire probe
+(012) were lines of the scenario's transcript while a stand-in driver called
+the library; under the real host the transcript is what the HOST observes, and
+these library facts are graded here (RULED: KIT4-1).
+#]]
+
+  [case id=crm-rest-001-cursor-walk packs=io level=core ring=1 grant='read'
+   [tags crm-rest connector pagination cursor walk 1430-f]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/crm-rest/crm-rest.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'crm-api']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-contacts']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $req [$connector:plan $g $v [binding base-url='http://127.0.0.1:8801'] [do 'crm-rest/list-contacts']]]
+      [= $s0 [$connector:walk-begin $p $req]]
+      [= $s1 [$connector:walk-step $p $s0 [response status=200 [body '{"next":"c2","items":[{"id":"c-1"}]}']]]]
+      [= $w1 [$first [?for [in $x $s1/walk-state] [yield $x]]]]
+      [= $s2 [$connector:walk-step $p $w1 [response status=200 [body '{"next":"c3","items":[{"id":"c-2"}]}']]]]
+      [= $w2 [$first [?for [in $x $s2/walk-state] [yield $x]]]]
+      [= $s3 [$connector:walk-step $p $w2 [response status=200 [body '{"items":[{"id":"c-3"}]}']]]]
+  [cursor-walk
+    [step $s1@action [$string [$first [?for [in $x $s1/request] [yield $x]]]@url]]
+    [step $s2@action [$string [$first [?for [in $x $s2/request] [yield $x]]]@url]]
+    [step $s3@action $s3@reason]
+    [pages [$string $w2@page]]]]
+#]]
+   [out-text [#
+[cursor-walk [step :continue 'http://127.0.0.1:8801/v3/contacts?cursor=c2'] [step :continue 'http://127.0.0.1:8801/v3/contacts?cursor=c3'] [step :stop :absent] [pages '3']]
+#]]
+  ]
+
+  [case id=crm-rest-002-link-walk packs=io level=core ring=1 grant='read'
+   [tags crm-rest connector pagination link walk 1430-f]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/crm-rest/crm-rest.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'crm-events']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-events']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $req [$connector:plan $g $v [binding base-url='http://127.0.0.1:8801'] [do 'crm-rest/list-events']]]
+      [= $s0 [$connector:walk-begin $p $req]]
+      [= $s1 [$connector:walk-step $p $s0
+               [response status=200
+                 [headers [header name='Link' value='<http://127.0.0.1:8801/v3/events?p=2>; rel="next"']]
+                 [body '{"items":[{"id":"e-1"}]}']]]]
+      [= $w1 [$first [?for [in $x $s1/walk-state] [yield $x]]]]
+      [= $s2 [$connector:walk-step $p $w1 [response status=200 [body '{"items":[{"id":"e-2"}]}']]]]
+  [link-walk
+    [step $s1@action [$string [$first [?for [in $x $s1/request] [yield $x]]]@url]]
+    [step $s2@action $s2@reason]]]
+#]]
+   [out-text [#
+[link-walk [step :continue 'http://127.0.0.1:8801/v3/events?p=2'] [step :stop :absent]]
+#]]
+  ]
+
+  [case id=crm-rest-003-page-walk packs=io level=core ring=1 grant='read'
+   [tags crm-rest connector pagination page walk 1430-f]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/crm-rest/crm-rest.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'crm-api']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-orders']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $req [$connector:plan $g $v [binding base-url='http://127.0.0.1:8801'] [do 'crm-rest/list-orders']]]
+      [= $s0 [$connector:walk-begin $p $req]]
+      [= $s1 [$connector:walk-step $p $s0 [response status=200 [body '{"items":[{"id":"o-1"},{"id":"o-2"}]}']]]]
+      [= $w1 [$first [?for [in $x $s1/walk-state] [yield $x]]]]
+      [= $s2 [$connector:walk-step $p $w1 [response status=200 [body '{"items":[{"id":"o-3"}]}']]]]
+      [= $w2 [$first [?for [in $x $s2/walk-state] [yield $x]]]]
+      [= $s3 [$connector:walk-step $p $w2 [response status=200 [body '{"items":[]}']]]]
+  [page-walk
+    [first [$string [$first [?for [in $x $s0/request] [yield $x]]]@url]]
+    [step $s1@action [$string [$first [?for [in $x $s1/request] [yield $x]]]@url]]
+    [step $s2@action [$string [$first [?for [in $x $s2/request] [yield $x]]]@url]]
+    [step $s3@action $s3@reason]]]
+#]]
+   [out-text [#
+[page-walk [first 'http://127.0.0.1:8801/v3/orders?page=1&per-page=50'] [step :continue 'http://127.0.0.1:8801/v3/orders?page=2&per-page=50'] [step :continue 'http://127.0.0.1:8801/v3/orders?page=3&per-page=50'] [step :stop :empty]]
+#]]
+  ]
+
+  [case id=crm-rest-004-offset-walk packs=io level=core ring=1 grant='read'
+   [tags crm-rest connector pagination offset walk 1430-f]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/crm-rest/crm-rest.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'crm-api']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-audit']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $req [$connector:plan $g $v [binding base-url='http://127.0.0.1:8801'] [do 'crm-rest/list-audit']]]
+      [= $s0 [$connector:walk-begin $p $req]]
+      [= $s1 [$connector:walk-step $p $s0 [response status=200 [body '{"items":[{"id":"a-1"},{"id":"a-2"}]}']]]]
+      [= $w1 [$first [?for [in $x $s1/walk-state] [yield $x]]]]
+      [= $s2 [$connector:walk-step $p $w1 [response status=200 [body '{"items":[{"id":"a-3"},{"id":"a-4"}]}']]]]
+      [= $w2 [$first [?for [in $x $s2/walk-state] [yield $x]]]]
+      [= $s3 [$connector:walk-step $p $w2 [response status=200 [body '{"items":[]}']]]]
+  [offset-walk
+    [first [$string [$first [?for [in $x $s0/request] [yield $x]]]@url]]
+    [step $s1@action [$string [$first [?for [in $x $s1/request] [yield $x]]]@url]]
+    [step $s2@action [$string [$first [?for [in $x $s2/request] [yield $x]]]@url]]
+    [step $s3@action $s3@reason]]]
+#]]
+   [out-text [#
+[offset-walk [first 'http://127.0.0.1:8801/v3/audit?offset=0&limit=2'] [step :continue 'http://127.0.0.1:8801/v3/audit?offset=2&limit=2'] [step :continue 'http://127.0.0.1:8801/v3/audit?offset=4&limit=2'] [step :stop :empty]]
+#]]
+  ]
+
+  [case id=crm-rest-005-token-mint level=core ring=1 packs=time grant='read'
+   [tags crm-rest connector token client-credentials skew cadence 1430-f 728-CK-7]
+   [; The cadence is the pure `token-fresh`; the skew is the SANDBOX
+      deployment's own `[token skew=]`, read from the document. The mock mints
+      a token that expires in 300 s (mock/crm.cx). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/time']
+[?let [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/crm-rest/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+      [= $skew [$string [$first [?for [in $x $d//gateway/token] [yield $x]]]@skew]]
+      [= $t0 [$time:datetime 2026 9 25 10 0 0]]
+      [= $minted [tokens access='t' token-type='Bearer' expires-at='2026-09-25T10:05:00Z']]
+  [token-cadence
+    [skew $skew]
+    [first-call [?if [$connector:token-fresh [tokens] $t0 $skew] [then :reuse] [else :mint]]]
+    [second-call [?if [$connector:token-fresh $minted [$time:datetime 2026 9 25 10 0 10] $skew] [then :reuse] [else :mint]]]
+    [inside-skew [?if [$connector:token-fresh $minted [$time:datetime 2026 9 25 10 4 10] $skew] [then :reuse] [else :mint]]]]]
+#]]
+   [out-text [#
+[token-cadence [skew '60s'] [first-call :mint] [second-call :reuse] [inside-skew :mint]]
+#]]
+  ]
+
+  [case id=crm-rest-006-retry-after level=core ring=1 packs=time
+   [tags crm-rest connector retry retry-after classify 429 1430-f 728-CK-8]
+   [; The mock's first POST /v3/contacts, byte for byte. `classify` is what
+      lets the shipped [?retry] see a 429 at all (http.md §2.4: a non-2xx is
+      a VALUE): retryable=true is the retry being taken. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/time']
+[?let [= $r [response status=429
+              [headers [header name='Content-Type' value='application/json']
+                       [header name='Retry-After' value='2']]
+              [body '{"error":"slow down"}']]]
+      [= $e [$connector:classify $r [$time:datetime 2026 9 25 10 0 0]]]
+  [probe [code [$string $e@code]] [status $e@status] [retry-after [$string $e@retry-after]]
+         [retryable [$string $e@retryable]]]]
+#]]
+   [out-text [#
+[probe [code cx-err:CXER6307] [status 429] [retry-after '2s'] [retryable 'true']]
+#]]
+  ]
+
+  [case id=crm-rest-007-budget-tenant level=core ring=1 packs=time grant='read'
+   [tags crm-rest connector budget tenant rate-limit 1430-f]
+   [; §4.3: the tenant's budget is the binding's, per tenant. Both limits are
+      the SANDBOX deployment's own `[budget gateway=crm-api]` rows, and one
+      ledger of 60 spends inside the last minute is laid against each. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/time']
+[?def spends pure [returns any] ($n::int)
+  [?if [< $n 1] [then ()] [else ([at '2026-09-25T10:00:30Z'], [?splice [$spends [- $n 1]]])]]]
+[?def limits-of pure [returns element] ($d $tenant::string)
+  [?let [= $b [$first [?for [in $t $d//tenant] [where [= [$string $t@name] $tenant]]
+                        [yield [$first [?for [in $x $t/budget] [yield $x]]]]]]]
+    [?element "limits" [?attr "max" [$string $b@max]] [?attr "per" [$string $b@per]] [?attr "scope" :tenant]]]]
+[?let [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/crm-rest/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+      [= $ledger [?element "ledger" [?splice [$spends 60]]]]
+      [= $now [$time:datetime 2026 9 25 10 0 40]]
+      [= $south [$connector:budget [$limits-of $d 'tenant-south'] $ledger $now]]
+      [= $north [$connector:budget [$limits-of $d 'tenant-north'] $ledger $now]]
+  [budget
+    [tenant-south allow=[$string $south@allow] scope=$south@scope]
+    [tenant-north allow=[$string $north@allow]]]]
+#]]
+   [out-text [#
+[budget [tenant-south allow='false' scope=:tenant] [tenant-north allow='true']]
+#]]
+  ]
+
+  [case id=crm-rest-008-discovery level=core ring=1
+   [tags crm-rest connector discovery schema bomb depth 1430-f]
+   [; The mock's GET /v3/schema, byte for byte, answers a [schema]; the same
+      reading over a document nested past §8's depth bound refuses CXER6316
+      and never walks it. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/strings']
+[?let [= $s [$connector:schema-of [response status=200
+              [headers [header name='Content-Type' value='application/json']]
+              [body '{"type":"object","properties":{"id":{"type":"string"},"email":{"type":"string"},"name":{"type":"string"}}}']]]]
+      [= $deep [$concat [$strings:repeat '{"a":' 65] '1' [$strings:repeat '}' 65]]]
+      [= $bomb [$connector:schema-of [response status=200 [body $deep]]]]
+  [discovery [head [$name $s]] [fields [$count $s//field]]
+             [bomb [?match $bomb [case [err @code=$c] [$string $c]] [else 'answered']]]]]
+#]]
+   [out-text [#
+[discovery [head schema] [fields 3] [bomb cx-err:CXER6316]]
+#]]
+  ]
+
+  [case id=crm-rest-009-audit-subject level=core ring=1
+   [tags crm-rest connector audit subject query I-5 1430-f]
+   [; §4.4: subject= is the request's scheme, host and path, with the query
+      string REMOVED — a query string is where API keys and customer
+      identifiers live. The record carries no body either. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?let [= $rec [$connector:audit-record
+                [request method=GET url='http://127.0.0.1:8801/v3/contacts?cursor=c2&updated_since=2026-09-13']
+                [outcome [response status=200 [body '{"items":[{"id":"c-2","email":"grace@example.test"}]}']]]
+                {gateway: 'crm-api', verb: 'list-contacts', tenant: 'tenant-north', pages: '1'}]]
+  [probe [subject [$string $rec@subject]]
+         [no-query [not [$str-contains [$cx:serialize $rec] 'cursor=']]]
+         [no-body [not [$str-contains [$cx:serialize $rec] 'grace@example.test']]]]]
+#]]
+   [out-text [#
+[probe [subject http://127.0.0.1:8801/v3/contacts] [no-query true] [no-body true]]
+#]]
+  ]
+
+  [case id=crm-rest-010-two-deployments packs=io level=core ring=1 grant='read'
+   [tags crm-rest connector deployment binding sandbox production 1466-a 1430-f]
+   [; ONE sealed package, installed twice: the same feature document and the
+      same verb plan to two different base URLs under the two documents, the
+      same tenant carries two different budgets, and production's
+      `[bounds max-pages=20]` is BELOW the feature's own max-pages=50 on
+      crm-api — a tightening, which is the only direction §4.6 allows (a
+      raise refuses CXER6300 at open; the scenario opens one). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?def doc pure [returns element] ($text::string)
+  [$first [?for [in $x [$cx:parse $text]//deployment] [yield $x]]]]
+[?def gw pure [returns element] ($d $name::string)
+  [$first [?for [in $x $d//connector/gateway] [where [= [$string $x@name] $name]] [yield $x]]]]
+[?def north-max pure [returns string] ($d)
+  [$first [?for [in $t $d//tenant] [where [= [$string $t@name] 'tenant-north']]
+            [yield [$string [$first [?for [in $x $t/budget] [yield $x]]]@max]]]]]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/crm-rest/crm-rest.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'crm-api']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-contacts']] [yield $x]]]]
+      [= $sb [$doc [$io:read-file './reference/connectors/crm-rest/deploy/sandbox.cx']]]
+      [= $pr [$doc [$io:read-file './reference/connectors/crm-rest/deploy/production.cx']]]
+      [= $u1 [$string [$connector:plan $g $v [$gw $sb 'crm-api'] [do 'crm-rest/list-contacts']]@url]]
+      [= $u2 [$string [$connector:plan $g $v [$gw $pr 'crm-api'] [do 'crm-rest/list-contacts']]@url]]
+      [= $declared [$string [$first [?for [in $x $g/paginate] [yield $x]]]@max-pages]]
+      [= $tightened [$string [$first [?for [in $x [$gw $pr 'crm-api']/bounds] [yield $x]]]@max-pages]]
+  [two-deployments
+    [sandbox url=$u1 tenant-north-budget=[$north-max $sb]]
+    [production url=$u2 tenant-north-budget=[$north-max $pr]
+      max-pages=$tightened declared=$declared
+      tightening=[< [$str-to-int $tightened] [$str-to-int $declared]]]]]
+#]]
+   [out-text [#
+[two-deployments [sandbox url='http://127.0.0.1:8801/v3/contacts' tenant-north-budget='120'] [production url='https://crm.example.test/v3/contacts' tenant-north-budget='1200' max-pages='20' declared='50' tightening=true]]
+#]]
+  ]
+
+  [case id=crm-rest-011-validate level=core ring=1 grant='read'
+   [tags crm-rest connector validate summary CXER6325 1430-f KIT4-1]
+   [; §6.1 validate, the checker an author reads: the package's own feature
+      document validates with NO finding, and a draft of it whose one verb
+      carries no [summary] — a verb that would reach an agent as a tool with no
+      description — reports CXER6325 where the author looks, before any open.
+      (It was a line of the scenario's transcript while a stand-in driver ran
+      it; it is a library fact, not a host observation — RULED: KIT4-1.) ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/crm-rest/crm-rest.feature.cxd']]//feature] [yield $x]]]]
+      [= $ok [$connector:validate $f]]
+      [= $draft [$connector:validate
+                  [feature name=crm-rest-draft version="1"
+                   [verbs [verb name=list-contacts effect=observe via=crm-api path='/v3/contacts'
+                            [intent [do :list-contacts]]]]
+                   [source [gateway name=crm-api kind=http auth=bearer]]]]]
+  [validate
+    [package findings=[$count [?for [in $x $ok/finding] [yield $x]]]]
+    [draft [?splice [?for [in $x $draft/finding] [yield [$string $x@code]]]]]]]
+#]]
+   [out-text [#
+[validate [package findings=0] [draft cx-err:CXER6325]]
+#]]
+  ]
+
+  [case id=crm-rest-012-wire-probe packs=platform level=core ring=1 grant='read env'
+   [tags crm-rest connector secrets seam bearer redaction cxdm-12 SEC-1 KIT4-1]
+   [; cxdm.md §12.3 (RULED: SEC-1, Letter 34.3) on the package's own request:
+      list-events planned against the SANDBOX binding's crm-events gateway, its
+      bearer written into the Authorization header from the secret the seam
+      hands the ONE operation — as the http adapter writes it — and the very
+      request, emitted, reads '‹redacted›' with no secret-reveal granted. The
+      seam's provider here is an `env` row standing in for the sandbox's
+      sealed one (hermetic: HOME, the variable every grader carries); that
+      the real bearer reaches the mock over the socket is the scenario's —
+      list-events answers 200 only to the right one. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/format']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://crm-rest-012" "crm-rest-sandbox"]]
+      [= $b [$audit:bind $j {tenant: "crm-rest-sandbox"}]]
+      [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/crm-rest/crm-rest.feature.cxd']]//feature] [yield $x]]]]
+      [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/crm-rest/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'crm-events']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-events']] [yield $x]]]]
+      [= $w [$first [?for [in $x $d//connector/gateway] [where [= [$string $x@name] 'crm-events']] [yield $x]]]]
+      [= $req [$connector:plan $g $v $w [do 'crm-rest/list-events']]]
+      [= $ks [$secrets:open [deployment name=crm-rest-sandbox
+               [runtime [secrets [provider name=os kind=env]]
+                 [authz tenant=crm-rest-sandbox
+                   [delegation d-crm [tenant crm-rest-sandbox] [from [principal crm-operator]]
+                     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+                     [over 'handle:os'] [assurance :t1] [signature s]]]]]]]
+  [$secrets:with-resolved $ks 'handle:os/home' 'cx-platform/connector'
+    [?fn ($s) [?let [= $sent [?element "request" [?attr "method" [$string $req@method]] [?attr "url" [$string $req@url]]
+                               [headers [header name=Authorization 'Bearer ' $s]]]]
+                [wire url=[$string $sent@url]
+                      emitted=[$format:canonical [$first [?for [in $h $sent/headers/header] [yield $h]]]]]]]
+    {now: '2026-09-27T00:00:00Z'}]]
+#]]
+   [out-text [#
+[wire url='http://127.0.0.1:8801/v3/events' emitted="[header name=Authorization 'Bearer ' '‹redacted›']"]
+#]]
+  ]
+
+  [case id=crm-rest-013-a-list-verb-answers-every-page packs=io level=core ring=1 grant='read'
+   [tags crm-rest connector walk list apply host library pagination WALK-1]
+   [; connector.md §13.2 (RULED: WALK-1): an observe verb's act is the kit's
+      WALK, so `apply` answers every page whether a program calls it or the
+      XAP host performs it through POST /intent — the one stop rule, `[seen]`
+      and `max-pages=` as on the library path; the one act, create-contact,
+      stays one call. The kit's `observes` reads that choice off the package's OWN
+      feature document, and `listed` folds a walk that stopped :absent — the
+      mock's three recorded contact pages — into those same three pages, so
+      the answer carries every page's items. The same walk over the socket,
+      through the host, is the scenario's. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-platform/connector' as=connector]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/crm-rest/crm-rest.feature.cxd']]//feature] [yield $x]]]]
+      [= $p1 [response status=200 [body '{"next":"c2","items":[{"id":"c-1","email":"ada@example.test","name":"Ada"}]}']]]
+      [= $p2 [response status=200 [body '{"next":"c3","items":[{"id":"c-2","email":"grace@example.test","name":"Grace"}]}']]]
+      [= $p3 [response status=200 [body '{"items":[{"id":"c-3","email":"linus@example.test","name":"Linus"}]}']]]
+      [= $a [$connector:listed ($p1, $p2, $p3)]]
+  [list
+    [walks [?splice [?for [in $v $f/verbs/verb] [where [$connector:observes $f 'crm-rest' [$concat 'crm-rest/' [$string $v@name]]]] [yield [$string $v@name]]]]]
+    [runs [?splice [?for [in $v $f/verbs/verb] [where [not [$connector:observes $f 'crm-rest' [$concat 'crm-rest/' [$string $v@name]]]]] [yield [$string $v@name]]]]]
+    [answer pages=[$count $a]
+      items=[$str-join [?to-sequence [?for [in $r $a] [in $i [$map-get [$json:parse [$string [$first $r/body]]] "items"]] [yield [$string [$map-get $i "id"]]]]] ' ']]]]
+#]]
+   [out-text [#
+[list [walks 'list-contacts' 'list-orders' 'list-events' 'list-audit' 'probe-flaky'] [runs create-contact] [answer pages=3 items='c-1 c-2 c-3']]
+#]]
+  ]
+
+  [case id=crm-rest-014-a-list-is-never-clipped level=core ring=1 grant='read'
+   [tags crm-rest connector walk list bound max-pages cycle I-6 apply WALK-1]
+   [; connector.md §2.2 and I-6 (RULED: WALK-1): a walk that stopped on a
+      BOUND (CXER6302, `max-pages=` reached) or a CYCLE (CXER6303, a
+      continuation `[seen]` already holds) yields every page it walked AND
+      the err; a list verb's answer is then THAT err and no pages, so the
+      host acks the act ok=false with the code rather than answering a
+      clipped list that reads exactly like a whole one — the bulk-export
+      download's rule (bulk-export-003), for every list verb of this package.
+      A page the walk could not fetch (a spent budget, CXER6307) answers the
+      same way. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector' as=connector]
+[?let [= $page [response status=200 [body '{"next":"c2","items":[{"id":"c-1"}]}']]]
+      [= $bound [$connector:listed ($page, $page, [err code='cx-err:CXER6302' message='E_CONNECTOR_WALK_BOUND' pages=2])]]
+      [= $cycle [$connector:listed ($page, $page, [err code='cx-err:CXER6303' message='E_CONNECTOR_WALK_CYCLE'])]]
+      [= $spent [$connector:listed ($page, [err code='cx-err:CXER6307' message='E_CONNECTOR_REFUSED' scope=:vendor])]]
+  [clipped
+    bound=[?match $bound [case [err @code=$c] [$string $c]] [else 'answered']]
+    cycle=[?match $cycle [case [err @code=$c] [$string $c]] [else 'answered']]
+    spent=[?match $spent [case [err @code=$c] [$string $c]] [else 'answered']]]]
+#]]
+   [out-text [#
+[clipped bound=cx-err:CXER6302 cycle=cx-err:CXER6303 spent=cx-err:CXER6307]
+#]]
+  ]
+]

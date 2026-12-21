@@ -1,0 +1,11 @@
+erDiagram
+  doc ||--|| user : has
+  doc ||--|| order : has
+  doc {
+  }
+  user {
+    int id "e.g. 1"
+  }
+  order {
+    int user-id "e.g. 1"
+  }

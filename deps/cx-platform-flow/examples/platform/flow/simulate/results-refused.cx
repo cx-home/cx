@@ -1,0 +1,8 @@
+# The same document, answered differently: the pivot step refuses.
+#
+# This is what a results table buys — the awkward answer is one edit away,
+# so a document's behaviour at its irreversible point is exercised without
+# arranging for a real refusal.
+[results
+  [step name="check" status=:failed
+        [result [err code='cx-err:CXER0100' message='check-order: qty must be positive, got 0']]]]

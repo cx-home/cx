@@ -1,0 +1,30 @@
+# reference/connectors/bulk-export/scenario/export.flow.cx — THE ORDERING of the
+# three bulk-export verbs, as a flow DOCUMENT (composition.md §3.3; flow.md
+# §4.18; RULED: COMP-1, WF-18, CK-6).
+#
+# The verbs stand alone (connector.md §12.3); this document is the consumer's
+# ordering of them, and it is data: a closed vocabulary, no `[?lib]`, every
+# act by its qualified name.
+#
+#   submit      the ONE act, and the run's PIVOT: the vendor offers no way to
+#               withdraw a job, so nothing before it could be compensated and
+#               nothing after it is (flow.md §4.7). A failure past it is
+#               `:incomplete`, visible, and never silently re-submitted.
+#   await-export  the BOUNDED wait (§4.18): do, then test. Each iteration polls
+#               the job's state; `when=` is the EXIT guard over the run record
+#               (the latest poll's `ready=`), `attempts=` the MANDATORY
+#               iteration bound, `every=` the durable wait between iterations
+#               — a `sched` timer that survives the process — and `deadline=`
+#               bounds the whole construct, armed once on iteration 1. Every
+#               iteration is recorded in the parent with `iteration=N`.
+#   download    waits on the until, and reads the job id the submit recorded.
+[flow name="bulk-export" stall-after=1d
+  [args [kind::string]]
+  [step name="submit" pivot=true
+        [do 'bulk-export/submit-export' [kind $args/kind]]]
+  [until name="await-export" needs="submit" when="$steps/poll/result/export-job/@ready"
+         attempts=30 every=1s deadline=20s
+    [step name="poll"
+          [do 'bulk-export/export-status' [job $steps/submit/result/export-job/@id]]]]
+  [step name="download" needs="await-export"
+        [do 'bulk-export/download-export' [job $steps/submit/result/export-job/@id]]]]

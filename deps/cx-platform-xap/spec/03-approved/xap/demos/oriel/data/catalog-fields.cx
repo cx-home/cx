@@ -1,0 +1,30 @@
+[; spec/03-approved/xap/demos/oriel/data/catalog-fields.cx — WHAT A MERCHANT
+   MAY CHANGE about a product, and of what kind (XD-2b).
+
+   The same reasoning as the component registry: a CLOSED, declared vocabulary
+   is what keeps a write analyzable. A free-form domain write would put the
+   upgrade story back where theme-fork platforms leave it — the vendor cannot
+   tell what a tenant did, so they cannot tell what a release breaks.
+
+   `kind` is checked before the write commits:
+     money  a decimal amount, two places, no currency symbol (the currency is
+            the catalogue's, not the field's)
+     count  a non-negative whole number
+     text   a line of prose; the value is stored as data and never as markup
+     flag   exactly "true" or "false"
+
+   Absent from this list, deliberately: sku (identity, not a fact about the
+   product), department and category (a move between them is a navigation
+   change, not a price change), art and alt (an asset concern), rating and
+   reviews (DERIVED from what shoppers wrote — a merchant editing their own
+   rating is the one write that would make the number a lie). ]
+
+[catalog:fields
+  [field name=price       kind=money label="Price"]
+  [field name=stock       kind=count label="Units in stock"]
+  [field name=name        kind=text  label="Name"]
+  [field name=blurb       kind=text  label="Description"]
+  [field name=promise     kind=text  label="Delivery promise"]
+  [field name=brand       kind=text  label="Brand"]
+  [field name=colourway   kind=text  label="Colourway"]
+  [field name=subscribable kind=flag label="Offer a subscription"]]

@@ -1,0 +1,12 @@
+[# shell.xap.cxd — the basic edition's bundle (spec/03-approved/platform/shell.md §2.3;
+   SHELL-2a, SHELL-4a in cx-decisions ledger/rulings_2026_10_24_shell.md).
+   An ordinary xap deployment document. It carries zero features at this row;
+   each basic feature joins it with one pinned row — name=, version=,
+   manifest=, hash= — when its own row lands (SHELL-12a). #]
+[xap name=shell version='1'
+ [summary 'The cx shell: one host, features by pin, three ways in.']
+ [features]
+ [principals
+  [role name=owner authority=operations features='*'
+   doc='The person the workspace belongs to.']]
+ [deployment model=in-process role=app]]

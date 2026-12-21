@@ -1,0 +1,16 @@
+[; db-cdc/schemas/change.cxs — ONE ENTRY OF THE `cdc/changes` STREAM (the pipelines' out=, and the
+   schema the stream is declared with): the [change …] event the load step publishes (job.cx's
+   publish-act) and the retraction its compensation publishes (op=retract, record "{}"); the record
+   travels as its JSON text. `schema=` is the stamp: this schema's own address, which fabric checks
+   against the stream's recorded versions on every publish (fabric.md §9.3). The transform builds
+   the stamped event and checks it with cx:validate; change.schema.json beside it is its JSON image
+   (cx schema export --to=json-schema). ]
+[schema of=change mode=strict]
+[change
+ [attr schema::string [req] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [attr source::string [req] [enum inventory orders]]
+ [attr id::string [req] [min-length 1]]
+ [attr op::string [req] [enum create change delete retract]]
+ [attr version::string [req] [min-length 20]]
+ [attr change::string [req] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [attr record::string [req]]]

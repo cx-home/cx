@@ -44,8 +44,70 @@ existing building blocks rather than duplicating them.
 | 3 | Build + package | `-prod` `cx`/`libcx`/`cx.h` for the maintainer platform → `cx-<tag>-<target>.tar.gz` + `cx-conformance-<tag>.zip` + `SHA256SUMS.txt`, and the four §4 profile tarballs, **each built from the pins**: `make deps-sync` fetches every `[dep]` row into `deps/`, and a module whose repository has left is embedded from that checkout, so the four builds are the pinned set and nothing else | `release.flow.cx` |
 | 4 | Tag + merge + push | annotated tag **on the release branch's bump commit**, then the flow merges the branch to `main` (`--no-ff`) and pushes `main` + the branch + the tag together (#666) | `tag_release.cx` / `release.flow.cx` |
 | 5 | GitHub release | `gh release create <tag>` with `RELEASE_NOTES_<tag>.md` and **every** artifact — the version-named tarballs, the conformance bundle, and the flat stable-named set the quickstart's `releases/latest/download/cx-<plat>.tar.gz` resolves to, with ONE `SHA256SUMS.txt` over both sets (the installer verifies against it) | `release.flow.cx` |
-| 5b | Packages | the Python binding to PyPI and the CLI to the Homebrew tap, as ONE publish step (cx-private#1947): one `cxlib` platform wheel per release tarball (`py3-none-<platform>`, the tarball's own `libcx` inside, built by the pinned `cx-binding-python`'s `tooling/wheel.cx`, every tarball checked against `SHA256SUMS.txt` first) uploaded to PyPI, and `Formula/cx.rb` of `cx-home/homebrew-cx` rendered from the release's url + sha256 per platform and pushed. The credentials (`PYPI_TOKEN`, `HOMEBREW_TAP_TOKEN`) are read from the environment and never stored in any repository. Idempotent on re-run: a wheel PyPI holds with the same sha256 is skipped (other bytes under the same file name are refused — PyPI never takes a file twice), an identical formula is not committed. After the pivot, so a red leaves the flow `:incomplete`; `make publish-packages TAG=<tag> MODE=real` finishes it. `MODE=dry` builds and renders only | `make publish-packages` → `publish_packages.cx` |
+| 5b | Packages | the Python binding to PyPI and the CLI to the Homebrew tap, as ONE publish step (cx-private#1947): one `cxlib` platform wheel per release tarball (`py3-none-<platform>`, the tarball's own `libcx` inside, built by the pinned `cx-binding-python`'s `tooling/wheel.cx`, every tarball checked against `SHA256SUMS.txt` first) and the `cxlib` sdist (`tooling/sdist.cx`: the package source, no `libcx`) uploaded to PyPI (§2.1: the TestPyPI rehearsal, the exact commands and the clean-venv check), and `Formula/cx.rb` of `cx-home/homebrew-cx` rendered from the release's url + sha256 per platform and pushed (its `version` is the tag's own spelling without the `v`, what `cx --version` prints, so the formula's test holds; the PEP 440 spelling is PyPI's only — cx-private#2044). The tarballs are fetched from the public `cx-home/cx` release, which Homebrew downloads without credentials; a pre-release tag's release there is flagged pre-release, so `releases/latest` stays the last release. The credentials (`PYPI_TOKEN`, `HOMEBREW_TAP_TOKEN`) are read from the environment and never stored in any repository. Idempotent on re-run: a wheel PyPI holds with the same sha256 is skipped (other bytes under the same file name are refused — PyPI never takes a file twice), an identical formula is not committed. After the pivot, so a red leaves the flow `:incomplete`; `make publish-packages TAG=<tag> MODE=real` finishes it. `MODE=dry` builds and renders only | `make publish-packages` → `publish_packages.cx` |
 | 6 | The org page | sync the organisation profile README (the `cx-v` mirror retired at the cut, RULED: D81a) | `make release-all` → `publish_org.cx` |
+
+**The tap read-back (5b, cx-private#2044).** After the push, on an arm64 Mac:
+
+```sh
+brew tap cx-home/cx
+brew install cx-home/cx/cx
+cx --version              # first line: cx v<VERSION>, the release
+brew test cx-home/cx/cx   # the formula's own test: the same match
+```
+
+The `cx` that brew installs links only `/usr/lib` and `/System` (`otool -L
+$(brew --prefix)/bin/cx`; the publish step refuses any other path before it
+pushes, cx-private#2043). On a shared build box, run `brew uninstall
+cx-home/cx/cx && brew untap cx-home/cx && brew developer off` afterwards, so
+no seat's `cx` on `PATH` changes (`brew test` turns developer mode on).
+
+### 2.1 — Row 5b's PyPI half, step by step (cx-private#2043)
+
+`cxlib` on PyPI is the release's own bytes: one platform wheel per release
+tarball (`cxlib-<v>-py3-none-<platform>.whl`, that tarball's `libcx` inside, so
+`pip install cxlib` needs nothing else on a platform the release ships) and one
+sdist (`cxlib-<v>.tar.gz`, the package source without `libcx`, for a platform
+with no wheel; `cxlib` then reads a `libcx` through `LIBCX_PATH`). `<v>` is the
+tag's PEP 440 spelling: `vX.Y.Z` → `X.Y.Z`, `vX.Y.Z-pre.N` → `X.Y.ZrcN`.
+`cxlib.version()` answers the release's version string, read from the `libcx`
+inside the wheel. Both are built from the pinned `cx-binding-python` (its
+`tooling/wheel.cx` and `tooling/sdist.cx`), byte-stable on a re-build.
+
+The tokens are the owner's and live only in the environment of the shell that
+runs the step — never in a file, a repository, a log or an argv (the publisher
+sends a token only in the upload request's `Authorization` header):
+`PYPI_TOKEN` (a pypi.org API token scoped to the `cxlib` project; for the very
+first upload, before the project exists, an account-scoped token),
+`TESTPYPI_TOKEN` (a test.pypi.org token), `HOMEBREW_TAP_TOKEN` (row 5b's tap half).
+
+1. **Dry run** (no token; after row 5, the assets come from the GitHub release):
+   `make publish-packages TAG=<tag>` builds the wheels and the sdist into
+   `vcx/target/publish/` and prints one `pypi: would upload <file> sha256 <hex>`
+   per file (or `already published (same sha256) — skipped`), and one
+   `pypi: form metadata (PKG-INFO of cxlib-<v>.tar.gz): …` line naming the fields
+   every upload carries — the sdist's own metadata (summary, requires_python, the
+   description, …), from which PyPI builds the release page and the index's
+   Requires-Python. A release binary that links a path outside `/usr/lib` and
+   `/System` is refused here.
+2. **TestPyPI rehearsal**: `make publish-packages TAG=<tag> INDEX=testpypi MODE=real`
+   with `TESTPYPI_TOKEN` set — the same files to test.pypi.org, `testpypi: uploaded <file>`
+   per file; the formula and mason are skipped (`brew: skipped`, `mason: skipped`),
+   so this needs `TESTPYPI_TOKEN` alone. Then, in a clean venv:
+   `python3 -m venv /tmp/cxlib-t && /tmp/cxlib-t/bin/pip install --index-url https://test.pypi.org/simple/ --pre cxlib==<v> && /tmp/cxlib-t/bin/python -c 'import cxlib; print(cxlib.version())'`
+   prints the release's version string.
+3. **The publish**: `make publish-packages TAG=<tag> MODE=real` with `PYPI_TOKEN`
+   and `HOMEBREW_TAP_TOKEN` set (the release flow's `ci/release-packages` runs
+   exactly this) — `pypi: uploaded <file>` per file, then the tap.
+4. **The bar read** (cx-private#2043): on each release platform, a clean venv,
+   `pip install cxlib` (add `--pre` for a `-pre.N` tag, which PyPI lists as a
+   pre-release) and `python -c 'import cxlib; print(cxlib.version())'` prints
+   the release's version string.
+
+A re-run of 2 or 3 is safe: a file the index holds with the same sha256 is
+skipped; one it holds with other bytes is refused (PyPI never takes a file name
+twice — cut a new version). The step's self-test is `make publish-packages-selftest`
+(cases A–U, no network; S is the sdist, T the TestPyPI run, U the form metadata).
 
 The gate (phase 1) is the **single source of release confidence**: because
 `release.flow.cx` refuses to proceed on a red gate, a published tag is gate-green by

@@ -1,0 +1,740 @@
+[test-suite name=http ring=2
+  [doc [#
+conformance fixtures for cx-stdlib/http-client (spec/02-inprogress/stdlib_http.md §10).
+
+   Each program imports the bundled module via [?lib 'cx-stdlib/http-client' as=http]
+   (resolver MUST be quoted) then calls [$http:fn args]. The LAST
+   expression is the rendered result.
+
+   LAYERING: cx-stdlib/http-client is an L7 HTTP/1.1 client+server built ON TOP of
+   the L4 cx-platform/net transport. It is a Tier-B, necessarily-impure module
+   for its network verbs and introduces NO new capability — every effect
+   point is gated on `net` (§5). It owns CXER4525-4543 (E_HTTP_*), the next
+   free block above net's CXER4500-4524 (governance §9.6).
+
+   DETERMINISM / TWO LANES (mirrors net.cxd's authoring model):
+
+   (1) GATED network verbs (get/post/put/del/patch/head/options/request/
+   send; serve/listen/accept-iter/exchange-request/respond/stop) reach the
+   network through net and are guarded fail-closed on the `net` capability.
+   The stdlib runner is the host: a case whose expected output carries
+   CXER0271 runs under the EMPTY capability set (deny-by-default per
+   security.md §2), so the effect point denies and the verb short-circuits
+   to the E_CAP_DENIED = cx-err:CXER0271 err VALUE (§4.1/§5). Real socket I/O
+   (connect/bind/accept) is neither reproducible nor safe inside the harness,
+   so AUTHORING.md ("Capability lanes") directs the capability-denied
+   assertion for the happy-path call shape of every gated verb.
+
+   (2) The capability-GRANTED behavior runs under a full grant (the runner
+   grants all caps for any non-CXER0271 case). Behind the grant the verbs
+   return the deterministic synthetic shapes the impl emits in the
+   conformance/granted harness ([response status=200], an [http-server]
+   handle, the parsed [request], null). These exercise the GRANTED call
+   shape + arity without real sockets; live round-trips (real status/headers/
+   body, TLS, redirects, decompression) belong in a network-granted harness.
+
+   PURE introspection (status/ok/header/headers/headers-named/has-body/
+   body-bytes/body-bytes-wire/body-text) and pool bookkeeping (client/close)
+   are capability-free (§3.4/§3.1): they operate on a materialized,
+   homoiconic [request]/[response] literal and produce real output under the
+   empty set. A [request]/[response]/[header] is built by the caller as a
+   literal (§2.2); introspection reads its attrs + child elements.
+
+   RENDER NOTES (verified against the real binary): a header value renders
+   QUOTED when numeric-looking (value='1') but BAREWORD for alphabetic
+   (value=c); `headers` yields a node SEQUENCE rendered ([header …], [header
+   …]); an absent header is the absence channel rendered () (empty
+   node-set, §2.5); a present empty-valued header renders value='';
+   body-bytes renders as a quoted string scalar ('hi'); an empty body is ''.
+   The /@value path step that distinguishes a present-empty header ('') from
+   an absent one (()) is applied to a BOUND result ([?let [= $h …] $h/@value])
+   — a bare top-level `…/@value` is a parse error.
+
+   SPEC CONTRADICTION (logged, fixtured to the binary): §3.1 says a bad/
+   relative `base-url` at `client` → CXER4525. The impl reads opts only off
+   element attrs, not the materialized {base-url: …} map, so `client` never
+   inspects base-url and returns a valid [http-client] regardless. The
+   binary is the oracle, so no CXER4525-at-client fixture is asserted; the
+   real validation surfaces at `send` instead (a relative url= with no
+   base-url → CXER4525, http-021). Recorded in SPEC-FINDINGS.
+#]]
+
+ [; §3.5 server — bind URLs are net transport URLs (tcp/tls), GATED on net ]
+
+ [case id=http-045-serve-cap-denied level=core
+  [tags http serve capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[?def h ($req::element) [response status=200]]
+[$http:serve 'tcp://0.0.0.0:8080' $h]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=http-046-serve-bad-bind-url level=core
+  [tags http serve CXER4525 bind error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[?def h ($req::element) [response status=200]]
+[$http:serve 'http://0.0.0.0:8080' $h]
+#]]
+  [out-err [#
+cx-err:CXER4525
+#]]
+ ]
+
+ [case id=http-047-listen-cap-denied level=core
+  [tags http listen capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:listen 'tcp://0.0.0.0:8080']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=http-048-listen-bad-bind-url level=core
+  [tags http listen CXER4525 bind error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:listen 'http://0.0.0.0:8080']
+#]]
+  [out-err [#
+cx-err:CXER4525
+#]]
+ ]
+
+ [case id=http-049-accept-iter-cap-denied level=core
+  [tags http accept-iter capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:accept-iter [http-server url='tcp://0.0.0.0:8080' state=listening]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=http-050-exchange-request-cap-denied level=core
+  [tags http exchange-request capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:exchange-request [exchange state=open url='tcp://0.0.0.0:8080']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=http-051-respond-cap-denied level=core
+  [tags http respond capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:respond [exchange state=open url='tcp://0.0.0.0:8080'] [response status=200]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=http-052-respond-status-out-of-range level=core
+  [tags http respond CXER4541 status error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:respond [exchange state=open] [response status=999]]
+#]]
+  [out-err [#
+cx-err:CXER4541
+#]]
+ ]
+
+ [case id=http-053-respond-not-a-response level=core
+  [tags http respond CXER4539 error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:respond [exchange state=open] [foo]]
+#]]
+  [out-err [#
+cx-err:CXER4539
+#]]
+ ]
+
+ [case id=http-054-stop-cap-denied level=core
+  [tags http stop capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:stop [http-server url='tcp://0.0.0.0:8080' state=listening]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; capability-GRANTED SERVER lane — these prims (listen / serve / accept-iter
+    / exchange-request / respond) are now REAL: listen/serve bind a real net
+    listener, accept-iter pulls real connections, exchange-request parses a real
+    request off the wire, respond serializes + writes a real response. None of
+    that is a deterministic pure-eval result (nondeterministic handle ids, a
+    bound socket that lingers across cases, a live peer connection + a [?for]
+    consumer), so the granted-lane round-trips live in the BEHAVIORAL gate over
+    real loopback sockets — vcx/tests/v08_http_server_real_test.v (low-level
+    listen/accept-iter/exchange-request/respond echo) and
+    vcx/tests/v08_net_real_socket_test.v (the net layer underneath). The stub-
+    era granted fixtures (http-059/060/061/062/064, which asserted synthetic
+    shapes) were retired when the impl became real. Only the deterministic
+    call-shape check that does NOT touch a socket remains here: stop on an
+    unregistered handle is idempotent → null (http-063). ]
+
+ [case id=http-063-stop-granted-null grant='net' level=core
+  [tags http stop granted null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:stop [http-server url='tcp://0.0.0.0:8080' state=listening]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+ [case id=http-065-sse-stream-open-true level=core gate=enforced
+  [tags http sse stream-open pure]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:stream-open [sse-stream open=true]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=http-069-send-event-empty level=core gate=enforced
+  [tags http sse send-event CXER4539 empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:send-event [sse-stream open=true] [event]]
+#]]
+  [out-err [#
+cx-err:CXER4539
+#]]
+ ]
+
+ [case id=http-070-send-event-crlf-id level=core gate=enforced
+  [tags http sse send-event CXER4531 crlf]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:send-event [sse-stream open=true] [event id="a\nb" data="x"]]
+#]]
+  [out-err [#
+cx-err:CXER4531
+#]]
+ ]
+
+ [case id=http-071-sse-denied level=core gate=enforced
+  [tags http sse CXER0271 net-denial]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:sse [exchange state=open] {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=http-083-sse-publish-empty-event level=core gate=enforced
+  [tags http sse sse-publish CXER4539 empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:sse-publish "prices" [event]]
+#]]
+  [out-err [#
+cx-err:CXER4539
+#]]
+ ]
+
+ [case id=http-077-send-event-closed level=core gate=enforced
+  [tags http send-event CXER4544 closed-stream granted]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:send-event [sse-stream open=false] [event data="x"]]
+#]]
+  [out-err [#
+cx-err:CXER4544
+#]]
+ ]
+
+ [; http-078 (send-event-granted-null) retired: a real send-event flushes the
+    framed bytes on the stream's connection, so a synthetic fd-less [sse-stream]
+    can no longer return a deterministic null — the live flush is covered by
+    vcx/tests/v08_http_sse_real_test.v. The pure pre-flush validation faults
+    (empty/CR-LF/closed) remain below + above (http-069/070/077/079/080). ]
+
+ [case id=http-079-send-event-empty-unknown-attr level=core gate=enforced
+  [tags http send-event CXER4539 empty-frame hostile]
+  [doc [#
+HOSTILE (major): an [event] carrying only an UNKNOWN attr has no SSE field
+to frame. The prior empty-check `&& attrs.len == 0` let it through and framed
+an empty wire ("sent" nothing). It must fault CXER4539.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:send-event [sse-stream open=true] [event foo="bar"]]
+#]]
+  [out-err [#
+cx-err:CXER4539
+#]]
+ ]
+
+ [case id=http-080-send-event-cr-in-data level=core gate=enforced
+  [tags http send-event CXER4531 sse-symmetry hostile]
+  [doc [#
+HOSTILE (blocker): a CR in `data` was framed verbatim then silently stripped
+on parse (trim_right), breaking the frame↔parse symmetry invariant. CR in
+data is now rejected CXER4531, like id/event. (LF multi-line data is fine.)
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/http']
+[$http:send-event [sse-stream open=true] [event data="a\rb"]]
+#]]
+  [out-err [#
+cx-err:CXER4531
+#]]
+ ]
+
+ [; http-081 (sse-events-frame-too-large, CXER4550) + http-082 (clean-roundtrip)
+    retired: sse-events is now a live single-use iterator that reads frames off a
+    held-open socket, not a parse of a synthetic `wire=` buffer. The max-event-
+    bytes cap (CXER4550), malformed-frame fault (CXER4551), and event round-trip
+    are enforced on the live read path (http_sse_read_frame) and covered
+    behaviorally in vcx/tests/v08_http_sse_real_test.v; the pure framing/parsing
+    symmetry invariant is covered by vcx/tests/http_sse_test.v. ]
+
+
+ [; ─────────────────────────────────────────────────────────────────────
+    §3.7 — THE WEBSOCKET UPGRADE (#1086; RULED: INT-17, INT-19, 1461-a).
+    Seven cases, EVERY ONE gate=enforced: ws-handshake, ws-confirm and
+    ws-connect land with cx-stdlib/ws beneath them, and the red list that
+    WAS the implementation worklist is graded here — the connector #1430,
+    sync #1434, graphql #1429 and soap #1456 precedent (RULED: S-2).
+
+    THE [?lib] LINE IS THE FILE'S OWN (#1573's class D). These seven opened
+    `[?lib 'cx-platform/http']` and then called $http:status and
+    $http:header, which are cx-stdlib/http-client's — cx-platform/http
+    re-exports none of the client half, so they could not have run as
+    written whatever the implementation answered. They now use the
+    convention this file's own doc block states, and http-090 reads the
+    header's @value because $http:header answers the [header] ELEMENT whose
+    value is an ATTRIBUTE. No asserted value changed. RULED: 1461-a put the
+    nine dialling defs in cx-stdlib/http-client and ws-accept alone in
+    cx-platform/http.
+
+    WHAT §3.7 SPLITS. The upgrade is an ordinary HTTP exchange whose whole
+    DECISION is a function of two messages, so the decision is pure and is
+    graded here: ws-handshake reads a server-received [request] and answers
+    the [response status=101] it would write, and ws-confirm reads the key
+    a client sent and the [response] it got back and answers the
+    negotiated subprotocol. Only ws-connect and ws-accept touch a socket,
+    and they carry the `net` grant and the same CXER0271 denial every other
+    network verb here does. The FRAMES that follow the 101 are not http's
+    at all — they are cx-stdlib/ws's, graded in conformance/stdlib/ws.cxd,
+    which is why no case below encodes one.
+
+    THE FIXTURE is RFC 6455 §1.3's worked handshake, stated once:
+      key       dGhlIHNhbXBsZSBub25jZQ==
+      accept    s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=http-090-ws-handshake-answers-101 level=core gate=enforced
+  [tags http ws upgrade handshake 101 accept pure 1086 int-19]
+  [; §3.7. A well-formed upgrade request answers the 101 and the accept the
+     standard derives from the carried key. The derivation is
+     cx-stdlib/ws's `accept` (ws-070) and is not computed a second time
+     here — this case pins that http CALLS it and writes what it answers.
+     ADVISORY until §3.7 lands. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$http:ws-handshake [request method="GET" path="/stream"
+              [headers [header name="host" value="feed.example.test"]
+                       [header name="upgrade" value="websocket"]
+                       [header name="connection" value="Upgrade"]
+                       [header name="sec-websocket-key" value="dGhlIHNhbXBsZSBub25jZQ=="]
+                       [header name="sec-websocket-version" value="13"]]]]]
+  [seq [$http:status $r] [$text [$http:header $r "sec-websocket-accept"]@value]]]
+#]]
+  [out-text [#
+[seq 101 's3pPLMBiTxaQ9kYGzzhZRbK+xOo=']
+#]]
+ ]
+
+ [case id=http-091-ws-handshake-missing-key level=core gate=enforced
+  [tags http ws upgrade handshake key CXER4554 pure 1086 int-19]
+  [; §3.7. RFC 6455 §4.2.1: the key is REQUIRED, and a server that upgraded
+     without one has upgraded a connection nothing proved is a WebSocket
+     client — which is the cross-protocol request forgery the key exists to
+     make impossible. The refusal is the 4552–4589 band's, reserved for
+     exactly this by §8 before the section existed.
+     ADVISORY until §3.7 lands. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-handshake [request method="GET" path="/stream"
+  [headers [header name="host" value="feed.example.test"]
+           [header name="upgrade" value="websocket"]
+           [header name="connection" value="Upgrade"]
+           [header name="sec-websocket-version" value="13"]]]]
+#]]
+  [out-err [#
+cx-err:CXER4554
+#]]
+ ]
+
+ [case id=http-092-ws-handshake-wrong-version level=core gate=enforced
+  [tags http ws upgrade handshake version CXER4555 pure 1086 int-19]
+  [; §3.7. Version 13 is the only one RFC 6455 defines and the only one
+     this surface speaks. The refusal is its own code because the standard
+     makes the answer to it a 426 naming the versions supported, which a
+     generic bad-request code could not carry.
+     ADVISORY until §3.7 lands. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-handshake [request method="GET" path="/stream"
+  [headers [header name="host" value="feed.example.test"]
+           [header name="upgrade" value="websocket"]
+           [header name="connection" value="Upgrade"]
+           [header name="sec-websocket-key" value="dGhlIHNhbXBsZSBub25jZQ=="]
+           [header name="sec-websocket-version" value="8"]]]]
+#]]
+  [out-err [#
+cx-err:CXER4555
+#]]
+ ]
+
+ [case id=http-093-ws-confirm-accept-mismatch level=core gate=enforced
+  [tags http ws upgrade confirm accept CXER4553 pure 1086 int-19]
+  [; §3.7, the client half. The accept header is what proves the responder
+     read the key rather than replaying a 101 it had cached, so an accept
+     that does not match the derivation over THIS client's key is refused
+     and the connection is never promoted. Comparing it is the whole of
+     what the handshake buys, and a client that skipped the check would
+     have done the handshake for nothing.
+     ADVISORY until §3.7 lands. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-confirm "dGhlIHNhbXBsZSBub25jZQ=="
+  [response status=101
+    [headers [header name="upgrade" value="websocket"]
+             [header name="connection" value="Upgrade"]
+             [header name="sec-websocket-accept" value="AAAAAAAAAAAAAAAAAAAAAAAAAAA="]]]]
+#]]
+  [out-err [#
+cx-err:CXER4553
+#]]
+ ]
+
+ [case id=http-094-ws-confirm-refuses-a-redirect level=core gate=enforced
+  [tags http ws upgrade confirm redirect host CXER4558 pure 1086 int-19]
+  [; §3.7, and the one place this surface deliberately does NOT reuse §4.3.
+     An upgrade is not a request/response exchange that can be replayed
+     elsewhere: following a 3xx would carry the key, the origin and
+     whatever the deployment bound to the first host onto a THIRD host the
+     caller never named. The redirect is refused and the status is carried
+     on the err, never followed — the redirect matrix of §4.3 is the
+     materialized-response path's and says so.
+     ADVISORY until §3.7 lands. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-confirm "dGhlIHNhbXBsZSBub25jZQ=="
+  [response status=302
+    [headers [header name="location" value="wss://elsewhere.example.test/stream"]]]]
+#]]
+  [out-err [#
+cx-err:CXER4558
+#]]
+ ]
+
+ [case id=http-095-ws-confirm-subprotocol-not-offered level=core gate=enforced
+  [tags http ws upgrade subprotocol negotiation CXER4556 pure 1086 int-19]
+  [; §3.7. RFC 6455 §4.1: the server selects ONE subprotocol from the
+     client's list or none at all. A selection the client never offered is
+     refused rather than adopted — a client that accepted it would be
+     parsing a message grammar it has no reader for, and would discover
+     that one frame later with the connection already live.
+     ADVISORY until §3.7 lands. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-confirm "dGhlIHNhbXBsZSBub25jZQ=="
+  [response status=101
+    [headers [header name="upgrade" value="websocket"]
+             [header name="connection" value="Upgrade"]
+             [header name="sec-websocket-accept" value="s3pPLMBiTxaQ9kYGzzhZRbK+xOo="]
+             [header name="sec-websocket-protocol" value="chat"]]]
+  {subprotocols: ("orders.v1", "orders.v2")}]
+#]]
+  [out-err [#
+cx-err:CXER4556
+#]]
+ ]
+
+ [case id=http-096-ws-connect-denied level=core gate=enforced
+  [tags http ws connect CXER0271 net-denial 1086 int-19]
+  [; §3.7 and §5. The dialing half is net-gated exactly as every other
+     client verb here, and the deny lane is asserted before the granted one
+     exists — the #1028 lesson, that a deny case never reaches the shape it
+     names. A `wss://` URL is the tls:// transport of §2.6's table; §2.6
+     itself is unchanged, and a `ws://` URL handed to `get` is still
+     CXER4525.
+     ADVISORY until §3.7 lands. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-connect "wss://feed.example.test/stream" {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+
+
+ [case id=http-097-ws-send-without-the-net-grant-refuses level=core gate=enforced
+  [tags http ws send capability CXER0271 1086 1461-a]
+  [; §3.7's capability sentence, mechanised: this surface introduces NO new
+     capability and every effect point is gated on `net` with the same denial
+     every other network verb on the page raises. Under the deny-by-default
+     empty set a write to a held-open connection is CXER0271 — the SHAPE of the
+     message and its UTF-8 are checked first, so this case reaches the guard. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-send [ws-conn fd=0 role=client open=true] [message opcode=:text [payload 'hello']]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=http-098-ws-messages-without-the-net-grant-refuses level=core gate=enforced
+  [tags http ws messages iterator capability CXER0271 1086 1461-a]
+  [; The read half of the same sentence. ws-messages answers a LIVE iterator, so
+     the denial has to come from the verb rather than from the walk: a caller
+     that received an iterator and discovered the denial only on the first pull
+     would have a handle it never had the right to. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-messages [ws-conn fd=0 role=client open=true]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=http-099-ws-ping-without-the-net-grant-refuses level=core gate=enforced
+  [tags http ws ping heartbeat capability CXER0271 1086 1461-a]
+  [; A heartbeat is a write and is gated like every other write. The cadence is
+     the gateway's policy (connector.md §3.15.1) and is not this verb's. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-ping [ws-conn fd=0 role=client open=true] 'beat']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=http-100-ws-close-without-the-net-grant-refuses level=core gate=enforced
+  [tags http ws close capability CXER0271 1086 1461-a]
+  [; Closing writes a Close frame, so it is gated too. The IDEMPOTENCE that
+     makes ws-close safe as a with-open exit is about a closed handle, not about
+     an absent grant: a program with no grant never had the connection. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-close [ws-conn fd=0 role=client open=true] 1000 '']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=http-101-ws-send-refuses-invalid-utf8-before-the-guard level=core gate=enforced
+  [tags http ws send utf8 CXER6907 pure 1086 1461-a]
+  [; §3.7: a text message whose payload is not valid UTF-8 is ws's CXER6907,
+     raised BEFORE a single octet is written — and before the net guard, so the
+     fault surfaces deterministically rather than behind a capability denial.
+     The code is ws's and is propagated UNCHANGED: one refusal, one code,
+     whichever layer counted. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$http:ws-send [ws-conn fd=0 role=client open=true]
+  [message opcode=:text [payload [$bytes:from-hex "ff"]]]]
+#]]
+  [out-err [#
+cx-err:CXER6907
+#]]
+ ]
+
+ [case id=http-102-ws-ping-over-the-control-bound-refuses level=core gate=enforced
+  [tags http ws ping control bound CXER6905 pure 1086 1461-a]
+  [; A control payload is at most 125 octets, which is why the control form
+     needs no extended length field at all. The bound is ws's and is checked
+     before the guard for the same reason http-101's UTF-8 rule is. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/strings' as=strings]
+[$http:ws-ping [ws-conn fd=0 role=client open=true] [$strings:repeat "x" 200]]
+#]]
+  [out-err [#
+cx-err:CXER6905
+#]]
+ ]
+
+ [case id=http-103-ws-close-refuses-a-code-outside-the-admitted-set level=core gate=enforced
+  [tags http ws close code CXER6908 pure 1086 1461-a]
+  [; 1005 is what an API REPORTS and is refused on the wire: a surface admitting
+     it makes "the peer said nothing" and "the peer said 1005" indistinguishable
+     to everything above it. ws owns the admitted set and this verb does not
+     re-decide it. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[$http:ws-close [ws-conn fd=0 role=client open=true] 1005 '']
+#]]
+  [out-err [#
+cx-err:CXER6908
+#]]
+ ]
+
+ [case id=http-104-ws-open-is-a-pure-accessor level=core gate=enforced
+  [tags http ws open accessor pure 1086 1461-a]
+  [; ws-open and ws-subprotocol are PURE accessors on the handle: they open
+     nothing, read no socket and need no grant, which is what lets a caller ask
+     whether its connection is still live without spending one. A handle whose
+     fd names nothing live is not open, and saying so is the honest answer. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[seq [$http:ws-open [ws-conn fd=0 role=client open=false]]
+     [$http:ws-open [ws-conn fd=0 role=client open=true]]]
+#]]
+  [out-text [#
+[seq false false]
+#]]
+ ]
+
+ [case id=http-105-ws-subprotocol-is-the-absence-channel-when-none-was-selected level=core gate=enforced
+  [tags http ws subprotocol absence pure 1086 1461-a]
+  [; §2.5's absence channel, not an empty string: "the server selected none" and
+     "the server selected the empty subprotocol" are different facts, and a
+     caller that tested a string would conflate them. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/http-client' as=http]
+[seq [$count [$http:ws-subprotocol [ws-conn fd=0 role=client subprotocol='']]]
+     [$http:ws-subprotocol [ws-conn fd=0 role=client subprotocol='orders.v1']]@name]
+#]]
+  [out-text [#
+[seq 0 'orders.v1']
+#]]
+ ]
+
+]

@@ -1,0 +1,56 @@
+[; reference/connectors/poll-transform-sink/contact-lines.feature.cxd ⊢
+   feature.cxs — THE SINK's declaration (composition.md §3.1; connector.md
+   §3.8; RULED: COMP-1, 1430-f, 1455-a, 728-CK-1, CK-3, CK-4b, WF-26).
+
+   One table of contact lines in orders-db's sqlite file (orders-db's mock,
+   reused: the same `sqlite://./var/orders.db`, one more table beside the order
+   book). No vendor is named and none is reached (1085-e, I-9).
+
+   THE SINK VERB IS AN ACT THAT IS SAFE TO REPEAT, and says so. `upsert-lines`
+   writes every line of one batch under the KEY `line_key` — the contact's id
+   at the source, prefixed by the tenant — so a second write of the same batch
+   replaces each row with itself and adds none: `idempotent=true` is the
+   author's claim, made because the statement's `ON CONFLICT(line_key)` makes
+   it true (CK-4b: a person states it; ingestion never infers it). That claim
+   is what admits the flow step's `attempts=` (flow.md §4.8, RULED: WF-26).
+
+   THE BATCH IS ONE PARAMETER. A flow step performs one act, so the transform
+   (poll-transform-sink.cx's `contacts-to-lines`) answers the whole page as one
+   JSON array and the statement reads it row by row through sqlite's
+   `json_each` — the SQL text stays on the declaration, never on a `[call]`
+   (§3.8.1). ]
+[feature name=contact-lines version="1"
+ [summary 'Contact lines in the order book, written as a connector sink.']
+
+ [nouns
+  [noun name=contact-line
+   [summary 'One contact, mapped onto the order book as a line keyed by tenant and source id.']
+   [field name=line-key type=text]
+   [field name=tenant type=text]
+   [field name=email type=text]
+   [field name=name type=text]]]
+
+ [verbs
+  [verb name=upsert-lines effect=act scope=shared consequence=reversible
+        via=line-store statement=upsert-lines target='main.contact_lines' idempotent=true
+   [summary 'Write one batch of contact lines, keyed by line_key: a repeated batch changes nothing.']
+   [intent [do :upsert-lines [lines]]]
+   [writes contact-line]]
+  [verb name=count-lines effect=observe via=line-store statement=count-lines target='main.contact_lines'
+   [summary 'Count the contact lines the book holds.']
+   [intent [do :count-lines]]
+   [reads contact-line]]]
+
+ [source
+  [gateway name=line-store kind=db priority=1 backend=sqlite isolation=serializable schema=main
+    doc='the order book; the deployment binds the backend handle'
+    [statement name=upsert-lines op=write
+      sql="INSERT INTO contact_lines (line_key, tenant, email, name) SELECT json_extract(value, '$.key'), json_extract(value, '$.tenant'), json_extract(value, '$.email'), json_extract(value, '$.name') FROM json_each(:lines) WHERE true ON CONFLICT(line_key) DO UPDATE SET tenant = excluded.tenant, email = excluded.email, name = excluded.name"]
+    [statement name=count-lines op=read
+      sql='SELECT count(*) AS n FROM contact_lines']]]
+
+ [requirements
+  [requirement kind=functional as=operator traces=upsert-lines
+   [want 'to write the contacts the CRM holds into the order book as lines'] [so 'the order book reads every contact without either system naming the other']]
+  [requirement kind=functional as=operator traces=count-lines
+   [want 'to count the contact lines the book holds'] [so 'a repeated cycle is seen to add nothing']]]]

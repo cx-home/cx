@@ -1,0 +1,3585 @@
+[test-suite name=cx ring=1
+  [doc [#
+conformance fixtures for the cx: self-host module (spec/03-approved/stdlib/cx.md).
+
+   The module is ALWAYS available (modules/cx.md §1 activation "Always") —
+   most cases call [$cx:fn …] with no [?lib]; the activation section
+   (090-…) additionally pins the [?lib 'cx-stdlib/cx'] module lane, the
+   as= alias lane and the flat [$cx-fn] dispatch alias (§4).
+
+   Section grouping by id range:
+     001-007  #436 — [$cx:parse] of directive-bearing source is a CXDM
+              value: navigable, renderable as CX surface, modifiable;
+              pure-data parse unregressed
+     010-018  §4 round-trip identity serialize∘parse ≡ canonical
+              (data lane, directive lane, canonical-input lane) +
+              #563 attr-value quoting: embedded quotes / both quote
+              kinds / escape-initial backslashes survive emit∘parse +
+              #564 sequence-of-elements body serializes with no
+              internal marker leak
+     020-029  serialize / canonical / hash / equal (CLI-verb agreement:
+              hash hex pins the `cx hash` digest of the same doc)
+     030-032  #708 Lane-1 witnesses — [?meta] is an inert side-band
+              EXCLUDED from identity: hash / serialize / equal of a
+              meta-annotated value agree with the bare value
+     040-049  diff (navigable [diff [change …]…] value) + patch
+              (apply ≡ diff⁻¹; fail-loud CXER4102)
+     060-067  to-format / from-format against the conversions registry
+              (incl. the #445 table-XML lane and the #442 YAML
+              block-sequence-of-mappings lane)
+     068-079  the guide's projection and identity examples (DOCS-47):
+              toml / yaml / csv / md / json / xml lanes both ways, strict
+              canonical over a commented source, hash through the XML lane
+     080-085  select — runtime CXPath ≡ the equivalent inline path
+              (descendant, predicate, attribute axis, empty, CXER4106)
+     090-093  activation lanes (no-[?lib], module lane, as= alias, flat
+              [$cx-fn] alias)
+     1957-01..08  plan-report (cx-private#1957 §5.8, honest reporting):
+              the records the fused group and aggregate passes over a list
+              leave, the walker's record, retention (64, seq=), planar=false
+              over a binding, the no-argument refusal, purity, an empty run
+     100-106  plan-address (code.md §7.9, stream-2 L93/W4) — the plan
+              tier above E1 (pair cases share ONE address; E1 stays
+              name-sensitive), the address byte-pin, and the CORPUS
+              membership negatives at the checker's first runtime
+              consumer (ambient generator / impure predicate / [?eval]
+              body → typed CXER0120)
+     122-131  #940 / RULED VC-6 — cx:eval + cx:render, the §2.2 string-eval
+              pair. Context-only bindings and no ambient capture (§3.1),
+              [?lib] narrowing-only (§3.2 / CXER4113), the depth cap
+              (§3.3 / CXER4114) and its ONE budget shared across eval and
+              render, malformed source (CXER4100), the `eval` capability
+              lane (CXER0271), and the purity refusal a pure [?def] earns
+              for reaching either (CXER0233)
+     132-156  #940 / RULED VC-6 — the eight §2.2 analysis / §2.3 transform
+              functions: validate (empty sequence = valid; the one
+              [violation …] vocabulary), anchors / ids / references (the
+              two disjoint cxdm.md §4 namespaces, all four reference
+              forms), resolve-includes (splice, plus CXER4107 cycle /
+              CXER4108 not-found / CXER4109 traversal / CXER0271 under
+              the `read` gate), strip-comments, strip-attrs (name glob +
+              CXER4115), pretty-print (every §2.3 opt)
+     160-161  #940 / RULED VC-6 — the §2.2 arity contract: $context is
+              REQUIRED for cx:eval and cx:render (only $opts defaults),
+              unlike cx:eval-tree where $context does default
+     162-165  #1351 / RULED 1351-a1 — cx:carries-err, the err-result rule
+              asked of RENDERED TEXT. The three POSITIONS the graders
+              needed four rounds to find (a line beginning `[err `, a
+              sequence whose FIRST item errs, a sequence whose err sits
+              anywhere else) plus the negative that matters: a document
+              that merely CONTAINS `[err ` inside quoted content is NOT
+              an err result — a predicate answering true for ordinary
+              output would tolerate every crash in the corpus
+     170-176  #1363 / RULED 1363-b — a [?quote] value's CX TEXT image is
+              the LOWERED SOURCE FORM (canonical.md §11.4, L78): the answer
+              print, serialize, canonical and the hash preimage; parse ∘
+              serialize closes; the C4 hole-vs-string address pair
+
+   No inter-fixture comment dividers and no inline comments inside
+   in-code (the harness extracts sections to end-of-chunk).
+#]]
+
+ [case id=cx-core81-bytes-string-is-its-image level=core
+  [tags bytes string text canonical cx-core-code-81 STREAM-1]
+  [title [#cx-core-code#81: a bytes value's string is its canonical text, the 0x image, everywhere — $string, $text of an element holding it, cast :string, $concat, strings:join — and octets that are not UTF-8 never mint an ill-formed string#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=b]
+[?lib 'cx-stdlib/strings' as=s]
+[?let [= $v [$b:from-hex "4142"]] [= $z [$b:from-hex "41ff00"]]
+  ([$string $v], [$text [x $v]], [cast $v :string], [$concat $v ""], [$s:join ($v) ""], [$string $z])]
+#]]
+  [out-text [#
+('0x4142', '0x4142', '0x4142', '0x4142', '0x4142', '0x41ff00')
+#]]
+ ]
+
+ [case id=cx-001-parse-directive-navigable level=core
+  [tags cx parse directive cxpath issue-436]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:parse "[?if true [then 1] [else 2]]"]] [$count $t//then]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=cx-002-parse-directive-wildcard level=core
+  [tags cx parse directive cxpath wildcard issue-436]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:parse "[?if true [then 1] [else 2]]"]] [$count $t//*]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=cx-003-parse-directive-renders-cx-surface level=core
+  [tags cx parse directive render issue-436]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:parse "[?if true [then 1] [else 2]]"]
+#]]
+  [out-text [#
+[?if 'true ' [then 1] [else 2]]
+#]]
+ ]
+
+ [case id=cx-004-parse-directive-modify-applies level=core
+  [tags cx parse directive modify issue-436]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:parse "[?if true [then 1] [else 2]]"]] [?modify $t //then [set 42]]]
+#]]
+  [out-text [#
+[?if 'true ' [then 42] [else 2]]
+#]]
+ ]
+
+ [case id=cx-005-parse-nested-directive-descends level=core
+  [tags cx parse directive nested cxpath issue-436]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:parse "[doc [?if cond [then [x 1]]] [tail 9]]"]] [r [a [$count $t//x]] [b [$count $t//tail]]]]
+#]]
+  [out-text [#
+[r [a 1] [b 1]]
+#]]
+ ]
+
+ [case id=cx-006-parse-pure-data-unregressed level=core
+  [tags cx parse data cxpath issue-436]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:parse "[config [db [port 5432]]]"]] [r [echo $t] [n [$count $t//port]] [p $t/db/port]]]
+#]]
+  [out-text [#
+[r [echo [config [db [port 5432]]]] [n 1] [p 5432]]
+#]]
+ ]
+
+ [case id=cx-007-parse-directive-attr-axis level=core
+  [tags cx parse directive attribute issue-436]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:parse "[doc [?if c [then [x k=7]]]]"]] [$count $t//x/@k]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=cx-010-roundtrip-data level=core
+  [tags cx parse serialize canonical roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:serialize [$cx:parse "[a 1]"]] [$cx:canonical [$cx:parse "[a 1]"]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-011-roundtrip-directive level=core
+  [tags cx parse serialize canonical roundtrip directive issue-436]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:serialize [$cx:parse "[?if true [then 1] [else 2]]"]] [$cx:canonical [$cx:parse "[?if true [then 1] [else 2]]"]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-012-roundtrip-canonical-input level=core
+  [tags cx parse serialize canonical roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$cx:canonical "[cfg [db host='h' port=5432] [flags on true]]"]] [$eq [$cx:serialize [$cx:parse $c]] $c]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-013-serialize-attr-embedded-single-quotes level=core
+  [tags cx serialize attr quoting issue-563]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:serialize [$cx:parse "[row title=\"has 'embedded' quotes\"]"]]
+#]]
+  [out-text [#
+'[row title="has \'embedded\' quotes"]\n'
+#]]
+ ]
+
+ [case id=cx-014-roundtrip-attr-embedded-single-quotes level=core
+  [tags cx parse serialize roundtrip attr quoting issue-563]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:serialize [$cx:parse "[row title=\"has 'embedded' quotes\"]"]]] [$eq [$cx:serialize [$cx:parse $t]] $t]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-015-roundtrip-attr-both-quote-kinds level=core
+  [tags cx parse serialize roundtrip attr quoting issue-563]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:serialize [?element "row" [?attr "title" 'a \'mix\' of "both"']]]] [$eq [$cx:serialize [$cx:parse $t]] $t]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-016-roundtrip-attr-backslash-escape-initial level=core
+  [tags cx parse serialize roundtrip attr quoting escape issue-563]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:serialize [?element "row" [?attr "path" "C:\\new dir"]]]] [$eq [$cx:serialize [$cx:parse $t]] $t]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-017-serialize-sequence-body-no-marker-leak level=core
+  [tags cx serialize sequence element issue-564 parsed-lane]
+  [; R-A1 migration: PIVOTED TO THE PARSED LANE (2026-08-25). This case pins
+     that an element whose body IS a sequence serializes as a paren sequence
+     with NO __cx_seq__ marker leak. Under R-A1 (#847-1a) the RUNTIME
+     construction that used to produce that value — [?element "rows" (…)] —
+     is refused at eval, so the shape is unconstructible at runtime; the
+     PARSED shape still exists, so the same document now arrives via
+     [$cx:parse] of paren-seq-body source text and the original
+     serialize/no-marker-leak assertion is kept verbatim against it. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:serialize [$cx:parse "[rows ([row id=a], [row id=b])]"]]
+#]]
+  [out-text [#
+'[rows ([row id=a], [row id=b])]\n'
+#]]
+ ]
+
+ [case id=cx-018-serialize-anon-wrapper-body-is-sequence level=core
+  [tags cx serialize sequence for-comprehension issue-566 parsed-lane round-trip]
+  [; R-A1 migration: PIVOTED TO THE PARSED LANE (2026-08-25). The original
+     built the sequence body from a [?for] comprehension result and pinned
+     its serialization; R-A1 (#847-1a) refuses that runtime construction, so
+     the wrapper-with-sequence-body value now arrives via [$cx:parse] of
+     paren-seq-body source text. The no-marker-leak assertion is kept intact
+     (the exact serialized image is still the pinned second member), and the
+     case is distinguished from cx-017 by additionally pinning that the image
+     is STABLE under re-parse — a leaked __cx_seq__ marker could not survive
+     that round trip silently. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:parse "[rows ([row id=a], [row id=b])]"]] [= $s [$cx:serialize $t]] ([$eq $s [$cx:serialize [$cx:parse $s]]], $s)]
+#]]
+  [out-text [#
+(true, '[rows ([row id=a], [row id=b])]\n')
+#]]
+ ]
+
+ [case id=cx-020-serialize-element level=core
+  [tags cx serialize]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:serialize [a 1]]
+#]]
+  [out-text [#
+'[a 1]\n'
+#]]
+ ]
+
+ [case id=cx-021-serialize-string-is-a-value level=core
+  [tags cx serialize string]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:serialize "hi"]
+#]]
+  [out-text [#
+"'hi'\n"
+#]]
+ ]
+
+ [case id=cx-022-canonical-string-is-the-string level=core
+  [tags cx canonical string issue-22]
+  [title cx:canonical of a string is the string's canonical form, never the string read as source; source text goes through cx:parse (cx-core-code#22)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([$cx:canonical "[a    1]"], [$cx:canonical [$cx:parse "[a    1]"]], [$cx:canonical 'null'], [$cx:canonical 'x]y'])
+#]]
+  [out-text [#
+("'[a    1]'\n", '[a 1]\n', "'null'\n", "'x]y'\n")
+#]]
+ ]
+
+ [case id=cx-022a-hash-string-and-int-are-two-addresses level=core
+  [tags cx hash equal string issue-22]
+  [title the string '7' and the int 7 are two documents with two addresses (canonical.md §1.2, §2.6a); a parsed '7' is the string's address, which cx hash of a file holding '7' answers too (cx-core-code#22)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([= [$cx:hash '7'] [$cx:hash 7]], [= [$cx:hash '7'] [$cx:hash [$cx:parse "'7'"]]], [$cx:hash '7'], [$cx:equal '7' 7], [$cx:equal 'a' 'a'])
+#]]
+  [out-text [#
+(false, true, 'sha2-256:c22b623651ae7b86fde2638d43035b58686dda5a6f51f024826be06d2b35a2a0', false, true)
+#]]
+ ]
+
+ [case id=cx-023-canonical-value level=core
+  [tags cx canonical]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:canonical [a 1]]
+#]]
+  [out-text [#
+'[a 1]\n'
+#]]
+ ]
+
+ [case id=cx-024-hash-pins-cli-digest level=core
+  [tags cx hash sha256 cli-agreement]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:hash [a 1]]
+#]]
+  [out-text [#
+'sha2-256:e908d52cb2472325f8078e4e6001a0129e14ee3af98728bfcc0e733c940aba23'
+#]]
+ ]
+
+ [case id=cx-025-hash-value-and-source-agree level=core
+  [tags cx hash canonical]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:hash [$cx:parse "[a   1]"]] [$cx:hash [a 1]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-025a-hash-stable-across-the-bare-item-read level=core
+  [tags cx hash canonical string bare collection-item R6 issue-1420]
+  [title the content address of a document carrying bare-safe collection items is UNCHANGED by the read-side rule — the quoted source, the bare source and the bare canonical TEXT all hash to one digest]
+  [; #1420 (RULED: 831-1a′) landed the READ side of code.md §11.1a R6: a bare
+     `(…)` item / `{k: v}` value in the bare-safe set now reads as a STRING
+     rather than a text run. The EMITTER was not touched, so this digest is
+     the guard on that claim — it is byte-identical before and after the read
+     change, and the three arms pin the three routes to it (quoted source,
+     bare source, bare canonical text re-read). A reader change that moved an
+     address would flip arm 1 loudly instead of silently re-homing every
+     stored document. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([$cx:hash [d {g: ('staff', 'admins'), k: 'staff', p: 'a/b'}]],
+ [$eq [$cx:hash [d {g: ('staff','admins'), k: 'staff', p: 'a/b'}]] [$cx:hash [d {g: (staff, admins), k: staff, p: a/b}]]],
+ [$eq [$cx:hash [d {g: ('staff','admins')}]] [$cx:hash [$cx:parse "[d {g: (staff, admins)}]"]]],
+ [$cx:canonical [d {g: ('staff', 'admins'), k: 'staff', p: 'a/b'}]])
+#]]
+  [out-text [#
+('sha2-256:bbc738498d5251ac95b2b72756b7e496d3615e8f8ee1792bbd99d3e78427ccec', true, true, '[d {g: (staff, admins), k: staff, p: a/b}]\n')
+#]]
+ ]
+
+ [case id=cx-026-hash-pure-repeat level=core
+  [tags cx hash purity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:hash [cfg [a 1] [b 2]]] [$cx:hash [cfg [a 1] [b 2]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-027-equal-true level=core
+  [tags cx equal]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:equal [a 1] [a 1]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-028-equal-false level=core
+  [tags cx equal]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:equal [a 1] [a 2]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=cx-029-equal-anchor-resolving level=core
+  [tags cx equal anchors canonical]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:equal [$cx:parse "[x [a &n 1] [b [*n]]]"] [$cx:parse "[x [a 1] [b [a 1]]]"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-030-meta-does-not-participate-in-hash level=core
+  [tags cx hash meta lane-1 issue-708]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $v [?meta {note: draft} [order [total 5]]]] [$eq [$cx:hash $v] [$cx:hash [order [total 5]]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-031-meta-serialize-transparent level=core
+  [tags cx serialize meta lane-1 issue-708]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $v [?meta {note: draft} [order [total 5]]]] [$eq [$cx:serialize $v] [$cx:serialize [order [total 5]]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-032-meta-equal-reads-through level=core
+  [tags cx equal meta lane-1 issue-708]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $v [?meta {note: draft} [order [total 5]]]] [$cx:equal $v [order [total 5]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [# ── I1 row 14 (E1 totality, audit C4): identity acquisition REFUSES
+       the three value classes with typed errors — no silent fallback,
+       no coercion. Closures were already fail-closed (CXER4101, now
+       normative); iterators refuse (CXER4117 — consumption-state
+       identity; materialize deliberately and hash the value); a
+       secret-bearing value has NO Tier-1 address (CXER4118). ── #]
+ [case id=cx-033-hash-refuses-closures level=core
+  [tags cx hash totality closure e1 i1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $f [?fn ($x) $x]] [$cx:hash $f]]
+#]]
+  [out-err [#
+cx-err:CXER4101
+#]]
+ ]
+
+ [case id=cx-034-hash-refuses-iterators level=core
+  [tags cx hash totality iterator e1 i1]
+  [; A genuine LAZY iterator ([?take] over [$iterate] stays an
+     IteratorNode; a bounded [$range lo hi] is already an eager
+     Sequence and hashes normally). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $i [?take 3 [$iterate [?fn ($x) [+ $x 1]] 0]]] [$cx:hash $i]]
+#]]
+  [out-err [#
+cx-err:CXER4117
+#]]
+ ]
+
+ [case id=cx-035-hash-refuses-secrets level=core
+  [tags cx hash totality secret e1 i1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $s [?secret abc]] [$cx:hash $s]]
+#]]
+  [out-err [#
+cx-err:CXER4118
+#]]
+ ]
+
+ [case id=cx-040-diff-identical-is-empty level=core
+  [tags cx diff]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $d [$cx:diff [a 1] [a 1]]] [$count $d/change]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=cx-041-diff-attr-record-shape level=core
+  [tags cx diff record navigable]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:diff [users [user name="ada" age=30]] [users [user name="ada" age=31]]]
+#]]
+  [out-text [#
+[diff [change kind=attribute-changed path='/users/user/@age' before='30' after='31' payload=attr [before [v age=30]] [after [v age=31]]]]
+#]]
+ ]
+
+ [case id=cx-042-patch-attr-and-add level=core
+  [tags cx diff patch roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $a [users [user name="ada" age=30] [user name="bob"]]] [= $b [users [user name="ada" age=31] [user name="bob"] [user name="eve"]]] [= $d [$cx:diff $a $b]] [$cx:equal [$cx:patch $a $d] $b]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-043-patch-body-remove-rename level=core
+  [tags cx diff patch roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $a [doc [t 'hello'] [items [i 1] [i 2] [i 3] [i 4]] [old [x 1] [y 2]]]] [= $b [doc [t 'world'] [items [i 1] [i 9]] [new [x 5] [y 2]]]] [= $d [$cx:diff $a $b]] [$cx:equal [$cx:patch $a $d] $b]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-044-patch-table-payload level=core
+  [tags cx diff patch table issue-445]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $a [$cx:parse "[users [table[name age::int]]
+  ada 30
+  bob 25
+]"]] [= $b [$cx:parse "[users [table[name age::int]]
+  ada 31
+  bob 25
+  eve 22
+]"]] [= $d [$cx:diff $a $b]] [$cx:equal [$cx:patch $a $d] $b]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-045-patch-idempotent-repatch level=core
+  [tags cx patch idempotent]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $a [a 1]] [= $b [a 2]] [= $d [$cx:diff $a $b]] [$cx:equal [$cx:patch [$cx:patch $a $d] $d] $b]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-046-patch-wrong-base-fails-loud level=core
+  [tags cx patch error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $d [$cx:diff [a 1] [a 2]]] [$cx:patch [a 5] $d]]
+#]]
+  [out-err [#
+CXER4102
+#]]
+ ]
+
+ [case id=cx-047-patch-rejects-non-diff level=core
+  [tags cx patch error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:patch [a 1] [nope]]
+#]]
+  [out-err [#
+CXER4102
+#]]
+ ]
+
+ [case id=cx-048-merge-policies-and-conflict-values level=core gate=enforced
+  [tags cx merge conflict stream-9 719 CXER4110]
+  [; ── cx:merge (modules/cx.md §2.3; #719 item 3 — the conflict posture
+     ALIGNED to values, stream 9): elements of the same name deep-merge —
+     attrs union (a value collision is one policy point), children pair by
+     name and merge recursively, unpaired children keep source order;
+     maps union per-key. last-wins (default) takes b's side at each policy
+     point, first-wins takes a's. error-on-conflict raises CXER4110 whose
+     err CARRIES each collision as the typed [conflict subject=<path>
+     kind=:merge-value [ours …] [theirs …]] child — the ONE conflict
+     shape, never a bare message.]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx']
+[?let
+[= $a [order id="o-1" status="open" [customer [name "Dana"]] [line sku="x" qty=1]]]
+[= $b [order id="o-1" status="paid" [customer [name "Dana"]] [note "rush"]]]
+[= $last [$cx:merge $a $b]]
+[= $first [$cx:merge $a $b "first-wins"]]
+[= $conf [?fallback [$cx:merge $a $b "error-on-conflict"] [recover-with [context] [refused [code $err@code] [$count $err/*] [$first $err/*]]]]]
+[= $maps [$cx:merge {a: 1 b: {x: 1}} {b: {x: 2 y: 3} c: 4}]]
+  [probe [last $last] [first $first] [conflicted $conf] [maps $maps]]]
+#]]
+  [out-text [#
+[probe [last [order id=o-1 status=paid [customer [name Dana]] [line sku=x qty=1] [note rush]]] [first [order id=o-1 status=open [customer [name Dana]] [line sku=x qty=1] [note rush]]] [conflicted [refused [code cx-err:CXER4110] 1 [conflict subject='/order/@status' kind=:merge-value [ours open] [theirs paid]]]] [maps {a: 1, b: {x: 2, y: 3}, c: 4}]]
+#]]
+ ]
+
+ [case id=cx-060-to-format-json level=core
+  [tags cx to-format json conversions]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [a 1] "json"]
+#]]
+  [out-text [#
+'{\n  "a": 1\n}'
+#]]
+ ]
+
+ [case id=cx-061-to-format-string-as-source-xml level=core
+  [tags cx to-format xml conversions]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format "[a 1]" "xml"]
+#]]
+  [out-text [#
+'<a>1</a>'
+#]]
+ ]
+
+ [case id=cx-062-to-format-unknown-format level=core
+  [tags cx to-format error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [a 1] "nope"]
+#]]
+  [out-err [#
+CXER4103
+#]]
+ ]
+
+ [case id=cx-063-from-format-json level=core
+  [tags cx from-format json conversions]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:from-format '{"a": 1}' "json"]
+#]]
+  [out-text [#
+{a: 1}
+#]]
+ ]
+
+ [case id=cx-064-from-format-yaml-block-seq level=core
+  [tags cx from-format yaml conversions issue-442]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:from-format "- name: ada
+  age: 30
+- name: bob
+  age: 25" "yaml"]
+#]]
+  [out-text [#
+[{name: ada, age: 30}, {name: bob, age: 25}]
+#]]
+ ]
+
+ [case id=cx-065-from-format-parse-failure level=core
+  [tags cx from-format error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:from-format "not json" "json"]
+#]]
+  [out-err [#
+CXER4105
+#]]
+ ]
+
+ [case id=cx-066-from-format-unknown-format level=core
+  [tags cx from-format error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:from-format "x" "nope"]
+#]]
+  [out-err [#
+CXER4103
+#]]
+ ]
+
+ [case id=cx-067-xml-table-lane-roundtrip level=core
+  [tags cx to-format from-format xml table issue-445]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:parse "[users [table[name age::int]]
+  ada 30
+  bob 25
+]"]] [$cx:equal [$cx:from-format [$cx:to-format $t "xml"] "xml"] $t]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [; 068-079 — the guide's surfaces and identity pages cite these (RULED:
+    DOCS-47): every projection example a reader meets there is one of these
+    cases replayed against the running cx, never a hand-typed output. Each
+    pins the conversions registry's lane as [$cx:to-format] / [$cx:from-format]
+    answer it: TOML sections, the YAML mapping, the delimited table both ways,
+    the Markdown prose tree, frontmatter and the GFM table emit, the JSON
+    default lane over mixed content and over a nested record, the XML record,
+    strict canonical over a commented source, and the hash's stability through
+    the XML lane. ]
+ [case id=cx-068-to-format-toml-sections level=core
+  [tags cx to-format toml conversions docs-47]
+  [title to-format toml: nested elements are quoted dotted-path sections, repeated children an array of tables]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [config [server host='localhost' tls=true] [users [user id=1 email='ada@example.com'] [user id=2 email='grace@example.com']]] "toml"]
+#]]
+  [out-text [#
+'[config]\n["config.server"]\nhost = "localhost"\ntls = true\n\n\n["config.users"]\n[["config.users.user"]]\nid = 1\nemail = "ada@example.com"\n\n\n[["config.users.user"]]\nid = 2\nemail = "grace@example.com"\n\n\n\n'
+#]]
+ ]
+ [case id=cx-069-to-format-yaml-nested-record level=core
+  [tags cx to-format yaml conversions docs-47]
+  [title to-format yaml: attributes are mapping keys, nested elements nested mappings, repeated children a sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [service host='localhost' port=8001 tls=true [routes [route path='/health'] [route path='/metrics']]] "yaml"]
+#]]
+  [out-text [#
+'service:\n  host: localhost\n  port: 8001\n  tls: true\n  routes:\n    route:\n      - path: /health\n      - path: /metrics'
+#]]
+ ]
+ [case id=cx-070-from-format-csv-typed-table level=core
+  [tags cx from-format csv table conversions docs-47]
+  [title from-format csv: the header row names the columns and every column's type is inferred over the whole column]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:from-format "id,name,email,active
+1,Ada,ada@example.com,true
+2,Grace,grace@example.com,false" "csv"]
+#]]
+  [out-text [#
+[table [table[id::int name email active::bool]]
+  1 Ada ada@example.com true
+  2 Grace grace@example.com false
+]
+#]]
+ ]
+ [case id=cx-071-from-format-md-frontmatter level=core
+  [tags cx from-format md frontmatter conversions docs-47]
+  [title from-format md: YAML frontmatter becomes attributes on the [doc] root, values kept as strings]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:from-format "---\ntitle: My Post\ndate: 2026-05-22\n---\n\nHello, world." "md"]
+#]]
+  [out-text [#
+[doc title='My Post' date='2026-05-22' [p 'Hello, world.']]
+#]]
+ ]
+ [case id=cx-072-to-format-json-mixed-content-default level=core
+  [tags cx to-format json mixed-content conversions docs-47]
+  [title to-format json: the default lane collects the text runs of mixed content under the reserved "_" key beside the inline element]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [para 'The function ' [code 'parse'] ' returns a value.'] "json"]
+#]]
+  [out-text [#
+'{\n  "para": {\n    "_": [\n      "The function ",\n      " returns a value."\n    ],\n    "code": "parse"\n  }\n}'
+#]]
+ ]
+ [case id=cx-073-to-format-csv-from-table level=core
+  [tags cx to-format csv table conversions docs-47]
+  [title to-format csv: a table block emits its header row and one RFC 4180 row per data row]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [$cx:parse "[table [table[id::int name email active::bool]]
+  1 Ada ada@example.com true
+  2 Grace grace@example.com false
+]"] "csv"]
+#]]
+  [out-text [#
+'id,name,email,active\r\n1,Ada,ada@example.com,true\r\n2,Grace,grace@example.com,false\r\n'
+#]]
+ ]
+ [case id=cx-074-from-format-md-prose-tree level=core
+  [tags cx from-format md prose conversions docs-47]
+  [title from-format md: headings, paragraphs, emphasis, inline code and lists become the [doc]-rooted prose tree]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:from-format "# Hello
+
+A paragraph with *emphasis* and `code`.
+
+- item 1
+- item 2" "md"]
+#]]
+  [out-text [#
+[doc [h1 Hello] [p 'A paragraph with ' [em emphasis] ' and ' [code code] '.'] [ul [li item 1] [li item 2]]]
+#]]
+ ]
+ [case id=cx-075-to-format-json-nested-record level=core
+  [tags cx to-format json conversions docs-47]
+  [title to-format json: attributes are object keys, a nested element a nested object, repeated children an array]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [user id=42 email='ada@example.com' active=true [roles [role admin] [role editor]]] "json"]
+#]]
+  [out-text [#
+'{\n  "user": {\n    "id": 42,\n    "email": "ada@example.com",\n    "active": true,\n    "roles": {\n      "role": [\n        "admin",\n        "editor"\n      ]\n    }\n  }\n}'
+#]]
+ ]
+ [case id=cx-076-canonical-strips-comment-keeps-attr-order level=core
+  [tags cx canonical comments attr-order docs-47]
+  [title canonical: the comment is stripped, the attribute order kept, bare-eligible strings bare]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:canonical [$cx:parse "[user
+  [; regrettably noisy comment ]
+  email='ada@example.com'
+  id=42
+  active=true]"]]
+#]]
+  [out-text [#
+'[user email=ada@example.com id=42 active=true]\n'
+#]]
+ ]
+ [case id=cx-077-to-format-xml-nested-record level=core
+  [tags cx to-format xml conversions docs-47]
+  [title to-format xml: attributes, nested elements and text map one-to-one]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [user id=42 email='ada@example.com' [profile [bio 'Computing pioneer.']]] "xml"]
+#]]
+  [out-text [#
+'<user id="42" email="ada@example.com">\n  <profile>\n    <bio>Computing pioneer.</bio>\n  </profile>\n</user>'
+#]]
+ ]
+ [case id=cx-078-hash-stable-through-xml-round-trip level=core
+  [tags cx hash to-format from-format xml identity docs-47]
+  [title hash: a document's address is unchanged by a round trip through the XML lane]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq [$cx:hash [users [user id=1 email='ada@example.com']]] [$cx:hash [$cx:from-format [$cx:to-format [users [user id=1 email='ada@example.com']] "xml"] "xml"]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+ [case id=cx-079-to-format-md-table-block-is-gfm level=core
+  [tags cx to-format md table gfm conversions docs-47]
+  [title to-format md: a table block emits as a GFM pipe table, the header row from the declared columns]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [$cx:parse "[doc [p 'Two people:'] [table [table[name age::int]]
+  Ada 35
+  Grace 36
+]]"] "md"]
+#]]
+  [out-text [#
+'Two people:\n\n| name | age |\n| --- | --- |\n| Ada | 35 |\n| Grace | 36 |'
+#]]
+ ]
+ [case id=cx-080-select-agrees-with-inline-path level=core
+  [tags cx select cxpath]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $doc [users [user name="ada"] [user name="bob"]]] [$eq [$count [$cx:select $doc "//user"]] [$count $doc//user]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-081-select-predicate level=core
+  [tags cx select cxpath predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $doc [users [user name="ada"] [user name="bob"]]] [$cx:select $doc "//user[= $_@name 'bob']"]]
+#]]
+  [out-text [#
+([user name=bob])
+#]]
+ ]
+
+ [case id=cx-082-select-attribute-axis level=core
+  [tags cx select cxpath attribute]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $doc [users [user name="ada"]]] [$cx:select $doc "//user/@name"]]
+#]]
+  [out-text [#
+([name ada])
+#]]
+ ]
+
+ [case id=cx-083-select-no-match-is-empty-sequence level=core
+  [tags cx select cxpath empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $doc [users [user name="ada"]]] [$count [$cx:select $doc "//ghost"]]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=cx-084-select-malformed-path level=core
+  [tags cx select error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:select [a 1] "//["]
+#]]
+  [out-err [#
+CXER4106
+#]]
+ ]
+
+ [case id=cx-085-select-over-parsed-directive level=core
+  [tags cx select parse directive issue-436]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t [$cx:parse "[?if true [then 1] [else 2]]"]] [$count [$cx:select $t "//then"]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=cx-090-always-on-no-lib level=core
+  [tags cx activation]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:hash [a 1]]
+#]]
+  [out-text [#
+'sha2-256:e908d52cb2472325f8078e4e6001a0129e14ee3af98728bfcc0e733c940aba23'
+#]]
+ ]
+
+ [case id=cx-091-module-lane level=core
+  [tags cx activation module]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx']
+[$cx:serialize [a 1]]
+#]]
+  [out-text [#
+'[a 1]\n'
+#]]
+ ]
+
+ [case id=cx-092-module-alias-lane level=core
+  [tags cx activation module alias]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=x]
+[$x:hash [a 1]]
+#]]
+  [out-text [#
+'sha2-256:e908d52cb2472325f8078e4e6001a0129e14ee3af98728bfcc0e733c940aba23'
+#]]
+ ]
+
+ [case id=cx-093-flat-dispatch-alias level=core
+  [tags cx activation alias]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx-serialize [a 1]]
+#]]
+  [out-text [#
+'[a 1]\n'
+#]]
+ ]
+
+ [; I1 row 9 (audit C4/L78, DEFINES): quoted trees LOWER to plain
+    authorable CX text — a bare $x binding becomes the variable hole
+    `$x` — so quote → serialize → hash yields a real Tier-1 address
+    (pre-I1 the cx:-namespaced image died on re-parse, E210→CXER4100;
+    the pre-fix pin recorded that death). Expression identity IS the
+    Tier-1 address of the lowered tree (L77/L81): the digest below
+    EQUALS `cx hash` of the data document `[total $x]`. ]
+ [case id=cx-094-quote-hash-is-tier1 level=core
+  [tags cx quote hash lowering c4 i1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $q [?quote [total $x]]] [$cx:hash [$cx:parse [$cx:serialize $q]]]]
+#]]
+  [out-text [#
+'sha2-256:cf1204b421c2179448e1fe82338d37e64998a1897ea67d8c27674204ebf2c5a0'
+#]]
+ ]
+
+ [; stream-2 L93 (W4): the PLAN ADDRESS is the caching-identity tier
+    ABOVE E1 (code.md §7.9) — equivalent spellings share one address;
+    the byte-pin below guards the canonical plan encoding the way the
+    address baseline guards Tier-2. cx:plan-address is the §7.8
+    membership test's first runtime consumer, so the corpus-level
+    membership negatives (the ruled W3→W4 sequencing) land here. ]
+ [case id=cx-100-plan-address-byte-pin level=core
+  [tags cx plan-address plan-form stream-2 L93]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:plan-address '[?for [in $o [$store:source $s "//order"]] [group-by $o@region] [yield [g r=$key n=$count]]]']
+#]]
+  [out-text [#
+'plan:sha2-256:b42c94eeb2164afea1ce4a8d81b7f21a6b115b4f5d80372b7eeb0cff19e76e34'
+#]]
+ ]
+
+ [case id=cx-101-plan-pair-alpha-respelling level=core
+  [tags cx plan-address plan-form pair-case alpha stream-2 L93]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq
+  [$cx:plan-address '[?for [in $o [$store:source $s "//order"]] [group-by $o@region] [yield [g r=$key n=$count]]]']
+  [$cx:plan-address '[?for [in $x [$store:source $s "//order"]] [group-by $x@region] [yield [g r=$key n=$count]]]']]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-102-plan-pair-limit-take-collapse level=core
+  [tags cx plan-address plan-form pair-case lambda stream-2 L93]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq
+  [$cx:plan-address '[?for [in $o [$store:source $s "//o"]] [limit 5] [yield $o]]']
+  [$cx:plan-address '[?for [in $o [$store:source $s "//o"]] [take 5] [yield $o]]']]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-103-plan-e1-distinction-preserved level=core
+  [tags cx plan-address plan-form pair-case e1 stream-2 L93]
+  [meta [#
+note: the $o-vs-$x respelling shares ONE plan address (cx-101) while
+note: E1 (text identity) keeps the two spellings distinct — the plan
+note: tier sits ABOVE E1, it does not replace it.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$eq
+  [$cx:hash '[?for [in $o [$store:source $s "//order"]] [group-by $o@region] [yield [g r=$key n=$count]]]']
+  [$cx:hash '[?for [in $x [$store:source $s "//order"]] [group-by $x@region] [yield [g r=$key n=$count]]]']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=cx-104-plan-non-member-ambient-refused level=core
+  [tags cx plan-address membership negative ambient stream-2 L93 CXER0120]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:plan-address '[?for [user] [yield 1]]']
+#]]
+  [out-err [#
+cx-err:CXER0120
+#]]
+ ]
+
+ [case id=cx-105-plan-non-member-impure-refused level=core
+  [tags cx plan-address membership negative purity stream-2 L93 CXER0120]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:plan-address '[?for [in $o [$store:source $s "//o"]] [where [> [$random] 0.5]] [yield $o]]']
+#]]
+  [out-err [#
+cx-err:CXER0120
+#]]
+ ]
+
+ [case id=cx-160-plan-member-destructuring-pattern-admitted level=core
+  [tags cx plan-address membership pattern issue-1141 issue-1150 RULED-1150-a]
+  [meta [#
+note: RULED 1150-a inverts this case. FE-3 (#1141) widened [129b]'s
+note: generator pattern slot to the full [140a] MatchPattern in the
+note: GENERAL [?for]; W3 closed the resulting hole by refusing at the
+note: membership gate (point 2) because every consumer below it read
+note: the slot as an element pattern and bound NOTHING for any other
+note: kind. The fragment ruling widens the fragment instead: the four
+note: consumers read every pattern kind through one walk, captures
+note: emit as de Bruijn levels, the ∂ binder list takes them in
+note: pattern source order, and a mid-stream miss makes the maintained
+note: relation's answer the err (absorbing). So this comprehension is
+note: a member and mints an address like any other.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$starts-with [$cx:plan-address '[?for [in ($k, $v) [$store:source $s "//pair"]] [yield [row k=$k v=$v]]]'] "plan:sha2-256:"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-161-plan-member-element-pattern-still-admitted level=core
+  [tags cx plan-address membership pattern element-pattern issue-1141 regression]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:plan-address '[?for [in [pair $p] [$store:source $s "//pair"]] [yield $p]]']
+#]]
+  [out-text [#
+'plan:sha2-256:de3fd37fc7b5221289279ffb2917caca70e0c47534d85bed5d61d94ef07beecb'
+#]]
+ ]
+
+ [case id=cx-107-quote-bare-pattern-roundtrip level=core
+  [tags cx quote serialize roundtrip pattern-generator stream-2]
+  [meta [#
+note: the quote lowering re-emits program text — the bare
+note: pattern-generator shortcut MUST re-emit BARE: wrapped as
+note: `[in [user]]` it re-parses as an element-literal SOURCE
+note: (construct-and-iterate), a silent semantics change (found at W6
+note: through the quoted store-query pipeline; the fix rides
+note: program_emit's generator arm).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:serialize [?quote [?for [user] [yield 1]]]]
+#]]
+  [out-text [#
+'[?for [user] [yield 1]]\n'
+#]]
+ ]
+
+ [case id=cx-106-plan-non-member-eval-refused level=core
+  [tags cx plan-address membership negative eval stream-2 L93 CXER0120]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:plan-address '[?for [in $o [$store:source $s "//o"]] [yield [?eval "1"]]]']
+#]]
+  [out-err [#
+cx-err:CXER0120
+#]]
+ ]
+
+ [case id=cx-108-computation-id-injectivity level=core
+  [tags cx computation-id tier2 injectivity stream-2 769]
+  [meta [#
+note: #769 (RULED (a) 2026-08-10) — fields that distinguish
+note: computations are IN the Tier-2 stream: slice bounds, pattern-attr
+note: comparison values and type-test names, and predicate attr KIND
+note: (existence vs absence). Each pair below collided on the pre-fix
+note: encoding (false computation-identity merges, verified live).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[probe
+ [slice-bounds [$eq [$cx:computation-id '[?def f ($x) $x[0:2]]']
+                    [$cx:computation-id '[?def f ($x) $x[1:4]]']]]
+ [attr-value [$eq [$cx:computation-id '[?def f ($d) [?match $d [case [user @role="admin"] 1] [else 0]]]']
+                  [$cx:computation-id '[?def f ($d) [?match $d [case [user @role="guest"] 1] [else 0]]]']]]
+ [attr-type-test [$eq [$cx:computation-id '[?def f ($d) [?match $d [case [user @role::string] 1] [else 0]]]']
+                      [$cx:computation-id '[?def f ($d) [?match $d [case [user @role::int] 1] [else 0]]]']]]
+ [pred-existence-absence [$eq [$cx:computation-id '[?def f ($d) $d//x[@k]]']
+                              [$cx:computation-id '[?def f ($d) $d//x[@!k]]']]]
+ [alpha-slice-still-collides [$eq [$cx:computation-id '[?def f ($x $a $b) $x[$a:$b]]']
+                                  [$cx:computation-id '[?def f ($y $p $q) $y[$p:$q]]']]]]
+#]]
+  [out-text [#
+[probe [slice-bounds false] [attr-value false] [attr-type-test false] [pred-existence-absence false] [alpha-slice-still-collides true]]
+#]]
+ ]
+
+ [case id=cx-111-computation-id-injectivity-audit level=core
+  [tags cx computation-id tier2 injectivity stream-2 769 audit]
+  [meta [#
+note: the W7 adversarial audit found five more #769-class holes (same
+note: ruled class): order-by DIRECTION, duration + period payloads
+note: (dur_val, not str_val), map-pattern typed binds, and sequence
+note: rest-captures — each pair collided on the pre-audit encoding.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[probe
+ [direction [$eq [$cx:computation-id '[?def f ($s) [?for [in $o $s] [order-by $o/k asc] [yield $o]]]']
+                 [$cx:computation-id '[?def f ($s) [?for [in $o $s] [order-by $o/k desc] [yield $o]]]']]]
+ [duration [$eq [$cx:computation-id '[?def f () 100ms]'] [$cx:computation-id '[?def f () 200ms]']]]
+ [period [$eq [$cx:computation-id '[?def f () 1mo]'] [$cx:computation-id '[?def f () 2mo]']]]
+ [typed-bind [$eq [$cx:computation-id '[?def f ($d) [?match $d [case {k: $v::int} $v] [else 0]]]']
+                  [$cx:computation-id '[?def f ($d) [?match $d [case {k: $v::string} $v] [else 0]]]']]]
+ [rest-capture [$eq [$cx:computation-id '[?def f ($d) [?match $d [case ($x, *$r) $r] [else 0]]]']
+                    [$cx:computation-id '[?def f ($d) [?match $d [case ($x, $r) $r] [else 0]]]']]]]
+#]]
+  [out-text [#
+[probe [direction false] [duration false] [period false] [typed-bind false] [rest-capture false]]
+#]]
+ ]
+
+ [case id=cx-112-serialize-predicate-type-test-roundtrip level=core
+  [tags cx quote serialize roundtrip predicate type-test issue-772]
+  [meta [#
+note: #772 — program_emit dropped the ::T of a type-test predicate
+note: (the cx-107 lossy-round-trip class): re-emitted text degraded
+note: [@age::int] to the existence test [@age], a semantics change.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:serialize [?quote $d//x[@age::int]]]
+#]]
+  [out-text [#
+'$d//x[@age::int]\n'
+#]]
+ ]
+
+ [; E2/L82-L83 type-identity claim machinery (I5 stream 1 W2,
+    semantic_value_model §3): cx:type-binding materializes the Lane-2
+    [type-binding …] claim — pair recoverable-by-computation, anchoring
+    preconditions fail-closed (CXER4116: one-type-per-schema-document is
+    NORMATIVE for anchoring schemas), verification recompute-and-compare
+    (CXER4119 on any mismatch). ]
+ [case id=cx-113-type-binding-claim-shape level=core
+  [tags cx type-binding e2 type-identity i5-s1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:serialize [$cx:type-binding [order id=7] '[schema of=order mode=closed]
+[order [attr id::int [req]]]
+']]
+#]]
+  [out-text [#
+'[type-binding\n  [subject hash=sha2-256:f0133d97150f589c10415631c6ce3a24686bf5131f70e7a058655e0cacae1145]\n  [name order]\n  [schema sha2-256:1b56731226a42f40b4df51e81bcbcd7271d888d524ad077559dc839b34b93697]\n]\n'
+#]]
+ ]
+
+ [case id=cx-114-type-binding-verify-true level=core
+  [tags cx type-binding verify e2 i5-s1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $s '[schema of=order]
+[order [attr id::int]]
+'] [$cx:type-binding-verify [$cx:type-binding [order id=7] $s] [order id=7] $s]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-115-type-binding-verify-tamper level=core
+  [tags cx type-binding verify negative CXER4119 i5-s1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $s '[schema of=order]
+[order [attr id::int]]
+'] [$cx:type-binding-verify [$cx:type-binding [order id=7] $s] [order id=8] $s]]
+#]]
+  [out-err [#
+cx-err:CXER4119
+#]]
+ ]
+
+ [case id=cx-116-type-binding-multi-type-refused level=core
+  [tags cx type-binding anchoring negative CXER4116 L83 i5-s1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:type-binding [order id=7] '[schema of=order]
+[order [attr id::int]]
+[line [attr sku::string]]
+']
+#]]
+  [out-err [#
+cx-err:CXER4116
+#]]
+ ]
+
+ [case id=cx-117-version-pure-semver level=core
+  [tags cx version environment L103 stream-5]
+  [; L103 — [$cx:version] is the PURE runtime-version builtin (a constant
+     of the evaluation: full semver derived from the cx_version build
+     define / repo-root VERSION; test builds default 0.0.0-dev). Shape
+     asserted, not the value — fixtures run on every build. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[r [$contains [$cx:version] '.'] [$eq [$cx:version] [$cx:version]]]
+#]]
+  [out-text [#
+[r true true]
+#]]
+ ]
+
+ [case id=cx-118-env-canonical-value level=core
+  [tags cx env environment canonical L103 stream-5]
+  [; L103 — [$cx:env] is the canonical environment CX value of the
+     computation record: {builtins:, runtime:, schema-dialect:} (map =
+     self-canonicalizing). runtime == [$cx:version]; builtins = a plain
+     Tier-1 address; schema-dialect = the S020-enforced dialect semver. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $e [$cx:env]]
+[r [$eq $e/runtime [$cx:version]]
+   [$starts-with $e/builtins 'sha2-256:']
+   [$eq $e/schema-dialect '0.8']]]
+#]]
+  [out-text [#
+[r true true true]
+#]]
+ ]
+
+ [case id=cx-120-tape-composed-identity level=core
+  [tags cx computation tape identity composition L107 stream-5]
+  [; L107 — a witnessed impure computation is hash(fn, inputs UNION
+     {tape}, env, caps): the tape is an ORDINARY Tier-1-addressed input
+     (composition, not a new axis — the record shape is unchanged).
+     Adding the tape input moves the address; the same tape address
+     composes reproducibly; and the tape-bearing record still hashes
+     through the plain Tier-1 path (no new prefix, no registry row). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let
+ [= $tape [$cx:hash '[cx-trace version=1 [seed clock=0 rng=7] [event step=1 effect=receive [result 42]]]']]
+ [= $mk [?fn $extra {computation: {fn: {code: 'computes-as:sha2-256:ab', source: 'sha2-256:cd'}, inputs: [?if [$eq $extra ''] [then {x: 'sha2-256:ef'}] [else {tape: $extra, x: 'sha2-256:ef'}]], env: {runtime: '1.0.0'}, caps: {}}}]]
+ [r [$starts-with $tape 'sha2-256:']
+    [$eq [$cx:hash [$mk $tape]] [$cx:hash [$mk $tape]]]
+    [$eq [$cx:hash [$mk $tape]] [$cx:hash [$mk '']]]]]
+#]]
+  [out-text [#
+[r true true false]
+#]]
+ ]
+
+ [case id=cx-119-builtins-rehash-verifies level=core
+  [tags cx env builtins identity rehash-verify L103 stream-5]
+  [; L103 — the builtin-set id is the Tier-1 hash of a canonical CX value
+     listing the two closed spec tables (the sect-4.1 directive registry +
+     the sect-6.5.x purity classification). [$cx:builtins] exposes that
+     value so ANY party re-derives the id in-language: hash(value) == the
+     env record's builtins field — the M5 re-hash-to-verify property,
+     NEVER cx_features or a binary hash. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[r [$eq [$cx:hash [$cx:builtins]] [?let [= $e [$cx:env]] $e/builtins]]]
+#]]
+  [out-text [#
+[r true]
+#]]
+ ]
+
+ [case id=cx-109-plan-non-member-impure-lambda-count level=core
+  [tags cx plan-address membership negative stream-2 770 CXER0120]
+  [meta [#
+note: #770 (RULED (a) 2026-08-10) — λ clause counts join §7.8 point
+note: 4's purity enumeration: an impure [take] count broke the
+note: determinism guarantee while passing the pre-ruling test.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:plan-address '[?for [in $o [$store:source $s "//o"]] [take [$random]] [yield $o]]']
+#]]
+  [out-err [#
+cx-err:CXER0120
+#]]
+ ]
+
+ [case id=cx-110-plan-non-member-ambient-read-in-predicate level=core
+  [tags cx plan-address membership negative stream-2 770 CXER0120]
+  [meta [#
+note: #770 cousin (RULED with it) — the ambient exclusion covers ALL
+note: expression slots: a document-context read in a [where] predicate
+note: is a dependency the source set cannot name.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:plan-address '[?for [in $o [$store:source $s "//o"]] [where [> [$count //order] 0]] [yield $o]]']
+#]]
+  [out-err [#
+cx-err:CXER0120
+#]]
+ ]
+
+ [case id=cx-121-serialize-canonical-byte-identity level=core
+  [tags cx serialize canonical roundtrip issue-807]
+  [meta [#
+note: #807(f) / I5 audit AF-3 — the §4 identity serialize∘parse ≡
+note: canonical is BYTE-true, trailing LF included. The pre-fix
+note: cx-010..012 masked the missing LF with a [$concat … "\n"]
+note: wrapper (repaired in the same landing); this case pins the
+note: identity with NO mask, on a multi-node body whose canonical
+note: form also exercises attr ordering + child indentation.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $t "[cfg [db host='h' port=5432] [flags on true]]"] [$eq [$cx:serialize [$cx:parse $t]] [$cx:canonical [$cx:parse $t]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-122-eval-context-binding level=core grant='eval'
+  [tags cx eval sandbox context issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:eval "[a $x]" {x: 1}]
+#]]
+  [out-text [#
+[a 1]
+#]]
+ ]
+
+ [case id=cx-123-eval-context-function level=core grant='eval'
+  [tags cx eval sandbox context function issue-940 vc-6]
+  [meta [#
+note: modules/cx.md §3.1's own worked example — a function reaches an
+note: evaluated fragment ONLY as a context value.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:eval "[$transform 2]" {transform: [?fn ($x) [* $x 10]]}]
+#]]
+  [out-text [#
+20
+#]]
+ ]
+
+ [case id=cx-124-eval-no-ambient-def-capture level=core grant='eval'
+  [tags cx eval sandbox isolation issue-940 vc-6]
+  [meta [#
+note: §3.1 bullet 1 — no [?def] definitions from the caller document are
+note: visible inside the fragment. The caller HAS `helper`; the fragment
+note: cannot see it, so calling it is an ordinary unresolved-callable err.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def helper () 42]
+[?fallback [$cx:eval "[$helper]" {}] [recover-with [context] [refused $err@code]]]
+#]]
+  [out-text [#
+[refused cx-err:CXER0136]
+#]]
+ ]
+
+ [case id=cx-125-eval-lib-narrowing-allowed level=core grant='eval'
+  [tags cx eval sandbox lib narrowing issue-940 vc-6]
+  [meta [#
+note: §3.2 — the fragment inherits the caller's [?lib] set. Re-declaring a
+note: prefix the caller already holds is not widening, so it passes.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=s]
+[$cx:eval "[?lib 'cx-stdlib/strings' as=s] [$s:upper 'a']" {}]
+#]]
+  [out-text [#
+A
+#]]
+ ]
+
+ [case id=cx-126-eval-lib-widen-refused level=core grant='eval'
+  [tags cx eval sandbox lib widening issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:eval "[?lib 'cx-stdlib/strings' as=s] [$s:upper 'a']" {}]
+#]]
+  [out-err [#
+cx-err:CXER4113
+#]]
+ ]
+
+ [case id=cx-127-eval-depth-exceeded level=core grant='eval'
+  [tags cx eval sandbox depth issue-940 vc-6]
+  [meta [#
+note: §3.3 — the counter is SHARED, so the inner call's own max-depth is
+note: measured against the depth the outer call already consumed.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:eval "[$cx:eval '1' {} {max-depth: 1}]" {}]
+#]]
+  [out-err [#
+cx-err:CXER4114
+#]]
+ ]
+
+ [case id=cx-128-eval-malformed-source level=core grant='eval'
+  [tags cx eval parse issue-940 vc-6]
+  [meta [#
+note: the one refusal string-eval has that tree-eval structurally cannot
+note: (§3.4): there IS a parse step, so malformed source is CXER4100.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:eval "[unclosed" {}]
+#]]
+  [out-err [#
+cx-err:CXER4100
+#]]
+ ]
+
+ [case id=cx-129-eval-capability-denied level=core
+  [tags cx eval capability denial issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:eval "1" {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=cx-130-eval-pure-def-refused level=core grant='eval'
+  [tags cx eval purity issue-940 vc-6]
+  [meta [#
+note: §3 — cx:eval is impure, so the purity classifier refuses a pure
+note: [?def] body that reaches it.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def f pure () [$cx:eval "1" {}]]
+[$f]
+#]]
+  [out-err [#
+cx-err:CXER0233
+#]]
+ ]
+
+ [case id=cx-131-render-serializes-eval-result level=core grant='eval'
+  [tags cx render eval serialize issue-940 vc-6]
+  [meta [#
+note: §2.2 — cx:render is sugar for cx:serialize(cx:eval(t, ctx)), so the
+note: result carries serialize's trailing LF (the §4 byte identity).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:render "[greeting $who]" {who: 'world'}]
+#]]
+  [out-text [#
+'[greeting world]\n'
+#]]
+ ]
+
+ [case id=cx-132-render-shares-eval-depth-budget level=core grant='eval'
+  [tags cx render eval depth issue-940 vc-6]
+  [meta [#
+note: §3.3 — "the counter increments on each cx:eval invocation INCLUDING
+note: indirect invocation through cx:render". The render consumes depth 1,
+note: so the nested eval capped at 1 refuses.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:render "[$cx:eval '1' {} {max-depth: 1}]" {}]
+#]]
+  [out-err [#
+cx-err:CXER4114
+#]]
+ ]
+
+ [case id=cx-133-render-capability-denied level=core
+  [tags cx render capability denial issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:render "[a 1]" {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=cx-134-render-pure-def-refused level=core grant='eval'
+  [tags cx render purity issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def g pure () [$cx:render "1" {}]]
+[$g]
+#]]
+  [out-err [#
+cx-err:CXER0233
+#]]
+ ]
+
+ [case id=cx-160-eval-context-not-optional level=core grant='eval'
+  [tags cx eval arity signature issue-940 vc-6]
+  [meta [#
+note: §2.2 defaults only $opts (`=$nil`). $context is REQUIRED for cx:eval
+note: and OPTIONAL for cx:eval-tree — the spec draws that distinction
+note: deliberately, so a one-argument cx:eval refuses rather than quietly
+note: evaluating against an empty context.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:eval "1"]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=cx-161-render-arity-exact level=core grant='eval'
+  [tags cx render arity signature issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:render "[a 1]"]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=cx-135-validate-clean-empty-sequence level=core
+  [tags cx validate schema issue-940 vc-6]
+  [meta [#
+note: §2.2 types the return [sequence any]; an EMPTY sequence is "valid".
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:validate "[person name=ann]" "[schema of=person version='0.8'] [type person [attr name :type=string]]"]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=cx-136-validate-violation-item level=core
+  [tags cx validate schema violation issue-940 vc-6]
+  [meta [#
+note: the item is the SAME [violation …] value validate-against puts inside
+note: its [invalid …] result — one violation vocabulary, not a second shape.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:validate "[person name=ann]" "[schema of=person version='0.8'] [type person [attr age :type=int :required=true]]"]
+#]]
+  [out-text [#
+([violation code=S002 path='' message="missing required attribute 'age' on <person>"])
+#]]
+ ]
+
+ [case id=cx-137-validate-schema-load-diagnostic level=core
+  [tags cx validate schema load-failure issue-940 vc-6]
+  [meta [#
+note: schema.md §10.1 surfaces schema-LOAD failure as a diagnostic inside
+note: the report, so it arrives as a violation item like any other rather
+note: than as an err — one uniform way to read the outcome.
+note: The EOF column is 14: the schema source `[not a schema` is 13 bytes,
+note: so end-of-input is the 14th column. It read 15 until #1178 — the
+note: ElementMeta loop rewound `p.pos` off its speculative name read but
+note: left `p.col` past the token, so every column after a body-text token
+note: on that line was one too far. Rewinding by the source span made the
+note: two agree.
+note: RULED: 1058-T1.4-b re-casts this expectation: the parse diagnostic now
+note: appends `(unterminated [not] opened at 1:1)` — the construct the schema
+note: source never closed. The column guard above is UNAFFECTED because the
+note: clause is appended: `1:14:` is still the head of the message, and the
+note: opener's own `1:1` is a second, independent position.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:validate "[person name=ann]" "[not a schema"]
+#]]
+  [out-text [#
+([violation code=S009 path='' message="schema parse failure: 1:14: expected ']' got EOF (cx-err:CXER0100) (unterminated [not] opened at 1:1)"])
+#]]
+ ]
+
+ [case id=cx-138-anchors-document-order level=core
+  [tags cx anchors cxdm identity issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:anchors "[root [a &one x] [b &two y] [c z]]"]
+#]]
+  [out-text [#
+(one, two)
+#]]
+ ]
+
+ [case id=cx-139-anchors-none-empty-sequence level=core
+  [tags cx anchors empty issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:anchors "[root [a x]]"]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=cx-140-ids-document-order-nested level=core
+  [tags cx ids cxdm identity issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:ids "[root [a #one x] [nest [b #two y]]]"]
+#]]
+  [out-text [#
+(one, two)
+#]]
+ ]
+
+ [case id=cx-141-ids-none-empty-sequence level=core
+  [tags cx ids empty issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:ids "[root [a x]]"]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=cx-142-references-idref-record level=core
+  [tags cx references idref map issue-940 vc-6]
+  [meta [#
+note: §2.2 types the item `map` without naming keys; the record is
+note: {attr, kind, path, ref, resolved} in canonical (sorted) key order,
+note: `path` in the same /root/child[2] spelling cx:diff / cx:patch use.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:references "[root [a #one x] [b to=@one y]]"]
+#]]
+  [out-text [#
+({attr: to, kind: idref, path: '/root/b', ref: one, resolved: true})
+#]]
+ ]
+
+ [case id=cx-143-references-none-empty-sequence level=core
+  [tags cx references empty issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:references "[root [a x]]"]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=cx-144-references-anchor-namespace-forms level=core
+  [tags cx references anchor alias merge issue-940 vc-6]
+  [meta [#
+note: cxdm.md §4's two namespaces are disjoint — MergeRef (*name on a head,
+note: grammar [61]) and AliasElement ([*name], [62]) resolve against the
+note: ANCHOR table, not the ID table.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:references "[root [defaults &def timeout=30] [use *def] [also [*def]]]"]
+#]]
+  [out-text [#
+({attr: '', kind: merge, path: '/root/use', ref: def, resolved: true}, {attr: '', kind: alias, path: '/root/also', ref: def, resolved: true})
+#]]
+ ]
+
+ [case id=cx-145-resolve-includes-splices level=core grant='read write' packs=io
+  [tags cx resolve-includes include splice granted effort-b issue-940 vc-6]
+  [meta [#
+note: hermetic — io's own temp-dir is the include root, so the case is
+note: self-contained and the root is EXPLICIT (§3.1: no ambient cwd).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let
+  [= $d [$io:temp-dir "cxri"]]
+  [= $p [$path:join $d "part.cx"]]
+  [= $w [$io:write-file $p "[fragment ok=yes]"]]
+  [$cx:resolve-includes "[root [?cx include=part.cx]]" $d]]
+#]]
+  [out-text [#
+[root [fragment ok=yes]]
+#]]
+ ]
+
+ [case id=cx-146-resolve-includes-not-found level=core grant='read write' packs=io
+  [tags cx resolve-includes error granted issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[?let
+  [= $d [$io:temp-dir "cxri"]]
+  [$cx:resolve-includes "[root [?cx include=nope.cx]]" $d]]
+#]]
+  [out-err [#
+cx-err:CXER4108
+#]]
+ ]
+
+ [case id=cx-147-resolve-includes-traversal-refused level=core grant='read write'
+  [tags cx resolve-includes traversal security granted issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [; The traversal refusal is decided from the PATH against the root, before
+     any filesystem access — `../escape.cx` escapes every root there is. So
+     this case takes a literal root and does NOT reach for cx-stdlib/io.
+     It used to call [$io:temp-dir], which made it the one resolve-includes
+     case that failed under the PROFILE gate: a restricted profile carries no
+     `io-temp-dir` callable, so the case reported `no callable "io-temp-dir"`
+     where CXER4109 was expected — an io-availability failure wearing a
+     traversal-check verdict. Isolating the check from the filesystem is both
+     the fix and the better test. ]
+  [in-code [#
+[$cx:resolve-includes "[root [?cx include='../escape.cx']]" "/tmp/cx-no-such-root"]
+#]]
+  [out-err [#
+cx-err:CXER4109
+#]]
+ ]
+
+ [case id=cx-148-resolve-includes-cycle level=core grant='read write' packs=io
+  [tags cx resolve-includes cycle granted issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let
+  [= $d [$io:temp-dir "cxri"]]
+  [= $a [$path:join $d "a.cx"]]
+  [= $b [$path:join $d "b.cx"]]
+  [= $wa [$io:write-file $a "[a [?cx include=b.cx]]"]]
+  [= $wb [$io:write-file $b "[b [?cx include=a.cx]]"]]
+  [$cx:resolve-includes "[root [?cx include=a.cx]]" $d]]
+#]]
+  [out-err [#
+cx-err:CXER4107
+#]]
+ ]
+
+ [case id=cx-149-resolve-includes-capability-denied level=core
+  [tags cx resolve-includes capability denial issue-940 vc-6]
+  [meta [#
+note: security.md scopes the `read` capability as "filesystem reads,
+note: [?cx include]" — and this IS [?cx include] at runtime.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:resolve-includes "[root [?cx include=missing.cx]]" "."]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; RULED: INCL-1 (#1556) — a program-time include is judged by the granted
+    `read` roots, through the one path admission every other `read` effect
+    point uses (#1539's): the boolean grant first (cx-149), then each
+    resolved include path against the roots. 179 is the hole #1556 measured —
+    under --allow-read=/tmp-shaped roots, an include root of /etc still read
+    `hosts` — and 180 is its message, which names the grant to add; 181 is
+    the granted root admitting its own subtree. The CLI's `--include-root`
+    pass is not this effect point: it runs before the program, on the
+    caller's own authority (1061-a (5)). ]
+
+ [case id=cx-179-resolve-includes-outside-the-granted-roots-refused level=core grant='read=/tmp/cx-scope-data'
+  [tags cx resolve-includes capability path-root read CXER0271 issue-1556 RULED-INCL-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:resolve-includes "[root [?cx include=hosts]]" "/etc"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=cx-180-resolve-includes-refusal-names-the-grant-to-add level=core grant='read=/tmp/cx-scope-data'
+  [tags cx resolve-includes capability path-root read CXER0271 message issue-1556 RULED-INCL-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$cx:resolve-includes "[root [?cx include=hosts]]" "/etc"]]
+  [probe
+    [code [$string $r@code]]
+    [names-the-grant [$strings:contains [$string $r@message] "--allow-read="]]
+    [names-the-root [$strings:contains [$string $r@message] "/tmp/cx-scope-data"]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER0271] [names-the-grant true] [names-the-root true]]
+#]]
+ ]
+
+ [case id=cx-181-resolve-includes-under-the-granted-root-splices level=core grant='read=/tmp/cx-incl-1 write=/tmp/cx-incl-1' packs=io
+  [tags cx resolve-includes capability path-root read granted issue-1556 RULED-INCL-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[?let
+  [= $m [$io:make-dirs "/tmp/cx-incl-1"]]
+  [= $w [$io:write-file "/tmp/cx-incl-1/part.cx" "[fragment ok=yes]"]]
+  [$cx:resolve-includes "[root [?cx include=part.cx]]" "/tmp/cx-incl-1"]]
+#]]
+  [out-text [#
+[root [fragment ok=yes]]
+#]]
+ ]
+
+ [case id=cx-150-strip-comments-both-spellings level=core
+  [tags cx strip-comments transform issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:strip-comments "[root [; a note] [a x] [nest [; inner] [b y]]]"]
+#]]
+  [out-text [#
+[root [a x] [nest [b y]]]
+#]]
+ ]
+
+ [case id=cx-151-strip-comments-none-unchanged level=core
+  [tags cx strip-comments identity issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:strip-comments "[root [a x]]"]
+#]]
+  [out-text [#
+[root [a x]]
+#]]
+ ]
+
+ [case id=cx-152-strip-attrs-name-glob level=core
+  [tags cx strip-attrs transform glob issue-940 vc-6]
+  [meta [#
+note: SPEC-AMBIGUOUS (recorded, not resolved): §2.3 types the argument
+note: $pattern::string and §6 gives CXER4115 for an invalid "name-pattern",
+note: but no approved text defines the pattern LANGUAGE. Implemented as the
+note: single-segment name GLOB the engine already carries (io:glob / bus
+note: head-name patterns), NOT the RE2 `pattern=` of schema/validate.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:strip-attrs "[root x-a=1 keep=2 [c x-b=3 also=4]]" "x-*"]
+#]]
+  [out-text [#
+[root keep=2 [c also=4]]
+#]]
+ ]
+
+ [case id=cx-153-strip-attrs-star-removes-all level=core
+  [tags cx strip-attrs glob issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:strip-attrs "[root a=1 b=2]" "*"]
+#]]
+  [out-text [#
+[root]
+#]]
+ ]
+
+ [case id=cx-154-strip-attrs-invalid-name-pattern level=core
+  [tags cx strip-attrs error issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:strip-attrs "[root a=1]" "x-[abc"]
+#]]
+  [out-err [#
+cx-err:CXER4115
+#]]
+ ]
+
+ [case id=cx-155-pretty-print-fits-one-line level=core
+  [tags cx pretty-print layout issue-940 vc-6]
+  [meta [#
+note: §2.3 defaults — indent 2, max-line-length 80. A value whose compact
+note: form fits the budget stays on one line.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:pretty-print "[root [a one] [b two]]"]
+#]]
+  [out-text [#
+'[root [a one] [b two]]'
+#]]
+ ]
+
+ [case id=cx-156-pretty-print-max-line-length-blocks level=core
+  [tags cx pretty-print layout max-line-length issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:pretty-print "[root [a one] [b two]]" {max-line-length: 12}]
+#]]
+  [out-text [#
+'[root\n  [a one]\n  [b two]\n]'
+#]]
+ ]
+
+ [case id=cx-157-pretty-print-indent-four level=core
+  [tags cx pretty-print layout indent issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:pretty-print "[root [a one] [b two]]" {max-line-length: 12, indent: 4}]
+#]]
+  [out-text [#
+'[root\n    [a one]\n    [b two]\n]'
+#]]
+ ]
+
+ [case id=cx-158-pretty-print-sort-attrs level=core
+  [tags cx pretty-print sort-attrs issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:pretty-print "[root z=1 a=2]" {sort-attrs: true}]
+#]]
+  [out-text [#
+'[root a=2 z=1]'
+#]]
+ ]
+
+ [case id=cx-159-pretty-print-strip-comments level=core
+  [tags cx pretty-print strip-comments issue-940 vc-6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:pretty-print "[root [; note] [a one]]" {strip-comments: true}]
+#]]
+  [out-text [#
+'[root [a one]]'
+#]]
+ ]
+
+ [case id=cx-162-carries-err-line-position level=core
+  [tags cx carries-err classification issue-1351 ruled-1351-a1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:carries-err "[ok i=1]\n[ok i=2]\n[err code=cx-err:CXER0151 message='rate limit']"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-163-carries-err-sequence-first level=core
+  [tags cx carries-err classification issue-1351 ruled-1351-a1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:carries-err "([err code=cx-err:CXER0101 message='x'], [err code=cx-err:CXER0101 message='y'])"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-164-carries-err-sequence-mid level=core
+  [tags cx carries-err classification issue-1351 ruled-1351-a1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:carries-err '(1, 4, 9, 16, [err code=shard-offline shard=5], 36)']
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-165-carries-err-quoted-text-negative level=core
+  [tags cx carries-err classification negative issue-1351 ruled-1351-a1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:carries-err "[note pattern='[err ' role=grader]"]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+ [case id=cx-166-carries-err-element-member level=core
+  [tags cx carries-err classification issue-1099 ruled-1099-a]
+  [; RULED 1099-a: a computed err RESTING as a member of an element carrier —
+     the CO-2 [?splice] / [?for] contributor shape — exits 1, so the text-side
+     answer carries it. The profile gate had read that exit as a crash. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:carries-err "[doc [err code=cx-err:CXER0101 message='division by zero'] 2]"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+ [case id=cx-170-quote-answer-print-is-source-form level=core
+  [tags cx quote image source-form issue-1363 ruled-1363-b]
+  [title a quote value's ANSWER PRINT is the lowered source form — the emitter-internal lift is the XML projection only]
+  [meta [#
+note: RULED 1363-b — canonical.md §11.4 "Closure over quote results" and
+note: semantic_value_model.md §2 L78: every CX TEXT image of a quote value is
+note: plain CX source surface form. The shipped evaluator printed the
+note: emitter-internal operator/int lift instead; that lift stays the
+note: code.md §6.4.3.3 XML projection and reaches no CX text, so E210 holds.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?quote [+ 1 2]]
+#]]
+  [out-text [#
+[+ 1 2]
+#]]
+ ]
+
+ [case id=cx-171-quote-serialize-is-authorable-canonical level=core
+  [tags cx quote serialize canonical issue-1363 ruled-1363-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:serialize [?quote [+ 1 2]]]
+#]]
+  [out-text [#
+'[+ 1 2]\n'
+#]]
+ ]
+
+ [case id=cx-172-quote-parse-serialize-closes level=core
+  [tags cx quote serialize parse round-trip identity issue-1363 ruled-1363-b]
+  [title parse ∘ serialize CLOSES over a quote value — the §11.4 closure property the reserved-prefix image made unreachable]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:equal [?quote [+ 1 2]] [$cx:parse [$cx:serialize [?quote [+ 1 2]]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=cx-173-quote-canonical-answers-source-form level=core
+  [tags cx quote canonical issue-1363 ruled-1363-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:canonical [?quote [+ 1 2]]]
+#]]
+  [out-text [#
+'[+ 1 2]\n'
+#]]
+ ]
+
+ [case id=cx-174-quote-hole-spells-dollar-and-addresses-apart level=core
+  [tags cx quote hole identity hash c4 issue-1363 ruled-1363-b]
+  [title the §2 C4 MUST — a variable hole spells a dollar name and carries a DIFFERENT Tier-1 address from the four-character string spelling]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([?quote [total $x]], [$cx:hash [?quote [total $x]]], [$cx:hash [$cx:parse "[total '\$x']"]])
+#]]
+  [out-text [#
+([total $x], 'sha2-256:cf1204b421c2179448e1fe82338d37e64998a1897ea67d8c27674204ebf2c5a0', 'sha2-256:f72ef0164cb5d6ad75a0aa0604cc2f535a896bdee84c90ecfa10274a31563d63')
+#]]
+ ]
+
+ [case id=cx-175-quote-string-literal-keeps-its-quotes level=core
+  [tags cx quote image string annotation issue-1363 ruled-1363-b]
+  [title L78's retention rule — a string-valued one stays QUOTED where the bare spelling would re-type it as an int]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?quote [list '1' 2]]
+#]]
+  [out-text [#
+[list '1' 2]
+#]]
+ ]
+
+ [case id=cx-176-quote-match-prints-its-pattern-spelling level=core
+  [tags cx quote match pattern type-test image issue-1363 ruled-1363-b]
+  [title a quoted match prints its pattern spelling, not the expression hatch that carried it]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?quote [?match 5 $n::int [yield $n]]]
+#]]
+  [out-text [#
+[?match 5 $n::int [yield $n]]
+#]]
+ ]
+ [; #1717 (RULED: FIX-1, ANC-1): the in-program codec surface answers as
+    the registry does — a LOSSY target (yaml, json, toml) projects the SEMANTIC
+    document, merges applied and aliases expanded, exactly as `cx --to=yaml`
+    does (conversions.md §2.3, "CX anchors are resolved before emit per
+    ANC-1"). cx-069 pins a document with no anchors; these pin the one with. ]
+ [case id=cx-177-to-format-yaml-resolves-merge level=core
+  [tags cx to-format yaml anchor merge conversions 1717]
+  [title to-format yaml: a merge host inherits its anchor's attributes, as the CLI's --to=yaml answers]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [$cx:parse "[defaults &server-base host='localhost' tls=true]
+[service-a *server-base port=8001]"] "yaml"]
+#]]
+  [out-text [#
+'defaults:\n  host: localhost\n  tls: true\nservice-a:\n  host: localhost\n  tls: true\n  port: 8001'
+#]]
+ ]
+ [case id=cx-178-to-format-json-expands-alias-and-merge level=core
+  [tags cx to-format json anchor alias merge conversions 1717]
+  [title to-format json: an alias expands to its anchor's element and a merge host inherits, as the CLI's --to=json answers]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:to-format [$cx:parse "[doc [defaults &b host=localhost] [svc *b port=1] [*b]]"] "json"]
+#]]
+  [out-text [#
+'{\n  "doc": {\n    "defaults": [\n      {\n        "host": "localhost"\n      },\n      {\n        "host": "localhost"\n      }\n    ],\n    "svc": {\n      "host": "localhost",\n      "port": 1\n    }\n  }\n}'
+#]]
+ ]
+
+ [case id=cx-179-eval-sandbox-keeps-the-programs-state level=core grant='eval'
+  [tags cx eval sandbox env-reset prof 1665]
+  [meta [#
+note: #1665: a sandboxed evaluation is not a program start. [$cx:eval] built
+note: its sandbox with new_env, which ran the PER-PROGRAM resets and cleared
+note: the enclosing program's process-global state — prof's counters here,
+note: an open [authz-store] handle on the platform (store-046).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?let [= $a [$prof:counter-inc 'n1665']]
+      [= $b [$prof:counter-inc 'n1665']]
+      [= $e [$cx:eval '[+ 1 2]' {}]]
+  ([$prof:counter-get 'n1665'], $e)]
+#]]
+  [out-text [#
+(2, 3)
+#]]
+ ]
+
+ # ── SPECINV-1 ──
+ [case id=cx-182-computation-id-is-a-claim-not-an-address level=core
+  [tags cx computation-id claim tier2 specinv]
+  [; §2.1: the result is a claim spelled computes-as:ALGO:HEX, never the bare
+     ALGO:HEX of a document address — the two never collide in spelling. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/re']
+[?let [= $c [$cx:computation-id '[?def f ($x) $x]']]
+  [r claim=[$re:matches [$re:compile "^computes-as:sha2-256:[0-9a-f]{64}$"] $c]
+     address-shaped=[$re:matches [$re:compile "^sha2-256:"] $c]
+     doc-address=[$re:matches [$re:compile "^sha2-256:[0-9a-f]{64}$"] [$cx:hash '[?def f ($x) $x]']]]]
+#]]
+  [out-text [#
+[r claim=true address-shaped=false doc-address=true]
+#]]
+ ]
+
+ [case id=cx-183-version-is-full-semver-and-rides-the-env-record level=core
+  [tags cx version environment semver patch L103 stream-5 specinv]
+  [; §2.1: cx:version is the FULL semver, patch included, and it is the
+     runtime field of the env record a computation address is taken over,
+     so a patch release moves every computation address. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/re']
+[?let [= $e [$cx:env]]
+  [r full-semver=[$re:matches [$re:compile "^[0-9]+[.][0-9]+[.][0-9]+([-+].*)?$"] [$cx:version]]
+     in-env=[$eq $e/runtime [$cx:version]]]]
+#]]
+  [out-text [#
+[r full-semver=true in-env=true]
+#]]
+ ]
+ [case id=cx-184-gap-181-lint-reports-a-def-body-that-does-not-parse level=core
+  [tags cx lint def body parse 1812 1777]
+  [title "'cx-private#1812 gap-181: cx:lint reports a [?def] body that does not parse (a refusal, as cx lint FILE refuses it), and answers nothing for a clean source'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+([$exists [$c:lint '[?def g ($m) [?let [= $l [$m.o]] $l]]']], [$exists [$c:lint '[?def g ($m) [+ $m 1]]']])
+#]]
+  [out-text [#
+(true, false)
+#]]
+ ]
+ [case id=cx-185-gap-181-lint-reports-a-const-body-that-does-not-parse level=core
+  [tags cx lint const body parse position 1812]
+  [title "'cx-private#1812 gap-181: cx:lint refuses a [?const] body that does not parse at the source line and column (3:21)'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?let [= $r [$first [$c:lint '[; const probe ]
+
+[?const xs ([a n=1] [b n=2])]
+[?def size scope=public () [$count $xs]]']]]
+  ([$name $r], $r@line, $r@col)]
+#]]
+  [out-text [#
+(refusal, 3, 21)
+#]]
+ ]
+ [case id=cx-186-gap-183-lint-flags-a-def-shadowing-a-builtin level=core
+  [tags cx lint shadow builtin 1812]
+  [title "'cx-private#1812 gap-183: cx lint flags a [?def] that shadows a builtin (CX-L012), naming the [$builtin:NAME …] escape'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?let [= $f [$first [$c:lint '[?def div ($p $q) [$div $p $q]]']]]
+  ([$name $f], $f@check, [$contains $f@suggestion '$builtin:div'])]
+#]]
+  [out-text [#
+(finding, CX-L012, true)
+#]]
+ ]
+ # ── cx-private#1812 gap-172: the options key set is closed ──
+ [case id=cx-187-gap-172-unknown-option-key-refused level=core
+  [tags cx pretty-print options unknown-key 1812 gap-172]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$cx:pretty-print "[root [a one]]" {indent: 4, nonsense: 1}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+ [case id=cx-188-gap-172-eval-tree-unknown-option-key-refused level=core
+  [tags cx eval-tree options unknown-key 1812 gap-172]
+  [title [#cx-private#1812 gap-172: cx:eval-tree and [?eval … [opts …]] refuse an unknown option key by name (the key set is max-depth)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([?match [$cx:eval-tree [?quote [+ 1 2]] {} {max-depth: 4, depth: 2}] [case [err code=$c] $c] [else 'ignored']],
+ [?match [?eval [?quote [+ 1 2]] [opts {maxdepth: 4}]] [case [err code=$c] $c] [else 'ignored']])
+#]]
+  [out-text [#
+('cx-err:CXER0100', 'cx-err:CXER0100')
+#]]
+ ]
+ # ── cx-private#1821 (GAPS-2): the lint findings the TheAlgorithms port asked for ──
+ [case id=cx-189-gap-289-lint-names-an-unbound-variable-in-a-def-body level=core
+  [tags cx lint unbound variable GAPS-2 issue-1821 gap-289]
+  [title [#gap-289 (#1821): cx lint names a variable a [?def] body reads that nothing binds#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[$exists [$c:lint '[?def f ($x) [+ $y 1]]']]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+ [case id=cx-190-gap-290-lint-flags-an-operator-given-too-many-operands level=core
+  [tags cx lint arity operator GAPS-2 issue-1821 gap-290]
+  [title [#gap-290 (#1821): cx lint flags a fixed-arity operator given three operands#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[$exists [$c:lint '[?def f scope=public ($a) [!= $a 0 0]]']]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+ [case id=cx-191-gap-291-lint-names-an-unused-import level=core
+  [tags cx lint unused import GAPS-2 issue-1821 gap-291]
+  [title [#gap-291 (#1821): cx lint names an imported module no call uses#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[$exists [$c:lint "[?lib 'cx-stdlib/array' as=array] [?def f scope=public ($x) [+ $x 1]]"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+ [case id=cx-192-gap-277-lint-flags-an-unknown-kind-after-double-colon level=core
+  [tags cx lint pattern type unknown kind GAPS-2 issue-1821 gap-277]
+  [title [#gap-277 (#1821): cx lint flags an unknown kind name after :: in a pattern, naming it#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[$contains [$first [$c:lint '[?match 1 [case _::integr :y] [else :n]]']]@message 'integr']
+#]]
+  [out-text [#
+true
+#]]
+ ]
+ [case id=cx-193-gap-283-lint-flags-a-parameter-entry-without-its-sigil level=core
+  [tags cx lint def parameter sigil GAPS-2 issue-1821 gap-283]
+  [title [#gap-283 (#1821): cx lint flags a parameter-list entry written without its $, naming it#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[$contains [$first [$c:lint "[?def f ($x alphabet='ab') $x]"]]@message 'alphabet']
+#]]
+  [out-text [#
+true
+#]]
+ ]
+ [case id=cx-194-canonical-of-an-evaluator-bytes-value-is-its-ascribed-image level=core
+  [tags cx canonical serialize bytes image cx-core-code-77]
+  [title [#cx-core-code#77: cx:canonical and cx:serialize of an element holding an evaluator bytes value write its 0x image under the ::bytes head ascription the data reader reads it from — they wrote the raw octets (CXER4100 on re-read)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?lib 'cx-stdlib/bytes' as=b]
+([$c:canonical [x [$b:from-hex "41ff"]]], [$c:serialize [x [$b:from-hex "41ff"]]])
+#]]
+  [out-text [#
+('[x::bytes 0x41ff]\n', '[x::bytes 0x41ff]\n')
+#]]
+ ]
+ [case id=cx-195-a-parsed-bytes-value-reads-as-its-octets level=core
+  [tags cx parse bytes image octets cx-core-code-77]
+  [title [#cx-core-code#77: a bytes value the data reader produced reads as its octets — bytes:length 2 and to-hex '41ff', where the image's characters answered 6 and '307834316666'#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?lib 'cx-stdlib/bytes' as=b]
+[?let [= $v [$first [$c:parse "[x [c::bytes 0x41ff]]"]/c]] ([$b:length $v], [$b:to-hex $v], [$b:length 0x41ff::bytes])]
+#]]
+  [out-text [#
+(2, '41ff', 2)
+#]]
+ ]
+ [case id=cx-196-a-bytes-value-and-its-utf8-string-have-two-addresses level=core
+  [tags cx hash bytes string address cx-core-code-77]
+  [title [#cx-core-code#77: an ASCII-only bytes value and the string of the same text hash apart — the raw form serialized both as [x A], one address for two kinds#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?lib 'cx-stdlib/bytes' as=b]
+([= [$c:hash [x [$b:from-string-utf8 "A"]]] [$c:hash [x "A"]]], [$b:to-string-utf8 [$first [$c:parse [$c:canonical [d [x [$b:from-string-utf8 "héllo"]]]]]/x]])
+#]]
+  [out-text [#
+(false, 'héllo')
+#]]
+ ]
+
+ [case id=cx-197-gap-309-lint-destructuring-parameter-binds level=core
+  [tags cx lint L013 destructuring parameter gap-309 STREAM-1 1843]
+  [title "'cx-private#1843 gap-309: a destructuring parameter binds the names its pattern binds — cx:lint reports no CX-L013 for them, in a [?def] or a [?fn]'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[$exists [$c:lint '[?def f (($a, $b)) [+ $a $b]]
+[?def g ($xs) [?reduce $xs [using [?fn ($acc ($a, $b)) [+ $acc $a $b]]] [init 0]]]
+([$f (1, 2)], [$g ((1, 2), (3, 4))])']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+ [case id=cx-198-gap-310-lint-sees-str-hole-calls level=core
+  [tags cx lint L015 imports str hole gap-310 STREAM-1 1843]
+  [title "'cx-private#1843 gap-310: a call inside a [?str] hole is a use of its import — no CX-L015 (so imports --fix keeps the [?lib]); the same import unused is still reported'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+([$exists [$c:lint "[?lib 'cx-stdlib/strings' as=str]
+[?str \"{[$str:upper 'a']}\"]"]], [$exists [$c:lint "[?lib 'cx-stdlib/strings' as=str]
+[?str \"x\"]"]])
+#]]
+  [out-text [#
+(false, true)
+#]]
+ ]
+ [case id=cx-199-gap-311-lint-let-two-bodies-in-def level=core
+  [tags cx lint let def shape CXER0112 gap-311 STREAM-1 1843]
+  [title "'cx-private#1843 gap-311: cx:lint refuses a [?def] whose [?let] has a second body form, with the run sentence and code at the second form (1:29)'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?let [= $r [$first [$c:lint '[?def f ($x) [?let [= $y 1] $y $x]]']]]
+  ([$name $r], $r@line, $r@col, $r@code)]
+#]]
+  [out-text [#
+(refusal, 1, 29, 'cx-err:CXER0112')
+#]]
+ ]
+ [case id=cx-200-gap-302-lint-names-a-parameter-call-head-a-builtin-names level=core
+  [tags cx lint L019 call head parameter builtin gap-302 STREAM-1 1843]
+  [title "'cx-private#1843 gap-302: cx:lint reports a parameter called as a head that a builtin also names (CX-L019) - a non-callable value there reaches the builtin'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?let [= $r [$first [$c:lint '[?def h ($xs) [?fn ($max) [$max $xs]]]']]] ($r@check, $r@line, $r@col)]
+#]]
+  [out-text [#
+(CX-L019, 1, 27)
+#]]
+ ]
+ [case id=cx-201-697-infer-a-json-corpus-as-a-value-rooted-record level=core
+  [tags cx schema-of infer json record value-root 697]
+  [title "'cx-private#697 rules 2, 6: a JSON corpus is value-rooted — [type document::T] with of=document — and a JSON object infers a [record]: one field per key seen, sorted, [req] when every object carried it, nested objects nested records'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?lib 'cx-stdlib/json' as=json]
+[$cx:schema-of ([$json:parse '{"name":"a","tags":["x","y"],"addr":{"city":"Oslo","zip":123}}'], [$json:parse '{"name":"b","tags":[],"addr":{"city":"Rome"}}'])]
+#]]
+  [out-text [#
+'[schema of=document mode=open]\n[type document::[record [field addr::[record [field city::string [req]] [field zip::int [opt]]] [req]] [field name::string [req]] [field tags::[list string] [req]]]]\n'
+#]]
+ ]
+ [case id=cx-202-697-infer-a-table-as-rows-of-records level=core
+  [tags cx schema-of infer table rows csv 697]
+  [title "'cx-private#697 rule 8: a table-bearing element (the CSV import) infers [rows [record …]] — a column with a null cell is an [opt] field'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[$cx:schema-of [$c:parse "[table [table[age::int name]]\n  30 ann\n  null bob\n]"]]
+#]]
+  [out-text [#
+'[schema of=table mode=open]\n[table\n [rows [record [field age::int [opt]] [field name::string [req]]]]]\n'
+#]]
+ ]
+ [case id=cx-203-697-infer-enums-only-when-asked level=core
+  [tags cx schema-of infer enum 697]
+  [title "'cx-private#697 rule 9: {enums: N} turns a string position with D <= N distinct values over >= 2D observations into an [enum]; without it, no enum'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?let [= $docs ([user role=admin n=1], [user role=user n=2], [user role=user n=3], [user role=admin n=4])]
+  ([$cx:schema-of $docs {enums: 4}], [$cx:schema-of $docs])]
+#]]
+  [out-text [#
+('[schema of=user mode=open]\n[user\n [attr n::int [req]]\n [attr role::string [enum admin user] [req]]]\n', '[schema of=user mode=open]\n[user\n [attr n::int [req]]\n [attr role::string [req]]]\n')
+#]]
+ ]
+ [case id=cx-204-697-an-inferred-schema-validates-its-corpus level=core
+  [tags cx schema-of infer validate round-trip json 697]
+  [title "'cx-private#697 rule 13: validate(docs, infer(docs)) is clean for a value-rooted JSON corpus'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/validate']
+[?let [= $a [$json:parse '{"id":1,"tags":["x"],"owner":{"name":"ann"}}']]
+      [= $b [$json:parse '{"id":2,"tags":[],"owner":{"name":"bob","mail":"b@x"}}']]
+      [= $h [$validate:register-schema "Doc697" [$cx:schema-of ($a, $b)]]]
+  ([$validate:is-ok [$validate:validate-against $a "Doc697"]], [$validate:is-ok [$validate:validate-against $b "Doc697"]], [$validate:is-ok [$validate:validate-against [$json:parse '{"id":"x","tags":[],"owner":{"name":"c"}}'] "Doc697"]])]
+#]]
+  [out-text [#
+(true, true, false)
+#]]
+ ]
+ [case id=cx-205-1987-schema-compat-identical level=core
+  [tags cx schema-compat identical 1987]
+  [title "'cx-private#1987 §5: a schema compared with itself answers verdict=identical, from= and to= the one address'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?let [= $o "[schema of=book]\n[book [attr n::int [opt]]]\n"] [= $r [$cx:schema-compat $o $o]] ($r@verdict, [= $r@from $r@to], [$count $r/*])]
+#]]
+  [out-text [#
+(identical, true, 0)
+#]]
+ ]
+ [case id=cx-206-1987-schema-compat-derivable-carries-its-claim level=core
+  [tags cx schema-compat derivable claim lineage 1987]
+  [title "'cx-private#1987 §5: an added optional attribute is derivable; the derived [schema-lineage] claim is a child of the report, from= the old address'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?let [= $r [$cx:schema-compat "[schema of=book]\n[book [attr n::int [opt]]]\n" "[schema of=book]\n[book [attr n::int [opt]] [attr t::string [opt]]]\n"]] ($r@verdict, $r/change@class, $r/change@field, [= $r/schema-lineage/from $r@from], $r/schema-lineage/relation)]
+#]]
+  [out-text [#
+(derivable, additive-optional, t, true, :additive)
+#]]
+ ]
+ [case id=cx-207-1987-schema-compat-refused-names-the-missing-rule level=core
+  [tags cx schema-compat refused missing-rule 1987]
+  [title "'cx-private#1987 §5: a removed attribute is refused; the [missing-rule] row names its class, type and field, and no claim is derived'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?let [= $r [$cx:schema-compat "[schema of=book]\n[book [attr n::int [opt]]]\n" "[schema of=book]\n[book [attr m::int [opt]]]\n"]] ($r@verdict, $r/missing-rule@class, $r/missing-rule@type, $r/missing-rule@field, [$count $r/schema-lineage])]
+#]]
+  [out-text [#
+(refused, remove, book, n, 0)
+#]]
+ ]
+ [case id=cx-208-1987-schema-compat-unresolvable-address level=core
+  [tags cx schema-compat address registry 1600 1987]
+  [title "'cx-private#1987 §5: a sha2-256: address that resolves to no schema text is refused fail-closed'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[$cx:schema-compat "[schema of=book]\n[book [attr n::int [opt]]]\n" "sha2-256:0000000000000000000000000000000000000000000000000000000000000000"]
+#]]
+  [out-err [#
+cx-err:CXER1600
+#]]
+ ]
+ [case id=cx-209-1987-schema-compat-a-declared-rename-derives level=core
+  [tags cx schema-compat rename opts 1987]
+  [title "'cx-private#1987 §5: opts.renames declares n -> m, so the change that refused as a removal derives as a rename'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?let [= $r [$cx:schema-compat "[schema of=book]\n[book [attr n::int [opt]]]\n" "[schema of=book]\n[book [attr m::int [opt]]]\n" {renames: {"book/n": "m"}}]] ($r@verdict, $r/change@class, $r/change@field, $r/schema-lineage/relation)]
+#]]
+  [out-text [#
+(derivable, rename, n, :additive)
+#]]
+ ]
+
+ [case id=cx-core195-lint-names-a-pure-def-calling-an-impure-builtin level=core gate=enforced
+  [tags cx lint L020 purity impure core195]
+  [title [#cx-core-code#195 — cx:lint reports a pure [?def] whose body calls an impure builtin (CX-L020), the CXER0233 the run would raise, before the program runs; an impure def is clean#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=c]
+[?let [= $r [$first [$c:lint "[?lib 'cx-stdlib/env' as=env] [?def say ($s) [$env:write-line $s]]"]]]
+      [= $ok [$count [$c:lint "[?lib 'cx-stdlib/env' as=env] [?def say impure ($s) [$env:write-line $s]]"]]]
+  ($r@check, $r@line, $ok)]
+#]]
+  [out-text [#
+(CX-L020, 1, 0)
+#]]
+ ]
+
+
+ [case id=cx-1957-01-plan-report-list-group-pass level=core grant='read' packs=io
+  [tags cx plan-report columnar 1957 fused rows]
+  [title [#cx-private#1957 §5.8: a grouped comprehension over a shaped record list leaves one record: path=:fused, source=:list, the generator a scan kernel, the binding a cast-int kernel, the group-by a hash-group kernel, the yield a row kernel over each group, and the columns the kernels read#]]
+  [file name='plan1957.csv' [#k,v
+b,1
+c,2
+a,3
+b,4
+c,5
+a,6
+b,7
+c,8
+a,9
+b,10
+c,11
+a,12
+b,13
+c,14
+a,15
+b,16
+c,17
+a,18
+b,19
+c,20
+a,21
+b,22
+c,23
+a,24
+b,25
+c,26
+a,27
+b,28
+c,29
+a,30
+b,31
+c,32
+a,33
+b,34
+c,35
+a,36
+b,37
+c,38
+a,39
+b,40
+c,41
+a,42
+b,43
+c,44
+a,45
+b,46
+c,47
+a,48
+b,49
+c,50
+a,51
+b,52
+c,53
+a,54
+b,55
+c,56
+a,57
+b,58
+c,59
+a,60
+b,61
+c,62
+a,63
+b,64
+c,65
+a,66
+b,67
+c,68
+a,69
+b,70
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $x [$csv:rows [$io:open 'plan1957.csv' "r"]]]
+      [= $d [?for [in $r $x] [yield {k: $r.k, v: $r.v}]]]
+      [= $g [?for [in $r $d] [= $v [cast $r.v :int]] [group-by $r.k] [yield ($key, [$sum $group/v])]]]
+      [= $ps [$cx:plan-report]]
+  ($g, [$count $ps], [$cx:serialize [$nth $ps 2]])]
+#]]
+  [out-text [#
+(((b, 852), (c, 805), (a, 828)), 2, "[plan seq=2 address=plan:sha2-256:29269623e85907c0a2240261406da3667c6e3eeb803b3b134ecafe2c0a5d1c65 path=:fused source=:list sink=:items passes=2 cores=1\n  [clause at=1 kind=:generator name=r ran=:kernel kernel=:scan]\n  [clause at=2 kind=:binding name=v ran=:kernel kernel=:cast-int]\n  [clause at=3 kind=:group-by ran=:kernel kernel=:hash-group]\n  [clause at=4 kind=:yield ran=:row-kernel]\n  [columns 'k' 'v']\n  [mixed]\n]\n")
+#]]
+ ]
+
+ [case id=cx-1957-02-plan-report-list-aggregate-pass level=core grant='read' packs=io
+  [tags cx plan-report columnar 1957 fused list aggregate sink]
+  [title [#the rows loaded from the file into a shaped record list report path=:fused source=:rows with sink=:columns, a scan kernel, a cast kernel and the columns named (cx-core-code#168); the aggregate comprehension over that list reports path=:fused source=:list, a field kernel, a hash-group kernel and the aggregate kernel writing the yield#]]
+  [file name='plan1957.csv' [#k,v
+b,1
+c,2
+a,3
+b,4
+c,5
+a,6
+b,7
+c,8
+a,9
+b,10
+c,11
+a,12
+b,13
+c,14
+a,15
+b,16
+c,17
+a,18
+b,19
+c,20
+a,21
+b,22
+c,23
+a,24
+b,25
+c,26
+a,27
+b,28
+c,29
+a,30
+b,31
+c,32
+a,33
+b,34
+c,35
+a,36
+b,37
+c,38
+a,39
+b,40
+c,41
+a,42
+b,43
+c,44
+a,45
+b,46
+c,47
+a,48
+b,49
+c,50
+a,51
+b,52
+c,53
+a,54
+b,55
+c,56
+a,57
+b,58
+c,59
+a,60
+b,61
+c,62
+a,63
+b,64
+c,65
+a,66
+b,67
+c,68
+a,69
+b,70
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/math']
+[?let [= $x [$csv:rows [$io:open 'plan1957.csv' "r"]]]
+      [= $d [?for [in $r $x] [yield {k: $r.k, v: [cast $r.v :int]}]]]
+      [= $g [?for [in $r $d] [= $v $r.v] [group-by $r.k] [yield {k: $key, n: $count, s: [$sum $group/v]}]]]
+      [= $ps [$cx:plan-report]]
+  ($g, [$count $ps], [$cx:serialize [$nth $ps 1]], [$cx:serialize [$nth $ps 2]])]
+#]]
+  [out-text [#
+(({k: b, n: 24, s: 852}, {k: c, n: 23, s: 805}, {k: a, n: 23, s: 828}), 2, "[plan seq=1 address=plan:sha2-256:aa0982f00f50037fb2d9233161eb949b82a2cc830d534adf9ee8f2e6c44edd49 path=:fused source=:rows sink=:columns passes=1 cores=1\n  [clause at=1 kind=:generator name=r ran=:kernel kernel=:scan]\n  [clause at=2 kind=:yield ran=:kernel kernel=:cast]\n  [columns 'k' 'v']\n  [mixed]\n]\n", "[plan seq=2 address=plan:sha2-256:1ca2e0e1dd9c8a63879ce74db6aececc460531aa85937796f61aab5c59ecc312 path=:fused source=:list sink=:columns passes=2 cores=1\n  [clause at=1 kind=:generator name=r ran=:kernel kernel=:scan]\n  [clause at=2 kind=:binding name=v ran=:kernel kernel=:field]\n  [clause at=3 kind=:group-by ran=:kernel kernel=:hash-group]\n  [clause at=4 kind=:yield ran=:kernel kernel=:aggregate]\n  [columns 'k' 'v']\n  [mixed]\n]\n")
+#]]
+ ]
+
+ [case id=cx-1957-03-plan-report-walker level=core grant='read' packs=io
+  [tags cx plan-report columnar 1957 walker declined]
+  [title [#a comprehension no fused pass takes (a [where] calling a user [?def]: no kernel runs user code) reports path=:walker, every clause and the yield ran=:walker, and no columns#]]
+  [file name='plan1957.csv' [#k,v
+b,1
+c,2
+a,3
+b,4
+c,5
+a,6
+b,7
+c,8
+a,9
+b,10
+c,11
+a,12
+b,13
+c,14
+a,15
+b,16
+c,17
+a,18
+b,19
+c,20
+a,21
+b,22
+c,23
+a,24
+b,25
+c,26
+a,27
+b,28
+c,29
+a,30
+b,31
+c,32
+a,33
+b,34
+c,35
+a,36
+b,37
+c,38
+a,39
+b,40
+c,41
+a,42
+b,43
+c,44
+a,45
+b,46
+c,47
+a,48
+b,49
+c,50
+a,51
+b,52
+c,53
+a,54
+b,55
+c,56
+a,57
+b,58
+c,59
+a,60
+b,61
+c,62
+a,63
+b,64
+c,65
+a,66
+b,67
+c,68
+a,69
+b,70
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def big ($n) [> $n 66]]
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $x [$csv:rows [$io:open 'plan1957.csv' "r"]]]
+      [= $d [?for [in $r $x] [yield {k: $r.k, v: [cast $r.v :int]}]]]
+      [= $g [?for [in $r $d] [where [$big $r.v]] [yield $r.v]]]
+      [= $ps [$cx:plan-report]]
+  ($g, [$count $ps], [$cx:serialize [$nth $ps 2]])]
+#]]
+  [out-text [#
+((67, 68, 69, 70), 2, '[plan seq=2 address=plan:sha2-256:ceccf36d568f4ec7087d24fdb92738289bd98955b29b6de2aafdb8be63677ae7 path=:walker source=:list sink=:items passes=1 cores=1\n  [clause at=1 kind=:generator name=r ran=:walker]\n  [clause at=2 kind=:where ran=:walker]\n  [clause at=3 kind=:yield ran=:walker]\n  [columns]\n  [mixed]\n]\n')
+#]]
+ ]
+
+ [case id=cx-1957-04-plan-report-retention level=core grant='read' packs=io
+  [tags cx plan-report columnar 1957 retention seq]
+  [title [#the run keeps its last 64 records: 71 comprehensions over columnar sources leave records 8 to 71, numbered by seq=#]]
+  [file name='plan1957.csv' [#k,v
+b,1
+c,2
+a,3
+b,4
+c,5
+a,6
+b,7
+c,8
+a,9
+b,10
+c,11
+a,12
+b,13
+c,14
+a,15
+b,16
+c,17
+a,18
+b,19
+c,20
+a,21
+b,22
+c,23
+a,24
+b,25
+c,26
+a,27
+b,28
+c,29
+a,30
+b,31
+c,32
+a,33
+b,34
+c,35
+a,36
+b,37
+c,38
+a,39
+b,40
+c,41
+a,42
+b,43
+c,44
+a,45
+b,46
+c,47
+a,48
+b,49
+c,50
+a,51
+b,52
+c,53
+a,54
+b,55
+c,56
+a,57
+b,58
+c,59
+a,60
+b,61
+c,62
+a,63
+b,64
+c,65
+a,66
+b,67
+c,68
+a,69
+b,70
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/math']
+[?let [= $x [$csv:rows [$io:open 'plan1957.csv' "r"]]]
+      [= $d [?for [in $r $x] [yield {k: $r.k, v: [cast $r.v :int]}]]]
+      [= $n [?for [in $i [$range 1 70]] [yield [$count [?for [in $r $d] [where [= $r.k 'a']] [yield $r.v]]]]]]
+      [= $ps [$cx:plan-report]]
+  ([$count $ps], [$nth $ps 1]@seq, [$nth $ps 64]@seq, [$nth $n 1])]
+#]]
+  [out-text [#
+(64, 8, 71, 23)
+#]]
+ ]
+
+ [case id=cx-1957-05-plan-report-address level=core grant='read' packs=io
+  [tags cx plan-report columnar 1957 planar address plan58-2]
+  [title [#code.md §7.9, a plan record's address: the plan address with the let-bound source kept as a named input — a binder respelling shares it, another source name does not, a comprehension failing another membership point (a [fail-fast]) reads planar=false, and cx:plan-address still refuses the source#]]
+  [file name='plan1957.csv' [#k,v
+b,1
+c,2
+a,3
+b,4
+c,5
+a,6
+b,7
+c,8
+a,9
+b,10
+c,11
+a,12
+b,13
+c,14
+a,15
+b,16
+c,17
+a,18
+b,19
+c,20
+a,21
+b,22
+c,23
+a,24
+b,25
+c,26
+a,27
+b,28
+c,29
+a,30
+b,31
+c,32
+a,33
+b,34
+c,35
+a,36
+b,37
+c,38
+a,39
+b,40
+c,41
+a,42
+b,43
+c,44
+a,45
+b,46
+c,47
+a,48
+b,49
+c,50
+a,51
+b,52
+c,53
+a,54
+b,55
+c,56
+a,57
+b,58
+c,59
+a,60
+b,61
+c,62
+a,63
+b,64
+c,65
+a,66
+b,67
+c,68
+a,69
+b,70
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $x [$csv:rows [$io:open 'plan1957.csv' "r"]]]
+      [= $d [?for [in $r $x] [yield {k: $r.k, v: [cast $r.v :int]}]]]
+      [= $a [?for [in $r $d] [where [> $r.v 66]] [yield $r.v]]]
+      [= $b [?for [in $q $d] [where [> $q.v 66]] [yield $q.v]]]
+      [= $e $d]
+      [= $c [?for [in $r $e] [where [> $r.v 66]] [yield $r.v]]]
+      [= $f [?for [in $r $d] [fail-fast] [yield $r.v]]]
+      [= $ps [$cx:plan-report]]
+  ([$starts-with [$nth $ps 2]@address "plan:sha2-256:"],
+   [= [$nth $ps 2]@address [$nth $ps 3]@address],
+   [= [$nth $ps 2]@address [$nth $ps 4]@address],
+   [$nth $ps 5]@planar,
+   [$cx:plan-address '[?for [in $r $d] [where [> $r.v 66]] [yield $r.v]]']@code)]
+#]]
+  [out-text [#
+(true, true, false, false, 'cx-err:CXER0120')
+#]]
+ ]
+
+ [case id=cx-1957-06-plan-report-no-argument level=core
+  [tags cx plan-report columnar 1957 refusal]
+  [title [#cx:plan-report takes no argument: one is CXER0100#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?do [$cx:plan-report 1]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=cx-1957-07-plan-report-impure level=core
+  [tags cx plan-report columnar 1957 purity]
+  [title [#cx:plan-report is impure: a pure [?def] that reaches it is refused (CXER0233)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def peek () [$cx:plan-report]]
+[$peek]
+#]]
+  [out-err [#
+cx-err:CXER0233
+#]]
+ ]
+
+ [case id=cx-1957-08-plan-report-empty-run level=core
+  [tags cx plan-report columnar 1957 retention]
+  [title [#a run with no comprehension over a columnar source has no record: the records are the run's own#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$count [$cx:plan-report]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=cx-1957-09-plan-report-list-filter-pass level=core grant='read' packs=io
+  [tags cx plan-report columnar 1957 fused filter]
+  [title [#a filter with no group-by over a list of records runs in the fused pass (cx-core-code#272): path=:fused, the generator ran=:kernel kernel=:scan, the [where] kernel=:filter, the yield kernel=:columns, and the columns it read#]]
+  [file name='plan1957.csv' [#k,v
+b,1
+c,2
+a,3
+b,4
+c,5
+a,6
+b,7
+c,8
+a,9
+b,10
+c,11
+a,12
+b,13
+c,14
+a,15
+b,16
+c,17
+a,18
+b,19
+c,20
+a,21
+b,22
+c,23
+a,24
+b,25
+c,26
+a,27
+b,28
+c,29
+a,30
+b,31
+c,32
+a,33
+b,34
+c,35
+a,36
+b,37
+c,38
+a,39
+b,40
+c,41
+a,42
+b,43
+c,44
+a,45
+b,46
+c,47
+a,48
+b,49
+c,50
+a,51
+b,52
+c,53
+a,54
+b,55
+c,56
+a,57
+b,58
+c,59
+a,60
+b,61
+c,62
+a,63
+b,64
+c,65
+a,66
+b,67
+c,68
+a,69
+b,70
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $x [$csv:rows [$io:open 'plan1957.csv' "r"]]]
+      [= $d [?for [in $r $x] [yield {k: $r.k, v: [cast $r.v :int]}]]]
+      [= $g [?for [in $r $d] [where [> $r.v 66]] [yield $r.v]]]
+      [= $ps [$cx:plan-report]]
+  ($g, [$count $ps], [$cx:serialize [$nth $ps 2]])]
+#]]
+  [out-text [#
+((67, 68, 69, 70), 2, "[plan seq=2 address=plan:sha2-256:5da9961b615e74867ff250ebcb856eea5772e372392be0bf9c32b29cb9356d35 path=:fused source=:list sink=:items passes=1 cores=1\n  [clause at=1 kind=:generator name=r ran=:kernel kernel=:scan]\n  [clause at=2 kind=:where ran=:kernel kernel=:filter]\n  [clause at=3 kind=:yield ran=:kernel kernel=:columns]\n  [columns 'v' 'k']\n  [mixed]\n]\n")
+#]]
+ ]
+
+ [case id=cx-457-texts-contain-any-in-a-row level=core
+  [tags cx texts-contain-any issue-457]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $act [do 'orders-61/add-orders' [row [id 'o-1'] [at '2026-09-13T09:00:00Z']] [row [id "o-2\n"] [at '2026-09-13T09:00:00Z']]]]
+  ([$cx:texts-contain-any $act ("://", "handle:", "\r", "\n")], [$cx:texts-contain-any $act ("://", "handle:", "\r")], [$cx:children-named $act "row"])]
+#]]
+  [out-text [#
+(true, false, true)
+#]]
+ ]
+
+ [case id=cx-457-texts-contain-any-one-text-at-a-time level=core
+  [tags cx texts-contain-any issue-457]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $act [do [row url='https://h/x' [id 'o-1'] [at '2026']]]]
+  ([$str-contains [$string $act] "12026"], [$cx:texts-contain-any $act "12026"], [$str-contains [$string $act] "://"], [$cx:texts-contain-any $act "://"])]
+#]]
+  [out-text [#
+(true, false, false, true)
+#]]
+ ]
+
+]

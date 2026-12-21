@@ -1,0 +1,752 @@
+# scripts/sso_interop/rp_drive.cx — THE RELYING PARTY, over a real socket.
+#
+# The other half of #1403 S2. scripts/sso_interop/idp.cx is a real
+# identity provider on a real port; this is a real relying party driven
+# against it, and between them they grade what `oidc.md:227` says is
+# verified at landing rather than gated: "the live behaviour of
+# `discover`, `complete` and `refresh` against a real listener".
+#
+# THE RELYING-PARTY SIDE USES ONLY PUBLIC STDLIB VERBS — oidc, crypto,
+# session, http, url. That is the whole point: every request this program
+# puts on the wire is formed by `cx-stdlib/oidc`, not by this file, so a
+# row that passes is a statement about the LIBRARY and not about the
+# harness. Where a row needs to misuse the flow deliberately (the PKCE
+# mismatch) it does so by handing the library a different
+# `[auth-request …]`, never by hand-rolling the request.
+#
+# Each row prints `ROW <name> OK` or `ROW <name> FAIL <detail>`, and the
+# run prints `all steps passed` only when every row is OK. A row that was
+# owed a refusal and got a SUCCESS fails — "the call did not raise" is
+# the failure mode a refusal test exists to catch.
+#
+# Run (with idp.cx already serving):
+#   CX_SSO_IDP_BASE=http://127.0.0.1:8793 vcx/target/cx \
+#     --allow-net=127.0.0.1:8793 --allow-clock --allow-random --allow-env \
+#     scripts/sso_interop/rp_drive.cx
+#
+# --profile real runs the four rows that need no interactive authorize
+# leg against a real tenant; tools/sso_interop_real.sh drives that.
+# --profile discovery runs only discover + jwks, for a tenant where no
+# client is registered yet; tools/sso_interop_real.sh drives that too,
+# falling back to it automatically when only ISSUER is set.
+
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/saml']
+[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/url']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/env']
+[?lib 'cx-stdlib/bytes']
+
+# The callback this relying party registers. Port 1 is unbound on
+# purpose: nothing must be able to listen on it, because the lane never
+# follows the redirect — it reads the Location header and hands the
+# parameters straight to `complete`, which is what a real callback
+# handler does with them anyway.
+[?const rp-redirect 'http://127.0.0.1:1/cb']
+
+[?def base impure [returns string] ()
+  [$env:var-or-default 'CX_SSO_IDP_BASE' 'http://127.0.0.1:8793']]
+
+# The forward proxy of scripts/sso_interop/proxy.cx, the third process
+# of this lane. The relying party never names the proxy in a URL — it
+# hands it to the library as `transport.proxy` and the library dials it.
+[?def proxy-url impure [returns string] ()
+  [$env:var-or-default 'CX_SSO_PROXY' 'http://127.0.0.1:8794']]
+
+# The SSO verbs take the proxy inside their `transport` map; the raw
+# http verbs take it as the http opt `proxy` itself (http.md 3.1). Two
+# spellings of one setting, and passing the wrong one would leave a row
+# dialing DIRECT while claiming to be proxied — which is the one way
+# these rows could pass vacuously.
+[?def via-proxy impure [returns map] ()
+  {transport: {proxy: [$proxy-url]}}]
+
+[?def http-via-proxy impure [returns map] ()
+  {proxy: [$proxy-url]}]
+
+[?def ok-if [returns string] ($cond::bool $detail::string)
+  [?if $cond [then 'OK'] [else [$concat 'FAIL ' $detail]]]]
+
+[?def report impure [returns string] ($name::string $res::string)
+  [?let [= $_ [$env:write-line [$concat 'ROW ' $name ' ' $res]]] $res]]
+
+# A refusal that was OWED. Three distinct failures, three distinct
+# messages: the call succeeded, the code is wrong, or the code is right
+# and the identity provider's own error did not survive into the message.
+[?def expect-refusal [returns string] ($out::any $code::string $text::string)
+  [?if [not [= [$name $out] 'caught']]
+    [then [$concat 'FAIL the call SUCCEEDED where ' $code ' was owed']]
+    [else [?if [not [= [$string $out@code] $code]]
+      [then [$concat 'FAIL expected ' $code ', the binary answered '
+                     [$string $out@code] ' — ' [$string $out@msg]]]
+      [else [$ok-if [$strings:contains [$string $out@msg] $text]
+              [$concat $code ' but the message does not carry "' $text '": '
+                       [$string $out@msg]]]]]]]]
+
+# ── the flow, assembled from public verbs only ─────────────────────────
+
+[?def rp-config impure [returns element] ($cid::string)
+  [?let [= $p [$oidc:discover [$base] {}]]
+    [$oidc:config $p {client-id: $cid, redirect-uri: $rp-redirect,
+                      allow-insecure: true}]]]
+
+# The same configuration with the deployment's transport RECORDED on it
+# (RULED: 1396-a §1) — every later dial through this config, `complete`'s
+# token POST included, goes through the proxy without the call site
+# saying so again.
+[?def rp-config-proxied impure [returns element] ($cid::string)
+  [?let [= $p [$oidc:discover [$base] [$via-proxy]]]
+    [$oidc:config $p {client-id: $cid, redirect-uri: $rp-redirect,
+                      allow-insecure: true,
+                      transport: {proxy: [$proxy-url]}}]]]
+
+# The authorize leg. A browser would follow the 302; a lane reads it,
+# which is why follow-redirects is off — following it would hit the
+# unbound callback port and lose the parameters.
+[?def authorize-callback impure [returns map] ($url::string $opts::map)
+  [?let [= $resp [$http:get $url [$map:merge ({follow-redirects: false}, $opts)]]]
+        [= $h    [$http:header $resp 'Location']]
+        [= $loc  [$string $h@value]]
+        [= $u    [$url:parse $loc]]
+    [$url:query-parse [$string $u/query]]]]
+
+# A callback handler hands `complete` the WHOLE parameter set it was
+# given, `iss` included (RFC 9207) — a handler that kept only the two
+# parameters it recognised would be the shape that made the issuer check
+# unreachable in the first place.
+[?def cb-of [returns map] ($qp::map)
+  [?if [$map:contains $qp 'error']
+    [then {error: [$map:get $qp 'error'],
+           error_description: [?if [$map:contains $qp 'error_description']
+                                [then [$map:get $qp 'error_description']]
+                                [else '']]}]
+    [else [?let [= $base {code: [$map:get $qp 'code'], state: [$map:get $qp 'state']}]
+            [?if [$map:contains $qp 'iss']
+              [then [$map:merge ($base, {iss: [$map:get $qp 'iss']})]]
+              [else $base]]]]]]
+
+# The same callback with `iss` DROPPED. The provider advertised
+# `authorization_response_iss_parameter_supported`, so a callback without
+# one is refused (CXER5304) — which is the half of RFC 9207 that a lane
+# against a compliant identity provider could otherwise never reach.
+[?def cb-without-iss [returns map] ($qp::map)
+  {code: [$map:get $qp 'code'], state: [$map:get $qp 'state']}]
+
+[?def login-with impure [returns element] ($c::element $ca::element)
+  [?let [= $r  [$oidc:begin $c {}]]
+        [= $qp [$authorize-callback [$string $r@url] {}]]
+    [$oidc:complete $c $r [$cb-of $qp] $ca [$time:now] {}]]]
+
+[?def login impure [returns element] ($cid::string $ca::element)
+  [$login-with [$rp-config $cid] $ca]]
+
+[?def subject-of [returns string] ($tk::element)
+  [$string [$crypto:claim [$oidc:claims $tk] 'sub']]]
+
+# ── the rows ───────────────────────────────────────────────────────────
+
+[?def row-discover impure [returns string] ($want-keys::int)
+  [?fallback
+    [?let [= $p [$oidc:discover [$base] {}]]
+          [= $iss [$string $p@issuer]]
+          [= $n [$count $p//jwk]]
+      [?if [not [= $iss [$base]]]
+        [then [$concat 'FAIL the document names ' $iss ', asked ' [$base]]]
+        [else [$ok-if [>= $n $want-keys]
+                [$concat 'the JWKS carries ' [$string $n] ' key(s), expected at least '
+                         [$string $want-keys]]]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# The JWKS as its OWN fetch. `discover` pulls the key set as part of one
+# verb; a deployment that holds cached metadata and re-fetches keys on a
+# rotation goes through `crypto:jwks-fetch` instead, and that is a second
+# networked path with its own refusal (CXER3716).
+[?def row-jwks impure [returns string] ()
+  [?fallback
+    [?let [= $p   [$oidc:discover [$base] {}]]
+          [= $uri [$string $p@jwks-uri]]
+          [= $ks  [$crypto:jwks-fetch $uri {}]]
+          [= $n   [$count $ks//jwk]]
+      [$ok-if [> $n 0]
+        [$concat 'jwks-fetch on ' $uri ' returned ' [$string $n] ' key(s)']]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# THE MIX-UP CHECK. An identity provider whose document names a different
+# issuer than the one asked for must be refused before anything is
+# validated against it (OIDC Core §16.11 / the RFC 9207 motivation).
+[?def row-mixup impure [returns string] ()
+  [?let [= $out [?fallback [$oidc:discover [$concat [$base] '/mixup'] {}]
+                  [recover-with [caught code=[$string $err/@code]
+                                        msg=[$string $err/@message]]]]]
+    [$expect-refusal $out 'cx-err:CXER5301' 'ISSUER_MISMATCH']]]
+
+[?def row-login impure [returns string] ($cid::string $ca::element)
+  [?fallback
+    [?let [= $tk [$login $cid $ca]]
+          [= $sub [$subject-of $tk]]
+      [$ok-if [= $sub 'alice'] [$concat 'sub=' $sub]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-wrong-secret impure [returns string] ()
+  [?let [= $out [?fallback
+                  [$login 'conf-client' [client-auth method=:secret-basic secret='nope']]
+                  [recover-with [caught code=[$string $err/@code]
+                                        msg=[$string $err/@message]]]]]
+    [$expect-refusal $out 'cx-err:CXER5303' 'invalid_client']]]
+
+# PKCE, from the relying party's side. The authorization request carries
+# the challenge for verifier A; `complete` is then handed an
+# [auth-request …] carrying verifier B, which is exactly the shape of an
+# intercepted code being redeemed by someone who never saw the verifier.
+[?def row-pkce-mismatch impure [returns string] ()
+  [?fallback
+    [?let [= $c  [$rp-config 'pub-client']]
+          [= $r  [$oidc:begin $c {}]]
+          [= $qp [$authorize-callback [$string $r@url] {}]]
+          [= $tampered [auth-request state=[$string $r@state]
+                                     nonce=[$string $r@nonce]
+                                     code-verifier='dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk']]
+          [= $out [?fallback
+                    [$oidc:complete $c $tampered [$cb-of $qp]
+                      [client-auth method=:none] [$time:now] {}]
+                    [recover-with [caught code=[$string $err/@code]
+                                          msg=[$string $err/@message]]]]]
+      [$expect-refusal $out 'cx-err:CXER5303' 'invalid_grant']]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# ROTATION. rot-client's ID tokens are signed with ec-2 (Ed25519) while
+# every other client's are ec-1 (P-256), and both keys are in the one
+# JWKS. A relying party that does not select by `kid` cannot pass this
+# row — the signature check fails against the other key.
+[?def row-rotation impure [returns string] ()
+  [?fallback
+    [?let [= $tk [$login 'rot-client' [client-auth method=:none]]]
+          [= $sub [$subject-of $tk]]
+      [$ok-if [= $sub 'alice'] [$concat 'sub=' $sub]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# KEY ROTATION, THE OTHER HALF (#1405, RULED: 1405-a §3). The row above
+# proves selection by `kid` when both keys are already in hand. These two
+# prove what happens when they are NOT: the identity provider's rotation
+# tenant publishes ec-1 alone until it is asked to rotate, and rot-client's
+# ID tokens are signed with ec-2 throughout, so the relying party meets a
+# `kid` its stored provider value has never seen — which is the shape that
+# broke every login until `oidc.md` §5.1's one bounded re-fetch landed.
+[?def rot-base impure [returns string] () [$concat [$base] '/rot']]
+
+[?def rot-config impure [returns element] ($cid::string)
+  [?let [= $p [$oidc:discover [$rot-base] {}]]
+    [$oidc:config $p {client-id: $cid, redirect-uri: $rp-redirect,
+                      allow-insecure: true}]]]
+
+# BOUNDED. Before the rotation the published set really does not carry
+# ec-2, so the one re-fetch reads the same document again and the refusal
+# STANDS, unchanged — `CXER3714`, crypto's own code, not a transport
+# message. A `kid` still unknown after a fresh read is not a rotation: it
+# is a token this provider did not sign, and re-fetching in a loop on one
+# would point a request amplifier at the identity provider.
+#
+# This row MUST run before the recovery row below, which is what rotates.
+[?def row-rotation-bounded impure [returns string] ()
+  [?let [= $out [?fallback
+                  [$login-with [$rot-config 'rot-client'] [client-auth method=:none]]
+                  [recover-with [caught code=[$string $err/@code]
+                                        msg=[$string $err/@message]]]]]
+    [$expect-refusal $out 'cx-err:CXER3714' 'kid']]]
+
+# RECOVERY. The configuration is built FIRST — a `[?let]` binding is eager,
+# so `$c` holds the STALE key set the way a deployment's persisted provider
+# value does — and only then is the provider asked to rotate. `complete`
+# now meets an unknown `kid`, re-fetches the published set exactly once,
+# finds ec-2, and the login goes through. The refreshed set comes back ON
+# the `[tokens …]` as an `[oidc-provider …]` child, because the module
+# holds no cache (O-3) and the caller is the thing that persists it: two
+# keys in that child is the proof the re-fetch happened rather than the
+# key having been there all along.
+[?def row-rotation-refetch impure [returns string] ()
+  [?fallback
+    [?let [= $c   [$rot-config 'rot-client']]
+          [= $_r  [$http:post [$concat [$rot-base] '/rotate'] '' {}]]
+          [= $tk  [$login-with $c [client-auth method=:none]]]
+          [= $sub [$subject-of $tk]]
+          [= $n   [$count $tk/oidc-provider//jwk]]
+      [?if [not [= $sub 'alice']]
+        [then [$concat 'FAIL the login after the rotation answered sub=' $sub]]
+        [else [$ok-if [= $n 2]
+                [$concat 'the refreshed key set did not come back on [tokens …] — '
+                         [$string $n] ' key(s) in its [oidc-provider], expected 2']]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# The refresh token that comes back MUST be the new one. A relying party
+# that keeps the old one loses the session at the next refresh, which is
+# the rotation behaviour Entra has and the reason `refresh` answers with
+# the whole [tokens …] rather than an access token.
+[?def row-refresh impure [returns string] ()
+  [?fallback
+    [?let [= $c   [$rp-config 'conf-client']]
+          [= $ca  [client-auth method=:secret-basic secret='s3cret']]
+          [= $tk  [$login-with $c $ca]]
+          [= $old [$string $tk@refresh]]
+          [= $tk2 [$oidc:refresh $c $old $ca [$time:now] {}]]
+          [= $new [$string $tk2@refresh]]
+      [?if [= $old '']
+        [then 'FAIL the authorization-code response carried no refresh token']
+        [else [$ok-if [and [not [= $new '']] [not [= $new $old]]]
+                [?if [= $new '']
+                  [then 'the refresh response carried no refresh token']
+                  [else 'the refresh response returned the SAME refresh token — rotation was not honoured']]]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# REVALIDATION ON REFRESH (RULED: 1399-a §1). The identity provider
+# answers a refresh with an ID token carrying the ORIGINAL nonce — what
+# Entra does — so §12.2's "if present, MUST equal the original" is the
+# rule actually exercised here rather than a branch nothing reaches. The
+# original [claims …] goes in as `opts.previous`, and the assertion is
+# that `claims` WORKS on the refreshed value: before 1399-a it always
+# raised, because refresh built its [tokens …] over [no-claims].
+[?def row-refresh-revalidates impure [returns string] ()
+  [?fallback
+    [?let [= $c    [$rp-config 'conf-client']]
+          [= $ca   [client-auth method=:secret-basic secret='s3cret']]
+          [= $tk   [$login-with $c $ca]]
+          [= $prev [$oidc:claims $tk]]
+          [= $tk2  [$oidc:refresh $c [$string $tk@refresh] $ca [$time:now]
+                     {previous: $prev}]]
+          [= $sub  [$subject-of $tk2]]
+      [$ok-if [= $sub 'alice']
+        [$concat 'the refreshed value answers sub=' $sub
+                 ', the original was ' [$string [$crypto:claim $prev 'sub']]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# USERINFO (OIDC Core §5.3; RULED: 1409-b). The identity provider's ID
+# tokens carry `sub` and nothing else — the thin shape an Okta tenant
+# serves — so `email` is reachable only through this verb, and reading it
+# is the proof the verb did more than not raise.
+[?def row-userinfo impure [returns string] ()
+  [?fallback
+    [?let [= $c  [$rp-config 'conf-client']]
+          [= $tk [$login-with $c [client-auth method=:secret-basic secret='s3cret']]]
+          [= $ui [$oidc:userinfo $c $tk [$time:now] {}]]
+          [= $sub [$string [$crypto:claim $ui 'sub']]]
+          [= $em  [$string [$crypto:claim $ui 'email']]]
+      [?if [not [= $sub 'alice']]
+        [then [$concat 'FAIL userinfo answered sub=' $sub]]
+        [else [$ok-if [= $em 'alice@corp.example']
+                [$concat 'userinfo carried email=' $em]]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# THE TWO MUSTs ONLY A LIVE PROVIDER CAN BREAK (cx-platform-sso#1; oidc.md
+# §3.2). The identity provider's hostile tenant answers a refresh with an
+# ID token whose nonce is not the one the session began with, and a
+# userinfo about another subject. The honest rows above prove the equal
+# halves; these prove the refusals: CXER5305 for the nonce (OIDC Core
+# §12.2), CXER5308 for the substituted `sub` (§5.3.2).
+[?def hostile-config impure [returns element] ()
+  [?let [= $p [$oidc:discover [$concat [$base] '/hostile'] {}]]
+    [$oidc:config $p {client-id: 'conf-client', redirect-uri: $rp-redirect,
+                      allow-insecure: true}]]]
+
+[?def row-refresh-nonce-mismatch impure [returns string] ()
+  [?let [= $out [?fallback
+                  [?let [= $c    [$hostile-config]]
+                        [= $ca   [client-auth method=:secret-basic secret='s3cret']]
+                        [= $tk   [$login-with $c $ca]]
+                        [= $prev [$oidc:claims $tk]]
+                    [$oidc:refresh $c [$string $tk@refresh] $ca [$time:now] {previous: $prev}]]
+                  [recover-with [caught code=[$string $err/@code]
+                                        msg=[$string $err/@message]]]]]
+    [$expect-refusal $out 'cx-err:CXER5305' 'nonce']]]
+
+[?def row-userinfo-sub-mismatch impure [returns string] ()
+  [?let [= $out [?fallback
+                  [?let [= $c  [$hostile-config]]
+                        [= $tk [$login-with $c [client-auth method=:secret-basic secret='s3cret']]]
+                    [$oidc:userinfo $c $tk [$time:now] {}]]
+                  [recover-with [caught code=[$string $err/@code]
+                                        msg=[$string $err/@message]]]]]
+    [$expect-refusal $out 'cx-err:CXER5308' 'sub "mallory"']]]
+
+# RFC 9207, the refusal half. The callback is stripped of its `iss` before
+# it reaches `complete`, and the provider advertised that it sends one.
+[?def row-iss-missing impure [returns string] ()
+  [?fallback
+    [?let [= $c  [$rp-config 'pub-client']]
+          [= $r  [$oidc:begin $c {}]]
+          [= $qp [$authorize-callback [$string $r@url] {}]]
+          [= $out [?fallback
+                    [$oidc:complete $c $r [$cb-without-iss $qp]
+                      [client-auth method=:none] [$time:now] {}]
+                    [recover-with [caught code=[$string $err/@code]
+                                          msg=[$string $err/@message]]]]]
+      [$expect-refusal $out 'cx-err:CXER5304' 'iss']]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# The machine grant: an access token and no refresh token. The absence is
+# the assertion — §3.2 drops a refresh_token the provider volunteers,
+# because a machine token is re-minted rather than refreshed.
+[?def row-client-credentials impure [returns string] ($cid::string $secret::string)
+  [?fallback
+    [?let [= $c  [$rp-config $cid]]
+          [= $tk [$oidc:client-credentials $c
+                   [client-auth method=:secret-basic secret=$secret]
+                   [$time:now] {scope: 'invoices.read'}]]
+          [= $at [$string $tk@access]]
+      [?if [= $at '']
+        [then 'FAIL the machine grant returned no access token']
+        [else [$ok-if [not [$exists $tk@refresh]]
+                'the machine grant carried a refresh token through']]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-cc-wrong-secret impure [returns string] ($cid::string)
+  [?let [= $out [?fallback
+                  [?let [= $c [$rp-config $cid]]
+                    [$oidc:client-credentials $c
+                      [client-auth method=:secret-basic secret='not-the-secret']
+                      [$time:now] {}]]
+                  [recover-with [caught code=[$string $err/@code]
+                                        msg=[$string $err/@message]]]]]
+    [$expect-refusal $out 'cx-err:CXER5303' 'invalid_client']]]
+
+# SAML, over the wire. The signed <samlp:Response> and the identity
+# provider's JWKS both arrive over http rather than off disk — which is
+# the only part of examples/platform/sso/saml-assertion-session/session.cx
+# that its offline replay cannot reach. The ACS POST binding is S7/S14's
+# (#1394 / #1402b) and is NOT graded here.
+[?def row-saml impure [returns string] ()
+  [?fallback
+    [?let [= $keys [$crypto:jwks-fetch [$concat [$base] '/saml/jwks'] {}]]
+          [= $resp [$http:get [$concat [$base] '/saml/response'] {}]]
+          [= $xml  [$http:body-text $resp]]
+          [= $s [$session:attach-saml $xml $keys
+                  {tenant-claim: "aud"
+                   store: 'mem://sso-interop-saml'
+                   saml: {now: [$time:datetime 2026 9 4 12 0 0]
+                          issuer: "https://idp.example"
+                          audience: "https://rp.example"
+                          recipient: "https://rp.example/acs"
+                          in-response-to: "_req-1"
+                          attrs: {groups: "groups"}}}
+                  {tls: true}]]
+          [= $pr [$session:principal $s]]
+          [= $who [$string $pr@id]]
+      [$ok-if [not [= $who '']] 'the attached session carries no principal']]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# The SAME signed Response, presented a SECOND time — which is exactly
+# what an attacker who captured the ACS POST does, and there is nothing
+# about the bytes to tell the two presentations apart. session's replay
+# table (RULED: 1405-a) remembers the assertion by its own @ID, projected
+# as `jti` by saml:claims, and refuses with CXER4814 BEFORE anything
+# binds. The row shares row-saml's store deliberately: the table is the
+# DEPLOYMENT's, and a replay is only a replay against the deployment that
+# already saw the first presentation.
+[?def row-saml-replay impure [returns string] ()
+  [?let [= $out [?fallback
+                  [?let [= $keys [$crypto:jwks-fetch [$concat [$base] '/saml/jwks'] {}]]
+                        [= $resp [$http:get [$concat [$base] '/saml/response'] {}]]
+                        [= $xml  [$http:body-text $resp]]
+                    [$session:attach-saml $xml $keys
+                      {tenant-claim: "aud"
+                       store: 'mem://sso-interop-saml'
+                       saml: {now: [$time:datetime 2026 9 4 12 0 0]
+                              issuer: "https://idp.example"
+                              audience: "https://rp.example"
+                              recipient: "https://rp.example/acs"
+                              in-response-to: "_req-1"
+                              attrs: {groups: "groups"}}}
+                      {tls: true}]]
+                  [recover-with [caught code=[$string $err/@code]
+                                        msg=[$string $err/@message]]]]]
+    [$expect-refusal $out 'cx-err:CXER4814' 'already been presented']]]
+
+# SAML with the assertion ENCRYPTED, over the wire (#1400, RULED: 1400-a).
+# The shape an ADFS or Entra tenant under a security policy actually
+# sends: an unsigned Response wrapping an EncryptedAssertion whose
+# plaintext is the signed assertion. The relying party holds the private
+# half of the service provider key pair and hands it to verify through
+# session's `saml` opts, which pass the map through unchanged.
+#
+# The key below is a TEST VECTOR whose public half is published in
+# scripts/sso_interop/idp.cx. It authenticates nothing.
+[?def row-saml-encrypted impure [returns string] ()
+  [?fallback
+    [?let [= $keys [$crypto:jwks-fetch [$concat [$base] '/saml/jwks'] {}]]
+          [= $resp [$http:get [$concat [$base] '/saml/response-encrypted'] {}]]
+          [= $xml  [$http:body-text $resp]]
+          [= $sp [rsa-private-key
+                   [n [$bytes:from-hex "a0bd273ec9b6cbce2e72d3a74b374b1aa1b374451bd4fb73eaadb81bc437c17fed6c319dbc4d7276230afa1131035a3407bb0c4667242d4641dadd1566c8e48823f844b122915f4c2c50166fee5934ab5762e0121e7d9ac4db7887a25c5ecdcc399257aca6d8ee5454eb78cd0d907ee72c1f940f03815474d7554564abeb7f877bd0d6f37b23142a2451c22109547e11800610297bfc0019755b2ca8a7f2169edc0c23b361d7fe6434a7b74135ddeb37b48c78750db305fc40a465ef31250ad7d555778210787c2821aa347cf44951610bda5d80452cebe2be0217bc6e09733ee17e105be46d468e9195752f4cc36c7bd65b7988ccf45708d45ced8cf702d175"]]
+                   [e [$bytes:from-hex "010001"]]
+                   [d [$bytes:from-hex "03e9d45d5c0f5f830fa5f0df133ecf77b5eff6ce2243eb48529d1ea24c6d6d6b062bdac1b9492b16d30fc170043662ee93dbf061516c5e797b5679b350f090ac7b85b549c3bff026f1b2e9cceeabb77e2419ee947a5a10027d73bfdcf52c98b6ec1592f2b63adf58931b0add4bd87f57ca544d7d97c0abbea429cf0f48fbea3ba76640db96d4e8c212ba375c36b8311d66e9abb752c9cec34b0c3d97a4f34b53f74b7718b011e60ae447998775b90005b781f94d062ffe06bd08d096e858ffb75ad9e2f0b4cc8d4d3774fc1c4d64eb61a8195146d672958d0df8fe4d7f6bd1823953103ab54b37b1367060ebc117a2da8bcf2bb8f254162b436b449fa6490a59"]]]]
+          [= $s [$session:attach-saml $xml $keys
+                  {tenant-claim: "aud"
+                   store: 'mem://sso-interop-saml-enc'
+                   saml: {now: [$time:datetime 2026 9 4 12 0 0]
+                          issuer: "https://idp.example"
+                          audience: "https://rp.example"
+                          recipient: "https://rp.example/acs"
+                          in-response-to: "_req-1"
+                          decryption-keys: ($sp)
+                          attrs: {groups: "groups"}}}
+                  {tls: true}]]
+          [= $pr [$session:principal $s]]
+          [= $who [$string $pr@id]]
+      [$ok-if [not [= $who '']] 'the attached session carries no principal']]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+
+# ── THE FOUR-PROFILE ACCEPT PATH, LIVE (sso.md §9.4, RULED: 1394-b) ────
+#
+# What `row-saml` above grades is a RECORDING: a document signed in
+# 2026-09 and read with a `now` this file has to supply. sso.md §9.4 called
+# that an admission with a date on it, not a property, and these rows are
+# what retires it. Per profile, over real sockets:
+#
+#   1. the identity provider's own metadata is FETCHED and the signing key
+#      comes out of it — no PEM pasted anywhere, which is the onboarding
+#      step a customer actually performs;
+#   2. an assertion is MINTED seconds ago, addressed to this service
+#      provider and answering the request id this row names;
+#   3. saml:verify accepts it under that key and answers the verified
+#      SUBTREE — the Response where the profile signs the Response, the
+#      Assertion where it signs the Assertion, which is the §4.2
+#      distinction the corpus can only make offline;
+#   4. saml:assertion selects the assertion inside it, and saml:validate
+#      checks Conditions, the bearer confirmation, the audience, the
+#      recipient and the InResponseTo against `now` — the REAL clock.
+#
+# The deployment's ACS ROUTE is not on this head (#1394's own branch), so
+# the row drives the three verbs directly rather than POSTing a form to a
+# route that does not exist yet. When the routes land this becomes the
+# form POST sso.md §9.5 calls `deploy-acs`, and nothing above changes.
+[?def row-saml-live impure [returns string] ($profile::string $expect-node::string)
+  [?fallback
+    [?let [= $md   [$http:body-text [$http:get [$concat [$base] '/saml/metadata?profile=' $profile] {}]]]
+          [= $ent  [$saml:metadata $md {}]]
+          [= $keys [$saml:keys $ent 'signing']]
+          [= $irt  [$concat '_lane-' $profile '-req-1']]
+          [= $xml  [$http:body-text [$http:get [$concat [$base] '/saml/sso?profile=' $profile
+                                                        '&in-response-to=' $irt] {}]]]
+          [= $v    [$saml:verify $xml $keys {}]]
+          [= $a    [$saml:assertion $v {}]]
+          [= $ok   [$saml:validate $a {now: [$time:now]
+                                       audience: 'https://rp.example'
+                                       recipient: 'https://rp.example/saml/acs'
+                                       in-response-to: $irt
+                                       issuer: [$string $ent@entity-id]}]]
+          [= $nid  [$saml:name-id $ok {}]]
+      [$ok-if [and [= [$name $v] $expect-node]
+                [and [= [$count [?for [in $k $keys] [yield [$name $k]]]] 1]
+                     [not [= [$string [$map:get $nid 'value']] '']]]]
+        [$concat 'the live ' $profile ' assertion did not land: verified node '
+                 [$name $v] ', expected ' $expect-node]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# The same path, one thing wrong: the assertion answers a request this
+# relying party never sent. A live minting identity provider is what makes
+# that testable at all — the fixture's InResponseTo is frozen.
+[?def row-saml-live-wrong-request impure [returns string] ()
+  [?fallback
+    [?let [= $md   [$http:body-text [$http:get [$concat [$base] '/saml/metadata?profile=entra'] {}]]]
+          [= $keys [$saml:keys [$saml:metadata $md {}] 'signing']]
+          [= $xml  [$http:body-text [$http:get [$concat [$base] '/saml/sso?profile=entra&in-response-to=_minted-for-someone-else'] {}]]]
+          [= $out  [?fallback
+                     [?let [= $a [$saml:assertion [$saml:verify $xml $keys {}] {}]]
+                       [$saml:validate $a {now: [$time:now]
+                                           audience: 'https://rp.example'
+                                           recipient: 'https://rp.example/saml/acs'
+                                           in-response-to: '_lane-entra-req-1'}]]
+                     [recover-with [caught code=[$string $err/@code]
+                                           msg=[$string $err/@message]]]]]
+      [$expect-refusal $out 'cx-err:CXER5407' 'InResponseTo']]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# ── the proxy rows (RULED: 1396-a §4) ──────────────────────────────────
+#
+# scripts/sso_interop/proxy.cx is a real forward proxy on its own port.
+# These rows put the whole SSO flow through it by CONFIGURATION — the
+# `transport` map — and never by rewriting a URL, which is the property
+# #1396 is about: an enterprise deployment behind an egress proxy should
+# not have to touch a single call site.
+
+[?def row-discover-via-proxy impure [returns string] ()
+  [?fallback
+    [?let [= $p   [$oidc:discover [$base] [$via-proxy]]]
+          [= $iss [$string $p@issuer]]
+          [= $n   [$count $p//jwk]]
+      [?if [not [= $iss [$base]]]
+        [then [$concat 'FAIL through the proxy the document names ' $iss ', asked ' [$base]]]
+        [else [$ok-if [>= $n 2]
+                [$concat 'through the proxy the JWKS carries ' [$string $n] ' key(s)']]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# A WHOLE LOGIN through the proxy — including the token POST, which
+# inherits the proxy from the `[transport …]` recorded on the config.
+[?def row-login-via-proxy impure [returns string] ()
+  [?fallback
+    [?let [= $c   [$rp-config-proxied 'conf-client']]
+          [= $r   [$oidc:begin $c {}]]
+          [= $qp  [$authorize-callback [$string $r@url] [$http-via-proxy]]]
+          [= $tk  [$oidc:complete $c $r [$cb-of $qp]
+                    [client-auth method=:secret-basic secret='s3cret'] [$time:now] {}]]
+          [= $sub [$subject-of $tk]]
+      [$ok-if [= $sub 'alice'] [$concat 'sub=' $sub]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# BOTH HOSTS MUST BE GRANTED. The identity provider is inside the
+# --allow-net scope and the proxy named here is not, so the refusal must
+# name the PROXY — a proxy that could launder the reach would make a
+# scoped grant mean nothing, and a refusal naming the wrong host would
+# send the operator to grant the wrong thing.
+# `discover` wraps a transport refusal as CXER5300 carrying the original
+# as its cause, so the capability answer is read off the CAUSE — reading
+# the outer code would assert nothing about WHICH host was refused.
+[?def row-proxy-not-granted impure [returns string] ()
+  [?let [= $out [?fallback
+                  [$oidc:discover [$base] {transport: {proxy: 'http://127.0.0.1:9'}}]
+                  [; RULED 1408-a: a capability denial propagates as the TOP-LEVEL
+                     [err] — CXER0271 with no wrapper — so the row reads the value
+                     itself, not a [cause] it no longer has. ]
+                  [recover-with [caught code=[$string $err/@code]
+                                        msg=[$string $err/@message]]]]]
+    [$expect-refusal $out 'cx-err:CXER0271' '127.0.0.1:9']]]
+
+# ── Retry-After (RULED: 1396-a §6) ─────────────────────────────────────
+#
+# SURFACED, NEVER SLEPT ON. The refusal is the one the verb always
+# raised; what is new is the `retry-after` attribute on it, in seconds,
+# from either wire spelling. The row asserts the attribute AND that the
+# call came back promptly — a verb that had slept for 120s would have
+# failed the lane by wall clock, which is the honest way to grade "never
+# slept on".
+[?def row-retry-after impure [returns string] ($path::string $want::int)
+  [?let [= $out [?fallback
+                  [$oidc:discover [$concat [$base] $path] {}]
+                  [recover-with [caught code=[$string $err/@code]
+                                        after=[?if [$exists $err/@retry-after]
+                                                [then [$string $err/@retry-after]]
+                                                [else '']]]]]]
+    [?if [not [= [$name $out] 'caught']]
+      [then 'FAIL the 429 did not raise']
+      [else [?if [not [= [$string $out@code] 'cx-err:CXER5300']]
+        [then [$concat 'FAIL expected cx-err:CXER5300, got ' [$string $out@code]]]
+        [else [?if [= [$string $out@after] '']
+          [then 'FAIL the refusal carries no retry-after attribute']
+          [else [$ok-if [>= [cast [$string $out@after] :int] $want]
+                  [$concat 'retry-after=' [$string $out@after] ', expected at least '
+                           [$string $want]]]]]]]]]]]
+
+# ── the token POST never follows a redirect (RULED: 1396-a §5) ─────────
+#
+# The provider's token endpoint answers 302 to the real one, and the
+# transport asks — explicitly — for redirects to be followed. The verb
+# must refuse anyway: following it would re-POST the authorization code
+# and the client secret to whatever the Location named. `discover`'s own
+# GETs still follow, which is why this row reaches the token POST at all.
+[?def row-token-no-redirect impure [returns string] ()
+  [?fallback
+    [?let [= $p [$oidc:discover [$concat [$base] '/redirect-token']
+                  {transport: {follow-redirects: true}}]]
+          [= $c [$oidc:config $p {client-id: 'conf-client', redirect-uri: $rp-redirect,
+                                  allow-insecure: true,
+                                  transport: {follow-redirects: true}}]]
+          [= $r  [$oidc:begin $c {}]]
+          [= $qp [$authorize-callback [$string $r@url] {}]]
+          [= $out [?fallback
+                    [$oidc:complete $c $r [$cb-of $qp]
+                      [client-auth method=:secret-basic secret='s3cret'] [$time:now] {}]
+                    [recover-with [caught code=[$string $err/@code]
+                                          msg=[$string $err/@message]]]]]
+      [$expect-refusal $out 'cx-err:CXER5306' '302']]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# ── the two profiles ───────────────────────────────────────────────────
+
+[?def run-lane impure [returns int] ()
+  [?let
+    [= $r1  [$report 'discover'              [$row-discover 2]]]
+    [= $r2  [$report 'mixup'                 [$row-mixup]]]
+    [= $r3  [$report 'login-none'            [$row-login 'pub-client'
+                                               [client-auth method=:none]]]]
+    [= $r4  [$report 'login-secret-basic'    [$row-login 'conf-client'
+                                               [client-auth method=:secret-basic secret='s3cret']]]]
+    [= $r5  [$report 'login-secret-post'     [$row-login 'conf-client'
+                                               [client-auth method=:secret-post secret='s3cret']]]]
+    [= $r6  [$report 'login-private-key-jwt' [$row-login 'jwt-client'
+                                               [client-auth method=:private-key-jwt kid='ec-1'
+                                                 [ec-private-key crv="P-256"
+                                                   [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]]]]
+    [= $r7  [$report 'login-secret-jwt'      [$row-login 'jwt-secret-client'
+                                               [client-auth method=:secret-jwt secret='jwt-s3cret']]]]
+    [= $r8  [$report 'wrong-secret'          [$row-wrong-secret]]]
+    [= $r9  [$report 'pkce-mismatch'         [$row-pkce-mismatch]]]
+    [= $r10 [$report 'rotation'              [$row-rotation]]]
+    [; ORDER IS LOAD-BEARING: the bounded row runs against the UNROTATED
+       tenant, and the recovery row is what rotates it. ]
+    [= $r10a [$report 'rotation-bounded'     [$row-rotation-bounded]]]
+    [= $r10b [$report 'rotation-refetch'     [$row-rotation-refetch]]]
+    [= $r11 [$report 'refresh'               [$row-refresh]]]
+    [= $r12 [$report 'refresh-revalidates'   [$row-refresh-revalidates]]]
+    [= $r13 [$report 'userinfo'              [$row-userinfo]]]
+    [= $r13a [$report 'refresh-nonce-mismatch' [$row-refresh-nonce-mismatch]]]
+    [= $r13b [$report 'userinfo-sub-mismatch'  [$row-userinfo-sub-mismatch]]]
+    [= $r14 [$report 'iss-missing'           [$row-iss-missing]]]
+    [= $r15 [$report 'client-credentials'    [$row-client-credentials 'conf-client' 's3cret']]]
+    [= $r16 [$report 'saml-over-wire'        [$row-saml]]]
+    [= $r17 [$report 'saml-encrypted-over-wire' [$row-saml-encrypted]]]
+    [= $r18 [$report 'discover-via-proxy'    [$row-discover-via-proxy]]]
+    [= $r19 [$report 'login-via-proxy'       [$row-login-via-proxy]]]
+    [= $r20 [$report 'proxy-not-granted'     [$row-proxy-not-granted]]]
+    [= $r21 [$report 'retry-after-seconds'   [$row-retry-after '/throttled' 120]]]
+    [= $r22 [$report 'retry-after-http-date' [$row-retry-after '/throttled-date' 1]]]
+    [= $r23 [$report 'token-post-no-redirect' [$row-token-no-redirect]]]
+    [= $r24 [$report 'saml-replay-refused'   [$row-saml-replay]]]
+    [= $r25 [$report 'saml-live-entra' [$row-saml-live 'entra' 'saml:Assertion']]]
+    [= $r26 [$report 'saml-live-okta'  [$row-saml-live 'okta'  'samlp:Response']]]
+    [= $r27 [$report 'saml-live-ping'  [$row-saml-live 'ping'  'saml:Assertion']]]
+    [= $r28 [$report 'saml-live-adfs'  [$row-saml-live 'adfs'  'saml:Assertion']]]
+    [= $r29 [$report 'saml-live-wrong-request' [$row-saml-live-wrong-request]]]
+    [= $all ($r1, $r2, $r3, $r4, $r5, $r6, $r7, $r8, $r9, $r10, $r10a, $r10b,
+             $r11, $r12, $r13, $r13a, $r13b, $r14, $r15, $r16, $r17, $r18, $r19, $r20, $r21,
+             $r22, $r23, $r24, $r25, $r26, $r27, $r28, $r29)]
+    [$count [?for [in $x $all] [where [not [= $x 'OK']]] [yield $x]]]]]
+
+# THE REAL-TENANT PROFILE. Only the rows that need no human at a browser:
+# a real authorization-code login cannot run unattended against a real
+# identity provider, and pretending otherwise is how a compatibility
+# matrix ends up asserting what nobody ran.
+[?def run-real impure [returns int] ()
+  [?let
+    [= $cid    [$env:var-or-default 'CX_SSO_REAL_CLIENT_ID' '']]
+    [= $secret [$env:var-or-default 'CX_SSO_REAL_CLIENT_SECRET' '']]
+    [= $r1 [$report 'discover'           [$row-discover 1]]]
+    [= $r2 [$report 'jwks'               [$row-jwks]]]
+    [= $r3 [$report 'client-credentials' [$row-client-credentials $cid $secret]]]
+    [= $r4 [$report 'wrong-secret'       [$row-cc-wrong-secret $cid]]]
+    [= $all ($r1, $r2, $r3, $r4)]
+    [$count [?for [in $x $all] [where [not [= $x 'OK']]] [yield $x]]]]]
+
+# THE DISCOVERY-ONLY PROFILE. For a tenant where no client is registered
+# yet: the two rows that need only the issuer, reusing row-discover and
+# row-jwks exactly as run-real does — no duplicated request logic.
+[?def run-discovery impure [returns int] ()
+  [?let
+    [= $r1 [$report 'discover' [$row-discover 1]]]
+    [= $r2 [$report 'jwks'     [$row-jwks]]]
+    [= $all ($r1, $r2)]
+    [$count [?for [in $x $all] [where [not [= $x 'OK']]] [yield $x]]]]]
+
+[?let
+  [= $args [$env:parse-args [argspec [flag name=profile type=string default='lane']]]]
+  [= $profile [$string [$env:flag $args 'profile']]]
+  [= $n [?if [= $profile 'real'] [then [$run-real]]
+         [else [?if [= $profile 'discovery'] [then [$run-discovery]]
+                [else [$run-lane]]]]]]
+  [= $_z [?if [= $n 0]
+           [then [$env:write-line 'all steps passed']]
+           [else [$env:write-line [$concat [$string $n] ' row(s) FAILED']]]]]
+  [$env:exit [?if [= $n 0] [then 0] [else 1]]]]

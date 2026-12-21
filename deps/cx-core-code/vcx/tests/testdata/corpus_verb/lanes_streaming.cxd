@@ -1,0 +1,41 @@
+[test-suite name=corpus-verb-lanes-streaming ring=0
+
+ [# A streaming-writer suite, graded by `cx corpus` (RULED: RS-31, D55c):
+    [format …] and [events …] driven through the V events writer and judged on
+    [expect-ok …] / [expect-err …] — the streaming-write lane, the core
+    streaming_write_run.v grades with. Cases copied from
+    conformance/streaming_write.cxd. #]
+
+ [case id=corpus-verb-sw-001 level=core
+  [tags corpus-verb streaming-write happy]
+  [format [#
+cx
+#]]
+  [events [#
+StartDoc
+StartElement greet
+Text "hello"
+EndElement greet
+EndDoc
+#]]
+  [expect-ok [#
+[greet
+  hello
+]
+#]]
+ ]
+
+ [case id=corpus-verb-sw-002 level=core
+  [tags corpus-verb streaming-write w001]
+  [format [#
+cx
+#]]
+  [events [#
+StartDoc
+StartDoc
+#]]
+  [expect-err [#
+W001
+#]]
+ ]
+]

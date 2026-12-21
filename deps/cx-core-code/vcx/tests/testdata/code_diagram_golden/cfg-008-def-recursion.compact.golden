@@ -1,0 +1,13 @@
+flowchart TD
+  subgraph countdown
+    d1_countdowns[/"def countdown"/]
+    d1_countdowne([exit])
+  d1_countdowni{"if [= $n 0]"}
+  d1_countdownt["'done'"]
+  d1_countdowni -- "true" --> d1_countdownt
+  d1_countdownt --> d1_countdowne
+  d1_countdownr["[countdown [- $n 1]]"]
+  d1_countdowni -- "false" --> d1_countdownr
+  d1_countdownr --> d1_countdowns
+  d1_countdowns --> d1_countdowni
+  end

@@ -1,0 +1,34 @@
+[; reference/connectors/bulk-export/package.cxd ⊢ spec/03-approved/xap/xap_schemas/package.cxs
+   — the bulk-export manifest DRAFT (reference/connectors/README.md §2;
+   composition.md §3.3; RULED: COMP-1, 728-CK-1, CK-5, CK-6).
+
+   A connector is a feature package (CK-1): kind=feature, the exported grammar
+   projected from bulk-export.feature.cxd, the defs of bulk-export.cx as its
+   code entry, and `requires` the cx-connector library. It requires no flow
+   library: the flow that orders the three verbs is the consumer's (CK-6).
+
+   `[needs [gateways kind=http]]` is the install-time CONSENT for the network
+   the gateway opens (§4.2 step 1). The consequence ceiling is `irreversible`:
+   submit-export is the one act verb, and the vendor offers no way to withdraw
+   a job.
+
+   hash= and [signature] are absent by design, exactly as crm-rest's draft:
+   seal fills hash= and sign fills [signature] (distribution §6.1). ]
+[package name=bulk-export version='1.0.0' kind=feature
+ [summary 'A fictional CRM export job as a connector feature: three verbs, and no ordering of its own.']
+ [publisher did=did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j name='cx-home internal']
+ [grammar
+  [verb name=submit-export effect=act consequence=irreversible]
+  [verb name=export-status effect=observe consequence=none]
+  [verb name=download-export effect=observe consequence=none]
+  [noun name=export-job]
+  [noun name=export-row]]
+ [exports
+  [def name=bulk-export/apply doc='run one act through the connector kit and answer it in the feature nouns']
+  [def name=bulk-export/job-of doc='read one export-job answer of the CRM into an [export-job] noun']
+  [def name=bulk-export/file-of doc='fold one download walk into an [export-file] of [export-row] nouns']]
+ [requires
+  [require library=cx-connector]]
+ [needs consequence-ceiling=irreversible
+  [gateways kind=http]]
+ [license-terms ref=internal]]

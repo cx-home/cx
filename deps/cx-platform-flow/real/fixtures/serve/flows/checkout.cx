@@ -1,0 +1,5 @@
+[flow name="checkout"
+  [args [sku::string] [qty::int] [order::string]]
+  [step name="reserve" [do 'inventory-reserve' [sku $args/sku] [qty $args/qty]]]
+  [step name="place" pivot=true [do 'orders-place' [order $args/order]]]
+  [step name="notify" [do 'notify-send' [order $args/order]]]]

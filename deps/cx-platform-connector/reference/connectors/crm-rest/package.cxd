@@ -1,0 +1,40 @@
+[; reference/connectors/crm-rest/package.cxd ⊢ spec/03-approved/xap/xap_schemas/package.cxs
+   — the crm-rest manifest DRAFT (reference/connectors/README.md §2, §3 act 1;
+   RULED: 1430-f, 728-CK-1, CK-5).
+
+   A connector is a feature package (CK-1): kind=feature, the exported grammar
+   projected from crm-rest.feature.cxd, the two defs of crm-rest.cx as its code
+   entry, and `requires` the cx-connector library, so the install closure
+   resolves the kit transitively and records it hash-pinned in the returned
+   deployment document (§2.8).
+
+   `[needs [gateways kind=http]]` is the install-time CONSENT for the network
+   the two gateways open (§4.2 step 1) — the whole code closure's, since the
+   feature's authority is all it has (N-DIST-2). The consequence ceiling is
+   `reversible`: create-contact is the one act verb, and it is reversible.
+
+   hash= and [signature] are absent by design, exactly as the gtin draft's:
+   seal fills hash= from the stored content tree and sign fills [signature]
+   over it (distribution §6.1 pkg-seal / pkg-sign). ]
+[package name=crm-rest version='1.0.0' kind=feature
+ [summary 'A fictional CRM over REST, as a connector feature: two gateways, four pagination styles, two deployments.']
+ [publisher did=did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j name='cx-home internal']
+ [grammar
+  [verb name=list-contacts effect=observe consequence=none]
+  [verb name=create-contact effect=act consequence=reversible]
+  [verb name=list-orders effect=observe consequence=none]
+  [verb name=list-events effect=observe consequence=none]
+  [verb name=list-audit effect=observe consequence=none]
+  [verb name=probe-flaky effect=observe consequence=none]
+  [noun name=contact]
+  [noun name=order]
+  [noun name=event]
+  [noun name=audit-entry]]
+ [exports
+  [def name=crm-rest/apply doc='perform one committed act through the connector kit: connector:apply — an observe verb walks every page, an act verb runs once']
+  [def name=crm-rest/readout doc='what the connector did — its records on the host journal, calls and refusals: connector:readout']]
+ [requires
+  [require library=cx-connector]]
+ [needs consequence-ceiling=reversible
+  [gateways kind=http]]
+ [license-terms ref=internal]]

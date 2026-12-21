@@ -1,0 +1,192 @@
+[test-suite name=decision ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/decision (spec/03-approved/stdlib/decision.md;
+cx-private#1266 — RULED: 1266-a, flow.md §4.14 WF-13).
+
+   A decision table is a CX document — typed inputs, typed outputs, ordered
+   rules of closed-form conditions (eq= lt= le= gt= ge=, [in …], any=true) →
+   output values, a hit policy (first / unique / collect) and an optional
+   default — evaluated by a pure function. decide answers the output record
+   (first / unique) or the array of records (collect), or a reported problem
+   (CXER0100 E_DECISION_*) — never null; validate answers the table when it
+   is sound, else CXER0100 naming every shape, type, overlap (unique) and gap
+   (first / unique with no default) problem it finds. Each program imports the
+   bundled module via [?lib 'cx-stdlib/decision' as=decision]; the fn-doc
+   examples of stdlib/decision.cx are rows here verbatim.
+#]]
+
+ [case id=decision-001-first-hit-takes-the-first-matching-rule level=core
+  [tags decision first hit-policy default issue-1266]
+  [title [#cx-private#1266: hit=first answers the record of the first rule whose every condition holds; no rule holding answers the [default]#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+[?let [= $t [decision hit=first
+  [input name=tier type=string] [input name=amount type=int] [output name=pct type=int]
+  [rule [when [tier eq='gold'] [amount ge=100]] [then pct=20]]
+  [rule [when [tier [in 'gold' 'silver']]] [then pct=10]]
+  [default pct=0]]]
+  ([$decision:decide $t {tier: 'gold', amount: 150}],
+   [$decision:decide $t {tier: 'gold', amount: 50}],
+   [$decision:decide $t {tier: 'bronze', amount: 500}])]
+#]]
+  [out-text [# ({pct: 20}, {pct: 10}, {pct: 0}) #]]
+ ]
+ [case id=decision-002-unique-answers-the-one-match-and-refuses-two level=core
+  [tags decision unique hit-policy refusal issue-1266]
+  [title [#cx-private#1266: hit=unique answers the one matching rule; two rules matching refuse E_DECISION_NOT_UNIQUE naming both and the inputs#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+[?let [= $t [decision hit=unique
+  [input name=tier type=string] [input name=amount type=int] [output name=pct type=int]
+  [rule [when [tier eq='gold'] [amount ge=100]] [then pct=20]]
+  [rule [when [tier [in 'gold' 'silver']] [amount lt=200]] [then pct=10]]
+  [default pct=0]]]
+  ([$decision:decide $t {tier: 'silver', amount: 150}],
+   [$decision:decide $t {tier: 'gold', amount: 250}],
+   [?match [$decision:decide $t {tier: 'gold', amount: 150}] [case [err @code=$c @message=$m] ($c, $m)] [else :decided]])]
+#]]
+  [out-text [# ({pct: 10}, {pct: 20}, ('cx-err:CXER0100', "E_DECISION_NOT_UNIQUE: rules 1 and 2 all match tier='gold' amount=150 under hit=unique")) #]]
+ ]
+ [case id=decision-003-collect-answers-every-match-in-rule-order level=core
+  [tags decision collect hit-policy default issue-1266]
+  [title [#cx-private#1266: hit=collect answers an array of every matching rule's record in rule order; none matching answers [] or the [default] alone#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+[?let [= $t [decision hit=collect
+  [input name=tag type=string] [output name=x type=int]
+  [rule [when [tag [in 'a' 'b']]] [then x=1]]
+  [rule [when [tag eq='a']] [then x=2]]]]
+      [= $d [decision hit=collect
+  [input name=tag type=string] [output name=x type=int]
+  [rule [when [tag eq='a']] [then x=2]]
+  [default x=0]]]
+  ([$decision:decide $t {tag: 'a'}], [$decision:decide $t {tag: 'b'}], [$decision:decide $t {tag: 'z'}], [$decision:decide $d {tag: 'z'}])]
+#]]
+  [out-text [# ([{x: 1}, {x: 2}], [{x: 1}], [], [{x: 0}]) #]]
+ ]
+ [case id=decision-004-no-match-and-no-default-refuses level=core
+  [tags decision first no-match refusal issue-1266]
+  [title [#cx-private#1266: no rule matching and no [default] is a reported problem (E_DECISION_NO_MATCH naming the inputs), never null#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+[?let [= $t [decision hit=first
+  [input name=amount type=int] [output name=pct type=int]
+  [rule [when [amount ge=100]] [then pct=10]]]]
+  [?match [$decision:decide $t {amount: 5}] [case [err @code=$c @message=$m] ($c, $m)] [else :decided]]]
+#]]
+  [out-text [# ('cx-err:CXER0100', 'E_DECISION_NO_MATCH: no rule matches amount=5 and the table has no [default]') #]]
+ ]
+ [case id=decision-005-validate-names-an-overlap-under-unique level=core
+  [tags decision validate unique overlap issue-1266]
+  [title [#cx-private#1266: validate names two rules that overlap under hit=unique, with an input both match#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+[?let [= $t [decision hit=unique
+  [input name=tier type=string] [input name=amount type=int] [output name=pct type=int]
+  [rule [when [tier eq='gold'] [amount ge=100]] [then pct=20]]
+  [rule [when [tier [in 'gold' 'silver']] [amount lt=200]] [then pct=10]]
+  [default pct=0]]]
+  [?match [$decision:validate $t] [case [err @code=$c @message=$m] ($c, $m)] [else :sound]]]
+#]]
+  [out-text [# ('cx-err:CXER0100', "E_DECISION_INVALID: 1 problem(s) — overlap: rules 1 and 2 all match tier='gold' amount=100 under hit=unique") #]]
+ ]
+ [case id=decision-006-validate-names-a-gap-under-first level=core
+  [tags decision validate first gap issue-1266]
+  [title [#cx-private#1266: validate names a gap under hit=first with no [default], with an input no rule matches#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+[?let [= $t [decision hit=first
+  [input name=tier type=string] [input name=amount type=int] [output name=pct type=int]
+  [rule [when [tier eq='gold']] [then pct=20]]
+  [rule [when [amount ge=100]] [then pct=10]]]]
+  [?match [$decision:validate $t] [case [err @code=$c @message=$m] ($c, $m)] [else :sound]]]
+#]]
+  [out-text [# ('cx-err:CXER0100', 'E_DECISION_INVALID: 1 problem(s) — gap: no rule matches tier=(any other) amount=99 and the table has no [default] under hit=first') #]]
+ ]
+ [case id=decision-007-validate-refuses-type-mismatches level=core
+  [tags decision validate type refusal issue-1266]
+  [title [#cx-private#1266: validate refuses a condition or output value of the wrong type, and an order test on a string input#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+[?let [= $t [decision hit=first
+  [input name=size type=string] [input name=n type=int] [output name=o type=int]
+  [rule [when [size lt='m'] [n eq='x']] [then o='y']]
+  [default o=0]]]
+  [?match [$decision:validate $t] [case [err @code=$c @message=$m] ($c, $m)] [else :sound]]]
+#]]
+  [out-text [# ('cx-err:CXER0100', "E_DECISION_INVALID: 3 problem(s) — rule 1 gives o='y', not of type int; rule 1: [size …] orders a string input with lt= — an order test takes an int, decimal or float input; rule 1: [n …] eq='x' is not of type int") #]]
+ ]
+ [case id=decision-008-the-shape-is-checked-by-both-verbs level=core
+  [tags decision validate decide shape refusal issue-1266]
+  [title [#cx-private#1266: an unknown hit policy, a condition on an undeclared input and a non-[decision] table refuse by name in validate and decide#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+([?match [$decision:validate [decision hit=any [input name=a type=int] [output name=o type=int] [rule [when [b eq=1]] [then o=1]]]] [case [err @message=$m] $m] [else :sound]],
+ [?match [$decision:decide [table] {a: 1}] [case [err @message=$m] $m] [else :decided]])
+#]]
+  [out-text [# ("E_DECISION_INVALID: 2 problem(s) — hit='any' — the hit policy is first, unique or collect; rule 1: [b] names no declared [input]", 'E_DECISION_INVALID: 1 problem(s) — a table is a [decision …] element, got [table]') #]]
+ ]
+ [case id=decision-009-decide-refuses-inputs-of-the-wrong-kind-or-name level=core
+  [tags decision decide input refusal issue-1266]
+  [title [#cx-private#1266: decide refuses an input of the wrong kind, an undeclared input and a missing one (E_DECISION_INPUT)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+[?let [= $t [decision hit=first [input name=tag type=string] [output name=x type=int] [default x=0]]]
+  ([?match [$decision:decide $t {tag: 1}] [case [err @message=$m] $m] [else :decided]],
+   [?match [$decision:decide $t {tags: 'a'}] [case [err @message=$m] $m] [else :decided]])]
+#]]
+  [out-text [# ('E_DECISION_INPUT: the input tag is 1, not of type string', 'E_DECISION_INPUT: the inputs carry tags, which the table does not declare; the inputs carry no tag') #]]
+ ]
+ [case id=decision-010-numeric-partition-is-exact level=core
+  [tags decision validate decimal float bool gap issue-1266]
+  [title [#cx-private#1266: a sound table validates to itself; a float range table leaves the boundary 0.0 uncovered and validate names it#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+[?let [= $ok [decision hit=first
+  [input name=vip type=bool] [input name=amount type=decimal] [output name=pct type=int] [output name=label type=string]
+  [rule [when [vip eq=true]] [then pct=30 label='vip']]
+  [rule [when [amount ge=99.5]] [then pct=10 label='big']]
+  [rule [when [amount any=true]] [then pct=0 label='none']]]]
+      [= $gap [decision hit=unique
+  [input name=t type=float] [output name=band type=string]
+  [rule [when [t lt=0.0e0]] [then band='frost']]
+  [rule [when [t gt=0.0e0 le=30.0e0]] [then band='mild']]
+  [rule [when [t gt=30.0e0]] [then band='hot']]]]
+  ([$name [$decision:validate $ok]],
+   [$decision:decide $ok {vip: false, amount: 99.75}],
+   [$decision:decide $ok {vip: true, amount: 0}],
+   [?match [$decision:validate $gap] [case [err @message=$m] $m] [else :sound]])]
+#]]
+  [out-text [# (decision, {pct: 10, label: big}, {pct: 30, label: vip}, 'E_DECISION_INVALID: 1 problem(s) — gap: no rule matches t=0.0e0 and the table has no [default] under hit=unique') #]]
+ ]
+ [case id=decision-011-fn-doc-decide level=core
+  [tags decision decide fn-doc issue-1266]
+  [title [#cx-private#1266: fn-doc example (stdlib/decision.cx decide), verbatim#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+[$decision:decide [decision hit=first [input name=amount type=int] [output name=pct type=int] [rule [when [amount ge=100]] [then pct=10]] [default pct=0]] {amount: 150}]
+#]]
+  [out-text [# {pct: 10} #]]
+ ]
+ [case id=decision-012-fn-doc-validate level=core
+  [tags decision validate fn-doc issue-1266]
+  [title [#cx-private#1266: fn-doc example (stdlib/decision.cx validate), verbatim#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/decision' as=decision]
+[?match [$decision:validate [decision hit=unique [input name=n type=int] [output name=o type=string] [rule [when [n ge=0]] [then o='non-negative']] [rule [when [n le=0]] [then o='non-positive']]]] [case [err @message=$m] $m] [else :sound]]
+#]]
+  [out-text [# 'E_DECISION_INVALID: 1 problem(s) — overlap: rules 1 and 2 all match n=0 under hit=unique' #]]
+ ]
+]

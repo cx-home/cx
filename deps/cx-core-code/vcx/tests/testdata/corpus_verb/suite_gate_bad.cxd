@@ -1,0 +1,17 @@
+[test-suite name=corpus-verb-suite-gate-bad ring=1 gate=pending reason='pending is a per-case toggle, not a suite status'
+
+ [# A [test-suite] element takes gate=enforced or gate=advisory and nothing
+    else (D49a, #1633): pending and skip say "do not run this case", which is a
+    statement about one case. `cx corpus` refuses the file by name (exit 2)
+    rather than guess what a pending SUITE means. #]
+
+ [case id=corpus-verb-gate-bad-001 level=core
+  [tags corpus-verb suite-gate]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+]

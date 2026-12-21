@@ -1,0 +1,7 @@
+[; cx-private#2047, the capability rule at an 'eff' site: the command called from an impure def that runs native —
+   its call from native code still narrows to its declared [effects [read]], so the random effect point refuses
+   CXER0271 as the walker does ]
+[?lib 'cx-stdlib/uuid' as=uuid]
+[?def stamp impure [effects [read]] () [$uuid:v4]]
+[?def run impure ($n) [?let [= $s [$stamp]] [$string $n]]]
+[$run 1]

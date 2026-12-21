@@ -1,0 +1,9 @@
+flowchart TD
+  start([entry])
+  done([exit])
+  lh1{{"for $i :in $doc//item"}}
+  lb1["<table class='cxp-itbl cxp-vtbl'><tr><th colspan='2'>$i@name</th></tr><tr><td class='cxp-itbl-k'>@qty</td><td class='cxp-itbl-v'>$i@qty</td></tr><tr><td class='cxp-itbl-k'>note</td><td class='cxp-itbl-v'>$i@memo</td></tr></table>"]
+  lb1 --> lh1
+  lh1 -- "binds $i" --> lb1
+  start --> lh1
+  lh1 --> done

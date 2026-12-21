@@ -425,7 +425,7 @@
         [= $bad $corpus.bad]
         [= $files [$spec-files $data-root $code-root]]
         [= $reg [$read-register [$flag-value $args "--exempt" "scripts/spec_invariants_exempt.cxd"]]]
-        [= $makefiles [?for [in $mf ("Makefile", "flows/private.mk", [$cat ($code-root, "/Makefile")], [$cat ($data-root, "/Makefile")])]
+        [= $makefiles [?for [in $mf ("Makefile", "flows/private-targets.cxd", [$cat ($code-root, "/Makefile")], [$cat ($data-root, "/Makefile")])]
                          [yield [?fallback [$io:read-file $mf] [recover-with ""]]]]]
         [= $on-run [$run-targets $makefiles $rx]]
         [= $rows0 [$flat [?for [in $f $files]

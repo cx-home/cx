@@ -1,0 +1,39 @@
+[; reference/connectors/file-drop/package.cxd ⊢ spec/03-approved/xap/xap_schemas/package.cxs
+   — the file-drop manifest DRAFT (reference/connectors/README.md §2.4;
+   RULED: 1430-f, 728-CK-1, CK-5; cx-private#1814 §8, #1471).
+
+   A connector is a feature package (CK-1): kind=feature, the grammar
+   projected from file-drop.feature.cxd, the two defs of file-drop.cx as its
+   code entry, and `requires` the cx-connector library.
+
+   `[needs [gateways kind=sftp] [gateways kind=ftp]]` is the install-time
+   CONSENT for what the two gateways open: each DIALS (`net`), reaching the
+   one host and port the deployment binds and confined to the root the
+   gateway declares. Every verb observes, so the consequence ceiling is `none`.
+
+   hash= and [signature] are absent by design, exactly as crm-rest's: seal
+   fills hash= and sign fills [signature] (distribution §6.1).
+
+   THE SCENARIO is scenario/run.sh against scenario/expected.txt (README §5.1,
+   §5.5): both in-process test servers booted on loopback, the listing walked
+   through each gateway, one file fetched and its CSV parsed, two capture runs
+   with a file removed between them (one `:delete`), the four refusals, and
+   the audit records read back — host and path, never content. ]
+[package name=file-drop version='1.0.0' kind=feature
+ [summary 'A partner file drop as a connector feature: two transports, one file surface, a listing as the walk.']
+ [publisher did=did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j name='cx-home internal']
+ [grammar
+  [verb name=list-drop effect=observe consequence=none]
+  [verb name=fetch-drop effect=observe consequence=none]
+  [verb name=list-drop-ftp effect=observe consequence=none]
+  [verb name=fetch-drop-ftp effect=observe consequence=none]
+  [noun name=drop-file]]
+ [exports
+  [def name=file-drop/apply doc='run one committed act through the connector kit; a fetched CSV parsed by cx-stdlib/csv']
+  [def name=file-drop/readout doc='the drop-file entries ingested on the file-drop/drop stream, as valid at an instant']]
+ [requires
+  [require library=cx-connector]]
+ [needs consequence-ceiling=none
+  [gateways kind=sftp]
+  [gateways kind=ftp]]
+ [license-terms ref=internal]]

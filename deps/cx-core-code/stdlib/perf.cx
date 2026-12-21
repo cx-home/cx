@@ -1,0 +1,64 @@
+[; cx-stdlib/perf — what a body costs, in counts (spec/03-approved/stdlib/perf.md;
+   https://github.com/cx-home/cx-private/issues/2126, piece P1).
+
+   count runs a body and answers its interpreter steps, the bytes the calling
+   thread allocated, durable flushes and write calls, fast-path refusals and,
+   where the system gives them, processor instructions — never a time, so a
+   check on these counts reads the same on a loaded box as on a quiet one.
+   The body forwards to the perf-count native (vcx/code/stdlib_perf.v). In
+   process; needs no capability.
+
+   growth judges how a body's counts grow with its input (check A, the
+   growth row a public verb): see the def below. ]
+
+[?def count scope=public impure [returns element] ($body::any) [$perf-count $body]]
+
+[; growth runs a body of one argument, the number of items, at n, 2n and 4n
+   (check A of PATTERNS-2126, piece P2). Each size is read once to warm (a
+   def's first call fills its caches), then counted; the judged counts are
+   steps, bytes and flushes, and a count's growth is the larger of its two
+   doublings (2n over n, 4n over 2n; a zero read counts as one, so a body
+   that never flushes reads 1). A count that grows by more than 2.2x for 2x
+   items fails: pass=false, worst names it. A body that answers an err
+   answers it. ]
+
+[; a ratio is a float: [/] answers a decimal, which an ordered comparison refuses ]
+[?def growth-ratio scope=private pure ($a::int $b::int)
+  [?if [and [= $a 0] [= $b 0]] [then 1.0e0] [else [/ [cast $b :float] [?if [> $a 0] [then $a] [else 1]]]]]]
+
+[?def growth-worse scope=private pure ($a $b) [?if [> $b $a] [then $b] [else $a]]]
+
+[?def growth-doubling scope=private pure ($a::int $b::int $c::int)
+  [$growth-worse [$growth-ratio $a $b] [$growth-ratio $b $c]]]
+
+[?def growth scope=public impure [returns element] ($body::any $n::int)
+  [?if [< $n 1]
+    [then [err code="cx-err:CXER0100" message="perf:growth $n is a count of items, 1 or more"]]
+    [else
+      [?let [= $n2 [* 2 $n]] [= $n4 [* 4 $n]]
+            [= $w1 [$body $n]] [= $w2 [$body $n2]] [= $w4 [$body $n4]]
+            [= $c1 [$perf-count [?fn () [$body $n]]]]
+            [= $c2 [$perf-count [?fn () [$body $n2]]]]
+            [= $c4 [$perf-count [?fn () [$body $n4]]]]
+            [= $s [$growth-doubling $c1@steps $c2@steps $c4@steps]]
+            [= $b [$growth-doubling $c1@bytes $c2@bytes $c4@bytes]]
+            [= $f [$growth-doubling $c1@flushes $c2@flushes $c4@flushes]]
+            [= $g [$growth-worse [$growth-worse $s $b] $f]]
+            [= $worst [?if [= $g $s] [then "steps"] [else [?if [= $g $b] [then "bytes"] [else "flushes"]]]]]
+        [perf-growth pass=[<= $g 2.2e0] n=$n bound=2.2 growth=$g worst=$worst steps=$s bytes=$b flushes=$f
+          $c1 $c2 $c4]]]]]
+
+[module-doc name=perf
+  [scope """What a body costs, in counts: interpreter steps, bytes allocated on the calling thread, durable flushes and write calls, fast-path refusals (native, column engine, tree lane) and processor instructions where the system gives them. Steps read the same on every run and every box, so the growth and budget checks of a merge can judge them on a loaded box."""]]
+[fn-doc name=count scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Run a body and answer [perf-count steps= bytes= flushes= writes= refusals= refusals-native= refusals-column= refusals-tree= instructions= [value …]]; a body that answers an err answers it."""]
+  [example [code """[?lib 'cx-stdlib/perf']
+[> [$perf:count [?fn () [+ 1 2]]]@steps 0]"""] [expect """true"""]]
+]
+[fn-doc name=growth scope=public purity=impure
+  [sig """$body::any, $n::int -> element"""]
+  [summary """Run a body of one argument (the number of items) at n, 2n and 4n, each read once to warm before its count, and answer [perf-growth pass= n= bound=2.2 growth= worst= steps= bytes= flushes= [perf-count …] [perf-count …] [perf-count …]]: each count's growth is the larger of its two doublings, and pass is false when any grows by more than 2.2x for 2x items."""]
+  [example [code """[?lib 'cx-stdlib/perf']
+[$perf:growth [?fn ($n) [$count [?for-array [in $i [$range 1 $n]] [yield [* $i $i]]]]] 100]@pass"""] [expect """true"""]]
+]

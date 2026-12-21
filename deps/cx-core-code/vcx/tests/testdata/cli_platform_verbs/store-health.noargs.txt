@@ -1,0 +1,2 @@
+cx store-health: --url <ready-url> is required
+exit=2

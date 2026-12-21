@@ -1,0 +1,26 @@
+[; spec/03-approved/xap/demos/oriel/render-ctx.cx — transport for ORIEL.
+
+   The one document both renderers read. `[feed …]` names a logical feed and
+   where it lives; `[swap …]` is the one genuinely web-shaped entry and the
+   terminal renderer never reads it — which is the right shape for a
+   renderer-specific hint: unread, not refused. ]
+
+[ux:render-ctx
+  [; refetch= is the web-shaped half of the basket feed (W24, P0-44): an open
+     aside hears the event and GETs this endpoint for itself, rendered for its
+     own route — pushed content cannot carry another page's targets, because a
+     fragment address is (route, feature instance, element path). ]
+  [feed name=basket endpoint="/stream" event="basket-changed" refetch="/basket/aside"]
+  [; the LAYOUT feed (W26, P0-109): a committed layout command publishes
+     layout-changed to every attached client; the home region LISTENS on the
+     page's one connection (the shell owns it) and refetches itself for its
+     own location — region-refetch= is the listener half, exactly the aside's
+     refetch pattern reaching regions. ]
+  [feed name=layout endpoint="/stream" event="layout-changed" region-refetch="/home/body"]
+  [swap default=outerHTML]
+  [swap affects="shell#/shell/nav/basket" mode=outerHTML]
+  [; the address form REPLACES ITSELF on a refusal, so its own container is a
+     declared fragment target. Declaring it is the surface author's claim that
+     something at that path exists — which is what lets a fragment render aim
+     at a path the fragment itself does not contain. ]
+  [swap affects="checkout#/checkout/address" mode=outerHTML]]

@@ -1,0 +1,7 @@
+# cost-shapes allow-list: the instances of cx-private 2167-2170 in this repository,
+# keyed by rule, file and def. It may only shrink: a fix lowers or removes its row
+# in the same merge (tooling/cost_shapes.cx of cx-tooling, cx-private#2126 check C).
+[cost-shapes-allow
+  [allow rule=R6 file='tooling/operator_kind.cx' def='voters-of' n=1 issue='https://github.com/cx-home/cx-private/issues/2168' reason='one a page, right: one kubectl exec a Ready pod, about 3' measured='counted run (main 4b3c0f72, kubectl a logging stand-in on PATH, STREAMS/state/measure/pat-own2/store/kind.log): 3, 6 and 12 Ready pods give 3, 6 and 12 kubectl exec calls, one exec a pod']
+  [allow rule=R6 file='tooling/operator_kind.cx' def='tips-of' n=1 issue='https://github.com/cx-home/cx-private/issues/2168' reason='one a page, right: one kubectl exec a Ready pod, about 3' measured='counted run (main 4b3c0f72, kubectl a logging stand-in on PATH, STREAMS/state/measure/pat-own2/store/kind.log): 3, 6 and 12 Ready pods give 3, 6 and 12 kubectl exec calls, one exec a pod']
+  [allow rule=R8 file='tooling/cxstore/inspect.cx' def='payload-of' n=1 issue='https://github.com/cx-home/cx-private/issues/2169' reason='the payload is text as stored; it is parsed once (cbb2c8058), nothing is rendered' measured='counted run (perf:count, main 4b3c0f72, STREAMS/state/measure/pat-own2/store/payload.log): payloads of 1.8, 3.7 and 7.5 KB take 12 steps each and 40, 61 and 119 KB, one parse a frame']]

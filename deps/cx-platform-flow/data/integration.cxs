@@ -1,0 +1,108 @@
+[; cx-platform-flow/data/integration.cxs — THE INTEGRATION RECORD (flow.md §4.30; cx-private#1989,
+   RULED: 1989-q1a, 1989-q2a): one hand-authored record per integration, the index of what the
+   platform already declares — its flows by address, its systems by gateway, its owners, schedule,
+   volume, transport, access and history. strict: a row this schema does not declare refuses
+   (S012); a migration adds rows through [extensions of=<this schema's address>] (schema.md §12).
+   Every row admits block prose as its body. stdlib/flow.cx carries this text verbatim
+   (f--integration-schema); make schema-sync holds the two equal. ]
+[schema of=integration mode=strict]
+[integration
+ [attr name::string [req] [min-length 1]]
+ [attr area::string [opt]]
+ [attr status::atom [opt] [enum :planned :loaded :captured :cut-over :retired]]
+ [attr wave::int [opt] [min 0]]
+ [attr source::string [opt]]
+ [body string [opt]]
+ [elem doc [card "0..*"]]
+ [elem owners [card "0..1"]]
+ [elem sla [card "0..*"]]
+ [elem source [card "0..*"]]
+ [elem target [card "0..*"]]
+ [elem flow [card "0..*"]]
+ [elem depends-on [card "0..*"]]
+ [elem file [card "0..*"]]
+ [elem volume [card "0..1"]]
+ [elem transport [card "0..1"]]
+ [elem auth [card "0..*"]]
+ [elem locale [card "0..1"]]
+ [elem access [card "0..*"]]
+ [elem notice [card "0..*"]]
+ [elem retention [card "0..1"]]
+ [elem history [card "0..1"]]
+ [elem notes [card "0..*"]]]
+[doc [body string [opt]]]
+[notes [body string [opt]]]
+[owners
+ [attr business::string [opt]]
+ [attr report::string [opt]]
+ [attr escalation::string [opt]]
+ [body string [opt]]]
+[sla
+ [attr cutoff::string [opt] [pattern '^[0-2][0-9]:[0-5][0-9]$']]
+ [attr calendar::string [opt] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [body string [opt]]]
+[source
+ [attr gateway::string [req]]
+ [attr source::string [opt]]
+ [body string [opt]]]
+[target
+ [attr gateway::string [opt]]
+ [attr store::string [opt]]
+ [attr stream::string [opt]]
+ [attr source::string [opt]]
+ [body string [opt]]]
+[flow
+ [attr name::string [req]]
+ [attr pipeline::string [opt] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [attr job::string [opt] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [attr runner::string [opt] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [attr initiated-by::atom [opt] [enum :schedule :intent :webhook :file :operator]]
+ [attr source::string [opt]]
+ [body string [opt]]]
+[depends-on
+ [attr integration::string [opt]]
+ [attr flow::string [opt]]
+ [body string [opt]]]
+[file
+ [attr schema::string [opt] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [attr delimiter::string [opt]]
+ [attr encoding::string [opt]]
+ [attr names::string [opt]]
+ [attr compress::atom [opt] [enum :none :gzip :zip :zstd]]
+ [body string [opt]]]
+[volume
+ [attr average-rows::int [opt] [min 0]]
+ [attr peak-rows::int [opt] [min 0]]
+ [attr average-bytes::int [opt] [min 0]]
+ [attr peak-bytes::int [opt] [min 0]]
+ [body string [opt]]]
+[transport
+ [attr encryption::atom [opt] [enum :none :openpgp :tls]]
+ [attr key-handle::string [opt] [pattern '^handle:.+$']]
+ [attr signed::bool [opt]]
+ [body string [opt]]]
+[auth
+ [attr handle::string [opt] [pattern '^handle:.+$']]
+ [attr password-owner::string [opt]]
+ [attr customer-owner::string [opt]]
+ [attr whitelist::string [opt]]
+ [body string [opt]]]
+[locale
+ [attr tag::string [req]]
+ [attr translation::bool [opt]]
+ [body string [opt]]]
+[access
+ [attr group::string [req]]
+ [body string [opt]]]
+[notice
+ [attr sink::string [req]]
+ [body string [opt]]]
+[retention
+ [attr days::int [req] [min 0]]
+ [body string [opt]]]
+[history
+ [attr first-full-run::string [opt]]
+ [attr first-production::string [opt]]
+ [attr effective-dates::atom [opt] [enum :as-of :as-at :none]]
+ [attr transactions::atom [opt] [enum :pivot-on-load :compensating :none]]
+ [body string [opt]]]

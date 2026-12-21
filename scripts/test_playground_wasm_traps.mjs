@@ -182,9 +182,24 @@ for (let i = 1; i <= REPEAT_N; i++) {
   }
 }
 
+// ── ffi in the wasm build (cx-core-code#185, ffi.md §5) ─────────────────
+// The wasm build carries cx-stdlib/ffi but calls no C function: every verb
+// refuses CXER7804 E_FFI_PROFILE, whatever the grant. Anything else — an
+// answer, another refusal, a trap — fails the sweep.
+const FFI_SRC = '[?lib "cx-stdlib/ffi" as=ffi] [$ffi:open "libc.so.6"]';
+let ffiOut = '';
+try { await cxlib.reset(); } catch (_) { /* older bundle */ }
+try { ffiOut = String(cxlib.evalCode(FFI_SRC, 'cx', '')); } catch (e) { ffiOut = String((e && e.message) || e); }
+const ffiRefused = /CXER7804/.test(ffiOut);
+console.log(`test-playground-wasm-traps: ffi in the wasm build — ${ffiRefused ? 'refuses CXER7804 (ffi.md §5)' : 'did NOT refuse CXER7804: ' + ffiOut.split('\n')[0].slice(0, 160)}`);
+
 console.log(`test-playground-wasm-traps: ${cases.length} examples+probes + ${REPEAT_N} repeated runs — ok ${counts.ok}, refused ${counts.refused}, aborted ${counts.abort} (single-threaded bundle), TRAPS ${counts.trap}`);
 if (aborts.length && VERBOSE) console.log(`  aborted: ${aborts.join(', ')}`);
 console.log(`test-playground-wasm-traps: ${mustAnswer.size} code fixtures that read a document evaluated over it — ${mustAnswer.size - unbound.length} answered, ${unbound.length} did not`);
+if (!ffiRefused) {
+  console.log('FAIL — [$ffi:open] in the wasm build did not refuse CXER7804 E_FFI_PROFILE (ffi.md §5)');
+  process.exit(1);
+}
 if (traps.length || unbound.length) {
   if (traps.length) console.log('FAIL — the shipped engine TRAPS on:');
   for (const t of traps) console.log(`  ${t}`);

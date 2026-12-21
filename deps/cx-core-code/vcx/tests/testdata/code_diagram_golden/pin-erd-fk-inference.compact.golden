@@ -1,0 +1,5 @@
+erDiagram
+  order {
+    int order-id "e.g. 1"
+    int total "e.g. 2"
+  }

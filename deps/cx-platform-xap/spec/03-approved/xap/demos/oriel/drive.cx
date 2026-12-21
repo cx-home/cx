@@ -1,0 +1,1532 @@
+# drive.cx — ORIEL's parity and equivalence harness (#787 W10+).
+#
+# PARITY IS A RULED REQUIREMENT AND W6/W7 BROKE IT TWICE. So it is checked by a
+# program rather than asserted in a note: this drives the running store through
+# the same wire the browser uses, renders every route with the TERMINAL
+# renderer, and asserts the three canonical forms agree — semantic == web ==
+# terminal — for each one.
+#
+# Headless on purpose. `tui.cx` needs a tty, and a proof that needs a human at
+# a keyboard is not a proof anyone can re-run.
+#
+# THE GRANTS ARE NOT OPTIONAL AND FAILURE IS SILENT WITHOUT THEM. A bare
+# `--allow-net` denies a loopback literal (CXER4504) and every step then fails
+# as `offline`, which reads as "the server is down" while curl gets 200. This
+# cost an hour in W5 and the fix is this line.
+#
+# Run (with serve.cx already running):
+#   vcx/target/cx --allow-read --allow-net=127.0.0.1:8790 --allow-write \
+#     --allow-clock --allow-random spec/03-approved/xap/demos/oriel/drive.cx
+
+[?lib 'cx-platform/ux' as=ux]
+[?lib 'cx-platform/ux-web' as=web]
+[?lib 'cx-platform/ux-tui' as=tui]
+[?lib 'cx-stdlib/term' as=term]
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/re' as=re]
+[?lib 'cx-stdlib/url' as=url]
+[?lib './spec/03-approved/xap/demos/oriel/drive-report.cx' as=rep]
+
+[?def base impure [returns string] () [?else [$env:var 'CX_UX_BASE'] "http://127.0.0.1:8790"]]
+
+[; ── A TRANSPORT ERROR IS KEPT, NOT SWALLOWED (cx-platform-xap#35) ────────────
+   The GET helpers below used to answer "" when the request itself failed, so
+   a timeout read as a failed assertion with no reason. Now the body a step
+   reads is a marker naming the error code and the request, and the same line
+   goes to a per-port file the end of the drive prints — so every step, named
+   sub-checks or not, has its transport errors on the page. ]
+[?def transport-log impure [returns string] ()
+  [?let [= $b [$base]]
+        [= $i [$strings:rfind $b ":"]]
+    [$concat "/tmp/oriel-drive-transport-"
+      [?if [$present $i] [then [$strings:slice $b [+ $i 1] [$strings:length $b]]] [else "0"]]
+      ".txt"]]]
+
+[?def transport-err impure [returns string] ($code::string $what::string)
+  [?let [= $m  [$rep:err-body $code $what]]
+        [= $_w [$io:append-file [$transport-log] [$concat "TRANSPORT " $m "\n"]]]
+    $m]]
+
+[?def get-view impure [returns any] ($path::string)
+  [?let [= $r [$http:get [$concat [$base] $path] {headers: {Accept: "application/cx"}}]]
+    [?match $r
+      [case [err @code=$c]
+        [?let [= $_t [$transport-err [$string $c] [$concat "GET " $path]]]
+          [err code=offline message=[$concat "GET " $path " failed"]]]]
+      [else [$cx:parse [$http:body-text $r]]]]]]
+
+[?def get-html impure [returns string] ($path::string)
+  [?let [= $r [$http:get [$concat [$base] $path] {}]]
+    [?match $r [case [err @code=$c] [$transport-err [$string $c] [$concat "GET " $path]]]
+      [else [$http:body-text $r]]]]]
+
+[; the coverage walker (step 29) drives routes INTO the states where their
+   subjects exist, which needs the visitor's own view of them. ]
+[?def get-view-as impure [returns any] ($sid::string $path::string)
+  [?let [= $r [$http:get [$concat [$base] $path]
+                {headers: {Accept: "application/cx",
+                           Cookie: [$concat "__Host-oriel-sid=" $sid]}}]]
+    [?match $r
+      [case [err @code=$c] [err code=offline message=[$concat "GET " $path " failed"]]]
+      [else [$cx:parse [$http:body-text $r]]]]]]
+
+[?def vtree pure [returns any] ($v::any)
+  [?let [= $t [$ux:first-child $v "ux:tree"]]
+    [?if [$ux:absent $t]
+      [then [ux:text ""]]
+      [else [?let [= $k $t/*] [?if [$ux:absent $k] [then [ux:text ""]] [else [$first $k]]]]]]]]
+
+[?def vctx pure [returns map] ($v::any)
+  {route:   [$string [$ux:first-child $v "route"]],
+   feature: [$string [$ux:first-child $v "feature"]],
+   path:    [$string [$ux:first-child $v "path"]],
+   bind:    [$ux:first-child $v "ux:render-ctx"]}]
+
+[; ── driving as a VISITOR ────────────────────────────────────────────────────
+   The cookie is the session id (N-SESSION-5), so driving two visitors is
+   driving with two cookie jars. Nothing here supplies a scope: the server
+   derives it from the cookie it set (P0-75). ]
+[?def post-raw impure [returns element] ($sid::string $verb::string $body::string $frag::bool)
+  [$http:post [$concat [$base] "/intent/" $verb] $body
+    {headers: [$post-headers $sid $frag], follow-redirects: false}]]
+
+[?def post-headers pure [returns map] ($sid::string $frag::bool)
+  [?if [= $sid ""]
+    [then [?if $frag
+            [then {Content-Type: "application/x-www-form-urlencoded", HX-Request: "true"}]
+            [else {Content-Type: "application/x-www-form-urlencoded"}]]]
+    [else [?if $frag
+            [then {Content-Type: "application/x-www-form-urlencoded", HX-Request: "true",
+                   Cookie: [$concat "__Host-oriel-sid=" $sid]}]
+            [else {Content-Type: "application/x-www-form-urlencoded",
+                   Cookie: [$concat "__Host-oriel-sid=" $sid]}]]]]]
+
+[?def post-as impure [returns element] ($sid::string $verb::string $body::string)
+  [$post-raw $sid $verb $body false]]
+
+[?def get-as impure [returns string] ($sid::string $path::string)
+  [?let [= $r [$http:get [$concat [$base] $path]
+                {headers: {Cookie: [$concat "__Host-oriel-sid=" $sid]}}]]
+    [?match $r [case [err @code=$c] [$transport-err [$string $c] [$concat "GET " $path]]]
+      [else [$http:body-text $r]]]]]
+
+[; post-body-as — a form POST to a plain path (not an /intent/ verb), answered
+   as its body, with a transport error kept the way get-as keeps it. ]
+[?def post-body-as impure [returns string] ($sid::string $path::string $body::string)
+  [?let [= $r [$http:post [$concat [$base] $path] $body
+                {headers: {Content-Type: "application/x-www-form-urlencoded",
+                           Cookie: [$concat "__Host-oriel-sid=" $sid]}, follow-redirects: false}]]
+    [?match $r [case [err @code=$c] [$transport-err [$string $c] [$concat "POST " $path]]]
+      [else [$http:body-text $r]]]]]
+
+[?def sid-of pure [returns string] ($r::any)
+  [?let
+    [= $hs [?for [in $h $r//header] [where [= [$lower [$string $h@name]] "set-cookie"]] [yield [$string $h@value]]]]
+    [?if [$ux:absent $hs]
+      [then ""]
+      [else [?let [= $v [$first $hs]]
+              [= $kv [$strings:split [$first [$strings:split $v ";"]] "="]]
+              [?if [>= [$count $kv] 2] [then [$nth $kv 2]] [else ""]]]]]]]
+
+[?def status-of pure [returns string] ($r::any) [$string $r@status]]
+
+[?def get-raw impure [returns element] ($sid::string $path::string)
+  [$http:get [$concat [$base] $path]
+    {headers: {Cookie: [$concat "__Host-oriel-sid=" $sid]}, follow-redirects: false}]]
+
+[; the terminal action carries its parameters as children, exactly as the web
+   form carries them as hidden fields — one projection, two carriages. ]
+[?def params-of pure [returns string] ($a::any)
+  [$reduce [?for [in $p $a/t:param]
+             [yield [$concat [$ux:str-or $p@name ""] "=" [$ux:str-or $p@value ""]]]]
+    [?fn ($acc $x) [?if [= $acc ""] [then $x] [else [$concat $acc "&" $x]]]] ""]]
+
+[?def order-id-of pure [returns string] ($r::any)
+  [?let
+    [= $hs [?for [in $h $r//header] [where [= [$lower [$string $h@name]] "location"]] [yield [$string $h@value]]]]
+    [?if [$ux:absent $hs] [then ""]
+      [else [?let [= $loc [$first $hs]]
+              [= $i [$strings:rfind $loc "/"]]
+              [?if [not [$present $i]] [then ""] [else [$strings:slice $loc [+ $i 1] [$strings:length $loc]]]]]]]]]
+[?def body-of pure [returns string] ($r::any) [$http:body-text $r]]
+
+[?def basket-line-of impure [returns string] ($sid::string)
+  [?let [= $h [$get-as $sid "/basket"]]
+    [?let [= $i [$strings:find $h "Basket · "]]
+      [?if [not [$present $i]] [then "(none)"]
+        [else [?let [= $rest [$strings:slice $h [+ $i 9] [$strings:length $h]]]
+                [= $j [$strings:find $rest "<"]]
+                [?if [not [$present $j]] [then $rest] [else [$strings:slice $rest 1 [- $j 1]]]]]]]]]]
+
+[?def check pure [returns element] ($name::string $ok::bool $detail::string)
+  [step name=$name ok=[?if $ok [then "PASS"] [else "FAIL"]] detail=$detail]]
+
+[; before-in — $a occurs before $b in $h (both must occur). The W26 studio
+   steps assert ARRANGEMENT with it, on the emitter's own frag markers. ]
+[?def before-in pure [returns bool] ($h::string $a::string $b::string)
+  [?let [= $ia [$strings:find $h $a]]
+        [= $ib [$strings:find $h $b]]
+    [and [$present $ia] [and [$present $ib] [< $ia $ib]]]]]
+
+[?def has pure [returns bool] ($h::string $n::string) [$contains $h $n]]
+
+# equivalence — THE R5 CLAIM, taken against a LIVE route rather than a fixture
+# tree. Three-way, not two-way: it catches a renderer that drops content AND
+# one that invents it.
+[?def equivalence impure [returns element] ($label::string $path::string)
+  [?let
+    [= $v [$get-view $path]]
+    [?match $v
+      [case [err @code=$c] [$check $label false [$concat "offline: " $path]]]
+      [else
+        [?let
+          [= $t   [$vtree $v]]
+          [= $ctx [$vctx $v]]
+          [= $sem [$ux:content-repr $t]]
+          [= $wc  [$web:content-repr-html $t $ctx]]
+          [= $tc  [$tui:content-repr-tui $t $ctx]]
+          [$check $label [and [= $sem $wc] [= $sem $tc]]
+            [?if [and [= $sem $wc] [= $sem $tc]]
+              [then [$concat "semantic == web == terminal (" [$string [$string-length $sem]] " bytes)"]]
+              [else [$concat "web:" [$string [= $sem $wc]] " tui:" [$string [= $sem $tc]]]]]]]]]]]
+
+# paints — the terminal renderer actually painting a live route, and the focus
+# ring it derives. A face with no pointer cannot hide an unreachable control
+# (P0-94), so the ring's size IS the keyboard-reachability measurement.
+[?def paints impure [returns element] ($label::string $path::string $needle::string)
+  [?let
+    [= $v [$get-view $path]]
+    [?match $v
+      [case [err @code=$c] [$check $label false "offline"]]
+      [else
+        [?let
+          [= $t    [$vtree $v]]
+          [= $ctx  [$vctx $v]]
+          [= $out  [$tui:render $t $ctx {width: 110, color: false}]]
+          [= $low  [$tui:lower $t $ctx {}]]
+          [= $ring [$tui:focusables $low]]
+          [$check $label [and [$has $out $needle] [> [$count $ring] 0]]
+            [$concat "lines=" [$string [$count [$strings-lines $out]]]
+                     " focus-stops=" [$string [$count $ring]]
+                     " has=" [$string [$has $out $needle]]]]]]]]]
+
+[?def strings-lines pure [returns any] ($s::string) [$strings:split-lines $s]]
+
+[?let
+  [= $out [$env:stdout]]
+  [= $_t0 [$io:write-file [$transport-log] ""]]
+
+  [; ── 1..6  every browse state, cold, by URL (P0-78/P0-84) ]
+  [= $e1 [$equivalence "1  home"                     "/"]]
+  [= $e2 [$equivalence "2  a department"             "/c/kitchen"]]
+  [= $e3 [$equivalence "3  a category"               "/c/kitchen/cookware"]]
+  [= $e4 [$equivalence "4  faceted + sorted + paged" "/c/kitchen/cookware?material=Cast%20iron&sort=price-asc&p=2"]]
+  [= $e5 [$equivalence "5  a product"                "/p/CW-0001"]]
+  [= $e6 [$equivalence "6  a search"                 "/search?q=grinder"]]
+
+  [; ── 7..9  the terminal face RENDERS them, and derives a focus ring ]
+  [= $p1 [$paints "7  terminal paints the category" "/c/kitchen/cookware" "Cookware"]]
+  [= $p2 [$paints "8  terminal paints the product"  "/p/CW-0001" "Brack"]]
+  [= $p3 [$paints "9  terminal paints the search"   "/search?q=grinder" "grinder"]]
+
+  [; ── 10  the money format is the SAME on both faces, which is what
+        `[$ux:formatted]` being shared is for ]
+  [= $html [$get-html "/c/kitchen/cookware"]]
+  [= $v7   [$get-view "/c/kitchen/cookware"]]
+  [= $tui7 [$tui:render [$vtree $v7] [$vctx $v7] {width: 110, color: false}]]
+  [= $s10  [$check "10 money reads the same in both faces"
+             [and [$has $html "$128.00"] [$has $tui7 "$128.00"]]
+             "web and terminal both render $128.00"]]
+
+  [; ── 11  facets carry COUNTS, which is what makes them facets (P0-61) ]
+  [= $s11 [$check "11 facets carry counts"
+            [and [$has $html "ux-facet-count"] [$has $tui7 "Cast iron"]]
+            "counts on both faces"]]
+
+  [; ── 12  the no-kernel path: every control has a real target (P0-81) ]
+  [= $s12 [$check "12 the MPA shape degrades"
+            [and [$has $html "method=\"get\""] [$has $html "action=\"/search\""]]
+            "the search box is a real GET form to a real URL"]]
+
+  [; ── 13..17  SESSION-SCOPED STATE (spec §11). Two visitors, two streams. ]
+  [= $a1 [$post-as "" "add-to-basket" "sku=CW-0001&qty=1"]]
+  [= $sidA [$sid-of $a1]]
+  [= $a2 [$post-as $sidA "add-to-basket" "sku=CW-0002&qty=2"]]
+  [= $b1 [$post-as "" "add-to-basket" "sku=HP-0341&qty=1"]]
+  [= $sidB [$sid-of $b1]]
+  [= $bkA [$basket-line-of $sidA]]
+  [= $bkB [$basket-line-of $sidB]]
+
+  [= $s13 [$check "13 a visitor gets a session without proving anything"
+            [and [not [= $sidA ""]] [and [not [= $sidB ""]] [not [= $sidA $sidB]]]]
+            [$concat "two distinct opaque ids, " [$string [$string-length $sidA]] " hex chars each"]]]
+
+  [; THE ONE THAT MATTERS. Not asserted — driven. Two visitors, three adds
+     between them, and each sees only their own. If the fold were service-wide
+     (which is what W6 had) this step is the one that goes red. ]
+  [= $s14 [$check "14 two visitors do not see each other's basket"
+            [and [$has $bkA "3 items"] [$has $bkB "1 item"]]
+            [$concat "A: " $bkA "   B: " $bkB]]]
+
+  [= $s15 [$check "15 the basket survives navigation"
+            [$has [$get-as $sidA "/c/kitchen/cookware"] "3 items"]
+            "the badge is correct on a page the basket was not built on"]]
+
+  [; P0-80: the answer's SHAPE is chosen by the request, not by the handler. ]
+  [= $s16 [$check "16 a POST answers with a location when no fragment is wanted"
+            [= [$status-of [$post-raw $sidA "add-to-basket" "sku=CW-0003&qty=1" false]] "303"]
+            "303 See Other to the affected state's URL"]]
+  [= $s17 [$check "17 a POST answers with fragments when they are"
+            [?let [= $body [$body-of [$post-raw $sidA "remove-line" "sku=CW-0003" true]]]
+              [and [$has $body "ux-nav-item"] [$has $body "hx-swap-oob"]]]
+            "the affected fragment plus an out-of-band announcement"]]
+
+  [; ── 18..24  CHECKOUT AND THE ORDER LIFECYCLE (W12) ─────────────────────
+     One visitor, one purchase, driven the way a customer makes it. Each step
+     is entered by URL, so the flow is not a script the surface holds — it is a
+     sequence of places (P0-78/P0-89). ]
+  [= $c0 [$post-as "" "add-to-basket" "sku=CW-0001&qty=1&return=/basket"]]
+  [= $sidC [$sid-of $c0]]
+  [= $_c1 [$post-as $sidC "add-to-basket" "sku=CB-0825&qty=2&return=/basket"]]
+
+  [; A CHECKOUT STEP WITH AN EMPTY BASKET IS AN UNMET PRECONDITION and answers
+     303 to the nearest satisfiable location (P0-84) — never a blank page. ]
+  [= $s18 [$check "18 an unmet precondition redirects rather than rendering an impossible state"
+            [= [$status-of [$get-raw "" "/checkout/review"]] "303"]
+            "checkout with an empty basket lands on the basket"]]
+
+  [; A REFUSAL MUST NOT COST YOU WHAT YOU TYPED — W7's finding, still true. ]
+  [= $bad [$post-raw $sidC "set-address" "name=Ada+Lovelace&line1=&city=London&postcode=W1S&country=UK" true]]
+  [= $s19 [$check "19 a refusal names the field and keeps what was typed"
+            [?let [= $b [$body-of $bad]]
+              [and [$has $b "cannot deliver without address"] [$has $b "Ada Lovelace"]]]
+            "the message names the missing field; the rest of the form survives"]]
+
+  [= $_c2 [$post-as $sidC "set-address" "name=Ada+Lovelace&line1=12+Dover+Street&city=London&postcode=W1S+4LL&country=United+Kingdom"]]
+  [= $_c3 [$post-as $sidC "choose-shipping" "code=express"]]
+  [= $_c4 [$post-as $sidC "choose-payment" "code=card"]]
+
+  [= $rev [$get-as $sidC "/checkout/review"]]
+  [= $s20 [$check "20 every earlier step is done, and editable"
+            [and [$has $rev "ux-step ux-step-done"]
+                 [and [$has $rev "href=\"/checkout/address\""] [$has $rev "ux-step-current"]]]
+            "done steps carry hrefs; the vocabulary refuses one that does not"]]
+
+  [= $s21 [$check "21 review restates everything before the commit"
+            [and [$has $rev "Ada Lovelace"]
+                 [and [$has $rev "Express"] [and [$has $rev "Card ending"] [$has $rev "Total"]]]]
+            "items, address, shipping, payment and total"]]
+
+  [= $placed [$post-raw $sidC "place-order" "" false]]
+  [= $oid [$order-id-of $placed]]
+  [= $s22 [$check "22 the commit lands on the order it produced"
+            [and [not [= $oid ""]] [$has [$get-as $sidC [$concat "/orders/" $oid]] "Ada Lovelace"]]
+            [$concat "303 to /orders/" $oid]]]
+
+  [; THE CHOREOGRAPHY (P0-71): the order is appended first and the basket is
+     emptied second, so the basket is empty after a successful commit. ]
+  [= $s23 [$check "23 the basket is empty after the order"
+            [$has [$get-as $sidC "/basket"] "0 items"]
+            "order first, basket-emptied second — the recoverable order"]]
+
+  [= $_c5 [$post-as $sidC "cancel-order" [$concat "id=" $oid]]]
+  [= $s24 [$check "24 an order can be cancelled, and says so"
+            [$has [$get-as $sidC [$concat "/orders/" $oid]] "cancelled"]
+            "cancel is a command with its own confirmation view"]]
+
+  [; ── 25  THE TERMINAL FACE BUYS SOMETHING ────────────────────────────────
+     Parity is a ruled requirement and W6/W7 broke it twice, so it is checked
+     rather than asserted: this reads the ADD CONTROL out of the terminal
+     renderer's own focus ring — the thing the shell would put the ring on and
+     the thing Enter would activate — and posts what that control carries. If
+     the terminal face could not act, there would be nothing here to post. ]
+  [= $tv   [$get-view "/c/kitchen/cookware"]]
+  [= $tlow [$tui:lower [$vtree $tv] [$vctx $tv] {}]]
+  [= $adds [?for [in $a $tlow//t:action]
+             [where [= [$ux:str-or $a@verb ""] "add-to-basket"]]
+             [yield $a]]]
+  [= $one  [?if [$ux:absent $adds] [then ()] [else [$first $adds]]]]
+  [= $body [$params-of $one]]
+  [= $d0   [$post-as "" "add-to-basket" $body]]
+  [= $sidD [$sid-of $d0]]
+  [= $s25 [$check "25 the terminal face can buy something"
+            [and [$ux:found $one] [$has [$get-as $sidD "/basket"] "1 item"]]
+            [$concat [$string [$count $adds]] " add controls in the terminal focus ring; posted " $body]]]
+
+  [; ── 26  YOU CAN BUY FROM THE PAGE YOU DECIDE ON ────────────────────────
+     The detail page is the page a customer opens to decide whether to buy, and
+     for three waves it was the one page they could not buy from — W10 left the
+     control out on purpose, W11 gave it to the grid cards and never came back.
+     No step asserted it, so nothing caught it. This is that step, and it drives
+     the control rather than looking for it: the params come out of the rendered
+     page and the basket has to change. ]
+  [= $pv   [$get-view "/p/CW-0001"]]
+  [= $plow [$tui:lower [$vtree $pv] [$vctx $pv] {}]]
+  [= $pads [?for [in $a $plow//t:action]
+             [where [= [$ux:str-or $a@verb ""] "add-to-basket"]]
+             [yield $a]]]
+  [= $pone [?if [$ux:absent $pads] [then ()] [else [$first $pads]]]]
+  [= $e0   [$post-as "" "add-to-basket" [$params-of $pone]]]
+  [= $sidE [$sid-of $e0]]
+  [= $s26 [$check "26 you can buy from the product page you decided on"
+            [and [$ux:found $pone]
+                 [and [$has [$get-html "/p/CW-0001"] "action=\"/intent/add-to-basket\""]
+                      [$has [$get-as $sidE "/basket"] "1 item"]]]
+            [$concat "both faces carry it; posted " [$params-of $pone]]]]
+
+  [; ── 27  NO FOCUS STOP IS INERT ─────────────────────────────────────────
+     A ring that offers a stop which does nothing is the inert-but-rendered
+     failure the vocabulary refuses — and the shell had reintroduced it above
+     the vocabulary: the renderer painted facet values, sort options, crumbs
+     and page links as stops from W10, and `activate` handled three kinds.
+     Dozens of stops led nowhere.
+
+     This asserts the RENDERER's half, which is the half a fixture can hold:
+     every stop carries somewhere to go, something to post, or something to
+     type into. The shell's dispatch is checked against the kind list below,
+     so a member added without a handler shows up as a new kind. ]
+  [= $cv   [$get-view "/c/kitchen/cookware"]]
+  [= $clow [$tui:lower [$vtree $cv] [$vctx $cv] {}]]
+  [= $ring [$tui:focusables $clow]]
+  [= $inert [?for [in $f $ring]
+              [where [and [= [$ux:str-or $f@href ""] ""]
+                          [and [= [$ux:str-or $f@verb ""] ""]
+                               [= [$ux:str-or $f@name ""] ""]]]]
+              [yield $f]]]
+  [= $kbox [kk [?splice [?for [in $f $ring]
+                          [yield [k [?attr "v" [$ux:str-or $f@kind ""]]]]]]]]
+  [= $kinds [$distinct [?for [in $x $kbox/*] [yield [$ux:str-or $x@v ""]]]]]
+  [= $unknown [?for [in $k $kinds]
+                [where [not [$ux:has-str ("t:navitem", "t:link", "t:trow", "t:crumb",
+                                          "t:facetval", "t:sortopt", "t:page", "t:step",
+                                          "t:aside", "t:action", "t:submit", "t:quantity",
+                                          "t:input", "t:select", "t:filter") $k]]]
+                [yield $k]]]
+  [= $s27 [$check "27 no focus stop in the terminal ring is inert"
+            [and [$ux:absent $inert] [$ux:absent $unknown]]
+            [$concat [$string [$count $ring]] " stops, "
+                     [$string [$count $kinds]] " kinds, "
+                     [$string [$count $inert]] " inert, "
+                     [$string [$count $unknown]] " with no shell handler"]]]
+
+  [; ── 28  AN UNAVAILABLE ACT SAYS SO, AND SAYS WHY (P0-99) ───────────────
+     The out-of-stock buy control is the clause's ruled live consumer. The
+     control must KEEP ITS PLACE AND ITS LABEL in both faces, be inert, and
+     carry the reason: on the web a real disabled control with the reason
+     text associated, in the terminal an action stop stating available=false
+     with the reason riding it, and in the CONTENT NORMAL FORM both carried
+     verbatim — an inert act whose why one face drops is two stores telling
+     different truths. The SKU is not hand-picked: the first out-of-stock
+     product in the generated catalogue is used, so the step keeps working
+     when the catalogue is regenerated. ]
+  [= $cat  [$cx:parse [$io:read-file "spec/03-approved/xap/demos/oriel/data/catalog.cxd"]]]
+  [= $oos  [?for [in $p $cat//product] [where [= [$ux:str-or $p@stock ""] "0"]] [yield $p]]]
+  [; bound before the attr read — a path step on a CALL RESULT is trap T3 ]
+  [= $ofirst [$first $oos]]
+  [= $osku [$string $ofirst@sku]]
+  [= $ov   [$get-view [$concat "/p/" $osku]]]
+  [= $olow [$tui:lower [$vtree $ov] [$vctx $ov] {}]]
+  [= $oact [?for [in $a $olow//t:action]
+             [where [= [$ux:str-or $a@verb ""] "add-to-basket"]]
+             [yield $a]]]
+  [= $oone [?if [$ux:absent $oact] [then ()] [else [$first $oact]]]]
+  [= $ohtml [$get-html [$concat "/p/" $osku]]]
+  [= $onf   [$cx:canonical [$ux:content-of [$vtree $ov]]]]
+  [= $s28 [$check "28 an unavailable act says so, and says why"
+            [and [$ux:found $oone]
+              [and [= [$ux:str-or $oone@available ""] "false"]
+                [and [= [$ux:str-or $oone@reason ""] "Out of stock"]
+                  [and [$has $ohtml "ux-action-unavailable"]
+                    [and [$has $ohtml "disabled"]
+                      [and [$has $ohtml "Out of stock"]
+                        [$has $onf "available='false' reason='Out of stock'"]]]]]]]
+            [$concat $osku ": the control keeps its place in both faces; "
+                     "the normal form carries available and reason"]]]
+
+  [; ── 29/30  THE VERB-COVERAGE INSTRUMENT (audit H6, W16) ─────────────────
+     Equivalence proves agreement, not completeness (register L5): the product
+     page had no buy control for three waves and every equivalence assertion
+     certified the absence, identically rendered. These two steps are the
+     instrument. 29: every verb a route DECLARES it offers ([offer verb=…] in
+     the composition document) is present as a control on that route, in a
+     state where its subject exists — the walker makes the state (a basket
+     with a line, a placed order) rather than hoping for it. 30: every act
+     verb the FEATURE declares is offered by some route or declared
+     not-offered with a why — an undeclared absence is the three-wave failure
+     class, a declared one is a state the surface can be held to. ]
+  [= $surfdoc [$cx:parse [$io:read-file "spec/03-approved/xap/demos/oriel/surface.cx"]]]
+  [= $surf2   [$first $surfdoc//surface]]
+  [= $featdoc [$cx:parse [$io:read-file "spec/03-approved/xap/demos/oriel/data/oriel.feature.cxd"]]]
+  [= $feat2   [$first $featdoc//feature]]
+
+  [; the walked journey: one fresh visitor, one line in the basket, checkout
+     driven to review, an order placed and its cancel view opened. ]
+  [= $w0   [$post-as "" "add-to-basket" "sku=CW-0001&qty=1&return=/basket"]]
+  [= $sidW [$sid-of $w0]]
+  [; the /p/:sku carrier is a SUBSCRIBABLE product (W25): only there are all
+     three of the route's declared offers — buy, subscribe, review — present
+     at once, which is the state the walker exists to make. ]
+  [= $subp0  [?for [in $p $cat//product]
+               [where [= [$ux:str-or $p@subscribable "false"] "true"]] [yield $p]]]
+  [= $subp   [$first $subp0]]
+  [= $subsku [$string $subp@sku]]
+  [= $wbrowse [$vtree [$get-view "/c/kitchen/cookware"]]]
+  [= $wsearch [$vtree [$get-view "/search?q=Brack"]]]
+  [= $wprod   [$vtree [$get-view [$concat "/p/" $subsku]]]]
+  [= $wbasket [$vtree [$get-view-as $sidW "/basket"]]]
+  [; the aside fragment (W24) is walked WHILE the line exists — the commit at
+     the end of this journey empties the basket, and an empty aside offers
+     nothing to cover. ]
+  [= $waside  [$vtree [$get-view-as $sidW "/basket/aside?return=/basket"]]]
+  [= $wempty  [$vtree [$get-view-as $sidW "/basket/empty"]]]
+  [= $wca [$vtree [$get-view-as $sidW "/checkout/address"]]]
+  [= $_w1 [$post-as $sidW "set-address" "name=Ada+Lovelace&line1=12+Dover+Street&city=London&postcode=W1S+4LL&country=United+Kingdom"]]
+  [= $wcs [$vtree [$get-view-as $sidW "/checkout/shipping"]]]
+  [= $_w2 [$post-as $sidW "choose-shipping" "code=express"]]
+  [= $wcp [$vtree [$get-view-as $sidW "/checkout/payment"]]]
+  [= $_w3 [$post-as $sidW "choose-payment" "code=card"]]
+  [= $wcr [$vtree [$get-view-as $sidW "/checkout/review"]]]
+  [= $wplaced [$post-raw $sidW "place-order" "" false]]
+  [= $woid  [$order-id-of $wplaced]]
+  [= $worder  [$vtree [$get-view-as $sidW [$concat "/orders/" $woid]]]]
+  [= $wcancel [$vtree [$get-view-as $sidW [$concat "/orders/" $woid "/cancel"]]]]
+  [; W25 carriers: an ACTIVE subscription, so /account offers change and
+     cancel, and the stop-confirmation page for it. ]
+  [= $_ws [$post-as $sidW "subscribe" [$concat "sku=" $subsku "&interval=week&qty=1&starts=&return=/account"]]]
+  [= $wacct [$vtree [$get-view-as $sidW "/account"]]]
+  [= $wsubid [?let [= $as [?for [in $a $wacct//ux:action]
+                            [where [= [$ux:str-or $a@verb ""] "cancel-subscription"]] [yield $a]]]
+               [?if [$ux:absent $as] [then ""]
+                 [else [?let [= $a0 [$first $as]]
+                         [$strings:replace [$strings:replace [$ux:str-or $a0@confirm-href ""] "/subscriptions/" ""] "/cancel" ""]]]]]]
+  [= $wsubcxl [$vtree [$get-view-as $sidW [$concat "/subscriptions/" $wsubid "/cancel"]]]]
+
+  [; one carrier per offering route; the descendant scans in control-verbs see
+     through it, so a multi-page route (checkout) is the union of its steps. ]
+  [= $walk [wk
+    [w r="/c/:dept/:cat"       $wbrowse]
+    [w r="/search"             $wsearch]
+    [w r="/p/:sku"             $wprod]
+    [w r="/basket"             $wbasket]
+    [w r="/basket/aside"       $waside]
+    [w r="/basket/empty"       $wempty]
+    [w r="/checkout/:step"     $wca $wcs $wcp $wcr]
+    [w r="/orders/:id"         $worder]
+    [w r="/orders/:id/cancel"  $wcancel]
+    [w r="/account"                  $wacct]
+    [w r="/subscriptions/:id/cancel" $wsubcxl]]]
+
+  [= $covbox [ux-refusals
+    [?for [in $r $surf2//route]
+      [where [$ux:found $r/offer]]
+      [yield [?let
+        [= $rp     [$string $r@path]]
+        [= $offers [?for [in $o $r/offer] [yield [$string $o@verb]]]]
+        [= $pages  [?for [in $w $walk/*] [where [= [$string $w@r] $rp]] [yield $w]]]
+        [?if [$ux:absent $pages]
+          [then ([ux-refusal code=ux-route-unwalked path=$rp])]
+          [else [$ux:verbs-uncovered $offers [$first $pages]]]]]]]]]
+  [= $cov $covbox//ux-refusal]
+  [= $nroutes [$count [?for [in $r $surf2//route] [where [$ux:found $r/offer]] [yield $r]]]]
+  [= $s29 [$check "29 every declared offer is a control on its route"
+            [$ux:absent $cov]
+            [$concat [$string $nroutes] " offering routes walked into their states; "
+                     [$string [$count $cov]] " uncovered"]]]
+
+  [= $alloffers [?for [in $o $surf2//offer] [yield [$string $o@verb]]]]
+  [= $notoff    [?for [in $n $surf2//not-offered] [yield [$string $n@verb]]]]
+  [= $unacc [$ux:verbs-unaccounted $feat2 $alloffers $notoff]]
+  [= $s30 [$check "30 every invokable verb is offered somewhere or declares why not"
+            [$ux:absent $unacc]
+            [$concat [$string [$count [$ux:act-verbs $feat2]]] " act verbs; "
+                     [$string [$count [$distinct $alloffers]]] " offered, "
+                     [$string [$count $notoff]] " declared not offered with a why; "
+                     [$string [$count $unacc]] " unaccounted"]]]
+
+  [; ── 31/32/33  THE CUSTOMER'S OWN WALK (W22, audit I1) ───────────────────
+     Every earlier step asserts states and coverage; none asserted JOURNEYS,
+     which is how a checkout that never advanced past the address, a variants
+     list of dead links, and refusals silently dropped on the plain wire all
+     rode thirty green steps (audit F1/F4/F3). These three walk like a
+     customer arrives: follow the landing, click the option, read the page
+     the refusal left you on. ]
+
+  [; 31 — setting the address LANDS ON SHIPPING, carrying its acknowledgement,
+     and coming back to the step reads the saved address back into the form. ]
+  [= $j0   [$post-as "" "add-to-basket" "sku=CW-0001&qty=1&return=/p/CW-0001"]]
+  [= $sidJ [$sid-of $j0]]
+  [= $jaddr [$post-raw $sidJ "set-address"
+              "return=%2Fcheckout%2Fshipping&name=Ada+Lovelace&line1=12+Dover+Street&line2=&city=London&region=&postcode=W1S+4LL&country=United+Kingdom" false]]
+  [= $jloc  [?let [= $hs [?for [in $h $jaddr//header]
+                           [where [= [$lower [$string $h@name]] "location"]]
+                           [yield [$string $h@value]]]]
+              [?if [$ux:absent $hs] [then ""] [else [$first $hs]]]]]
+  [= $jship [$get-as $sidJ "/checkout/shipping"]]
+  [= $jback [$get-as $sidJ "/checkout/address"]]
+  [= $s31 [$check "31 saving the address lands on shipping, says so, and reads back"
+            [and [= $jloc "/checkout/shipping"]
+              [and [$has $jship "Address saved."]
+                [$has $jback "value=\"Ada Lovelace\""]]]
+            [$concat "set-address 303 " $jloc "; the landing acknowledges; "
+                     "the revisited form holds what was saved"]]]
+
+  [; 32 — a variant IS a page (P0-87 as behavior, not comment): the first few
+     variant-bearing products' option links resolve to configured pages that
+     carry the option's own price and a buy control posting the variant sku;
+     an unknown sku answers 404, not a polite 200. ]
+  [= $vprods [?for [in $p $cat//product] [where [$ux:found $p//variant]] [yield $p]]]
+  [= $vsample [?for [in $i [$range 1 5]] [yield [$nth $vprods $i]]]]
+  [= $vbad [?for [in $pp $vsample]
+             [yield [?for [in $v $pp//variant]
+                      [= $vsku [$string $v@sku]]
+                      [= $vv [$get-view [$concat "/p/" $vsku]]]
+                      [= $vt [$vtree $vv]]
+                      [= $vlow [$tui:lower $vt [$vctx $vv] {}]]
+                      [= $vacts [?for [in $a $vlow//t:action]
+                                  [where [= [$ux:str-or $a@verb ""] "add-to-basket"]]
+                                  [yield $a]]]
+                      [where [or [$ux:absent $vacts]
+                                 [not [$has [$params-of [$first $vacts]] [$concat "sku=" $vsku]]]]]
+                      [yield [bad [?attr "sku" $vsku]]]]]]]
+  [= $vbox [vb [?splice $vbad]]]
+  [= $vdead [?for [in $b $vbox//bad] [yield $b]]]
+  [= $vgone [$get-raw "" "/p/ZZ-9999"]]
+  [= $s32 [$check "32 every option link is a page of its own, and a wrong sku is a 404"
+            [and [$ux:absent $vdead] [= [$status-of $vgone] "404"]]
+            [$concat [$string [$count $vsample]] " variant-bearing products walked; "
+                     [$string [$count $vdead]] " dead or mis-posting options; unknown sku answers "
+                     [$status-of $vgone]]]]
+
+  [; 33 — a refusal on the PLAIN wire is visible where the customer lands:
+     a stale content address refuses, and the landing page says so (letter c —
+     the degraded wire used to drop the message on the floor). ]
+  [= $r0   [$post-as "" "add-to-basket" "sku=CW-0002&qty=1&return=/p/CW-0002"]]
+  [= $sidR [$sid-of $r0]]
+  [= $rok  [$get-as $sidR "/p/CW-0002"]]
+  [= $_r1  [$post-as $sidR "add-to-basket"
+             "sku=CW-0003&qty=1&rendered-at=sha2-256:0000000000000000000000000000000000000000000000000000000000000000&return=/p/CW-0003"]]
+  [= $rref [$get-as $sidR "/p/CW-0003"]]
+  [= $s33 [$check "33 a plain-wire refusal lands with its reason visible"
+            [and [$has $rok "Added —"]
+              [and [$has $rref "changed while you were looking"]
+                [not [$has $rref "Added —"]]]]
+            "the acknowledgement rides the landing, and so does the refusal — nothing drops on the degraded wire"]]
+
+  [; 34 — "two of them" (W23 letter (i), F10 closed): the product page's buy
+     act carries a FIELD-MODE quantity — verb-less, bounded by real stock;
+     step 5 already asserts all three faces state it identically — and
+     posting the act's own form with qty=2 puts TWO in the basket. ]
+  [= $q0   [$get-view "/p/CW-0001"]]
+  [= $qt   [$vtree $q0]]
+  [= $qs   [?for [in $q $qt//ux:quantity] [where [not [$exists $q@verb]]] [yield $q]]]
+  [= $q1   [?if [$ux:found $qs] [then [$first $qs]] [else [x]]]]
+  [= $qmin [$ux:str-or $q1@min "0"]]
+  [= $qmax [$ux:str-or $q1@max ""]]
+  [= $qok  [and [$ux:found $qs] [and [= $qmin "1"] [not [= $qmax ""]]]]]
+  [= $q2   [$post-as "" "add-to-basket" "sku=CW-0001&qty=2&return=/p/CW-0001"]]
+  [= $sidQ [$sid-of $q2]]
+  [= $qhome [$get-as $sidQ "/"]]
+  [= $s34 [$check "34 the product page says two of them, and the basket holds two"
+            [and $qok [$has $qhome "2 items"]]
+            [$concat "field-mode quantity min=" $qmin " max=" $qmax
+                     "; qty=2 posted through the act's own form; the badge counts 2"]]]
+
+  [; 35 — LIVENESS (W24, P0-44): a second tab hears the basket move. The
+     "second tab" is this harness holding the visitor's own /stream open;
+     the "first tab" adds over the plain wire. The event arrives NAMED and
+     carrying the badge's new words — a push, not a poll: nothing here
+     re-requests anything. The select bounds the wait so a dead feed FAILS
+     instead of hanging the harness. ]
+  [= $l0   [$post-as "" "add-to-basket" "sku=CW-0002&qty=1&return=/p/CW-0002"]]
+  [= $sidL [$sid-of $l0]]
+  [= $sse  [$http:sse-connect [$concat [$base] "/stream"]
+             {headers: {Cookie: [$concat "__Host-oriel-sid=" $sidL]}, reconnect: false}]]
+  [; [?receive] is the ruled consumption (U1.8a): the sse handle satisfies
+     the subscription contract, one bounded batch per wait, deadline-guarded
+     so a dead feed FAILS the step instead of hanging the harness. ]
+  [= $g0   [?receive from=$sse max=1 deadline=5000]]
+  [= $_l2  [$post-as $sidL "add-to-basket" "sku=CW-0003&qty=1&return=/p/CW-0003"]]
+  [= $evs  [?receive from=$sse max=1 deadline=5000]]
+  [= $ev   [?if [$ux:found $evs] [then [$first $evs]] [else [no-event]]]]
+  [= $s35 [$check "35 a second tab hears the basket move — pushed, not polled"
+            [and [= [$ux:str-or $ev@event ""] "basket-changed"]
+                 [$has [$ux:str-or $ev@data ""] "2 items"]]
+            [$concat "the visitor's stream pushed " [$ux:str-or $ev@event "(nothing)"]
+                     " carrying the badge's new words — no reload, no poll"]]]
+
+  [; ── 36/37/38  AFTER THE SALE (W25, rulings R8.11 + 4a + 5b) ─────────────
+
+     36 — the recurring intent, whole: subscribe in the customer's own words,
+     the account states it, changing it changes it, stopping confirms at its
+     own URL and then it is stopped — and stopping it twice is refused with
+     the reason on the landing. ]
+  [= $u0   [$post-as "" "subscribe" [$concat "sku=" $subsku "&interval=week&qty=2&starts=&return=/account"]]]
+  [= $sidU [$sid-of $u0]]
+  [= $ua1  [$get-as $sidU "/account"]]
+  [; extracted by CHARACTER search, not by regex spans — re2 reports BYTE
+     offsets and the page holds multibyte glyphs before the href, so a
+     byte-addressed slice lands mid-id. ]
+  [= $ui0  [$strings:find $ua1 "/subscriptions/SB-"]]
+  [= $urest [?if [not [$present $ui0]] [then ""]
+              [else [$strings:slice $ua1 [+ $ui0 15] [$strings:length $ua1]]]]]
+  [= $uj0  [$strings:find $urest "/cancel"]]
+  [= $uid  [?if [or [not [$present $ui0]] [not [$present $uj0]]] [then ""] [else [$strings:slice $urest 1 [- $uj0 1]]]]]
+  [= $_u2  [$post-as $sidU "change-subscription" [$concat "id=" $uid "&interval=month&qty=3&return=/account"]]]
+  [= $ua2  [$get-as $sidU "/account"]]
+  [= $uc   [$get-as $sidU [$concat "/subscriptions/" $uid "/cancel"]]]
+  [= $_u3  [$post-as $sidU "cancel-subscription" [$concat "id=" $uid "&return=/account"]]]
+  [= $ua3  [$get-as $sidU "/account"]]
+  [= $_u4  [$post-as $sidU "cancel-subscription" [$concat "id=" $uid "&return=/account"]]]
+  [= $ua4  [$get-as $sidU "/account"]]
+  [= $s36 [$check "36 a subscription is set up, restated, changed, and stopped with a confirm"
+            [and [$has $ua1 "Every week"]
+              [and [$has $ua2 "Every month"]
+                [and [$has $uc "Stop "]
+                  [and [$has $ua3 "cancelled"] [$has $ua4 "already stopped"]]]]]
+            [$concat $uid ": week, then month, then stopped at its own URL; stopping twice refused with the reason visible"]]]
+
+  [; 37 — a return names what was bought (the ruled rule, both polarities):
+     the right sku at the right quantity is received and listed; a sku the
+     order never held, and a quantity it never reached, are refused with the
+     reason on the landing. Rides the walker's own placed order. ]
+  [= $_r1  [$post-as $sidW "request-return" [$concat "order-id=" $woid "&sku=CW-0001&qty=1&reason=Too+small+for+the+hob&return=/account"]]]
+  [= $ra1  [$get-as $sidW "/account"]]
+  [= $_r2  [$post-as $sidW "request-return" [$concat "order-id=" $woid "&sku=ZZ-9999&qty=1&reason=x&return=/account"]]]
+  [= $ra2  [$get-as $sidW "/account"]]
+  [= $_r3  [$post-as $sidW "request-return" [$concat "order-id=" $woid "&sku=CW-0001&qty=9&reason=x&return=/account"]]]
+  [= $ra3  [$get-as $sidW "/account"]]
+  [= $s37 [$check "37 a return names what was bought — and only what was bought"
+            [and [$has $ra1 "Too small for the hob"]
+              [and [$has $ra1 "received"]
+                [and [$has $ra2 "what was actually bought"] [$has $ra3 "more than arrived"]]]]
+            "the honest return is listed with its status; the wrong sku and the impossible quantity are both refused with their reasons visible"]]
+
+  [; 38 — the 5b choreography, proven by visibility: the product page folds
+     ONLY approved reviews, so the review appearing proves BOTH events exist —
+     the visitor's submit and the auto-approve policy's second event. The
+     rating outside one-to-five is refused with the reason visible. ]
+  [= $v0   [$post-as "" "write-review" [$concat "sku=" $subsku "&rating=5&title=Exactly+as+promised&body=Would+buy+again+without+thinking.&return=/p/" $subsku]]]
+  [= $sidV [$sid-of $v0]]
+  [= $vp1  [$get-as $sidV [$concat "/p/" $subsku]]]
+  [= $_v2  [$post-as $sidV "write-review" [$concat "sku=" $subsku "&rating=9&title=x&body=y&return=/p/" $subsku]]]
+  [= $vp2  [$get-as $sidV [$concat "/p/" $subsku]]]
+  [= $s38 [$check "38 a review is submitted, approved by the policy on the record, and shown"
+            [and [$has $vp1 "Exactly as promised"]
+              [and [$has $vp1 "A customer"] [$has $vp2 "one to five"]]]
+            "visible = submitted AND approved (the page folds only approved reviews); a nine-star rating is refused with the reason visible"]]
+
+  [; ── 39..45  THE STUDIO (W26, #884 — the ST-8a acceptance lines, driven) ──
+
+     39 — gating (P0-109 / §6.2 / §6.5): a visitor gets no stamps and no
+     toggle; the wire refuses a visitor's layout command at the PEP; the
+     wrong key refuses at the door with the reason on the landing; the right
+     key remints the session (P0-48) into edit mode — stamps, boot data and
+     the studio asset all present, none of them on the normal page. ]
+  [= $anon-home [$get-html "/"]]
+  [= $g0   [$post-raw "" "ux-move" "id=depts&parent=&before=hero" false]]
+  [= $ekey  [?else [$env:var "CX_UX_EDIT_KEY"] ""]]
+  [= $ekey2 [?else [$env:var "CX_UX_EDIT_KEY2"] ""]]
+  [= $w0   [$post-as "" "edit-attach" "key=not-the-key"]]
+  [= $sidW0 [$sid-of $w0]]
+  [= $wacct [$get-as $sidW0 "/account"]]
+  [= $ea   [$post-as "" "edit-attach" [$concat "key=" $ekey]]]
+  [= $sidE [$sid-of $ea]]
+  [= $ehome [$get-as $sidE "/?edit=1"]]
+  [= $s39 [$check "39 the studio door: hidden toggle, PEP refusal, key gate, reminted editor"
+            [and [not [$has $anon-home "data-cx-sel"]]
+              [and [not [$has $anon-home "Edit this page"]]
+                [and [= [$status-of $g0] "403"]
+                  [and [$has $wacct "not the editor key"]
+                    [and [$has $ehome "data-cx-edit=\"1\""]
+                      [and [$has $ehome "data-cx-sel=\"[placed hero]\""]
+                        [and [$has $ehome "studio.js"]
+                             [not [$has $anon-home "studio.js"]]]]]]]]]
+            "no stamps, toggle or studio asset for a visitor; ux-move 403 at the PEP; the wrong key refused with its reason on the landing; the right key reminted into edit mode with stamps + the pinned studio asset"]]
+
+  [; 40 — LIVENESS (the ST-8a line): a SECOND attached client — the same
+     /stream carriage both faces ride — hears the commit as a push, and the
+     re-read arrangement moved. The fragment endpoint the web listener
+     refetches serves the same new arrangement. ]
+  [= $c0r  [$get-raw "" "/"]]
+  [= $sidC [$sid-of $c0r]]
+  [= $sseC [$http:sse-connect [$concat [$base] "/stream"]
+             {headers: {Cookie: [$concat "__Host-oriel-sid=" $sidC]}, reconnect: false}]]
+  [= $gr0  [?receive from=$sseC max=1 deadline=5000]]
+  [= $mv   [$post-raw $sidE "ux-move" "id=depts&parent=&before=hero" false]]
+  [= $evC  [?receive from=$sseC max=1 deadline=5000]]
+  [= $ev40 [?if [$ux:found $evC] [then [$first $evC]] [else [no-event]]]]
+  [= $home40 [$get-html "/"]]
+  [= $frag40 [$get-as $sidC "/home/body?return=%2F"]]
+  [= $s40 [$check "40 a committed move re-renders every attached client — pushed, not polled"
+            [and [= [$status-of $mv] "200"]
+              [and [$has [$body-of $mv] "committed sha2-256:"]
+                [and [= [$ux:str-or $ev40@event ""] "layout-changed"]
+                  [and [$has [$ux:str-or $ev40@data ""] "sha2-256:"]
+                    [and [$before-in $home40 "[path /home/depts]" "[path /home/hero]"]
+                         [$before-in $frag40 "[path /home/depts]" "[path /home/hero]"]]]]]]
+            "the commit answered its doc address, a second visitor's stream pushed layout-changed carrying it, and both the page and the listener's refetch fragment render the moved arrangement"]]
+
+  [; 41 — both faces render the committed arrangement: the three-way
+     equivalence, taken on the LIVE post-commit state. ]
+  [= $s41 [$equivalence "41 both faces render the committed arrangement" "/"]]
+
+  [; 42 — place/remove complete the vocabulary (P0-105/P0-106), with the
+     ruled refusal family visible on the wire. ]
+  [= $pl  [$post-raw $sidE "ux-place" "id=promo&component=promo&parent=&before=featured" false]]
+  [= $pl2 [$post-raw $sidE "ux-place" "id=promo&component=promo&parent=&before=" false]]
+  [= $unk [$post-raw $sidE "ux-place" "id=x9&component=nonesuch&parent=&before=" false]]
+  [= $home42 [$get-html "/"]]
+  [= $rm  [$post-raw $sidE "ux-remove" "id=promo" false]]
+  [= $rm2 [$post-raw $sidE "ux-remove" "id=promo" false]]
+  [= $home42b [$get-html "/"]]
+  [= $s42 [$check "42 place and remove, with every refusal class refusing by name"
+            [and [= [$status-of $pl] "200"]
+              [and [and [= [$status-of $pl2] "409"] [$has [$body-of $pl2] "ux-layout-id-collision"]]
+                [and [$has [$body-of $unk] "ux-layout-unknown-component"]
+                  [and [$has $home42 "A note from ORIEL"]
+                    [and [= [$status-of $rm] "200"]
+                      [and [$has [$body-of $rm2] "ux-layout-address-miss"]
+                           [not [$has $home42b "A note from ORIEL"]]]]]]]]
+            "a placed element appears for an anonymous visitor and disappears on remove; the colliding id, the unresolvable component and the second remove each refused 409 with the ruled code"]]
+
+  [; 43 — set-hint lands at the SURFACE level (P0-107): the grid tightens,
+     provenance flips platform→surface with the prior value stamped, and
+     clearing returns to the inherited resolution. ]
+  [= $sh   [$post-raw $sidE "ux-set-hint" "id=depts&hint=density&value=compact" false]]
+  [= $eh43 [$get-as $sidE "/?edit=1"]]
+  [= $sh2  [$post-raw $sidE "ux-set-hint" "id=depts&hint=density&value=" false]]
+  [= $eh43b [$get-as $sidE "/?edit=1"]]
+  [= $s43 [$check "43 a hint writes at the surface level, shows its provenance, and clears"
+            [and [= [$status-of $sh] "200"]
+              [and [$has $eh43 "density:surface:compact"]
+                [and [$has $eh43 "ux-grid-compact"]
+                  [and [$has $eh43b "density:platform:"]
+                       [not [$has $eh43b "ux-grid-compact"]]]]]]
+            "override-here wrote at the surface (provenance density:surface:compact, the grid compact); the clear returned to density:platform and the default"]]
+
+  [; 44 — wrap, and the RULED inverse batch (P0-108: move the child back
+     before the wrapper, THEN remove the empty wrapper — one P0-27 batch)
+     restores the document BYTE-IDENTICALLY: the commit acks carry the
+     folded document's content address, so equality is one string compare. ]
+  [= $wr [$post-raw $sidE "ux-wrap" "id=hero&wrapper=g1&component=group" false]]
+  [= $ub [$post-raw $sidE "ux-batch"
+           [$concat "commands="
+             [$url:encode "[ux:commands [ux:move id=\"hero\" parent=\"\" before=\"g1\"] [ux:remove id=\"g1\"]]"]]
+           false]]
+  [= $s44 [$check "44 wrap, undone by the ruled inverse batch, restores byte-identical bytes"
+            [and [= [$status-of $wr] "200"]
+              [and [= [$status-of $ub] "200"]
+                [and [$has [$body-of $wr] "committed sha2-256:"]
+                     [= [$body-of $ub] [$body-of $sh2]]]]]
+            [$concat "the undo batch's committed doc address equals the pre-wrap address exactly: " [$body-of $ub]]]]
+
+  [; 45 — THE LENS ACCEPTANCE (P0-26/P0-29, end-to-end): an editor under a
+     reduced projection sees a redacted placeholder (address kept, content
+     never computed — the page's ONE depiction is gone from their view),
+     edits what they see, and the withheld element SURVIVES with its content
+     for everyone else. ]
+  [= $ra   [$post-as "" "edit-attach" [$concat "key=" $ekey2]]]
+  [= $sidR [$sid-of $ra]]
+  [= $rview [$get-as $sidR "/?edit=1"]]
+  [= $mv45 [$post-raw $sidR "ux-move" "id=hero&parent=&before=depts" false]]
+  [= $pub45 [$get-html "/"]]
+  [= $s45 [$check "45 a reduced editor edits what they see; withheld elements survive untouched"
+            [and [not [$has $rview "ux-media"]]
+              [and [$has $rview "data-cx-sel=\"[placed featured]\""]
+                [and [= [$status-of $mv45] "200"]
+                  [and [$has $pub45 "ux-media"]
+                    [and [$has $pub45 "[path /home/featured]"]
+                         [$before-in $pub45 "[path /home/hero]" "[path /home/depts]"]]]]]]
+            "the reduced view withheld the featured card's content (no depiction, address kept and selectable); their move applied against the FULL document and the featured element survived, content intact, for an anonymous visitor"]]
+
+  [; 46 — SPANS ARE SURFACE DATA (owner review): the home region grids
+     (data-cx-arranged) for every visitor; a span hint — what the studio's
+     mouse-resize gesture commits — realizes as data-cx-span on the placed
+     element, and clearing it returns to full width. The terminal face is
+     untouched by construction (the entries ride the render context it never
+     reads), which step 41's equivalence already proved on this route. ]
+  [= $sp0 [$post-raw $sidE "ux-set-hint" "id=featured&hint=span&value=6" false]]
+  [= $hs46 [$get-html "/"]]
+  [= $sp1 [$post-raw $sidE "ux-set-hint" "id=featured&hint=span&value=" false]]
+  [= $hs46b [$get-html "/"]]
+  [= $s46 [$check "46 the arranged grid: a resize commit realizes as a span, for everyone"
+            [and [= [$status-of $sp0] "200"]
+              [and [$has $hs46 "data-cx-arranged=\"1\""]
+                [and [$has $hs46 "data-cx-span=\"6\""]
+                  [and [= [$status-of $sp1] "200"]
+                       [; scoped to THIS element's width, not to the page: the shell
+                          now carries its own default widths (the search beside the
+                          menu, DS-18a), so a page-wide "no span anywhere" assertion
+                          was only ever true by accident. ]
+                       [not [$has $hs46b "data-cx-span=\"6\""]]]]]]
+            "span 6 rendered on the anonymous page inside the arranged grid; the clear returned that element to full width"]]
+
+  [; 47 — CONTENT PARAMS (P0-111/DS-5): the hero's words are editable data —
+     a set-param renders for every visitor; an UNDECLARED param refuses (the
+     registry is the closed editing surface); clearing returns the default. ]
+  [= $pm1 [$post-raw $sidE "ux-set-param" "id=hero&param=heading&value=Made+for+the+drive+lane" false]]
+  [= $hp47 [$get-html "/"]]
+  [= $pm2 [$post-raw $sidE "ux-set-param" "id=hero&param=nonesuch&value=x" false]]
+  [= $pm3 [$post-raw $sidE "ux-set-param" "id=hero&param=heading&value=" false]]
+  [= $hp47b [$get-html "/"]]
+  [= $s47 [$check "47 content params: editable words, closed to the registry, default on clear"
+            [and [= [$status-of $pm1] "200"]
+              [and [$has $hp47 "Made for the drive lane"]
+                [and [and [= [$status-of $pm2] "409"] [$has [$body-of $pm2] "ux-layout-unknown-param"]]
+                  [and [= [$status-of $pm3] "200"]
+                       [$has $hp47b "Everyday things, made properly."]]]]]
+            "the hero spoke the editor's words for an anonymous visitor; the undeclared param refused by name; the clear restored the registry default"]]
+
+  [; 48 — the SHELL is arrangement data (DS-1/DS-3/DS-12b): a menu item is
+     placed and named by commands; the search moves into the TOP AREA beside
+     the menu (its own shell-root slot — the nav's list holds menu items and
+     REFUSES anything else by name, P0-122, which is the defect the owner
+     found by placing a search box in the menu); the nav takes a side
+     orientation that renders store-wide; the load-bearing badge refuses to
+     move (its address is every buy control's affects target). ]
+  [= $sh1 [$post-raw $sidE "ux-place" "id=nl-sale&component=nav-link&parent=nav&before=nl-account" false]]
+  [= $sh2 [$post-raw $sidE "ux-set-param" "id=nl-sale&param=label&value=Sale" false]]
+  [= $shx [$post-raw $sidE "ux-place" "id=s-bad&component=search&parent=nav&before=nl-brand" false]]
+  [= $sh3 [$post-raw $sidE "ux-move" "id=search&parent=&before=nav" false]]
+  [= $sh4 [$post-raw $sidE "ux-set-hint" "id=nav&hint=orientation&value=side" false]]
+  [= $sh5 [$post-raw $sidE "ux-move" "id=basket&parent=&before=" false]]
+  [= $hs48 [$get-html "/orders"]]
+  [= $s48 [$check "48 the shell is data: items place, the search takes the top slot, the nav goes sideways, bad targets refuse"
+            [and [= [$status-of $sh1] "200"]
+              [and [$has $hs48 ">Sale<"]
+                [and [and [= [$status-of $shx] "409"] [$has [$body-of $shx] "ux-layout-not-accepted"]]
+                  [and [and [= [$status-of $sh3] "200"]
+                            [$before-in $hs48 "[path /shell/search]" "[path /shell/nav]"]]
+                    [and [$has $hs48 "data-cx-var-orientation=\"side\""]
+                      [and [= [$status-of $sh5] "409"]
+                           [$has [$body-of $sh5] "ux-layout-fixed"]]]]]]]
+            "a placed+renamed menu item and the side rail render on ANOTHER route; the search sits above the rail in its own slot; a search INTO the menu list refused as not-accepted; moving the badge refused as fixed chrome"]]
+  [; put the shell back so later instruments in this lane walk the stock chrome ]
+  [= $_r48 [$post-raw $sidE "ux-batch"
+             [$concat "commands=" [$url:encode "[ux:commands [ux:remove id=nl-sale] [ux:set-hint id=nav hint=orientation value=\"\"]]"]]
+             false]]
+
+  [; 49 — the THEME WIRE (P0-112/DS-4): a color commits as one journaled theme
+     write and the served stylesheet wears it; an unsafe value and an unknown
+     token name refuse; the clear is another write (the journal is the only
+     history). ]
+  [= $th1 [$post-raw $sidE "ux-set-theme"
+            [$concat "tokens=" [$url:encode "[ux:tokens [token name=\"light:accent\" value=\"#7c3aed\"]]"]] false]]
+  [= $css49 [$get-html "/static/ux.css"]]
+  [= $th2 [$post-raw $sidE "ux-set-theme"
+            [$concat "tokens=" [$url:encode "[ux:tokens [token name=\"light:accent\" value=\"red;} body{display:none\"]]"]] false]]
+  [= $th3 [$post-raw $sidE "ux-set-theme"
+            [$concat "tokens=" [$url:encode "[ux:tokens [token name=\"nonesuch\" value=\"#111111\"]]"]] false]]
+  [= $th4 [$post-raw $sidE "ux-set-theme"
+            [$concat "tokens=" [$url:encode "[ux:tokens [token name=\"light:accent\" value=\"#1a4f8a\"]]"]] false]]
+  [= $s49 [$check "49 the theme wire: a color commits and the stylesheet wears it; unsafe and unknown refuse"
+            [and [= [$status-of $th1] "200"]
+              [and [$has $css49 "--cx-accent:#7c3aed"]
+                [and [= [$status-of $th2] "409"]
+                  [and [= [$status-of $th3] "409"]
+                       [= [$status-of $th4] "200"]]]]]
+            "committed accent worn by /static/ux.css; the CSS-injection value and the unknown token name both refused; restored by a second journaled write"]]
+
+  [; 50 — A SECOND ROUTE IS ARRANGEMENT DATA (P0-116/P0-117): the category
+     page's own parts (crumbs, head, facets, sort, results, pager) are placed
+     elements — selectable, reorderable, removable, variant-bearing — and the
+     conversion is TREE-PRESERVING, which steps 3 and 4's equivalence already
+     assert on this very route. Commands name their document by the id they
+     address; a home id and a browse id never collide. ]
+  [= $bcat "/c/kitchen/cookware"]
+  [= $bedit [$get-as $sidE [$concat $bcat "?edit=1"]]]
+  [= $b1 [$post-raw $sidE "ux-move" "id=narrow&parent=&before=pages&where=browse" false]]
+  [= $hb50 [$get-html $bcat]]
+  [= $b2 [$post-raw $sidE "ux-set-hint" "id=results&hint=density&value=compact&where=browse" false]]
+  [= $hb50b [$get-html $bcat]]
+  [= $b3 [$post-raw $sidE "ux-remove" "id=narrow&where=browse" false]]
+  [= $hb50c [$get-html $bcat]]
+  [= $hhome50 [$get-html "/"]]
+  [= $s50 [$check "50 a second route is arrangement data — its parts move, restyle and go away"
+            [and [$has $bedit "data-cx-sel=\"[placed results]\""]
+              [and [$has $bedit "density:comfortable|compact:"]
+                [and [and [= [$status-of $b1] "200"]
+                          [$before-in $hb50 "data-cx-panel=\"results\"" "data-cx-panel=\"narrow\""]]
+                  [and [and [= [$status-of $b2] "200"] [$has $hb50b "ux-grid-compact"]]
+                    [and [and [= [$status-of $b3] "200"] [not [$has $hb50c "data-cx-panel=\"narrow\""]]]
+                         [$has $hhome50 "Everyday things, made properly."]]]]]]
+            "the category page's facet rail moved below the results, its grid went compact, then the rail was removed — and the home arrangement was untouched throughout"]]
+  [; restore the browse baseline so later instruments walk the stock page ]
+  [= $_r50 [$post-raw $sidE "ux-batch"
+             [$concat "commands="
+               [$url:encode "[ux:commands [ux:place id=\"narrow\" component=\"facets\" parent=\"\" before=\"sort\"] [ux:set-hint id=\"results\" hint=\"density\" value=\"\"]]"]
+               "&where=browse"]
+             false]]
+
+  [; 51 — A THIRD ROUTE, and the KIT (P0-116/P0-117/P0-121): the product
+     page's blocks are placed elements (each NAMED, so an optional block
+     cannot shift its neighbours), and the arrangement reorders and removes
+     them; a kit member placed on the home page carries its parameterized
+     content and its closed style axes into the anonymous visitor's render. ]
+  [= $pedit [$get-as $sidE "/p/CW-0001?edit=1"]]
+  [= $k1 [$post-raw $sidE "ux-move" "id=p-reviews&parent=&before=p-specs&where=product" false]]
+  [= $hp51 [$get-html "/p/CW-0001"]]
+  [= $k2 [$post-raw $sidE "ux-remove" "id=p-options&where=product" false]]
+  [= $hp51b [$get-html "/p/CW-0001"]]
+  [= $k3 [$post-raw $sidE "ux-place" "id=k-hero&component=hero-split&parent=&before=hero&where=home" false]]
+  [= $k4 [$post-raw $sidE "ux-set-param" "id=k-hero&param=heading&value=Built+by+the+drive+lane&where=home" false]]
+  [= $k5 [$post-raw $sidE "ux-set-hint" "id=k-hero&hint=media&value=left&where=home" false]]
+  [= $k6 [$post-raw $sidE "ux-place" "id=k-cols&component=columns&parent=&before=depts&where=home" false]]
+  [= $k7 [$post-raw $sidE "ux-set-hint" "id=k-cols&hint=cols&value=3&where=home" false]]
+  [= $k8 [$post-raw $sidE "ux-place" "id=k-f1&component=feature&parent=k-cols&before=&where=home" false]]
+  [= $k9 [$post-raw $sidE "ux-place" "id=k-bad&component=feature&parent=nav&before=&where=home" false]]
+  [= $hk51 [$get-html "/"]]
+  [= $s51 [$check "51 a third route arranges, and the kit composes a page for everyone"
+            [and [$has $pedit "data-cx-sel=\"[placed p-lead]\""]
+              [and [and [= [$status-of $k1] "200"]
+                        [$before-in $hp51 "What customers said" "Specifications"]]
+                [and [and [= [$status-of $k2] "200"] [not [$has $hp51b ">Options<"]]]
+                  [and [$has $hk51 "data-cx-kit=\"hero-split\""]
+                    [and [$has $hk51 "Built by the drive lane"]
+                      [and [$has $hk51 "data-cx-var-media=\"left\""]
+                        [and [$has $hk51 "data-cx-var-cols=\"3\""]
+                          [and [$has $hk51 "data-cx-kit=\"feature\""]
+                            [and [= [$status-of $k9] "409"]
+                                 [$has [$body-of $k9] "ux-layout-not-accepted"]]]]]]]]]]
+            "the product page's blocks reordered and one was removed; a hero-split kit member carries the editor's words and its media-left axis, a 3-column row holds a feature — all rendered for an anonymous visitor; a feature into the menu list refused as not-accepted"]]
+  [; restore the estate for the instruments that follow ]
+  [= $_r51 [$post-raw $sidE "ux-batch"
+             [$concat "commands=" [$url:encode "[ux:commands [ux:remove id=\"k-hero\"] [ux:remove id=\"k-cols\"]]"] "&where=home"]
+             false]]
+  [= $_r51b [$post-raw $sidE "ux-batch"
+              [$concat "commands=" [$url:encode "[ux:commands [ux:place id=\"p-options\" component=\"p-options\" parent=\"\" before=\"p-subscribe\"] [ux:move id=\"p-reviews\" parent=\"\" before=\"p-review-form\"]]"] "&where=product"]
+              false]]
+
+  [; 52 — THE CLIENT'S CEILING (ux.md §19.3): an adopter's client edits the
+     product they were shipped, inside the vendor's allow document — same
+     claim, same studio, a declared ceiling the PEP enforces per command with
+     a reason a person can read. Inside it commits; outside it refuses 403. ]
+  [= $ckey [?else [$env:var "CX_UX_CLIENT_KEY"] ""]]
+  [= $ca   [$post-as "" "edit-attach" [$concat "key=" $ckey]]]
+  [= $sidC2 [$sid-of $ca]]
+  [= $ok1 [$post-raw $sidC2 "ux-set-param" "id=hero&param=heading&value=A+client's+own+words&where=home" false]]
+  [= $ok2 [$post-raw $sidC2 "ux-place" "id=cl-text&component=text&parent=&before=depts&where=home" false]]
+  [= $no1 [$post-raw $sidC2 "ux-place" "id=cl-pg&component=product-grid&parent=&before=&where=home" false]]
+  [= $no2 [$post-raw $sidC2 "ux-remove" "id=featured&where=home" false]]
+  [= $no3 [$post-raw $sidC2 "ux-set-hint" "id=nav&hint=orientation&value=side" false]]
+  [= $no4 [$post-raw $sidC2 "ux-set-theme"
+            [$concat "tokens=" [$url:encode "[ux:tokens [token name=\"text-hero\" value=\"80px\"]]"]] false]]
+  [= $ok3 [$post-raw $sidC2 "ux-set-theme"
+            [$concat "tokens=" [$url:encode "[ux:tokens [token name=\"light:accent\" value=\"#0f766e\"]]"]] false]]
+  [= $h52 [$get-html "/"]]
+  [= $s52 [$check "52 a client edits inside the adopter's ceiling, and is refused outside it with a reason"
+            [and [and [= [$status-of $ok1] "200"] [$has $h52 "A client's own words"]]
+              [and [= [$status-of $ok2] "200"]
+                [and [and [= [$status-of $no1] "403"] [$has [$body-of $no1] "does not include placing a product-grid"]]
+                  [and [and [= [$status-of $no2] "403"] [$has [$body-of $no2] "not yours to remove"]]
+                    [and [and [= [$status-of $no3] "403"] [$has [$body-of $no3] "set by the vendor"]]
+                      [and [= [$status-of $no4] "409"]
+                           [= [$status-of $ok3] "200"]]]]]]]
+            "the client's words and their placed text block committed and render for a visitor; a data block, removing a vendor element, restyling the chrome and the type scale each refused with the reason; their own accent committed"]]
+  [; restore what the client changed ]
+  [= $_r52 [$post-raw $sidE "ux-batch"
+             [$concat "commands=" [$url:encode "[ux:commands [ux:set-param id=\"hero\" param=\"heading\" value=\"\"] [ux:remove id=\"cl-text\"]]"] "&where=home"]
+             false]]
+
+  [; 53 — THE FLEET (P0-119/P0-120): two clients customize the same product
+     differently, in their own streams; a candidate release retires an element
+     one of them addressed; the preflight replays every client's commands and
+     names exactly whose edit needs a decision — before anything ships. Then
+     adoption commits the pin as a journaled act. ]
+  [= $t1 [$post-raw $sidE "ux-set-param" "id=hero&param=heading&value=ACME+Supply&where=home&t=acme" false]]
+  [= $t2 [$post-raw $sidE "ux-move" "id=featured&parent=&before=hero&where=home&t=acme" false]]
+  [= $t3 [$post-raw $sidE "ux-set-hint" "id=depts&hint=density&value=compact&where=home&t=borough" false]]
+  [= $ha [$get-html "/?t=acme"]]
+  [= $hb [$get-html "/?t=borough"]]
+  [= $hd [$get-html "/"]]
+  [= $pre [$get-as $sidE "/fleet/preflight?to=next"]]
+  [= $adopted [$post-body-as $sidE "/fleet/adopt" "tenant=acme&to=next"]]
+  [; the verdict is in drive-report.cx: ten named sub-checks, so a failure says
+     which ones and, when a request never answered, with what error ]
+  [= $s53 [$rep:step53 $ha $hb $hd $pre $adopted]]
+
+  [; 54 — ONE PROJECTION PER COMPONENT (P0-123): a kit block placed on the
+     category and product routes renders there, with the id the emitter stamps
+     selection onto. The stamp is the assertion that matters: the first cut of
+     this shipped the card's HEADING without the card, so the copy appeared and
+     nothing could be selected — a command that journals and renders half. ]
+  [= $k54a [$post-raw $sidE "ux-place" "id=bn-b&component=banner&parent=&before=&where=browse" false]]
+  [= $k54b [$post-raw $sidE "ux-place" "id=bn-p&component=banner&parent=&before=&where=product" false]]
+  [= $hb54 [$get-as $sidE "/c/kitchen/cookware?edit=1"]]
+  [= $hp54 [$get-as $sidE "/p/CW-0001?edit=1"]]
+  [= $hp54v [$get-html "/p/CW-0001"]]
+  [= $s54 [$check "54 a kit block placed on the category and product routes renders there, addressably"
+            [and [and [= [$status-of $k54a] "200"] [= [$status-of $k54b] "200"]]
+              [and [and [$has $hb54 "Free delivery over"] [$has $hb54 "data-cx-sel=\"[placed bn-b]\""]]
+                [and [and [$has $hp54 "Free delivery over"] [$has $hp54 "data-cx-sel=\"[placed bn-p]\""]]
+                  [; the product route serves the studio's own asset pair in edit
+                     mode and only there — it did not, and emitted every stamp
+                     with the visitor's manifest: an edit face with no editor. ]
+                  [and [$has $hp54 "studio.js"] [not [$has $hp54v "studio.js"]]]]]]
+            "the same banner projects on browse and on product, each carrying its [placed] stamp; the product route serves studio.js in edit mode and not to a visitor"]]
+  [= $_r54 [$post-raw $sidE "ux-batch"
+             [$concat "commands=" [$url:encode "[ux:commands [ux:remove id=\"bn-b\"]]"] "&where=browse"] false]]
+  [= $_r54b [$post-raw $sidE "ux-batch"
+              [$concat "commands=" [$url:encode "[ux:commands [ux:remove id=\"bn-p\"]]"] "&where=product"] false]]
+
+  [; 55 — THE DECLARED WIDTH GOVERNS (P0-126). Both tiers, because both
+     specificity chains were dead: the gesture wrote its hint, the inspector
+     read it back, the journal recorded it, and the page never moved. The
+     assertion is the STAMP plus the arranged-scoped rule in the served
+     stylesheet — the two halves that have to meet for a width to be real. ]
+  [= $w1 [$post-raw $sidE "ux-set-hint" "id=hero&hint=span&value=6&where=home" false]]
+  [= $w2 [$post-raw $sidE "ux-set-hint" "id=hero&hint=span-narrow&value=12&where=home" false]]
+  [= $h55 [$get-as $sidE "/?edit=1"]]
+  [= $css55 [$get-html "/static/ux.css"]]
+  [= $s55 [$check "55 a width set on an arranged block reaches the grid, at both tiers"
+            [and [and [= [$status-of $w1] "200"] [= [$status-of $w2] "200"]]
+              [and [and [$has $h55 "data-cx-span=\"6\""] [$has $h55 "data-cx-span-narrow=\"12\""]]
+                [and [$has $css55 ".ux-region[data-cx-arranged][data-cx-arranged] > [data-cx-span='6']"]
+                     [$has $css55 ".ux-region[data-cx-arranged][data-cx-arranged] > [data-cx-span-narrow='12']"]]]]
+            "the span and narrow-span hints are stamped on the element and the served stylesheet places declared widths above the face's rail heuristics for both tiers"]]
+  [= $_r55 [$post-raw $sidE "ux-batch"
+             [$concat "commands=" [$url:encode "[ux:commands [ux:set-hint id=\"hero\" hint=\"span\" value=\"\"] [ux:set-hint id=\"hero\" hint=\"span-narrow\" value=\"\"]]"] "&where=home"] false]]
+
+  [; 56 — THE DERIVED MAP (P0-124): the surface as data, with a walkable
+     example per route pattern, plus the Mermaid export. Reading it needs
+     editing authority, like every other editing read. ]
+  [= $m56 [$get-as $sidE "/map"]]
+  [= $mm56 [$get-as $sidE "/map?format=mermaid"]]
+  [= $mno56 [$get-raw "" "/map"]]
+  [= $s56 [$check "56 the surface answers as a derived map, walkable and exportable"
+            [and [and [$has $m56 "route\t/\thome\thome\t\t/"]
+                      [$has $m56 "route\t/c/:dept/:cat\tbrowse\tbrowse\t\t/c/kitchen/cookware"]]
+              [and [and [$has $m56 "block\t\tshell\tsearch\tsearch"] [$has $m56 "block\t\tproduct\tp-lead\tp-lead"]]
+                [and [and [$has $mm56 "flowchart LR"] [$has $mm56 "d_browse[[\"browse arrangement\"]]"]]
+                     [= [$status-of $mno56] "403"]]]]
+            "every declared route is reported with its arrangement document and a walkable example; the shell's and the product page's blocks are listed; the Mermaid form carries the route→arrangement edge; a session without ux:edit is refused"]]
+
+  [; 57 — HISTORY, AND RETURNING AS AN ADDITIVE ACT (P0-125): three changes,
+     a return to the first, and the log GROWS — the return is itself a thing
+     that happened, never a rewrite of the record. ]
+  [= $v1 [$post-raw $sidE "ux-set-param" "id=hero&param=heading&value=First&where=home" false]]
+  [= $v2 [$post-raw $sidE "ux-set-param" "id=hero&param=heading&value=Second&where=home" false]]
+  [= $v3 [$post-raw $sidE "ux-set-param" "id=hero&param=heading&value=Third&where=home" false]]
+  [= $l57a [$get-as $sidE "/history?doc=home"]]
+  [; the log is dense and 1-based per document, so the entry that wrote "First"
+     is two back from the end — its own seq is where we return to. ]
+  [= $n57 [$count [$strings:split $l57a "\n"]]]
+  [= $seq57 [$string [- $n57 2]]]
+  [= $h57a [$get-html "/"]]
+  [= $rv57 [$post-raw $sidE "ux-revert-to" [$concat "doc=home&seq=" $seq57] false]]
+  [= $h57b [$get-html "/"]]
+  [= $l57b [$get-as $sidE "/history?doc=home"]]
+  [= $s57 [$check "57 a page's history reads back, and returning to a point appends rather than erases"
+            [and [and [$has $h57a "Third"] [not [$has $h57a "First"]]]
+              [and [and [$has $l57a "set-param hero heading"] [= [$status-of $rv57] "200"]]
+                [and [and [$has $h57b "First"] [not [$has $h57b "Third"]]]
+                     [> [$count [$strings:split $l57b "\n"]] $n57]]]]
+            "three edits are journaled and readable; returning to the state after the first restored it for a visitor and LENGTHENED the log — the return is an entry, not a deletion"]]
+  [= $_r57 [$post-raw $sidE "ux-set-param" "id=hero&param=heading&value=&where=home" false]]
+
+  [; 58 — THE MAP AS A PAGE (P0-124): the same derivation rendered through the
+     ux vocabulary, so it wears the store's theme and walks on every face. Two
+     things are asserted beyond status: a route card names its arrangement
+     document, and the walkable example is offered as a link into the studio —
+     which is what makes the map navigable rather than decorative. ]
+  [= $mv58 [$get-as $sidE "/map/view"]]
+  [= $mvno58 [$get-raw "" "/map/view"]]
+  [= $mvv58 [$get-view-as $sidE "/map/view"]]
+  [= $s58 [$check "58 the map answers as a page: route cards, their arrangements, and a way in"
+            [and [and [$has $mv58 "The surface"] [$has $mv58 "arranged as data · browse"]]
+              [and [and [$has $mv58 "Open /c/kitchen/cookware in the studio"]
+                        [$has $mv58 "in code — this route composes its own view"]]
+                [and [= [$status-of $mvno58] "403"]
+                     [; the page is a SURFACE, not markup: its semantic view
+                        carries the same cards, which is what lets the terminal
+                        face and the equivalence lane read it. ]
+                     [$ux:found [?for [in $c $mvv58//ux:card]
+                                  [where [= [$ux:str-or $c@id ""] "map-shell"]] [yield $c]]]]]]
+            "the map page names each route's arrangement document, offers the walkable example as a link into the studio, refuses a session without ux:edit, and answers as a semantic view whose cards a non-web face can read"]]
+
+  [; 59 — THE CHROME'S OWN GEOMETRY (P0-126). The owner's FIRST request of the
+     studio was "put the search to the right of Account", and it had no
+     expression at all: the search sits beside the nav rather than inside it
+     (the nav accepts menu items and the badge, and nothing else — P0-122), and
+     the shell had order but no width. Two widths on the shell's own grid say
+     it. Asserted for a VISITOR, because a width that only the editor can see
+     is not a design decision. ]
+  [= $g1 [$post-raw $sidE "ux-set-hint" "id=nav&hint=span&value=9&where=shell" false]]
+  [= $g2 [$post-raw $sidE "ux-set-hint" "id=search&hint=span&value=3&where=shell" false]]
+  [= $h59 [$get-html "/"]]
+  [= $h59e [$get-as $sidE "/?edit=1"]]
+  [= $s59 [$check "59 the shell carries widths too, so the search can sit beside the menu"
+            [and [and [= [$status-of $g1] "200"] [= [$status-of $g2] "200"]]
+              [and [and [$has $h59 "data-cx-span=\"9\""] [$has $h59 "data-cx-span=\"3\""]]
+                [; and an EDITOR sees the shell as arrangeable whether or not a
+                   width exists yet — otherwise the first width could never be
+                   set (no grid, no resize affordance). ]
+                [$has $h59e "data-cx-arranged"]]]
+            "the nav and the search carry their widths on the shell's grid for an ordinary visitor, and edit mode marks the shell arrangeable so the first width can be set at all"]]
+  [; restore the BASE defaults, not "no width": the shell's own document ships
+     eight columns for the menu and four for the search (DS-18a), so clearing
+     them would leave the estate in a state the base never describes. ]
+  [= $_r59 [$post-raw $sidE "ux-batch"
+             [$concat "commands=" [$url:encode "[ux:commands [ux:set-hint id=\"nav\" hint=\"span\" value=\"8\"] [ux:set-hint id=\"search\" hint=\"span\" value=\"4\"]]"] "&where=shell"] false]]
+
+  [; 60 — THE SHELL BAR AND THE SIDE MENU (DS-18a/DS-18b). Two owner findings
+     in one step because they are one question: does a decision about the
+     chrome's shape actually reach the page? The search's place beside the menu
+     is now the BASE document's own default (asserted for a visitor, with no
+     commands at all), and a menu moved to the side must stand BESIDE the
+     content rather than push it below — which needs the arranged-scoped rail
+     rules in the served stylesheet, since without them the 12-column grid
+     outranks them and everything stacks. ]
+  [= $h60a [$get-html "/"]]
+  [= $base60 [?match [$io:read-file "spec/03-approved/xap/demos/oriel/data/shell-layout.cx"]
+               [case [err @code=$c60] ""] [else [$io:read-file "spec/03-approved/xap/demos/oriel/data/shell-layout.cx"]]]]
+  [= $g60 [$post-raw $sidE "ux-set-hint" "id=nav&hint=orientation&value=side&where=shell" false]]
+  [= $css60 [$get-html "/static/ux.css"]]
+  [= $s60 [$check "60 the search defaults beside the menu, and a side menu stands beside the content"
+            [and [and [and [$has $h60a "data-cx-span=\"8\""] [$has $h60a "data-cx-span=\"4\""]]
+                      [; and it is the BASE DOCUMENT that says so — a default, not a
+                         command someone left behind. ]
+                      [and [$has $base60 "[hint name=span value=\"8\"]"]
+                           [$has $base60 "[hint name=span value=\"4\"]"]]]
+              [and [= [$status-of $g60] "200"]
+                [and [$has $css60 ".ux-region[data-cx-arranged][data-cx-arranged]:has(> nav[data-cx-var-orientation='side']) > :not(nav)"]
+                  [; and the bar reads as one bar: a filter-bearing card beside a
+                     nav drops its own card chrome rather than sitting on the bar
+                     as a second surface. ]
+                  [$has $css60 ".ux-region:has(> .ux-nav) > .ux-card:has(.ux-filter)"]]]]
+            "the base shell arrangement gives the menu eight columns and the search four for an ordinary visitor; the served stylesheet places a side menu beside the content inside an arranged region and folds the search card into the bar"]]
+  [= $_r60 [$post-raw $sidE "ux-set-hint" "id=nav&hint=orientation&value=&where=shell" false]]
+
+  [; 61 — RETURNING THROUGH A MULTI-COMMAND BATCH (DS-18d). The owner's History
+     refusal. A batch that places an element and then removes it is the minimal
+     case: inverting it needs the second command's inverse computed against the
+     state the FIRST one produced. Computed against the batch's pre-state
+     instead, the whole range refused with an address miss. ]
+  [= $b61a [$post-raw $sidE "ux-place" "id=keep61&component=text&parent=&before=&where=home" false]]
+  [= $b61b [$post-raw $sidE "ux-batch"
+             [$concat "commands=" [$url:encode "[ux:commands [ux:place id=\"tmp61\" component=\"text\" parent=\"\" before=\"\"] [ux:remove id=\"tmp61\"]]"] "&where=home"]
+             false]]
+  [= $b61c [$post-raw $sidE "ux-place" "id=after61&component=text&parent=&before=&where=home" false]]
+  [= $l61 [$get-as $sidE "/history?doc=home"]]
+  [= $n61 [$count [$strings:split $l61 "\n"]]]
+  [= $rv61 [$post-raw $sidE "ux-revert-to" [$concat "doc=home&seq=" [$string [- $n61 2]]] false]]
+  [= $h61 [$get-as $sidE "/?edit=1"]]
+  [= $s61 [$check "61 returning to a point BEFORE a multi-command batch is accepted, not refused"
+            [and [and [= [$status-of $b61b] "200"] [= [$status-of $rv61] "200"]]
+              [and [$has $h61 "data-cx-sel=\"[placed keep61]\""]
+                [and [not [$has $h61 "data-cx-sel=\"[placed after61]\""]]
+                     [not [$has $h61 "data-cx-sel=\"[placed tmp61]\""]]]]]
+            "a range containing a place-then-remove batch inverts cleanly: the block placed before the point survives, the one placed after it is gone, and the batch's own temporary element stays gone"]]
+  [= $_r61 [$post-raw $sidE "ux-batch"
+             [$concat "commands=" [$url:encode "[ux:commands [ux:remove id=\"keep61\"]]"] "&where=home"] false]]
+
+  [; 62 — A THEME SAVED BY NAME, AND APPLIED (DS-18g). Saving is the adopter's
+     own act; applying writes through the same journaled token path a hand edit
+     takes, so a saved theme can express nothing a hand edit could not. ]
+  [= $t62a [$post-raw $sidE "ux-set-theme"
+             [$concat "tokens=" [$url:encode "[ux:tokens [token name=\"light:accent\" value=\"#0f766e\"]]"]] false]]
+  [= $t62b [$post-raw $sidE "ux-save-theme" "name=Drive+Coastal" false]]
+  [= $lst62 [$get-as $sidE "/theme/saved"]]
+  [= $t62c [$post-raw $sidE "ux-set-theme"
+             [$concat "tokens=" [$url:encode "[ux:tokens [token name=\"light:accent\" value=\"#a8391a\"]]"]] false]]
+  [= $css62a [$get-html "/static/ux.css"]]
+  [= $t62d [$post-raw $sidE "ux-apply-theme" "name=Drive+Coastal" false]]
+  [= $css62b [$get-html "/static/ux.css"]]
+  [= $t62e [$post-raw $sidE "ux-apply-theme" "name=Nothing+Saved+Here" false]]
+  [= $s62 [$check "62 a theme saves under a name, applies back, and an unknown name refuses"
+            [and [and [= [$status-of $t62b] "200"] [$has $lst62 "Drive Coastal"]]
+              [and [and [$has $css62a "#a8391a"] [not [$has $css62a "#0f766e"]]]
+                [and [and [= [$status-of $t62d] "200"] [$has $css62b "#0f766e"]]
+                     [= [$status-of $t62e] "409"]]]]
+            "the saved look is listed by name; after a different accent is committed the stylesheet carries that one, applying the saved theme brings the saved accent back, and applying a name nobody saved refuses"]]
+
+  [; 63 — THE BAR FITS, AND THE DRAWING IS LEGIBLE WITHOUT ITS STYLESHEET
+     (DS-19a/DS-19c). Two owner findings that are the same shape: a thing that
+     was correct at one layer and unusable at the next. The search control has
+     an intrinsic width (an input AND a button) and must be allowed to shrink to
+     its track — `min-width: 0` is the whole fix, and without it the overflow
+     went LEFTWARD under the menu. The map's colours must ride as presentation
+     attributes, because the studio inlines the drawing to make its nodes
+     clickable and a page CSP of `style-src 'self'` REFUSES a transplanted
+     <style> — every var() then collapses and the map draws as a black box. ]
+  [= $css63 [$get-html "/static/ux.css"]]
+  [= $svg63 [$get-as $sidE "/map/diagram.svg"]]
+  [= $s63 [$check "63 the search shrinks to its track, menu labels do not wrap, and the drawing needs no stylesheet"
+            [and [and [$has $css63 ".ux-region:has(> .ux-nav) > .ux-card:has(.ux-filter) .ux-filter > .ux-control{flex:1 1 auto;min-width:0;width:auto;}"]
+                      [; nowrap must be in the BASE rule, not only inside the
+                         narrow media query — the same declaration list that
+                         carries the muted colour. ]
+                      [$has $css63 ".ux-nav-item a{color:var(--cx-fg-muted);display:inline-block;font-weight:var(--cx-weight-medium);white-space:nowrap;"]]
+              [and [and [$has $svg63 "fill=\"#e6eef7\""] [not [$has $svg63 "fill:var("]]]
+                   [; and each node carries what a click needs ]
+                   [and [$has $svg63 "<g class=\"n route\" data-go=\"/\">"]
+                        [$has $svg63 "data-bid=\"hero\" data-doc=\"home\""]]]]
+            "the served stylesheet lets the search control shrink to its four columns and keeps a menu label on one line at every width; the drawing carries its colours as attributes with no var() to lose, and its route and block nodes carry the path and the id a click needs"]]
+
+  [; 64 — DOMAIN DATA IS JOURNALED, AND ITS AUTHORITY IS ITS OWN (XD-2). The
+     catalogue was a boot-time file: a price change meant a restart. It is now a
+     base document folded with a merchant's commands, on the same shape the
+     arrangements use. Four things are asserted because each was a separate way
+     to get this wrong: the change reaches a VISITOR with no restart; it reaches
+     the TILL and not only the shelf; a value that is not of its declared kind
+     refuses BY KIND; and design authority is not price authority — in both
+     directions. ]
+  [= $mkey [?else [$env:var "CX_UX_MERCHANT_KEY"] ""]]
+  [= $ma   [$post-as "" "edit-attach" [$concat "key=" $mkey]]]
+  [= $sidM [$sid-of $ma]]
+  [= $h64a [$get-html "/p/CW-0001"]]
+  [= $w64  [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=price&value=99.50" false]]
+  [= $h64b [$get-html "/p/CW-0001"]]
+  [; a fresh shopper: the store mints the session on the act itself, exactly as
+     step 10 does — there is no separate "log in" for a visitor. ]
+  [= $b64  [$post-as "" "add-to-basket" "sku=CW-0001&qty=1"]]
+  [= $sh64 [$sid-of $b64]]
+  [= $bk64 [$get-as $sh64 "/basket"]]
+  [= $bad1 [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=price&value=12.5O" false]]
+  [= $bad2 [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=rating&value=5.0" false]]
+  [= $bad3 [$post-raw $sidM "catalog-set-field" "sku=NOPE-1&field=price&value=1.00" false]]
+  [= $bad4 [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=blurb&value=%3Cscript%3Ex%3C%2Fscript%3E" false]]
+  [= $xed  [$post-raw $sidE "catalog-set-field" "sku=CW-0001&field=price&value=1.00" false]]
+  [= $xmer [$post-raw $sidM "ux-set-hint" "id=hero&hint=tone&value=accent&where=home" false]]
+  [; the till as well as the shelf; each refusal by its own name; and XD-2c in
+     BOTH directions — the editor cannot price, the merchant cannot lay out. ]
+  [= $s64 [$check "64 a merchant changes a price without a restart; the kinds and the capability refuse"
+            [and [$has $h64a "$128.00"]
+              [and [= [$status-of $w64] "200"]
+                [and [$has $h64b "$99.50"]
+                  [and [$has $bk64 "$99.50"]
+                    [and [and [= [$status-of $bad1] "409"] [$has [$body-of $bad1] "catalog-bad-value"]]
+                      [and [and [= [$status-of $bad2] "409"] [$has [$body-of $bad2] "catalog-unknown-field"]]
+                        [and [and [= [$status-of $bad3] "409"] [$has [$body-of $bad3] "catalog-unknown-sku"]]
+                          [and [and [= [$status-of $bad4] "409"] [$has [$body-of $bad4] "catalog-bad-value"]]
+                            [and [and [= [$status-of $xed] "403"] [$has [$body-of $xed] "Editing the layout does not grant it"]]
+                                 [= [$status-of $xmer] "403"]]]]]]]]]]
+            "the shipped price rendered, the merchant's price replaced it for an anonymous visitor with no restart and priced the basket line; a malformed amount, an undeclared field, an unknown sku and a value carrying markup each refused by name; the editor was refused the price and the merchant was refused the layout"]]
+
+  [; 65 — RETIREMENT REACHES THE TILL, AND SAYS SO TRUTHFULLY (XD-2d). Stopping
+     a product being SHOWN is the easy half; stopping it being BOUGHT is the
+     half with money attached. And a withdrawn product is not an unknown one —
+     a shopper arriving from a bookmark deserves the real reason. ]
+  [= $r65  [$post-raw $sidM "catalog-retire" "sku=CW-0002" false]]
+  [= $l65  [$get-html "/c/kitchen/cookware"]]
+  [= $p65  [$get-raw "" "/p/CW-0002"]]
+  [= $a65  [$post-as "" "add-to-basket" "sku=CW-0002&qty=1"]]
+  [= $sh65 [$sid-of $a65]]
+  [= $bk65 [$get-as $sh65 "/basket"]]
+  [= $rr65 [$post-raw $sidM "catalog-restore" "sku=CW-0002" false]]
+  [= $p65b [$get-raw "" "/p/CW-0002"]]
+  [= $s65 [$check "65 a retired product leaves the shelf, leaves the till, and says why"
+            [and [and [= [$status-of $r65] "200"] [not [$has $l65 "CW-0002"]]]
+              [and [= [$status-of $p65] "404"]
+                [and [and [not [$has $bk65 "CW-0002"]] [$has $bk65 "is no longer for sale"]]
+                     [and [= [$status-of $rr65] "200"] [= [$status-of $p65b] "200"]]]]]
+            'retiring delisted it from its category and answered 404 on its own page; a shopper adding it got nothing in the basket and the true reason (no longer for sale) rather than not-in-the-catalogue; restoring brought it back']]
+
+  [; put the catalogue back: the lane's later instruments (keys, voice) walk the
+     SHIPPED store, and an instrument that inherits another's edits is measuring
+     the wrong thing. A merchant edit is journaled, so undoing it is another
+     edit — there is no reset, by design. ]
+  [= $_r64 [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=price&value=128.00" false]]
+
+  [; 66 — THE MERCHANT'S DESK IS A SURFACE (XD-2e): composed from the same
+     vocabulary, gated by its own capability, and offering exactly the fields
+     the registry declares — so the form cannot ask for a write the wire would
+     refuse. ]
+  [= $ad66 [$get-as $sidM "/admin/catalog?q=casserole"]]
+  [= $ad66e [$get-raw $sidE "/admin/catalog"]]
+  [= $v66  [$get-view-as $sidM "/admin/catalog?q=casserole"]]
+  [= $many66 [$post-raw $sidM "catalog-set-field" "sku=CW-0004&value-price=44.00&value-stock=9" false]]
+  [= $h66 [$get-html "/p/CW-0004"]]
+  [= $_r66 [$post-raw $sidM "catalog-set-field" "sku=CW-0004&field=price&value=64.00" false]]
+  [= $s66 [$check "66 the merchant's desk offers the declared fields, saves a product, and refuses design-only authority"
+            [and [$has $ad66 "Units in stock (count)"]
+              [and [and [$has $ad66 "Price (money)"] [not [$has $ad66 "Rating"]]]
+                [and [and [= [$status-of $many66] "200"] [$has $h66 "$44.00"]]
+                  [and [= [$status-of $ad66e] "403"]
+                       [$ux:found [?for [in $c $v66//ux:card]
+                                    [where [$strings:starts-with [$ux:str-or $c@id ""] "adm-"]]
+                                    [yield $c]]]]]]]
+            "the desk lists a searched product with its declared fields and their kinds, offers no field the registry withholds (rating is derived and absent), saves a whole product in one act that a visitor then sees, refuses a session carrying only ux:edit, and answers as a semantic view whose product cards a non-web face can read"]]
+
+  [; 67 — THE FLEET PREFLIGHT SPLITS THE CATALOG BY OWNERSHIP (VC-8, #907).
+     `P0-120` promises an adopter can learn which clients a release breaks
+     BEFORE shipping it, and until now that promise covered only arrangements:
+     a candidate that withdrew a product left a merchant's price addressing
+     something gone, and the preflight said `refused=0` and looked clean.
+     Two arms, because there are two ownerships and only one of them may be
+     replayed. The CATALOG is the client's own content — a price a merchant set
+     is not a modification of something the vendor shipped — so it is COMPARED
+     against the candidate and never applied to it. The FIELD REGISTRY is the
+     vendor's statement of what a merchant may change, so registry edits are
+     REPLAYED exactly as layout commands are.
+     What is pinned here is the case the issue named: the candidate bundle
+     drops CW-0004, which this lane's merchant priced and stocked in step 66,
+     and the report has to say so by sku. Plus one edit per remaining class —
+     a field the candidate withdrew, a field whose kind narrowed under a value
+     that no longer fits it, and a field whose kind widened so the value
+     survives while meaning something else. ]
+  [= $c67a [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=colourway&value=Slate" false]]
+  [= $c67b [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=promise&value=Ships+in+two+days" false]]
+  [= $c67c [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=subscribable&value=true" false]]
+  [; the registry arm's own commands: one against a field the candidate keeps,
+     one against a field it withdrew, and one that withholds a field from the
+     desk — which the desk must then stop offering and the wire must refuse. ]
+  [= $g67a [$post-raw $sidM "catalog-field-label" "field=price&label=What+it+costs" false]]
+  [= $g67b [$post-raw $sidM "catalog-field-label" "field=colourway&label=Colour" false]]
+  [= $g67c [$post-raw $sidM "catalog-field-hide" "field=brand" false]]
+  [= $g67d [$post-raw $sidM "catalog-field-label" "field=nosuch&label=X" false]]
+  [= $g67e [$post-raw $sidM "catalog-field-label" "field=price&label=%3Cscript%3E" false]]
+  [= $g67f [$post-raw $sidE "catalog-field-hide" "field=stock" false]]
+  [= $ad67 [$get-as $sidM "/admin/catalog?q=casserole"]]
+  [= $w67  [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=brand&value=Farrow" false]]
+  [= $pre67 [$get-as $sidE "/fleet/preflight?to=next"]]
+  [= $s67 [$rep:check-each "67 the fleet preflight reports the catalog by ownership: the client's content compared, the vendor's registry replayed"
+            ([; the candidate drops a sku this merchant priced — three edits, named by sku ]
+             [$rep:sub-has "preflight names the price edit on the dropped sku" $pre67 "catalog-set CW-0004 price (catalog-unknown-sku)"],
+             [$rep:sub-has "preflight names the stock edit on the dropped sku" $pre67 "catalog-set CW-0004 stock (catalog-unknown-sku)"],
+             [; a field the candidate withdrew, and one whose kind narrowed ]
+             [$rep:sub-has "preflight orphans the withdrawn field" $pre67 "catalog-set CW-0001 colourway (catalog-unknown-field)"],
+             [$rep:sub-has "preflight orphans the narrowed field" $pre67 "catalog-set CW-0001 promise (catalog-bad-value)"],
+             [; the value survives, meaning something else ]
+             [$rep:sub-has "preflight reports the widened field as drifted" $pre67 "drifted: catalog-set CW-0001 subscribable (catalog-kind-changed flag->text)"],
+             [$rep:sub-has "preflight totals the catalog edits" $pre67 "catalog: edits=10 clean=4 drifted=1 orphaned=5"],
+             [; the registry arm replays, and refuses by the write wire's own word ]
+             [$rep:sub-has "preflight replays the registry" $pre67 "registry: commands=3 clean=2 refused=1"],
+             [$rep:sub-has "preflight names the registry decision" $pre67 "needs a decision: catalog:field-label colourway"],
+             [; the LAYOUT line still means exactly what it meant ]
+             [$rep:sub-has "preflight keeps the layout line" $pre67 "tenant=borough pinned=shipped commands=1 clean=1 refused=0"],
+             [$rep:sub "the relabel and the hide answered 200" [and [= [$status-of $g67a] "200"] [= [$status-of $g67c] "200"]]],
+             [$rep:sub "a label on an unknown field refused 409 by kind"
+               [and [= [$status-of $g67d] "409"] [$has [$body-of $g67d] "catalog-unknown-field"]]],
+             [$rep:sub "a label carrying markup refused 409 by kind"
+               [and [= [$status-of $g67e] "409"] [$has [$body-of $g67e] "catalog-bad-value"]]],
+             [$rep:sub "a session without catalog:edit refused 403" [= [$status-of $g67f] "403"]],
+             [; a relabelled field reaches the desk; a withheld one leaves it ]
+             [$rep:sub-has "the relabelled field reaches the desk" $ad67 "What it costs (money)"],
+             [$rep:sub-lacks "the withheld field leaves the desk" $ad67 "Brand (text)"],
+             [; and a withheld field refuses at the wire as the undeclared field it now is ]
+             [$rep:sub "a write to the withheld field refused 409 by kind"
+               [and [= [$status-of $w67] "409"] [$has [$body-of $w67] "catalog-unknown-field"]]])
+            "the candidate bundle drops a sku this merchant had priced and stocked, and the preflight names all three of those edits by sku instead of reporting the release clean; a withdrawn field and a field whose kind narrowed under its value are orphaned by the write wire's own words, and a field whose kind widened is reported as drifted rather than as broken; the registry arm replays the vendor document and refuses the one command addressing the withdrawn field; the layout line is unchanged; and a relabelled field reaches the desk while a withheld one leaves both the desk and the wire"]]
+
+  [; put the registry and the catalog back, for the same reason step 64 does:
+     the lane's later instruments walk the SHIPPED store, and an instrument that
+     inherits another's edits is measuring the wrong thing. Undoing a journaled
+     edit is another edit — there is no reset, by design. ]
+  [= $_r67a [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=colourway&value=Plum" false]]
+  [= $_r67b [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=promise&value=Next-day+delivery+available" false]]
+  [= $_r67c [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=subscribable&value=false" false]]
+  [= $_r67d [$post-raw $sidM "catalog-field-label" "field=price&label=Price" false]]
+  [= $_r67e [$post-raw $sidM "catalog-field-label" "field=colourway&label=Colourway" false]]
+  [= $_r67f [$post-raw $sidM "catalog-field-show" "field=brand" false]]
+
+  [; 68 — THE REGISTRY HAS A CONTROL ON THE DESK (#959). Step 67 proved the
+     registry WIRE; until now only a script could reach it, so an adopter's
+     merchant admin could not relabel or withhold a field without one. This
+     drives the form itself, and it drives the SAME wire: `catalog-field-save`
+     lowers the posted registry onto the very `catalog:field-label` /
+     `catalog:field-hide` / `catalog:field-show` commands step 67 posts by
+     hand, into the same stream, past the same `catalog:edit` gate. A second
+     write path would be the defect.
+     ONE FORM for the whole registry, because eight structurally identical
+     sibling forms derive one content address and the shared gate refuses the
+     page — the same constraint that made the product desk one-form-per-product.
+     The form is a DIFF: a field left as it stands writes nothing, which is what
+     keeps the journal a record of decisions rather than of submissions. ]
+  [= $reg-shipped [$concat "label-price=Price&label-stock=Units+in+stock&label-name=Name"
+                    "&label-blurb=Description&label-promise=Delivery+promise&label-brand=Brand"
+                    "&label-colourway=Colourway&label-subscribable=Offer+a+subscription"
+                    "&hide-price=n&hide-stock=n&hide-name=n&hide-blurb=n&hide-promise=n"
+                    "&hide-brand=n&hide-colourway=n&hide-subscribable=n"]]
+  [; the desk BEFORE: the control is there, offering every declared field ]
+  [= $ad68a [$get-as $sidM "/admin/catalog?q=casserole"]]
+  [= $v68   [$get-view-as $sidM "/admin/catalog?q=casserole"]]
+  [= $f68   [?for [in $fm $v68//ux:form]
+              [where [= [$ux:str-or $fm@verb ""] "catalog-field-save"]] [yield $fm]]]
+  [; an unchanged save is a NO-OP, not eight commands ]
+  [= $g68n [$post-raw $sidM "catalog-field-save" $reg-shipped false]]
+  [; a post that is not this form at all — no visibility answer for any field ]
+  [= $g68z [$post-raw $sidM "catalog-field-save" "label-price=Zzz" false]]
+  [; ONE BAD VALUE REFUSES THE WHOLE SAVE, exactly as the product desk's does:
+     a `text` field carrying markup is refused by kind, and the good relabel
+     that rode with it must not have landed. ]
+  [= $g68x [$post-raw $sidM "catalog-field-save"
+             [$concat "label-price=Price&label-stock=Units+in+stock&label-name=Nom"
+               "&label-blurb=Description&label-promise=Delivery+promise&label-brand=Brand"
+               "&label-colourway=%3Cscript%3E&label-subscribable=Offer+a+subscription"
+               "&hide-price=n&hide-stock=n&hide-name=n&hide-blurb=n&hide-promise=n"
+               "&hide-brand=n&hide-colourway=n&hide-subscribable=n"] false]]
+  [= $ad68x [$get-as $sidM "/admin/catalog?q=casserole"]]
+  [; design authority is not price authority (XD-2c) — the form refuses it too ]
+  [= $g68e [$post-raw $sidE "catalog-field-save" $reg-shipped false]]
+  [; the real act: relabel one field and withhold another, in one save ]
+  [= $g68 [$post-raw $sidM "catalog-field-save"
+            [$concat "label-price=What+it+costs&label-stock=Units+in+stock&label-name=Name"
+              "&label-blurb=Description&label-promise=Delivery+promise&label-brand=Brand"
+              "&label-colourway=Colourway&label-subscribable=Offer+a+subscription"
+              "&hide-price=n&hide-stock=n&hide-name=n&hide-blurb=n&hide-promise=n"
+              "&hide-brand=y&hide-colourway=n&hide-subscribable=n"] false]]
+  [= $ad68b [$get-as $sidM "/admin/catalog?q=casserole"]]
+  [= $w68  [$post-raw $sidM "catalog-set-field" "sku=CW-0001&field=brand&value=Farrow" false]]
+  [= $s68 [$check "68 the desk drives the field registry: one form, a diff, and the same wire"
+            [and [; the control is on the desk, as a real form the non-web face reads ]
+                 [and [$ux:found $f68] [$has $ad68a "What to call price"]]
+              [and [; it offers every DECLARED field, withheld ones included, or a
+                      withheld field could never be put back ]
+                   [and [$has $ad68a "What to call brand"] [$has $ad68a "No — withhold it"]]
+                [and [; a save that changes nothing writes nothing ]
+                     [and [= [$status-of $g68n] "200"]
+                          [$has [$body-of $g68n] "registry saved (0 changes)"]]
+                  [and [; a post that is not this form refuses rather than guessing ]
+                       [and [= [$status-of $g68z] "409"]
+                            [$has [$body-of $g68z] "catalog-nothing-asked"]]
+                    [and [; one bad value refuses the whole save, and the good
+                            relabel that rode with it did not land ]
+                         [and [and [= [$status-of $g68x] "409"]
+                                   [$has [$body-of $g68x] "catalog-bad-value"]]
+                              [and [$has $ad68x "Name (text)"] [not [$has $ad68x "Nom (text)"]]]]
+                      [and [= [$status-of $g68e] "403"]
+                        [and [; the save lands as exactly the two commands it diffed ]
+                             [and [= [$status-of $g68] "200"]
+                                  [$has [$body-of $g68] "registry saved (2 changes)"]]
+                          [and [; the relabel reaches the product form, the
+                                  withholding leaves it, and the control still
+                                  lists the withheld field so it can come back ]
+                               [and [and [$has $ad68b "What it costs (money)"]
+                                         [not [$has $ad68b "Brand (text)"]]]
+                                    [$has $ad68b "What to call brand"]]
+                            [; and the withheld field refuses at the WIRE as the
+                               undeclared field it now is — the form drove the
+                               registry the wire reads, not a copy of it ]
+                            [and [= [$status-of $w68] "409"]
+                                 [$has [$body-of $w68] "catalog-unknown-field"]]]]]]]]]]
+            "the merchant's desk carries one form for the whole field registry — every declared field, withheld ones included — and saving it diffs against the live registry so an unchanged save writes nothing and a two-field change writes exactly two commands; a post that is not this form refuses as nothing-asked, a label carrying markup refuses the whole save by kind without landing the good change that rode with it, and a session holding only ux:edit is refused; the change then reaches the product form's labels, removes the withheld field from it, keeps that field on the registry control so it can be restored, and refuses a write to it at the catalogue wire — one wire, driven by a form"]]
+
+  [; put the registry back, for the same reason steps 64 and 67 do ]
+  [= $_r68 [$post-raw $sidM "catalog-field-save" $reg-shipped false]]
+
+  [= $steps ($e1, $e2, $e3, $e4, $e5, $e6, $p1, $p2, $p3, $s10, $s11, $s12,
+             $s13, $s14, $s15, $s16, $s17,
+             $s18, $s19, $s20, $s21, $s22, $s23, $s24, $s25, $s26, $s27, $s28, $s29, $s30,
+             $s31, $s32, $s33, $s34, $s35, $s36, $s37, $s38,
+             $s39, $s40, $s41, $s42, $s43, $s44, $s45, $s46, $s47, $s48, $s49, $s50, $s51,
+             $s52, $s53, $s54, $s55, $s56, $s57, $s58, $s59, $s60, $s61, $s62, $s63, $s64, $s65, $s66, $s67, $s68)]
+  [= $fails [?for [in $s $steps] [where [= [$string $s@ok] "FAIL"]] [yield $s]]]
+  [= $report [drive [?splice ($e1, $e2, $e3, $e4, $e5, $e6, $p1, $p2, $p3, $s10, $s11, $s12,
+                              $s13, $s14, $s15, $s16, $s17, $s18, $s19, $s20, $s21, $s22, $s23, $s24, $s25, $s26, $s27, $s28, $s29, $s30,
+                              $s31, $s32, $s33, $s34, $s35, $s36, $s37, $s38,
+                              $s39, $s40, $s41, $s42, $s43, $s44, $s45, $s46, $s47, $s48, $s49, $s50, $s51,
+                              $s52, $s53, $s54, $s55, $s56, $s57, $s58, $s59, $s60, $s61, $s62, $s63, $s64, $s65, $s66, $s67, $s68)]]]
+  [; the last lines of the run say WHY: each failed step again (the lane shows
+     only the tail of this output, and a failed step 10 is not in it), then
+     every transport error the run met, then the verdict line. ]
+  [= $why [$reduce [?for [in $s $fails] [yield [$concat "FAILED " [$cx:canonical $s] "\n"]]]
+            [?fn ($acc $x) [$concat $acc $x]] ""]]
+  [= $verdict [$concat $why [$io:read-file [$transport-log]]
+                [?if [$ux:absent $fails] [then "DRIVE: all steps passed"]
+                  [else [$concat "DRIVE: " [$string [$count $fails]] " FAILED"]]]]]
+  [= $_w [$io:write-file "/tmp/oriel-drive.txt" [$concat [$cx:canonical $report] "\n" $verdict "\n"]]]
+  [$io:write-line $out [$concat [$cx:canonical $report] "\n" $verdict]]]

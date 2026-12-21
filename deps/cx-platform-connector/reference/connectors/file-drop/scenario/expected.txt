@@ -1,0 +1,24 @@
+$ openssl req -x509 …                       # a throwaway loopback certificate for the FTPS server
+exit=0
+
+$ cx drop.cx                                  # two servers, one feature: walk, fetch, capture twice, refuse, audit
+[file-drop
+  [servers sftp=true ftp=true]
+  [walk gateway=drop-sftp pages=2 entries=3 names='orders-1.csv orders-2.csv orders-3.csv']
+  [walk gateway=drop-ftp pages=2 entries=3 names='orders-1.csv orders-2.csv orders-3.csv']
+  [fetch path=in/orders-1.csv bytes=29 rows=2]
+  [capture run=r-1 status=:complete pages=2 records=3 suppressed=0
+    [counts create=3 change=0 delete=0 refused=0]
+  ]
+  [partner removed=in/orders-3.csv]
+  [capture run=r-2 status=:complete pages=1 records=2 suppressed=2
+    [counts create=0 change=0 delete=1 refused=0]
+  ]
+  [escape code=cx-err:CXER6705]
+  [audit records-carry-content=false
+    [get subject=sftp://127.0.0.1/drop/in/orders-1.csv]
+  ]
+]
+exit=0
+
+exit=0

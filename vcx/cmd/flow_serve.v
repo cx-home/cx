@@ -797,6 +797,20 @@ const flow_serve_keys_helpers = "[?lib 'cx-platform/secrets' as=cxsecrets]
     [else [\$map-put [\$map-put [\$map-put \$oa \"keystore\" \$ks] \"snapshot-key\" \$key] \"snapshot-every\" \$every]]]]
 "
 
+// NO DEF ON AN ACT'S PATH IS A COMMAND (cx-platform-flow#40). An act a run
+// reaches runs under the grant `cx flow serve` was given, narrowed by the act's
+// own `[effects]` — as under `cx flow run`, whose program calls the runner verbs
+// at top level (RULED: BEX-1, flow.md §4.5, §4.23). A command (`[effects …]`)
+// narrows the grant for its whole extent, and the runner verb's lift
+// (caps_push_runner_caller_grant) undoes only the flow module's own narrowings.
+// So the loop, the ticks, the courier, the ingress and `fs--start` carry no
+// `[effects]`: they were `[effects [read] [write] [clock]]`, and once a command
+// stopped running as a trampolined tail call (cx-core-code#277) that narrowing
+// stayed on every act's path and an act needing `env` or `subprocess` was
+// refused CXER0271 whatever the process held, `--allow-all` included. A plain
+// def is again one tco_trampolinable admits, so the loop's tail call is too. The
+// leaves that only read the clock (fs--now, fs--at-opts, fs--tick-for,
+// fs--act-at) keep their `[effects [clock]]`: no act runs inside them.
 const flow_serve_helpers = "
 
 [; the document set arrives as the DATA document — the [docs …]-verified bytes
@@ -892,17 +906,16 @@ const flow_serve_helpers = "
    nonce is the event content address, and `stream` defaults to the run id
    (1265-PB-3) — which is what makes this face transitions comparable with
    `cx flow run` byte for byte. ]
-[?def fs--start scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$b \$nonce::string \$args)
+[?def fs--start scope=private impure [returns element] (\$j \$e \$o \$fs \$b \$nonce::string \$args)
   [?let [= \$ds [\$fs--doc-by \$fs [\$string \$b@addr]]]
     [?if [\$empty \$ds]
       [then [\$fs--no-doc [\$string \$b@addr]]]
       [else [?let [= \$fl [\$first \$ds]]
         [; a bad delivery arrives here as an [err …] \$args and short-circuits
-           this call to itself — the refusal surfaces without a guard. The
-           start stays in TAIL position: an act runs under the process grant
-           narrowed by its own [effects] only from here (measured — wrapping
-           it in a [?match] narrowed it to this def's, and a granted env act
-           was denied). ]
+           this call to itself — the refusal surfaces without a guard. An act
+           runs under the process grant narrowed by its own [effects]: no def
+           of this loop is a command, so none narrows the grant on the way to
+           the act (cx-platform-flow#40 — see flow_serve_helpers). ]
         [\$cxflow:start \$j \$fl \$args
           [\$fs--at-opts \$fl [\$fs--with \$o {env: \$e flow: \$fl actor: [\$string \$b@as] authority: [\$string \$b@authority] nonce: \$nonce}]]]]]]]]
 
@@ -968,7 +981,7 @@ const flow_serve_helpers = "
               \" starts no run: the flow requires [args\" [\$str-join [?for [in \$w \$miss] [yield [\$concat \" \" \$w]]] \"\"]
               \"] and a schedule's payload is its occurrence alone — declare [args [occurrence::string]] to read it (CXER4965, flow.md §4.24)\"]]]]]]
 
-[?def fs--tick-cron scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$b)
+[?def fs--tick-cron scope=private impure [returns element] (\$j \$e \$o \$fs \$b)
   [?let [= \$occ [\$fs--cron-occ [\$time-parse-cron [\$string \$b@cron] \"UTC\" {}] [\$time-now] 3600]]
     [?if [\$exists \$occ]
       [then [?let [= \$ms [\$time-to-unix-ms \$occ]]
@@ -977,10 +990,10 @@ const flow_serve_helpers = "
         [\$fs--start \$j \$e \$o \$fs \$b [\$string \$ms] \$pay]]]
       [else [ticked kind=schedule n=0]]]]]
 
-[?def fs--tick-schedule scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$b)
+[?def fs--tick-schedule scope=private impure [returns element] (\$j \$e \$o \$fs \$b)
   [?if [\$exists \$b@cron] [then [\$fs--tick-cron \$j \$e \$o \$fs \$b]] [else [\$fs--tick-every \$j \$e \$o \$fs \$b]]]]
 
-[?def fs--tick-every scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$b)
+[?def fs--tick-every scope=private impure [returns element] (\$j \$e \$o \$fs \$b)
   [?let [= \$ev [\$str-to-int [\$string \$b@every]]]
     [= \$at [\$str-to-int [\$string \$b@at]]]
     [= \$now [\$time-to-unix-ms [\$time-now]]]
@@ -1000,14 +1013,14 @@ const flow_serve_helpers = "
    cx_text_hash is — never of the text as a string: cx:hash takes a string as
    the string (cx-core-code #22), so hashing the bytes gave every served run a
    different id from the CLI's (cx-platform-flow#18). ]
-[?def fs--tick-file-one scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$b \$path::string)
+[?def fs--tick-file-one scope=private impure [returns element] (\$j \$e \$o \$fs \$b \$path::string)
   [?let [= \$t [\$cxio:read-file \$path]]
     [\$fs--start \$j \$e \$o \$fs \$b [\$cx:hash [\$cx:parse \$t]] [\$fs--args-of \$t]]]]
 
 [; the count is READ, into the answer this returns, and that is what FORCES the
    comprehension: a bound-but-unread sequence is never walked, so a tick whose
    whole purpose is its effects has to be counted to happen at all. ]
-[?def fs--tick-file scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$b)
+[?def fs--tick-file scope=private impure [returns element] (\$j \$e \$o \$fs \$b)
   [?let [= \$d [\$string \$b@dir]]
     [= \$rx [\$cxre:compile [\$string \$b@pat]]]
     [?if [not [\$cxio:is-directory \$d]]
@@ -1020,7 +1033,7 @@ const flow_serve_helpers = "
    no second run. The intent is served as a JOURNAL CONSUMER over the runner own
    journal (§4.9 offers a fabric subscription OR a journal consumer, and the
    consumer needs no [fabric …] row this document carries). ]
-[?def fs--tick-intent-one scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$b \$stream::string \$en)
+[?def fs--tick-intent-one scope=private impure [returns element] (\$j \$e \$o \$fs \$b \$stream::string \$en)
   [\$fs--start \$j \$e \$o \$fs \$b
     [\$concat \$stream \":\" [\$string \$en@seq]]
     [\$fs--entry-args \$en]]]
@@ -1037,13 +1050,13 @@ const flow_serve_helpers = "
 [?def fs--selects scope=private pure [returns bool] (\$b \$en)
   [?if [\$present \$b@act] [then [= [\$fs--entry-act \$en] [\$string \$b@act]]] [else true]]]
 
-[?def fs--tick-intent scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$b)
+[?def fs--tick-intent scope=private impure [returns element] (\$j \$e \$o \$fs \$b)
   [?let [= \$s [\$string \$b@stream]]
     [ticked kind=intent n=[\$count [?to-sequence [?for [in \$en [\$cxjournal:since \$j 1 \$s]]
       [where [\$fs--selects \$b \$en]]
       [yield [\$name [\$fs--tick-intent-one \$j \$e \$o \$fs \$b \$s \$en]]]]]]]]]
 
-[?def fs--tick-one scope=private impure [effects [read] [write] [clock]] [returns any] (\$j \$e \$o \$fs \$b)
+[?def fs--tick-one scope=private impure [returns any] (\$j \$e \$o \$fs \$b)
   [?match [\$string \$b@kind]
     [case \"schedule\" [\$fs--tick-schedule \$j \$e \$o \$fs \$b]]
     [case \"file\" [\$fs--tick-file \$j \$e \$o \$fs \$b]]
@@ -1097,7 +1110,7 @@ const flow_serve_helpers = "
    SCHEDULE binder's identity — a real authority defect, not a cosmetic one.
    A run records the basis it was admitted against precisely so a courier
    contributes none of its own (§4.15, RULED: 1265-PB-1). ]
-[?def fs--advance-run scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$id::string)
+[?def fs--advance-run scope=private impure [returns element] (\$j \$e \$o \$fs \$id::string)
   [?match [\$cxflow:status \$j \$id {}]
     [case [err @code=\$c] [skipped run=\$id reason=[\$string \$c]]]
     [else [?let [= \$rec [\$cxflow:status \$j \$id {}]]
@@ -1109,7 +1122,7 @@ const flow_serve_helpers = "
           [case [err @code=\$c] [skipped run=\$id reason=[\$string \$c]]]
           [else [ticked run=\$id]]]]]]]]]
 
-[?def fs--courier scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs)
+[?def fs--courier scope=private impure [returns element] (\$j \$e \$o \$fs)
   [couriered n=[\$count [?to-sequence [?for [in \$id [\$fs--courier-runs \$j]]
     [where [not [= \$id \"\"]]]
     [yield [\$name [\$fs--advance-run \$j \$e \$o \$fs \$id]]]]]]]]
@@ -1137,7 +1150,7 @@ const flow_serve_helpers = "
    recorded basis — never the act's, whose authority was the performer's for
    that one act (§4.5) — so the two faces append byte-identical transitions
    (RULED: WF-28b). The bound is a safety net, not a stop condition. ]
-[?def fs--drive-on scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$doc \$id::string \$rec \$n::int)
+[?def fs--drive-on scope=private impure [returns element] (\$j \$e \$o \$doc \$id::string \$rec \$n::int)
   [?if [< \$n 1] [then \$rec]
     [else [?let [= \$next [\$cxflow:advance \$j \$id [\$fs--tick-for \$doc]
                    [\$fs--with \$o {env: \$e flow: \$doc actor: [\$string \$rec@actor] authority: [\$string \$rec@authority]}]]]
@@ -1181,7 +1194,7 @@ const flow_serve_helpers = "
   [?let [= \$ks [?to-sequence [?for [in \$k \$a/*] [where [= [\$name \$k] \$n]] [yield \$k]]]]
     [?if [\$empty \$ks] [then \$none] [else [\$first \$ks]]]]]
 
-[?def fs--ingress-op scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$a)
+[?def fs--ingress-op scope=private impure [returns element] (\$j \$e \$o \$fs \$a)
   [?let [= \$id [\$string \$a@run]]
     [?match [\$cxflow:status \$j \$id {}]
       [case [err @code=\$c @message=\$m] [\$fs--reply 400 [\$fs--err-text \$c \$m]]]
@@ -1203,12 +1216,12 @@ const flow_serve_helpers = "
               [case [err @code=\$c @message=\$m] [\$fs--reply 400 [\$fs--err-text \$c \$m]]]
               [else [\$fs--reply 200 [\$cx:emit \$r]]]]]]]]]]]]
 
-[?def fs--ingress-act scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$text::string)
+[?def fs--ingress-act scope=private impure [returns element] (\$j \$e \$o \$fs \$text::string)
   [?let [= \$ops [\$fs--op-of \$text]]
     [?if [\$empty \$ops] [then [\$fs--ingress-step-act \$j \$e \$o \$fs \$text]]
       [else [\$fs--ingress-op \$j \$e \$o \$fs [\$first \$ops]]]]]]
 
-[?def fs--ingress-step-act scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$text::string)
+[?def fs--ingress-step-act scope=private impure [returns element] (\$j \$e \$o \$fs \$text::string)
   [?let [= \$acts [\$cx:select [\$cx:parse \$text] \"//act\"]]
     [?if [\$empty \$acts]
       [then [\$fs--refuse 400 \"CXER4965\"
@@ -1228,7 +1241,7 @@ const flow_serve_helpers = "
                   [case [err @code=\$c @message=\$m] [\$fs--reply 400 [\$fs--err-text \$c \$m]]]
                   [else [\$fs--reply 200 [\$cx:emit [\$fs--drive-on \$j \$e \$o [\$first \$ds] \$id \$adv 256]]]]]]]]]]]]]]]]
 
-[?def fs--ingress scope=private impure [effects [read] [write] [clock]] [returns element] (\$j \$e \$o \$fs \$bs \$act-path::string \$req)
+[?def fs--ingress scope=private impure [returns element] (\$j \$e \$o \$fs \$bs \$act-path::string \$req)
   [?let [= \$p [\$string \$req@path]]
     [= \$text [\$cxhttpc:body-text \$req]]
     [?if [= \$p \$act-path]
@@ -1278,7 +1291,7 @@ fn flow_serve_program(r FlowRunner, directives []string, acts []FlowCliAct, tick
 	// `[runner]` document spelled. `$n` < 0 runs until the process is stopped;
 	// `$n` >= 0 is `--for`'s tick budget, which is what lets a fixture assert a
 	// runner's own exit rather than kill it.
-	b << '[?def fs--loop scope=private impure [effects [read] [write] [clock]] [returns int] (\$j \$e \$o \$fs \$bs \$n::int \$done::int)
+	b << '[?def fs--loop scope=private impure [returns int] (\$j \$e \$o \$fs \$bs \$n::int \$done::int)
   [?if [= \$n 0]
     [then \$done]
     [else [?let

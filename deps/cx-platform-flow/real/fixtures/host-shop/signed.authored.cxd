@@ -1,0 +1,11 @@
+[xap name=shop-host
+  [features [feature name=shop package='shop']]
+  [runtime [journal url='file://@DIR@/j-host' stream=acts]
+    [secrets [provider name=ops kind=sealed path='@DIR@/ops.sealed' key-from='file:@DIR@/master.key']]
+    [authz tenant=shop-host
+      [delegation d-flow [tenant shop-host] [from [principal operator]] [to [module 'cx-platform/flow']]
+        [capabilities [secrets:resolve]] [over 'handle:ops'] [assurance :t1] [signature s]]]]
+  [docs url='file://@DIR@/flows']
+  [courier every=150ms]
+  [on kind=webhook path="/orders" start="@ADDR@" as=@BINDER@]
+  [snapshots every=1 key='handle:ops/runner-key']]

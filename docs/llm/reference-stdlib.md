@@ -1,4 +1,4 @@
-# Reference: the CX standard library — v0.18.0-pre.1
+# Reference: the CX standard library — v0.18.0
 
 > **GENERATED.** Source: `docs-src/llm/reference-stdlib.md.tmpl` + the module
 > sources and the conformance corpus. The catalogs below are projected from
@@ -18,7 +18,7 @@ Two import prefixes:
   of them (`[?lib 'cx-platform/xap' as=xap]`), and so is fabric
   (`[?lib 'cx-platform/fabric']`); both had names of their own, `cx-xap` and
   `cx-fabric`, which are retired and refuse naming the new spelling. So are the
-  eleven modules that were the `cx-x/<name>` experimental tier (`run`, `llm`,
+  eleven modules that were the `cx-x/<name>` tier (`run`, `llm`,
   `mcp`, `mcp-server`, `a2a`, `a2a-xap`, `adjudicate`, `tools`, `ux`, `ux-web`,
   `ux-tui`): each imports as `cx-platform/<name>`, and the old spelling refuses
   naming the new one.
@@ -51,6 +51,7 @@ $ cx prog.cx
 | `did` | Decentralized identifiers (DIDs): the decentralized identity source that identifies a principal, counterpart to crypto's centralized JWT/JWKS. |
 | `email` | Parse and build RFC 5322 + MIME multipart email messages. |
 | `env` | Expose process-level metadata to CX code: environment variables, command-line arguments, and process identity. |
+| `ffi` | Calling a C function in the same process: load a shared library (ffi:open, dlopen), bind a symbol to a signature from a closed set of C kinds (ffi:fn), call it with cx values converted to C (ffi:call). |
 | `format` | Emit CX values back to CX text in four forms: canonical, pretty, compact, and diff-friendly. |
 | `fp` | Functional composition over the four value channels. |
 | `ft` | In-program fulltext search with structured ranking and snippet generation. |
@@ -72,6 +73,7 @@ $ cx prog.cx
 | `path` | Filesystem path manipulation — splitting, joining, normalizing, and comparing OS paths. |
 | `process` | Run child processes: spawn them, capture their output, stream their stdio, connect them into pipelines, deliver signals, manage process groups, and drive pseudo-terminals. |
 | `prof` | In-program profiling, callable directly from CX code. |
+| `perf` | What a body costs, in counts: interpreter steps, bytes allocated on the calling thread, durable flushes and write calls, fast-path refusals (native, column engine, tree lane) and processor instructions where the system gives them. |
 | `random` | Two distinct randomness facilities, kept cleanly separated so PRNG output can never accidentally stand in for crypto. |
 | `re` | Regular expressions backed by the RE2 engine, guaranteeing linear-time matching against any input with no catastrophic backtracking. |
 | `saml` | The SAML 2.0 service-provider verify core: XML-DSig verification and assertion validation as a pure codec, the enterprise counterpart to cx-stdlib/oidc. |
@@ -91,6 +93,10 @@ $ cx prog.cx
 | `validate` | Validate a CX data record against a record-schema at runtime, in the    JSON-Schema / pydantic style. |
 | `vc` | Verifiable credentials: portable, signed, attenuating delegations that carry authority between DIDs and verify offline (the §22.2 delegation transport, counterpart to `did` for identity). |
 | `ws` | The RFC 6455 WebSocket frame codec: octets and values in, octets and values out. |
+| `xlsx` | Spreadsheet codec over the bytes scalar kind: parse and emit OOXML workbooks (.xlsx) as a workbook map — every sheet, every cell typed (int, float, string, bool, date, datetime, time, duration, an error's text), formulas as text beside their cached values, number formats and styles, column widths, merged ranges, defined names — read or write an .xlsx a row at a time off an io handle so a sheet larger than memory streams, and parse and emit OpenDocument spreadsheets (.ods) at the capability of pandas' odf engine. |
+| `openpgp` | OpenPGP (RFC 4880) for exchanging files with vendors that encrypt and sign them: ASCII armor with its CRC-24, transferable keys, encrypted and signed messages, detached signatures. |
+| `table` | The dataframe verbs over a list of records: pivot (long to wide) and unpivot (wide to long); rolling, expanding, rank, lag and lead within a partition and an order; resample into time buckets with upsampling fill rules, and the as-of join; is-missing, drop-missing, fill and the {nulls: :skip} aggregate. |
+| `parquet` | Write a list of records to a Parquet file in one call: the columns are the union of the row keys in first-seen order (or those listed), each typed from its cells — int64, float64, boolean, else text — nulls kept. |
 | `xsp` | The XAP Stream Protocol frame codec — a self-describing, self-delimiting frame [version · type · stream-id · principal-DID · flags · len · payload] that carries XAP over any transport. |
 | `zip` | Zip archive codec over the CX bytes scalar kind. |
 
@@ -394,5 +400,5 @@ Per-function documentation is co-located with the implementation as
 `[fn-doc]` blocks in `stdlib/<module>.cx`, gated for presence, purity, and
 example-backing by `make guide-check`. The rendered form is the "Standard
 library" section of the guide. Each module's full conformance matrix is
-`conformance/stdlib/<module>.cxd` — the honest answer to "what does this
+`conformance/stdlib/<module>.cxd`: the answer to "what does this
 function do at the edges".

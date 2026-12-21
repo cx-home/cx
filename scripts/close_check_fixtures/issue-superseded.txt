@@ -1,0 +1,3 @@
+Fixture issue 14: its two matches are out of the graded set (CC-2056-SCOPE (a)): fx-superseded-match is superseded=yes at match level and fx-history sits in category tracked-history; the issue cites no other row.
+
+BAR READ: fixture — the done-when read quoted with its log path (scripts/close_check_fixtures/issue-superseded.txt; round 73 (f))

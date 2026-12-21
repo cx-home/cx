@@ -1,0 +1,198 @@
+# reference/connectors/inbound-webhook/inbound-webhook.cx — THE WHOLE OF THE
+# CONNECTOR'S CODE (reference/connectors/README.md §2.7; connector.md §3.10,
+# §13.2; RULED: 1430-f, 1430-e, 728-CK-1, CK-5, 1085-e).
+#
+# A CONNECTOR IS A DECLARATION PLUS TWO DEFS — `apply` and `readout` — and for
+# the one INBOUND kind, the two pure halves of the door the deployment mounts:
+# `delivery-of` reads a pushed request into the `[delivery]` the kit admits,
+# by the headers the GATEWAY declares, and `answer` writes the kit's verdict
+# back to the sender as a status. Everything between them — the body bound
+# measured before anything decodes the body, the MAC verified by re-signing the
+# received bytes with the bound key (there is no second signer, §3.10.1), the
+# replay window, the dedup decision, the sender's budget and its Retry-After,
+# the classification and the one audit record per delivery — is the engine's
+# (cx-platform/connector, the kind=webhook adapter of §3.10), and the numbers it
+# runs with are the deployment's (deploy/sandbox.cx, deploy/production.cx).
+#
+# What this file owns is what §3.10.2 names and the kit leaves to the feature:
+# the DEDUP INDEX is the landed stream itself — the delivery ids the journal
+# already holds, handed to the kit as `[seen]` so its one dedup rule decides —
+# and the LANDING is one `journal:append` per accepted delivery on the stream
+# the kit's own outcome names, under the gateway's declared rung. A duplicate
+# lands nothing. There is no retry code here, no MAC, no clock arithmetic and
+# no window (I-4).
+
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+# body-text — a body's text: a transport's octets (a bytes value) decoded as
+# UTF-8, a text body as itself — `$string` of bytes is its 0x literal
+# (cx-private#1843 §18), and a journalled body comes back as text.
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+
+# `$host` is the deployment context (#1210 HC-1): the installed feature under
+# `[features]`, the `[journal]` handle, and the `[deployment]` document §4.6
+# spells. `open` is idempotent per (deployment, feature, tenant), so `apply`
+# opens on every call and pays for it once (§6.2).
+#
+# AN ACT IS ONE DELIVERY; AN OBSERVE VERB WALKS (RULED: WALK-1). The act —
+# receive-order — is one `connector:run`, the kit's admission (`op=receive`),
+# with the landed ids as the index its dedup reads; an accepted delivery is
+# then landed once. The observe verb — list-deliveries — is the kit's walk over
+# the landed QUEUE (`op=drain`, §3.10.2), every drain of it or the walk's err,
+# never a clipped list (I-6).
+[?def apply scope=public impure [effects [read] [write] [net] [clock] [env]] [returns any]
+     ($verb::string $intent::element $host::element)
+  [?let [= $c [$connector:open $host 'inbound-webhook']]
+        [= $f [$first [?for [in $x $host/features/feature] [where [= [$string $x@name] 'inbound-webhook']] [yield $x]]]]
+        [= $j [$first [?for [in $x $host/journal] [yield $x]]]]
+        [= $landed [$landed-of $j]]
+    [?if [$observes $f $verb]
+      [then [$listed [$connector:walk $c $verb [$queued $verb $intent $landed]]]]
+      [else [$landing $j [$connector:run $c $verb [$indexed $verb $intent $landed]] $intent]]]]]
+
+# observes — whether `$verb` (qualified or not) is an observe verb of the
+# feature document: the verb `apply` walks.
+[?def observes scope=public pure [returns bool] ($feature $verb::string)
+  [?let [= $local [$str-replace $verb 'inbound-webhook/' '']]
+    [> [$count [?for [in $v $feature/verbs/verb]
+                 [where [and [= [$string $v@name] $local] [= [$string $v@effect] 'observe']]]
+                 [yield $v]]] 0]]]
+
+# listed — a walk's drains, or the first err it carries (a bound, a cycle, a
+# delivery the kit refused), never both.
+[?def listed scope=public pure [returns any] ($walk)
+  [?let [= $errs [?for [in $e $walk] [where [?match $e [case [err] true] [else false]]] [yield $e]]]
+    [?if [> [$count $errs] 0] [then [$first $errs]] [else $walk]]]]
+
+# landed-of — every delivery the door has landed, in landing order: the one
+# stream the kit's outcome names for this feature's act verb (§3.10.2).
+[?def landed-of scope=public impure [effects [read]] [returns any] ($j)
+  [?to-sequence [?for [in $e [$journal:source $j 'receive-order']] [in $d $e/event/delivery] [yield $d]]]]
+
+# indexed — the act, with the dedup index the kit's one rule reads: the id of
+# every delivery already landed, as `[seen [cursor …] …]`. The index IS the
+# landed stream, so it cannot disagree with what was recorded (§3.10.2).
+[?def indexed scope=public pure [returns element] ($verb::string $intent $landed)
+  [?element "do" $verb
+    [?splice [?for [in $x $intent/*] [where [not [= [$name $x] "seen"]]] [yield $x]]]
+    [?element "seen" [?splice [?for [in $d $landed] [yield [?element "cursor" [$string $d@id]]]]]]]]
+
+# queued — the drain's act: the landed queue, each delivery as the kit's
+# `[delivery id= at= bytes= address=]` and never its body (§3.10.4).
+[?def queued scope=public pure [returns element] ($verb::string $intent $landed)
+  [?element "do" $verb
+    [?splice [?for [in $x $intent/*] [where [not [= [$name $x] "delivery"]]] [yield $x]]]
+    [?splice [?for [in $d $landed]
+               [yield [?element "delivery" [?attr "id" [$string $d@id]] [?attr "at" [$string $d@at]]
+                        [?attr "bytes" [$string $d@bytes]] [?attr "address" [$string $d@address]]]]]]]]
+
+# landing — §3.10.2's ONE journal append per accepted delivery, on the stream
+# the kit's outcome names and attributed to the connector's service actor. A
+# refusal is the kit's err, answered unchanged; a duplicate is answered 200 by
+# the kit and lands nothing.
+[?def landing scope=public impure [effects [read] [write]] [returns any] ($j $out $intent)
+  [?match $out
+    [case [err] $out]
+    [else [?if [= [$string $out@duplicate] 'true'] [then $out]
+      [else [?let [= $d [$first [?for [in $x $intent/delivery] [yield $x]]]]
+                  [= $e [$journal:append $j
+                          [?element "delivery"
+                            [?attr "id" [$string $d@id]] [?attr "kind" [$kind-of $d]]
+                            [?attr "at" [$string $d@at]] [?attr "bytes" [$string $d@bytes]]
+                            [?attr "address" [$string $out@address]]]
+                          {actor: 'service:inbound-webhook-connector',
+                           authority: [$concat 'binding:inbound-webhook/' [$string $out@route]],
+                           stream: [$string $out@stream]}]]
+        [?match $e [case [err] $e] [else $out]]]]]]]]
+
+# kind-of — the event's own `type`, read from a body the kit has ALREADY
+# verified; this is the first place the body is decoded (§3.10.3).
+[?def kind-of scope=public pure [returns string] ($d)
+  [?let [= $b [?for [in $x $d/body/node()] [yield [$body-text $x]]]]
+        [= $m [?if [= [$count $b] 0] [then {}] [else [$json:parse [$first $b]]]]]
+    [?match $m [case [err] ''] [else [$string [?else [$map-get $m 'type'] '']]]]]]
+
+# ── the door's two pure halves: request → delivery, verdict → response ─────
+#
+# delivery-of — a pushed request read into the `[delivery]` the kit admits, by
+# the headers the GATEWAY declares (§3.10.1): the id from `delivery-id=`'s
+# header, the sender's instant from `timestamp-header=`, the MAC from
+# `signature-header=`, and the body as the RAW text it arrived as — measured,
+# never decoded.
+[?def delivery-of scope=public pure [returns element] ($gateway $req)
+  [?let [= $body [$body-of $req]]
+    [?element "delivery"
+      [?attr "id" [$header-of $req [$str-replace [$string $gateway@delivery-id] 'header:' '']]]
+      [?attr "at" [$header-of $req [$string $gateway@timestamp-header]]]
+      [?attr "signature" [$header-of $req [$string $gateway@signature-header]]]
+      [?attr "bytes" [$str-length-bytes $body]]
+      [?element "body" $body]]]]
+
+[?def header-of scope=public pure [returns string] ($req $nm::string)
+  [?let [= $hits [?for [in $h $req/headers/header]
+                   [where [= [$str-lower [$string $h@name]] [$str-lower $nm]]] [yield $h]]]
+    [?if [= [$count $hits] 0] [then ''] [else [$string [$first $hits]@value]]]]]
+
+[?def body-of scope=public pure [returns string] ($req)
+  [?let [= $b [?for [in $c $req/body] [yield $c]]]
+    [?if [= [$count $b] 0] [then ''] [else [$string [$first $b]]]]]]
+
+# door — ONE PUSH, admitted and answered: the request read into a delivery,
+# one receive-order act through `apply`, and the verdict written back to the
+# sender. The verdict is read HERE, where it stands: an [err] handed to a call
+# propagates out of it and the call never runs (code.md §9.2), so the two
+# answers below are handed the refusal's code, Retry-After and status as plain
+# values, the way the kit hands its recorder the same three.
+[?def door scope=public impure [effects [read] [write] [net] [clock] [env]] [returns element]
+     ($gateway $req $host::element)
+  [?let [= $out [$apply 'inbound-webhook/receive-order'
+                  [?element "do" 'inbound-webhook/receive-order' [$delivery-of $gateway $req]] $host]]
+    [?match $out
+      [case [err @code=$c]
+        [$refused [$string $c]
+                  [?match $out [case [err @retry-after=$x] [$string $x]] [else '']]
+                  [?match $out [case [err @status=$x] [$str-to-int [$string $x]]] [else 0]]]]
+      [else [$answered [$string $out@delivery] [= [$string $out@duplicate] 'true']]]]]]
+
+# answered — an accepted or a duplicate delivery is 200: a duplicate is the
+# at-least-once a sender is entitled to, and it landed nothing (§3.10.2).
+[?def answered scope=public pure [returns element] ($id::string $duplicate::bool)
+  [response status=200
+    [headers [header name='Content-Type' value='application/json']]
+    [body [$json:emit {outcome: [?if $duplicate [then 'duplicate'] [else 'accepted']], delivery: $id}]]]]
+
+# refused — a refusal answers the status the kind's classification row names
+# (401, 400, 404, 413); a spent sender window answers 429 with a `Retry-After`
+# that is `budget`'s own answer — the same function the outbound side is
+# refused by — rounded UP to delta-seconds (§3.10.3, §3.10.7); and a failure
+# the kind does not classify is 500. The body names the outcome and the code
+# and never echoes a byte the sender sent.
+[?def refused scope=public pure [returns element] ($code::string $retry-after::string $status::int)
+  [?let [= $st [?if [not [= $retry-after '']] [then 429] [else [?if [> $status 0] [then $status] [else 500]]]]]
+    [response status=$st
+      [headers [header name='Content-Type' value='application/json']
+               [?splice [?if [= $retry-after ''] [then ()]
+                          [else ([header name='Retry-After' value=[$string [$seconds-up $retry-after]]])]]]]
+      [body [$json:emit {outcome: [?if [= $st 429] [then 'throttled'] [else 'refused']], code: $code}]]]]]
+
+# seconds-up — a duration's text, as whole seconds rounded UP (RFC 9110
+# §10.2.3's delta-seconds): a sender told to come back early is refused again.
+[?def seconds-up scope=public pure [returns int] ($d::string)
+  [$ceiling [/ [$time:duration-total-ms [$time:parse-duration $d]] 1000]]]
+
+# `readout` folds what was LANDED — the deliveries on the feature's
+# `receive-order` stream as they were valid at `$t` — and never asks the
+# sender. It is what an agent reads (README §1.2): this feature projects no
+# outbound verb.
+[?def readout scope=public impure [effects [read] [net]] [returns element]
+     ($host::element $t::datetime)
+  [readout title='Order deliveries' tenant=$host@tenant
+    [kv k='deliveries'
+        v=[$journal:fold [$first [?for [in $x $host/journal] [yield $x]]] [?fn ($n $e) [+ $n 1]] 0 'receive-order'
+                         {valid-at: $t}]]]]

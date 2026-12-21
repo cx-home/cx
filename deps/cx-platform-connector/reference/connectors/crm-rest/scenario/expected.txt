@@ -1,0 +1,144 @@
+$ cx tools export ../crm-rest.feature.cxd        # the agent surface
+tool crm-rest/list-contacts read-only=true
+  List the contacts this tenant can see.
+tool crm-rest/create-contact read-only=false
+  Create one contact. The vendor documents no idempotency key, so this verb declares none.
+tool crm-rest/list-orders read-only=true
+  List this tenant orders, paged by page number.
+tool crm-rest/list-events read-only=true
+  List the change events, walked by the Link header.
+tool crm-rest/list-audit read-only=true
+  List the CRM audit feed, paged by offset.
+tool crm-rest/probe-flaky read-only=true
+  Probe the endpoint that answers 503 twice and then 200, so the retry ladder reaches a socket.
+exit=0
+
+$ cx secrets put HANDLE --deployment ...        # the values sealed, each from stdin
+[put handle='handle:crm/sandbox/north-client' provider=crm slot=active]
+exit=0
+[put handle='handle:crm/sandbox/south-client' provider=crm slot=active]
+exit=0
+[put handle='handle:crm/sandbox/north-bearer' provider=crm slot=active]
+exit=0
+[put handle='handle:crm/sandbox/south-bearer' provider=crm slot=active]
+exit=0
+[put handle='handle:crm/production/north-client' provider=crm slot=active]
+exit=0
+[put handle='handle:crm/production/north-bearer' provider=crm slot=active]
+exit=0
+
+$ cx secrets list crm --deployment ../deploy/sandbox.cx   # handles, never a value
+handle:crm/sandbox/north-bearer
+handle:crm/sandbox/north-client
+handle:crm/sandbox/south-bearer
+handle:crm/sandbox/south-client
+exit=0
+
+$ cx publish.cx REGISTRY                         # crm-rest@1.0.0 sealed, signed, published
+[published package=crm-rest version='1.0.0']
+exit=0
+
+$ cx install.cx BINDING REGISTRY OUT             # crm-rest.xap.cx installed under each binding
+[installed deployment=crm-rest-sandbox features=1]
+exit=0
+[installed deployment=crm-rest-production features=1]
+exit=0
+[installed deployment=crm-rest-production-raised features=1]
+exit=0
+[installed deployment=crm-rest-sandbox-bounded features=1]
+exit=0
+[installed deployment=crm-rest-sandbox-vendor features=1]
+exit=0
+
+$ cx host.cx sandbox tenant-south               # one host per tenant; 21 list walks through POST /intent
+GET /features  [features [feature name=crm-rest version='1.0.0']]
+  1 × [ack ok=false verb='crm-rest/list-orders' reason=apply-error code=cx-err:CXER6307 detail='E_CONNECTOR_REFUSED: the tenant window for gateway crm-api refuses this call — it is never sent, which is the point of a client-side budget (§3.4, §4.3)' actor=agent:crm-operator]
+ 20 × [ack ok=true verb='crm-rest/list-orders' actor=agent:crm-operator]
+
+$ cx host.cx sandbox tenant-north               # every verb through POST /intent, then the readout
+GET /features  [features [feature name=crm-rest version='1.0.0']]
+[ack ok=true verb='crm-rest/list-contacts' actor=agent:crm-operator]
+[ack ok=true verb='crm-rest/list-events' actor=agent:crm-operator]
+[ack ok=true verb='crm-rest/list-orders' actor=agent:crm-operator]
+[ack ok=true verb='crm-rest/list-audit' actor=agent:crm-operator]
+[ack ok=true verb='crm-rest/create-contact' actor=agent:crm-operator]
+[ack ok=true verb='crm-rest/probe-flaky' actor=agent:crm-operator]
+[ack ok=true verb='crm-rest/list-orders' actor=agent:crm-operator]
+GET /surface/crm-rest  [readout title=crm-rest tenant=tenant-north [kv k=calls v=7] [kv k=refused v=0]]
+
+$ cx audit.cx ../deploy/sandbox.cx TENANT...    # the host journal, read after the hosts exited
+[scenario-audit deployment=crm-rest-sandbox
+  [audit tenant=tenant-south records=21 announced=20 refused=1 resolved=45 denied=0]
+  [outbound verb=list-orders tenant=tenant-south decision=refused method=GET status='0' attempts='0' pages='1'
+    [subject http://127.0.0.1:8801/v3/orders]
+  ]
+  [audit tenant=tenant-north records=7 announced=7 refused=0 resolved=19 denied=0]
+  [outbound verb=list-contacts tenant=tenant-north decision=announced method=GET status='200' attempts='3' pages='3' bytes='224'
+    [subject http://127.0.0.1:8801/v3/contacts]
+  ]
+  [outbound verb=list-events tenant=tenant-north decision=announced method=GET status='200' attempts='2' pages='2' bytes='82'
+    [subject http://127.0.0.1:8801/v3/events]
+  ]
+  [outbound verb=list-orders tenant=tenant-north decision=announced method=GET status='200' attempts='3' pages='3' bytes='176'
+    [subject http://127.0.0.1:8801/v3/orders]
+  ]
+  [outbound verb=list-audit tenant=tenant-north decision=announced method=GET status='200' attempts='3' pages='3' bytes='157'
+    [subject http://127.0.0.1:8801/v3/audit]
+  ]
+  [outbound verb=create-contact tenant=tenant-north decision=announced method=POST status='201' attempts='2' pages='1' bytes='54'
+    [subject http://127.0.0.1:8801/v3/contacts]
+  ]
+  [outbound verb=probe-flaky tenant=tenant-north decision=announced method=GET status='200' attempts='3' pages='1' bytes='23'
+    [subject http://127.0.0.1:8801/v3/flaky]
+  ]
+  [outbound verb=list-orders tenant=tenant-north decision=announced method=GET status='200' attempts='3' pages='3' bytes='176'
+    [subject http://127.0.0.1:8801/v3/orders]
+  ]
+]
+exit=0
+
+$ cx library.cx ../deploy/sandbox.cx tenant-north # the library face: what apply answers a program
+[library deployment=crm-rest-sandbox tenant=tenant-north
+  [answer verb=list-contacts pages=3 items='c-1 c-2 c-3']
+  [answer verb=list-events pages=2 items='e-1 e-2']
+  [answer verb=list-orders pages=3 items='o-1 o-2 o-3']
+  [answer verb=list-audit pages=3 items='a-1 a-2 a-3 a-4']
+]
+exit=0
+
+$ cx host.cx sandbox-bounded tenant-north       # [bounds max-pages=2] caps the host walk too
+GET /features  [features [feature name=crm-rest version='1.0.0']]
+[ack ok=false verb='crm-rest/list-contacts' reason=apply-error code=cx-err:CXER6302 detail="E_CONNECTOR_WALK_BOUND: the walk reached max-pages=2 — the pages already walked are still the caller's, and this err says the answer is clipped (I-6)" actor=agent:crm-operator]
+[ack ok=true verb='crm-rest/list-events' actor=agent:crm-operator]
+[scenario-audit deployment=crm-rest-sandbox-bounded
+  [audit tenant=tenant-north records=2 announced=2 refused=0 resolved=9 denied=0]
+  [outbound verb=list-contacts tenant=tenant-north decision=announced method=GET status='200' attempts='2' pages='2' bytes='156'
+    [subject http://127.0.0.1:8801/v3/contacts]
+  ]
+  [outbound verb=list-events tenant=tenant-north decision=announced method=GET status='200' attempts='2' pages='2' bytes='82'
+    [subject http://127.0.0.1:8801/v3/events]
+  ]
+]
+exit=0
+
+$ cx host.cx sandbox-vendor TENANT              # a vendor window of six: each host spends its own
+GET /features  [features [feature name=crm-rest version='1.0.0']]
+[ack ok=true verb='crm-rest/list-contacts' actor=agent:crm-operator]
+[ack ok=true verb='crm-rest/list-contacts' actor=agent:crm-operator]
+[ack ok=false verb='crm-rest/list-contacts' reason=apply-error code=cx-err:CXER6307 detail='E_CONNECTOR_REFUSED: the vendor window for gateway crm-api refuses this call — it is never sent, which is the point of a client-side budget (§3.4, §4.3)' actor=agent:crm-operator]
+GET /features  [features [feature name=crm-rest version='1.0.0']]
+[ack ok=true verb='crm-rest/list-contacts' actor=agent:crm-operator]
+[ack ok=true verb='crm-rest/list-contacts' actor=agent:crm-operator]
+[ack ok=false verb='crm-rest/list-contacts' reason=apply-error code=cx-err:CXER6307 detail='E_CONNECTOR_REFUSED: the vendor window for gateway crm-api refuses this call — it is never sent, which is the point of a client-side budget (§3.4, §4.3)' actor=agent:crm-operator]
+
+$ cx host.cx production TENANT                  # the production binding: boots, or refuses at boot
+GET /features  [features [feature name=crm-rest version='1.0.0']]
+[boot deployment=crm-rest-production tenant=tenant-south refused=cx-err:CXER6309 [refusal feature=crm-rest code=cx-err:CXER6309]]
+exit=1
+[boot deployment=crm-rest-production-raised tenant=tenant-north refused=cx-err:CXER6300 [refusal feature=crm-rest code=cx-err:CXER6300]]
+exit=1
+
+$ curl /__mints__                                # the mock counts every token it minted
+{"north":4,"south":2}
+
+exit=0

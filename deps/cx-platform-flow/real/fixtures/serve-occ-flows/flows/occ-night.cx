@@ -1,0 +1,2 @@
+[flow name="occ-night" [args [night::string]]
+  [step name="sweep" pivot=true [do 'notify-send' [order $args/night]]]]

@@ -1,0 +1,30 @@
+[; reference/connectors/order-pipeline/deploy/nats-bridge.config.cx — THE
+   BRIDGE deploy/production.cx binds beside its served fabric: the --data
+   document of cx-platform-fabric's `tooling/cxfabric/nats-bridge.cx`, in the
+   shape that tool's own sample spells (fabric.md §14, §18; connector.md
+   §3.18, "the kit declares what the bridge hand-codes").
+
+   The IN-route lands a legacy producer's subject on the `orders` stream as
+   canonical CX; the OUT-route publishes the stream's order events to
+   `cx.orders` under their own group, the group's offset committing only
+   after the server's PONG — the posture the gateway's `ack=on-process`
+   declares. The bridge dials plain tcp:// (TLS-required servers are not
+   supported by the bridge today). Credentials ride environment variables
+   the file names, never the file (I-5).
+
+   DECLARED, NEVER BOOTED: a NATS server is not an in-tree mock, and whether
+   the reference scenario must exercise the bridge is the owner's decision
+   (design document flag 7). Run, where a deployment does run it:
+
+     cx --data=deploy/nats-bridge.config.cx nats-bridge.cx \
+        --allow-net=fabric.example.test:8450 --allow-net=nats.example.test:4222 --allow-env ]
+[nats-bridge
+  [fabric url='xsp://fabric.example.test:8450' tenant='tenant-north'
+          did='did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw'
+          seed-env='ORDER_PIPELINE_BRIDGE_SEED'
+          responder='did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT']
+  [nats url='tcp://nats.example.test:4222' token-env='ORDER_PIPELINE_NATS_TOKEN']
+  [routes
+    [in subject='legacy.orders.>' stream='orders']
+    [out stream='orders' pattern=':cx.orders.*' group='nats-out'
+         subject='cx.orders' fmt='cx' body='event']]]

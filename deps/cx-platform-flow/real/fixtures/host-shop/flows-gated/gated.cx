@@ -1,0 +1,3 @@
+[flow name="gated"
+  [args [order::string]]
+  [step name="pass" pivot=true [do 'gated/pass' [order $args/order]]]]

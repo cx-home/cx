@@ -1,0 +1,57 @@
+[; reference/connectors/inbound-webhook/deploy/sandbox.cx — THE SANDBOX
+   DEPLOYMENT of the inbound-webhook package: a `[deployment]` document spelled
+   as connector.md §4.6 spells a binding, with §3.10.6's row for a
+   `kind=webhook` gateway (RULED: 1466-a, 1430-f, 1430-e, SEC-1).
+
+   A GATEWAY OF THIS KIND DECLARES A PATH AND NEVER AN ORIGIN (§3.10.6). The
+   deployment names the service surface that mounts the route (`service=`),
+   and the listener, its address and its TLS are the deployment's: in the
+   sandbox, one loopback `[?http-service]` per tenant (scenario/door.cx), so a
+   delivery is attributed to its tenant by the service it arrived at. No
+   `base-url=` — on this kind it is an unknown attribute, CXER6300.
+
+   THE VERIFICATION KEY IS A HANDLE, PER GATEWAY PER TENANT (§3.10.6, I-5).
+   Each tenant's `[credential gateway=hook handle=…]` names the key its sender
+   signs with; the value is sealed in the `hooks` provider's store (AES-256-GCM
+   under the master key CX_SANDBOX_MASTER_KEY names; scenario/run.sh seals both
+   with `cx secrets put`) and resolved at the door for the duration of ONE
+   verification. The `[authz]` row grants the connector module
+   `secrets:resolve` over `handle:hooks/sandbox` and nothing else.
+
+   THE SENDER BUDGET IS §4.3's WINDOW, READ IN REVERSE (§3.10.7). The gateway's
+   `[budget]` is the window every sender the process serves spends; each
+   tenant's is its own sender's. tenant-south's is three deliveries a minute —
+   the fourth is answered 429 with the Retry-After `budget` computes, and
+   tenant-north's window is untouched by it.
+
+   THE PAYLOAD BOUND IS TIGHTENED (§3.10.7). `[bounds body-bytes=16384]` lowers
+   §8's 64 MiB ceiling to 16 KiB for this deployment's order events: a push
+   over it is refused CXER6323 and answered 413, measured before anything
+   decodes the body and before its MAC is looked at. A deployment may lower a
+   bound and never raise one (§3.10.7).
+
+   The journal is a `file://` chain under the scenario's `./var`: the deliveries
+   land there and every audit record the kit writes goes there too, so both
+   outlive the door and are read back after it exits (scenario/audit.cx). ]
+[deployment name=inbound-webhook-sandbox
+ [runtime
+  [journal url='file://./var/sandbox/deliveries' stream=acts]
+  [secrets
+   [provider name=hooks kind=sealed path='./var/hooks-sandbox.sealed' key-from='env:CX_SANDBOX_MASTER_KEY']]
+  [authz tenant=inbound-webhook-sandbox
+   [delegation d-hooks-sandbox [tenant inbound-webhook-sandbox] [from [principal hooks-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:hooks/sandbox'] [assurance :t1] [signature s]]]
+  [connectors
+   [connector feature=inbound-webhook
+     [gateway name=hook service='hooks-sandbox'
+       [retry max=1 delay=10ms backoff=constant jitter=none]
+       [timeout per-attempt=10s]
+       [budget max=600 per=1m]
+       [bounds body-bytes=16384]]
+     [tenant name=tenant-north
+       [credential gateway=hook handle='handle:hooks/sandbox/north-signing']
+       [budget gateway=hook max=60 per=1m]]
+     [tenant name=tenant-south
+       [credential gateway=hook handle='handle:hooks/sandbox/south-signing']
+       [budget gateway=hook max=3 per=1m]]]]]]

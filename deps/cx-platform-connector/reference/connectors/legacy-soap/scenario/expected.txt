@@ -1,0 +1,44 @@
+$ cx ../mock/soap.cx                            # the fictional order service, on loopback
+service listening
+
+$ cx walk.cx                                    # list-orders: the body cursor, two pages
+[walk pages=2
+  [page state=:ok status=200]
+  [page state=:ok status=200]
+  [orders 'o-1' 'o-2' 'o-3' 'o-4']
+  [readout orders='4']
+]
+exit=0
+
+$ cx place.cx                                   # place-order: a Fault behind a 500
+[place refused=cx-err:CXER6307 retryable='false' status='500']
+exit=0
+
+$ curl /__placed__                               # how often the act reached the service
+placed=1
+
+$ cx describe.cx                                # discovery is the WSDL
+[describe source=:wsdl service=OrderService empty=false
+  [operation name=ListOrders action=urn:orders:ListOrders]
+  [operation name=PlaceOrder action=urn:orders:PlaceOrder]
+]
+exit=0
+
+$ cx ingest.cx                                  # the WSDL to a package skeleton
+[ingest
+  [verb name=list-orders operation=ListOrders todos='effect idempotent']
+  [verb name=place-order operation=PlaceOrder todos='effect idempotent']
+  [gateway service=OrderService port=OrderPort version='1.1' path=/OrderService base-url=0 todos=envelope]
+]
+exit=0
+
+$ cx audit.cx                                   # what the calls recorded, read back
+[scenario-audit records=2
+  [record subject=http://127.0.0.1:8841/OrderService#urn:orders:ListOrders decision=:announced attempts=2 action=urn:orders:ListOrders operation=ListOrders version='1.1' outcome=:ok fault-code=-]
+  [record subject=http://127.0.0.1:8841/OrderService#urn:orders:PlaceOrder decision=:announced attempts=1 action=urn:orders:PlaceOrder operation=PlaceOrder version='1.1' outcome=- fault-code=-]
+  [token-absent true]
+  [password-absent true]
+]
+exit=0
+
+exit=0

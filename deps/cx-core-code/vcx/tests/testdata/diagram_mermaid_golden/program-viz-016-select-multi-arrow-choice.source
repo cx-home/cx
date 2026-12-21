@@ -1,0 +1,4 @@
+[?select
+   [case [from $ch-a $msg] [handled-a msg=$msg]]
+   [case [from $ch-b $msg] [handled-b msg=$msg]]
+   [case [timeout 500ms] [timed-out]]]

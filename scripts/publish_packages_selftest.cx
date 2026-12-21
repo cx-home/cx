@@ -9,12 +9,60 @@
 #   A  two platforms, sums right, PyPI never saw the version: exit 0, two wheels
 #      (py3-none-macosx_11_0_arm64, py3-none-manylinux_2_28_x86_64) each holding
 #      its tarball's libcx byte for byte, the formula names both urls and sha256s
-#   B  -pre.1 tag: the PEP 440 version rc1 in every name
+#   B  -pre.1 tag: the PEP 440 version rc1 in every wheel name, and the
+#      formula's version the tag's own spelling 9.8.7-pre.1 — what `cx
+#      --version` prints, so the formula's test matches (cx-private#2044)
 #   C  a tarball whose bytes are not SHA256SUMS.txt's: exit 1, named
 #   D  a tag that is not a release tag: exit 2
 #   E  PyPI already holds the wheel, same sha256: skipped, exit 0
 #   F  PyPI holds the file name with other bytes: exit 1, never re-uploaded
 #   G  --mode=real with no tokens: exit 2 before anything is read
+#   H  idempotent re-run (cx-private#2043): the same release published twice
+#      builds byte-identical wheels and formula, and a re-run against a PyPI
+#      that already holds both wheels skips both and plans no upload: exit 0
+#   I  the tap's formula (cx-private#2044): --tap holding this release's
+#      Formula/cx.rb -> nothing to push; holding another -> would write
+#   J  mason (cx-private#2042): no admission rule holds (5 stars, 0 VS Code
+#      installs) -> 'not admitted', nothing sent, exit 0; the package.yaml is
+#      rendered from REGISTRY.md's payload pinned to the tag, its Linux assets
+#      named as scripts/release_linux.cx writes them (cx-linux-arm64, -x86_64)
+#   K  100 GitHub stars -> the PR would be opened (dry)
+#   L  5,000 VS Code installs -> the PR would be opened (dry)
+#   M  admitted, but a PR for this tag is already open upstream -> not re-sent
+#   N  a Linux arm64 tarball (cx-linux-arm64.tar.gz, release_linux.cx's name;
+#      cx-private#2075): its manylinux_2_28_aarch64 wheel and the formula's
+#      on_linux arm url
+#   O  a REAL run whose tap push failed, then re-run (cx-private#2044 bar 3):
+#      the re-run pushes the formula (it never reads its own unpushed commit as
+#      "already published"), and a third run says nothing to push. The tap is a
+#      local bare repository, PyPI already holds both wheels (case H's answer)
+#      and the tokens are placeholders, so nothing leaves the machine.
+#   P  a darwin tarball whose cx and libcx.dylib are real Mach-O files (built
+#      here with cc) that link a library by an absolute path outside /usr/lib
+#      and /System, the libcx's own install name a build-box path too (the
+#      v0.17.0 class: a /nix/store sqlite, /Users/... install name;  (version-literal-ok: incident history)
+#      cx-private#2043, RULING PUBLISH-AT-CUT): dry refuses it, exit 1, one line
+#      'publish-packages REFUSED: <tarball>:<member> links <path>' per path, no
+#      wheel built
+#   Q  the same tarball with --mode=real (placeholder tokens): refused the same
+#      way before any wheel, upload or tap push
+#   R  the same programs built portable (libcx id @rpath/libcx.dylib, cx
+#      linking only /usr/lib): no refusal, the wheel is planned, exit 0
+#   (P-R need /usr/bin/otool and cc: off macOS they print 'skip' and pass)
+#   S  the sdist (cx-private#2043): every run also builds cxlib-<version>.tar.gz
+#      with the pinned binding's tooling/sdist.cx (no libcx inside; -pre.1 ->
+#      cxlib-9.8.7rc1.tar.gz) and plans it beside the wheels; H's re-run skips it
+#   T  TestPyPI (cx-private#2043): --index=testpypi plans against test.pypi.org,
+#      says 'testpypi: would upload' for the wheels and the sdist, and publishes
+#      cxlib only (brew and mason: skipped); a real run needs TESTPYPI_TOKEN
+#      alone (exit 2 without it, nothing built); with it and a TestPyPI that
+#      holds every file, nothing is uploaded or pushed, exit 0; --index=other: exit 2
+#   U  the upload form carries the package's own metadata: a dry run names the
+#      PKG-INFO fields of the sdist it would send with every file (metadata_version,
+#      summary, requires_python, description_content_type, the description), on
+#      pypi and testpypi alike — never name/version alone (cx-private#2043)
+# Every case reads mason's admission facts from a fixture (CX_MASON_FACTS), so
+# no case asks GitHub or the VS Code marketplace.
 
 [?lib 'cx-stdlib/io'      as=io]
 [?lib 'cx-stdlib/env'     as=env]
@@ -60,7 +108,12 @@
 
 [?let
   [= $tmp [$io:temp-dir 'publish-packages-selftest']]
-  [= $none {PYPI_TOKEN: null, HOMEBREW_TAP_TOKEN: null}]
+  [= $facts [?fn ($name $stars $installs $prs)
+              [?let [= $p [$cat ($tmp, '/', $name, '.json')]]
+                    [= $_w [$io:write-file $p [$cat ('{"stars": ', [$string $stars], ', "installs": ', [$string $installs], ', "prs": ', $prs, '}')]]]
+                $p]]]
+  [= $mason-no [$facts 'mason-no' 5 0 '[]']]
+  [= $none {PYPI_TOKEN: null, HOMEBREW_TAP_TOKEN: null, CX_MASON_FACTS: $mason-no}]
   [= $rel [$cat ($tmp, '/rel')]] [= $_r [$release $rel '']]
   [= $nojs [$cat ($tmp, '/absent.json')]]
   # A
@@ -80,8 +133,11 @@
   # B
   [= $ob [$cat ($tmp, '/b')]]
   [= $b [$pub ([$cat ('--tag=', PLANT-TAG, '-pre.1')], '--mode=dry', [$cat ('--assets=', $rel)], [$cat ('--pypi-json=', $nojs)], [$cat ('--out=', $ob)]) $none]]
-  [= $c2 [$check 'B' [and [= $b.rc 0] [$io:is-file [$cat ($ob, '/wheels/cxlib-9.8.7rc1-py3-none-manylinux_2_28_x86_64.whl')]]]
-               [$cat (PLANT-TAG, '-pre.1 -> cxlib 9.8.7rc1: exit ', [$string $b.rc])]]]
+  [= $rbb [?else [$io:read-file [$cat ($ob, '/cx.rb')]] '']]
+  [= $c2 [$check 'B' [and [= $b.rc 0] [$io:is-file [$cat ($ob, '/wheels/cxlib-9.8.7rc1-py3-none-manylinux_2_28_x86_64.whl')]]
+                          [$has $rbb 'version "9.8.7-pre.1"'] [not [$has $rbb 'rc1']]]
+               [$cat (PLANT-TAG, '-pre.1 -> cxlib 9.8.7rc1, the formula version 9.8.7-pre.1 (what cx --version prints; cx-private#2044): exit ', [$string $b.rc],
+                      [?if [$has $rbb 'version "9.8.7-pre.1"'] [then ''] [else ', the formula version is NOT the tag spelling']])]]]
   # C
   [= $relc [$cat ($tmp, '/relc')]] [= $_c [$release $relc 'cx-darwin-arm64.tar.gz']]
   [= $c [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=dry', [$cat ('--assets=', $relc)], [$cat ('--pypi-json=', $nojs)], [$cat ('--out=', $tmp, '/c')]) $none]]
@@ -106,9 +162,199 @@
   [= $g [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=real', [$cat ('--assets=', $rel)], [$cat ('--out=', $tmp, '/g')]) $none]]
   [= $c7 [$check 'G' [and [= $g.rc 2] [$has $g.out 'needs PYPI_TOKEN and HOMEBREW_TAP_TOKEN'] [not [$io:exists [$cat ($tmp, '/g/wheels')]]]]
                [$cat ('a real run with no tokens: exit ', [$string $g.rc], ', nothing built')]]]
-  [= $all ($c1, $c2, $c3, $c4, $c5, $c6, $c7)]
+  # H: run A's release twice more; the second re-run sees PyPI holding both wheels.
+  [= $oh [$cat ($tmp, '/h')]]
+  [= $h1 [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=dry', [$cat ('--assets=', $rel)], [$cat ('--pypi-json=', $nojs)], [$cat ('--out=', $oh)]) $none]]
+  [= $hm [$cat ($oh, '/wheels/cxlib-9.8.7-py3-none-macosx_11_0_arm64.whl')]]
+  [= $hl [$cat ($oh, '/wheels/cxlib-9.8.7-py3-none-manylinux_2_28_x86_64.whl')]]
+  [= $sha-of [?fn ($f) [?if [$io:is-file $f] [then [$hex [$io:read-file-bytes $f]]] [else '']]]]
+  [= $same-m [and [not [= [$sha-of $wm] '']] [= [$sha-of $wm] [$sha-of $hm]]]]
+  [= $same-l [and [not [= [$sha-of $wl] '']] [= [$sha-of $wl] [$sha-of $hl]]]]
+  [= $same-rb [and [not [= $rb '']] [= $rb [?else [$io:read-file [$cat ($oh, '/cx.rb')]] '']]]]
+  [= $sa [$cat ($oa, '/sdist/cxlib-9.8.7.tar.gz')]] [= $sh [$cat ($oh, '/sdist/cxlib-9.8.7.tar.gz')]]
+  [= $same-sd [and [not [= [$sha-of $sa] '']] [= [$sha-of $sa] [$sha-of $sh]]]]
+  [= $js-h [$cat ($tmp, '/h.json')]]
+  [= $_h [$io:write-file $js-h [$cat ('{"urls": [{"filename": "cxlib-9.8.7-py3-none-macosx_11_0_arm64.whl", "digests": {"sha256": "', [$sha-of $hm],
+                                      '"}}, {"filename": "cxlib-9.8.7-py3-none-manylinux_2_28_x86_64.whl", "digests": {"sha256": "', [$sha-of $hl],
+                                      '"}}, {"filename": "cxlib-9.8.7.tar.gz", "digests": {"sha256": "', [$sha-of $sh], '"}}]}')]]]
+  [= $h2 [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=dry', [$cat ('--assets=', $rel)], [$cat ('--pypi-json=', $js-h)], [$cat ('--out=', $tmp, '/h2')]) $none]]
+  [= $c8 [$check 'H' [and [= $h1.rc 0] $same-m $same-l $same-rb $same-sd [= $h2.rc 0]
+                          [$has $h2.out 'macosx_11_0_arm64.whl already published (same sha256)']
+                          [$has $h2.out 'cxlib-9.8.7.tar.gz already published (same sha256)']
+                          [$has $h2.out 'manylinux_2_28_x86_64.whl already published (same sha256)']
+                          [not [$has $h2.out 'would upload']]]
+               [$cat ('re-run: wheels, sdist and formula byte-identical (', [?if [and $same-m $same-l $same-rb $same-sd] [then 'yes'] [else 'NO']],
+                      '), the re-run on a PyPI holding both skips both: exit ', [$string $h2.rc])]]]
+  # I: the tap's formula read from --tap in a dry run.
+  [= $tap-same [$cat ($tmp, '/tap-same')]] [= $_ts [$io:make-dirs [$cat ($tap-same, '/Formula')]]]
+  [= $_tw [$io:write-file [$cat ($tap-same, '/Formula/cx.rb')] $rb]]
+  [= $tap-old [$cat ($tmp, '/tap-old')]] [= $_to [$io:make-dirs [$cat ($tap-old, '/Formula')]]]
+  [= $_tx [$io:write-file [$cat ($tap-old, '/Formula/cx.rb')] 'class Cx < Formula\nend\n']]
+  [= $i1 [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=dry', [$cat ('--assets=', $rel)], [$cat ('--pypi-json=', $nojs)], [$cat ('--out=', $tmp, '/i1')], [$cat ('--tap=', $tap-same)]) $none]]
+  [= $i2 [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=dry', [$cat ('--assets=', $rel)], [$cat ('--pypi-json=', $nojs)], [$cat ('--out=', $tmp, '/i2')], [$cat ('--tap=', $tap-old)]) $none]]
+  [= $c9 [$check 'I' [and [= $i1.rc 0] [$has $i1.out 'Formula/cx.rb already reads this release'] [not [$has $i1.out 'would write']]
+                          [= $i2.rc 0] [$has $i2.out 'brew: would write Formula/cx.rb']
+                          [= [?else [$io:read-file [$cat ($tap-old, '/Formula/cx.rb')]] ''] 'class Cx < Formula\nend\n']]
+               [$cat ('the tap holding this formula: nothing to push; another: would write (dry leaves it): exit ', [$string $i1.rc], '/', [$string $i2.rc])]]]
+  # J-M: mason (cx-private#2042), its admission facts from a fixture.
+  [= $mpub [?fn ($id $fx) [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=dry', [$cat ('--assets=', $rel)], [$cat ('--pypi-json=', $nojs)], [$cat ('--out=', $tmp, '/', $id)])
+                                {PYPI_TOKEN: null, HOMEBREW_TAP_TOKEN: null, CX_MASON_FACTS: $fx}]]]
+  [= $j [$mpub 'j' $mason-no]]
+  [= $yj [?else [$io:read-file [$cat ($tmp, '/j/mason/package.yaml')]] '']]
+  [= $c10 [$check 'J' [and [= $j.rc 0] [$has $j.out 'mason: not admitted'] [$has $j.out 'not sent'] [not [$has $j.out 'mason: would open']]
+                           [$has $yj [$cat ('id: pkg:github/cx-home/cx@', PLANT-TAG)]] [not [$has $yj 'vX.Y.Z']]
+                           [$has $yj 'file: cx-linux-arm64.tar.gz'] [$has $yj 'file: cx-linux-x86_64.tar.gz'] [$has $yj 'file: cx-darwin-arm64.tar.gz']]
+                [$cat ('mason, no rule holds: nothing sent, package.yaml pinned to the tag: exit ', [$string $j.rc])]]]
+  [= $k [$mpub 'k' [$facts 'mason-stars' 100 0 '[]']]]
+  [= $c11 [$check 'K' [and [= $k.rc 0] [$has $k.out [$cat ('mason: would open the PR "Add cx ', PLANT-TAG, '"')]]]
+                [$cat ('mason, 100 stars: the PR would be opened: exit ', [$string $k.rc])]]]
+  [= $l [$mpub 'l' [$facts 'mason-installs' 5 5000 '[]']]]
+  [= $c12 [$check 'L' [and [= $l.rc 0] [$has $l.out 'mason: would open the PR']]
+                [$cat ('mason, 5,000 VS Code installs: the PR would be opened: exit ', [$string $l.rc])]]]
+  [= $m [$mpub 'm' [$facts 'mason-open' 100 0 [$cat ('[{"title": "Add cx ', PLANT-TAG, '", "state": "open"}]')]]]]
+  [= $c13 [$check 'M' [and [= $m.rc 0] [$has $m.out 'mason: the PR for this tag is already open'] [not [$has $m.out 'mason: would open']]]
+                [$cat ('mason, admitted with the PR already open: not re-sent: exit ', [$string $m.rc])]]]
+  # N: a Linux arm64 tarball by release_linux.cx's name (cx-private#2075).
+  [= $reln [$cat ($tmp, '/reln')]] [= $_n0 [$io:make-dirs $reln]]
+  [= $arm [$tgz 'libcx.so' [$bytes:from-string-utf8 'ELF-arm64-libcx-fixture']]]
+  [= $_n1 [$io:write-file-bytes [$cat ($reln, '/cx-linux-arm64.tar.gz')] $arm]]
+  [= $_n2 [$io:write-file [$cat ($reln, '/SHA256SUMS.txt')] [$cat ([$hex $arm], "  cx-linux-arm64.tar.gz\n")]]]
+  [= $n [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=dry', [$cat ('--assets=', $reln)], [$cat ('--pypi-json=', $nojs)], [$cat ('--out=', $tmp, '/n')]) $none]]
+  [= $wn [$cat ($tmp, '/n/wheels/cxlib-9.8.7-py3-none-manylinux_2_28_aarch64.whl')]]
+  [= $libn [?if [$io:is-file $wn] [then [$bytes:to-string-utf8 [$zip:extract [$io:read-file-bytes $wn] 'cxlib/libcx.so']]] [else '']]]
+  [= $rbn [?else [$io:read-file [$cat ($tmp, '/n/cx.rb')]] '']]
+  [= $c14 [$check 'N' [and [= $n.rc 0] [= $libn 'ELF-arm64-libcx-fixture']
+                           [$has $rbn [$cat ('url "https://github.com/cx-home/cx/releases/download/', PLANT-TAG, '/cx-linux-arm64.tar.gz"')]]]
+                [$cat ('cx-linux-arm64.tar.gz: the aarch64 wheel carries its libcx, the formula names it: exit ', [$string $n.rc])]]]
+  # O: a real run whose tap push failed, re-run against the same tap checkout.
+  [= $who {GIT_AUTHOR_NAME: 'selftest', GIT_AUTHOR_EMAIL: 'selftest@invalid', GIT_COMMITTER_NAME: 'selftest',
+           GIT_COMMITTER_EMAIL: 'selftest@invalid', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'}]
+  [= $cmd [?fn ($argv $cwd) [?let [= $r [$process:run $argv cwd=$cwd env=$who timeout-ms=60000]]
+            [?match $r [case [err$e] {ok: false, out: [$string $e]}]
+              [else {ok: [= $r@exit-code 0], out: [$cat ([$string $r@stdout], [$string $r@stderr])]}]]]]]
+  [= $bare [$cat ($tmp, '/tap.git')]] [= $seed [$cat ($tmp, '/tap-seed')]] [= $tapo [$cat ($tmp, '/tap-o')]]
+  [= $o0 [$cmd ('git', 'init', '-q', '--bare', '-b', 'main', $bare) $tmp]]
+  [= $o1 [$cmd ('git', 'clone', '-q', $bare, $seed) $tmp]]
+  [= $_o2 [$io:write-file [$cat ($seed, '/README.md')] "# the tap (selftest)\n"]]
+  [= $o3 [$cmd ('git', 'add', 'README.md') $seed]]
+  [= $o4 [$cmd ('git', 'commit', '-q', '-m', 'seed') $seed]]
+  [= $o5 [$cmd ('git', 'push', '-q', 'origin', 'HEAD:main') $seed]]
+  [= $o6 [$cmd ('git', 'clone', '-q', $bare, $tapo) $tmp]]
+  # the first run's push is refused by the tap (a pre-receive hook: a token that reads but cannot write)
+  [= $hook [$cat ($bare, '/hooks/pre-receive')]]
+  [= $_o7 [$io:write-file $hook "#!/bin/sh\necho 'selftest: push refused' >&2\nexit 1\n"]]
+  [= $o7 [$cmd ('chmod', '755', $hook) $tmp]]
+  [= $renv {PYPI_TOKEN: 'selftest-placeholder', HOMEBREW_TAP_TOKEN: 'selftest-placeholder', CX_MASON_FACTS: $mason-no,
+            GIT_AUTHOR_NAME: 'selftest', GIT_AUTHOR_EMAIL: 'selftest@invalid', GIT_COMMITTER_NAME: 'selftest',
+            GIT_COMMITTER_EMAIL: 'selftest@invalid', GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1'}]
+  [= $real [?fn ($id) [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=real', [$cat ('--assets=', $rel)], [$cat ('--pypi-json=', $js-h)],
+                             [$cat ('--out=', $tmp, '/', $id)], [$cat ('--tap=', $tapo)]) $renv]]]
+  [= $r1 [$real 'o1']]
+  [= $_o8 [$io:remove $hook]]
+  [= $o8 {ok: [not [$io:exists $hook]]}]
+  [= $r2 [$real 'o2']]
+  [= $pushed [$cmd ('git', '--git-dir', $bare, 'show', 'main:Formula/cx.rb') $tmp]]
+  [= $r3 [$real 'o3']]
+  [= $setup [and $o0.ok $o1.ok $o3.ok $o4.ok $o5.ok $o6.ok $o7.ok $o8.ok]]
+  [= $c15 [$check 'O' [and $setup [= $r1.rc 1] [$has $r1.out 'the tap push']
+                           [= $r2.rc 0] [$has $r2.out 'brew: pushed Formula/cx.rb'] $pushed.ok [= $pushed.out $rb]
+                           [= $r3.rc 0] [$has $r3.out 'already reads this release — nothing to push']]
+                [$cat ('a failed tap push, re-run: exit ', [$string $r1.rc], ' then ', [$string $r2.rc],
+                       ' (the tap holds the formula: ', [?if [and $pushed.ok [= $pushed.out $rb]] [then 'yes'] [else 'NO']],
+                       '), a third run: exit ', [$string $r3.rc], [?if $setup [then ''] [else ' — the fixture tap did not set up']])]]]
+  # P-R: Mach-O files that link outside /usr/lib and /System (cx-private#2043).
+  [= $macho [and [$io:is-file '/usr/bin/otool'] [$io:is-file '/usr/bin/cc']]]
+  [= $cc [?fn ($argv) [?let [= $r [$process:run $argv timeout-ms=120000]]
+           [?match $r [case [err$e] false] [else [= $r@exit-code 0]]]]]]
+  [= $pd [$cat ($tmp, '/macho')]] [= $_pd [$io:make-dirs $pd]]
+  [= $_p1 [$io:write-file [$cat ($pd, '/dep.c')] "int cx_dep(void) { return 7; }\n"]]
+  [= $_p2 [$io:write-file [$cat ($pd, '/lib.c')] "int cx_dep(void);\nint cx_lib(void) { return cx_dep(); }\n"]]
+  [= $_p3 [$io:write-file [$cat ($pd, '/main.c')] "int cx_dep(void);\nint main(void) { return cx_dep() - 7; }\n"]]
+  [= $_p4 [$io:write-file [$cat ($pd, '/ok.c')] "int main(void) { return 0; }\n"]]
+  [= $dep [$cat ($pd, '/libdep.dylib')]]
+  [= $libbad [$cat ($pd, '/libcx-bad.dylib')]]
+  [= $built [?if [not $macho] [then false]
+              [else [and [$cc ('/usr/bin/cc', '-dynamiclib', '-o', $dep, [$cat ($pd, '/dep.c')])]
+                         [$cc ('/usr/bin/cc', '-dynamiclib', '-o', $libbad, [$cat ($pd, '/lib.c')], $dep)]
+                         [$cc ('/usr/bin/cc', '-o', [$cat ($pd, '/cx-bad')], [$cat ($pd, '/main.c')], $dep)]
+                         [$cc ('/usr/bin/cc', '-dynamiclib', '-install_name', '@rpath/libcx.dylib', '-o', [$cat ($pd, '/libcx-ok.dylib')], [$cat ($pd, '/dep.c')])]
+                         [$cc ('/usr/bin/cc', '-o', [$cat ($pd, '/cx-ok')], [$cat ($pd, '/ok.c')])]]]]]
+  [= $macrel [?fn ($dir $cxf $libf)
+               [?let [= $_m [$io:make-dirs $dir]]
+                     [= $t [$bytes:gzip-compress [$tar:pack ({name: 'cx', data: [$io:read-file-bytes $cxf], mode: 33261},
+                                                             {name: 'cx.h', data: '/* cx.h */', mode: 33188},
+                                                             {name: 'libcx.dylib', data: [$io:read-file-bytes $libf], mode: 33261})]]]
+                     [= $_t [$io:write-file-bytes [$cat ($dir, '/cx-darwin-arm64.tar.gz')] $t]]
+                 [$io:write-file [$cat ($dir, '/SHA256SUMS.txt')] [$cat ([$hex $t], "  cx-darwin-arm64.tar.gz\n")]]]]]
+  [= $relp [$cat ($tmp, '/relp')]] [= $relr [$cat ($tmp, '/relr')]]
+  [= $_rp [?if $built [then [$macrel $relp [$cat ($pd, '/cx-bad')] $libbad]] [else null]]]
+  [= $_rr [?if $built [then [$macrel $relr [$cat ($pd, '/cx-ok')] [$cat ($pd, '/libcx-ok.dylib')]]] [else null]]]
+  [= $ref-dep-lib [$cat ('publish-packages REFUSED: cx-darwin-arm64.tar.gz:libcx.dylib links ', $dep)]]
+  [= $ref-id-lib [$cat ('publish-packages REFUSED: cx-darwin-arm64.tar.gz:libcx.dylib links ', $libbad)]]
+  [= $ref-dep-cx [$cat ('publish-packages REFUSED: cx-darwin-arm64.tar.gz:cx links ', $dep)]]
+  [= $p [?if $built [then [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=dry', [$cat ('--assets=', $relp)], [$cat ('--pypi-json=', $nojs)], [$cat ('--out=', $tmp, '/p')]) $none]]
+          [else {rc: 0, out: ''}]]]
+  [= $c16 [$check 'P' [?if [not $macho] [then true]
+                        [else [and $built [= $p.rc 1] [$has $p.out $ref-dep-lib] [$has $p.out $ref-id-lib] [$has $p.out $ref-dep-cx]
+                                   [not [$has $p.out 'would upload']] [not [$io:exists [$cat ($tmp, '/p/wheels')]]]]]]
+                [?if [not $macho] [then 'skip (no /usr/bin/otool or cc: not macOS)']
+                  [else [$cat ('a Mach-O cx + libcx linking outside /usr/lib and /System: dry exit ', [$string $p.rc],
+                               [?if [$has $p.out $ref-dep-lib] [then ', REFUSED lines named'] [else ', NO REFUSED line for the libcx dependency']],
+                               [?if $built [then ''] [else ' — the fixture Mach-O files did not build']])]]]]]
+  # Q's PyPI answer holds the wheel's name with other bytes, so even a publisher without the refusal stops before any upload.
+  [= $js-q [$cat ($tmp, '/q.json')]]
+  [= $_jq [$io:write-file $js-q '{"urls": [{"filename": "cxlib-9.8.7-py3-none-macosx_11_0_arm64.whl", "digests": {"sha256": "00"}}]}']]
+  [= $q [?if $built [then [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=real', [$cat ('--assets=', $relp)], [$cat ('--pypi-json=', $js-q)],
+                                 [$cat ('--out=', $tmp, '/q')], [$cat ('--tap=', $tmp, '/q-tap')]) $renv]]
+          [else {rc: 0, out: ''}]]]
+  [= $c17 [$check 'Q' [?if [not $macho] [then true]
+                        [else [and $built [= $q.rc 1] [$has $q.out $ref-dep-lib] [not [$has $q.out 'pypi: uploaded']] [not [$has $q.out 'brew:']]
+                                   [not [$io:exists [$cat ($tmp, '/q/wheels')]]] [not [$io:exists [$cat ($tmp, '/q-tap')]]]]]]
+                [?if [not $macho] [then 'skip (not macOS)']
+                  [else [$cat ('the same tarball, --mode=real: exit ', [$string $q.rc], ', nothing built, uploaded or pushed')]]]]]
+  [= $r [?if $built [then [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=dry', [$cat ('--assets=', $relr)], [$cat ('--pypi-json=', $nojs)], [$cat ('--out=', $tmp, '/r')]) $none]]
+          [else {rc: 0, out: ''}]]]
+  [= $c18 [$check 'R' [?if [not $macho] [then true]
+                        [else [and $built [= $r.rc 0] [not [$has $r.out 'REFUSED']]
+                                   [$has $r.out 'pypi: would upload cxlib-9.8.7-py3-none-macosx_11_0_arm64.whl']]]]
+                [?if [not $macho] [then 'skip (not macOS)']
+                  [else [$cat ('a portable Mach-O cx + libcx (@rpath id, /usr/lib only): exit ', [$string $r.rc], ', no refusal')]]]]]
+  # S: the sdist (cx-private#2043), read from A's and B's output.
+  [= $sdb [$cat ($ob, '/sdist/cxlib-9.8.7rc1.tar.gz')]]
+  [= $sd-names [?if [$io:is-file $sa] [then [?to-sequence [?for [in $x [$tar:entries [$bytes:gzip-decompress [$io:read-file-bytes $sa]]]] [yield [$string $x.name]]]]] [else ()]]]
+  [= $sd-lib [$count [?to-sequence [?for [in $x $sd-names] [where [$strings:contains $x 'libcx']] [yield $x]]]]]
+  [= $c19 [$check 'S' [and [$io:is-file $sa] [$io:is-file $sdb] [> [$count $sd-names] 0] [= $sd-lib 0]
+                           [$has $a.out 'pypi: would upload cxlib-9.8.7.tar.gz'] [$has $b.out 'pypi: would upload cxlib-9.8.7rc1.tar.gz']]
+                [$cat ('the sdist beside the wheels: cxlib-9.8.7.tar.gz (', [$string [$count $sd-names]], ' members, ', [$string $sd-lib],
+                       ' libcx), cxlib-9.8.7rc1.tar.gz for -pre.1, both planned')]]]
+  # T: TestPyPI (cx-private#2043).
+  [= $t1 [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=dry', '--index=testpypi', [$cat ('--assets=', $rel)], [$cat ('--pypi-json=', $nojs)], [$cat ('--out=', $tmp, '/t1')]) $none]]
+  [= $t2 [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=real', '--index=testpypi', [$cat ('--assets=', $rel)], [$cat ('--out=', $tmp, '/t2')])
+               {PYPI_TOKEN: 'selftest-placeholder', HOMEBREW_TAP_TOKEN: 'selftest-placeholder', TESTPYPI_TOKEN: null, CX_MASON_FACTS: $mason-no}]]
+  [= $t3 [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=real', '--index=testpypi', [$cat ('--assets=', $rel)], [$cat ('--pypi-json=', $js-h)],
+                [$cat ('--out=', $tmp, '/t3')], [$cat ('--tap=', $tmp, '/t3-tap')])
+               {PYPI_TOKEN: null, HOMEBREW_TAP_TOKEN: null, TESTPYPI_TOKEN: 'selftest-placeholder', CX_MASON_FACTS: [$facts 'mason-t3' 100 0 '[]']}]]
+  [= $t4 [$pub ([$cat ('--tag=', PLANT-TAG)], '--mode=dry', '--index=elsewhere', [$cat ('--assets=', $rel)]) $none]]
+  [= $c20 [$check 'T' [and [= $t1.rc 0] [$has $t1.out 'testpypi: would upload cxlib-9.8.7-py3-none-macosx_11_0_arm64.whl']
+                           [$has $t1.out 'testpypi: would upload cxlib-9.8.7.tar.gz'] [not [$has [$cat ("\n", $t1.out)] "\npypi: would upload"]]
+                           [$has $t1.out 'brew: skipped'] [$has $t1.out 'mason: skipped'] [not [$has $t1.out 'brew: would write']]
+                           [= $t2.rc 2] [$has $t2.out 'needs TESTPYPI_TOKEN'] [not [$io:exists [$cat ($tmp, '/t2/wheels')]]]
+                           [= $t3.rc 0] [$has $t3.out 'cxlib-9.8.7.tar.gz already published (same sha256)'] [not [$has $t3.out 'uploaded']]
+                           [not [$has $t3.out 'brew: pushed']] [not [$has $t3.out 'mason: opened']] [not [$io:exists [$cat ($tmp, '/t3-tap')]]]
+                           [= $t4.rc 2] [$has $t4.out 'is not pypi or testpypi']]
+                [$cat ('--index=testpypi: dry exit ', [$string $t1.rc], ' (cxlib only), real without TESTPYPI_TOKEN exit ', [$string $t2.rc],
+                       ', real with it on a TestPyPI holding every file exit ', [$string $t3.rc], ' (nothing sent), --index=elsewhere exit ', [$string $t4.rc])]]]
+  # U: the upload form carries the package's own metadata (cx-private#2043 NEXT (c)), read from A's dry run.
+  [= $u-line [?let [= $ls [?to-sequence [?for [in $l [$strings:split-lines $a.out]] [where [$strings:starts-with $l 'pypi: form metadata']] [yield $l]]]]
+               [?if [= [$count $ls] 0] [then ''] [else [$nth $ls 1]]]]]
+  [= $c21 [$check 'U' [and [$has $u-line 'PKG-INFO of cxlib-9.8.7.tar.gz'] [$has $u-line 'metadata_version 2.1'] [$has $u-line 'summary']
+                           [$has $u-line 'requires_python'] [$has $u-line 'description_content_type'] [$has $u-line 'description (']
+                           [$has $t1.out 'testpypi: form metadata']]
+                [?if [= $u-line ''] [then "the dry run names no form metadata (the upload would send name/version only: PyPI's page blank, no Requires-Python)"]
+                  [else $u-line]]]]
+  [= $all ($c1, $c2, $c3, $c4, $c5, $c6, $c7, $c8, $c9, $c10, $c11, $c12, $c13, $c14, $c15, $c16, $c17, $c18, $c19, $c20, $c21)]
   [= $red [$count [?to-sequence [?for [in $x $all] [where [not $x]] [yield $x]]]]]
   [= $_x [$io:remove-tree $tmp]]
   [?if [= $red 0]
-    [then [?do [$say 'publish-packages-selftest OK (7 cases)'] [$env:exit 0]]]
-    [else [?do [$say [$cat ('publish-packages-selftest RED: ', [$string $red], ' of 7')]] [$env:exit 1]]]]]
+    [then [?do [$say 'publish-packages-selftest OK (21 cases)'] [$env:exit 0]]]
+    [else [?do [$say [$cat ('publish-packages-selftest RED: ', [$string $red], ' of 21')]] [$env:exit 1]]]]]

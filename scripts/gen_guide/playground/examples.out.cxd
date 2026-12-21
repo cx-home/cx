@@ -845,21 +845,19 @@ c
 [line qty=3 price=5 total=15]
 #]]
  ]
- [ex key=136-rdf-triples-shape chars=115
+ [ex key=136-rdf-triples-shape chars=110
   [out-text [#
-[triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza] [t s=Carol p=likes o=tea]]
+([t s=Alice p=knows o=Bob], [t s=Bob p=knows o=Carol], [t s=Alice p=likes o=pizza], [t s=Carol p=likes o=tea])
 #]]
  ]
- [ex key=137-query-by-subject chars=53
+ [ex key=137-query-by-subject chars=56
   [out-text [#
-[t s=Alice p=knows o=Bob]
-[t s=Alice p=likes o=pizza]
+([t s=Alice p=knows o=Bob], [t s=Alice p=likes o=pizza])
 #]]
  ]
- [ex key=138-query-by-predicate chars=39
+ [ex key=138-query-by-predicate chars=42
   [out-text [#
-[t s=A p=knows o=B]
-[t s=B p=knows o=C]
+([t s=A p=knows o=B], [t s=B p=knows o=C])
 #]]
  ]
  [ex key=139-out-edges chars=37
@@ -874,10 +872,9 @@ c
 [edge from=C via=r1]
 #]]
  ]
- [ex key=141-reachability-1hop chars=3
+ [ex key=141-reachability chars=203
   [out-text [#
-B
-C
+[result [two-hop [chain [t s=A p=knows o=B] [t s=B p=knows o=D]]] [likes-of-friends [chain [t s=A p=knows o=C] [t s=C p=likes o=tea]]] [reach [node id=B depth=1] [node id=C depth=1] [node id=D depth=2]]]
 #]]
  ]
  [ex key=142-set-union chars=18
@@ -1068,12 +1065,12 @@ yes
 3
 #]]
  ]
- [ex key=172-seq-large-workers-with-backpressure chars=79
+ [ex key=172-seq-large-workers-with-backpressure chars=55
   [out-text [#
-[processed value=1]
-[processed value=2]
-[processed value=3]
-[processed value=4]
+[processed 1]
+[processed 2]
+[processed 3]
+[processed 4]
 #]]
  ]
  [ex key=173-fp-map chars=9
@@ -1442,9 +1439,9 @@ error: the result carries an error value — cx-err:CXER0100 at /err
 [both count=2 first=3]
 #]]
  ]
- [ex key=240-constructors-keep-strict-typing chars=201 err-chars=67
+ [ex key=240-constructors-keep-strict-typing chars=134 err-chars=67
   [out-text [#
-[err code=cx-err:CXER0100 message='concat: argument 2 is a 2-item sequence — a single scalar (or a node atomizing to one) is required; bind it or default it with [?else] first (code.md §6.5)' at='1:1']
+[err code=cx-err:CXER0100 message='concat: argument 2 is a 2-item sequence — an array joins only with arrays (code.md §6.5)' at='1:1']
 #]]
   [err-text [#
 error: the result carries an error value — cx-err:CXER0100 at /err

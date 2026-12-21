@@ -909,9 +909,9 @@
 
     [child id=install-python n=7.9.2 title='Python'
       [body
-        """`pip install cxlib` installs the Python binding (when
-           published — pre-publish use `pip install -e
-           lang/python/`). Requires Python 3.10+."""]
+        """`pip install cxlib` installs the Python binding with the
+           release's libcx inside; from a source checkout use `pip
+           install -e lang/python/`. Requires Python 3.10+."""]
       [example lang=python
         """# pip install cxlib
            from cxlib import Doc
@@ -1273,7 +1273,7 @@
            to Layer 1 calls."""]
       [example lang=shell
         """pip install cxlib
-           # Or from source (pre-publish):
+           # Or from a source checkout:
            git clone https://github.com/cx-home/cx
            cd cx/lang/python
            pip install -e ."""]

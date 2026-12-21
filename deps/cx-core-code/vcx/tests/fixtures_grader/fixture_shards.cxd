@@ -1,0 +1,459 @@
+[fixture-shards
+  [doc [#
+The partition of the eval lane's module corpus across grader shard test files
+(#1448, RULED: 1448-a).
+
+WHY THIS FILE EXISTS. `vcx/tests/code_eval_fixtures_test.v` walked every module
+corpus file in ONE thread and took 16-29 minutes of a `make test` whose
+next-longest test file finished in 4.1 -- the run's critical path, every run,
+growing with every corpus that lands. V's `v test <dir>` fans out over FILES
+(the test functions of one file run serially), so the walk is split across
+shard test files, and this is where the split is written down.
+
+WHY IT LIVES HERE AND NOT IN conformance/. It was filed under conformance/
+first, and the post-merge run on 942e7d513 red at ring-tag-gate with
+`ring_query: UNTAGGED suite header (no ring=) in: conformance/fixture_shards.cxd`
+(#1448 fix, RULED: 1448-a). That is the corpus README's own rule, mechanised:
+every `conformance/**/*.cxd` is a fixture SUITE carrying `[test-suite … ring=N]`,
+and every walker there treats what it finds as one. This file partitions corpus
+files; it is not one of them. It therefore sits beside the grader that reads it,
+the same reasoning the README records for `conformance/llm/*.cxd`
+("Deliberately NOT a top-level `*.cxd`"). Do not move it back: the alternative
+was a second name-exemption in scripts/ring_query.cx beside `gates.cxd`, and a
+list of exemptions is the thing that grows.
+
+WHAT THE CORPUS IS. The walk is the union #1427-c left behind:
+conformance/{stdlib,platform,x,xap}/*.cxd -- the ring-legible directories the
+specs sit in, plus the `x/` tier and the XAP suites -- and the two files that
+belong to no ring directory, extended.cxd (#1379) and the Ring-0 codec suite
+xml_codec.cxd. A file row spells the path RELATIVE TO conformance/, so
+`stdlib/ux.cxd` and `platform/flow.cxd`, and the two loose files by name.
+extended.cxd is a data-language suite and left this tree for cx-core-data's
+pinned checkout (RULED: RS-7, RS-12): its row spells that checkout's path from
+conformance/, `../deps/cx-core-data/conformance/extended.cxd`, and it is
+graded from there exactly as before (the census label is the basename).
+
+HOW TO READ IT. One row per shard: `name=` is the shard id handed to the
+grader and the basename of its census file, `test=` is the test file that
+grades it. Every row names vcx/tests/code_eval_fixtures_shards_test.v
+(cx-private#1917): until then each shard was its own test file, and each test
+file is its own full compile of the interpreter -- seven of the suite's fifteen
+module-importing compiles, ~2,800 s of ~6,000 s on a pin move, with no
+`-usecache` reuse between them. That one binary starts every shard named here
+as a child process of itself, at once, so a shard is still its own process
+with its own `-gc e` heap -- the readings below stay valid -- and the files
+of a shard are still graded nowhere else. `measured-ms=` and `cases=` are the
+readings the partition was derived from, so the next author re-balances
+against a number, not a guess.
+
+THE RULE. Every corpus file is named by EXACTLY ONE shard.
+`make check-fixture-shard-manifest` refuses a file in no shard, a file in two,
+a row naming a file that does not exist, a shard row naming a test file that
+does not exist, and a shard test file in the tree with no row here. It DERIVES
+the corpus from the directories rather than listing it, so a .cxd that lands
+unassigned FAILS that check instead of going quietly ungraded -- the
+vacuous-gate class this tree keeps paying for (#1127, #1134, #1180, #1209,
+#1212) applied to the partition itself.
+
+THE MEASUREMENT (2026-09-14, the second pre-merge runner, two runs each way).
+Two things the case count does not predict:
+
+  (1) The cost is concentrated. Five suites carry more than half of a 267 s
+      walk while xap-compose.cxd grades 164 cases in 8 s. A partition by name
+      or by case count is a partition by the wrong quantity: the first attempt
+      at this file balanced ~1,020 cases per shard and produced a 114 s shard
+      beside a 22 s one.
+
+  (2) A file's cost depends on the PROCESS it is graded in, reproducibly and
+      by a factor of three. Graded in the old single-process walk, ux.cxd read
+      62.5 s / 68.5 s and flow.cxd 23.5 s / 23.5 s; graded in a shard, the SAME
+      two files read 28.3 s / 23.8 s and 74.0 s / 74.2 s. Both readings are
+      stable across runs and across shard compositions, and the walk's TOTAL
+      barely moves (255 s monolithic, 251 s and 267 s sharded) -- the cost is
+      redistributed, not created. The shape fits the `-gc e` heap: in one long
+      process the heap grows monotonically, so an alphabetically EARLY file
+      collects against a small heap and a LATE one against a huge one, while
+      every shard sees a moderate heap throughout. The numbers below are
+      therefore the SHARDED readings -- the configuration that actually runs --
+      and re-balancing must read them from a sharded run.
+
+WHY stdlib-1 HOLDS ONE FILE. 74.2 s is platform/flow.cxd's own sharded cost, so
+no partition into 4 or more shards can have a maximum below it: measured, K=4,
+K=5 and K=6 all bottom out at exactly 74.2 s. Giving that file its own shard and
+spreading the remaining 192 s over four leaves each of those at 48.1 s -- the
+same maximum with 35% headroom in every other shard instead of 14%. The day
+flow.cxd is split or gets cheaper, re-balance and the floor moves.
+
+THE ONE READING THAT WAS TAKEN OF AN UNIMPLEMENTED CORPUS (#1430). When this
+file was written, platform/connector.cxd was the spec-first corpus of a module
+with no code: all 134 cases failed at the first call and the file read 111 ms.
+With the module landed it reads 78,248 ms -- the second most expensive file in
+the tree -- and shard stdlib-3 read 130,160 ms, which made it the WALK'S
+CRITICAL PATH, ahead of stdlib-1's 74,174 ms floor. The general caution is the
+one that branch paid: a reading taken of a red-by-construction corpus measures
+the refusal, not the work.
+
+THE 2026-09-16 RE-PARTITION (#1513), AND WHAT IT MEASURED. stdlib-3 was the
+whole critical path: the step's wall clock was that one shard's. It is split
+here into three -- stdlib-3 keeping platform/connector.cxd ALONE, stdlib-6 and
+stdlib-7 carrying the remaining twenty files, greedy longest-first, which is why
+stdlib-6 holds eight and stdlib-7 twelve.
+
+The before and after were taken in ONE pre-merge run on one box, the whole
+corpus each way, the pre-split manifest restored for the before
+(_gate_evidence/pipeline_1513/RESULTS.md carries both sets and the census line
+that is identical across them -- 5,838 fixtures across 91 module files, so the
+re-partition lost no case):
+
+    before   stdlib-1  88,878   stdlib-2  42,638   stdlib-3  1,998,680
+             stdlib-4  43,112   stdlib-5  48,950
+    after    stdlib-1  88,267   stdlib-2  40,551   stdlib-3  1,413,621
+             stdlib-4  41,676   stdlib-5  45,751   stdlib-6  25,021
+             stdlib-7  19,902
+
+Two things that reading says, and they are why the rows below were rewritten to
+it rather than left at the 2026-09-14 derivation numbers:
+
+  (1) The step's wall clock is 1,998,680 ms -> 1,413,621 ms. Twenty files no
+      longer queue behind connector.cxd in one process; the walk's total work
+      fell too (1,998,680 -> 1,458,544 across the three), the `-gc e` heap
+      effect this file already documents.
+
+  (2) platform/connector.cxd ALONE reads 1,413,608 ms. The row above it used to
+      say 78,248 -- a reading taken when the module had just landed, stale by a
+      factor of eighteen since (the file grades 589 cases now). So the floor is
+      not the 74,174 ms flow.cxd floor this file was written around: it is
+      connector.cxd, and it is 23 minutes. NO assignment of whole files to
+      shards can go below it, because a corpus file belongs to exactly one
+      shard -- the property `check-fixture-shard-manifest` holds. Going below it
+      means splitting a single corpus file, which is a case-range row shape, a
+      different guard and a different decision. What removes it for a branch
+      that does not touch connector.cxd is the #1513 SELECTION
+      (`make fixtures FIXTURE_FILES=…`), not the partition.
+
+Every `measured-ms=` / `cases=` below on stdlib-3, stdlib-6 and stdlib-7 is from
+that run's own `[fixtures] file …` and `[fixtures] fn shard …` lines. The other
+four shards' rows are still the 2026-09-14 readings; run 1 read them within 5%
+(stdlib-1 88,267 against a 74,174 row is the one gap, and it is flow.cxd's file
+row that is stale there).
+
+WHAT connector.cxd's 23 MINUTES ARE (2026-09-16, #1515). #1513 left the reading
+above as the floor no whole-file partition can go below, and the sentence that
+matters most about it is that the floor is not the corpus's. The per-case
+reading `CX_FIXTURE_TIMING=1` now prints (grader.v, #1515) reads 1,515,297 ms
+over 589 cases on this branch -- the rows below carry 1,383,807, the same
+branch's UNSELECTED whole-corpus reading with the instrumentation off, which is
+the configuration that actually runs -- and it says the cost tracks a case's ORDINAL in
+the walk rather than its content: the first 59 cases average 486 ms, the last 58
+average 5,305 ms, and grouping by the verb under test spreads flat
+(walk-step 2,304, audit-record 3,299, budget 2,848, walk-begin 1,943). Running
+every one of the same 589 cases as its own `cx` program -- 589 fork/exec cycles,
+no grader -- takes 60 s in total, ~0.10 s each, the twenty that read 9-10 s here
+included.
+
+So ~60 s is the file's own cost and ~1,455 s is growth inside the one process
+that grades it: each case builds a fresh env and re-parses the closure behind
+`[?lib 'cx-platform/connector']` -- 11 modules, 432 KB of stdlib source, against
+imap.cxd's 34 KB and smtp.cxd's 20 KB -- while the cases that fail before that
+import stay flat at ~200 ms the whole way down the file. That is the `-gc e`
+heap effect this file documents at the top, amplified by the largest per-case
+module closure in the corpus; it is why stdlib-2 grades 1,206 cases in 48 s.
+Re-balancing cannot reach it and neither can a corpus edit: the cases carry no
+wait, no sleep and no socket. Whoever does reach it should re-measure this row
+against a number, not a guess.
+
+HOW TO CHANGE IT. Every shard prints `[fixtures] file <name> ms=<t> cases=<n>`
+per corpus file and `[fixtures] fn shard <name> ms=<t>` for itself, plus
+`[fixtures] case <file>/<id> ms=<t>` per case under `CX_FIXTURE_TIMING=1`, so
+re-balancing means reading a run's own log. Adding a corpus file means adding a
+row to the lightest shard; when a shard's reading approaches the ~5 minute
+budget under a loaded `make test`, open a new shard -- a new shard row naming
+code_eval_fixtures_shards_test.v and nothing else: no new test file (that is
+a new compile, cx-private#1917) and no new roster row (the one file is on
+SUITE_SERIAL_RETRY already).
+#]]
+
+ [; platform/flow.cxd RETIRED (RULED: RS-12, #1591 item 15) -- the file this
+    shard was opened for left with the extraction of cx-platform-flow: 72 cases,
+    read at 141,786 ms in this shard on the head it left from (b8ebd615b, the
+    xflow branch's run 1). The corpus is that repository's and its gate grades
+    it with `cx corpus` (RULED: RS-16; 72 passed there at the pin). A shard with
+    no file would be a test file grading nothing, so stdlib-1 takes the most
+    expensive file of the heaviest shard that holds more than one -- xap/ux-tui.cxd
+    out of stdlib-2, whose rows above and below move by its reading from the
+    same run (31,727 ms, 19 cases). The paragraph "WHY stdlib-1 HOLDS ONE FILE"
+    describes the partition before this row. ]
+ [; xap/ux-tui.cxd RETIRED with the other ten corpora of the x/ graduation
+    (RULED: RS-12, #1591 item 12) -- cx-platform-ux's and cx-platform-agent's
+    now, graded there by `cx corpus`. It left stdlib-1 empty again, so by the
+    same rule stdlib-1 takes the most expensive file of the heaviest shard that
+    holds more than one: platform/journal.cxd out of stdlib-4 (18,945 ms, 154
+    cases, its row's own reading). ]
+ [; platform/journal.cxd RETIRED (RULED: RS-12, RS-8; #1591 item K3) -- 18,945 ms
+    and 154 cases left this manifest with the extraction of cx-platform-store.
+    The corpus is that repository's and its gate grades it with `cx corpus`
+    (RULED: RS-16); nothing here grades it any more, and the shard's
+    measured-ms and cases below come down by exactly those two numbers, which
+    leaves stdlib-1 empty a third time -- and this time REBALANCED, not left
+    that way: code_eval_fixtures_shard_1_test.v's own `assert ran > 0` refuses
+    a shard that discovers no file (#1026's vacuous-pass class), so an empty
+    shard is not a legal state, only a transient one to fix in the same
+    commit. Per this file's own rule above, stdlib-1 takes the most expensive
+    file of the heaviest shard that holds more than one: stdlib/oidc.cxd out
+    of stdlib-5 (11,056 ms, 73 cases, its row's own reading). ]
+ [shard name=stdlib-1 test=vcx/tests/code_eval_fixtures_shards_test.v measured-ms=11056 cases=73
+  [file name=stdlib/oidc.cxd measured-ms=11056 cases=73]
+ ]
+
+ [; platform/sftp.cxd, platform/ftp.cxd and platform/net.cxd RETIRED (RULED: RS-12,
+    RS-24, #1591 item 20) -- the three files left with the leave step of
+    cx-platform-net (net's V split, vcx/cxnet, had already merged): 20+20+192=232 ms
+    and 58+58+59=175 cases left this manifest. The corpus is that repository's and
+    its gate grades it with `cx corpus` (RULED: RS-16); nothing here grades it any
+    more, and the shard's measured-ms and cases below come down by exactly those
+    numbers. ]
+ [; platform/smtp.cxd RETIRED (RULED: RS-12, #1591 item 20) -- 3,118 ms and
+    124 cases left this manifest with the extraction of cx-platform-mail.
+    The corpus is that repository's and its gate grades it with `cx corpus`
+    (RULED: RS-16); nothing here grades it any more, and the shard's
+    measured-ms and cases above come down by exactly those two numbers so
+    the partition still describes what it runs. ]
+ [; platform/live.cxd and stdlib/ft.cxd RETIRED (RULED: RS-12, RS-8; #1591 item
+    K3) -- 918+72=990 ms and 67+45=112 cases left this manifest with the
+    extraction of cx-platform-store (stdlib/ft.cxd leaves whole even though
+    its V code half, vcx/code/stdlib_ft.v, stays cx-private's — D71a). Both
+    corpora are that repository's now, graded there by `cx corpus`
+    (RULED: RS-16); nothing here grades them any more, and the shard's
+    measured-ms and cases below come down by exactly those two numbers. ]
+ [; platform/sync.cxd RETIRED (RULED: RS-12, RS-8, RS-27; #1591 item K3) --
+    1,056 ms and 132 cases left this manifest with the extraction of
+    cx-platform-connector. The corpus is that repository's now, graded there
+    by `cx corpus` (RULED: RS-16); nothing here grades it any more, and the
+    shard's measured-ms and cases below come down by exactly those two
+    numbers so the partition still describes what it runs. ]
+ [; platform/fabric.cxd RETIRED (RULED: RS-12, RS-8; #1591 item K3) --
+    2,559 ms and 41 cases left this manifest with the extraction of
+    cx-platform-fabric. The corpus is that repository's now, graded there
+    by `cx corpus` (RULED: RS-16); nothing here grades it any more, and the
+    shard's measured-ms and cases below come down by exactly those two
+    numbers so the partition still describes what it runs. ]
+ [; stdlib/xsp.cxd RETIRED (RULED: D65d, RS-31, RS-12) -- 505 ms and 24 cases
+    left this manifest with the extraction of cx-platform-xsp (its V dispatch,
+    vcx/code/stdlib_xsp.v, stays cx-private's -- D76c). The corpus is that
+    repository's now, graded there by `cx corpus` (RULED: RS-16); nothing here
+    grades it any more, and the shard's measured-ms and cases below come down
+    by exactly those two numbers so the partition still describes what it runs. ]
+ [shard name=stdlib-2 test=vcx/tests/code_eval_fixtures_shards_test.v measured-ms=10954 cases=513
+  [file name=stdlib/math.cxd measured-ms=1401 cases=122]
+  [file name=stdlib/jsonrpc.cxd measured-ms=435 cases=17]
+  [file name=stdlib/random.cxd measured-ms=281 cases=75]
+  [file name=stdlib/env.cxd measured-ms=135 cases=65]
+  [file name=stdlib/re.cxd measured-ms=128 cases=67]
+  [file name=stdlib/csv.cxd measured-ms=71 cases=40]
+  [; stdlib/parquet.cxd (cx pivots, cx-core-code#256) joins csv's shard: three cases, a few ms ]
+  [file name=stdlib/parquet.cxd measured-ms=5 cases=3]
+  [file name=stdlib/hash.cxd measured-ms=49 cases=41]
+  [file name=stdlib/test.cxd measured-ms=31 cases=30]
+  [file name=stdlib/map.cxd measured-ms=21 cases=24]
+  [file name=../deps/cx-core-data/conformance/extended.cxd measured-ms=15 cases=2]
+ ]
+
+ [; platform/connector.cxd RETIRED (RULED: RS-12, RS-8, RS-27; #1591 item K3) --
+    1,383,807 ms and 589 cases left this manifest with the extraction of
+    cx-platform-connector; the corpus is that repository's own now, graded
+    there by `cx corpus` (RULED: RS-16). It was the ONE reading ever taken of
+    the whole-critical-path shape this file's history above documents — its
+    departure does not merely shrink a shard, it retires the very reason
+    stdlib-3 held one file alone. Per this file's own rebalancing rule,
+    stdlib-3 takes the most expensive file of the heaviest multi-file shard:
+    stdlib/crypto.cxd out of stdlib-4 (10,045 ms, 151 cases, its row's own
+    reading). ]
+ [shard name=stdlib-3 test=vcx/tests/code_eval_fixtures_shards_test.v measured-ms=10045 cases=151
+  [file name=stdlib/crypto.cxd measured-ms=10045 cases=151]
+ ]
+
+ [; stdlib/crypto.cxd MOVED to stdlib-3 (RULED: RS-12, RS-8, RS-27; #1591 item
+    K3) -- 10,045 ms and 151 cases, to rebalance stdlib-3 after
+    platform/connector.cxd left it empty (the note above). Still graded, just
+    from a different shard file; the shard's measured-ms and cases below come
+    down by exactly those two numbers. ]
+ [shard name=stdlib-4 test=vcx/tests/code_eval_fixtures_shards_test.v measured-ms=11271 cases=856
+  [file name=stdlib/process.cxd measured-ms=8080 cases=99]
+  [; platform/session.cxd RETIRED (RULED: RS-12, RS-8; #1591 item K3) -- 4,344 ms
+     and 127 cases left this manifest with the extraction of cx-platform-identity.
+     The corpus is that repository's and its gate grades it with `cx corpus`
+     (RULED: RS-16); nothing here grades it any more, and the shard's
+     measured-ms and cases above come down by exactly those two numbers so
+     the partition still describes what it runs. ]
+  [; platform/imap.cxd RETIRED (RULED: RS-12, #1591 item 20) -- 1,784 ms and
+     154 cases left this manifest with the extraction of cx-platform-mail.
+     The corpus is that repository's and its gate grades it with `cx corpus`
+     (RULED: RS-16); nothing here grades it any more, and the shard's
+     measured-ms and cases above come down by exactly those two numbers so
+     the partition still describes what it runs. ]
+  [file name=stdlib/bytes.cxd measured-ms=1288 cases=62]
+  [file name=stdlib/authz.cxd measured-ms=297 cases=39]
+  [; platform/authz-store.cxd RETIRED (RULED: RS-12, RS-8; #1591 item K3) -- 297 ms
+     and 47 cases left this manifest with the extraction of cx-platform-identity.
+     The corpus is that repository's and its gate grades it with `cx corpus`
+     (RULED: RS-16); nothing here grades it any more, and the shard's
+     measured-ms and cases above come down by exactly those two numbers so
+     the partition still describes what it runs. ]
+  [file name=stdlib/geo.cxd measured-ms=572 cases=62]
+  [file name=stdlib/graph.cxd measured-ms=60 cases=23]
+  [file name=stdlib/vc.cxd measured-ms=471 cases=15]
+  [; platform/vc-revocation.cxd RETIRED (RULED: RS-12, RS-8; #1591 item K3) -- 120 ms
+     and 4 cases left this manifest with the extraction of cx-platform-identity.
+     The corpus is that repository's and its gate grades it with `cx corpus`
+     (RULED: RS-16); nothing here grades it any more, and the shard's
+     measured-ms and cases above come down by exactly those two numbers so
+     the partition still describes what it runs. ]
+  [file name=stdlib/similar.cxd measured-ms=180 cases=114]
+  [file name=stdlib/locale.cxd measured-ms=134 cases=68]
+  [file name=stdlib/i18n.cxd measured-ms=90 cases=45]
+  [file name=stdlib/mime.cxd measured-ms=70 cases=46]
+  [file name=stdlib/bus.cxd measured-ms=34 cases=40]
+  [file name=stdlib/format.cxd measured-ms=34 cases=46]
+  [file name=stdlib/graphql.cxd measured-ms=12 cases=49]
+  [file name=stdlib/soap.cxd measured-ms=20 cases=66]
+  [file name=stdlib/ws.cxd measured-ms=15 cases=54]
+  [; xap/xap-schema.cxd RETIRED (RULED: RS-12, RS-8, RS-7, RS-20; #1591 item K3) -- 23 cases left this manifest with the extraction of cx-platform-xap. The corpus is that repository's and its gate grades it with `cx corpus` (RULED: RS-16); nothing here shards it any more. ]
+  [file name=stdlib/jsonschema.cxd measured-ms=26 cases=25]
+  [file name=xml_codec.cxd measured-ms=7 cases=12]
+ ]
+
+ [; stdlib/oidc.cxd MOVED to stdlib-1 (RULED: RS-12, RS-8; #1591 item K3) -- 11,056 ms
+    and 73 cases, to rebalance stdlib-1 after platform/journal.cxd left it empty (the
+    note above). Still graded, just from a different shard file; the shard's
+    measured-ms and cases below come down by exactly those two numbers. ]
+ [shard name=stdlib-5 test=vcx/tests/code_eval_fixtures_shards_test.v measured-ms=14762 cases=951
+  [; platform/sso.cxd RETIRED (RULED: RS-12, #1591 item 11) -- 9,553 ms and
+     72 cases left this manifest with the extraction of cx-platform-sso. The
+     corpus is that repository's and its gate grades it with `cx corpus`
+     (RULED: RS-16); nothing here grades it any more, and the shard's
+     measured-ms and cases above come down by exactly those two numbers so the
+     partition still describes what it runs. ]
+  [; xap/xap-dist.cxd RETIRED (RULED: RS-12, RS-8, RS-7, RS-20; #1591 item K3) -- 62 cases left this manifest with the extraction of cx-platform-xap. The corpus is that repository's and its gate grades it with `cx corpus` (RULED: RS-16); nothing here shards it any more. ]
+  [file name=stdlib/supervise.cxd measured-ms=2667 cases=31]
+  [; xap/xsp-auth.cxd RETIRED (RULED: RS-12, RS-8; #1591 item K3) -- 2,044 ms
+     and 32 cases left this manifest with the extraction of cx-platform-identity
+     (its declared Ring-1 half, vcx/code/stdlib_xsp_auth.v, stayed cx-private's
+     until D65d moved the whole module to cx-platform-xsp). The corpus is that
+     repository's and its gate grades it with `cx corpus` (RULED: RS-16); nothing
+     here grades it any more, and the shard's measured-ms and cases above come
+     down by exactly those two numbers so the partition still describes what it
+     runs. ]
+  [file name=stdlib/time.cxd measured-ms=1588 cases=158]
+  [file name=stdlib/io.cxd measured-ms=1247 cases=107]
+  [file name=stdlib/validate.cxd measured-ms=783 cases=58]
+  [file name=stdlib/strings.cxd measured-ms=594 cases=96]
+  [file name=stdlib/sched.cxd measured-ms=465 cases=44]
+  [file name=stdlib/scim.cxd measured-ms=281 cases=106]
+  [file name=stdlib/uuid.cxd measured-ms=172 cases=45]
+  [; stdlib/sasl.cxd RETIRED (RULED: RS-12, #1591 item 20) -- 169 ms and 71
+     cases left this manifest with the extraction of cx-platform-mail (sasl's
+     only callers are smtp and imap, so it left with them). The corpus is
+     that repository's and its gate grades it with `cx corpus` (RULED:
+     RS-16); nothing here grades it any more, and the shard's measured-ms
+     and cases above come down by exactly those two numbers so the
+     partition still describes what it runs. ]
+  [file name=stdlib/path.cxd measured-ms=106 cases=53]
+  [file name=stdlib/json.cxd measured-ms=72 cases=52]
+  [file name=stdlib/zip.cxd measured-ms=60 cases=34]
+  [file name=stdlib/array.cxd measured-ms=57 cases=31]
+  [file name=stdlib/fp.cxd measured-ms=27 cases=27]
+  [file name=stdlib/log.cxd measured-ms=19 cases=27]
+  [file name=stdlib/term.cxd measured-ms=12 cases=10]
+  [file name=stdlib/term-module.cxd measured-ms=12 cases=10]
+ ]
+
+ [; platform/http.cxd RETIRED (RULED: RS-12, RS-24, #1591 item 20) -- 92 ms and 35
+    cases left this manifest with cx-platform-net's leave step, same as its net.cxd
+    sibling in stdlib-2 above. The corpus is that repository's and its gate grades
+    it with `cx corpus` (RULED: RS-16); the shard's measured-ms and cases below
+    come down by exactly those two numbers. ]
+[; stdlib/diagram.cxd RETIRED (RULED: RS-12, D59a; #1591 item K3) -- 18,206 ms and 39
+   cases left this manifest with the extraction of cx-tooling (cx-stdlib/diagram's CX
+   surface; its V half stays in vcx/code). The corpus is that repository's and its gate
+   grades it with `cx corpus` (RULED: RS-16); nothing here grades it any more, and the
+   shard's measured-ms and cases below come down by exactly those two numbers. ]
+ [; xap/xap-compose.cxd RETIRED (RULED: RS-12, RS-8, RS-7, RS-20; #1591 item K3) -- 5,003 ms and 171 cases left this manifest with the extraction of cx-platform-xap. The corpus is that repository's and its gate grades it with `cx corpus` (RULED: RS-16); nothing here shards it any more. ]
+ [shard name=stdlib-6 test=vcx/tests/code_eval_fixtures_shards_test.v measured-ms=6281 cases=619
+  [; cx-core-code#103: stdlib/diagram.cxd, ft.cxd, sasl.cxd and xsp.cxd came home with their modules
+     (Ring 1; they were graded by cx-tooling's, cx-platform-store's, cx-platform-mail's and
+     cx-platform-xsp's own `cx corpus`) and join the lightest shard; readings are `cx corpus` on box-2,
+     2026-10-08, and the shard's measured-ms and cases above go up by exactly their sums. ]
+  [file name=stdlib/diagram.cxd measured-ms=2075 cases=44]
+  [file name=stdlib/xsp.cxd measured-ms=107 cases=29]
+  [file name=stdlib/sasl.cxd measured-ms=65 cases=71]
+  [file name=stdlib/ft.cxd measured-ms=53 cases=48]
+  [file name=stdlib/url.cxd measured-ms=873 cases=47]
+  [file name=stdlib/email.cxd measured-ms=573 cases=62]
+  [; stdlib/set.cxd (RULED: SETB-1, SETM-1) joins the lightest shard; its reading is `cx corpus` on box-2, 2026-09-30, the default-bound closure row (set-047, 10,000 rounds) most of it. ]
+  [file name=stdlib/set.cxd measured-ms=1100 cases=31]
+  [; stdlib/heap.cxd (cx-private#1818 section 43, gap-262; RULED: GAPS-1) joins set's shard; measured-ms is an estimate (seven small rows, written without a run under GAPS-1's write-first order), to be re-read on the union's pass. ]
+  [file name=stdlib/heap.cxd measured-ms=100 cases=7]
+  [; stdlib/decision.cxd (cx-private#1266; RULED: 1266-a) joins set's shard; measured-ms is an estimate (twelve small rows, pure CX) ]
+  [file name=stdlib/decision.cxd measured-ms=300 cases=12]
+  [; stdlib/pdf.cxd (cx-private#1833, gap-042; RULED: STREAM-1) joins heap's shard; measured 30 ms for 18 rows with `cx corpus` on the landing build ]
+  [file name=stdlib/pdf.cxd measured-ms=30 cases=18]
+  [; stdlib/toml.cxd (cx-private#1875, toml-gap-327..342; RULED: STREAM-1) joins pdf's shard; `cx corpus` reads it in 100 ms on the landing build (16 rows, each a handful of toml:parse calls) ]
+  [file name=stdlib/toml.cxd measured-ms=100 cases=16]
+  [; stdlib/image.cxd (cx-home/cx-core-code#112; RULED: STREAM-1) joins toml's shard; `cx corpus` reads it in under 50 ms on the landing build (38 rows on 8x6 and 16x16 frames) ]
+  [file name=stdlib/image.cxd measured-ms=50 cases=38]
+  [; stdlib/xlsx.cxd (cx-home/cx-core-code#157) joins image's shard; `cx corpus` reads it in 110 ms on the pin's build (96 rows, the reference workbooks carried as base64); the shard's measured-ms and cases above go up by exactly those two numbers ]
+  [file name=stdlib/xlsx.cxd measured-ms=110 cases=96]
+  [; stdlib/table.cxd (cx-home/cx-core-code#164 #165 #166 #167 #168; RULED: TABLE-1) joins xlsx's shard; `cx corpus` reads it in 40 ms on the pin's build (85 rows); the shard's measured-ms and cases above go up by exactly those numbers ]
+  [file name=stdlib/table.cxd measured-ms=40 cases=85]
+  [; stdlib/openpgp.cxd (cx-home/cx-core-code#158; RULED: PGP158-1, PGP158-2) joins table's shard; `cx corpus` reads it in 10 ms on the pin's build (16 rows: two are §8's capability refusals; the gnupg and RFC 9580 vectors are read by vcx/code/stdlib_openpgp_*_test.v); the shard's measured-ms and cases above go up by exactly those numbers ]
+  [file name=stdlib/openpgp.cxd measured-ms=10 cases=16]
+  [; stdlib/ffi.cxd (cx-home/cx-core-code#185) joins openpgp's shard; `cx corpus` reads it in 116 ms wall on the branch's build (9 rows, each a call into the C library the process already links); the shard's measured-ms and cases above go up by exactly those two numbers ]
+  [file name=stdlib/ffi.cxd measured-ms=116 cases=9]
+  [; stdlib/perf.cxd (https://github.com/cx-home/cx-private/issues/2126 P1) joins ffi's shard: 6 rows, each a count of a body of at most 200 steps (about 10 ms); the shard's measured-ms and cases above go up by exactly those numbers ]
+  [; perf.cxd +3 rows for perf:growth (https://github.com/cx-home/cx-private/issues/2126 P2): each reads a body at n, 2n and 4n, warmed, at most 700 items, or 8,400 pairs for case 008, warmed twice (about 20 ms); the shard's measured-ms and cases above go up by exactly those numbers ]
+  [; perf.cxd +5 rows for the kernel shapes of https://github.com/cx-home/cx-private/issues/2167 (DESIGN-2167 slice S2): a walk that passes $tail to itself over a built sequence, a json:parse array and a parsed cx sequence, a splice-first accumulator and a $map-put accumulator, each read by perf:growth at 1,000 / 2,000 / 4,000 items (`cx corpus` on the file: 0.02 s before, 0.10 s after); the shard's measured-ms and cases above go up by exactly those numbers ]
+  [; perf.cxd +1 row for code-diagram's reachability (https://github.com/cx-home/cx-private/issues/2167, DESIGN-2167 slice S3): diagram:code-diagram "min" over a generated call chain of 50 / 100 / 200 defs, warmed, at 2.2x or less a doubling (about 110 ms on box-2; it read 7.1x at 25 / 50 / 100 defs before the def index and the frontier); the shard's measured-ms and cases above go up by exactly that. ]
+  [; perf.cxd +5 rows for code-diagram's ERD (https://github.com/cx-home/cx-core-code/issues/435: perf-016 min, perf-017 compact, perf-018 full over a record of 25 / 50 / 100 fields) and the mermaid flowchart (https://github.com/cx-home/cx-core-code/issues/436: perf-019 over 200 / 400 / 800 top-level calls, perf-020 over 100 / 200 / 400 await arms), each a perf:growth read, warmed; `cx corpus --times` on box-1 at core 1d694411d read 34.9, 96.3, 201.8, 213.0 and 114.0 ms (660 ms in all); the shard's measured-ms and cases above go up by exactly those numbers ]
+  [file name=stdlib/perf.cxd measured-ms=880 cases=20]
+  [; xap/xap-serve.cxd RETIRED (RULED: RS-12, RS-8, RS-7, RS-20; #1591 item K3) -- 10 cases left this manifest with the extraction of cx-platform-xap. The corpus is that repository's and its gate grades it with `cx corpus` (RULED: RS-16); nothing here shards it any more. ]
+  [; platform/db.cxd RETIRED (RULED: RS-12, RS-8; #1591 item K3) -- 9 ms and
+     34 cases left this manifest with the extraction of cx-platform-db. The
+     corpus is that repository's and its gate grades it with `cx corpus`
+     (RULED: RS-16; 29 passed, 5 advisory-red at the pin); nothing here grades
+     it any more, and the shard's measured-ms and cases above come down by
+     exactly those two numbers so the partition still describes what it runs. ]
+ ]
+
+ [; platform/audit.cxd and platform/store.cxd RETIRED (RULED: RS-12, RS-8;
+    #1591 item K3) -- 8659+969=9628 ms and 123+143=266 cases left this
+    manifest with the extraction of cx-platform-store. Both corpora are that
+    repository's now, graded there by `cx corpus` (RULED: RS-16); nothing
+    here grades them any more, and the shard's measured-ms and cases below
+    come down by exactly those two numbers. ]
+ [shard name=stdlib-7 test=vcx/tests/code_eval_fixtures_shards_test.v measured-ms=8290 cases=460
+  [file name=stdlib/saml.cxd measured-ms=8089 cases=189]
+  [; stdlib/prof.cxd moved to stdlib-8, the ALONE shard (cx-core-code#244): 476 ms and 30 cases left this row. ]
+  [file name=stdlib/did.cxd measured-ms=195 cases=25]
+  [; platform/did-web.cxd RETIRED (RULED: RS-12, RS-8; #1591 item K3) -- 200 ms
+     and 2 cases left this manifest with the extraction of cx-platform-identity.
+     The corpus is that repository's and its gate grades it with `cx corpus`
+     (RULED: RS-16); nothing here grades it any more, and the shard's
+     measured-ms and cases above come down by exactly those two numbers so
+     the partition still describes what it runs. ]
+  [file name=stdlib/cx.cxd measured-ms=64 cases=130]
+  [file name=stdlib/http-client.cxd measured-ms=53 cases=49]
+  [file name=stdlib/html.cxd measured-ms=28 cases=35]
+  [; xap/xap-on.cxd RETIRED (RULED: RS-12, RS-8, RS-7, RS-20; #1591 item K3) -- 13 cases left this manifest with the extraction of cx-platform-xap. The corpus is that repository's and its gate grades it with `cx corpus` (RULED: RS-16); nothing here shards it any more. ]
+  [file name=stdlib/tar.cxd measured-ms=21 cases=21]
+ ]
+ [; THE ALONE SHARD (cx-core-code#244). A shard row with `alone=true` is graded AFTER every
+    other shard of its test file has exited, one alone shard at a time, never beside a sibling.
+    prof.cxd's step-cost cases (prof-040..043) compare a compiled step's CPU cost against a
+    native [$sum] calibration taken right beside it, yet the two do not slow alike under the
+    box's OTHER load: graded beside the sibling shards on Linux arm64 they red, and green
+    with the file alone (cx-private#2019's step). Alone, the gauge measures the step, not its
+    siblings; no bound moved. A file belongs here only when its cases are such a gauge. ]
+ [shard name=stdlib-8 test=vcx/tests/code_eval_fixtures_shards_test.v alone=true measured-ms=476 cases=30
+  [file name=stdlib/prof.cxd measured-ms=476 cases=30]
+ ]
+]

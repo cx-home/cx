@@ -1,0 +1,30 @@
+[; bench/xap/boot_replay.cx — boot re-fold time vs history length (#608).
+   Seeds BENCH_K events through a bound runtime, then times a FRESH
+   [$xap:run] over the same binding (full replay, or checkpoint + suffix
+   when BENCH_CKPT is set — the async persist gets a short grace before
+   the timed boot). ]
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/env' as=env]
+
+[$xap:component bench-panel
+  {bind: "/bench" emits: ([do :tick [n :string]])
+   view: [?fn ($rs) [panel [list]]] working-panel: :none}]
+
+[?let
+  [= $k [$cast [$env:var-or-default "BENCH_K" "500"] :int]]
+  [= $variant [$env:var-or-default "BENCH_VARIANT" "replay-full"]]
+  [= $jurl [$env:var-required "BENCH_JOURNAL"]]
+  [= $ckpt [$env:var-or-default "BENCH_CKPT" ""]]
+  [= $jbind [?if [= $ckpt ""]
+    [then {url: $jurl, stream: "acts"}]
+    [else {url: $jurl, stream: "acts", checkpoint: $ckpt, checkpoint-every: 64}]]]
+  [= $rt0 [$xap:run {tenant: "bench" journal: $jbind}]]
+  [= $seeded [$count [?for [in $i [$range 1 $k]]
+    [yield [$xap:emit $rt0 [do :tick [n "x"]] {actor: "bench"}]]]]]
+  [= $grace [?sleep 500ms]]
+  [= $t0 [$time:monotonic-now]]
+  [= $rt1 [$xap:run {tenant: "bench" journal: $jbind}]]
+  [= $t1 [$time:monotonic-now]]
+  [= $folded [$count [$xap:state $rt1 "/bench"]]]
+  [out [?str '[bench-row scenario=boot-replay variant={$variant} k={$folded} seeded={$seeded} unit=ms boot={[$idiv [- $t1 $t0] 1000000]}]']]]

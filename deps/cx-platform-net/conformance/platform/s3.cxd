@@ -1,0 +1,303 @@
+[test-suite name=s3 ring=2
+  [doc [#
+conformance/platform/s3.cxd — cx-platform/s3
+(spec/03-approved/platform/s3.md; DESIGN-2125 §3.1 piece P4,
+https://github.com/cx-home/cx-private/issues/2125).
+
+   Graded by `make corpus` (`cx corpus --manual-clock`, RULED: RS-16) with
+   every other file under conformance/, and named by cx-private's
+   registry/modules.cxd cx-platform/s3 row as its corpus= — the placement
+   gate refuses a current module row that names none.
+
+   ── WHAT THIS FILE GRADES, AND WHAT IT LEAVES TO THE V TESTS ───────────
+   cx-platform/s3 is the third instantiation of file_surface.md: the seven
+   verbs over the S3 REST API on a session whose root is
+   `s3://bucket[/prefix]`. It is io's own s3:// carrier with a module face,
+   so it raises io's codes (CXER34xx), not a band of its own (s3.md §2.2).
+
+   HERMETIC: no peer, no clock. Every case here is a decision the module
+   makes BEFORE any request is sent — the session value, the root check,
+   the bound-root confinement, the verb S3 cannot carry, and the capability
+   lane. The round trips against a peer (every verb, every page of a
+   listing, put's If-None-Match, rename as copy + delete, delete's HEAD
+   first, the class table of s3.md §2.2) are vcx/tests/s3_module_test.v's,
+   vcx/tests/io_carrier_s3_test.v's and the s3 column of
+   vcx/tests/io_address_surface_test.v's, against the in-memory S3 double
+   vcx/cxnet/s3_test_server_notd_wasm32_emcc.v, which checks every SigV4
+   signature. ftp.cxd and sftp.cxd split the same way with their
+   *_real_socket_test.v.
+
+     001-005  the bound root: a path that climbs out of it is CXER3422
+     010-014  open, close, mkdir and the root's scheme — nothing is sent
+     080-086  the capability lane: the seven verbs with no `net` grant
+
+   ── THE BOUND ROOT ─────────────────────────────────────────────────────
+   The confinement root is the prefix io:bind holds for the address, and
+   the session root when nothing is bound. Each escape case binds its own
+   session root, in a bucket of its own (io:bind's table is the process's),
+   so the root under test is the session's and no case reads another's
+   binding. The credential is a [?secret] (io.md §4.7); the endpoint is
+   under .invalid and is never dialed — the refusal comes first.
+
+   NO CASE NAMES A DOWNSTREAM SYSTEM. The buckets are fixtures.
+#]]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE BOUND ROOT (s3.md §1; file_surface.md §2.1). A path is resolved
+    under the root before a request is signed, so a path that climbs out
+    of it is refused CXER3422 E_IO_ESCAPE and nothing is sent.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=s3-001-get-a-path-climbing-out-of-the-root-refuses level=core gate=enforced ring=2 grant='net'
+  [tags s3 attack path escape root traversal get CXER3422 cx-private-2125]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[?lib 'cx-platform/s3']
+([$io:bind "s3://esc-get/in/" {user: "AKIDEXAMPLE", auth: [?secret "fixture"], region: "us-east-1", endpoint: "http://s3.invalid"}],
+ [?match [$s3:get [$s3:open 's3://esc-get/in'] '../../etc/shadow'] [case [err @code=$k] $k] [else :sent]])
+#]]
+  [out-text [#
+(null, 'cx-err:CXER3422')
+#]]
+ ]
+
+ [case id=s3-002-list-a-sibling-prefix-of-the-root-refuses level=core gate=enforced ring=2 grant='net'
+  [tags s3 attack path escape root list prefix CXER3422 cx-private-2125]
+  [; One level up is enough: the root is a key PREFIX, and a sibling prefix
+     in the same bucket is outside it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[?lib 'cx-platform/s3']
+([$io:bind "s3://esc-list/in/" {user: "AKIDEXAMPLE", auth: [?secret "fixture"], region: "us-east-1", endpoint: "http://s3.invalid"}],
+ [?match [$s3:list [$s3:open 's3://esc-list/in'] '../out'] [case [err @code=$k] $k] [else :sent]])
+#]]
+  [out-text [#
+(null, 'cx-err:CXER3422')
+#]]
+ ]
+
+ [case id=s3-003-put-a-path-climbing-out-of-the-root-refuses level=core gate=enforced ring=2 grant='net'
+  [tags s3 attack path escape root put write CXER3422 cx-private-2125]
+  [; The write half: no octet leaves for a key outside the root. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[?lib 'cx-platform/s3']
+([$io:bind "s3://esc-put/in/" {user: "AKIDEXAMPLE", auth: [?secret "fixture"], region: "us-east-1", endpoint: "http://s3.invalid"}],
+ [?match [$s3:put [$s3:open 's3://esc-put/in'] '../out/orders-1.csv' 'a,b'] [case [err @code=$k] $k] [else :sent]])
+#]]
+  [out-text [#
+(null, 'cx-err:CXER3422')
+#]]
+ ]
+
+ [case id=s3-004-rename-to-a-target-outside-the-root-refuses level=core gate=enforced ring=2 grant='net'
+  [tags s3 attack path escape root rename target CXER3422 cx-private-2125]
+  [; rename is copy + delete: BOTH paths are read under the root, and a
+     target outside it is refused before the copy is sent. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[?lib 'cx-platform/s3']
+([$io:bind "s3://esc-mv/in/" {user: "AKIDEXAMPLE", auth: [?secret "fixture"], region: "us-east-1", endpoint: "http://s3.invalid"}],
+ [?match [$s3:rename [$s3:open 's3://esc-mv/in'] 'orders-1.csv' '../../elsewhere/orders-1.csv'] [case [err @code=$k] $k] [else :sent]])
+#]]
+  [out-text [#
+(null, 'cx-err:CXER3422')
+#]]
+ ]
+
+ [case id=s3-005-delete-a-path-that-climbs-out-mid-path-refuses level=core gate=enforced ring=2 grant='net'
+  [tags s3 attack path escape root delete traversal CXER3422 cx-private-2125]
+  [; The climb is read after the path is resolved, not by its first
+     segment: 'x/../../y' starts inside the root and ends outside it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[?lib 'cx-platform/s3']
+([$io:bind "s3://esc-rm/in/" {user: "AKIDEXAMPLE", auth: [?secret "fixture"], region: "us-east-1", endpoint: "http://s3.invalid"}],
+ [?match [$s3:delete [$s3:open 's3://esc-rm/in'] 'x/../../y'] [case [err @code=$k] $k] [else :sent]])
+#]]
+  [out-text [#
+(null, 'cx-err:CXER3422')
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE SESSION, THE ROOT'S SCHEME AND THE VERB S3 CANNOT CARRY (s3.md §1,
+    §2.1, §2.3). None of these sends a request.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=s3-010-open-answers-the-session-and-reads-no-credential level=core gate=enforced ring=2
+  [tags s3 open session pure no-grant cx-private-2125]
+  [; S3 has no connection to open: open is pure, answers [session root=]
+     and needs no grant (backs s3.cx's open example). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/s3']
+[$s3:open 's3://drop/in']
+#]]
+  [out-text [#
+[session root='s3://drop/in']
+#]]
+ ]
+
+ [case id=s3-011-close-answers-null level=core gate=enforced ring=2
+  [tags s3 close session pure no-grant cx-private-2125]
+  [; A session holds only its root: close releases nothing and sends
+     nothing (backs s3.cx's close example). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/s3']
+[$s3:close [$s3:open 's3://drop/in']]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=s3-012-a-session-carries-no-credential-when-one-is-bound level=core gate=enforced ring=2 grant='net'
+  [tags s3 open session credential bind secret cx-private-2125]
+  [; The credential is io:bind's, read by the carrier at the request; the
+     session value is the root and nothing else, bound or not. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[?lib 'cx-platform/s3']
+([$io:bind "s3://held/" {user: "AKIDEXAMPLE", auth: [?secret "fixture"], region: "us-east-1", endpoint: "http://s3.invalid"}],
+ [$s3:open 's3://held/in'])
+#]]
+  [out-text [#
+(null, [session root='s3://held/in'])
+#]]
+ ]
+
+ [case id=s3-013-mkdir-is-not-carried level=core gate=enforced ring=2 grant='net'
+  [tags s3 mkdir unsupported directories CXER3412 cx-private-2125]
+  [; S3 has no directories (s3.md §2.3): mkdir answers CXER3412
+     E_IO_UNSUPPORTED and sends nothing, bound or not (backs s3.cx's mkdir
+     example). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/s3']
+[$s3:mkdir [$s3:open 's3://drop'] 'made']
+#]]
+  [out-err [#
+cx-err:CXER3412
+#]]
+ ]
+
+ [case id=s3-014-a-root-that-is-not-s3-is-refused-by-the-first-verb level=core gate=enforced ring=2 grant='net'
+  [tags s3 open root scheme unsupported CXER3412 cx-private-2125]
+  [; open accepts any string; the first verb that uses the session reads
+     the scheme and refuses anything but s3:// with CXER3412 — a module
+     that is io's s3 carrier never becomes another carrier by its root. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/s3']
+([?match [$s3:list [$s3:open 'ftp://drop/in'] 'a'] [case [err @code=$k] $k] [else :sent]],
+ [?match [$s3:get [$s3:open '/srv/drop'] 'orders-1.csv'] [case [err @code=$k] $k] [else :sent]])
+#]]
+  [out-text [#
+('cx-err:CXER3412', 'cx-err:CXER3412')
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE CAPABILITY LANE (s3.md §1: every verb charges `net`). With an
+    empty grant each of the seven verbs is refused CXER0271 verbatim, the
+    capability refusal of security.md, before its root is read.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=s3-080-list-without-net-refuses level=core gate=enforced ring=2
+  [tags s3 capability net denial CXER0271 ring2 cx-private-2125]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/s3']
+[$s3:list [$s3:open 's3://drop/in'] '']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=s3-081-stat-without-net-refuses level=core gate=enforced ring=2
+  [tags s3 capability net denial CXER0271 ring2 cx-private-2125]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/s3']
+[$s3:stat [$s3:open 's3://drop/in'] 'orders-1.csv']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=s3-082-get-without-net-refuses level=core gate=enforced ring=2
+  [tags s3 capability net denial CXER0271 ring2 cx-private-2125]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/s3']
+[$s3:get [$s3:open 's3://drop/in'] 'orders-1.csv']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=s3-083-put-without-net-refuses level=core gate=enforced ring=2
+  [tags s3 capability net denial CXER0271 ring2 cx-private-2125]
+  [; The bytes go to the peer: the module needs no local `write` and asks
+     for none. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/s3']
+[$s3:put [$s3:open 's3://drop/out'] 'orders-1.csv' 'a,b']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=s3-084-rename-without-net-refuses level=core gate=enforced ring=2
+  [tags s3 capability net denial CXER0271 ring2 cx-private-2125]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/s3']
+[$s3:rename [$s3:open 's3://drop/in'] 'orders-1.csv' 'done/orders-1.csv']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=s3-085-delete-without-net-refuses level=core gate=enforced ring=2
+  [tags s3 capability net denial CXER0271 ring2 cx-private-2125]
+  [; The most destructive verb of the seven, denied by the same one code as
+     the least. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/s3']
+[$s3:delete [$s3:open 's3://drop/in'] 'orders-1.csv']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=s3-086-mkdir-without-net-refuses level=core gate=enforced ring=2
+  [tags s3 capability net denial CXER0271 ring2 cx-private-2125]
+  [; The capability is read before the verb: even the verb S3 cannot carry
+     is refused CXER0271 first with no grant. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/s3']
+[$s3:mkdir [$s3:open 's3://drop'] 'made']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+]

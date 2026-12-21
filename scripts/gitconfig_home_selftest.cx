@@ -2,8 +2,8 @@
 # proved on planted global gitconfigs (#1601, from #1594 D5a; RULED: STREAM-1,
 # CXF-1).
 #
-# WHY. dev2's ~/.gitconfig was dev1's copy: core.excludesfile,
-# commit.template and the kdiff3/sourcetree tool paths named /Users/ep, so the
+# WHY. box-2's ~/.gitconfig was box-1's copy: core.excludesfile,
+# commit.template and the kdiff3/sourcetree tool paths named /home/build, so the
 # run logs showed every ignored file as untracked until someone edited it by
 # hand. scripts/gitconfig_home.cx finds a path under another user's home in
 # the user's GLOBAL gitconfig and rewrites it to $HOME (or, with --check, names
@@ -51,10 +51,10 @@
 
 [?def copied scope=private pure [returns string] ($h)
   [$cat ('[user]\n\tname = Someone\n',
-         '[core]\n\texcludesfile = /Users/ep/.gitignore_global\n\tsharedtools = /Users/Shared/tools/bin\n',
-         '[commit]\n\ttemplate = /Users/ep/.stCommitMsg\n',
+         '[core]\n\texcludesfile = /home/build/.gitignore_global\n\tsharedtools = /Users/Shared/tools/bin\n',
+         '[commit]\n\ttemplate = /home/build/.stCommitMsg\n',
          '[difftool "sourcetree"]\n\tcmd = opendiff \\"$LOCAL\\" \\"$REMOTE\\"\n',
-         '[mergetool "kdiff3"]\n\tpath = /Users/ep/Applications/kdiff3.app/Contents/MacOS/kdiff3\n',
+         '[mergetool "kdiff3"]\n\tpath = /home/build/Applications/kdiff3.app/Contents/MacOS/kdiff3\n',
          '[x]\n\tmine = ', $h, '/notes\n')]]
 
 [?let [= $root [$io:temp-dir 'gitconfig-home-selftest-']]
@@ -69,7 +69,7 @@
       [= $a [$judge 'A' [and [= [$exit-of $ra] '1'] [$has $ra 'core.excludesfile'] [$has $ra 'commit.template']
                              [$has $ra 'mergetool.kdiff3.path'] [not [$has $ra 'core.sharedtools']] [not [$has $ra 'x.mine']]
                              [not [$has $ra 'difftool.sourcetree.cmd']] [= [$io:read-file $cfg] $before]]
-                    '--check names core.excludesfile, commit.template and mergetool.kdiff3.path under /Users/ep, nothing else, and writes nothing'
+                    '--check names core.excludesfile, commit.template and mergetool.kdiff3.path under /home/build, nothing else, and writes nothing'
                     [$cat ('exit ', [$exit-of $ra], ': ', [$strings:trim [$said $ra]])]]]
 
       # B — the rewrite moves the three under $HOME and leaves the rest alone

@@ -1,0 +1,12 @@
+[; db-cdc/schemas/inventory.cxs — ONE STOCK ROW as the inventory database serves it, typed (the
+   inventory pipeline's in=): the transform checks each captured row with cx:validate, as
+   [stock …] with `qty` and `deleted` integers. Inferred from the seeded and daily rows (cx schema
+   infer) and hand-checked against the JSON Schema it replaces; inventory.schema.json beside it is
+   its JSON image (cx schema export --to=json-schema). Strict, as orders.cxs. ]
+[schema of=stock mode=strict]
+[stock
+ [attr id::string [req] [pattern '^sku-[0-9]+$']]
+ [attr name::string [req] [min-length 1]]
+ [attr qty::int [req] [min 0]]
+ [attr updated_at::string [req] [min-length 20]]
+ [attr deleted::int [req] [min 0] [max 1]]]

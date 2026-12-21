@@ -1,0 +1,1 @@
+[?match $node [user @active=true $u] [yield [active-card [name $u/name]]]]

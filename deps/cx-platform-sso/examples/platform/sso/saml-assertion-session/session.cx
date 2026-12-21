@@ -1,0 +1,58 @@
+# A SAML 2.0 assertion becomes a tenant-scoped session.
+#
+# This is the other enterprise front door, and it works differently from
+# OpenID Connect: there is no token endpoint to redeem and no discovery
+# document to fetch. The identity provider POSTs a signed
+# `<samlp:Response>` to the service provider, and everything that decides
+# whether to accept it is a function of (those bytes, the provider's public
+# key, now).
+#
+# `cx-stdlib/saml` has NO impure verb at all — canonicalize, verify,
+# assertion, validate, attributes, name-id, claims are every one of them
+# pure. So this whole exchange replays exactly, with `--allow-read` for the
+# two files on disk and nothing else.
+#
+# `verify` returns the VERIFIED SUBTREE, never a boolean beside the document
+# it verified. That is the same thesis the SCIM `validate` verb carries: a
+# boolean-and-a-document API is how the unverified document gets used.
+[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/io']
+
+[?let
+  [= $response [$io:read-file '../mock-idp/saml/idp-response.xml']]
+  [= $keys ([$crypto:jwks-parse [$io:read-file '../mock-idp/saml/idp-jwks.json']])]
+
+  # `now` is an argument, so the Conditions window and the bearer
+  # confirmation's NotOnOrAfter are checked against a fixed instant and this
+  # transcript does not age.
+  [= $now [$time:datetime 2026 9 4 12 0 0]]
+
+  # `attach-saml` is STRICT and has no opt-out (RULED: 1397-a): the login
+  # envelope below is REQUIRED, and a `cfg.saml` naming less is
+  # `CXER4813` naming every missing key at once, before anything is read.
+  # That is deliberate — the option nobody names is the check nobody runs,
+  # so a login configured with less is green and unchecked. This response
+  # answers the request `_req-1`, so `in-response-to` is the honest key; a
+  # deployment whose IdP sends unsolicited responses writes
+  # `idp-initiated: true` instead, and then a document that DOES answer a
+  # request is refused. `destination` is not supplied: it lives only on
+  # the `<samlp:Response>`, this IdP signs the Assertion only, and under
+  # strict a key the signature placement cannot honour is refused rather
+  # than ignored.
+  [= $session [$session:attach-saml $response $keys
+                {tenant-claim: "aud"
+                 saml: {now: $now
+                        issuer: "https://idp.example"
+                        audience: "https://rp.example"
+                        recipient: "https://rp.example/acs"
+                        in-response-to: "_req-1"
+                        attrs: {groups: "groups"}}}
+                {tls: true}]]
+
+  [login
+    [principal [$session:principal $session]]
+    [tenant [$session:tenant $session]]
+    [groups [?splice [$crypto:claim [$session:claims $session] "groups"]]]
+    [valid [$session:valid $session]]]]

@@ -1,0 +1,1 @@
+[?let [= $f [?async [compute input=$x]]] [?await $f]]

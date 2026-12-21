@@ -12,6 +12,8 @@
 #   cx … scripts/run_bench_json.cx --harness-cx   # print the cx the rows time (#1751)
 #   cx … scripts/run_bench_json.cx --rss-selftest # grade the peak-RSS reader offline (#1884)
 #   cx … scripts/run_bench_json.cx --workload-selftest # grade the json-codec / pi-digits answer checks offline (#1910)
+#   cx … scripts/run_bench_json.cx --plain-cx PATH  # the plain -O2 cx the fmt peak row measures
+#        (cx-private#2004; default deps/cx-core-code/vcx/target/cx, the build every other step uses)
 #   cx … scripts/run_bench_json.cx --memory-under-load  # measure over the load bound (#1884):
 #        the artifact records the load, so compare_bench judges only its
 #        peak-RSS and arena rows (the load cannot move them) and refuses its
@@ -72,7 +74,8 @@
   [flag name="harness-cx"             type=bool]
   [flag name="rss-selftest"           type=bool]
   [flag name="memory-under-load"      type=bool]
-  [flag name="workload-selftest"      type=bool]]]
+  [flag name="workload-selftest"      type=bool]
+  [flag name="plain-cx"               type=string]]]
 
 # #1751 — the cx the fmt and convert rows time is the cx RUNNING this script
 # (`make perf-ratchet` runs it with the release front door,
@@ -151,10 +154,21 @@
                   [= $got [$peak-rss-mb [$string $c@text]]]
                   [where [not [= $got [* $c@want 1.0e0]]]]
                   [yield [$cat ('  want ', [$string $c@want], ' got ', [$string $got], ' for: ', [$string $c@text])]]]]
-    [?if [= [$count $bad] 0]
+        [; the conversion peak's five sizes: one moved collection does not move the row, a growth at every size does ]
+        [= $sizes (131.0e0, 130.0e0, 162.0e0, 141.0e0, 147.0e0)]
+        [= $moved (131.0e0, 130.0e0, 144.0e0, 141.0e0, 172.0e0)]
+        [= $row [$convert-peak-row $sizes]]
+        [= $row-moved [$convert-peak-row $moved]]
+        [= $row-grown [$convert-peak-row [?for [in $p $sizes] [yield [* $p 1.12e0]]]]]
+        [= $bad-sizes [or [not [= $row.median 141.0e0]] [not [= $row-moved.median $row.median]]
+                          [< $row-grown.median [* $row.median 1.11e0]]]]
+    [?if $bad-sizes
+      [then ([$cry [$cat ('run_bench_json --rss-selftest FAILED — the conversion peak of five sizes: ', [$string $row.median],
+                          ', one size moved ', [$string $row-moved.median], ', every size 12 % higher ', [$string $row-grown.median])]], [$env:exit 1])]
+      [else [?if [= [$count $bad] 0]
       [then ([$say [$cat ('run_bench_json --rss-selftest OK — ', [$string [$count RSS-CASES]], ' planted /usr/bin/time reports read (#1884)')]], [$env:exit 0])]
       [else ([$cry 'run_bench_json --rss-selftest FAILED — the peak-RSS reader misread:'],
-             [$cry [$strings:join $bad '\n']], [$env:exit 1])]]]]
+             [$cry [$strings:join $bad '\n']], [$env:exit 1])]]]]]]
 
 # ── the ISOLATION guard (#1450) ──────────────────────────────────────────────
 #
@@ -370,7 +384,15 @@
                          [$string $i], '"] [tags [tag a] [tag b] [tag c]]]')]]] '\n'],
          '\n]\n')]]
 
-[?def run-fmt-bench scope=public impure ()
+[; cx-private#2004 (owner 2026-10-21, (b)): the fmt peak is a property of the PGO build's layout.
+   Each PGO build reads one value run after run, 202.7-203.8 MB or 233.6-233.8 MB by build. Even the
+   live heap a collection marks differs between PGO builds (87 MB on d996348cc's, 104 MB on the next
+   six, one of which changed only the wasm bundle). A pinned VGC schedule moves which builds land high;
+   it does not remove the step. Ten plain -O2 builds of 10-19..10-21 read 188.8-189.4 MB, their marked
+   peak 97 MB on every one (STREAMS measure/sseat-2004a-c.out). So the PGO peak stays in the artifact,
+   `recorded` (shown, never judged), and the judged twin, tooling.fmt_8k_peak_rss_mb_o2, reads the same
+   document through the plain cx. ]
+[?def run-fmt-bench scope=public impure ($plain-cx)
   [?let
     [= $dir [$io:temp-dir 'cx-bench-fmt']]
     [= $path [$cat ($dir, '/records-8k.cx')]]
@@ -381,7 +403,14 @@
       [= $t1 [$time:monotonic-now]]
       [where [= $r@exit-code 0]]
       [yield {ms: [/ [- $t1 $t0] 1000000.0e0], rss: [$peak-rss-mb [$string $r@stderr]]}]]]
+    [= $o2 [?for [in $i [$range 1 5]]
+      [= $r [$process:run [$timed-argv ($plain-cx, 'fmt', $path)]]]
+      [where [= $r@exit-code 0]]
+      [yield [$peak-rss-mb [$string $r@stderr]]]]]
     [= $_rm ([$io:remove $path], [$io:remove-dir $dir])]
+    [= $_o2 [?if [< [$count $o2] 5]
+      [then [$die [$cat ('the plain cx at ', $plain-cx, ' failed on the 8k-record bench document — the tooling.fmt_8k_peak_rss_mb_o2 row cannot be measured (cx-private#2004; build-vcx first, or pass --plain-cx)')]]]
+      [else null]]]
     [?if [< [$count $runs] 5]
       [then [$die 'cx fmt failed on the 8k-record bench document — the tooling.fmt_8k_ms row cannot be measured']]
       [; the peak row is load_sensitive (cx-private#1917, integrator ruling 2026-10-11 18:19Z): vgc's
@@ -392,7 +421,8 @@
          VGC_WALK_LOAD_GATE=0 or VGC_WALK_WORKERS=8, 461.9 with one walker. So it is judged on a quiet
          box only, like code_streaming's and csv_bulk's ]
       [else {'tooling.fmt_8k_ms': {median: [$math:median [?for [in $x $runs] [yield $x.ms]]], unit: 'ms'},
-             'tooling.fmt_8k_peak_rss_mb': [$map:put [$rss-row 'cx fmt' [?for [in $x $runs] [yield $x.rss]]] 'load_sensitive' true]}]]]]
+             'tooling.fmt_8k_peak_rss_mb': [$map:put [$map:put [$rss-row 'cx fmt' [?for [in $x $runs] [yield $x.rss]]] 'load_sensitive' true] 'recorded' true],
+             'tooling.fmt_8k_peak_rss_mb_o2': [$map:put [$rss-row 'the plain cx fmt' $o2] 'load_sensitive' true]}]]]]
 
 [; #1226 — `--from=json --to=json` on the bench/repr JSON corpus shape at
    300,000 records (19 MB): the parse-side passes used to hold up to three
@@ -402,10 +432,15 @@
    released, so the last value is the high-water mark; 64 MB each). Arenas are
    the platform-independent proxy for peak RSS the ratchet can hold to. The
    corpus is a pure function of the record index (bench/repr/repr.v gen_json),
-   written under a temp dir and removed. ]
-[?def convert-bench-doc scope=public ()
+   written under a temp dir and removed.
+   THE PEAK ROW reads five sizes, not one (https://github.com/cx-home/cx-private/issues/2190):
+   where the last collection falls moves with the size, and one moved collection
+   changes the peak of one size by 17 % while the other sizes do not change. The
+   row is the middle of the five, so one moved size does not decide it; a growth
+   at every size moves it in full. The time and arenas rows stay at 300,000. ]
+[?def convert-bench-doc scope=public ($records::int)
   [$cat ('[',
-         [$strings:join [?for [in $i [$range 0 299999]]
+         [$strings:join [?for [in $i [$range 0 [- $records 1]]]
            [= $id [+ 100000 $i]]
            [yield [$cat ('{"id":', [$string $id], ',"name":"user-', [$string $id], '","active":',
                          [?if [= [% $i 2] 0] [then 'true'] [else 'false']],
@@ -417,11 +452,28 @@
         [= $vals [?for [in $m [$re:find-all $rx $trace]] [yield [?else [$strings:to-number [$re:group $m 1]] 0]]]]
     [?if [$exists $vals] [then [$math:max $vals]] [else 0]]]]
 
+[?const CONVERT-SMALLER-SIZES (252000, 264000, 276000, 288000)]
+
+[; the peak row's value from its sizes' peaks: the middle one ]
+[?def convert-peak-row scope=public impure ($peaks)
+  [$rss-row 'cx --from=json --to=json' $peaks]]
+
+[; one size's peak: the middle of three runs of its document, -1 (which refuses the row) when a run fails ]
+[?def convert-peak-at scope=public impure ($dir::string $records::int)
+  [?let
+    [= $path [$cat ($dir, '/records-', [$string $records], '.json')]]
+    [= $_w [$io:write-file $path [$convert-bench-doc $records]]]
+    [= $peaks [?for [in $i [$range 1 3]]
+      [= $r [$process:run [$timed-argv ([$bench-cx], '--from=json', '--to=json', $path)] env=[map VGC_GCTRACE="1"]]]
+      [yield [?if [= $r@exit-code 0] [then [$peak-rss-mb [$string $r@stderr]]] [else -1.0e0]]]]]
+    [= $_rm [$io:remove $path]]
+    [?if [< [$math:min $peaks] 0.0e0] [then -1.0e0] [else [$math:median $peaks]]]]]
+
 [?def run-convert-bench scope=public impure ()
   [?let
     [= $dir [$io:temp-dir 'cx-bench-convert']]
     [= $path [$cat ($dir, '/records-300k.json')]]
-    [= $_w [$io:write-file $path [$convert-bench-doc]]]
+    [= $_w [$io:write-file $path [$convert-bench-doc 300000]]]
     [= $runs [?for [in $i [$range 1 3]]
       [= $t0 [$time:monotonic-now]]
       [= $r [$process:run [$timed-argv ([$bench-cx], '--from=json', '--to=json', $path)] env=[map VGC_GCTRACE="1"]]]
@@ -429,12 +481,13 @@
       [where [= $r@exit-code 0]]
       [yield {ms: [/ [- $t1 $t0] 1000000.0e0], arenas: [$trace-peak-arenas [$string $r@stderr]],
               rss: [$peak-rss-mb [$string $r@stderr]]}]]]
+    [= $smaller [?for [in $n CONVERT-SMALLER-SIZES] [yield [$convert-peak-at $dir $n]]]]
     [= $_rm ([$io:remove $path], [$io:remove-dir $dir])]
     [?if [< [$count $runs] 3]
       [then [$die 'cx --from=json --to=json failed on the 300k-record bench document — the convert.json_300k rows cannot be measured']]
       [else {'convert.json_300k_ms': {median: [$math:median [?for [in $x $runs] [yield $x.ms]]], unit: 'ms'},
              'convert.json_300k_arenas': {median: [$math:median [?for [in $x $runs] [yield $x.arenas]]], unit: 'arenas'},
-             'convert.json_300k_peak_rss_mb': [$rss-row 'cx --from=json --to=json' [?for [in $x $runs] [yield $x.rss]]]}]]]]
+             'convert.json_300k_peak_rss_mb': [$convert-peak-row ([?splice $smaller], [$math:median [?for [in $x $runs] [yield $x.rss]]])]}]]]]
 
 [; #1884 (4) — a WORKLOAD row, not a microbench: a bulk load the way a
    program does it. 200,000 CSV records (id, name, region, amount) read a
@@ -681,6 +734,89 @@
       [then [$die 'the pi-digits program failed or misanswered at 3000 digits — the workload.pi_digits_3000 row cannot be measured']]
       [else {'workload.pi_digits_3000_peak_rss_mb': [$map:put [$rss-row 'the pi-digits program' $runs] 'load_sensitive' true]}]]]]
 
+[; cx-private#1923 §3 — the MULTI-CORE row, so a merge that slows or bloats cx's parallel paths is red
+   at the merge that caused it (the c10k p99 went 198 -> 900 ms green on every tick, red only at the
+   next re-pin, cx-private#1922). The smallest [par] shape the multi-core ledger exercises: parallel
+   [?map … [par K]] (code.md §8.10.5) over 6,000 chunks, each a JSON object of 64 string keys parsed,
+   emitted and parsed again and its values summed (the concurrency-soundness gate's [par] stressor,
+   vcx/tests/soundness/par_churn.cx). Three keys, median of three: the wall at K = 8, its peak RSS
+   (load_sensitive: k mutators beside the collector move with the box, as csv_bulk's), and the
+   scaling cell — CPU per chunk at K = 8 over CPU per chunk at K = 1 (#1910's rule: at most 1.3), the
+   shape of #1923's k >= 16 reading, where CPU per unit doubled while the workers waited on one
+   stop-the-world pause. The ratio's two terms (CPU seconds at 1 and at 8 workers) and the 8-worker
+   run's instructions are rows too (cx-private#2191: compare_bench judges the ratio with them). The time keys are judged on a quiet box only (compare_bench's quiet
+   bound): an all-core neighbour moves a parallel wall more than 10 %. ]
+[?const PAR-MAP-PROGRAM [#
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?def churn ($i $m)
+  [?let [= $text [$str:join ('{', [$str:join [?for [in $j [$range 0 [- $m 1]]] [yield [$str:join ('"', [?str "c{$i}-{$j}"], '":', [$string [* $i $j]]) ""]]] ","], '}') ""]]
+        [= $again [$json:parse [$json:emit [$json:parse $text]]]]
+    [$sum [?for [in $j [$range 0 [- $m 1]]] [yield [?let [= $key [?str "c{$i}-{$j}"]] $again.$key]]]]]]
+[?let [= $argv [$env:argv]]
+      [= $k [$str:to-int [$nth $argv 2]]] [= $n [$str:to-int [$nth $argv 3]]] [= $m [$str:to-int [$nth $argv 4]]]
+      [= $xs [?map [$range 1 $n] [using [?fn $i [$churn $i $m]]] [par $k]]]
+  [?do [$env:write-line [?str "k={$k}\nunits={[$count $xs]}\nanswer={[$sum $xs]}"]] [$env:exit 0]]]
+#]]
+
+[?const PAR-MAP-N 6000]
+[?const PAR-MAP-M 64]
+
+[; the answer check: chunk i sums to i * M(M-1)/2, so the N chunks sum to M(M-1)/2 * N(N+1)/2. ]
+[?def par-answer-ok scope=public ($out::string $k::int $n::int $m::int)
+  [and [= [$kv-of $out 'k'] [$string $k]]
+       [= [$kv-of $out 'units'] [$string $n]]
+       [= [$kv-of $out 'answer'] [$string [* [$idiv [* $m [- $m 1]] 2] [$idiv [* $n [+ $n 1]] 2]]]]]]
+
+[; CPU seconds (user + system) from a /usr/bin/time report: BSD's first line
+   `R real  U user  S sys`, GNU's `User time (seconds): U` and `System time (seconds): S`. -1 when
+   neither is present. ]
+[?def cpu-seconds scope=public ($stderr::string)
+  [?let [= $bsd [$re:find [$re:compile '([0-9.]+)\\s+real\\s+([0-9.]+)\\s+user\\s+([0-9.]+)\\s+sys'] $stderr]]
+        [= $gu [$re:find [$re:compile 'User time \\(seconds\\):\\s*([0-9.]+)'] $stderr]]
+        [= $gs [$re:find [$re:compile 'System time \\(seconds\\):\\s*([0-9.]+)'] $stderr]]
+    [?if [$matched $bsd]
+      [then [+ [?else [$strings:to-float [$re:group $bsd 2]] 0.0e0] [?else [$strings:to-float [$re:group $bsd 3]] 0.0e0]]]
+      [else [?if [and [$matched $gu] [$matched $gs]]
+              [then [+ [?else [$strings:to-float [$re:group $gu 1]] 0.0e0] [?else [$strings:to-float [$re:group $gs 1]] 0.0e0]]]
+              [else -1.0e0]]]]]]
+
+[; instructions retired, in millions, from BSD time's -l report; -1 where the report has none (GNU). ]
+[?def minstr-of scope=public pure ($stderr::string)
+  [?let [= $m [$re:find [$re:compile '([0-9]+)\\s+instructions retired'] $stderr]]
+    [?if [$matched $m] [then [/ [?else [$strings:to-float [$re:group $m 1]] -1000000.0e0] 1000000.0e0]] [else -1.0e0]]]]
+
+[?def par-map-runs impure ($prog $k)
+  [?to-sequence [?for [in $i [$range 1 3]]
+    [= $t0 [$time:monotonic-now]]
+    [= $r [$process:run [$timed-argv ([$bench-cx], $prog, [$string $k], [$string PAR-MAP-N], [$string PAR-MAP-M])]]]
+    [= $t1 [$time:monotonic-now]]
+    [where [and [= $r@exit-code 0] [$par-answer-ok [$string $r@stdout] $k PAR-MAP-N PAR-MAP-M]
+                [>= [$cpu-seconds [$string $r@stderr]] 0.0e0]]]
+    [yield {ms: [/ [- $t1 $t0] 1000000.0e0], rss: [$peak-rss-mb [$string $r@stderr]],
+            cpu: [$cpu-seconds [$string $r@stderr]], mi: [$minstr-of [$string $r@stderr]]}]]]]
+
+[?def run-par-map-bench scope=public impure ()
+  [?let
+    [= $dir [$io:temp-dir 'cx-bench-par-map']]
+    [= $prog [$cat ($dir, '/par-map.cx')]]
+    [= $_w [$io:write-file $prog [$text PAR-MAP-PROGRAM]]]
+    [= $one [$par-map-runs $prog 1]]
+    [= $eight [$par-map-runs $prog 8]]
+    [= $_rm ([$io:remove $prog], [$io:remove-dir $dir])]
+    [?if [or [< [$count $one] 3] [< [$count $eight] 3]]
+      [then [$die 'the [?map … [par K]] program failed or misanswered at K = 1 or 8 — the workload.par_map_k8 rows cannot be measured']]
+      [else [?let [= $c1 [$math:median [?for [in $x $one] [yield $x.cpu]]]]
+                  [= $c8 [$math:median [?for [in $x $eight] [yield $x.cpu]]]]
+                  [= $m8 [$math:median [?for [in $x $eight] [yield $x.mi]]]]
+                  [= $rows {'workload.par_map_k8_ms': {median: [$math:median [?for [in $x $eight] [yield $x.ms]]], unit: 'ms'},
+               'workload.par_map_k8_peak_rss_mb': [$map:put [$rss-row 'the [?map … [par 8]] program' [?for [in $x $eight] [yield $x.rss]]] 'load_sensitive' true],
+               'workload.par_map_k8_cpu_ratio': {median: [?if [> $c1 0.0e0] [then [/ $c8 $c1]] [else 0.0e0]], unit: 'x'},
+               'workload.par_map_k1_cpu_s': {median: $c1, unit: 's'},
+               'workload.par_map_k8_cpu_s': {median: $c8, unit: 's'}}]
+              [?if [> $m8 0.0e0] [then [$map:put $rows 'workload.par_map_k8_minstr' {median: $m8, unit: 'M instructions'}]] [else $rows]]]]]]]
+
 [; --workload-selftest: the two answer checks graded on planted outputs, offline
    (scripts/bench_isolation_selftest.cx case J). ]
 [?const WORKLOAD-CASES (
@@ -691,15 +827,23 @@
   [wl-case kind='pi' want=true  text='3141592653\t:10\n5897932384\t:20\n'],
   [wl-case kind='pi' want=false text='3141592654\t:10\n5897932384\t:20\n'],
   [wl-case kind='pi' want=false text='3141592653\t:10\n5897932384\t:19\n'],
-  [wl-case kind='pi' want=false text=''])]
+  [wl-case kind='pi' want=false text=''],
+  [wl-case kind='par' want=true  text='k=8\nunits=20\nanswer=423360\n'],
+  [wl-case kind='par' want=false text='k=8\nunits=20\nanswer=423359\n'],
+  [wl-case kind='par' want=false text='k=1\nunits=20\nanswer=423360\n'],
+  [wl-case kind='par' want=false text='k=8\nunits=19\nanswer=423360\n'],
+  [wl-case kind='par' want=false text=''])]
 [?def workload-selftest scope=public impure ()
   [?let [= $bad [?for [in $c WORKLOAD-CASES]
                   [= $t [$string $c@text]]
-                  [= $got [?if [= [$string $c@kind] 'jc'] [then [$jc-answer-ok $t 100]] [else [$pi-answer-ok $t 20]]]]
+                  [= $got [?match [$string $c@kind]
+                                   [case 'jc' [$jc-answer-ok $t 100]]
+                                   [case 'par' [$par-answer-ok $t 8 20 64]]
+                                   [else [$pi-answer-ok $t 20]]]]
                   [where [not [= $got $c@want]]]
                   [yield [$cat ('  ', [$string $c@kind], ' want ', [$string $c@want], ' got ', [$string $got], ' for: ', $t)]]]]
     [?if [= [$count $bad] 0]
-      [then ([$say [$cat ('run_bench_json --workload-selftest OK — ', [$string [$count WORKLOAD-CASES]], ' planted json-codec / pi-digits outputs graded (cx-private#1910)')]], [$env:exit 0])]
+      [then ([$say [$cat ('run_bench_json --workload-selftest OK — ', [$string [$count WORKLOAD-CASES]], ' planted json-codec / pi-digits / [par] outputs graded (cx-private#1910, #1923)')]], [$env:exit 0])]
       [else ([$cry 'run_bench_json --workload-selftest FAILED — an answer check misgraded:'],
              [$cry [$strings:join $bad '\n']], [$env:exit 1])]]]]
 
@@ -716,6 +860,8 @@
   [= $output-raw [?else [$env:flag $args 'output'] '']]
   [= $output [?if [= $output-raw null] [then ''] [else $output-raw]]]
   [= $include-eval [?else [$env:flag $args 'include-eval'] false]]
+  [= $plain-raw [?else [$env:flag $args 'plain-cx'] '']]
+  [= $plain-cx [?if [or [= $plain-raw null] [= $plain-raw '']] [then 'deps/cx-core-code/vcx/target/cx'] [else $plain-raw]]]
 
   [; #1450 — the isolation guard runs BEFORE the first harness, so a refusal
      costs seconds rather than the whole bench suite. ]
@@ -725,7 +871,7 @@
                [then null]
                [else [$refuse-if-loaded $load-start $bound]]]]
 
-  [= $streaming [$map:merge ([$run-streaming-bench], [$run-code-streaming-bench], [$run-fmt-bench], [$run-convert-bench], [$run-csv-bulk-bench], [$run-flow-saga-bench], [$run-json-codec-bench], [$run-pi-digits-bench])]]
+  [= $streaming [$map:merge ([$run-streaming-bench], [$run-code-streaming-bench], [$run-fmt-bench $plain-cx], [$run-convert-bench], [$run-csv-bulk-bench], [$run-flow-saga-bench], [$run-json-codec-bench], [$run-pi-digits-bench], [$run-par-map-bench])]]
   [= $benchmarks [?if $include-eval
     [then [$map:merge ($streaming, [$run-eval-features-bench])]]
     [else $streaming]]]

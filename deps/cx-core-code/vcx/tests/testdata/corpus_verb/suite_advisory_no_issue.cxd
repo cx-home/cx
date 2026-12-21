@@ -1,0 +1,17 @@
+[test-suite name=corpus-verb-suite-advisory-no-issue ring=1 gate=advisory reason='the corpus-verb fixture for an advisory SUITE that names no issue (QUAL-1)'
+
+ [# An advisory suite element states why its failures do not block
+    (reason=, D49a) AND which open issue tracks them (issue=, RULED: QUAL-1
+    (b), ADVIS-1). This element carries the reason and no issue, so the verb
+    refuses the file with exit 2 and names the missing attribute. #]
+
+ [case id=corpus-verb-suite-no-issue-001 level=core
+  [tags corpus-verb advisory-issue]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+]

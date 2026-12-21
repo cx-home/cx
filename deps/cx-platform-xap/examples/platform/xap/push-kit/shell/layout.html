@@ -1,0 +1,61 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>cx push kit</title>
+  <!-- an iOS home-screen install is what gives Safari on iOS the Push API -->
+  <link rel="manifest" href="/static/manifest.json">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <link rel="stylesheet" href="/static/app.css">
+  <script src="https://unpkg.com/htmx.org@1.9.10"></script>
+  <script src="/xap-push.js" defer></script>
+</head>
+<body>
+  <h1>cx push kit</h1>
+  <section class="box">
+    <h2>1. This browser</h2>
+    <p>
+      <button id="sub" type="button">Subscribe this browser</button>
+      <button id="unsub" type="button">Unsubscribe</button>
+    </p>
+    <p id="state" class="meta">checking…</p>
+  </section>
+  <section class="box">
+    <h2>2. Send</h2>
+    <!-- the cx-xap `push-kit` surface: its Send control commits [do :send …],
+         whose handler publishes a [notify to=":all" …] the bridge's consumer
+         delivers (xap.md §29.2) -->
+    <main id="push-kit-panel">{{surface:push-kit}}</main>
+  </section>
+  <script>
+    (() => {
+      const state = document.getElementById('state');
+      const say = (t) => { state.textContent = t; };
+      const ok = 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+      const standalone = window.matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+      async function show() {
+        if (!ok) {
+          say(/iPhone|iPad/.test(navigator.userAgent) && !standalone
+            ? 'Web Push on iOS needs this page added to the Home Screen (Share, Add to Home Screen), then opened from there.'
+            : 'Web Push is not available here (it needs https, or http://localhost).');
+          return;
+        }
+        const reg = await navigator.serviceWorker.getRegistration('/xap-push-sw.js');
+        const sub = reg && await reg.pushManager.getSubscription();
+        say('notifications: ' + Notification.permission + (sub ? ' — subscribed (' + new URL(sub.endpoint).host + ')' : ' — not subscribed'));
+      }
+      // register the worker on load, so the click below reaches subscribe() at once
+      // (Safari wants the subscribe inside the click's user activation)
+      if (ok) navigator.serviceWorker.register('/xap-push-sw.js').then(show, (e) => say('service worker: ' + e.message));
+      else show();
+      document.getElementById('sub').addEventListener('click', () => {
+        window.xapPush.subscribe().then(show, (e) => say('subscribe failed: ' + e.message));
+      });
+      document.getElementById('unsub').addEventListener('click', () => {
+        window.xapPush.unsubscribe().then(show, (e) => say('unsubscribe failed: ' + e.message));
+      });
+    })();
+  </script>
+</body>
+</html>

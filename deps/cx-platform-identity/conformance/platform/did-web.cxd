@@ -1,0 +1,131 @@
+[test-suite name=did-web ring=2
+  [doc [#
+conformance fixtures for cx-platform/did-web
+(spec/03-approved/platform/did-web.md) — the ONE did verb that dials, its own
+module since RS-14 (ledger/rulings_2026_09_22_repo_split_followups.md).
+
+   Case 001 was did-023 in the did corpus and moved here with the verb. It is
+   the capability-DENIAL lane, and it is the only lane this corpus can have
+   offline: no fixture grants net, so a fetch is never attempted against a
+   live host. The case carries an explicit grant="read" because the denial
+   arrives as an [err …] VALUE (rc=0) and the harness three-way policy — which
+   scans out-err for CXER0271 — would otherwise default to grant-all and hit
+   the network.
+
+   Case 002 pins the other half of the split: a self-describing DID presented
+   HERE is refused by name and pointed back at [$did:resolve], so the two
+   modules never both answer for one input.
+
+   The #740 finding travels with the verb: reaching the document and the
+   document being wrong about itself are different failures, so a fetch that
+   fails with its own typed err propagates that err UNCHANGED (case 001), a
+   non-2xx / no-response is CXER-DID-RESOLVE-FAILED, and
+   CXER-DID-DOC-MISMATCH is reserved for a fetched document that disagrees
+   with its own DID. Those last two need a live host and stay in the V tests.
+
+   Id ranges:
+     001  resolve of a did:web under a net denial — the denial itself
+     002  resolve of a did:key — refused by name, pointed at cx-stdlib/did
+     003  a percent-encoded port is the authority the resolver dials
+     004  an untrusted domain is never fetched (opts.trust-domains)
+     005  a trusted domain goes on to the fetch; timeout, http-client forwarded
+     006  an unknown option key is refused
+#]]
+
+ [case id=did-web-001-resolve-net-denied level=core gate=enforced grant="read"
+  [tags did-web resolve capability deny-lane spec-finding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/did-web']
+[$did-web:resolve "did:web:example.com"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0271 message='E_CAP_DENIED: net capability required for example.com:443; none granted (grant via --allow-net)' at='2:1']
+#]]
+ ]
+
+ [case id=did-web-002-resolve-self-describing-refused level=core gate=enforced
+  [tags did-web resolve negative CXER-DID-MALFORMED rs-14]
+  [doc [#
+The mirror of did-023: a did:key resolves OFFLINE and is cx-stdlib/did's, so
+this module refuses it by name rather than dialling a URL that does not exist.
+Nothing is fetched, so no capability is needed and the lane is hermetic.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/did-web']
+[$did-web:resolve "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER-DID-MALFORMED message="did-web/resolve: `did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7` is a did:key, which resolves OFFLINE — use [?lib 'cx-stdlib/did'] and [$did:resolve] (RULED: RS-14)" at='2:1']
+#]]
+ ]
+
+ [case id=did-web-003-a-percent-encoded-port-is-the-authority-port level=core gate=enforced grant="read"
+  [tags did-web resolve port percent-encoding capability deny-lane xco]
+  [doc [#
+The did:web method (the W3C method specification this module's standard row
+names) percent-encodes a port: `did:web:127.0.0.1%3A8443` is the document at
+`https://127.0.0.1:8443/.well-known/did.json`, and a path form keeps that
+authority. The resolver dials THAT authority — the denial names
+`127.0.0.1:8443`, never `127.0.0.1%3a8443:443` — which is what lets a
+deployment whose domain publishes on a port be a did:web at all (RULED:
+XCO-4, XCO-5; FIX-1). Offline: the grant is read only, so nothing dials.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/did-web']
+([$did-web:resolve "did:web:127.0.0.1%3A8443"], [$did-web:resolve "did:web:127.0.0.1%3a8443:agents:radar"])
+#]]
+  [out-text [#
+([err code=cx-err:CXER0271 message='E_CAP_DENIED: net capability required for 127.0.0.1:8443; none granted (grant via --allow-net)' at='2:2'], [err code=cx-err:CXER0271 message='E_CAP_DENIED: net capability required for 127.0.0.1:8443; none granted (grant via --allow-net)' at='2:49'])
+#]]
+ ]
+
+ [case id=did-web-004-an-untrusted-domain-is-never-fetched level=core gate=enforced grant="read"
+  [tags did-web resolve opts trust-domains identity-2]
+  [title [#cx-platform-identity#2: opts.trust-domains is checked before any fetch — a domain outside it refuses CXER-DID-RESOLVE-FAILED with no net capability asked (did-web.md §3)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/did-web']
+[?match [$did-web:resolve "did:web:evil.example" {trust-domains: ("example.com", "agents.example.org")}]
+  [case [err code=$c message=$m] ($c, [$str-contains $m "not in opts.trust-domains"])] [else 'fetched']]
+#]]
+  [out-text [#
+('cx-err:CXER-DID-RESOLVE-FAILED', true)
+#]]
+ ]
+
+ [case id=did-web-005-a-trusted-domain-goes-on-to-the-fetch level=core gate=enforced grant="read"
+  [tags did-web resolve opts trust-domains timeout http-client identity-2]
+  [title [#cx-platform-identity#2: a domain in opts.trust-domains (case-insensitive, the port part of the authority) goes on to the fetch, which a no-grant run refuses CXER0271; timeout and http-client are forwarded to the http client#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/did-web']
+([?match [$did-web:resolve "did:web:Example.com" {trust-domains: ("example.com",), timeout: 2000}] [case [err code=$c] $c] [else 'fetched']],
+ [?match [$did-web:resolve "did:web:127.0.0.1%3A8443" {trust-domains: ("127.0.0.1:8443",), http-client: {max-redirects: 0}}] [case [err code=$c] $c] [else 'fetched']])
+#]]
+  [out-text [#
+('cx-err:CXER0271', 'cx-err:CXER0271')
+#]]
+ ]
+
+ [case id=did-web-006-an-unknown-option-is-refused level=core gate=enforced grant="read"
+  [tags did-web resolve opts closed-key-set identity-2]
+  [title [#cx-platform-identity#2: the opts key set is closed — an unknown key (a typo of trust-domains) refuses CXER0100 by name, never fetched unchecked#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/did-web']
+[?match [$did-web:resolve "did:web:example.com" {trust-domain: ("example.com",)}] [case [err code=$c] $c] [else 'fetched']]
+#]]
+  [out-text [#
+'cx-err:CXER0100'
+#]]
+ ]
+]

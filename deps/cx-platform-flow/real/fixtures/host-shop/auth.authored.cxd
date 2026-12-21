@@ -1,0 +1,12 @@
+[xap name=shop-host
+  [roles [role name=clerk rank=1]]
+  [features [feature name=shop package='shop']]
+  [host-auth
+    [identity did="@HOSTDID@" seed-env="CX_XAP_HOST_SEED"]
+    [policy mode="mutual"]
+    [principals [principal did="@CLIENT@" role="clerk"]]
+    [public [route "/features"] [route "/orders"]]]
+  [runtime [journal url='file://@DIR@/j-auth' stream=acts]]
+  [docs url='file://@DIR@/flows']
+  [courier every=150ms]
+  [on kind=webhook path="/orders" start="@ADDR@" as=@BINDER@]]

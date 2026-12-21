@@ -379,6 +379,127 @@ NON-ZERO. Id R5.13. This carries NAMED authorization to edit `cli.md`.**
   `cx validate` keep their own documented exit contracts (§3.4-§3.6), and an
   engine-RAISED error already exits 1 on stderr — unchanged.
 
+**2026-12-06 (01:20 ET), dispatcher, session 28 — process, not a bar: three
+release-tooling commits are ADJUDICATED as allowed. Id R5.14.**
+
+- **R5.14** — the whole `make -k test` on the release head `1757074e5`
+  (https://github.com/cx-home/cx-private/issues/2126 item 6, cut-gate-a, 01:01
+  ET 12-06) read `spec-freeze-gate` rc 2 with three R4.1 violations: commits
+  that touch normative spec AND implementation with no `RULED:` token. The gate
+  is in no merge-check list, so all three landed through merges green.
+
+  | commit | issue | what it changed |
+  |---|---|---|
+  | `ec38943426` | https://github.com/cx-home/cx-private/issues/2043 | `scripts/publish_packages.cx` sends the sdist's PKG-INFO metadata with every PyPI upload; `release-process.md` §2.1 step 1 names the dry-run line |
+  | `4c3e9ba691` | https://github.com/cx-home/cx-private/issues/2043 | the cxlib sdist beside the wheels + the TestPyPI rehearsal (`Makefile`, `deps.cxd`, `publish_packages.cx`); `release-process.md` §2.1 gives the commands |
+  | `69e2871f94` | https://github.com/cx-home/cx-private/issues/2044 | the Homebrew formula's version is the tag's own spelling (`publish_packages.cx` + its self-test); `release-process.md` 5b names the asset host and the tap read-back |
+
+  **Ruled: allowed.** The implementation half of each is release tooling (the
+  PyPI publish script, the Homebrew formula version), and the spec half is that
+  tooling's own process page, `spec/03-approved/process/release-process.md`,
+  landed in the same commit to say what the tooling does. None changes a
+  language rule, a module contract or a diagnostic — the freeze guards
+  normative prose drift, and a process page kept in step with its own script
+  is not that drift. The commits are on `release/0.18`'s pushed history, so the
+  register's own rule applies: rewriting it to add the token would be worse
+  than the miss. Recorded LATE per R5.0 — Class S. One `ADJUDICATED-SHAS` row
+  per commit in `scripts/spec_freeze_gate.cx` cites this id. Entered by
+  cut-reds-a under the dispatcher's ruling (https://github.com/cx-home/cx-private/issues/2082).
+
+**2026-12-06 (06:30 ET), dispatcher, session 28 — process, not a bar: the 314
+stack pin's governance registry line is ADJUDICATED as allowed. Id R5.15.**
+
+- **R5.15** — the whole `make -k test` on the release head `ca39f07aa`
+  (https://github.com/cx-home/cx-private/issues/2126 item 6, cut-gate-b, 06:19
+  ET 12-06) read `spec-freeze-gate` rc 2 with one R4.1 violation: `07ad712422`
+  ('pin: core ca6633bc3 -> 69c4f9845, data 322347aa1 -> 44b3e58d5', the 314
+  stack pin of TRAIN 447) changes `spec/03-approved/process/governance.md`
+  beside `deps.cxd` + `registry/repos.cxd` with no `RULED:` token. TRAIN 447's
+  gate list did not carry `spec-freeze-gate`, so it landed green.
+
+  **Ruled: allowed.** The one changed line is the §9.6 error-band registry row
+  of `cx-stdlib/io`, widened from `CXER3400–CXER3414` to `CXER3400–CXER3423`:
+  the codes 3415–3423 that https://github.com/cx-home/cx-private/issues/2125
+  ships in the pinned core and that its approved io spec (`io.md` §4.7
+  Addresses) already names. It records a registration; it makes no language
+  rule, changes no module contract and adds no diagnostic of its own. The
+  commit is on `release/0.18`'s pushed history, so the register's own rule
+  applies: rewriting it to add the token would be worse than the miss.
+  Recorded LATE per R5.0 — Class S. One `ADJUDICATED-SHAS` row in
+  `scripts/spec_freeze_gate.cx` cites this id. Entered by cut-reds-b under the
+  dispatcher's ruling (https://github.com/cx-home/cx-private/issues/2082).
+
+**2026-12-06 (session 28), dispatcher — done-when 2 of
+https://github.com/cx-home/cx-core-code/issues/348: the two lockfile promises
+the loader does not keep are marked DEFERRED in the spec; the loader is not
+changed. Id R5.16.**
+
+- **R5.16** — `cx-core-data` `spec/03-approved/core/lockfile.md` promises two
+  things the v0.18 loader does not do: (1) §4.2 lets a registered name's row
+  resolve to a FILE PATH (`[module name="acme/x" resolved="./x.cx"]`); the
+  loader resolves a registered name only through an `https://` row or the
+  bundled registry (`vcx/code/module_loader.v`, the `registered_name` arm) and
+  refuses the path row; (2) §4.1, §4.2, §4.3.1 and §7 show `https://….zip`
+  libraries; the loader reads one raw `.cx` body, and `code.md` §12.4.2 already
+  says the zip-archive form is "design adopted, implementation deferred".
+
+  **Ruled: the spec stops promising both for now — each is marked DEFERRED in
+  `lockfile.md`, in the words `code.md` §12.4.2 uses for the archive form; the
+  loader is not changed in v0.18.** The edit is spec text only, in its own
+  commit, apart from any implementation commit, and cites this id. A later
+  release that implements either (the 1.0 design of
+  https://github.com/cx-home/cx-private/issues/2130 adds a library under
+  development from a local path) lifts its note in the same commit as the
+  loader change, under its own ruling. Entered by plib-p1a under the
+  dispatcher's ruling of session 28 (https://github.com/cx-home/cx-private/issues/2082).
+
+**2026-12-06 (session 28), dispatcher — process, not a bar: the guide 6.14
+library page's one parity-matrix row is ADJUDICATED as allowed. Id R5.17.**
+
+- **R5.17** — merge 453's boarding read `spec-freeze-gate` rc 2 with one R4.1
+  violation: `aa49f4061f` ('docs(guide 6.14): Write a library and share it',
+  docs2129-p1a's library r1, https://github.com/cx-home/cx-private/issues/2129)
+  touches `spec/03-approved/misc/parity-matrix.md` (ONE row: `[?lib]` module
+  loading + `cx.lock` moves from planned to shipped, naming the four forms the
+  guide page runs) beside its guide script `scripts/gen_guide/library_check.cx`
+  and one `reader_parity_test.v` row, with no `RULED:` token. The row records
+  what ships; no language rule changed.
+
+  **Ruled: allowed — a registration of what ships, not a language change.**
+  `scripts/spec_freeze_gate.cx` cites this id. Entered by merge-453 under the
+  dispatcher's ruling (https://github.com/cx-home/cx-private/issues/2082).
+
+**2026-12-06 (session 28), pc357-p1a — done-when 2 of
+https://github.com/cx-home/cx-core-code/issues/357: a library fetch that fails
+and a library fetch that is not granted `net` each read their own code, not
+the import-cycle code. Id R5.18.**
+
+- **R5.18** — the loader mapped every `[?lib]` resolve failure it did not
+  name to `cx-err:CXER0210` (`vcx/code/eval.v` `module_resolve_eval_error`),
+  so a pinned `https://` library whose host was down read `CXER0210 …
+  MODULE_FETCH_TRANSPORT … Connection refused`, and the same library with no
+  `--allow-net` read `CXER0210 … the net capability is required … (CXER0271)`.
+  `code.md` §9.5 and §12.1.5 allocate `CXER0210` to `E_LIB_IMPORT_CYCLE` only,
+  and allocate no code to a failed fetch.
+
+  **Ruled: (1) a fetch not granted `net` to the library's host — no grant, or
+  a grant scoped to other hosts — is `cx-err:CXER0271 E_CAP_DENIED`, the code a
+  denied read of a path-form module already reads (#1539); no new code.
+  (2) a fetch that fails — the host unreachable, the TLS handshake failed, a
+  status other than 200, no body, a build that links no HTTP client, a cache
+  file that does not read — is a new code, `cx-err:CXER0219
+  E_LIB_FETCH_FAILED`, in the one free slot beside the module band (`code.md`
+  §9.5's range amendment had kept CXER0219 reserved); the refusal names the
+  URL and nothing is cached.** The spec text — `cx-core-code`
+  `spec/03-approved/core/code.md` §9.5 (range row, amendment note, wire-code
+  and message rows), §12.1.3 (one paragraph) and §12.1.5 (two rows), and
+  `cx-core-data` `spec/03-approved/core/lockfile.md` §8 (one row) — lands in
+  commits of its own, apart from the implementation commit, each citing this
+  id. Entered by pc357-p1a, the issue's one owner, deciding under ASK-2 and
+  RULING (OPERATOR) NOTHING-DEFERRED-24H ("get these done now and done right")
+  (https://github.com/cx-home/cx-private/issues/2082); a different number is
+  one spec commit and one map line.
+
 ## Execution evidence log (rows move CLOSED only after the R4.3 pass re-verifies)
 
 **2026-08-18 (R5.13 execution):**

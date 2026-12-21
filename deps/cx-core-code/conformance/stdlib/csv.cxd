@@ -1,0 +1,1563 @@
+[test-suite name=csv ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/csv (spec/03-approved/stdlib/csv.md §3, §4, §5, §6).
+
+   Each program imports the bundled module via [?lib 'cx-stdlib/csv']
+   (resolver MUST be quoted) then calls [$csv:fn args]. The LAST
+   expression is the rendered result. String scalars render quoted
+   (single-quote preferred); ints/bools render bare; sequences in
+   paren form (a, b, c); maps in brace form {k: v}. Error fixtures
+   use out-err with the bare CXER code.
+
+   Public function surface (§3): parse, parse-with-dialect,
+   parse-with-schema, emit, emit-with-dialect, dialects-builtin.
+
+   Parse happy-paths assert deterministic projections (a single cell
+   via [$nth …]+field access, or [$count …] of the row sequence)
+   rather than rendering whole map sequences, because the canonical
+   inline rendering of a [sequence map] (key-quote / value-quote
+   choices) is not pinned by the spec. Emit cases assert the full
+   string result (spec gives exact RFC-4180 output text).
+#]]
+
+# ── §3.1 parse — default dialect (csv, with header) ──
+
+ [case id=csv-001-parse-header-row-count level=core
+  [tags csv parse header sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$count [$csv:parse "email,first_name,score\nalice@example.com,Alice,87"]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=csv-002-parse-header-cell-string level=core
+  [tags csv parse header map cell]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse "email,first_name,score\nalice@example.com,Alice,87"]]
+      [= $row [$nth $rows 1]]
+  $row/first_name]
+#]]
+  [out-text [#
+Alice
+#]]
+ ]
+
+ [case id=csv-003-parse-cell-values-are-strings level=core
+  [tags csv parse no-auto-type string]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse "email,first_name,score\nalice@example.com,Alice,87"]]
+      [= $row [$nth $rows 1]]
+  $row/score]
+#]]
+  [out-text [#
+'87'
+#]]
+ ]
+
+ [case id=csv-004-parse-empty-input level=core
+  [tags csv parse empty edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$count [$csv:parse ""]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=csv-005-parse-multi-row-count level=core
+  [tags csv parse header multi-row]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$count [$csv:parse "a,b\n1,2\n3,4\n5,6"]]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=csv-006-parse-quoted-doubled-quote level=core
+  [tags csv parse quoting doubled-quote rfc4180]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse "msg\n\"He said \"\"hi\"\"\""]]
+      [= $row [$nth $rows 1]]
+  $row/msg]
+#]]
+  [out-text [#
+'He said "hi"'
+#]]
+ ]
+
+ [case id=csv-007-parse-quoted-embedded-delimiter level=core
+  [tags csv parse quoting delimiter rfc4180]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse "name,note\nAlice,\"a,b\""]]
+      [= $row [$nth $rows 1]]
+  $row/note]
+#]]
+  [out-text [#
+'a,b'
+#]]
+ ]
+
+ [case id=csv-008-parse-quoted-embedded-newline level=core
+  [tags csv parse quoting newline rfc4180]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse "name,note\nAlice,\"line1\nline2\""]]
+      [= $row [$nth $rows 1]]
+  $row/note]
+#]]
+  [out-text [#
+'line1\nline2'
+#]]
+ ]
+
+ [case id=csv-009-parse-header-verbatim level=core
+  [tags csv parse header verbatim]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse "First Name,e-mail\nAlice,alice@example.com"]]
+      [= $row [$nth $rows 1]]
+  [$nth [$keys $row] 1]]
+#]]
+  [out-text [#
+'First Name'
+#]]
+ ]
+
+ [case id=csv-010-parse-bom-stripped level=core
+  [tags csv parse bom unicode edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse "﻿email,score\na@e.com,9"]]
+      [= $row [$nth $rows 1]]
+  [$nth [$keys $row] 1]]
+#]]
+  [out-text [#
+email
+#]]
+ ]
+
+# Strict mode raises CXER1500 on unparseable input (unterminated quote).
+ [case id=csv-011-parse-malformed-strict level=core
+  [tags csv parse malformed strict CXER1500]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:parse "name\n\"unterminated"]
+#]]
+  [out-err [#
+cx-err:CXER1500
+#]]
+ ]
+
+# ── §3.1 parse-with-dialect ──
+
+ [case id=csv-012-parse-with-dialect-tsv level=core
+  [tags csv parse-with-dialect tsv builtin]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse-with-dialect "a\tb\n1\t2" [dialect [name "tsv"]]]]
+      [= $row [$nth $rows 1]]
+  $row/a]
+#]]
+  [out-text [#
+'1'
+#]]
+ ]
+
+ [case id=csv-013-parse-with-dialect-headless-array level=core
+  [tags csv parse-with-dialect headless array positional]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse-with-dialect "a,b,c" [dialect [header false]]]]
+      [= $row [$nth $rows 1]]
+  [$nth $row 1]]
+#]]
+  [out-text [#
+a
+#]]
+ ]
+
+ [case id=csv-014-parse-with-dialect-psv level=core
+  [tags csv parse-with-dialect psv builtin]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse-with-dialect "x|y\n7|8" [dialect [name "psv"]]]]
+      [= $row [$nth $rows 1]]
+  $row/y]
+#]]
+  [out-text [#
+'8'
+#]]
+ ]
+
+ [case id=csv-015-parse-with-dialect-trim-whitespace level=core
+  [tags csv parse-with-dialect trim-whitespace]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse-with-dialect "a,b\n  x  ,y" [dialect [trim-whitespace true]]]]
+      [= $row [$nth $rows 1]]
+  $row/a]
+#]]
+  [out-text [#
+x
+#]]
+ ]
+
+# Invalid dialect on parse → CXER1502. Per §2.2 Validity, an empty-string
+# delimiter is invalid (delimiter MUST be exactly one character), so this
+# dialect is rejected with CXER1502 before any parsing begins.
+ [case id=csv-016-parse-with-dialect-invalid level=core
+  [tags csv parse-with-dialect dialect-invalid CXER1502]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:parse-with-dialect "a,b\n1,2" [dialect [delimiter ""]]]
+#]]
+  [out-err [#
+cx-err:CXER1502
+#]]
+ ]
+
+# Row field count differs from header → CXER1503.
+ [case id=csv-017-parse-with-dialect-field-count-mismatch level=core
+  [tags csv parse-with-dialect field-count-mismatch CXER1503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:parse-with-dialect "a,b\n1,2,3" [dialect [header true]]]
+#]]
+  [out-err [#
+cx-err:CXER1503
+#]]
+ ]
+
+# Strict malformed under a dialect → CXER1500.
+ [case id=csv-018-parse-with-dialect-malformed-strict level=core
+  [tags csv parse-with-dialect malformed strict CXER1500]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:parse-with-dialect "name\n\"oops" [dialect [on-error "raise"]]]
+#]]
+  [out-err [#
+cx-err:CXER1500
+#]]
+ ]
+
+# Lenient mode ([on-error "collect"]) returns a [csv-result …] element
+# instead of raising. Assert via the element head name to stay grounded.
+ [case id=csv-019-parse-with-dialect-collect-result level=core
+  [tags csv parse-with-dialect lenient collect csv-result]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$name [$csv:parse-with-dialect "name\n\"oops" [dialect [on-error "collect"]]]]
+#]]
+  [out-text [#
+csv-result
+#]]
+ ]
+
+# ── §3.1 parse-with-schema ──
+
+ [case id=csv-020-parse-with-schema-int level=core
+  [tags csv parse-with-schema coercion int]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse-with-schema "score\n87" {score: :int}]]
+      [= $row [$nth $rows 1]]
+  $row/score]
+#]]
+  [out-text [#
+87
+#]]
+ ]
+
+ [case id=csv-021-parse-with-schema-bool level=core
+  [tags csv parse-with-schema coercion bool]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse-with-schema "active\ntrue" {active: :bool}]]
+      [= $row [$nth $rows 1]]
+  $row/active]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=csv-022-parse-with-schema-float level=core
+  [tags csv parse-with-schema coercion float]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse-with-schema "ratio\n1.5" {ratio: :float}]]
+      [= $row [$nth $rows 1]]
+  $row/ratio]
+#]]
+  [out-text [#
+1.5e0
+#]]
+ ]
+
+ [case id=csv-023-parse-with-schema-absent-column-stays-string level=core
+  [tags csv parse-with-schema absent-column string]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $rows [$csv:parse-with-schema "id,score\n007,87" {score: :int}]]
+      [= $row [$nth $rows 1]]
+  $row/id]
+#]]
+  [out-text [#
+'007'
+#]]
+ ]
+
+# Coercion failure in strict mode → CXER1504.
+ [case id=csv-024-parse-with-schema-coercion-failed level=core
+  [tags csv parse-with-schema coercion-failed strict CXER1504]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:parse-with-schema "score\nn/a" {score: :int}]
+#]]
+  [out-err [#
+cx-err:CXER1504
+#]]
+ ]
+
+# ── §3.2 emit ──
+
+ [case id=csv-025-emit-map-rows level=core
+  [tags csv emit map header rfc4180]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit ({a: "1", b: "2"})]
+#]]
+  [out-text [#
+'a,b\n1,2\n'
+#]]
+ ]
+
+ [case id=csv-026-emit-quotes-delimiter-cell level=core
+  [tags csv emit quoting delimiter rfc4180]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit ({name: "Alice", note: "a,b"})]
+#]]
+  [out-text [#
+'name,note\nAlice,"a,b"\n'
+#]]
+ ]
+
+ [case id=csv-027-emit-escapes-embedded-quote level=core
+  [tags csv emit quoting doubled-quote rfc4180]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit ({msg: "He said \"hi\""})]
+#]]
+  [out-text [#
+'msg\n"He said ""hi"""\n'
+#]]
+ ]
+
+ [case id=csv-028-emit-union-of-keys level=core
+  [tags csv emit union-of-keys heterogeneous]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit ({a: "1", b: "2"}, {a: "3", c: "4"})]
+#]]
+  [out-text [#
+'a,b,c\n1,2,\n3,,4\n'
+#]]
+ ]
+
+ [case id=csv-029-emit-headerless-array-rows level=core
+  [tags csv emit array positional]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit ([1, 2, 3], [4, 5, 6])]
+#]]
+  [out-text [#
+'1,2,3\n4,5,6\n'
+#]]
+ ]
+
+ [case id=csv-030-emit-ragged-array-pads level=core
+  [tags csv emit array ragged pad]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit ([1, 2, 3], [4, 5])]
+#]]
+  [out-text [#
+'1,2,3\n4,5,\n'
+#]]
+ ]
+
+# ── §3.2 emit-with-dialect ──
+
+ [case id=csv-031-emit-with-dialect-tsv level=core
+  [tags csv emit-with-dialect tsv builtin]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit-with-dialect ({a: "1", b: "2"}) [dialect [name "tsv"]]]
+#]]
+  [out-text [#
+'a\tb\n1\t2\n'
+#]]
+ ]
+
+ [case id=csv-032-emit-with-dialect-crlf level=core
+  [tags csv emit-with-dialect line-terminator crlf]
+  [# The CRLF terminators (\r\n) cannot be embedded literally in an out-text
+     payload, so assert the full expected content via strings:contains — the
+     in_code CX string literal CAN carry the \r\n escapes (code.md §6.5 escape
+     set). Confirms header + row are emitted with CRLF terminators. #]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/csv']
+[$strings:contains [$csv:emit-with-dialect ({a: "1", b: "2"}) [dialect [line-terminator "crlf"]]] "a,b\r\n1,2\r\n"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=csv-033-emit-with-dialect-backslash-escape level=core
+  [tags csv emit-with-dialect escape backslash]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit-with-dialect ({msg: "He said \"hi\""}) [dialect [escape "backslash"]]]
+#]]
+  [out-text [#
+'msg\n"He said \\"hi\\""\n'
+#]]
+ ]
+
+ [case id=csv-034-emit-with-dialect-pinned-columns level=core
+  [tags csv emit-with-dialect columns pinned drop]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit-with-dialect ({a: "1", b: "2", c: "3"}) [dialect [columns [sequence "b" "a"]]]]
+#]]
+  [out-text [#
+'b,a\n2,1\n'
+#]]
+ ]
+
+# Invalid dialect on emit → CXER1502. Per §2.2 Validity, dialect validation
+# runs identically on the emit path: the empty-string delimiter is rejected
+# with CXER1502 before any emission work begins (mirrors csv-016 on parse).
+ [case id=csv-035-emit-with-dialect-invalid level=core
+  [tags csv emit-with-dialect dialect-invalid CXER1502]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit-with-dialect ({a: "1"}) [dialect [delimiter ""]]]
+#]]
+  [out-err [#
+cx-err:CXER1502
+#]]
+ ]
+
+# ── §3.3 dialects-builtin ──
+
+ [case id=csv-036-dialects-builtin-count level=core
+  [tags csv dialects-builtin map count]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$count [$keys [$csv:dialects-builtin]]]
+#]]
+  [out-text [#
+7
+#]]
+ ]
+
+ [case id=csv-037-dialects-builtin-tsv-delimiter level=core
+  [tags csv dialects-builtin tsv access]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $dialects [$csv:dialects-builtin]]
+      [= $tsv $dialects/tsv]
+  $tsv/delimiter]
+#]]
+  [out-text [#
+'\t'
+#]]
+ ]
+
+ [case id=csv-038-dialects-builtin-headless-header-false level=core
+  [tags csv dialects-builtin headless header]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?let [= $dialects [$csv:dialects-builtin]]
+      [= $headless $dialects/headless]
+  $headless/header]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ # ── #1116 (audit F17): the module namespace is CLOSED ──
+ # csv.md does not define parse-bytes/emit-bytes; before #1116 the call fell
+ # through flat-dispatch fallback to the CONVERSION-LANE native ($csv-parse-bytes,
+ # the delimited importer) — different result shape AND the opposite typing
+ # policy (autotype) under the module's own prefix, violating conversions.md
+ # §8.2 ("neither may silently adopt the other's default") and codec.md §6.
+ # A verb the module does not define must refuse, never resolve elsewhere.
+ [case id=csv-039-namespace-closed-parse-bytes level=core gate=enforced
+  [tags csv namespace-closure negative 1116]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/bytes']
+[$csv:parse-bytes [$bytes:from-string-utf8 'zip\n02134\n']]
+#]]
+  [out-err [#
+no callable
+#]]
+ ]
+
+ [case id=csv-040-namespace-closed-emit-bytes level=core gate=enforced
+  [tags csv namespace-closure negative 1116]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit-bytes ({zip: '02134'})]
+#]]
+  [out-err [#
+no callable
+#]]
+ ]
+
+ # ── SPECINV-1 ──
+ [case id=csv-041-parse-with-dialect-multi-char-delimiter level=core
+  [tags csv parse-with-dialect dialect-invalid CXER1502 specinv]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:parse-with-dialect "a;;b\n1;;2" [dialect [delimiter ";;"]]]
+#]]
+  [out-err [#
+cx-err:CXER1502
+#]]
+ ]
+ [case id=csv-042-emit-quotes-newline-cell level=core
+  [tags csv emit quoting newline rfc4180 specinv]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:emit ({name: "Alice", note: "line1\nline2"})]
+#]]
+  [out-text [#
+'name,note\nAlice,"line1\nline2"\n'
+#]]
+ ]
+
+ # ── cx-private#1813 §11 (GAPS-1): the schema's type set is closed; :decimal reads a cell exactly ──
+ [case id=csv-043-gap-043-csv-schema-type level=core
+  [tags csv parse-with-schema decimal refusal gaps-1 issue-1813]
+  [title [#letter #1813 §11 (gap-043-csv-schema-type): csv:parse-with-schema refuses an unknown type and reads 'decimal' exactly#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv' as=csv]
+[?lib 'cx-stdlib/map' as=map]
+[?let [= $bad [$csv:parse-with-schema 'id\n1\n' {id: 'nonsense'}]]
+      [= $rows [$csv:parse-with-schema 'amt\n0.10\n0.20\n' {amt: 'decimal'}]]
+  ([$present $bad@code], [+ [$map:get [$first $rows] 'amt'] [$map:get [$nth $rows 2] 'amt']])]
+#]]
+  [out-text [#
+(true, 0.30)
+#]]
+ ]
+
+ [case id=csv-044-unknown-schema-type-refused-in-both-spellings level=core
+  [tags csv parse-with-schema unknown-type refusal CXER1505 gaps-1 issue-1813]
+  [title [#letter #1813 §11 (gap-043-csv-schema-type): an unknown type is refused at the call as a string or an atom, a misspelt known type too, and before any row is read (empty input)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv' as=csv]
+[?let [= $a [$csv:parse-with-schema 'id\n1\n' {id: 'nonsense'}]]
+      [= $b [$csv:parse-with-schema 'id\n1\n' {id: :Int}]]
+      [= $c [$csv:parse-with-schema '' {id: :integer}]]
+  ($a@code, $b@code, $c@code)]
+#]]
+  [out-text [#
+('cx-err:CXER1505', 'cx-err:CXER1505', 'cx-err:CXER1505')
+#]]
+ ]
+
+ [case id=csv-045-decimal-schema-type-atom level=core
+  [tags csv parse-with-schema coercion decimal gaps-1 issue-1813]
+  [title [#letter #1813 §11 (gap-043-csv-schema-type): :decimal reads a numeral cell as an exact decimal, its digits kept#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv' as=csv]
+[$csv:parse-with-schema 'amt\n12.50\n-3\n' {amt: :decimal}]
+#]]
+  [out-text [#
+({amt: 12.50}, {amt: -3::decimal})
+#]]
+ ]
+
+ [case id=csv-046-decimal-schema-type-refuses-a-non-numeral level=core
+  [tags csv parse-with-schema coercion decimal refusal CXER1504 gaps-1 issue-1813]
+  [title [#letter #1813 §11 (gap-043-csv-schema-type): a non-numeral cell under :decimal refuses E_CSV_COERCION_FAILED like the other types#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv' as=csv]
+[$csv:parse-with-schema 'amt\n1_000\n' {amt: :decimal}]
+#]]
+  [out-err [#
+cx-err:CXER1504
+#]]
+ ]
+ [case id=csv-043-schema-type-outside-the-six-refused level=core
+  [tags csv parse-with-schema schema type unknown-type 1816 refute-1]
+  [title [#cx-private#1816 item 3: a schema type outside :int :float :decimal :bool :string :date :datetime is refused by name (CXER1505, csv.md §5; one refusal with cx-private#1813 §11's csv-044) — a typo never leaves the column a silent string#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?match [$csv:parse-with-schema "a\n1" {a: :integr}] [case [err$e] ($e@code, [$contains $e@message 'integr'])] [else :accepted]]
+#]]
+  [out-text [#
+('cx-err:CXER1505', true)
+#]]
+ ]
+
+ [# cx-core-code#95 (csv.md §3.1): rows / rows-with-dialect read a CSV file off an io handle a
+    record at a time — the header once, a quoted line break kept inside its field, blank lines
+    skipped — a lazy iterator [?for] and [?reduce] consume holding one row. #]
+ [case id=csv-095-rows-reads-a-file-a-record-at-a-time level=core grant='read' packs=io
+  [tags csv rows iterator io streaming 95]
+  [title [#csv:rows answers the rows parse answers for the same text, read off a handle: the header once, a quoted field spanning two lines, a blank line skipped#]]
+  [file name='sales95.csv' [#region,note,amount
+north,"two
+lines",10
+
+south,plain,32
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $rows [?for [in $r [$csv:rows [$io:open 'sales95.csv' "r"]]] [yield $r]]]
+      [= $same [= $rows [$csv:parse [$io:read-file 'sales95.csv']]]]
+  ([$count $rows], $same, [$nth $rows 1]/note, [$nth $rows 2]/amount)]
+#]]
+  [out-text [#
+(2, true, 'two\nlines', '32')
+#]]
+ ]
+ [case id=csv-096-rows-folds-without-holding-the-rows level=core grant='read' packs=io
+  [tags csv rows reduce unfold streaming 95 91]
+  [title [#[?reduce] over csv:rows folds as it pulls (cx-core-code#91): the rows in file order, one held at a time#]]
+  [file name='sum95.csv' [#k,v
+a,1
+b,2
+c,39
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?reduce [$csv:rows [$io:open 'sum95.csv' "r"]] [using [?fn ($a $r) [$concat $a $r/k $r/v]]] [init '']]
+#]]
+  [out-text [#
+a1b2c39
+#]]
+ ]
+ [case id=csv-097-rows-with-dialect-headerless-tsv level=core grant='read' packs=io
+  [tags csv rows-with-dialect tsv headerless 95]
+  [title [#rows-with-dialect under a headerless TSV dialect answers positional arrays, the first record a row#]]
+  [file name='plain95.tsv' [#a	b
+c	d
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?for [in $r [$csv:rows-with-dialect [$io:open 'plain95.tsv' "r"] [dialect [name "tsv"] [header false]]]] [yield $r]]
+#]]
+  [out-text [#
+['a', 'b']
+['c', 'd']
+#]]
+ ]
+ [case id=csv-098-rows-a-short-row-is-its-item level=core grant='read' packs=io
+  [tags csv rows CXER1503 err-item 95]
+  [title [#a record whose field count differs from the header's is that row's item, CXER1503 naming the row as parse does#]]
+  [file name='short95.csv' [#a,b
+1,2
+3
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $h [$io:open 'short95.csv' "r"]]
+  [?for [in $r [$csv:rows $h]] [yield [?if [$is-err $r] [then ($r@code, [$contains $r@message 'row 3'])] [else $r/b]]]]]
+#]]
+  [out-text [#
+'2'
+('cx-err:CXER1503', true)
+#]]
+ ]
+ [# cx-core-data#76 (cx-private#1957 slice 1): a reader's rows collected by a [yield] fill the
+    columnar layout as they are read — the list is the same list of rows, to every reader. #]
+ [case id=csv-1957-rows-collected-are-the-rows level=core grant='read' packs=io
+  [tags csv rows columnar 1957]
+  [title [#rows read through a binding and collected by a [yield] are the rows parse answers: counted, indexed, walked again, the source walked once#]]
+  [file name='col1957.csv' [#id,name,score
+1,ann,2.5
+2,"bo,b",3.5
+
+3,cy,4.5
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $x [$csv:rows [$io:open 'col1957.csv' "r"]]]
+      [= $rows [?for [in $r $x] [yield $r]]]
+      [= $again [?for [in $r $x] [yield $r]]]
+  ([$count $rows], [= $rows [$csv:parse [$io:read-file 'col1957.csv']]], [$nth $rows 2]/name,
+   [?for [in $q $rows] [yield [$concat $q/id ':' $_position]]], $again@code)]
+#]]
+  [out-text [#
+(3, true, 'bo,b', '1:1', '2:2', '3:3', 'cx-err:CXER0105')
+#]]
+ ]
+ [case id=csv-1957-rows-collected-keep-err-rows-in-place level=core grant='read' packs=io
+  [tags csv rows columnar CXER1503 err-item 1957]
+  [title [#a short row collected with the records is that row's item, in its place; bindings, filters and bounds run as they do over any source#]]
+  [file name='col1957b.csv' [#a,b
+1,x
+2
+3,z
+4,w
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $x [$csv:rows [$io:open 'col1957b.csv' "r"]]]
+      [= $y [$csv:rows [$io:open 'col1957b.csv' "r"]]]
+      [= $rows [?for-array [in $r $x] [yield $r]]]
+      [= $some [?for [in $r $y] [where [not [$is-err $r]]] [= $n [* [cast $r/a :int] 10]] [take 2] [yield {n: $n, b: $r/b, p: $_position}]]]
+  ([$count $rows], [$nth $rows 2]@code, [$nth $rows 3]/b, $some)]
+#]]
+  [out-text [#
+(4, 'cx-err:CXER1503', z, ({n: 10, b: x, p: 1}, {n: 30, b: z, p: 2}))
+#]]
+ ]
+ [# cx-core-code#161 / cx-core-data#77: a grouped comprehension over a file's csv:rows runs as one
+    fused pass over the file's chunks (fused_for_notd_cx_no_pack_io.v) when it has 64 rows or more;
+    its answer is the walker's: the groups in first-appearance order, each group's representative
+    its first row, a refusing cast and a line the pass does not read handed to the walker. #]
+ [case id=csv-161-fused-group-sum-is-the-walkers level=core grant='read' packs=io
+  [tags csv rows fused group-by 161]
+  [title [#the fused pass answers the walker's groups, counts, sums and representatives#]]
+  [file name='fz161a.csv' [#id,g,v,w
+1,g2,10,x1
+2,g4,6,x2
+3,g1,2,x0
+4,g3,-2,x1
+5,g0,11,x2
+6,g2,7,x0
+7,g4,3,x1
+8,g1,-1,x2
+9,g3,12,x0
+10,g0,8,x1
+11,g2,4,x2
+12,g4,0,x0
+13,g1,13,x1
+14,g3,9,x2
+15,g0,5,x0
+16,g2,1,x1
+17,g4,-3,x2
+18,g1,10,x0
+19,g3,6,x1
+20,g0,2,x2
+21,g2,-2,x0
+22,g4,11,x1
+23,g1,7,x2
+24,g3,3,x0
+25,g0,-1,x1
+26,g2,12,x2
+27,g4,8,x0
+28,g1,4,x1
+29,g3,0,x2
+30,g0,13,x0
+31,g2,9,x1
+32,g4,5,x2
+33,g1,1,x0
+34,g3,-3,x1
+35,g0,10,x2
+36,g2,6,x0
+37,g4,2,x1
+38,g1,-2,x2
+39,g3,11,x0
+40,g0,7,x1
+41,g2,3,x2
+42,g4,-1,x0
+43,g1,12,x1
+44,g3,8,x2
+45,g0,4,x0
+46,g2,0,x1
+47,g4,13,x2
+48,g1,9,x0
+49,g3,5,x1
+50,g0,1,x2
+51,g2,-3,x0
+52,g4,10,x1
+53,g1,6,x2
+54,g3,2,x0
+55,g0,-2,x1
+56,g2,11,x2
+57,g4,7,x0
+58,g1,3,x1
+59,g3,-1,x2
+60,g0,12,x0
+61,g2,8,x1
+62,g4,4,x2
+63,g1,0,x0
+64,g3,13,x1
+65,g0,9,x2
+66,g2,5,x0
+67,g4,1,x1
+68,g1,-3,x2
+69,g3,10,x0
+70,g0,6,x1
+71,g2,2,x2
+72,g4,-2,x0
+73,g1,11,x1
+74,g3,7,x2
+75,g0,3,x0
+76,g2,-1,x1
+77,g4,12,x2
+78,g1,8,x0
+79,g3,4,x1
+80,g0,0,x2
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $x [$csv:rows [$io:open 'fz161a.csv' "r"]]]
+      [= $a [?for [in $r $x] [= $v [cast $r.v :int]] [= $w $r.w] [group-by $r.g] [order-by $key] [yield ($key, $count, [$sum $group/v], $w, $r.id)]]]
+  $a]
+#]]
+  [out-text [#
+(g0, 16, 88, x2, '5')
+(g1, 16, 80, x0, '3')
+(g2, 16, 72, x1, '1')
+(g3, 16, 84, x1, '4')
+(g4, 16, 76, x2, '2')
+#]]
+ ]
+ [case id=csv-161-fused-refusing-cast-is-the-walkers level=core grant='read' packs=io
+  [tags csv rows fused group-by CXER0290 161]
+  [title [#a cast that refuses in row 70 is the comprehension's err, as the walker answers it#]]
+  [file name='fz161b.csv' [#id,g,v,w
+1,g1,1,x
+2,g2,2,x
+3,g3,3,x
+4,g0,4,x
+5,g1,5,x
+6,g2,6,x
+7,g3,7,x
+8,g0,8,x
+9,g1,9,x
+10,g2,10,x
+11,g3,11,x
+12,g0,12,x
+13,g1,13,x
+14,g2,14,x
+15,g3,15,x
+16,g0,16,x
+17,g1,17,x
+18,g2,18,x
+19,g3,19,x
+20,g0,20,x
+21,g1,21,x
+22,g2,22,x
+23,g3,23,x
+24,g0,24,x
+25,g1,25,x
+26,g2,26,x
+27,g3,27,x
+28,g0,28,x
+29,g1,29,x
+30,g2,30,x
+31,g3,31,x
+32,g0,32,x
+33,g1,33,x
+34,g2,34,x
+35,g3,35,x
+36,g0,36,x
+37,g1,37,x
+38,g2,38,x
+39,g3,39,x
+40,g0,40,x
+41,g1,41,x
+42,g2,42,x
+43,g3,43,x
+44,g0,44,x
+45,g1,45,x
+46,g2,46,x
+47,g3,47,x
+48,g0,48,x
+49,g1,49,x
+50,g2,50,x
+51,g3,51,x
+52,g0,52,x
+53,g1,53,x
+54,g2,54,x
+55,g3,55,x
+56,g0,56,x
+57,g1,57,x
+58,g2,58,x
+59,g3,59,x
+60,g0,60,x
+61,g1,61,x
+62,g2,62,x
+63,g3,63,x
+64,g0,64,x
+65,g1,65,x
+66,g2,66,x
+67,g3,67,x
+68,g0,68,x
+69,g1,69,x
+70,g2,seven,x
+71,g3,71,x
+72,g0,72,x
+73,g1,73,x
+74,g2,74,x
+75,g3,75,x
+76,g0,76,x
+77,g1,77,x
+78,g2,78,x
+79,g3,79,x
+80,g0,80,x
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $x [$csv:rows [$io:open 'fz161b.csv' "r"]]]
+      [= $a [?for [in $r $x] [= $v [cast $r.v :int]] [= $w $r.w] [group-by $r.g] [order-by $key] [yield ($key, $count, [$sum $group/v], $w, $r.id)]]]
+  $a@code]
+#]]
+  [out-text [#
+'cx-err:CXER0290'
+#]]
+ ]
+ [case id=csv-161-fused-quoted-line-reads-as-the-walkers level=core grant='read' packs=io
+  [tags csv rows fused group-by quote 161]
+  [title [#a quoted cell (row 40) is read by the record reader, and the answer is the walker's#]]
+  [file name='fz161c.csv' [#id,g,v,w
+1,g1,1,x
+2,g2,2,x
+3,g3,3,x
+4,g0,4,x
+5,g1,5,x
+6,g2,6,x
+7,g3,7,x
+8,g0,8,x
+9,g1,9,x
+10,g2,10,x
+11,g3,11,x
+12,g0,12,x
+13,g1,13,x
+14,g2,14,x
+15,g3,15,x
+16,g0,16,x
+17,g1,17,x
+18,g2,18,x
+19,g3,19,x
+20,g0,20,x
+21,g1,21,x
+22,g2,22,x
+23,g3,23,x
+24,g0,24,x
+25,g1,25,x
+26,g2,26,x
+27,g3,27,x
+28,g0,28,x
+29,g1,29,x
+30,g2,30,x
+31,g3,31,x
+32,g0,32,x
+33,g1,33,x
+34,g2,34,x
+35,g3,35,x
+36,g0,36,x
+37,g1,37,x
+38,g2,38,x
+39,g3,39,x
+40,"g1",40,x
+41,g1,41,x
+42,g2,42,x
+43,g3,43,x
+44,g0,44,x
+45,g1,45,x
+46,g2,46,x
+47,g3,47,x
+48,g0,48,x
+49,g1,49,x
+50,g2,50,x
+51,g3,51,x
+52,g0,52,x
+53,g1,53,x
+54,g2,54,x
+55,g3,55,x
+56,g0,56,x
+57,g1,57,x
+58,g2,58,x
+59,g3,59,x
+60,g0,60,x
+61,g1,61,x
+62,g2,62,x
+63,g3,63,x
+64,g0,64,x
+65,g1,65,x
+66,g2,66,x
+67,g3,67,x
+68,g0,68,x
+69,g1,69,x
+70,g2,70,x
+71,g3,71,x
+72,g0,72,x
+73,g1,73,x
+74,g2,74,x
+75,g3,75,x
+76,g0,76,x
+77,g1,77,x
+78,g2,78,x
+79,g3,79,x
+80,g0,80,x
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $x [$csv:rows [$io:open 'fz161c.csv' "r"]]]
+      [= $a [?for [in $r $x] [= $v [cast $r.v :int]] [= $w $r.w] [group-by $r.g] [order-by $key] [yield ($key, $count, [$sum $group/v], $w, $r.id)]]]
+  $a]
+#]]
+  [out-text [#
+(g0, 19, 800, x, '4')
+(g1, 21, 820, x, '1')
+(g2, 20, 800, x, '2')
+(g3, 20, 820, x, '3')
+#]]
+ ]
+ [# cx-core-code#95: the [fn-doc] examples of rows / rows-with-dialect, verbatim — under the
+    corpus's empty capability set the io:open that makes the handle refuses CXER0271 first
+    (security.md §4), as io.cxd's cap-denied cases do. #]
+ [case id=csv-099-rows-doc-example-cap-denied level=core packs=io
+  [tags csv rows capability CXER0271 95]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[$csv:rows [$io:open "/var/data/sales.csv" "r"]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+ [case id=csv-100-rows-with-dialect-doc-example-cap-denied level=core packs=io
+  [tags csv rows-with-dialect capability CXER0271 95]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[$csv:rows-with-dialect [$io:open "/var/data/sales.tsv" "r"] [dialect [name "tsv"]]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [# cx-core-data#83 row 4 (csv.md §3.1 rows-with-schema; columnar.md §4.4): a file read under a
+    declared shape — an int column with missing values, five-digit text that keeps its leading
+    zeros, a day written in two patterns read as one — and the walk ends at the first row outside
+    the shape, naming the row and the column. #]
+ [case id=csv-083-rows-with-schema-keeps-every-declared-value level=core grant='read' packs=io
+  [tags csv rows-with-schema schema 83]
+  [title [#rows-with-schema keeps an int-or-missing column, a leading-zero five-digit column and a day in two patterns exactly; an undeclared column stays text#]]
+  [file name='s83a.csv' [#id,n,zip,d,note
+1,4611686018427387904,00071,11/11/2023,a
+2,,58072,2021-09-22,b
+-3,+7,00000,2/3/2024,c
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?for [in $r [$csv:rows-with-schema [$io:open 's83a.csv' "r"]
+               {id: :int,
+                n: {type: :int, missing: null},
+                zip: {type: :string, pattern: "[0-9]{5}"},
+                d: {type: :date, formats: ("yyyy-MM-dd", "M/d/yyyy")}}]]
+  [yield $r]]
+#]]
+  [out-text [#
+{id: 1, n: 4611686018427387904, zip: '00071', d: 2023-11-11, note: a}
+{id: 2, n: null, zip: '58072', d: 2021-09-22, note: b}
+{id: -3, n: 7, zip: '00000', d: 2024-02-03, note: c}
+#]]
+ ]
+ [case id=csv-083-rows-with-schema-ends-at-the-first-row-outside level=core grant='read' packs=io
+  [tags csv rows-with-schema CXER1504 err-item 83]
+  [title [#the first row outside the shape is the walk's last item, CXER1504 naming the row (the header is row 1), the column and the field; no row after it is read#]]
+  [file name='s83b.csv' [#id,n,zip
+1,5,00071
+2,12x,00072
+3,6,00073
+4,zz,00074
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?for [in $r [$csv:rows-with-schema [$io:open 's83b.csv' "r"] {n: {type: :int, missing: null}, zip: {type: :string, pattern: "[0-9]{5}"}}]]
+  [yield [?if [$is-err $r] [then ($r@code, [$contains $r@message 'row 3'], [$contains $r@message 'column "n"'], [$contains $r@message '12x'])] [else $r/n]]]]
+#]]
+  [out-text [#
+5
+('cx-err:CXER1504', true, true, true)
+#]]
+ ]
+ [case id=csv-083-rows-with-schema-each-form-refuses-its-field level=core grant='read' packs=io
+  [tags csv rows-with-schema CXER1504 83]
+  [title [#an empty int field without missing: null, a field the pattern does not match, a day that is no real day, a day in no listed pattern and an int past 64 bits each end the walk on their row#]]
+  [file name='s83c.csv' [#n,zip,d
+,00071,2021-01-01
+#]]
+  [file name='s83d.csv' [#n,zip,d
+1,7101,2021-01-01
+#]]
+  [file name='s83e.csv' [#n,zip,d
+1,00071,02/30/2021
+#]]
+  [file name='s83f.csv' [#n,zip,d
+1,00071,2021.01.01
+#]]
+  [file name='s83g.csv' [#n,zip,d
+9223372036854775808,00071,2021-01-01
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?let [= $schema {n: :int, zip: {type: :string, pattern: "[0-9]{5}"}, d: {type: :date, formats: ("yyyy-MM-dd", "MM/dd/yyyy")}}]
+  [?for [in $f ('s83c.csv', 's83d.csv', 's83e.csv', 's83f.csv', 's83g.csv')]
+    [yield [?for [in $r [$csv:rows-with-schema [$io:open $f "r"] $schema]]
+      [yield [?if [$is-err $r] [then ($r@code, [$contains $r@message 'row 2'], [?if [$contains $r@message 'column "n"'] [then 'n'] [else [?if [$contains $r@message 'column "zip"'] [then 'zip'] [else 'd']]]])] [else :read]]]]]]]
+#]]
+  [out-text [#
+('cx-err:CXER1504', true, n)
+('cx-err:CXER1504', true, zip)
+('cx-err:CXER1504', true, d)
+('cx-err:CXER1504', true, d)
+('cx-err:CXER1504', true, n)
+#]]
+ ]
+ [case id=csv-083-rows-with-schema-refuses-a-schema-at-the-call level=core grant='read' packs=io
+  [tags csv rows-with-schema CXER1505 83]
+  [title [#a schema outside the closed forms is refused at the call with CXER1505 naming the column: an unknown type, an unknown key, missing other than null, a pattern that does not compile, formats on a type other than :date, a format with another letter, a column the header does not name#]]
+  [file name='s83h.csv' [#a,b
+1,2
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?for [in $s ({a: :integr},
+              {a: {type: :int, nullable: true}},
+              {a: {type: :int, missing: 0}},
+              {a: {type: :string, pattern: "[0-9"}},
+              {a: {type: :int, formats: ("yyyy-MM-dd")}},
+              {a: {type: :date, formats: ("yyyy-MM-dd HH:mm")}},
+              {c: :int},
+              {a: {missing: null}})]
+  [yield [?match [$csv:rows-with-schema [$io:open 's83h.csv' "r"] $s]
+           [case [err$e] ($e@code, [?if [$contains $e@message '"c"'] [then 'c'] [else [$contains $e@message '"a"']]])]
+           [else :accepted]]]]
+#]]
+  [out-text [#
+('cx-err:CXER1505', true)
+('cx-err:CXER1505', true)
+('cx-err:CXER1505', true)
+('cx-err:CXER1505', true)
+('cx-err:CXER1505', true)
+('cx-err:CXER1505', true)
+('cx-err:CXER1505', c)
+('cx-err:CXER1505', true)
+#]]
+ ]
+ [case id=csv-083-rows-with-schema-doc-example-cap-denied level=core packs=io
+  [tags csv rows-with-schema capability CXER0271 83]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[$csv:rows-with-schema [$io:open "/var/data/zips.csv" "r"] {zip: {type: :string, pattern: "[0-9]{5}"}}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [# cx-core-code#253 (cx pivots typed CSV loading; csv.md §3.1 rows): [$csv:rows HANDLE {types: …}] casts the
+    named columns as each row is read — a map of column to type, or a list of types in header order, or :infer.
+    An empty cell in a typed column is null; a cell that does not cast is the walk's last item, naming the row
+    (1-based, the header not counted) and the column; :infer picks int, then decimal, then text, never float. #]
+ [case id=csv-253-typed-rows-cast-the-named-columns level=core grant='read' packs=io
+  [tags csv rows types typed cx-pivots 253]
+  [title [#rows with {types: {…}} yields int and decimal values, an empty typed cell as null, a :text column and an unnamed column as text#]]
+  [file name='t253a.csv' [#id,price,name,qty,note
+1,10.50,apple,3,x
+2,0.10,pear,,y
+-3,,fig,07,
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?for [in $r [$csv:rows [$io:open 't253a.csv' "r"] {types: {id: :int, price: :decimal, name: :text, qty: :int}}]]
+  [yield ($r, [$kind-of $r.id], [$kind-of $r.price], [$kind-of $r.name], [$kind-of $r.note])]]
+#]]
+  [out-text [#
+({id: 1, price: 10.50, name: apple, qty: 3, note: x}, :int, :decimal, :string, :string)
+({id: 2, price: 0.10, name: pear, qty: null, note: y}, :int, :decimal, :string, :string)
+({id: -3, price: null, name: fig, qty: 7, note: ''}, :int, :null, :string, :string)
+#]]
+ ]
+ [case id=csv-253-typed-rows-a-list-in-header-order level=core grant='read' packs=io
+  [tags csv rows types typed cx-pivots 253]
+  [title [#{types: (…)} types the columns in header order; the columns past the list stay text#]]
+  [file name='t253b.csv' [#k,amount,label,extra
+7,1.25,a,9
+8,2,b,10
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?for [in $r [$csv:rows [$io:open 't253b.csv' "r"] {types: (:int, :decimal, :text)}]]
+  [yield ($r, [+ $r.k 1], [* $r.amount 2], [$kind-of $r.extra])]]
+#]]
+  [out-text [#
+({k: 7, amount: 1.25, label: a, extra: '9'}, 8, 2.50, :string)
+({k: 8, amount: 2::decimal, label: b, extra: '10'}, 9, 4::decimal, :string)
+#]]
+ ]
+ [case id=csv-253-typed-rows-a-bad-cell-names-row-and-column level=core grant='read' packs=io
+  [tags csv rows types typed CXER1504 err-item cx-pivots 253]
+  [title [#a cell that does not cast is the walk's last item, CXER1504 naming the row (1-based, the header not counted), the column and the cell; the rows before it stand#]]
+  [file name='t253c.csv' [#id,qty
+1,5
+2,12x
+3,6
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?for [in $r [$csv:rows [$io:open 't253c.csv' "r"] {types: {id: :int, qty: :int}}]]
+  [yield [?if [$is-err $r] [then ($r@code, [$contains $r@message 'row 2'], [$contains $r@message 'column "qty"'], [$contains $r@message '12x'])] [else $r.qty]]]]
+#]]
+  [out-text [#
+5
+('cx-err:CXER1504', true, true, true)
+#]]
+ ]
+ [case id=csv-253-typed-rows-infer level=core grant='read' packs=io
+  [tags csv rows types typed infer cx-pivots 253]
+  [title [#{types: :infer} reads every row and picks the narrowest of int, decimal and text that holds every cell of a column — never float; an empty cell is null and does not decide the type; a column of empty cells stays text#]]
+  [file name='t253d.csv' [#a,b,c,d,e,z
+1,2,x,1.5,,7
+-20,3.25,10,2,,8
+,4,y,1e5,,
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?for [in $r [$csv:rows [$io:open 't253d.csv' "r"] {types: :infer}]]
+  [yield ($r, [$kind-of $r.a], [$kind-of $r.b], [$kind-of $r.c], [$kind-of $r.d], [$kind-of $r.e], [$kind-of $r.z])]]
+#]]
+  [out-text [#
+({a: 1, b: 2::decimal, c: x, d: '1.5', e: '', z: 7}, :int, :decimal, :string, :string, :string, :int)
+({a: -20, b: 3.25, c: '10', d: '2', e: '', z: 8}, :int, :decimal, :string, :string, :string, :int)
+({a: null, b: 4::decimal, c: y, d: '1e5', e: '', z: null}, :null, :decimal, :string, :string, :string, :null)
+#]]
+ ]
+ [case id=csv-253-typed-rows-refuse-at-the-call level=core grant='read' packs=io
+  [tags csv rows types typed CXER1505 cx-pivots 253]
+  [title [#an option other than types, a type outside the closed set, a column the header does not name, a list longer than the header and a types value that is none of the three forms are each refused at the call (CXER1505)#]]
+  [file name='t253e.csv' [#a,b
+1,2
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?for [in $o ({dtype: {a: :int}}, {types: {a: :Int}}, {types: {c: :int}}, {types: (:int, :int, :int)}, {types: 'int'})]
+  [yield [?match [$csv:rows [$io:open 't253e.csv' "r"] $o]
+           [case [err$e] $e@code]
+           [else :accepted]]]]
+#]]
+  [out-text [#
+'cx-err:CXER1505'
+'cx-err:CXER1505'
+'cx-err:CXER1505'
+'cx-err:CXER1505'
+'cx-err:CXER1505'
+#]]
+ ]
+
+ [case id=csv-256-write-round-trips-through-rows level=core grant='read write' packs=io
+  [tags csv write round-trip cx-pivots 256]
+  [title [#cx pivots: csv:write writes the rows emit gives (union of keys, first seen; quoted as the reader reads) and answers null; csv:rows of the file gives the rows back, text for text, a decimal keeping its digits#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxcsvw"]]
+      [= $p [$path:join $d "out.csv"]]
+      [= $rows ({name: 'a, b', price: 19.990, n: 3, note: 'say "hi"'}, {name: 'line\nbreak', n: null, flag: true})]
+      [= $w [$csv:write $rows $p]]
+      [= $text [$io:read-file $p]]
+      [= $back [?to-array [$csv:rows [$io:open $p "r"]]]]
+      [= $out ($w, $text, $back)]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-text [#
+(null, 'name,price,n,note,flag\n"a, b",19.990,3,"say ""hi""",\n"line\nbreak",,,,true\n', [{name: 'a, b', price: '19.990', n: '3', note: 'say "hi"', flag: ''}, {name: 'line\nbreak', price: '', n: '', note: '', flag: 'true'}])
+#]]
+ ]
+ [case id=csv-256-write-pins-columns-and-names-a-bad-path level=core grant='read write' packs=io
+  [tags csv write columns refusal CXER3401 cx-pivots 256]
+  [title [#cx pivots: csv:write {columns: (…)} pins the set and order; another option is refused (CXER0100); a path that cannot be opened is an error naming the path#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxcsvw"]]
+      [= $p [$path:join $d "pinned.csv"]]
+      [= $w [$csv:write ({a: 1, b: 2.50, c: 'x'}, {c: 'y', a: 2}) $p {columns: ('c', 'a')}]]
+      [= $text [$io:read-file $p]]
+      [= $bad-opt [?match [$csv:write ({a: 1}) $p {cols: ('a')}] [case [err$e] ($e@code, [$contains $e@message 'cols'])] [else :accepted]]]
+      [= $missing [$path:join $d "no-such-dir/out.csv"]]
+      [= $bad-path [?match [$csv:write ({a: 1}) $missing] [case [err$e] ($e@code, [$contains $e@message $missing])] [else :accepted]]]
+      [= $rm [$io:remove-tree $d]]
+  ($w, $text, $bad-opt, $bad-path)]
+#]]
+  [out-text [#
+(null, 'c,a\nx,1\ny,2\n', ('cx-err:CXER0100', true), ('cx-err:CXER3401', true))
+#]]
+ ]
+ [case id=csv-256-write-cap-denied level=core packs=io
+  [tags csv write capability CXER0271 cx-pivots 256]
+  [title [#cx pivots: csv:write is a write effect — with no write grant it is refused before any byte is written (the [fn-doc] example, verbatim)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv']
+[$csv:write ({a: "1", b: 2.50}) "/var/data/out.csv"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+]

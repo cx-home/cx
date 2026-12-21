@@ -1,0 +1,687 @@
+[test-suite name=connector-db-mysql ring=2
+  [doc [#
+The connector kit's kind=db on MYSQL against a REAL server (RULED: 1455-a,
+DBLANE-1, DBSRV-1; cx-private #1459). kind=db executes every backend the build
+has, and the proof is ONE walk per backend over the SAME rows stopping the
+SAME ways: connector.cxd's connector-358 is sqlite's, in-tree, and this file
+is the mysql twin (connector_db_postgres.cxd is the other engine's). Only three things
+differ from the sqlite case, and each is the engine's: the URL (the server
+the real-server step starts, read from CX_DB_MYSQL_URL), the seed's native placeholders
+(db_access.md §7.1) and the gateway's schema. The statements are the SAME
+text on every backend: the kit's :name placeholders are rewritten to the
+backend's own (one ? per occurrence) by the scan that numbers them.
+
+WHO GRADES IT. Nothing but the real-server step: cx-platform-db's
+tooling/db_real.cx starts the server in a container from the vendor's image
+and grades this file against it, named as an ENGINE=FILE argument (cx: make
+test-db-real). The binary must carry the mysql engine (-d cx_db_mysql); the
+component's own make corpus leaves the file out by name, because a case that
+needs a server graded without one is a refusal, not a grade.
+
+TABLES. The kit opens one connection per call (db_access.md §3) and closes it
+after the call, so a TEMP table the seed made would be invisible to the walk:
+every case writes its own table, named by its id, and drops it first.
+  #]]
+
+ [case id=connector-380-db-mysql-one-walk-stops-the-three-ways level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db perform walk mysql live real-server absent max-pages cycle backends 1455-a 1459]
+  [; connector-358's program on mysql: three orders, a page of two. The keyset
+     walk stops :absent after [o-1 o-2] [o-3]; with max-pages=1 it yields its
+     one page and stops CXER6302; a statement whose predicate never reads its
+     cursor — and names it twice — hands back [o-1 o-2] again: that repeated page is never
+     answered, the walk stops :cycle CXER6303 after page one
+     (cx-platform-connector#68, #71). One record per walk. The expected value is connector-358's,
+     byte for byte. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-380" "orders"]]
+      [= $b [$audit:bind $j {tenant: "orders"}]]
+      [= $d [$io:temp-dir "cxconn380"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_MYSQL_URL']]
+      [= $db [$sql-open $url]]
+      [= $t0 [$sql-exec $db 'DROP TABLE IF EXISTS orders_380']]
+      [= $t [$sql-exec $db 'CREATE TABLE orders_380 (id VARCHAR(16) PRIMARY KEY NOT NULL, updated_at VARCHAR(32) NOT NULL)']]
+      [= $r [$sql-exec $db 'INSERT INTO orders_380 VALUES (?, ?), (?, ?), (?, ?)'
+              'o-1' '2026-09-13T09:00:00Z' 'o-2' '2026-09-13T09:30:00Z' 'o-3' '2026-09-13T09:30:00Z']]
+      [= $c [$sql-close $db]]
+      [= $dep [deployment name=orders
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders
+                    [delegation d-orders [tenant orders] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $gw [?fn ($nm $mp $sql)
+               [?element "gateway" [?attr "name" $nm] [?attr "kind" "db"] [?attr "backend" "mysql"]
+                 [?attr "isolation" "serializable"] [?attr "schema" "cx"]
+                 [?element "paginate" [?attr "style" "cursor"] [?attr "max-pages" $mp]
+                   [?attr "path" "id"] [?attr "param" "after"] [?attr "size" 2]]
+                 [?element "statement" [?attr "name" "list-orders"] [?attr "op" "read"] [?attr "sql" $sql]]]]]
+      [= $vb [?fn ($nm $via)
+               [?element "verb" [?attr "name" $nm] [?attr "effect" "observe"] [?attr "via" $via]
+                 [?attr "statement" "list-orders"] [?attr "target" "cx.orders_380"]
+                 [summary 'Walk the order book by its key column.'] [intent [do :list-orders]]]]]
+      [= $keyset "SELECT id FROM orders_380 WHERE id > coalesce(:after, '') ORDER BY id LIMIT 2"]
+      [= $stuck "SELECT id FROM orders_380 WHERE coalesce(:after, '') = coalesce(:after, '') ORDER BY id LIMIT 2"]
+      [= $bind [?fn ($g) [?element "binding" [?attr "feature" "orders-db-380"] [?attr "gateway" $g]
+                          [?attr "tenant" "orders"] [?attr "credential" "handle:orders/sandbox/store"]]]]
+      [= $host [host tenant=orders
+                 [features
+                   [feature name=orders-db-380 version='1'
+                     [verbs [$vb 'walk-all' 'all'] [$vb 'walk-one' 'one'] [$vb 'walk-stuck' 'stuck']]
+                     [source [$gw 'all' 5 $keyset] [$gw 'one' 1 $keyset] [$gw 'stuck' 5 $stuck]]]]
+                 [connector [$bind 'all'] [$bind 'one'] [$bind 'stuck']]
+                 $dep]]
+      [= $h [$connector:open $host 'orders-db-380']]
+      [= $line [?fn ($ws)
+                 [walk [?splice [?for [in $o $ws] [where [?match $o [case [outcome] true] [else false]]]
+                                  [yield [page [?splice [?for [in $row $o/rows/row] [yield [$string $row/id]]]]]]]]
+                       [?splice [?for [in $e $ws] [where [?match $e [case [err] true] [else false]]]
+                                  [yield [stop [$string $e@code]]]]]]]]
+      [= $all [$connector:walk $h 'walk-all' [do 'orders-db-380/walk-all']]]
+      [= $one [$connector:walk $h 'walk-one' [do 'orders-db-380/walk-one']]]
+      [= $stk [$connector:walk $h 'walk-stuck' [do 'orders-db-380/walk-stuck']]]
+      [= $q [$audit:query {module: "connector"}]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [$line $all] [$line $one] [$line $stk] [records [$count $q/audit]]]]
+#]]
+  [out-text [#
+[probe [walk [page 'o-1' 'o-2'] [page o-3]] [walk [page 'o-1' 'o-2'] [stop cx-err:CXER6302]] [walk [page 'o-1' 'o-2'] [stop cx-err:CXER6303]] [records 3]]
+#]]
+ ]
+
+ [case id=connector-381-db-mysql-the-declared-level-is-the-level-and-a-failure-is-classified level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db perform run mysql live real-server isolation classification sqlstate 1430-d 1455-a 1459]
+  [; §3.8.1 and §3.8.3 on mysql. The gateway declares isolation=serializable,
+     which is not the engine's default, and a statement run through the link
+     reads the level back: the declared level is the level the statements RUN
+     at, set on the link's session by open-link. Then one order is added and
+     the same order again: the second answers the backend's unique-violation
+     state, which §3.8.3's table classifies CXER6307 NOT retryable from the
+     state code and never from the message (connector-362 is sqlite's twin of
+     this half). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-381" "orders"]]
+      [= $b [$audit:bind $j {tenant: "orders"}]]
+      [= $d [$io:temp-dir "cxconn381"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_MYSQL_URL']]
+      [= $db [$sql-open $url]]
+      [= $t0 [$sql-exec $db 'DROP TABLE IF EXISTS orders_381']]
+      [= $t [$sql-exec $db 'CREATE TABLE orders_381 (id VARCHAR(16) PRIMARY KEY NOT NULL, updated_at VARCHAR(32) NOT NULL)']]
+      [= $c [$sql-close $db]]
+      [= $dep [deployment name=orders
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders
+                    [delegation d-orders [tenant orders] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $host [host tenant=orders
+                 [features
+                   [feature name=orders-db-381 version='1'
+                     [verbs
+                       [verb name=read-level effect=observe via=order-store statement=read-level target='cx.orders_381'
+                         [summary 'Read the isolation level the link runs at.'] [intent [do :read-level]]]
+                       [verb name=add-order effect=act via=order-store statement=add-order target='cx.orders_381'
+                         [summary 'Add one order.'] [intent [do :add-order [id] [at]]]]]
+                     [source
+                       [gateway name=order-store kind=db backend=mysql isolation=serializable schema=cx
+                         [statement name=read-level op=read sql="SELECT @@transaction_isolation AS level"]
+                         [statement name=add-order op=write sql="INSERT INTO orders_381 (id, updated_at) VALUES (:id, :at)"]]]]]
+                 [connector [binding feature=orders-db-381 gateway=order-store tenant=orders credential='handle:orders/sandbox/store']]
+                 $dep]]
+      [= $h [$connector:open $host 'orders-db-381']]
+      [= $lvl [$connector:run $h 'read-level' [do 'orders-db-381/read-level']]]
+      [= $one [$connector:run $h 'add-order' [do 'orders-db-381/add-order' [id 'o-1'] [at '2026-09-13T09:00:00Z']]]]
+      [= $dup [$connector:run $h 'add-order' [do 'orders-db-381/add-order' [id 'o-1'] [at '2026-09-13T09:05:00Z']]]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [level [?match $lvl [case [err] [$string $lvl@code]] [else [$string [$first [?to-sequence $lvl//level]]]]]]
+         [one [?match $one [case [err] [$string $one@code]] [else 'added']]]
+         [dup [?match $dup [case [err] [$string $dup@code]] [else 'added']]
+              [?match $dup [case [err @retryable=$r] [$string $r]] [else '']]]]]
+#]]
+  [out-text [#
+[probe [level SERIALIZABLE] [one added] [dup 'cx-err:CXER6307' 'false']]
+#]]
+ ]
+
+ [case id=connector-382-db-my-a-session-is-one-connection-at-the-declared-level level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db session my live real-server isolation connection 39]
+  [; §3.8.1 on mysql (cx-platform-connector#39; connector-1332 is sqlite's twin).
+     Outside a session two calls are two connections: the backend's own
+     connection id differs. Inside one, the two calls answer the SAME id, and
+     each still runs its own transaction at the declared level (serializable,
+     not the engine's default). After the session the next call is a new
+     connection again. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-382" "db"]]
+      [= $b [$audit:bind $j {tenant: "db"}]]
+      [= $d [$io:temp-dir "cxconn382"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_MYSQL_URL']]
+      [= $dep [deployment name=db
+                [runtime
+                  [secrets [provider name=db kind=sealed path=[$path:join $d "db.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=db
+                    [delegation d-db [tenant db] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:db/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:db/sandbox/store' $url]]
+      [= $host [host tenant=db
+                 [features
+                   [feature name=db-382 version='1'
+                     [verbs
+                       [verb name=read-pid effect=observe via=store statement=read-pid target='cx.connection'
+                         [summary 'Read the connection the call runs on.'] [intent [do :read-pid]]]
+                       [verb name=read-level effect=observe via=store statement=read-level target='cx.connection'
+                         [summary 'Read the isolation level the call runs at.'] [intent [do :read-level]]]]
+                     [source
+                       [gateway name=store kind=db backend=mysql isolation=serializable schema=cx
+                         [statement name=read-pid op=read sql="SELECT CONNECTION_ID() AS pid"]
+                         [statement name=read-level op=read sql="SELECT @@transaction_isolation AS level"]]]]]
+                 [connector [binding feature=db-382 gateway=store tenant=db credential='handle:db/sandbox/store']]
+                 $dep]]
+      [= $h [$connector:open $host 'db-382']]
+      [= $pid [?fn ($c) [?match [$connector:run $c 'read-pid' [do 'db-382/read-pid']] [case [err] ''] [case $o [$string [$first [?to-sequence $o//pid]]]]]]]
+      [= $lvl [?fn ($c) [?match [$connector:run $c 'read-level' [do 'db-382/read-level']] [case [err @code=$k] [$string $k]] [case $o [$string [$first [?to-sequence $o//level]]]]]]]
+      [= $out1 [$pid $h]]
+      [= $out2 [$pid $h]]
+      [= $in [$connector:session $h 'store' [?fn ($c) ([$pid $c], [$lvl $c], [$pid $c], [$lvl $c])]]]
+      [= $after [$pid $h]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [outside same=[?if [= $out1 $out2] [then 'yes'] [else 'no']]]
+         [inside same=[?if [= [$nth $in 1] [$nth $in 3]] [then 'yes'] [else 'no']] [level [$nth $in 2] [$nth $in 4]]]
+         [after same-as-session=[?if [= $after [$nth $in 1]] [then 'yes'] [else 'no']]]]]
+#]]
+  [out-text [#
+[probe [outside same=no] [inside same=yes [level 'SERIALIZABLE' 'SERIALIZABLE']] [after same-as-session=no]]
+#]]
+ ]
+
+ [case id=connector-27-110-my-log-read-answers-the-positions-and-every-change-in-commit-order level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db mysql live real-server log change-log binlog 27 log-install log-read baseline lock position]
+  [; §3.8.10, sync.md §3.4.3 on mysql. log-install makes nothing: it reads
+     the captured table's columns and the server's four logging variables
+     back and answers [log-surface backend=:mysql …]. log-read from an EMPTY
+     position reads the BASELINE — the table's rows, ordered by key, read
+     with the table READ-locked at the binary log position that read stands
+     at (the engine's CX SNAPSHOT) — and answers [log-position held= latest=
+     baseline= from= next=], each position the binlog file's sequence ×
+     2^32 + an offset. From that position it reads the binary log through
+     the replication protocol (CX BINLOG) and decodes the ROW events in cx:
+     an insert, an update and a delete, each its own entry with its whole
+     row (DECIMAL and DATETIME(3) as a query of the table reads them), in
+     commit order, each entry's position its transaction's end, past the
+     position read from. A read with nothing new answers no rows and the
+     same position. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27m0"]]
+      [= $url [$env:var 'CX_DB_MYSQL_URL']]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $c0 [$x 'DROP TABLE IF EXISTS orders_27m0']]
+      [= $t1 [$x 'CREATE TABLE orders_27m0 (id VARCHAR(16) PRIMARY KEY NOT NULL, customer VARCHAR(32), total DECIMAL(10,2), updated_at DATETIME(3) NOT NULL)']]
+      [= $t2 [$x "INSERT INTO orders_27m0 VALUES ('o-1', 'ada', 41.00, '2026-09-13 09:00:00'), ('o-2', 'grace', 12.50, '2026-09-13 09:30:00'), ('o-3', 'hedy', 7.25, '2026-09-13 09:30:00')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='cx.orders_27m0'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=mysql isolation=serializable schema=cx rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=orders_27m0_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM orders_27m0 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=cx]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27m0"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $c [$connector:open $h 'orders-db']]
+      [= $i [$connector:log-install $c 'orders-db/list-orders']]
+      [= $rows [?fn ($all) [?for [in $o [?to-sequence [$tail $all]]] [in $r $o/rows/row] [yield $r]]]]
+      [= $seqs [?fn ($all) [?to-sequence [?for [in $r [$rows $all]] [yield [$str-to-int [$cell [rows $r] 'cx_seq'] 10]]]]]]
+      [= $line [?fn ($all) [?to-sequence [?for [in $r [$rows $all]] [yield [?element "r" [$cell [rows $r] 'cx_op'] [$cell [rows $r] 'id'] [$cell [rows $r] 'total'] [$cell [rows $r] 'updated_at']]]]]]]
+      [= $a1 [?to-sequence [$connector:log-read $c 'orders-db/list-orders' '']]]
+      [= $p1 [$first $a1]]
+      [= $w1 [$x "INSERT INTO orders_27m0 VALUES ('o-4', 'ada', 5.00, '2026-09-13 11:00:00.250')"]]
+      [= $w2 [$x "UPDATE orders_27m0 SET total = 13.00 WHERE id = 'o-2'"]]
+      [= $w3 [$x "DELETE FROM orders_27m0 WHERE id = 'o-1'"]]
+      [= $a2 [?to-sequence [$connector:log-read $c 'orders-db/list-orders' [$string $p1@next]]]]
+      [= $p2 [$first $a2]]
+      [= $s2 [$seqs $a2]]
+      [= $a3 [?to-sequence [$connector:log-read $c 'orders-db/list-orders' [$string $p2@next]]]]
+      [= $cl [$connector:close $c]]
+      [= $c9 [$x 'DROP TABLE IF EXISTS orders_27m0']]
+      [= $rm [$io:remove-tree $d]]
+  [log-read [install [$name $i] [$string $i@backend] [$string $i@columns]]
+    [baseline from-is-baseline=[= [$string $p1@from] [$string $p1@baseline]] next-at-or-past=[>= [$str-to-int [$string $p1@next] 10] [$str-to-int [$string $p1@baseline] 10]]
+              held-at-or-behind=[<= [$str-to-int [$string $p1@earliest] 10] [$str-to-int [$string $p1@baseline] 10]] [?splice [$line $a1]]]
+    [changes from=[= [$string $p2@from] [$string $p1@next]] baseline=[$string $p2@baseline]
+             commit-order=[and [< [$nth $s2 1] [$nth $s2 2]] [< [$nth $s2 2] [$nth $s2 3]]]
+             past-the-cursor=[> [$nth $s2 1] [$str-to-int [$string $p1@next] 10]] [?splice [$line $a2]]]
+    [again rows=[$count [$rows $a3]] next=[= [$string $p2@next] [$string [$first $a3]@next]]]]]
+#]]
+  [out-text [#
+[log-read [install 'log-surface' 'mysql' '4'] [baseline from-is-baseline=true next-at-or-past=true held-at-or-behind=true [r 'insert' 'o-1' '41.00' '2026-09-13 09:00:00.000'] [r 'insert' 'o-2' '12.50' '2026-09-13 09:30:00.000'] [r 'insert' 'o-3' '7.25' '2026-09-13 09:30:00.000']] [changes from=true baseline='0' commit-order=true past-the-cursor=true [r 'insert' 'o-4' '5.00' '2026-09-13 11:00:00.250'] [r 'update' 'o-2' '13.00' '2026-09-13 09:30:00.000'] [r 'delete' 'o-1' '41.00' '2026-09-13 09:00:00.000']] [again rows=0 next=true]]
+#]]
+ ]
+
+ [case id=connector-27-111-my-a-log-capture-sees-every-insert-update-and-delete level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db mysql live real-server log change-log binlog 27 sync open run insert update delete create change prior chain index i8]
+  [; sync.md §3.4.3 over mysql's binary log: sync:open admits mode=log over
+     backend=mysql and installs through the kit; run one reads the baseline
+     (three creates) and commits a binlog position as its ordinal cursor.
+     Between two reads o-4 is inserted, o-2 updated TWICE, o-3 deleted, and
+     o-5 inserted and deleted: the second run carries all six, in commit
+     order — o-2's two changes each its own :change with the prior chain
+     intact, o-3's :delete carrying its last address, o-5 both seen — and the
+     index ends holding o-1, o-2 and o-4. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27m1"]]
+      [= $url [$env:var 'CX_DB_MYSQL_URL']]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $c0 [$x 'DROP TABLE IF EXISTS orders_27m1']]
+      [= $t1 [$x 'CREATE TABLE orders_27m1 (id VARCHAR(16) PRIMARY KEY NOT NULL, customer VARCHAR(32), total DECIMAL(10,2), updated_at DATETIME(3) NOT NULL)']]
+      [= $t2 [$x "INSERT INTO orders_27m1 VALUES ('o-1', 'ada', 41.00, '2026-09-13 09:00:00'), ('o-2', 'grace', 12.50, '2026-09-13 09:30:00'), ('o-3', 'hedy', 7.25, '2026-09-13 09:30:00')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='cx.orders_27m1'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=mysql isolation=serializable schema=cx rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=orders_27m1_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM orders_27m1 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=cx]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27m1"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $s [$sync:open $h 'orders-db/order-store/list-orders' {stream: 'orders-db/order-log'}]]
+      [= $r1 [$sync:run $s]]
+      [= $w1 [$x "INSERT INTO orders_27m1 VALUES ('o-4', 'ada', 5.00, '2026-09-13 11:00:00')"]]
+      [= $w2 [$x "UPDATE orders_27m1 SET total = 13.00 WHERE id = 'o-2'"]]
+      [= $w3 [$x "UPDATE orders_27m1 SET total = 14.00 WHERE id = 'o-2'"]]
+      [= $w4 [$x "DELETE FROM orders_27m1 WHERE id = 'o-3'"]]
+      [= $w5 [$x "INSERT INTO orders_27m1 VALUES ('o-5', 'joan', 3.00, '2026-09-13 11:30:00')"]]
+      [= $w6 [$x "DELETE FROM orders_27m1 WHERE id = 'o-5'"]]
+      [= $r2 [$sync:run $s]]
+      [= $dl [?to-sequence [?for [in $e [$journal:since $j 1 'orders-db/order-log']] [in $x $e/event/delta] [yield $x]]]]
+      [= $o2 [?to-sequence [?for [in $x $dl] [where [= [$string $x@identity] 'o-2']] [yield $x]]]]
+      [= $o3 [?to-sequence [?for [in $x $dl] [where [= [$string $x@identity] 'o-3']] [yield $x]]]]
+      [= $wm [?to-sequence [?for [in $e [$journal:since $j 1 [$string $s@stream]]] [in $w $e/event/watermark] [yield $w]]]]
+      [= $ix [$store:get-doc $st [$string [$nth $wm 2]@index]]]
+      [= $ats [?to-sequence [?for [in $g $ix/seg] [in $a [?let [= $d [$store:get-doc $st [$string $g@address]]] [?if [= [$string $d@form] "text"] [then [?for [in $e [$str-split [$text $d] "|"]] [yield [?let [= $f [?to-sequence [$str-split [$string $e] " "]]] [?element "at" [?attr "identity" [$str-replace [$str-replace [$str-replace [$string [$nth $f 1]] "%7C" "|"] "%20" " "] "%25" "%"]] [?attr "address" [$string [$nth $f 2]]] [?attr "at" [$string [$nth $f 3]]]]]]]] [else [?for [in $x $d/at] [yield $x]]]]]] [yield $a]]]]
+      [= $cl [$sync:close $s]]
+      [= $c9 [$x 'DROP TABLE IF EXISTS orders_27m1']]
+      [= $rm [$io:remove-tree $d]]
+  [log-capture
+    [run1 mode=$r1@mode records=$r1@records create=[$first [?for [in $x $r1/counts] [yield $x]]]@create
+          cursor-is-a-position=[> [$str-to-int [$string $r1@cursor-after] 10] 4294967296]]
+    [run2 records=$r2@records create=[$first [?for [in $x $r2/counts] [yield $x]]]@create change=[$first [?for [in $x $r2/counts] [yield $x]]]@change
+          delete=[$first [?for [in $x $r2/counts] [yield $x]]]@delete moved=[> [$str-to-int [$string $r2@cursor-after] 10] [$str-to-int [$string $r1@cursor-after] 10]]]
+    [stream [?splice [?for [in $x $dl] [yield [?element "d" [$string $x@identity] $x@op]]]]]
+    [o-2 chain=[and [= [$string [$nth $o2 2]@prior] [$string [$nth $o2 1]@address]] [= [$string [$nth $o2 3]@prior] [$string [$nth $o2 2]@address]]]
+         [?splice [?for [in $x $o2] [yield [$string [$first [?for [in $t $x/record/row/total] [yield $t]]]]]]]]
+    [o-3 deleted-prior=[= [$string [$nth $o3 2]@prior] [$string [$nth $o3 1]@address]]]
+    [index count=$ix@count [?splice [?for [in $a $ats] [yield [$string $a@identity]]]]]]]
+#]]
+  [out-text [#
+[log-capture [run1 mode=:log records=3 create=3 cursor-is-a-position=true] [run2 records=6 create=2 change=2 delete=2 moved=true] [stream [d 'o-1' :create] [d 'o-2' :create] [d 'o-3' :create] [d 'o-4' :create] [d 'o-2' :change] [d 'o-2' :change] [d 'o-3' :delete] [d 'o-5' :create] [d 'o-5' :delete]] [o-2 chain=true '12.50' '13.00' '14.00'] [o-3 deleted-prior=true] [index count=3 'o-1' 'o-2' 'o-4']]
+#]]
+ ]
+
+ [case id=connector-27-112-my-a-purged-file-or-a-truncate-is-lost-and-sync-refuses-cxer6413 level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db mysql live real-server log change-log binlog 27 log-read lost purged truncate CXER6413 sync reseed]
+  [; sync.md §3.4.3: a cursor in a binary log file the server no longer
+     lists (purged, or a log reset under the source) answers lost= naming the
+     file, and a TRUNCATE of the captured table — a statement with no row
+     images — answers lost= too; sync's run refuses CXER6413 on it, never
+     reading past the gap. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27m2"]]
+      [= $url [$env:var 'CX_DB_MYSQL_URL']]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $c0 [$x 'DROP TABLE IF EXISTS orders_27m2']]
+      [= $t1 [$x 'CREATE TABLE orders_27m2 (id VARCHAR(16) PRIMARY KEY NOT NULL, customer VARCHAR(32), total DECIMAL(10,2), updated_at DATETIME(3) NOT NULL)']]
+      [= $t2 [$x "INSERT INTO orders_27m2 VALUES ('o-1', 'ada', 41.00, '2026-09-13 09:00:00'), ('o-2', 'grace', 12.50, '2026-09-13 09:30:00'), ('o-3', 'hedy', 7.25, '2026-09-13 09:30:00')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='cx.orders_27m2'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=mysql isolation=serializable schema=cx rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=orders_27m2_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM orders_27m2 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=cx]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27m2"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $c [$connector:open $h 'orders-db']]
+      [= $i [$connector:log-install $c 'orders-db/list-orders']]
+      [= $a1 [?to-sequence [$connector:log-read $c 'orders-db/list-orders' '']]]
+      [= $p1 [$first $a1]]
+      [= $gone [$first [?to-sequence [$connector:log-read $c 'orders-db/list-orders' '100']]]]
+      [= $tr [$x 'TRUNCATE TABLE orders_27m2']]
+      [= $a2 [?to-sequence [$connector:log-read $c 'orders-db/list-orders' [$string $p1@next]]]]
+      [= $cl [$connector:close $c]]
+      [= $s [$sync:open $h 'orders-db/order-store/list-orders' {stream: 'orders-db/order-log'}]]
+      [= $r1 [$sync:run $s]]
+      [= $t2 [$x "INSERT INTO orders_27m2 VALUES ('o-9', 'ada', 1.00, '2026-09-13 12:00:00')"]]
+      [= $tr2 [$x 'TRUNCATE TABLE orders_27m2']]
+      [= $r2 [$sync:run $s]]
+      [= $sc [$sync:close $s]]
+      [= $c9 [$x 'DROP TABLE IF EXISTS orders_27m2']]
+      [= $rm [$io:remove-tree $d]]
+  [lost [purged [$string $gone@file] [$str-contains [$string $gone@lost] 'purged']]
+        [truncate rows=[$count [$tail $a2]] [$str-contains [$string [$first $a2]@lost] 'TRUNCATE']]
+        [sync run1=$r1@records [?match $r2 [case [err] [$string $r2@code]] [else 'ran']]]]]
+#]]
+  [out-text [#
+[lost [purged 'binlog.000000' true] [truncate rows=0 true] [sync run1=0 cx-err:CXER6413]]
+#]]
+ ]
+
+ [case id=connector-27-113-my-every-column-kind-reads-as-the-table-reads-it level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db mysql live real-server log change-log binlog 27 log-read decode kinds json bit enum set timestamp unsigned decimal binary]
+  [; sync.md §3.4.3's decode: a row of every column kind the decoder reads
+     (BIGINT UNSIGNED at its maximum, TINYINT, SMALLINT UNSIGNED, MEDIUMINT,
+     FLOAT, DOUBLE, CHAR, ENUM, SET, BIT, TIME(2), DATE, TIMESTAMP(6), YEAR,
+     VARBINARY, JSON, a negative DECIMAL) is inserted, updated and read back
+     from the binary log; each logged image's every column is the text the
+     baseline's query of the table (at time_zone '+00:00') reads — one state,
+     one address — and NULL reads as NULL does. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $d [$io:temp-dir "cxconn27m3"]]
+      [= $url [$env:var 'CX_DB_MYSQL_URL']]
+      [= $x [?fn ($sql) [?let [= $l [$sql-open $url]] [= $r [$sql-exec $l $sql]] [= $c [$sql-close $l]] $r]]]
+      [= $cell [?fn ($rs $col) [$string [$first [?for [in $r $rs/row] [in $v $r/*] [where [= [$name $v] $col]] [yield $v]]]]]]
+      [= $c0 [$x 'DROP TABLE IF EXISTS kinds_27m3']]
+      [= $t1 [$x 'CREATE TABLE kinds_27m3 (id VARCHAR(16) PRIMARY KEY NOT NULL, customer VARCHAR(32), total DECIMAL(10,2), updated_at DATETIME(3) NOT NULL)']]
+      [= $t2 [$x "INSERT INTO kinds_27m3 VALUES ('o-1', 'ada', 41.00, '2026-09-13 09:00:00'), ('o-2', 'grace', 12.50, '2026-09-13 09:30:00'), ('o-3', 'hedy', 7.25, '2026-09-13 09:30:00')"]]
+      [= $f [feature name=orders-db version='1'
+              [verbs [verb name=list-orders effect=observe via=order-store statement=list-orders target='cx.kinds_27m3'
+                       [summary 'Read the order book.'] [intent [do :list-orders]]]]
+              [source [gateway name=order-store kind=db backend=mysql isolation=serializable schema=cx rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=kinds_27m3_log deletes=observable]
+                        [statement name=list-orders op=read sql='SELECT id, customer, total, updated_at FROM kinds_27m3 ORDER BY id']]]]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $dep [deployment name=orders-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders-db-sandbox
+                    [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=orders-db
+                      [gateway name=order-store schema=cx]
+                      [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $st [$store:open "mem://connector-27m3"]]
+      [= $j [$journal:attach $st "tenant-books"
+              {declare: [adapter-stream stream="orders-db/order-log" rung=":complete-ordered" writer="service:orders-db-sync"]}]]
+      [= $u [$audit:unbind]]
+      [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $h [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $st]]
+      [= $k0 [$x 'DROP TABLE IF EXISTS kinds_27m3']]
+      [= $k1 [$x "CREATE TABLE kinds_27m3 (id BIGINT UNSIGNED PRIMARY KEY, ti TINYINT, si SMALLINT UNSIGNED, mi MEDIUMINT, f FLOAT, d DOUBLE, c CHAR(5), e ENUM('red','green'), st SET('a','b','c'), bt BIT(10), tm TIME(2), dt DATE, ts TIMESTAMP(6) NULL, yr YEAR, bin VARBINARY(8), j JSON, dneg DECIMAL(12,4))"]]
+      [= $fk [feature name=kinds-db version='1'
+              [verbs [verb name=list-kinds effect=observe via=kinds-store statement=list-kinds target='cx.kinds_27m3'
+                       [summary 'Read the kinds.'] [intent [do :list-kinds]]]]
+              [source [gateway name=kinds-store kind=db backend=mysql isolation=serializable schema=cx rung=complete-ordered
+                        [capture mode=log kind=ordinal key='/id' log=kinds_27m3_log deletes=observable]
+                        [statement name=list-kinds op=read sql='SELECT * FROM kinds_27m3 ORDER BY id']]]]]
+      [= $depk [deployment name=kinds-db-sandbox
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=kinds-db-sandbox
+                    [delegation d-kinds [tenant kinds-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+                  [connectors
+                    [connector feature=kinds-db
+                      [gateway name=kinds-store schema=cx]
+                      [tenant name=tenant-books [credential gateway=kinds-store handle='handle:orders/sandbox/store']]]]]]]
+      [= $hk [?element "host" [?attr "tenant" "tenant-books"] [features $fk] $depk $j $st]]
+      [= $c [$connector:open $hk 'kinds-db']]
+      [= $i [$connector:log-install $c 'kinds-db/list-kinds']]
+      [= $rows [?fn ($all) [?to-sequence [?for [in $o [?to-sequence [$tail $all]]] [in $r $o/rows/row] [yield $r]]]]]
+      [= $a1 [?to-sequence [$connector:log-read $c 'kinds-db/list-kinds' '']]]
+      [= $w1 [$x "INSERT INTO kinds_27m3 VALUES (18446744073709551615, -5, 65535, -8388608, 1.5, -2.25, 'ab', 'green', 'a,c', b'1010000001', '-12:34:56.78', '2026-10-13', '2026-10-13 12:00:00.123456', 2026, x'00ff', JSON_OBJECT('k', JSON_ARRAY(1, 'two', true, null, 3.5), 'n', JSON_OBJECT('x', -7)), -12345678.9012), (7, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL)"]]
+      [= $w2 [$x "UPDATE kinds_27m3 SET ti = 127, c = 'zz' WHERE id = 7"]]
+      [= $a2 [?to-sequence [$connector:log-read $c 'kinds-db/list-kinds' [$string [$first $a1]@next]]]]
+      [= $b2 [?to-sequence [$connector:log-read $c 'kinds-db/list-kinds' '']]]
+      [= $cl [$connector:close $c]]
+      [= $c9 [$x 'DROP TABLE IF EXISTS kinds_27m3']]
+      [= $c8 [$x 'DROP TABLE IF EXISTS orders_27m3']]
+      [= $rm [$io:remove-tree $d]]
+      [= $logged [$rows $a2]]
+      [= $base [$rows $b2]]
+      [= $bmax [$first [?for [in $r $base] [where [= [$cell [rows $r] 'id'] '18446744073709551615']] [yield $r]]]]
+      [= $b7 [$first [?for [in $r $base] [where [= [$cell [rows $r] 'id'] '7']] [yield $r]]]]
+      [= $lmax [$first [?for [in $r $logged] [where [= [$cell [rows $r] 'id'] '18446744073709551615']] [yield $r]]]]
+      [= $l7 [$last [?to-sequence [?for [in $r $logged] [where [= [$cell [rows $r] 'id'] '7']] [yield $r]]]]]
+      [= $diff [?fn ($l $bb) [?to-sequence [?for [in $v $bb/*] [where [not [$str-starts-with [$name $v] 'cx_']]]
+                               [where [not [= [$string $v] [$cell [rows $l] [$name $v]]]]]
+                               [yield [?element [$name $v] [$string $v] [$cell [rows $l] [$name $v]]]]]]]]
+  [kinds [ops [?splice [?for [in $r $logged] [yield [$cell [rows $r] 'cx_op']]]]]
+    [max [?splice [$diff $lmax $bmax]]] [seven [?splice [$diff $l7 $b7]]]
+    [json [$cell [rows $lmax] 'j']] [bits [$cell [rows $lmax] 'bt']] [ts [$cell [rows $lmax] 'ts']]]]
+#]]
+  [out-text [#
+[kinds [ops 'insert' 'insert' 'update'] [max] [seven] [json '{"k": [1, "two", true, null, 3.5], "n": {"x": -7}}'] [bits '641'] [ts '2026-10-13 12:00:00.123456']]
+#]]
+ ]
+
+ [case id=connector-98-001-db-my-a-refused-page-rolls-back-alone-and-a-one-field-row-is-a-row level=core gate=enforced grant='read write env random subprocess clock net'
+  [tags connector db write page transaction session my live real-server 98]
+  [; cx-platform-connector#98 on mysql: in one [$connector:session], at
+     serializable and at read-committed (this engine refuses isolation=none at
+     open), a page of one [row] of ONE field
+     is written, a page whose row lacks a field the statement names is refused,
+     and the pages after it, in the same session, are written. A receipt is
+     rows/changes. Before the fix the one-field page was refused and its
+     transaction stayed open. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://connector-98-001-my" "orders"]]
+      [= $b [$audit:bind $j {tenant: "orders"}]]
+      [= $d [$io:temp-dir "cxconn98001my"]]
+      [= $kf [$path:join $d "master.key"]]
+      [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+      [= $km [$process:run ("chmod", "600", $kf)]]
+      [= $url [$env:var 'CX_DB_MYSQL_URL']]
+      [= $db [$sql-open $url]]
+      [= $t0 [$sql-exec $db 'DROP TABLE IF EXISTS tags_98_001']]
+      [= $t1 [$sql-exec $db 'DROP TABLE IF EXISTS orders_98_001']]
+      [= $t2 [$sql-exec $db 'CREATE TABLE tags_98_001 (id VARCHAR(16) PRIMARY KEY NOT NULL)']]
+      [= $t3 [$sql-exec $db 'CREATE TABLE orders_98_001 (id VARCHAR(16) PRIMARY KEY NOT NULL, updated_at VARCHAR(32) NOT NULL)']]
+      [= $c [$sql-close $db]]
+      [= $dep [deployment name=orders
+                [runtime
+                  [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                  [authz tenant=orders
+                    [delegation d-orders [tenant orders] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]]]]
+      [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+      [= $host [host tenant=orders
+                 [features
+                   [feature name=orders-98 version='1'
+                     [verbs
+                       [verb name=tag-l effect=act via=store-l statement=tag target='cx.tags_98_001' [summary 'Add tags.'] [intent [do :tag-l [id]]]]
+                       [verb name=order-l effect=act via=store-l statement=order target='cx.orders_98_001' [summary 'Add orders.'] [intent [do :order-l [id] [at]]]]
+                       [verb name=tag-n effect=act via=store-n statement=tag target='cx.tags_98_001' [summary 'Add tags.'] [intent [do :tag-n [id]]]]
+                       [verb name=order-n effect=act via=store-n statement=order target='cx.orders_98_001' [summary 'Add orders.'] [intent [do :order-n [id] [at]]]]]
+                     [source
+                       [gateway name=store-l kind=db backend=mysql isolation=serializable schema=cx
+                         [statement name=tag op=write sql="INSERT INTO tags_98_001 (id) VALUES (:id)"]
+                         [statement name=order op=write sql="INSERT INTO orders_98_001 (id, updated_at) VALUES (:id, :at)"]]
+                       [gateway name=store-n kind=db backend=mysql isolation=read-committed schema=cx
+                         [statement name=tag op=write sql="INSERT INTO tags_98_001 (id) VALUES (:id)"]
+                         [statement name=order op=write sql="INSERT INTO orders_98_001 (id, updated_at) VALUES (:id, :at)"]]]]]
+                 [connector [binding feature=orders-98 gateway=store-l tenant=orders credential='handle:orders/sandbox/store']
+                            [binding feature=orders-98 gateway=store-n tenant=orders credential='handle:orders/sandbox/store']]
+                 $dep]]
+      [= $h [$connector:open $host 'orders-98']]
+      [= $tag [?fn ($v $ids) [?element 'do' [$concat 'orders-98/' $v] [?splice [?for [in $i $ids] [yield [row [id $i]]]]]]]]
+      [= $ord [?fn ($v $ids) [?element 'do' [$concat 'orders-98/' $v] [?splice [?for [in $i $ids] [yield [row [id $i] [at 'x']]]]]]]]
+      [= $one [?fn ($hh $v $act) [?match [$connector:run $hh $v $act]
+                 [case [err] 'refused']
+                 [case [result @rows=$r @changes=$n] [$concat [$string $r] '/' [$string $n]]]
+                 [else 'other']]]]
+      [= $all [?fn ($g $t $o $p) [$connector:session $h $g [?fn ($hh) [?to-sequence (
+                 [$one $hh $t [$tag $t ([$concat $p '1'])]],
+                 [$one $hh $t [$tag $t ([$concat $p '2'], [$concat $p '3'])]],
+                 [$one $hh $t [$tag $t ([$concat $p '4'])]],
+                 [$one $hh $o [$ord $o ([$concat $p '1'], [$concat $p '2'])]],
+                 [$one $hh $o [$tag $o ([$concat $p '9'])]],
+                 [$one $hh $o [$ord $o ([$concat $p '3'], [$concat $p '4'])]],
+                 [$one $hh $t [$tag $t ([$concat $p '5'])]])]]]]]
+      [= $al [$all 'store-l' 'tag-l' 'order-l' 'l']]
+      [= $an [$all 'store-n' 'tag-n' 'order-n' 'n']]
+      [= $la [$string [$count $al]]] [= $na [$string [$count $an]]]
+      [= $db2 [$sql-open $url]]
+      [= $nt [?if [and [= $la '7'] [= $na '7']] [then [$sql-query $db2 'SELECT count(*) AS n FROM tags_98_001']] [else [row]]]]
+      [= $no [?if [and [= $la '7'] [= $na '7']] [then [$sql-query $db2 'SELECT count(*) AS n FROM orders_98_001']] [else [row]]]]
+      [= $recs [?to-sequence [$audit:query {module: "connector"}]/audit]]
+      [= $rm [$io:remove-tree $d]]
+  [probe [level [$str-join $al ' ']] [committed [$str-join $an ' ']]
+         [tags [$string [$first [?for [in $x $nt/row/n] [yield $x]]]]] [orders [$string [$first [?for [in $x $no/row/n] [yield $x]]]]]
+         [records [$count $recs]]]]
+#]]
+  [out-text [#
+[probe [level 1/1 2/2 1/1 2/2 refused 2/2 1/1] [committed 1/1 2/2 1/1 2/2 refused 2/2 1/1] [tags '10'] [orders '8'] [records 14]]
+#]]
+ ]
+
+]

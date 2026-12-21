@@ -1,0 +1,13 @@
+[; bench/game driver: `cx mandelbrot.run.cx N` writes mandelbrot's output for N (cx-private#1836 step 0) — as the
+   game runs it (cx-examples benchmarks/mandelbrot/run.cx): the header, then the rows 64 at a time, each block
+   written as it is made ]
+[?lib './mandelbrot.cx' as=p]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=str]
+[?do [?let [= $n [$str:to-int [$nth [$env:argv] 2]]]
+           [= $header [$io:write-file-bytes "/dev/stdout" [$bytes:from-string-utf8 [?str "P4\n{$n} {$n}\n"]]]]
+       [?for [in $from [$range 0 [- $n 1] 64]]
+         [yield [$io:append-file-bytes "/dev/stdout" [$p:rows $n $from [$min ([+ $from 64], $n)]]]]]]
+     [$env:exit 0]]

@@ -1,0 +1,6 @@
+[flow name="e2e"
+  [args [rel::string]]
+  [step name="build" [do 'ci-build' [rel $args/rel]]]
+  [step name="triage" by=:agent to=agent:ops-1 [bounds [count 2]] [do 'notes-draft' [rel $args/rel]]]
+  [step name="approve" by=:principal to=principal:dana pivot=true [do 'release-approve' [rel $args/rel] [decision]]]
+  [step name="publish" [do 'release-publish' [rel $args/rel]]]]

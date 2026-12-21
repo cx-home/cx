@@ -1,0 +1,62 @@
+# reference/connectors/poll-transform-sink/poll-transform-sink.cx — THE WHOLE
+# OF THE EXAMPLE'S CODE (composition.md §3.1; flow.md §4.4a; connector.md
+# §13.2; RULED: COMP-1, WF-42, 728-CK-1, CK-6).
+#
+# Two things, and no ordering: which verb follows which is the flow document's
+# (poll-transform-sink.flow.cx), never this file's (CK-6).
+#
+#   apply / readout  the sink feature's code entry — each one line into the
+#                    kit (a connector is a declaration, cx-private#1481).
+#   contacts-to-lines THE TRANSFORM: the PURE def the flow's `:runner` step
+#                    names in `[compute …]` (flow.md §4.4a). It maps the polled
+#                    crm-rest pages onto the sink's ONE intent, so neither
+#                    feature learns that the other exists — the mapping lives
+#                    here, declared in the document, graded like any def
+#                    (poll-transform-sink-001 calls it directly).
+
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+# body-text — a body's text: a transport's octets (a bytes value) decoded as
+# UTF-8, a text body as itself — `$string` of bytes is its 0x literal
+# (cx-private#1843 §18), and a journalled body comes back as text.
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+
+[?def apply scope=public impure [effects [read] [write] [clock] [env]] [returns any]
+     ($verb::string $intent::element $host::element)
+  [$connector:apply $host 'contact-lines' $verb $intent]]
+
+[?def readout scope=public impure [effects [read] [net]] [returns element]
+     ($host::element $t::datetime)
+  [$connector:readout $host 'contact-lines' $t]]
+
+# items-of — the contact objects one polled page carries: crm-rest's list
+# answers `{"next": …, "items": [{"id", "email", "name"}, …]}` (its mock,
+# reused). A page whose body is not that shape carries none.
+[?def items-of scope=private pure [returns any] ($body::string)
+  [?if [not [$json:is-valid $body]] [then ()]
+    [else [?let [= $v [$json:parse $body]]
+      [?if [not [$map-contains $v 'items']] [then ()] [else [$map-get $v 'items']]]]]]]
+
+# contacts-to-lines — every contact on every polled page as one contact line,
+# keyed `<tenant>/<source id>` (the sink's ON CONFLICT key, so a repeated
+# cycle rewrites each line with itself), in page order. The answer is data in
+# two faces: one `[line]` per contact for a reader and a later step's guard,
+# and `rows=` — the same lines as the one JSON array the sink's statement reads
+# through `json_each`. `$pages` is whatever the poll step recorded (one
+# `[response]` or several); a page with no body contributes nothing.
+[?def contacts-to-lines scope=public pure [returns element] ($pages $tenant::string)
+  [?let [= $items [?for [in $b $pages//body/node()] [in $i [$items-of [$body-text $b]]] [yield $i]]]
+        [= $rows [?for [in $i $items]
+                   [yield {key: [$concat $tenant '/' [$string [$map-get $i 'id']]]
+                           tenant: $tenant
+                           email: [$string [$map-get $i 'email']]
+                           name: [$string [$map-get $i 'name']]}]]]
+    [?element "lines"
+      [?attr "count" [$count $rows]]
+      [?attr "rows" [$json:emit ([?splice $rows])]]
+      [?splice [?for [in $r $rows]
+                 [yield [line key=[$map-get $r 'key'] email=[$map-get $r 'email'] name=[$map-get $r 'name']]]]]]]]

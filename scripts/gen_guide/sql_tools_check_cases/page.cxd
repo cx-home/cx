@@ -1,0 +1,42 @@
+[# The planted page of scripts/gen_guide/sql_tools_check.cx (cx-private#2122): four statements
+   with an answer. q1 is right. q2 prints a wrong cell (west's revenue). q3 prints a refusal
+   the store does not give (the statement is answered). q4 prints a refusal with the wrong
+   message. Then two refusals with no statement above them: r1 is the store's own, r2 is not.
+   The self-check passes only when the step names exactly q2, q3, q4 and r2.
+   File extension .cxd — data-only source. #]
+
+[section id=sql-tools-planted group='planted' n='0' title='planted'
+  [child id=planted-1 n='0.1' title='planted'
+    [example lang=sql check=none
+      """SELECT count(*) FROM orders;"""]
+    [output
+      """ count
+-------
+   320"""]
+    [example lang=sql check=none
+      """SELECT region, count(*) AS n, sum(total) AS revenue
+         FROM orders GROUP BY region ORDER BY revenue DESC;"""]
+    [output
+      """ region | n  |   revenue
+--------+----+-------------
+ west   | 80 | 99999.60000
+ east   | 80 | 13437.60000
+ south  | 80 | 12077.60000
+ north  | 80 | 10877.60000"""]
+    [example lang=sql check=none
+      """SELECT count(*) FROM customers;"""]
+    [output
+      """ERROR:  E_XSP_STORE_UNSUPPORTED: sql — count is outside the subset (store.md §6.6)"""]
+    [example lang=sql check=none
+      """SELECT name FROM customers WHERE name LIKE 'Ada%';"""]
+    [output
+      """ERROR:  E_XSP_STORE_UNSUPPORTED: sql — LIKE is fine (store.md §6.6)"""]
+    [body
+      """Two refusals with no statement above them: the first is the store's, the second is not."""]
+    [output
+      """ERROR:  E_XSP_STORE_UNSUPPORTED: sql — LIKE is outside the subset (store.md §6.6)"""]
+    [body
+      """And:"""]
+    [output
+      """ERROR:  E_XSP_STORE_UNSUPPORTED: sql — LIKE is on holiday (store.md §6.6)"""]]
+]

@@ -1,0 +1,319 @@
+[test-suite name=openpgp ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/openpgp (spec/03-approved/stdlib/openpgp.md; cx-core-code#158).
+Slice 1: ASCII armor and its CRC-24 (RFC 4880 §6; the §6.6 example verbatim). The gnupg v4
+interop fixture (PGP158-1 (a)) and RFC 9580's v6 vectors follow with their slices.
+#]]
+
+ [case id=openpgp-001-armor-round-trip level=core
+  [tags openpgp armor dearmor]
+  [doc [# §3.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $d [$bytes:from-string-utf8 "hello"]] [= $a [$openpgp:dearmor [$openpgp:armor $d :message]]] ($a/kind, [$bytes:to-hex $a/data])]
+#]]
+  [out-text [# (:message, '68656c6c6f') #]]
+ ]
+ [case id=openpgp-002-armor-layout-and-crc level=core
+  [tags openpgp armor crc24]
+  [doc [# §3.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$openpgp:armor [$bytes:from-string-utf8 "hello"] :signature]
+#]]
+  [out-text [# '-----BEGIN PGP SIGNATURE-----\n\naGVsbG8=\n=R/WK\n-----END PGP SIGNATURE-----\n' #]]
+ ]
+ [case id=openpgp-003-dearmor-rfc4880-example level=core
+  [tags openpgp dearmor headers crc24]
+  [doc [# §3.1 (RFC 4880 §6.6) #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $a [$openpgp:dearmor "-----BEGIN PGP MESSAGE-----
+Version: OpenPrivacy 0.99
+
+yDgBO22WxBHv7O8X7O/jygAEzol56iUKiXmV+XmpCtmpqQUKiQrFqclFqUDBovzS
+vBSFjNSiVHsuAA==
+=njUN
+-----END PGP MESSAGE-----
+"]] ($a/kind, $a/headers, [$bytes:to-hex $a/data])]
+#]]
+  [out-text [# (:message, {Version: 'OpenPrivacy 0.99'}, c838013b6d96c411efecef17ecefe3ca0004ce8979ea250a897995f979a90ad9a9a9050a890ac5a9c945a940c1a2fcd2bc14858cd4a2547b2e00) #]]
+ ]
+ [case id=openpgp-004-dearmor-bad-crc-refuses level=core
+  [tags openpgp dearmor CXER7700]
+  [doc [# §3.1 §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$openpgp:dearmor "-----BEGIN PGP MESSAGE-----
+Version: OpenPrivacy 0.99
+
+yDgBO22WxBHv7O8X7O/jygAEzol56iUKiXmV+XmpCtmpqQUKiQrFqclFqUDBovzS
+vBSFjNSiVHsuAA==
+=njUM
+-----END PGP MESSAGE-----
+"]
+#]]
+  [out-err [# cx-err:CXER7700 #]]
+ ]
+ [case id=openpgp-005-dearmor-without-crc-reads level=core
+  [tags openpgp dearmor no-crc]
+  [doc [# §3.1 (RFC 9580 §6.1) #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$bytes:to-hex [$openpgp:dearmor "-----BEGIN PGP MESSAGE-----\n\naGVsbG8=\n-----END PGP MESSAGE-----\n"]/data]
+#]]
+  [out-text [# '68656c6c6f' #]]
+ ]
+ [case id=openpgp-006-armor-unknown-kind-refuses level=core
+  [tags openpgp armor CXER7705]
+  [doc [# §3.1 §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$openpgp:armor [$bytes:from-string-utf8 "x"] :letter]
+#]]
+  [out-err [# cx-err:CXER0100 #]]
+ ]
+ [case id=openpgp-007-dearmor-no-tail-refuses level=core
+  [tags openpgp dearmor CXER7700]
+  [doc [# §3.1 §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$openpgp:dearmor "-----BEGIN PGP MESSAGE-----\n\naGVsbG8=\n"]
+#]]
+  [out-err [# cx-err:CXER7700 #]]
+ ]
+ [case id=openpgp-008-keys-rfc9580-a1 level=core grant='clock'
+  [tags openpgp keys fingerprint]
+  [doc [# §3.2 (RFC 9580 A.1) #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $k [$nth [$openpgp:keys "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+xjMEU/NfCxYJKwYBBAHaRw8BAQdAPwmJlL3ZFu1AUxl5NOSofIBzOhKA1i+AEJku
+Q+47JAY=
+-----END PGP PUBLIC KEY BLOCK-----
+"] 1]] ($k/fingerprint, $k/key-id, $k/algorithm, $k/created)]
+#]]
+  [out-text [# (C959BDBAFA32A2F89A153B678CFDE12197965A9A, '8CFDE12197965A9A', :eddsa-ed25519, 2014-08-19T14:28:27Z) #]]
+ ]
+ [case id=openpgp-009-verify-rfc9580-a2 level=core grant='clock'
+  [tags openpgp verify]
+  [doc [# §3.5 (RFC 9580 A.2) #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $r [$openpgp:verify [$bytes:from-string-utf8 "OpenPGP"] "-----BEGIN PGP SIGNATURE-----
+
+iF4EABYIAAYFAlX5X5UACgkQjP3hIZeWWpr2IgD/VvkMypjiECY3vZg/2xbBMd/S
+ftgr9N3lYG4NdWrtM2YBANCcT6EVJ/A44PV/IgHYLy6iyQMyZfps60iehUuuYbQE
+-----END PGP SIGNATURE-----
+" "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+xjMEU/NfCxYJKwYBBAHaRw8BAQdAPwmJlL3ZFu1AUxl5NOSofIBzOhKA1i+AEJku
+Q+47JAY=
+-----END PGP PUBLIC KEY BLOCK-----
+"]] ($r/verified, $r/key-id, $r/created, $r/hash)]
+#]]
+  [out-text [# (true, '8CFDE12197965A9A', 2015-09-16T12:24:53Z, :sha256) #]]
+ ]
+ [case id=openpgp-010-verify-other-data-refuses level=core grant='clock'
+  [tags openpgp verify CXER7706]
+  [doc [# §3.5 §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$openpgp:verify [$bytes:from-string-utf8 "OpenPGQ"] "-----BEGIN PGP SIGNATURE-----
+
+iF4EABYIAAYFAlX5X5UACgkQjP3hIZeWWpr2IgD/VvkMypjiECY3vZg/2xbBMd/S
+ftgr9N3lYG4NdWrtM2YBANCcT6EVJ/A44PV/IgHYLy6iyQMyZfps60iehUuuYbQE
+-----END PGP SIGNATURE-----
+" "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+xjMEU/NfCxYJKwYBBAHaRw8BAQdAPwmJlL3ZFu1AUxl5NOSofIBzOhKA1i+AEJku
+Q+47JAY=
+-----END PGP PUBLIC KEY BLOCK-----
+"]
+#]]
+  [out-err [# cx-err:CXER7706 #]]
+ ]
+ [case id=openpgp-011-encrypt-decrypt-round-trip level=core grant='random clock'
+  [tags openpgp encrypt decrypt]
+  [doc [# §3.3 §3.4 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $pub "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qm0GEVkIFRlc3QgPGVkQGV4YW1wbGUub3JnPoiNBBMWCgA1FiEEXypn6GvF
+4XIZhZ7C0REkgRbIl4sFAmra6WcCGwMECwkIBwQVCAoJBBYCAQACHgECF4AACgkQ
+0REkgRbIl4uAPQEAhUDRLB/pYRokaJkXUW0uNastVinUc29cKRkZrczCwxwA/jm9
+p/MeN0UryrljgQoTpD1v12aqOa1I08jy3fbotaUOuDgEatrpaBIKKwYBBAGXVQEF
+AQEHQHfLRZl9oaSk4iLQK8WLBmCxrWTUfs4biVBM4zv8y5JYAwEIB4h4BBgWCgAg
+FiEEXypn6GvF4XIZhZ7C0REkgRbIl4sFAmra6WgCGwwACgkQ0REkgRbIl4u0aQEA
+1duDJoSoJrbdI/SeO2+FwoNbeYmDpCK5a8pUnDw2BZYA/2OBPgg4AnEKI5JtqAj7
+JAFrShRjW29r3ro/RRgzxiYF
+=mqL1
+-----END PGP PUBLIC KEY BLOCK-----
+"] [= $sec "-----BEGIN PGP PRIVATE KEY BLOCK-----
+
+lFgEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qkAAQC8wrp55azSxNF3pMxEuJAJaYK5wkdbFynqJbjfGPkikRHYtBhFZCBU
+ZXN0IDxlZEBleGFtcGxlLm9yZz6IjQQTFgoANRYhBF8qZ+hrxeFyGYWewtERJIEW
+yJeLBQJq2ulnAhsDBAsJCAcEFQgKCQQWAgEAAh4BAheAAAoJENERJIEWyJeLgD0B
+AIVA0Swf6WEaJGiZF1FtLjWrLVYp1HNvXCkZGa3MwsMcAP45vafzHjdFK8q5Y4EK
+E6Q9b9dmqjmtSNPI8t326LWlDpxdBGra6WgSCisGAQQBl1UBBQEBB0B3y0WZfaGk
+pOIi0CvFiwZgsa1k1H7OG4lQTOM7/MuSWAMBCAcAAP9Fz5wqON3DSPDt5vsoCw7E
+SdpgcOeYLdOwTlmFWklFIBESiHgEGBYKACAWIQRfKmfoa8XhchmFnsLRESSBFsiX
+iwUCatrpaAIbDAAKCRDRESSBFsiXi7RpAQDV24MmhKgmtt0j9J47b4XCg1t5iYOk
+IrlrylScPDYFlgD/Y4E+CDgCcQojkm2oCPskAWtKFGNbb2veuj9FGDPGJgU=
+=p7UK
+-----END PGP PRIVATE KEY BLOCK-----
+"] [= $m [$openpgp:encrypt [$bytes:from-string-utf8 "hello"] $pub]] [$bytes:to-hex [$openpgp:decrypt $m $sec]/data]]
+#]]
+  [out-text [# '68656c6c6f' #]]
+ ]
+ [case id=openpgp-012-sign-verify-round-trip level=core grant='random clock'
+  [tags openpgp sign verify]
+  [doc [# §3.5 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $pub "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qm0GEVkIFRlc3QgPGVkQGV4YW1wbGUub3JnPoiNBBMWCgA1FiEEXypn6GvF
+4XIZhZ7C0REkgRbIl4sFAmra6WcCGwMECwkIBwQVCAoJBBYCAQACHgECF4AACgkQ
+0REkgRbIl4uAPQEAhUDRLB/pYRokaJkXUW0uNastVinUc29cKRkZrczCwxwA/jm9
+p/MeN0UryrljgQoTpD1v12aqOa1I08jy3fbotaUOuDgEatrpaBIKKwYBBAGXVQEF
+AQEHQHfLRZl9oaSk4iLQK8WLBmCxrWTUfs4biVBM4zv8y5JYAwEIB4h4BBgWCgAg
+FiEEXypn6GvF4XIZhZ7C0REkgRbIl4sFAmra6WgCGwwACgkQ0REkgRbIl4u0aQEA
+1duDJoSoJrbdI/SeO2+FwoNbeYmDpCK5a8pUnDw2BZYA/2OBPgg4AnEKI5JtqAj7
+JAFrShRjW29r3ro/RRgzxiYF
+=mqL1
+-----END PGP PUBLIC KEY BLOCK-----
+"] [= $sec "-----BEGIN PGP PRIVATE KEY BLOCK-----
+
+lFgEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qkAAQC8wrp55azSxNF3pMxEuJAJaYK5wkdbFynqJbjfGPkikRHYtBhFZCBU
+ZXN0IDxlZEBleGFtcGxlLm9yZz6IjQQTFgoANRYhBF8qZ+hrxeFyGYWewtERJIEW
+yJeLBQJq2ulnAhsDBAsJCAcEFQgKCQQWAgEAAh4BAheAAAoJENERJIEWyJeLgD0B
+AIVA0Swf6WEaJGiZF1FtLjWrLVYp1HNvXCkZGa3MwsMcAP45vafzHjdFK8q5Y4EK
+E6Q9b9dmqjmtSNPI8t326LWlDpxdBGra6WgSCisGAQQBl1UBBQEBB0B3y0WZfaGk
+pOIi0CvFiwZgsa1k1H7OG4lQTOM7/MuSWAMBCAcAAP9Fz5wqON3DSPDt5vsoCw7E
+SdpgcOeYLdOwTlmFWklFIBESiHgEGBYKACAWIQRfKmfoa8XhchmFnsLRESSBFsiX
+iwUCatrpaAIbDAAKCRDRESSBFsiXi7RpAQDV24MmhKgmtt0j9J47b4XCg1t5iYOk
+IrlrylScPDYFlgD/Y4E+CDgCcQojkm2oCPskAWtKFGNbb2veuj9FGDPGJgU=
+=p7UK
+-----END PGP PRIVATE KEY BLOCK-----
+"] [= $d [$bytes:from-string-utf8 "hello"]] [$openpgp:verify $d [$openpgp:sign $d $sec] $pub]/verified]
+#]]
+  [out-text [# true #]]
+ ]
+ [case id=openpgp-013-decrypt-for-another-key-refuses level=core grant='random clock'
+  [tags openpgp decrypt CXER7702]
+  [doc [# §3.4 §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$openpgp:decrypt [$openpgp:encrypt [$bytes:from-string-utf8 "hello"] "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qm0GEVkIFRlc3QgPGVkQGV4YW1wbGUub3JnPoiNBBMWCgA1FiEEXypn6GvF
+4XIZhZ7C0REkgRbIl4sFAmra6WcCGwMECwkIBwQVCAoJBBYCAQACHgECF4AACgkQ
+0REkgRbIl4uAPQEAhUDRLB/pYRokaJkXUW0uNastVinUc29cKRkZrczCwxwA/jm9
+p/MeN0UryrljgQoTpD1v12aqOa1I08jy3fbotaUOuDgEatrpaBIKKwYBBAGXVQEF
+AQEHQHfLRZl9oaSk4iLQK8WLBmCxrWTUfs4biVBM4zv8y5JYAwEIB4h4BBgWCgAg
+FiEEXypn6GvF4XIZhZ7C0REkgRbIl4sFAmra6WgCGwwACgkQ0REkgRbIl4u0aQEA
+1duDJoSoJrbdI/SeO2+FwoNbeYmDpCK5a8pUnDw2BZYA/2OBPgg4AnEKI5JtqAj7
+JAFrShRjW29r3ro/RRgzxiYF
+=mqL1
+-----END PGP PUBLIC KEY BLOCK-----
+"] "-----BEGIN PGP PRIVATE KEY BLOCK-----
+
+lIYEatrphhYJKwYBBAHaRw8BAQdAbfelqzZCcr0LxsbIEyjpw3zR2S8IQ2FZk+8V
+D/VchiP+BwMCcyLs06DGXbj/SzJu7Jym0NqKyu/GHSxcJwUeB2gqxqJmIeXMzoWu
+ySMtLLZ21usJoy4veRu0hbCF0cANEUhN3aZyfhSZ6CWJxkFeIiRi27QgTG9ja2Vk
+IFRlc3QgPGxvY2tlZEBleGFtcGxlLm9yZz6IjQQTFgoANRYhBMcS6qjJKLcg5J90
+bG8pUz+qpFMwBQJq2umGAhsDBAsJCAcEFQgKCQQWAgEAAh4BAheAAAoJEG8pUz+q
+pFMwv1IBALCm+4Za1CCGFia+XaNRrs3RycNoCSF1dqRGxJaY5UefAP98v/DI3Dkl
+7ZVNcGG5BVQ9C9gbmviu5bnGfn6I6CsOCZyLBGra6YcSCisGAQQBl1UBBQEBB0Ce
+0ao5U2LnJ4S3WXCSQSDSWDpqbZto+hg41+QexRl7GgMBCAf+BwMCH4K7xZN8M0T/
+VoWgdUW8MXJPCUGSOx+XKQ8/1bMpbf/m65MXzBKfa4y7V6xW208v8h4mVB8jt9iM
+b59jTYzKvtddXqmTjY7qs+XisUIdpIh4BBgWCgAgFiEExxLqqMkotyDkn3RsbylT
+P6qkUzAFAmra6YcCGwwACgkQbylTP6qkUzDY/gEA2bjEZRCmI7gbnCOf/3P9b9wB
+hcYxmgymC9aFKrV0aC0BAN3dSMN9b1Dea+YEoIWa1bAb+Q1ybihiuOIegv2feeMG
+=wN8C
+-----END PGP PRIVATE KEY BLOCK-----
+"]
+#]]
+  [out-err [# cx-err:CXER7702 #]]
+ ]
+ [case id=openpgp-014-encrypt-unknown-cipher-refuses level=core grant='random clock'
+  [tags openpgp encrypt CXER7705]
+  [doc [# §3.3 §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$openpgp:encrypt [$bytes:from-string-utf8 "hello"] "-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mDMEatrpZxYJKwYBBAHaRw8BAQdA1CRiiJu7g4YHGb/ubtouiRBnzuqSPkNZNqqq
+YG6C3qm0GEVkIFRlc3QgPGVkQGV4YW1wbGUub3JnPoiNBBMWCgA1FiEEXypn6GvF
+4XIZhZ7C0REkgRbIl4sFAmra6WcCGwMECwkIBwQVCAoJBBYCAQACHgECF4AACgkQ
+0REkgRbIl4uAPQEAhUDRLB/pYRokaJkXUW0uNastVinUc29cKRkZrczCwxwA/jm9
+p/MeN0UryrljgQoTpD1v12aqOa1I08jy3fbotaUOuDgEatrpaBIKKwYBBAGXVQEF
+AQEHQHfLRZl9oaSk4iLQK8WLBmCxrWTUfs4biVBM4zv8y5JYAwEIB4h4BBgWCgAg
+FiEEXypn6GvF4XIZhZ7C0REkgRbIl4sFAmra6WgCGwwACgkQ0REkgRbIl4u0aQEA
+1duDJoSoJrbdI/SeO2+FwoNbeYmDpCK5a8pUnDw2BZYA/2OBPgg4AnEKI5JtqAj7
+JAFrShRjW29r3ro/RRgzxiYF
+=mqL1
+-----END PGP PUBLIC KEY BLOCK-----
+" {cipher: :cast5}]
+#]]
+  [out-err [# cx-err:CXER7705 #]]
+ ]
+ [case id=openpgp-015-keys-without-the-clock-refuses level=core
+  [tags openpgp keys capability clock CXER0271]
+  [doc [# §8: keys, verify and decrypt judge a key's and a signature's expiry against the clock, so
+     they need `clock`; refused at the verb, before any input is read #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[$openpgp:keys "not a ring"]
+#]]
+  [out-err [# cx-err:CXER0271 #]]
+ ]
+ [case id=openpgp-016-encrypt-without-random-refuses level=core grant='clock'
+  [tags openpgp encrypt capability random CXER0271]
+  [doc [# §8: encrypt draws its session key and CFB prefix fresh, so it needs `random` as well as `clock` #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/openpgp' as=openpgp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$openpgp:encrypt [$bytes:from-string-utf8 "hello"] "not a ring"]
+#]]
+  [out-err [# cx-err:CXER0271 #]]
+ ]
+]

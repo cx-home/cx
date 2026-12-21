@@ -1,0 +1,149 @@
+# bench.cx — MEASURED store performance (#787 W13).
+#
+# The requirement is to measure and REPORT, not to assert. So this reports what
+# it measured, including where the numbers are bad. DP1's numbers were wrong
+# twice before they were right and both corrections came from measuring, so
+# nothing here is stated that was not timed.
+#
+# What is timed, and why each separately:
+#
+#   catalogue    the boot cost: parsing 1,004 products from canonical text.
+#                Paid once per process, so it is reported apart from anything
+#                paid per request.
+#   narrow       the QUERY work a category page does — filter by category,
+#                match facets, count each facet value, sort, take a page.
+#                This is the store's own code, not the projection's.
+#   project      [$ux:feature-card] × 24 — the SHARED cost. Both renderers pay
+#                it, so folding it into either would flatter both.
+#   web / tui    lowering plus serialisation (web) or painting (tui), including
+#                the subset and CSP re-scans, which are part of the emitter's
+#                contract and are therefore timed IN.
+#   readback     the content normal form each renderer contributes to the
+#                equivalence assertion — the cost of being able to CHECK the
+#                claim, worth knowing apart from rendering.
+#   fold         a basket of N lines, folded from its journal stream.
+#
+# Run:
+#   vcx/target/cx --allow-read --allow-clock --allow-write spec/03-approved/xap/demos/oriel/bench.cx
+
+[?lib 'cx-platform/ux' as=ux]
+[?lib 'cx-platform/ux-web' as=web]
+[?lib 'cx-platform/ux-tui' as=tui]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def ctx pure [returns map] () {route: "/c/kitchen/cookware", feature: "browse", path: "/", bind: ()}]
+
+[?def us pure [returns int] ($ns::int) [$idiv $ns 1000]]
+
+[?def row pure [returns element] ($what::string $reps::int $ns::int)
+  [m [?attr "what" $what]
+     [?attr "reps" [$string $reps]]
+     [?attr "total-us" [$string [$us $ns]]]
+     [?attr "each-us" [$string [$us [$idiv $ns $reps]]]]]]
+
+[?def cards-of pure [returns any] ($f::any $spec::any $rows::any $opts::map)
+  [ux:grid [?attr "density" "comfortable"]
+    [?splice [?for [in $p $rows] [yield [$ux:feature-card $f $spec $p $opts]]]]]]
+
+[?let
+  [= $out [$env:stdout]]
+
+  [; ── boot: parse the catalogue ]
+  [= $t0 [$time:monotonic-now]]
+  [= $text [$io:read-file "spec/03-approved/xap/demos/oriel/data/catalog.cxd"]]
+  [= $catalog [$cx:parse $text]]
+  [= $t1 [$time:monotonic-now]]
+  [= $all [?for [in $p $catalog//product] [yield $p]]]
+  [= $t2 [$time:monotonic-now]]
+
+  [= $fdoc [$cx:parse [$io:read-file "spec/03-approved/xap/demos/oriel/data/oriel.feature.cxd"]]]
+  [= $f    [$first $fdoc//feature]]
+  [= $sdoc [$cx:parse [$io:read-file "spec/03-approved/xap/demos/oriel/surface.cx"]]]
+  [= $spec [$first $sdoc//card]]
+  [= $hdoc [$cx:parse [$io:read-file "spec/03-approved/xap/demos/oriel/hints.cx"]]]
+  [= $hints [?for [in $h $hdoc//ux:hint] [yield $h]]]
+  [= $opts {hints: $hints, addr: [$ux:schema-address [$ux:feature-noun $f "product"]], return: "/c/kitchen/cookware"}]
+
+  [; ── the query work one category page does ]
+  [= $t3 [$time:monotonic-now]]
+  [= $_q [?for [in $r [$range 1 20]]
+           [yield [$count [?for [in $p $all] [where [= [$string $p@category] "cookware"]] [yield $p]]]]]]
+  [= $t4 [$time:monotonic-now]]
+
+  [= $cook [?for [in $p $all] [where [= [$string $p@category] "cookware"]] [yield $p]]]
+  [= $page [?for [in $i [$range 1 24]] [yield [$nth $cook $i]]]]
+
+  [; ── project 24 cards ]
+  [= $t5 [$time:monotonic-now]]
+  [= $_p [?for [in $r [$range 1 20]]
+           [= $g [$cards-of $f $spec $page $opts]]
+           [yield [$count $g/*]]]]
+  [= $t6 [$time:monotonic-now]]
+
+  [= $grid [$cards-of $f $spec $page $opts]]
+
+  [; ── render each face ]
+  [= $t7 [$time:monotonic-now]]
+  [= $_w [?for [in $r [$range 1 10]] [yield [$string-length [$web:render $grid [$ctx]]]]]]
+  [= $t8 [$time:monotonic-now]]
+  [= $_t [?for [in $r [$range 1 10]] [yield [$string-length [$tui:render $grid [$ctx] {width: 110, color: false}]]]]]
+  [= $t9 [$time:monotonic-now]]
+
+  [; ── the readbacks: the cost of being able to CHECK the claim ]
+  [= $ta [$time:monotonic-now]]
+  [= $_rw [?for [in $r [$range 1 10]] [yield [$string-length [$web:content-repr-html $grid [$ctx]]]]]]
+  [= $tb [$time:monotonic-now]]
+  [= $_rt [?for [in $r [$range 1 10]] [yield [$string-length [$tui:content-repr-tui $grid [$ctx]]]]]]
+  [= $tc [$time:monotonic-now]]
+
+  [; ── WHERE THE RENDER TIME ACTUALLY GOES. `render` runs four SHARED GATES
+       over the semantic tree before either renderer lowers it, and W5 left a
+       note saying merging them into one walk was the next lever. This is the
+       measurement that says whether that is true — reported whichever way it
+       comes out. ]
+  [= $g1 [$time:monotonic-now]]
+  [= $_g1 [?for [in $r [$range 1 10]] [yield [$count [$ux:refusals-of $grid]]]]]
+  [= $g2 [$time:monotonic-now]]
+  [= $_g2 [?for [in $r [$range 1 10]] [yield [$count [$ux:err-refusals $grid]]]]]
+  [= $g3 [$time:monotonic-now]]
+  [= $_g3 [?for [in $r [$range 1 10]] [yield [$count [$ux:address-collisions $grid [$ctx]]]]]]
+  [= $g4 [$time:monotonic-now]]
+  [= $_g4 [?for [in $r [$range 1 10]] [yield [$count [$ux:dangling-affects $grid [$ctx]]]]]]
+  [= $g5 [$time:monotonic-now]]
+  [; W24 ruling 3a landed the merge: the renderers mint the pairs ONCE and
+     hand them to both address gates. This times the pairs walk alone — the
+     EXACT cost the merge removes from every render — and the two standalone
+     gate entries above keep their own walks (delegating wrappers), so their
+     lines still measure the un-merged shape on the same run. ]
+  [= $gp0 [$time:monotonic-now]]
+  [= $_gp [?for [in $r [$range 1 10]] [yield [$count [$ux:address-pairs $grid [$ctx]]]]]]
+  [= $gp1 [$time:monotonic-now]]
+  [= $_g5 [?for [in $r [$range 1 10]] [= $lw [$web:lower $grid [$ctx]]] [yield [$count $lw]]]]
+  [= $g6 [$time:monotonic-now]]
+  [= $_g6 [?for [in $r [$range 1 10]] [= $lt [$tui:lower $grid [$ctx] {}]] [yield [$count $lt]]]]
+  [= $g7 [$time:monotonic-now]]
+
+  [= $report
+     [bench [?attr "products" [$string [$count $all]]]
+            [?attr "page-size" "24"]
+       [$row "catalogue parse (once per process)" 1 [- $t1 $t0]]
+       [$row "catalogue index (//product)"        1 [- $t2 $t1]]
+       [$row "narrow one category (70 of 1004)"  20 [- $t4 $t3]]
+       [$row "project 24 product cards"          20 [- $t6 $t5]]
+       [$row "web render (lower+serialise+scan)" 10 [- $t8 $t7]]
+       [$row "terminal render (lower+paint)"     10 [- $t9 $t8]]
+       [$row "web readback"                      10 [- $tb $ta]]
+       [$row "terminal readback"                 10 [- $tc $tb]]
+       [$row "  gate: semantic refusals"          10 [- $g2 $g1]]
+       [$row "  gate: err-in-tree"                10 [- $g3 $g2]]
+       [$row "  gate: address collisions"         10 [- $g4 $g3]]
+       [$row "  gate: dangling affects"           10 [- $g5 $g4]]
+       [$row "  address-pairs walk (the 3a merge saves one per render)" 10 [- $gp1 $gp0]]
+       [$row "  web lowering only (no serialise)" 10 [- $g6 $g5]]
+       [$row "  terminal lowering only (no paint)" 10 [- $g7 $g6]]]]
+
+  [= $_w1 [$io:write-file "/tmp/oriel-bench.txt" [$concat [$cx:canonical $report] "\n"]]]
+  [$io:write-line $out [$cx:canonical $report]]]

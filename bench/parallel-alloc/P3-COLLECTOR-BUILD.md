@@ -11,7 +11,7 @@ byte-identical to `-gc none` under thread churn + GC pressure).
 
 ## Substrate
 
-Upstream clone `/Users/ep/git-repos/cx/vlang-v-latest` @ vlang/v `a83aabb`
+Upstream clone `/home/build/git-repos/cx/vlang-v-latest` @ vlang/v `a83aabb`
 (master). The collector lives behind `-gc vgc` (we reuse the `vgc` mode slot; the
 *coordination* has been replaced). Working tree carries two file-disjoint,
 uncommitted efforts, both verified canonical:
@@ -662,7 +662,7 @@ build with `-enable-globals`).
 ## Reproduce
 
 ```
-cd /Users/ep/git-repos/cx/vlang-v-latest
+cd /home/build/git-repos/cx/vlang-v-latest
 ./v2 -gc vgc -prod -o g_churn g_churn.v   # v2 = compiler rebuilt from the working tree
 ./g_churn 100 1 30   # ~7s PASS (190/190 clean with the suspend-settle)
 ./g_churn 200 1 50   # PASS (was rc=142 timeout); 100 2 40, min_wg 0 60 likewise

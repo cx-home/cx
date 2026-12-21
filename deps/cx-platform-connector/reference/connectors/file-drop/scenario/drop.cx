@@ -1,0 +1,78 @@
+# reference/connectors/file-drop/scenario/drop.cx — THE FILE DROP, end to end
+# in ONE process (reference/connectors/README.md §2.4, §5.1, §5.2; connector.md
+# §3.13, §3.14; sync.md §3.2; RULED: 1430-f, 1430-e; cx-private#1814 §8, #1471).
+#
+# ONE PROCESS, because the mocks are the protocol modules' IN-PROCESS test
+# servers: both boot here on 127.0.0.1, on ports they pick, over the same
+# seeded drop (mock/drop-host.cx), and die with this process. Then:
+#   1. the listing walked through EACH gateway — two directory pages of two
+#      and one entries, the last entry name the continuation (§3.13.2);
+#   2. one file fetched over sftp and its CSV parsed by the feature's `apply`
+#      (cx-stdlib/csv; the kit moves octets and never reads them);
+#   3. two capture runs of the sftp source (an unfiltered content poll with
+#      deletes=observable): run one creates the three files; the partner then
+#      takes orders-3.csv out of the drop; run two suppresses the two that
+#      stayed and emits ONE delete (sync.md §3.2 shape (b), sync-gap1814-044);
+#   4. a fetch whose path climbs out of the root, refused at plan (CXER6705,
+#      the module's code re-raised unchanged, §3.13.3);
+#   5. the audit read back: one [outbound] per call, its subject the host and
+#      the path, and no record carrying a byte of any file (§3.13.4, I-5).
+# The transcript prints counts, names, codes and the subjects — never a port,
+# a key, a fingerprint or an instant a clock wrote (README §5.2).
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/sftp']
+[?lib 'cx-platform/ftp']
+[?lib 'cx-platform/audit']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib '../mock/drop-host.cx' as=dh]
+[?lib '../file-drop.cx' as=fd]
+
+[?def pages-of scope=private pure [returns element] ($gw::string $w)
+  [?match $w
+    [case [err @code=$code] [walk gateway=$gw refused=[$string $code]]]
+    [else [walk gateway=$gw pages=[$count $w]
+                entries=[$count [?for [in $o $w] [in $e $o//entry] [yield $e]]]
+                names=[$str-join [?to-sequence [?for [in $o $w] [in $e $o//entry] [yield [$string $e@name]]]] ' ']]]]]
+
+[?def run-of scope=private pure [returns element] ($r)
+  [?match $r
+    [case [err @code=$code] [capture refused=[$string $code]]]
+    [else [capture run=[$string $r@id] status=$r@status pages=$r@pages records=$r@records suppressed=$r@suppressed
+            [?splice [?for [in $k $r/counts] [yield $k]]]]]]]
+
+[?let [= $cert [$io:read-file './var/drop-cert.pem']]
+      [= $key [$io:read-file './var/drop-key.pem']]
+      [= $s1 [$sftp:test-server [$dh:sftp-tree]]]
+      [= $f1 [$ftp:test-server [$dh:ftp-tree $cert $key]]]
+      [= $h [$dh:host '..' './var' $s1 $f1 'mem://file-drop-scenario']]
+      [= $o {transport: {tls: {ca: $cert server-name: 'localhost'}}}]
+      [= $w1 [$fd:apply 'file-drop/list-drop' [do 'file-drop/list-drop'] $h $o]]
+      [= $w2 [$fd:apply 'file-drop/list-drop-ftp' [do 'file-drop/list-drop-ftp'] $h $o]]
+      [= $g1 [$fd:apply 'file-drop/fetch-drop' [do 'file-drop/fetch-drop' [path 'in/orders-1.csv']] $h $o]]
+      [= $sy [$sync:open $h 'file-drop/drop-sftp/list-drop' {stream: 'file-drop/drop'}]]
+      [= $r1 [$sync:run $sy]]
+      [= $gone [$dh:remove $s1 'in/orders-3.csv']]
+      [= $r2 [$sync:run $sy]]
+      [= $cl [$sync:close $sy]]
+      [= $esc [?match [$fd:apply 'file-drop/fetch-drop' [do 'file-drop/fetch-drop' [path 'in/../../etc/passwd']] $h $o]
+                [case [err @code=$code] [$string $code]] [else 'none']]]
+      [= $q [$audit:query {module: 'connector'}]]
+      [= $recs [?to-sequence [?for [in $a $q/audit] [yield $a]]]]
+      [= $gets [?to-sequence [?for [in $a $recs] [in $d $a/detail/outbound/*] [where [= $d@op :get]] [yield $a]]]]
+      [= $leak [$str:contains [$cx:canonical [?element "records" [?splice $recs]]] 'o-1,41.00']]
+      [= $st1 [$sftp:test-server-stop $s1]]
+      [= $st2 [$ftp:test-server-stop $f1]]
+  [file-drop
+    [servers sftp=[$present $s1@port] ftp=[$present $f1@port]]
+    [$pages-of 'drop-sftp' $w1]
+    [$pages-of 'drop-ftp' $w2]
+    [?match $g1
+      [case [err @code=$code] [fetch refused=[$string $code]]]
+      [else [fetch path=[$string $g1@path] bytes=$g1@bytes rows=$g1@rows]]]
+    [$run-of $r1]
+    [partner removed=[?match $gone [case [err @code=$code] [$string $code]] [else 'in/orders-3.csv']]]
+    [$run-of $r2]
+    [escape code=$esc]
+    [audit records-carry-content=$leak
+      [?splice [?for [in $a $gets] [yield [get subject=[$string $a@subject]]]]]]]]

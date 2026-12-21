@@ -1,0 +1,32 @@
+# The security property, ASSERTED rather than merely displayed.
+#
+# The transcript beside this file shows the projected responses; a reader can
+# see that none of them carries `password`. Seeing is not asserting, so this
+# program searches the emitted bytes of every projected surface for the
+# attribute name and answers an `[err …]` if any of them carries it. Run it
+# and read the exit code: 0 means the credential left no response.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def leaks ($label $json)
+  [?if [$strings:contains $json 'password']
+    [then [err code='cx-err:CXER0100'
+           message=[?str "{$label}: a projected response carries `password`"]]]
+    [else [clean surface=$label]]]]
+
+[?let
+  [= $patch [$json:parse '{"schemas":["urn:ietf:params:scim:api:messages:2.0:PatchOp"],"Operations":[{"op":"replace","path":"password","value":"s3cret-from-the-directory"}]}']]
+  [= $a [$scim:apply-patch [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"2819c223","userName":"bjensen"}'] $patch]]
+  [= $b [$scim:apply-patch [$json:parse '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"9f3a1b","userName":"jsmith"}'] $patch]]
+
+  [no-leak
+    # The check is proven LIVE before it is trusted: the UNPROJECTED echo
+    # must fail it. A `[$present]` over that answer's `@code` is the whole
+    # proof that the five `[clean …]` rows below are not vacuous.
+    [check-is-live unprojected-echo-is-caught=[$present [$leaks 'unprojected' [$json:emit $a]]@code]]
+    [$leaks 'default-set'          [$json:emit [$scim:project $a {}]]]
+    [$leaks 'asked-for-by-name'    [$json:emit [$scim:project $a {attributes: ('userName', 'password')}]]]
+    [$leaks 'excluded-id'          [$json:emit [$scim:project $a {excluded-attributes: ('id')}]]]
+    [$leaks 'sub-attribute-select' [$json:emit [$scim:project $a {attributes: ('name.givenName')}]]]
+    [$leaks 'list-response-page'   [$json:emit [$scim:list-response ($a, $b) {}]]]]]

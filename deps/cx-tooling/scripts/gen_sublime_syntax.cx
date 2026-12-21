@@ -1,0 +1,107 @@
+# scripts/gen_sublime_syntax.cx — tooling/syntax/cx.sublime-syntax, GENERATED
+# from the one canonical grammar, tooling/vscode/syntaxes/cx.tmLanguage.json
+# (cx-tooling#2). bat and delta (lazygit's diff pager) read .sublime-syntax
+# only; a second grammar written by hand would drift from the first the day
+# one of them learns a directive, so this one is never written by hand: every
+# TextMate rule maps to its sublime-syntax counterpart —
+#   {match, name, captures}            -> - match / scope / captures
+#   {begin, end, name, contentName, …} -> - match: BEGIN … push: [meta_scope,
+#                                         meta_content_scope, the END match
+#                                         (tried first, as TextMate does) with
+#                                         pop: true, then the rule's patterns]
+#   {include: '#x' | '$self'}          -> - include: x | main
+#   {patterns: […]} alone              -> its patterns, inline
+# so every scope the tmLanguage names is the sublime grammar's too, and both
+# read the same keyword and directive lists. `make check-sublime-syntax`
+# regenerates and compares byte for byte; `make sync-sublime-syntax` writes.
+#
+#   cx --allow-read --allow-write scripts/gen_sublime_syntax.cx [--check]
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/json'    as=json]
+[?lib 'cx-stdlib/map'     as=map]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?const SRC "tooling/vscode/syntaxes/cx.tmLanguage.json"]
+[?const DST "tooling/syntax/cx.sublime-syntax"]
+
+[?def has scope=private pure ($m $k::string) [$map:contains $m $k]]
+[?def str scope=private pure ($m $k::string) [$string [$map:get $m $k]]]
+[?def q scope=private pure ($s) [$concat "'" [$strings:replace [$string $s] "'" "''"] "'"]]
+[?def flat scope=private pure ($ss) [?for [in $s $ss] [in $x $s] [yield $x]]]
+
+# captures -> `captures:` with one `N: scope` row per named group, in group order
+[?def capture-rows scope=private pure ($c $ind::string)
+  [?let [= $ks [?for [in $k [$map:keys $c]] [where [$has [$map:get $c $k] "name"]] [yield [$string $k]]]]
+        [= $sorted [?for [in $n [$range 0 99]] [in $k $ks] [where [= $k [$string $n]]] [yield $k]]]
+    [?if [= [$count $sorted] 0] [then ()]
+      [else [$flat (([$concat $ind "captures:"],),
+                    [?for [in $k $sorted] [yield [$concat $ind "  " $k ": " [$q [$str [$map:get $c $k] "name"]]]]])]]]]]
+
+[?def include-of scope=private pure ($i::string)
+  [?if [or [= $i "$self"] [= $i "$base"]] [then "main"]
+    [else [?if [$strings:starts-with $i "#"] [then [$strings:slice $i 2 [$strings:length $i]]]
+      [else [$concat "scope:" $i]]]]]]
+
+# rules — one TextMate pattern list as sublime-syntax list items at $ind
+[?def rules scope=private pure ($pats $ind::string)
+  [$flat [?for [in $p $pats] [yield [$rule $p $ind]]]]]
+
+[?def rule scope=private pure ($p $ind::string)
+  [?if [$has $p "include"] [then ([$concat $ind "- include: " [$q [$include-of [$str $p "include"]]]],)]
+  [else [?if [$has $p "match"]
+    [then [$flat (([$concat $ind "- match: " [$q [$str $p "match"]]],),
+                  [?if [$has $p "name"] [then ([$concat $ind "  scope: " [$q [$str $p "name"]]],)] [else ()]],
+                  [?if [$has $p "captures"] [then [$capture-rows [$map:get $p "captures"] [$concat $ind "  "]]] [else ()]])]]
+  [else [?if [$has $p "begin"]
+    [then [?let [= $in [$concat $ind "    "]]
+                [= $bc [?if [$has $p "beginCaptures"] [then [$map:get $p "beginCaptures"]]
+                         [else [?if [$has $p "captures"] [then [$map:get $p "captures"]] [else ()]]]]]
+                [= $ec [?if [$has $p "endCaptures"] [then [$map:get $p "endCaptures"]]
+                         [else [?if [$has $p "captures"] [then [$map:get $p "captures"]] [else ()]]]]]
+      [$flat (([$concat $ind "- match: " [$q [$str $p "begin"]]],),
+              [?if [$exists $bc] [then [$capture-rows $bc [$concat $ind "  "]]] [else ()]],
+              ([$concat $ind "  push:"],),
+              [?if [$has $p "name"] [then ([$concat $in "- meta_scope: " [$q [$str $p "name"]]],)] [else ()]],
+              [?if [$has $p "contentName"] [then ([$concat $in "- meta_content_scope: " [$q [$str $p "contentName"]]],)] [else ()]],
+              ([$concat $in "- match: " [$q [$str $p "end"]]],),
+              [?if [$exists $ec] [then [$capture-rows $ec [$concat $in "  "]]] [else ()]],
+              ([$concat $in "  pop: true"],),
+              [?if [$has $p "patterns"] [then [$rules [$map:get $p "patterns"] $in]] [else ()]])]]]
+  [else [?if [$has $p "patterns"] [then [$rules [$map:get $p "patterns"] $ind]]
+  [else ()]]]]]]]]]
+
+[?def context scope=private pure ($name::string $body)
+  [?let [= $ls [?if [or [$has $body "match"] [$has $body "begin"] [$has $body "include"]]
+                 [then [$rule $body "    "]]
+                 [else [?if [$has $body "patterns"] [then [$rules [$map:get $body "patterns"] "    "]] [else ()]]]]]
+    [?if [= [$count $ls] 0] [then ([$concat "  " $name ": []"],)]
+      [else [$flat (([$concat "  " $name ":"],), $ls)]]]]]
+
+[?def generate scope=private impure ()
+  [?let [= $g [$json:parse [$io:read-file SRC]]]
+        [= $repo [$map:get $g "repository"]]
+        [= $names [?for [in $k [$map:keys $repo]] [yield [$string $k]]]]
+        [= $lines [$flat (
+           ("%YAML 1.2", "---",
+            "# GENERATED by scripts/gen_sublime_syntax.cx from tooling/vscode/syntaxes/cx.tmLanguage.json",
+            "# — never edit by hand: `make sync-sublime-syntax` rewrites it, `make check` fails on drift",
+            "# (cx-tooling#2). For bat, delta and lazygit: see tooling/HIGHLIGHTING.md.",
+            [$concat "name: " [$q [$str $g "name"]]],
+            [$concat "file_extensions: [" [$strings:join [?for [in $e [$map:get $g "fileTypes"]] [yield [$string $e]]] ", "] "]"],
+            [$concat "scope: " [$q [$str $g "scopeName"]]],
+            "contexts:"),
+           [$context "main" {patterns: [$map:get $g "patterns"]}],
+           [$flat [?for [in $n $names] [yield [$context $n [$map:get $repo $n]]]]])]]
+    [$concat [$strings:join $lines "\n"] "\n"]]]
+
+[?let [= $out [$generate]]
+      [= $check [> [$count [?for [in $a [$env:argv]] [where [= [$string $a] "--check"]] [yield $a]]] 0]]
+  [?if $check
+    [then [?if [and [$io:exists DST] [= [$io:read-file DST] $out]]
+      [then [?let [= $_ [$io:write-line [$env:stdout] [$concat "check-sublime-syntax: OK — " DST " is the generation of " SRC]]] [$env:exit 0]]]
+      [else [?let [= $_ [$io:write-line [$env:stdout] [$concat "check-sublime-syntax: " DST " has drifted from " SRC " — run 'make sync-sublime-syntax'"]]] [$env:exit 1]]]]]
+    [else [?let [= $_w [$io:write-file DST $out]]
+                [= $_ [$io:write-line [$env:stdout] [$concat "sync-sublime-syntax: " DST " written from " SRC]]]
+      [$env:exit 0]]]]]

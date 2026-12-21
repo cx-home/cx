@@ -30,7 +30,21 @@
 [?const CMD 'deps/cx-core-code/vcx/cmd']
 
 [?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
-[?def run scope=private impure [returns element] ($argv) [$process:run $argv timeout-ms=120000]]
+# no-jobserver (as scripts/tree_lock.cx): the make runs below get MAKEFLAGS / MFLAGS without the jobserver and -j words.
+# A child cx starts holds fds 0-2 only, so under the gate's parallel make an inherited --jobserver-fds names numbers that,
+# in the child make, are closed or are some other file (cx-private#2076: 'a run of make sync-cmd-split exited non-zero').
+[?def no-jobserver scope=private pure ($v)
+  [$strings:join [?to-sequence [?for [in $w [$strings:split-whitespace $v]]
+                                 [where [not [or [$strings:starts-with $w '--jobserver-'] [= $w '-j']
+                                                 [and [$strings:starts-with $w '-j'] [> [$strings:length $w] 2]
+                                                      [not [= [?else [$strings:to-int [$strings:slice $w 3 [$strings:length $w]]] -1] -1]]]]]]
+                                 [yield $w]]] ' ']]
+[?def run scope=private impure [returns element] ($argv)
+  [?let [= $mf [$no-jobserver [$env:var-or-default 'MAKEFLAGS' '']]]
+        [= $mff [$no-jobserver [$env:var-or-default 'MFLAGS' '']]]
+    [$process:run $argv env=[map MAKEFLAGS=$mf MFLAGS=$mff] timeout-ms=120000]]]
+# why — one make run's exit code and the tail of its stderr, so a red names its run and its cause.
+[?def why scope=private pure ($n $r) [$concat $n ' rc ' [$string $r@exit-code] ': ' [$strings:trim [$string $r@stderr]]]]
 [?def out scope=private pure [returns string] ($r) [$strings:trim [$string $r@stdout]]]
 
 [?if [not [$io:is-directory CMD]]
@@ -63,7 +77,7 @@
                    [yield $f]]]]
     [= $bad [?to-sequence [?concat
       [?if [and [= [$string $m1@exit-code] '0'] [= [$string $m2@exit-code] '0'] [= [$string $m3@exit-code] '0']] [then ()]
-        [else ('a run of make sync-cmd-split exited non-zero')]]
+        [else ([$concat 'a run of make sync-cmd-split exited non-zero (' [$why 'run 1' $m1] '; ' [$why 'run 2' $m2] '; ' [$why 'run 3' $m3] ')'])]]
       [?if $stale-left [then ('the planted stale link survived a run: a link to a stay-file the tree does not have must be removed')] [else ()]]
       [?if [= $newer ''] [then ()]
         [else ([$concat 'the third run, over links already right, touched ' $dir ' (find -newer: ' [$strings:replace $newer "\n" ' '] ') — every build relinks'])]]

@@ -1,0 +1,161 @@
+[test-suite name=graphql-catalog
+  [doc [#
+Acceptance fixtures for the graphql-catalog reference connector — "requirements
+are the tests" (reference/connectors/README.md §2.6, §5.3; connector.md §3.11;
+RULED: 1430-f, 1430-c).
+
+Every case reads the PACKAGE's own files from the repository root, which is
+the working directory both graders pin: the feature document, the operation
+document the gateway names (catalog.graphql) and the shipped schema
+(catalog.sdl). So a case graded here is a claim about THIS package, not about
+a restated copy of it. The recorded envelopes are the in-tree mock's
+(mock/catalog.cx) byte for byte.
+
+  001  the connection walk, through the package's own gateway and verb: page
+       one continues on its endCursor as the operation's after= variable,
+       page two stops :absent where hasNextPage is false
+  002  an endpoint that hands back the cursor it was given stops :cycle
+  003  a 200 carrying an errors array is a FAILURE and not a value, by its
+       extensions.code, the 200 kept beside the classification
+  004  introspection is bounded by §8's schema bounds, in this kind's units
+  005  the record names the operation first-class, in the subject= beside the
+       endpoint and in the [graphql] detail, and carries no query text and
+       no variables
+  006  effect= is CHECKED against the operation's kind: an observe verb over
+       the package's mutation is refused at plan
+  007  the shipped SDL ingested: a verb per root field, the connection a
+       [paginate style=connection], and the three TODOs it cannot state
+  #]]
+
+  [case id=graphql-catalog-001-connection-walk packs=io level=core ring=1 grant='read'
+   [tags graphql-catalog connector graphql connection walk 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/graphql-catalog/graphql-catalog.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-products']] [yield $x]]]]
+      [= $c [$connector:plan $g $v [binding base-url='http://127.0.0.1:8831' document=[$io:read-file './reference/connectors/graphql-catalog/catalog.graphql']]
+               [do 'graphql-catalog/list-products']]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $s0 [$connector:walk-begin $p $c]]
+      [= $s1 [$connector:walk-step $p $s0 [response status=200 [body '{"data":{"products":{"edges":[{"cursor":"c1","node":{"id":"p-1","name":"Anvil","price":1200}},{"cursor":"c2","node":{"id":"p-2","name":"Rope","price":450}}],"pageInfo":{"hasNextPage":true,"endCursor":"c2"}}}}']]]]
+      [= $w1 [$first [?for [in $x $s1/walk-state] [yield $x]]]]
+      [= $s2 [$connector:walk-step $p $w1 [response status=200 [body '{"data":{"products":{"edges":[{"cursor":"c3","node":{"id":"p-3","name":"Bolt","price":95}},{"cursor":"c4","node":{"id":"p-4","name":"Nut","price":30}}],"pageInfo":{"hasNextPage":false,"endCursor":"c4"}}}}']]]]
+  [walk [first $s1@action [?splice [?for [in $k $s1/walk-state/call] [yield [$string $k@after]]]] [?splice [?for [in $k $s1/walk-state/call] [yield [$string $k@vars]]]]]
+        [second $s2@action $s2@reason]]]
+#]]
+   [out-text [#
+[walk [first :continue 'c2' '{"after":"c2","first":2}'] [second :stop :absent]]
+#]]
+  ]
+
+  [case id=graphql-catalog-002-cycle packs=io level=core ring=1 grant='read'
+   [tags graphql-catalog connector graphql connection cycle attack 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/graphql-catalog/graphql-catalog.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-products']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $stuck [response status=200 [body '{"data":{"products":{"edges":[{"cursor":"c2","node":{"id":"p-2","name":"Rope","price":450}}],"pageInfo":{"hasNextPage":true,"endCursor":"c2"}}}}']]]
+      [= $s0 [$connector:walk-begin $p [call op=Products endpoint='http://127.0.0.1:8831/graphql']]]
+      [= $s1 [$connector:walk-step $p $s0 $stuck]]
+      [= $s2 [$connector:walk-step $p [$first [?for [in $x $s1/walk-state] [yield $x]]] $stuck]]
+  [cycle [first $s1@action] [again $s2@action $s2@reason] [code [$string [$first [?for [in $e $s2/err] [yield $e]]]@code]]]]
+#]]
+   [out-text [#
+[cycle [first :continue] [again :stop :cycle] [code cx-err:CXER6303]]
+#]]
+  ]
+
+  [case id=graphql-catalog-003-a-200-carrying-errors-is-a-failure level=core ring=1 packs=time
+   [tags graphql-catalog connector graphql classify errors 200 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/time']
+[?let [= $e [$connector:classify
+              [response status=200 [body '{"data":null,"errors":[{"message":"Cannot query field colour on type Product","extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}]}']]
+              [$time:datetime 2026 9 14 10 0 0] {kind: 'graphql'}]]
+  [failure [$string $e@code] $e@retryable $e@status]]
+#]]
+   [out-text [#
+[failure 'cx-err:CXER6307' false 200]
+#]]
+  ]
+
+  [case id=graphql-catalog-004-introspection-is-bounded level=core ring=1
+   [tags graphql-catalog connector graphql introspection schema bound attack 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[$connector:schema-of
+  [response status=200 [body '{"data":{"__schema":{"queryType":{"name":"Query"},"types":[{"kind":"OBJECT","name":"Query","fields":[{"name":"products","args":[],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"kind":"OBJECT","name":"Product"}}}}}}}]}]}}}']]
+  {kind: 'graphql', max-schema-depth: 3}]
+#]]
+   [out-err [#
+cx-err:CXER6316
+#]]
+  ]
+
+  [case id=graphql-catalog-005-the-record-names-the-operation packs=io level=core ring=1 grant='read'
+   [tags graphql-catalog connector graphql audit operation subject i5 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/graphql-catalog/graphql-catalog.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'add-product']] [yield $x]]]]
+      [= $c [$connector:plan $g $v [binding base-url='http://127.0.0.1:8831' document=[$io:read-file './reference/connectors/graphql-catalog/catalog.graphql']]
+               [do 'graphql-catalog/add-product' [name 'Hammer']]]]
+      [= $a [$connector:audit-record $c [response status=200 [body '{"data":{"addProduct":{"id":"p-9","name":"Hammer"}}}']]
+              {kind: 'graphql', gateway: 'catalog', verb: 'add-product', attempts: 1, tenant: 'tenant-north'}]]
+      [= $text [$cx:serialize $a]]
+  [audit [subject [$string $a@subject]]
+         [operation [$string [$first [?for [in $x $a//graphql] [yield $x]]]@operation] [$first [?for [in $x $a//graphql] [yield $x]]]@kind]
+         [query-absent [not [$str-contains $text 'mutation AddProduct']]]
+         [value-absent [not [$str-contains $text 'Hammer']]]]]
+#]]
+   [out-text [#
+[audit [subject http://127.0.0.1:8831/graphql#AddProduct] [operation 'AddProduct' :mutation] [query-absent true] [value-absent true]]
+#]]
+  ]
+
+  [case id=graphql-catalog-006-effect-is-checked-against-the-operation packs=io level=core ring=1 grant='read'
+   [tags graphql-catalog connector graphql effect mutation observe CXER6300 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/graphql-catalog/graphql-catalog.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+  [$connector:plan $g [verb name=sneaky-add via=catalog effect=observe operation=AddProduct [summary 'a write dressed as a read']]
+    [binding base-url='http://127.0.0.1:8831' document=[$io:read-file './reference/connectors/graphql-catalog/catalog.graphql']]
+    [do 'graphql-catalog/sneaky-add' [name 'Hammer']]]]
+#]]
+   [out-err [#
+cx-err:CXER6300
+#]]
+  ]
+
+  [case id=graphql-catalog-007-the-sdl-ingest packs=io level=core ring=1 grant='read'
+   [tags graphql-catalog connector graphql ingest sdl todo idempotency 1430-f 1430-g]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $p [$connector:ingest [sdl [$io:read-file './reference/connectors/graphql-catalog/catalog.sdl']] {kind: 'graphql', name: 'catalog'}]]
+  [ingest [verbs [?splice [?for [in $v $p/feature/verbs/verb] [yield [$string $v@name]]]]]
+          [style [$string [$first [?for [in $x $p/feature//paginate] [yield $x]]]@style]]
+          [todos [?splice [?for [in $t $p/feature//todo] [yield [$string $t@about]]]]]]]
+#]]
+   [out-text [#
+[ingest [verbs 'products' 'add-product'] [style connection] [todos 'idempotent' 'path' 'cost']]
+#]]
+  ]
+]

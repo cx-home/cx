@@ -1,0 +1,39 @@
+[; reference/connectors/google-workspace/deploy/mock.cx — the network-free
+   lane's deployment: the google-workspace package bound to the in-tree mock on
+   loopback (mock/google.cx, port 8811), owner 2026-10-21 G-2 (a).
+
+   The auth provider row is Google's facts with the mock's URL: scheme
+   jwt-bearer (connector.md §2.5), the token URL the assertion is presented to,
+   and the narrowest scopes the rung needs. The credential is a service
+   account's key file AS ISSUED — a fictional account whose key the scenario
+   generates per run — resolved from the variable GW_KEY_FILE through an `env`
+   provider (the library face is not a served process, secrets.md §9.2 (5));
+   deploy/ci.cx binds the CI project's real file through a `sealed` one. ]
+[deployment name=google-workspace-mock
+ [runtime
+  [secrets
+   [provider name=gw kind=env]]
+  [authz tenant=google-workspace-mock
+   [delegation d-gw-mock [tenant google-workspace-mock] [from [principal gw-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:gw'] [assurance :t1] [signature s]]]
+  [connectors
+   [auth-provider name=google scheme=jwt-bearer token-url='http://127.0.0.1:8811/token'
+     scopes='https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/documents'
+     doc='a service account: an RS256 assertion presented as the grant (RFC 7523 §2.1)']
+   [connector feature=google-workspace
+     [gateway name=sheets base-url='http://127.0.0.1:8811' allow-insecure=true
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]
+       [token skew=60s]
+       [budget max=300 per=1m]]
+     [gateway name=drive base-url='http://127.0.0.1:8811' allow-insecure=true
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]]
+     [gateway name=docs base-url='http://127.0.0.1:8811' allow-insecure=true
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]]
+     [tenant name=ci
+       [credential gateway=sheets handle='handle:gw/GW_KEY_FILE']
+       [credential gateway=drive handle='handle:gw/GW_KEY_FILE']
+       [credential gateway=docs handle='handle:gw/GW_KEY_FILE']]]]]]

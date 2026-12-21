@@ -1,0 +1,1043 @@
+[test-suite name=json ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/json (spec/03-approved/stdlib/json.md §6).
+
+   Each program imports the bundled module via [?lib 'cx-stdlib/json']
+   (resolver MUST be quoted) then calls [$json:fn args]. The LAST expression
+   is the rendered result.
+
+   Rendering contract (code_eval_fixtures_test.v::render_value):
+   - parse* return CXDM values: a JSON object -> CX map rendered {k: v};
+     a JSON array -> CX array rendered [a, b, c]; scalars render bare
+     (42, true, null, 3.14) or single-quoted for strings ('hi').
+   - emit* return a STRING (JSON text). JSON uses double quotes and never
+     single quotes, so the renderer single-quotes the whole result:
+     emit({a: 1}) -> '{"a":1}'. Comparison is whitespace-normalised
+     token-by-token, so pretty output compares by token sequence.
+   - bytes-producing/consuming calls compose through cx-stdlib/bytes so the
+     final result is a deterministic scalar (mirrors the bytes fixtures).
+   - Error fixtures use out-err with the bare CXERNNNN code.
+#]]
+
+ # ── §3.1 parse — strict ──
+
+ [case id=json-001-parse-int level=core
+  [tags json parse scalar int]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse "42"]
+#]]
+  [out-text [#
+42
+#]]
+ ]
+
+ [case id=json-002-parse-true level=core
+  [tags json parse scalar bool]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse "true"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=json-003-parse-null level=core
+  [tags json parse scalar null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse "null"]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=json-004-parse-float level=core
+  [tags json parse scalar float]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse "3.14"]
+#]]
+  [out-text [#
+3.14e0
+#]]
+ ]
+
+ [case id=json-005-parse-string level=core
+  [tags json parse scalar string]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse "\"hi\""]
+#]]
+  [out-text [#
+hi
+#]]
+ ]
+
+ [case id=json-006-parse-array level=core
+  [tags json parse array]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse "[1, 2, 3]"]
+#]]
+  [out-text [#
+[1, 2, 3]
+#]]
+ ]
+
+ [case id=json-007-parse-object-map level=core
+  [tags json parse map object]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse "{\"a\": 1}"]
+#]]
+  [out-text [#
+{a: 1}
+#]]
+ ]
+
+ [case id=json-008-parse-malformed level=core
+  [tags json parse error CXER3100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse "{,}"]
+#]]
+  [out-err [#
+cx-err:CXER3100
+#]]
+ ]
+
+ [case id=json-009-parse-duplicate-key-strict level=core
+  [tags json parse duplicate-key error CXER3106]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse "{\"a\": 1, \"a\": 2}"]
+#]]
+  [out-err [#
+cx-err:CXER3106
+#]]
+ ]
+
+ [case id=json-010-parse-int-out-of-range level=core
+  [tags json parse number bigint gaps-1 issue-1813]
+  [title [#re-pinned by cx-private#1813 §1 (gap-002-json-big-integer): an integer beyond int64 reads as a bigint by default, as cx source reads the numeral — no longer CXER3105#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse "99999999999999999999"]
+#]]
+  [out-text [#
+99999999999999999999
+#]]
+ ]
+
+ [case id=json-010a-parse-float-out-of-range level=core
+  [tags json parse number-out-of-range error CXER3105 issue-1113]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse "{\"y\": 1e400}"]
+#]]
+  [out-err [#
+cx-err:CXER3105
+#]]
+ ]
+
+ # ── §3.1 parse-with-opts ──
+
+ [case id=json-011-parse-with-opts-lenient-trailing-comma level=core
+  [tags json parse-with-opts lenient trailing-comma]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse-with-opts "[1, 2,]" {lenient: true}]
+#]]
+  [out-text [#
+[1, 2]
+#]]
+ ]
+
+ [case id=json-012-parse-with-opts-lenient-duplicate-last-wins level=core
+  [tags json parse-with-opts lenient duplicate-key last-wins]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse-with-opts "{\"a\": 1, \"a\": 2}" {lenient: true}]
+#]]
+  [out-text [#
+{a: 2}
+#]]
+ ]
+
+ [case id=json-013-parse-with-opts-number-mode-string level=core
+  [tags json parse-with-opts number-mode string]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse-with-opts "99999999999999999999" {number-mode: "string"}]
+#]]
+  [out-text [#
+'99999999999999999999'
+#]]
+ ]
+
+ [case id=json-014-parse-with-opts-max-depth-exceeded level=core
+  [tags json parse-with-opts max-depth error CXER3101]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse-with-opts "[[[1]]]" {max-depth: 1}]
+#]]
+  [out-err [#
+cx-err:CXER3101
+#]]
+ ]
+
+ [case id=json-015-parse-with-opts-max-bytes-exceeded level=core
+  [tags json parse-with-opts max-bytes error CXER3102]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse-with-opts "[1, 2, 3]" {max-bytes: 2}]
+#]]
+  [out-err [#
+cx-err:CXER3102
+#]]
+ ]
+
+ # ── §3.1 parse-bytes ──
+
+ [case id=json-016-parse-bytes-utf8 level=core
+  [tags json parse-bytes utf8]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/bytes']
+[$json:parse-bytes [$bytes:from-string-utf8 "42"]]
+#]]
+  [out-text [#
+42
+#]]
+ ]
+
+ [case id=json-017-parse-bytes-utf8-bom-stripped level=core
+  [tags json parse-bytes bom utf8]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/bytes']
+[$json:parse-bytes [$bytes:from-hex "efbbbf3432"]]
+#]]
+  [out-text [#
+42
+#]]
+ ]
+
+ # ── §3.2 emit — canonical ──
+
+ [case id=json-018-emit-int level=core
+  [tags json emit scalar int]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit 42]
+#]]
+  [out-text [#
+'42'
+#]]
+ ]
+
+ [case id=json-019-emit-string level=core
+  [tags json emit scalar string]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit "hi"]
+#]]
+  [out-text [#
+'"hi"'
+#]]
+ ]
+
+ [case id=json-020-emit-bool level=core
+  [tags json emit scalar bool]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit true]
+#]]
+  [out-text [#
+'true'
+#]]
+ ]
+
+ [case id=json-021-emit-null level=core
+  [tags json emit scalar null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit null]
+#]]
+  [out-text [#
+'null'
+#]]
+ ]
+
+ [case id=json-022-emit-array level=core
+  [tags json emit array]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit [1, 2, 3]]
+#]]
+  [out-text [#
+'[1,2,3]'
+#]]
+ ]
+
+ [case id=json-023-emit-canonical-sorts-keys level=core
+  [tags json emit canonical sort-keys map]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit {b: 2, a: 1}]
+#]]
+  [out-text [#
+'{"a":1,"b":2}'
+#]]
+ ]
+
+ # emit on an atom: §4.6 enumerates atom/bytes/date/datetime (and other
+ # non-JSON kinds) as non-JSON-emittable, so canonical emit raises
+ # CXER3103 E_JSON_UNSUPPORTED_VALUE.
+ [case id=json-024-emit-unsupported-value level=core
+  [tags json emit unsupported-value error CXER3103]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit :foo]
+#]]
+  [out-err [#
+cx-err:CXER3103
+#]]
+ ]
+
+ # §2/§4.3 element round-trip via the lossless `named` encoding. §2 pins the
+ # shape {"$tag","$attrs","$children"} mapping map -> JSON object (empty -> {})
+ # and array -> JSON array (empty -> []); §3.2 makes canonical `emit` sort map
+ # keys, fixing the order $attrs < $children < $tag. Fully spec-determined.
+ [case id=json-025-emit-element-named-encoding level=core
+  [tags json emit element named-encoding lossless]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit-with-opts [empty] {lossless: true}]
+#]]
+  [out-text [#
+'{"$tag":"empty","$attrs":{},"$children":[]}'
+#]]
+ ]
+
+ [case id=json-025a-emit-element-semantic-default level=core
+  [tags json emit element semantic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit [server [host x] [port 80]]]
+#]]
+  [out-text [#
+'{"server":{"host":"x","port":80}}'
+#]]
+ ]
+
+ [case id=json-025b-emit-parse-named-roundtrip level=core
+  [tags json emit parse element lossless roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse [$json:emit-with-opts [server [port 80]] {lossless: true}]]
+#]]
+  [out-text [#
+[server [port 80]]
+#]]
+ ]
+
+ # ── §3.2 emit-pretty ──
+
+ [case id=json-026-emit-pretty-object level=core
+  [tags json emit-pretty indent]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit-pretty {a: 1}]
+#]]
+  [out-text [#
+'{\n  "a": 1\n}'
+#]]
+ ]
+
+ [case id=json-027-emit-pretty-preserves-insertion-order level=core
+  [tags json emit-pretty insertion-order]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit-pretty {b: 2, a: 1}]
+#]]
+  [out-text [#
+'{\n  "b": 2,\n  "a": 1\n}'
+#]]
+ ]
+
+ # ── §3.2 emit-with-opts ──
+
+ [case id=json-028-emit-with-opts-indent level=core
+  [tags json emit-with-opts indent]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit-with-opts {a: 1} {indent: 2}]
+#]]
+  [out-text [#
+'{\n  "a": 1\n}'
+#]]
+ ]
+
+ [case id=json-029-emit-with-opts-sort-keys level=core
+  [tags json emit-with-opts sort-keys]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit-with-opts {b: 2, a: 1} {sort-keys: true}]
+#]]
+  [out-text [#
+'{"a":1,"b":2}'
+#]]
+ ]
+
+ # §4.5 ensure-ascii escapes non-ASCII as \uXXXX. U+1234 chosen so the
+ # escape (ሴ) has no hex letters and is case-insensitive.
+ [case id=json-030-emit-with-opts-ensure-ascii level=core
+  [tags json emit-with-opts ensure-ascii unicode]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit-with-opts "ሴ" {ensure-ascii: true}]
+#]]
+  [out-text [#
+'"\\u1234"'
+#]]
+ ]
+
+ [case id=json-031-emit-with-opts-trailing-newline level=core
+  [tags json emit-with-opts trailing-newline length]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:emit-with-opts 1 {trailing-newline: true}]] [$strings:length $r]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ # §4.4 nan-handling="error" raises CXER3104 when the value contains NaN.
+ # non-finite unconstructible from pure CX (finite-only, code.md §6.5);
+ # CXER2103/CXER3104 are FFI-boundary guards — real coverage is a
+ # binding-level NaN-injection test (TODO). [/ 0.0 0.0] raises CXER0101
+ # (division by zero), never yields NaN, so this case cannot exercise
+ # CXER3104 from pure CX.
+ [case id=json-032-emit-with-opts-nan-error level=core gate=skip
+  [tags json emit-with-opts nan-handling error CXER3104]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit-with-opts [/ 0.0 0.0] {nan-handling: "error"}]
+#]]
+  [out-err [#
+cx-err:CXER3104
+#]]
+ ]
+
+ # ── §3.2 emit-bytes ──
+
+ [case id=json-033-emit-bytes-utf8 level=core
+  [tags json emit-bytes utf8]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$json:emit-bytes 42]]
+#]]
+  [out-text [#
+'42'
+#]]
+ ]
+
+ # ── §3.3 streaming ──
+
+ [case id=json-034-parse-stream-jsonl level=core
+  [tags json parse-stream streaming jsonl sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse-stream ("1", "2", "3")]
+#]]
+  [out-text [#
+(1, 2, 3)
+#]]
+ ]
+
+ [case id=json-035-parse-many-whitespace-separated level=core
+  [tags json parse-many streaming sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse-many "1 2 3"]
+#]]
+  [out-text [#
+(1, 2, 3)
+#]]
+ ]
+
+ [case id=json-036-parse-many-concatenated-objects level=core
+  [tags json parse-many streaming object boundary]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse-many "{\"a\": 1} {\"b\": 2}"]
+#]]
+  [out-text [#
+({a: 1}, {b: 2})
+#]]
+ ]
+
+ [case id=json-037-emit-stream-record-count level=core
+  [tags json emit-stream streaming count]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[?let [= $r [$json:emit-stream (1, 2)]] [$count $r]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ # ── §3.4 validation ──
+
+ [case id=json-038-is-valid-true level=core
+  [tags json is-valid predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:is-valid "{\"a\": 1}"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=json-039-is-valid-malformed level=core
+  [tags json is-valid predicate malformed]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:is-valid "{,}"]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=json-040-is-valid-strict-trailing-comma level=core
+  [tags json is-valid predicate strict trailing-comma]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:is-valid "[1, 2,]"]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+ [case id=json-041-encode-canonical-module-scaffold level=core gate=enforced
+  [tags json encode module-system scaffold canonical]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# json:encode = CX canonical form via $format-canonical (NOT JSON); a §12.4.4
+# module re-export scaffold (paired with the private encoder-not-reexported),
+# not part of the json §3 surface — also exercised by conformance/code.cxd.
+[?lib 'cx-stdlib/json']
+[$json:encode {a: 1}]
+#]]
+  [out-text [#
+'{a: 1}'
+#]]
+ ]
+
+ [case id=json-042-all-decimal-exactness level=core gate=enforced
+  [tags json parse-with-opts number-mode all-decimal exactness 17-digit 683]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[?let [= $d [$json:parse-with-opts "0.12345678901234567891" {number-mode: "all-decimal"}]]
+[= $b [$json:parse-with-opts "99999999999999999999" {number-mode: "all-decimal"}]]
+  ($d, [= [+ $d 0.00000000000000000009] 0.12345678901234567900], $b, [= $b [+ 99999999999999999998 1]])]
+#]]
+  [out-text [#
+(0.12345678901234567891, true, 99999999999999999999::decimal, true)
+#]]
+ ]
+
+ # #1114 (audit F12): a comprehension result reaches the emitter as the
+ # evaluator's anonymous sequence carrier (Element name='', equivalent to
+ # `__cx_seq__` throughout eval.v). json:emit must render it as a JSON
+ # array — exactly like a directly-written sequence — never leak the
+ # `__cx_map__` internal representation under an empty-string key.
+ [case id=json-043-emit-comprehension-result level=core gate=enforced
+  [tags json emit sequence comprehension 1114]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit [?for [in $i [$range 0 2]] [yield {id: $i}]]]
+#]]
+  [out-text [#
+'[{"id":0},{"id":1},{"id":2}]'
+#]]
+ ]
+
+ # ── RULED: RP-3 (#1206) — the map CARRIER unification ───────────────────
+ #
+ # A JSON object used to arrive in the evaluator as a `__cx_map__` envelope
+ # Element with one child Element PER FIELD; it is now the `cx.MapNode`
+ # carrier that a `{k: v}` literal and `[?to-map]` already produced. These
+ # fixtures pin the SEAMS that crossing used to sit on: a parsed object read
+ # by `.key`, walked by a path, iterated, matched, modified, and re-emitted.
+ # A JSON key is a STRING by definition (json.md §2), which is what makes the
+ # kind-exact match below a non-match.
+
+ [case id=json-044-rp3-parsed-object-member-read level=core gate=enforced
+  [tags json parse map member rp3 1206]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[?let [= $m [$json:parse "{\"host\":\"localhost\",\"port\":5432}"]] $m.port]
+#]]
+  [out-text [# 5432 #]]
+ ]
+
+ # `/key` addresses ONE level of a map (the #618 navigation contract); a
+ # nested read chains with `.key`. Both surfaces answer identically on a
+ # parsed object and on a `{…}` literal — one carrier, one topology.
+ [case id=json-045-rp3-parsed-object-path-step level=core gate=enforced
+  [tags json parse map path member rp3 1206 618]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[?let [= $m [$json:parse "{\"db\":{\"port\":5432}}"]]
+  ($m/db, $m.db.port, [= $m {db: {port: 5432}}])]
+#]]
+  [out-text [# ({port: 5432}, 5432, true) #]]
+ ]
+
+ [case id=json-046-rp3-parsed-object-round-trip level=core gate=enforced
+  [tags json parse emit map round-trip rp3 1206]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:emit [$json:parse "{\"a\":1,\"b\":[2,3],\"c\":{\"d\":null}}"]]
+#]]
+  [out-text [# '{"a":1,"b":[2,3],"c":{"d":null}}' #]]
+ ]
+
+ [case id=json-047-rp3-parsed-object-match-string-key level=core gate=enforced
+  [tags json parse map match key-kind rp3 1206]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[?match [$json:parse "{\"7\":\"seven\"}"]
+  [case {'7': $v} [str-key $v]]
+  [case {7: $v} [int-key $v]]
+  [else [no-match]]]
+#]]
+  [out-text [# [str-key seven] #]]
+ ]
+
+ [case id=json-048-rp3-parsed-object-equals-literal level=core gate=enforced
+  [tags json parse map equality rp3 1206 927]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+([= [$json:parse "{\"a\":1,\"b\":2}"] {b: 2, a: 1}],
+ [= [$json:parse "{\"7\":1}"] {7: 1}])
+#]]
+  [out-text [# (true, false) #]]
+ ]
+
+ [case id=json-049-rp3-parsed-object-for-each-entry level=core gate=enforced
+  [tags json parse map for comprehension rp3 1206]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/map']
+[?let [= $m [$json:parse "{\"a\":1,\"b\":2}"]] [$map:keys $m]]
+#]]
+  [out-text [# (a, b) #]]
+ ]
+
+ [case id=json-050-rp3-named-encoding-round-trip level=core gate=enforced
+  [tags json parse emit named lossless rp3 1206]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse [$json:emit-with-opts [row id='7' [cell 'v']] {lossless: true}]]
+#]]
+  [out-text [# [row id='7' [cell v]] #]]
+ ]
+ [case id=json-051-a-refused-character-is-named-by-value level=core gate=enforced
+  [tags json parse malformed diagnostic utf8 issue-1547 CXF-3]
+  [meta [#
+note: the refusal used to paste the offending BYTE in as a character, so for a
+note: multi-byte character the [err] VALUE carried a message a cx program
+note: cannot decode — `[$string $e@message]` on it is not valid UTF-8 and
+note: the reading tool CXF-1 asks for reads CXER4008 instead (#1547). An ASCII
+note: character keeps its existing spelling (conversions.cxd pins it).
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse '{"a": —}']
+#]]
+  [out-text [#
+[err code=cx-err:CXER3100 message='E_JSON_MALFORMED: 1:7: unexpected character "—" (U+2014)' at='2:1']
+#]]
+ ]
+
+ # ── SPECINV-1 ──
+ [case id=json-052-parse-stream-element-with-two-values-refused level=core
+  [tags json parse-stream jsonl CXER3100 specinv]
+  [; §3.3: each input element is exactly one complete JSON value; two values
+     in one element are not split by the reader. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse-stream ("{\"a\":1}", "{\"b\":2} {\"c\":3}")]
+#]]
+  [out-err [#
+cx-err:CXER3100
+#]]
+ ]
+ [case id=json-053-parse-stream-element-with-a-partial-value-refused level=core
+  [tags json parse-stream jsonl CXER3100 specinv]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse-stream ("{\"a\":1}", "{\"b\":")]
+#]]
+  [out-err [#
+cx-err:CXER3100
+#]]
+ ]
+ # ── cx-private#1812 gap-172: the options key set is closed ──
+ [case id=json-054-unknown-option-key-refused level=core
+  [tags json options unknown-key 1812 gap-172]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[$json:parse-with-opts "[1, 2]" {lenient: true, nonsense: 1}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=json-opts-scalar-refused-gaps level=core
+  [tags json options not-a-map 1812 gap-172 refute-1]
+  [title [#cx-private#1812 gap-172 (REFUTE-1): a scalar where the options map goes is refused, never ignored#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+[?match [$json:emit-with-opts 1 "zzz"] [case [err$e] ($e@code, [$contains $e@message 'must be a map'])] [else :ignored]]
+#]]
+  [out-text [#
+('cx-err:CXER0100', true)
+#]]
+ ]
+
+ # ── cx-private#1813 §1 (GAPS-1): an integer beyond int64 reads as a bigint by default ──
+ [case id=json-055-gap-002-json-big-integer level=core
+  [tags json parse number bigint gaps-1 issue-1813]
+  [title [#letter #1813 §1 (gap-002-json-big-integer): json:parse reads an integer beyond int64 exactly, as a bigint, not a refusal#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json' as=j]
+[$j:parse '[1, 18446744073709551615]']
+#]]
+  [out-text [#
+[1, 18446744073709551615]
+#]]
+ ]
+
+ [case id=json-056-bigint-is-exact-and-int64-edges-stay-int level=core
+  [tags json parse number bigint int64-edge gaps-1 issue-1813]
+  [title [#letter #1813 §1 (gap-002-json-big-integer): the int64 edges stay int, one past either edge is a bigint, and a parsed bigint is exact in arithmetic#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json' as=j]
+([$j:parse '[9223372036854775807, -9223372036854775808, 9223372036854775808, -9223372036854775809]'],
+ [+ [$j:parse '18446744073709551615'] 1])
+#]]
+  [out-text [#
+([9223372036854775807, -9223372036854775808, 9223372036854775808, -9223372036854775809], 18446744073709551616)
+#]]
+ ]
+
+ [case id=json-057-bigint-emits-as-a-bare-numeral level=core
+  [tags json emit number bigint round-trip gaps-1 issue-1813]
+  [title [#letter #1813 §1 (gap-002-json-big-integer): json:emit writes a bigint back as the bare JSON numeral, so parse and emit round-trip#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json' as=j]
+[$j:emit [$j:parse '[1, 18446744073709551615, -99999999999999999999]']]
+#]]
+  [out-text [#
+'[1,18446744073709551615,-99999999999999999999]'
+#]]
+ ]
+
+ [case id=json-058-fraction-out-of-float-range-still-refused level=core
+  [tags json parse number out-of-range error CXER3105 gaps-1 issue-1813]
+  [title [#letter #1813 §1 (gap-002-json-big-integer): the default's refusal stays only where it still applies — a fraction or exponent outside the finite float range#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json' as=j]
+[$j:parse '[1, -1.5e400]']
+#]]
+  [out-err [#
+cx-err:CXER3105
+#]]
+ ]
+ [case id=json-opts-element-spellings-refused-1816 level=core
+  [tags json options not-a-map element map-element 1816 refute-1]
+  [title [#cx-private#1816 item 2: json reads its options as a {…} map only — a [map …] element and any other element where the options go are refused by name, never ignored#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json']
+([?match [$json:emit-with-opts {a: (1)} [map indent=2]] [case [err$e] ($e@code, [$contains $e@message '{key: value}'])] [else :ignored]],
+ [?match [$json:emit-with-opts 1 [opts zzz=1]] [case [err$e] ($e@code, [$contains $e@message 'must be a map'])] [else :ignored]])
+#]]
+  [out-text [#
+(('cx-err:CXER0100', true), ('cx-err:CXER0100', true))
+#]]
+ ]
+ # ── cx-private#1868: JSONTestSuite (nst/JSONTestSuite 1ef36fa01286) classes ──
+
+ [case id=json-gap-286-number-grammar level=core
+  [tags json parse number rfc8259 jsontestsuite issue-1868]
+  [title [#cx-private#1868 §1: a number is RFC 8259 §6's grammar in both modes — a leading zero, a point or exponent marker with no digit after it, and a missing integer part refuse CXER3100 (they were read as numbers at exit 0); the grammar's own numbers still read#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json' as=json]
+([?for-array [in $t ('[-01]', '[012]', '[1.]', '[-2.]', '[2.e3]', '[0.e1]', '[-.123]', '[0e]', '[0E+]', '[1.0e-]', '[0.3e]', '[9.e+]')]
+   [where [?match [$json:parse $t] [case [err$e] [!= $e@code 'cx-err:CXER3100']] [else true]]] [yield $t]],
+ [?match [$json:parse-with-opts '[012]' {lenient: true}] [case [err$e] $e@code] [else :accepted]],
+ [$json:is-valid '[1.]'],
+ [$json:parse '[0, -0, 10, 0.5, -1.5e+3, 1E2, 2e-1]'])
+#]]
+  [out-text [#
+([], 'cx-err:CXER3100', false, [0, 0, 10, 5.0e-1, -1.5e3, 1.0e2, 2.0e-1])
+#]]
+ ]
+ [case id=json-gap-287-unescaped-control-characters level=core
+  [tags json parse string control-character rfc8259 jsontestsuite issue-1868]
+  [title [#cx-private#1868 §2: a raw U+0000..U+001F inside a string refuses CXER3100 (RFC 8259 §7) by parse, parse-bytes and is-valid, in lenient mode too; the escaped spellings read#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/bytes' as=bytes]
+([?for-array [in $t ('["new\nline"]', '["\t"]', '["a\u001F"]', '{"k\tk":1}')]
+   [yield ([?match [$json:parse $t] [case [err$e] $e@code] [else :accepted]],
+           [?match [$json:parse-bytes [$bytes:from-string-utf8 $t]] [case [err$e] $e@code] [else :accepted]],
+           [$json:is-valid $t],
+           [?match [$json:parse-with-opts $t {lenient: true}] [case [err$e] $e@code] [else :accepted]])]],
+ [$json:parse '["new\\nline\\t\\u001f"]'])
+#]]
+  [out-text [#
+([('cx-err:CXER3100', 'cx-err:CXER3100', false, 'cx-err:CXER3100'), ('cx-err:CXER3100', 'cx-err:CXER3100', false, 'cx-err:CXER3100'), ('cx-err:CXER3100', 'cx-err:CXER3100', false, 'cx-err:CXER3100'), ('cx-err:CXER3100', 'cx-err:CXER3100', false, 'cx-err:CXER3100')], ['new\nline\t\u001f'])
+#]]
+ ]
+ [case id=json-gap-288-repeated-name-stays-refused level=core
+  [tags json parse duplicate-key CXER3106 jsontestsuite issue-1868 ruling]
+  [title [#cx-private#1868 §3, ruled (b): strict parse keeps refusing a repeated object name (json.md §4.2: RFC 8259 §4 allows the refusal, RFC 7493 §2.3 requires unique names, last-wins is a parser differential); lenient reads last-wins; JSONTestSuite's y_object_duplicated_key* are a declared departure (json.md §6)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json' as=json]
+([?match [$json:parse '{"a":"b","a":"c"}'] [case [err$e] $e@code] [else :accepted]],
+ [$json:is-valid '{"a":"b","a":"b"}'],
+ [$json:parse-with-opts '{"a":"b","a":"c"}' {lenient: true}])
+#]]
+  [out-text [#
+('cx-err:CXER3106', false, {a: c})
+#]]
+ ]
+ [case id=json-gap-289-lone-low-surrogate level=core
+  [tags json parse string surrogate utf-8 jsontestsuite issue-1868]
+  [title [#cx-private#1868 §4: a lone low-surrogate escape refuses CXER3100 `unpaired surrogate`, as a lone high one does — in a value and in a name; no cx string holds bytes that are not UTF-8; a pair still reads#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json' as=json]
+([?for-array [in $t ('["\\uDFAA"]', '["\\uDd1e\\uD834"]', '{"\\uDFAA":0}', '["\\uD834"]')]
+   [yield ([?match [$json:parse $t] [case [err$e] ($e@code, [$contains $e@message 'unpaired surrogate'])] [else :accepted]], [$json:is-valid $t])]],
+ [$json:parse '["\\uD834\\uDD1E"]'])
+#]]
+  [out-text [#
+([(('cx-err:CXER3100', true), false), (('cx-err:CXER3100', true), false), (('cx-err:CXER3100', true), false), (('cx-err:CXER3100', true), false)], ['𝄞'])
+#]]
+ ]
+ [case id=json-gap-290-is-valid-agrees-with-parse level=core
+  [tags json is-valid bom parse jsontestsuite issue-1868]
+  [title [#cx-private#1868 §5: is-valid asks strict parse's question at parse's boundary — a leading UTF-8 byte order mark is tolerated by both (RFC 8259 §8.1), so the two answer alike; a mark that is not leading still refuses#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/json' as=json]
+([$json:parse '\uFEFF{}'], [$json:is-valid '\uFEFF{}'], [$json:is-valid '\uFEFF[1]'],
+ [?match [$json:parse '[\uFEFF1]'] [case [err$e] $e@code] [else :accepted]], [$json:is-valid '[\uFEFF1]'])
+#]]
+  [out-text [#
+({}, true, true, 'cx-err:CXER3100', false)
+#]]
+ ]
+]

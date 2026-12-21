@@ -1,0 +1,286 @@
+[; saas-sync/job.cx — the deployment and the acts of the Ledgerly sync job, and its commands.
+
+     cx job.cx run        check the declarations, then start the sync run named $RUN, or resume it
+                          (the run id is a content address over job.flow.cx, the actor and the
+                          run's name); read it back through job-readout; pump the mail sinks
+     cx job.cx report     the warehouse, the per-record log, the DLQ, the syncs' outbound calls
+                          and their retries, the journal's hash chains, the mail
+     cx job.cx serve      the revenue view: GET /api/revenue on 127.0.0.1:$VIEW_PORT, answered
+                          from the XAP's state (features/revenue.feature.cxd)
+     cx job.cx skeleton   the kit's `ingest` over __name__.openapi.cxd, checked against the feature
+
+   Every command runs under `cx-columnar` (store.md §8): the warehouse is a columnar store.
+
+   THE DEPLOYMENT. Ledgerly (mock/ledgerly.cx) on 127.0.0.1:$LEDGERLY_PORT. The connector binds
+   the ledgerly feature's one gateway to it with an auth-provider row (OAuth2 client_credentials at
+   its token endpoint), the client secret a sealed secrets HANDLE, a retry ladder (4 attempts,
+   exponential backoff with jitter), a per-attempt timeout and two budgets (the client-side rate
+   limit). The WAREHOUSE is a columnar document store, a manifest and its Parquet parts
+   (store.md §8; document+file://$SAAS_DATA/warehouse?encoding=parquet, cx-home/cx-platform-store#12): a row per
+   customer and invoice, aliased by id. The JOURNAL store (file://$SAAS_DATA/store) holds the
+   syncs' delta streams and watermarks, each landed row's per-row log entry, the flow runs, the
+   `billing.dlq` and `billing.events` fabric streams, the mail sinks' records and the audit
+   records. The XAP view has its own journal ($SAAS_DATA/xap). Two MAIL SINKS are declared rows
+   (smtp.md §3.9): `finance` mails every `sync-finished` summary on `billing.events`,
+   `data-quality` every `parked` record on `billing.dlq`, to the mail catcher on $MAIL_PORT.
+
+   CRASH_AT=<resource> makes the loader exit the process (exit 3) after landing the FIRST row of
+   that resource — the crash a restart must survive without a duplicate. ]
+
+[?lib 'cx-platform/flow' as=flow]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/audit' as=audit]
+[?lib 'cx-platform/secrets' as=secrets]
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-platform/sync' as=sync]
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/smtp' as=smtp]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/math' as=math]
+[?lib './transform.cx' as=t]
+
+[?const tenant 'acme']
+[?const actor 'service:ledgerly-sync-job']
+[?const authority 'cap:saas-sync']
+[?const data [$env:var-required "SAAS_DATA"]]
+[; the OAuth2 client secret: a TEST value, sealed behind a handle at boot ]
+[?const client-secret 'acme-client-secret']
+
+[?def doc-at impure ($path $name)
+  [todo about=doc-at why="what `doc-at` answers in the reference app" like=saas-sync]]
+
+[?def address-of ($text)
+  [todo about=address-of why="what `address-of` answers in the reference app" like=saas-sync]]
+
+[; THE DECLARATIONS' DIRECTORY: __name__.pipeline.cxd, __name__.job.cxd and schemas/ are read from
+   $SAAS_DECL (this directory when unset). `adopt` writes there, so run.cx points it at a copy and
+   the scenario leaves the tree as it found it. ]
+[?const decl-dir [$env:var-or-default "SAAS_DECL" "."]]
+[?def decl-path ($p)
+  [todo about=decl-path why="what `decl-path` answers in the reference app" like=saas-sync]]
+
+[; a .cxs schema's address: its schema.md §13.1 content address, the one cx:schema-compat reports ]
+[?def schema-address ($text)
+  [todo about=schema-address why="a .cxs schema's address: its schema.md §13.1 content address, the one cx:schema-compat reports" like=saas-sync]]
+
+[; ---- the deployment --------------------------------------------------------------------------- ]
+
+[?def deployment impure ()
+  [todo about=deployment why="---- the deployment ---------------------------------------------------------------------------" like=saas-sync]]
+
+[?def view-runtime impure ()
+  [todo about=view-runtime why="what `view-runtime` answers in the reference app" like=saas-sync]]
+
+[?def boot impure ()
+  [todo about=boot why="what `boot` answers in the reference app" like=saas-sync]]
+
+[?const ctx [$boot]]
+[?def the ($k)
+  [todo about=the why="what `the` answers in the reference app" like=saas-sync]]
+
+[?def append impure ($stream $event)
+  [todo about=append why="what `append` answers in the reference app" like=saas-sync]]
+
+[; the document an alias names in store $s (the journal store's keys, the warehouse's rows) ]
+[?def alias-doc-in impure ($s $name)
+  [todo about=alias-doc-in why="the document an alias names in store $s (the journal store's keys, the warehouse's rows)" like=saas-sync]]
+
+[?def alias-doc impure ($name)
+  [todo about=alias-doc why="what `alias-doc` answers in the reference app" like=saas-sync]]
+[?def has-alias impure ($name)
+  [todo about=has-alias why="what `has-alias` answers in the reference app" like=saas-sync]]
+
+[?def aliases-under impure ($s $prefix)
+  [todo about=aliases-under why="what `aliases-under` answers in the reference app" like=saas-sync]]
+
+[?def entries impure ($stream $name)
+  [todo about=entries why="what `entries` answers in the reference app" like=saas-sync]]
+
+[; ---- E: one incremental sync ------------------------------------------------------------------ ]
+
+[; a served record (a CX element, every value text) as a map ]
+[?def record-map ($delta)
+  [todo about=record-map why="a served record (a CX element, every value text) as a map" like=saas-sync]]
+
+[?def sync-act impure [effects [read] [write] [net] [clock] [env] [random] [subprocess]] ($resource='' $run='')
+  [todo about=sync-act why="what `sync-act` answers in the reference app" like=saas-sync]]
+
+[?def resources-act impure [effects] ($run='')
+  [todo about=resources-act why="what `resources-act` answers in the reference app" like=saas-sync]]
+
+[; the two schemas the transform is validated against (__name__.pipeline.cxd's in= and out=), each
+   with its content address — every run records which ones it applied — and the contract's
+   definition for this resource, which is what the transform checks its records against ]
+[?const input-schema-path [$decl-path 'schemas/delta.cxs']]
+[?const contract-path [$decl-path 'schemas/billing.cxs']]
+
+[?def contract-act impure [effects [read]] ($resource='')
+  [todo about=contract-act why="what `contract-act` answers in the reference app" like=saas-sync]]
+
+[; ---- L: the warehouse and the DLQ ------------------------------------------------------------------ ]
+
+[; the warehouse row of one record: its fields, its version (the delta's content address) ]
+[?def row-of ($res $r)
+  [todo about=row-of why="the warehouse row of one record: its fields, its version (the delta's content address)" like=saas-sync]]
+
+[; one row landed: new, changed (a newer version replaces it), or a duplicate (this version is
+   already the warehouse's) ]
+[?def land-one impure ($res $r)
+  [todo about=land-one why="one row landed: new, changed (a newer version replaces it), or a duplicate (this version is already the warehouse's)" like=saas-sync]]
+
+[?def upsert-act impure [effects [read] [write] [net] [clock] [env] [random] [subprocess]] ($resource='' $rows='')
+  [todo about=upsert-act why="what `upsert-act` answers in the reference app" like=saas-sync]]
+
+[?def park-act impure [effects [read] [write] [clock]] ($resource='' $rejects='')
+  [todo about=park-act why="what `park-act` answers in the reference app" like=saas-sync]]
+
+[; ---- the join and the view --------------------------------------------------------------------------- ]
+
+
+[; the warehouse's rows of one resource, read from the columnar store by their aliases ]
+[?def rows-of impure ($res)
+  [todo about=rows-of why="the warehouse's rows of one resource, read from the columnar store by their aliases" like=saas-sync]]
+
+[?def field ($row $name)
+  [todo about=field why="what `field` answers in the reference app" like=saas-sync]]
+
+[; per currency, the sum of the amounts, as "EUR 1540.50 USD 0.00"-style text ]
+[; an amount as text with two decimals, from its cents ]
+[?def money ($x)
+  [todo about=money why="an amount as text with two decimals, from its cents" like=saas-sync]]
+
+[?def sum-in ($invoices $c)
+  [todo about=sum-in why="what `sum-in` answers in the reference app" like=saas-sync]]
+
+[?def sums ($invoices)
+  [todo about=sums why="what `sums` answers in the reference app" like=saas-sync]]
+
+[; THE JOIN: customers × invoices from the warehouse, one revenue record per customer ]
+[?def revenue-of impure ($run)
+  [todo about=revenue-of why="THE JOIN: customers × invoices from the warehouse, one revenue record per customer" like=saas-sync]]
+
+[; the run's summary, announced ONCE on `billing.events` (the `finance` mail sink's stream) ]
+[?def announce impure ($run)
+  [todo about=announce why="the run's summary, announced ONCE on `billing.events` (the `finance` mail sink's stream)" like=saas-sync]]
+
+[?def revenue-act impure [effects [read] [write] [clock]] ($run='')
+  [todo about=revenue-act why="what `revenue-act` answers in the reference app" like=saas-sync]]
+
+[; ---- mail: the declared sinks, pumped into the mail catcher ----------------------------------------- ]
+
+[; one declared sink (mail.cxd) with the submission URL added ]
+[?def sink-at ($s $url)
+  [todo about=sink-at why="one declared sink (mail.cxd) with the submission URL added" like=saas-sync]]
+
+[; the sinks mail.cxd declares (a document of one [mail-sinks] element) ]
+[?def declared-sinks impure ()
+  [todo about=declared-sinks why="the sinks mail.cxd declares (a document of one mail-sinks element)" like=saas-sync]]
+
+[?def sinks impure ()
+  [todo about=sinks why="what `sinks` answers in the reference app" like=saas-sync]]
+
+[?const submit-opts {submit: {hostname: "saas-sync.acme.example", policy: [smtp-policy hostname="saas-sync.acme.example" tls=:none]}}]
+
+[; each sink pumped once: what is new on its stream since its last pump is mailed ]
+[?def pump impure ()
+  [todo about=pump why="each sink pumped once: what is new on its stream since its last pump is mailed" like=saas-sync]]
+
+[; ---- the documents, the declarations, the resolver ------------------------------------------------ ]
+
+[?def pipeline impure ()
+  [todo about=pipeline why="---- the documents, the declarations, the resolver ------------------------------------------------" like=saas-sync]]
+[?def job impure ()
+  [todo about=job why="what `job` answers in the reference app" like=saas-sync]]
+[?def pipeline-decl impure ()
+  [todo about=pipeline-decl why="what `pipeline-decl` answers in the reference app" like=saas-sync]]
+[?def job-decl impure ()
+  [todo about=job-decl why="what `job-decl` answers in the reference app" like=saas-sync]]
+
+[; the resolver: resolver.cxd's rows, declared once, each with its callable attached by name — the
+   rows `cx integration check` reads are the rows the job runs under ]
+[?def act-row ($a $f)
+  [todo about=act-row why="the resolver: resolver.cxd's rows, declared once, each with its callable attached by name — the rows `cx integration check` reads are the rows the job runs under" like=saas-sync]]
+
+[?def resolver impure ()
+  [todo about=resolver why="what `resolver` answers in the reference app" like=saas-sync]]
+
+[?def opts impure ($run)
+  [todo about=opts why="what `opts` answers in the reference app" like=saas-sync]]
+
+[; the two declarations checked against the documents they name (flow.md §4.27), plus what the
+   checks leave to the caller: the job's [run] names THIS pipeline declaration, the job document's
+   pipeline step starts the flow that declaration names, and the transform's in=/out= are the
+   schemas the contract step serves. [declared …] or [err …] naming every defect. ]
+[?def declared impure ()
+  [todo about=declared why="the two declarations checked against the documents they name (flow.md §4.27), plus what the checks leave to the caller: the job's run names THIS pipeline declaration, the job document's pipeline step starts the flow that declaration na..." like=saas-sync]]
+
+[; ---- the commands ---------------------------------------------------------------------------------------- ]
+
+[?def result-of ($run $step)
+  [todo about=result-of why="---- the commands ----------------------------------------------------------------------------------------" like=saas-sync]]
+
+[; the status job-readout gives the stage a role names, () when it gives none ]
+[?def role-status ($p $role)
+  [todo about=role-status why="the status job-readout gives the stage a role names, () when it gives none" like=saas-sync]]
+
+[; one resource's row: job-readout's [pipeline step= map= item= run= status=] with each stage's
+   status under the role __name__.pipeline.cxd gives it, and each step's result read from that
+   pipeline run's record ]
+[?def pipeline-row impure ($p)
+  [todo about=pipeline-row why="one resource's row: job-readout's pipeline step= map= item= run= status= with each stage's status under the role __name__.pipeline.cxd gives it, and each step's result read from that pipeline run's record" like=saas-sync]]
+
+[?def run-cmd impure ($name)
+  [todo about=run-cmd why="what `run-cmd` answers in the reference app" like=saas-sync]]
+
+[; the outbound calls the syncs made, from the audit sink: how many attempts each took ]
+[?def outbound impure ()
+  [todo about=outbound why="the outbound calls the syncs made, from the audit sink: how many attempts each took" like=saas-sync]]
+
+[; a caught message's Subject: header, and the event it carries: the sink writes the event's
+   canonical text as the body's last paragraph (smtp.md §3.9) ]
+[?def lines-of impure ($path)
+  [todo about=lines-of why="a caught message's Subject: header, and the event it carries: the sink writes the event's canonical text as the body's last paragraph (smtp.md §3.9)" like=saas-sync]]
+[?def subject-of impure ($path)
+  [todo about=subject-of why="what `subject-of` answers in the reference app" like=saas-sync]]
+[?def event-of impure ($path)
+  [todo about=event-of why="what `event-of` answers in the reference app" like=saas-sync]]
+
+[; the first warehouse part's first four bytes (warehouse.part-<n>.parquet, store.md §8): "PAR1" is a Parquet file ]
+[?def magic impure ()
+  [todo about=magic why="the first warehouse part's first four bytes (warehouse.part-<n>.parquet, store.md §8): 'PAR1' is a Parquet file" like=saas-sync]]
+
+[?def report-cmd impure ()
+  [todo about=report-cmd why="what `report-cmd` answers in the reference app" like=saas-sync]]
+
+[; the view: the latest run's record per customer, as JSON ]
+[?def revenue-view impure ()
+  [todo about=revenue-view why="the view: the latest run's record per customer, as JSON" like=saas-sync]]
+
+[?def serve-cmd impure ()
+  [todo about=serve-cmd why="what `serve-cmd` answers in the reference app" like=saas-sync]]
+
+[; the kit's ingest over the vendor's OpenAPI document, and the feature checked against it ]
+[?def skeleton-cmd impure ()
+  [todo about=skeleton-cmd why="the kit's ingest over the vendor's OpenAPI document, and the feature checked against it" like=saas-sync]]
+
+[; ADOPT a new delta schema (the vendor changed what it serves): cx:schema-compat from the declared
+   one to NEW. Refused: [err …] naming every missing rule, nothing written. Identical or derivable:
+   NEW becomes schemas/delta.cxs, the pipeline declaration's in= moves to its address and nothing
+   else in it does, and the job declaration's pin follows the pipeline declaration's new address
+   (flow.md §4.27: a declaration is named by its content address). ]
+[?def adopt-cmd impure ($new-path)
+  [todo about=adopt-cmd why="ADOPT a new delta schema (the vendor changed what it serves): cx:schema-compat from the declared one to NEW." like=saas-sync]]
+
+[?def main impure ()
+  [todo about=main why="what `main` answers in the reference app" like=saas-sync]]
+
+[$main]

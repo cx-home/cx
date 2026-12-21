@@ -1,0 +1,29 @@
+# reference/connectors/orders-db/scenario/audit.cx — WHAT THE RUNS RECORDED,
+# read back from the file:// journal after every process has exited (sync.md
+# §4.4; audit.md §2.6; RULED: SYNC-4).
+#
+# One [audit module=sync action=:capture] record per RUN — never per delta —
+# its subject the qualified source name and its [capture-run] detail the run
+# id, the counts and BOTH cursors: "did this source move, and to where",
+# answered from the audit stream alone. Beside them, the watermark stream's
+# entries: one commit per run, the history the CAS keeps (SYNC-4). Never an
+# instant or a record's content (README §5.2).
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib '../mock/orders-host.cx' as=oh]
+
+[?let [= $h [$oh:host '..' './var' 'sqlite://./var/orders.db' 'file://./var/store' [grants]]]
+      [= $j [$first [?for [in $x $h/journal] [yield $x]]]]
+      [= $q [$audit:query {module: 'sync'}]]
+      [= $wm [?to-sequence [$journal:since $j 1 'sync:orders-db-sandbox/orders-db/order-store/list-orders']]]
+  [scenario-audit module=sync records=[$count [?for [in $a $q/audit] [yield $a]]]
+    [?splice [?for [in $a $q/audit] [in $c $a/detail/capture-run]
+      [yield [capture-run action=$a@action decision=$a@decision subject=[$string $a@subject] run=[$string $c@run]
+                          pages=$c@pages records=$c@records suppressed=$c@suppressed
+                          before=[$string [?for [in $x $c@cursor-before] [yield $x]]]
+                          after=[$string [?for [in $x $c@cursor-after] [yield $x]]]
+               [?splice [?for [in $k $c/counts] [yield $k]]]]]]]
+    [watermarks stream='sync:orders-db-sandbox/orders-db/order-store/list-orders' entries=[$count $wm]
+      [?splice [?for [in $e $wm] [in $w $e/event/watermark]
+                 [yield [watermark seq=$w@seq cursor=[$string $w@cursor] status=$w@status]]]]]]]

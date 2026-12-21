@@ -28,9 +28,16 @@
 #   2. package: 2 and 2b, every artifact at the tag (CO-4).
 #   3. merge-main: 2c, local.
 #   4. push: phase 3, THE PIVOT.
-#   5. gh-release: 4.
-#   6. org-page: 5.
-#   7. vscode: 7.
+#   5. public-snapshot: 3b, the release's source to the public cx-home/cx
+#      (scripts/public_snapshot.cx; cx-private#2131). No flag skips it, and
+#      gh-release needs it: no release is announced whose source the public
+#      repository does not carry.
+#   6. gh-release: 4.
+#   7. public-release: 4b, the release on the public cx-home/cx — the flat
+#      tarballs and SHA256SUMS.txt that packages downloads (cx-private#2144).
+#   8. packages: 5b.
+#   9. org-page: 5.
+#  10. vscode: 7.
 # Phase 6 retired with RS-11. Before the pivot every act is compensated, in
 # reverse:
 #   - the merge reset;
@@ -38,7 +45,8 @@
 #   - the local tag deleted and the bump reset.
 # So a refusal before the push leaves the checkout as preflight found it,
 # `:compensated`. After the push, a red GitHub release, org page or extension
-# lands `:incomplete` with the count: the tag is public, and the record names
+# lands `:incomplete` with the count (a red public snapshot too: the GitHub
+# release is then not made): the tag is public, and the record names
 # what to finish. `make release-flow-gate` validates the document and
 # simulates every one of those shapes.
 [flow name="release" stall-after=14h
@@ -58,10 +66,16 @@
   [step name="push" needs="merge-main" pivot=true
         [do 'ci/release-push' [tag $args/tag] [from-bump $args/from-bump] [mode $args/mode]
                               [publish $args/publish] [linux $args/linux] [preflight $steps/preflight/result]]]
-  [step name="gh-release" needs="push"
+  [step name="public-snapshot" needs="push"
+        [do 'ci/release-public-snapshot' [tag $args/tag] [from-bump $args/from-bump] [mode $args/mode]
+                                         [publish $args/publish] [linux $args/linux]]]
+  [step name="gh-release" needs="public-snapshot"
         [do 'ci/release-gh' [tag $args/tag] [from-bump $args/from-bump] [mode $args/mode]
                             [publish $args/publish] [linux $args/linux] [preflight $steps/preflight/result]]]
-  [step name="packages" needs="gh-release"
+  [step name="public-release" needs="gh-release"
+        [do 'ci/release-public-gh' [tag $args/tag] [from-bump $args/from-bump] [mode $args/mode]
+                                   [publish $args/publish] [linux $args/linux] [preflight $steps/preflight/result]]]
+  [step name="packages" needs="public-release"
         [do 'ci/release-packages' [tag $args/tag] [from-bump $args/from-bump] [mode $args/mode]
                                   [publish $args/publish] [linux $args/linux]]]
   [step name="org-page" needs="packages"

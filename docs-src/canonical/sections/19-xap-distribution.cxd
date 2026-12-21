@@ -228,8 +228,8 @@
     [; check=none — the pipeline needs --allow-random for the
        publisher keypair; under the grant-free docs-example gate the
        denial cascades into non-0271 pkg errors (CXER4880/4886). Run
-       verified live 2026-07-15 with --allow-random; output pinned
-       below. ]
+       verified live 2026-12-06 with --allow-random on the cx of the
+       cx-platform-xap#33 pin; output pinned below. ]
     [example lang=cx check=none
       """[?lib 'cx-platform/xap' as=xap]
 [?lib 'cx-platform/store' as=store]
@@ -247,11 +247,11 @@
       [= $signed [$xap:pkg-sign [$store:get-doc $reg $sealed@manifest] $kp@private]]
       [= $mh [$store:put-doc $reg $signed]]
       [= $pubr [$xap:pkg-publish $reg 'geo-utils' '0.1.0' $mh]]
-      [= $v [$xap:pkg-verify $reg 'geo-utils@0.1.0']]
+      [= $v [$xap:pkg-verify $reg 'geo-utils@0.1.0' {publishers: {'geo-utils': $pub}}]]
   ($pubr@alias, $v@status, $v@kind)]"""]
     [output
       """$ cx --allow-random publish.cx
-('geo-utils@0.1.0', 'ok', 'library')"""]
+('geo-utils@0.1.0', ok, library)"""]
     [list
       [item """**pkg-tree** seals the directory as one canonical
               content document — entries sorted by path, byte-stable, so
@@ -261,17 +261,25 @@
       [item """**pkg-seal** validates the manifest draft kind-aware (a
               `needs` block on a library is rejected — libraries carry
               no authority) and stores the manifest beside the tree."""]
-      [item """**pkg-sign** fills the detached ed25519 signature over
-              the Tier-1 hash. Signing is possession; verification is
-              trust — the key-to-DID binding is checked at verify
-              time."""]
+      [item """**pkg-sign** fills the ed25519 signature over the
+              **whole manifest**: its name, version, publisher,
+              `requires`, `needs`, `exports` and the Tier-1 hash of the
+              content together. A manifest changed after signing does
+              not verify (`CXER4882`). The key must be the manifest's
+              publisher's; another key is refused (`CXER4880`)."""]
       [item """**pkg-publish** points the `name@version` alias at the
               manifest. **Released aliases are immutable**: re-pointing
               raises `CXER4887`; re-publishing the identical hash is
-              idempotent."""]
-      [item """**pkg-verify** re-runs the full fail-closed chain
-              (re-hash, signature, required credentials); nothing is staged
-              on failure."""]]
+              idempotent. One move is admitted: the same manifest with a
+              renewed signature, when the old signature no longer
+              verifies."""]
+      [item """**pkg-verify** runs the fail-closed chain: the content
+              re-hashes to the manifest's hash (`CXER4881`); the
+              signature over the whole manifest verifies against the
+              publisher DID (`CXER4882`); the publisher is one you
+              named (`CXER4888`); every package under `requires`
+              passes the same chain; the credentials you pass verify.
+              A failure is an error value and nothing is staged."""]]
     [body
       """Sign from day one, even internally — it costs nothing, and it
          makes every later growth stage a **re-host, never a
@@ -327,23 +335,31 @@
     [body
       """The consumer pipeline is `discover → acquire → verify →
          gate → consent → enable`, fail-closed at every step, and
-         every check is offline-verifiable — a vendored mirror is as
-         good as the origin. Discovery and verification against a
+         every check runs offline. A registry cannot make a package
+         acceptable; you say whose packages you accept. By manifest
+         hash the pin says it. By name you pass
+         `{publishers: {gtin: 'did:key:…'}}` to `pkg-verify` and
+         `pkg-install`, or write a `[publishers]` block in the
+         deployment document; with neither, a package referenced by
+         name is refused (`CXER4888`). A required package is accepted
+         from the publisher its `[require]` row names, or from the
+         publisher of the package that requires it. Discovery and verification against a
          registry store — this exact program, pointed at the
          repository's own registry (`registry/store`, a git-hosted
          `file://` store whose alias table `[$store:list-aliases]`
-         lists `gtin@0.1.0`), was run live for this page:"""]
+         lists `gtin@0.1.0` and `gtin@0.1.1`), was run live for this page:"""]
     [example lang=cx
       """[?lib 'cx-platform/xap' as=xap]
 [?lib 'cx-platform/store' as=store]
 [?let [= $reg [$store:open-opts 'file://registry/store'
                                 [map read-only='true']]]
-      [= $v [$xap:pkg-verify $reg 'gtin@0.1.0']]
+      [= $v [$xap:pkg-verify $reg 'gtin@0.1.1'
+              {publishers: {gtin: 'did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j'}}]]
       [= $cat [$xap:pkg-catalog $reg {term: 'gtin'}]]
   ($v@status, $v@kind, [$count $cat//package])]"""]
     [output
       """$ cx --allow-read discover.cx
-(ok, library, 1)"""]
+(ok, library, 2)"""]
     [body
       """Install takes your `[xap …]` deployment document and returns
          it with the package **pinned by hash** and its `requires`
@@ -352,14 +368,15 @@
          program (publish a library, then install it into an empty
          deployment):"""]
     [; check=none — same --allow-random dependency as the publish
-       pipeline above (the keypair); verified live 2026-07-15, output
+       pipeline above (the keypair); verified live 2026-12-06, output
        pinned below. ]
     [example lang=cx check=none
       """[?lib 'cx-platform/xap' as=xap]
 [?lib 'cx-platform/store' as=store]
 [?let [= $reg [publish geo-utils@0.1.0 as in the previous subsection]]
       [= $xap0 [xap name=my-app version='0.0.1' [features]]]
-      [= $done [$xap:pkg-install $xap0 $reg 'geo-utils@0.1.0']]
+      [= $done [$xap:pkg-install $xap0 $reg 'geo-utils@0.1.0'
+                 {publishers: {'geo-utils': $pub}}]]
   [$count $done//library]]"""]
     [output
       """$ cx --allow-random install.cx
@@ -369,17 +386,24 @@
          reference form — `pkg:` — resolved through the registry bound
          by the `CX_REGISTRY` environment variable (a store URL), with
          the full verification chain re-run on **every** load; there is
-         no trust-the-registry mode. Verified live against the in-repo
+         no trust-the-registry mode. A load by name reads the publishers
+         you accept from the file `CX_PKG_PUBLISHERS` names; a
+         `pkg:name@version#hash` reference needs none.
+         Verified live against the in-repo
          registry (run from the repository root):"""]
     [; check=none — needs a bound CX_REGISTRY plus read/env grants;
        under the grant-free docs-example gate the load fails CXER4889
        by design (the fail-closed path pinned in the table below).
-       Verified live 2026-08-20 against registry/store: true. ]
-    [example lang=cx check=none
-      """[?lib 'pkg:gtin@0.1.0' as=gtin]
+       Verified live 2026-12-06 against cx-registry's registry/store
+       (gtin@0.1.1; 0.1.0's code spells its aliases ':as' and does not
+       load, CXER0212): true. ]
+    [example lang=cx check=none file='publishers.cxd'
+      """[publishers [publisher name=gtin did='did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j']]"""]
+    [example lang=cx check=none file='check_gtin.cx'
+      """[?lib 'pkg:gtin@0.1.1' as=gtin]
 [$gtin:valid '4006381333931']"""]
     [output
-      """$ CX_REGISTRY=file://registry/store cx --allow-read --allow-env check_gtin.cx
+      """$ CX_REGISTRY=file://registry/store CX_PKG_PUBLISHERS=publishers.cxd cx --allow-read --allow-env check_gtin.cx
 true"""]
     [body
       """A `pkg:NAME@VERSION#MANIFEST-HASH` reference pins past the
@@ -402,11 +426,14 @@ true"""]
          `cx.lock` file (the lockfile spec,
          `spec/03-approved/core/lockfile.md`) — verified live:
          `cx lock` writes bundled modules as `resolved="bundled:…"`
-         entries and `cx lock --check` exits 1 on drift, printing
-         expected vs actual; SRI integrity for `https://` entries is
-         recorded resolved-only today (the binary says so in a
-         warning), so treat `pkg:` + the pinned deployment doc as the
-         XAP-era system and `cx.lock` as the module-fetch pin."""]
+         entries, and it fetches each `https://` library the program
+         reaches (the ones it names and the ones those libraries
+         import) and writes its hash, the SHA-384 of the file, as the
+         entry's `sri`; a second `cx lock` changes nothing.
+         `cx lock --check` never fetches and exits 1 on drift,
+         printing expected vs actual. Treat `pkg:` + the pinned
+         deployment doc as the XAP-era system and `cx.lock` as the
+         module-fetch pin."""]
     [body
       """Three consequences we hold ourselves to. **Consent is grants**:
          with a runtime and a grantee named in the install options,
@@ -574,6 +601,9 @@ true"""]
          `--allow-net` binds, but the SSRF deny-set in the http module
          spec blocks the loopback dial to the XAP. The pinned subset:"""]
     [fixture id=web-003-the-pinned-htmx-subset]
+    [body
+      """What that default means for a product many clients customize,
+         and where a rich client component fits, is [[saas-platform]]."""]
     [body
       """**Intents ride XSP upstream.** The XAP-to-client link carries
          XSP frames (`spec/03-approved/xap/xsp.md`): a self-delimiting

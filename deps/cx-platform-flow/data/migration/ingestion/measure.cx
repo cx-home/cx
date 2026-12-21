@@ -1,0 +1,28 @@
+[; ingestion/measure.cx [N] — the load figure: N CSV documents uploaded one after another to the ingestion
+   XAP (POST /api/documents, a person's ID token minted by mint.cx), each stored with its records, on a
+   fresh store; then the server stopped. Not part of the scenario. It prints one cx document: an
+   upload's time (the sum of each request's curl time_total over N), how many were stored, and the
+   server's peak resident set (/usr/bin/time -l around the server). make measure-check runs it
+   (`cx migration measure-check`).
+   Run from ingestion/:  CX=../.pin/bin/cx cx --allow-env --allow-read --allow-write --allow-subprocess --allow-clock measure.cx 200 ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/path' as=path]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/process' as=proc]
+
+[; one upload: a distinct CSV of two records under its own name; (curl time_total in seconds, the status) ]
+[?def one impure ($port $token $i)
+  [todo about=one why="one upload: a distinct CSV of two records under its own name; (curl time_total in seconds, the status)" like=ingestion]]
+
+[?def main impure ($n)
+  [todo about=main why="what `main` answers in the reference app" like=ingestion]]
+
+[; the size this project is measured at: cx migration measure-check passes it and records it
+   (flow.md §4.32.7); the program's default when it is run by hand ]
+[?const measure-size '200']
+
+[$r:finish [?fn () [$main [?else [$nth [?to-sequence [$env:argv]] 2] $measure-size]]]]

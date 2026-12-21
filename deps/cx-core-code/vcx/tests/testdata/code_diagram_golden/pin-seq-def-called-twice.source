@@ -1,0 +1,3 @@
+[?def step () [?let [= $ch [?channel name="jobs"]] [?worker name="producer" [body [?send 1 to=$ch]]]]]
+[$step]
+[$step]

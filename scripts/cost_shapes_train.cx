@@ -1,0 +1,183 @@
+# scripts/cost_shapes_train.cx (cx-private#2126 piece P11; the bar of cx-private#2167) — the train's cost
+# checks: checks A, B and C of PATTERNS-2126 run as one merge gate step on what the train brings.
+#
+#   cx --allow-read --allow-subprocess --allow-env --allow-clock scripts/cost_shapes_train.cx
+#      [--base REV] [--root DIR] [--tooling DIR]          (or: make cost-shapes-train [COST_SHAPES_TRAIN_BASE=REV])
+#
+# REV (default origin/release/0.18: the head a train locked on) is the train's base in the root's history;
+# its deps.cxd gives each repository's pin before the train, the root's own deps.cxd the pin after. For each
+# repository whose pin MOVED, in deps/<repo> (deps-synced: at its new pin), each target its Makefile has:
+#   make cost-shapes BASE=<old pin>   check C: no cost shape outside perf/cost-shapes-allow.cxd in the .cx
+#                                     files the move changed (cx-tooling tooling/cost_shapes.cx)
+#   make growth BASE=<old pin>        checks A, D: each growth row of a changed file 2.2x or less a doubling,
+#                                     each new public verb a row or a reason (tooling/growth_census.cx)
+#   make budget                       check B: every budget row inside its bands (tooling/budget_check.cx)
+# and, when cx-core-code's pin moves (the interpreter every count reads), make budget in EVERY repository
+# with the target. A repository new to deps.cxd runs cost-shapes and growth over every file (no BASE).
+# BUDGET IS OFF BY DEFAULT (cx-private#2167 slice S1): cost-shapes and growth always run; make budget runs only
+# with --budget or COST_SHAPES_TRAIN_BUDGET=1, and a run without it says so in one line.
+# NO SILENT SKIP: a moved repository whose Makefile lacks a check's target is named on a SKIPPED line with the
+# reason; when its OLD pin had the target and its new pin does not, the check is RED ('target removed').
+# The tools are <tooling>/tooling/*.cx (default <root>/deps/cx-tooling), passed to each repository's make;
+# every make runs this cx (CX_BIN). A deps/<repo> without its old pin is deepened (shallow-since) until
+# BASE...HEAD has a merge base.
+#
+# One line a check:  cost-shapes-train: <repo> <check> rc=<n> <seconds> s   (a red one's output follows)
+# Last line:         cost-shapes-train: GREEN <k> checks in <s> s | RED <repo> <check>, … | no pin moved
+# Exit 0 green (or no pin moved); 1 when a check is red; 2 REFUSED: the base is not a commit of the root,
+# its deps.cxd cannot be read, or a moved deps/<repo> is missing, not at its pin, or its base unreadable —
+# a refusal, never 'nothing to run' (#1940).
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/time'    as=time]
+
+[?def cat scope=private pure ($parts) [$strings:join $parts '']]
+[?def say scope=private impure ($s) [$env:write-line $s]]
+[?def cry scope=private impure ($s) [$env:write-error-line $s]]
+
+[?def checks scope=private pure () ('cost-shapes', 'growth', 'budget')]
+
+[?def git scope=private impure ($dir $args)
+  [$process:run ('git', '-C', $dir, [?splice $args]) timeout-ms=600000]]
+[?def ok scope=private pure ($p) [= [$string $p@exit-code] '0']]
+[?def out scope=private pure ($p) [$strings:trim [$string $p@stdout]]]
+
+# the [dep repo= sha=] rows of a deps.cxd text: a sequence of [pin repo= sha=]
+[?def pins scope=private pure ($text)
+  [?to-array [?for [in $r [$cx:parse $text]//dep] [yield [pin repo=[$string $r@repo] sha=[$string $r@sha]]]]]]
+[?def sha-in scope=private pure ($pins $repo)
+  [?let [= $m [?to-array [?for [in $p $pins] [where [= $p@repo $repo]] [yield $p@sha]]]]
+    [?if [> [$count $m] 0] [then [$first $m]] [else '']]]]
+
+# the checks a repository's Makefile has a target for
+[?def targets scope=private impure ($dir)
+  [?let [= $mk [?else [$io:read-file [$cat ($dir, '/Makefile')]] '']]
+    [?to-array [?for [in $t [$checks]]
+                 [where [> [$count [$re:find-all-text [$re:compile [$cat ('(?m)^', $t, ':')]] $mk]] 0]]
+                 [yield $t]]]]]
+
+# the checks the Makefile at <rev> of deps/<repo> had a target for (none when it cannot be read)
+[?def targets-at scope=private impure ($dir $rev)
+  [?let [= $p [$git $dir ('show', [$cat ($rev, ':Makefile')])]]
+        [= $mk [?if [$ok $p] [then [$string $p@stdout]] [else '']]]
+    [?to-array [?for [in $t [$checks]]
+                 [where [> [$count [$re:find-all-text [$re:compile [$cat ('(?m)^', $t, ':')]] $mk]] 0]]
+                 [yield $t]]]]]
+[?def among scope=private pure ($xs $x) [> [$count [?to-array [?for [in $h $xs] [where [= $h $x]] [yield 1]]]] 0]]
+
+# the old pin readable in deps/<repo> and BASE...HEAD with a merge base: fetch, then deepen when not
+[?def base-ready scope=private impure ($dir $base $pin)
+  [?let [= $_f [?if [$ok [$git $dir ('cat-file', '-e', [$cat ($base, '^{commit}')])]] [then ()]
+                 [else [$git $dir ('fetch', '--quiet', '--depth', '1', 'origin', $base)]]]]
+        [= $_d [?if [$ok [$git $dir ('merge-base', $base, 'HEAD')]] [then ()]
+                 [else [?let [= $ct [$out [$git $dir ('log', '-1', '--format=%ct', $base)]]]
+                         [?if [= $ct ''] [then ()]
+                           [else [$git $dir ('fetch', '--quiet',
+                                             [$cat ('--shallow-since=', [$string [- [cast $ct :int] 86400]])], 'origin', $pin)]]]]]]]
+    [$ok [$git $dir ('merge-base', $base, 'HEAD')]]]]
+
+[?def ms-since scope=private impure ($t0) [/ [- [$time:monotonic-now] $t0] 1000000]]
+[?def secs scope=private pure ($ms) [$cat ([$string [cast [/ $ms 1000] :int]], '.', [$strings:pad-start [$string [% $ms 1000]] 3 '0'])]]
+
+# one make target in deps/<repo>: [ran repo= check= rc= ms= out=]
+[?def run-check scope=private impure ($root $repo $check $base $tooling)
+  [?let [= $dir [$cat ($root, '/deps/', $repo)]]
+        [= $t0 [$time:monotonic-now]]
+        [= $p [$process:run ('make', '--no-print-directory', '-C', $dir, $check,
+                             [$cat ('CX_BIN=', [$env:executable-path])],
+                             [$cat ('COST_SHAPES=', $tooling, '/tooling/cost_shapes.cx')],
+                             [$cat ('GROWTH_CENSUS=', $tooling, '/tooling/growth_census.cx')],
+                             [$cat ('BUDGET_CHECK=', $tooling, '/tooling/budget_check.cx')],
+                             [?splice [?if [and [!= $base ''] [!= $check 'budget']] [then ([$cat ('BASE=', $base)])] [else ()]]])
+                            timeout-ms=1800000]]
+        [= $ms [cast [$ms-since $t0] :int]]
+        [= $rc [?match $p [case [err$e] '127'] [else [$string $p@exit-code]]]]
+        [= $text [?match $p [case [err$e] [$string $e]]
+                   [else [$strings:trim [$cat ([$string $p@stdout], "\n", [$string $p@stderr])]]]]]
+        [= $_l [$say [$cat ('cost-shapes-train: ', $repo, ' ', $check, ' rc=', $rc, ' ', [$secs $ms], ' s')]]]
+        [= $_o [?if [= $rc '0'] [then ()] [else [$say [$cat ('  ', [$strings:replace $text "\n" "\n  "])]]]]]
+    [ran repo=$repo check=$check rc=$rc ms=$ms]]]
+
+[?def refuse scope=private impure ($why)
+  [?do [$cry [$cat ('cost-shapes-train: REFUSED — ', $why)]] [$say [$cat ('cost-shapes-train: REFUSED — ', $why)]] [$env:exit 2]]]
+
+[?def opt scope=private pure ($args $name $default)
+  [?let [= $ix [$first [?to-array [?for [in $i [$range 1 [$count $args]]] [where [= [$nth $args $i] $name]] [yield $i]]]]]
+    [?if [and [$present $ix] [<= [+ $ix 1] [$count $args]]] [then [$nth $args [+ $ix 1]]] [else $default]]]]
+
+[?let
+  [= $t0 [$time:monotonic-now]]
+  [= $argv [$env:argv]]
+  [= $args [?to-array [?for [in $i [$range 2 [$count $argv]]] [yield [$nth $argv $i]]]]]
+  [= $root [$path:absolute [$opt $args '--root' [$env:cwd]]]]
+  [= $base-rev [$opt $args '--base' 'origin/release/0.18']]
+  [= $tooling [$path:absolute [$opt $args '--tooling' [$cat ($root, '/deps/cx-tooling')]]]]
+  [= $bp [$git $root ('rev-parse', '--verify', '--quiet', [$cat ($base-rev, '^{commit}')])]]
+  [= $base [?if [$ok $bp] [then [$out $bp]]
+             [else [$refuse [$cat ("base '", $base-rev, "' is not a commit of ", $root, ' (unfetched or misspelled?); nothing was judged')]]]]]
+  [= $old-text [?let [= $s [$git $root ('show', [$cat ($base, ':deps.cxd')])]]
+                 [?if [$ok $s] [then [$string $s@stdout]] [else [$refuse [$cat ('no deps.cxd at ', $base-rev)]]]]]]
+  [= $new-text [?else [$io:read-file [$cat ($root, '/deps.cxd')]] [$refuse [$cat ('no ', $root, '/deps.cxd')]]]]
+  [= $old [$pins $old-text]]
+  [= $new [$pins $new-text]]
+  [= $moved [?to-array [?for [in $p $new] [where [!= [$sha-in $old $p@repo] $p@sha]] [yield $p]]]]
+  [= $core-moved [> [$count [?to-array [?for [in $p $moved] [where [= $p@repo 'cx-core-code']] [yield 1]]]] 0]]
+  [= $_h [$say [$cat ('cost-shapes-train: base ', $base-rev, ' = ', [$strings:slice $base 0 10], '; ', [$string [$count $new]], ' pins, ',
+                      [$string [$count $moved]], ' moved', [?if [> [$count $moved] 0]
+                        [then [$cat (' (', [$strings:join [?to-array [?for [in $p $moved] [yield $p@repo]]] ' '], ')')]] [else '']],
+                      '; tools ', $tooling)]]]
+  [= $_t [?if [> [$count $moved] 0]
+           [then [?if [$io:exists [$cat ($tooling, '/tooling/cost_shapes.cx')]] [then ()]
+                   [else [$refuse [$cat ('no ', $tooling, '/tooling/cost_shapes.cx (cx-tooling with the checks of cx-private#2126)')]]]]]
+           [else ()]]]
+  [; every moved repository present, at its pin, its old pin readable ]
+  [= $_v [?to-array [?for [in $p $moved]
+           [yield [?let [= $dir [$cat ($root, '/deps/', $p@repo)]]
+                        [= $_e [?if [$io:is-directory $dir] [then ()] [else [$refuse [$cat ('deps/', $p@repo, ' is missing: run make deps-sync')]]]]]
+                        [= $head [$out [$git $dir ('rev-parse', 'HEAD')]]]
+                        [= $_p [?if [= $head $p@sha] [then ()]
+                                 [else [$refuse [$cat ('deps/', $p@repo, ' is at ', [$strings:slice $head 0 10], ', its pin is ',
+                                                       [$strings:slice $p@sha 0 10], ': run make deps-sync')]]]]]
+                        [= $ob [$sha-in $old $p@repo]]
+                    [?if [or [= $ob ''] [$base-ready $dir $ob $p@sha]] [then 1]
+                      [else [$refuse [$cat ('deps/', $p@repo, ': its old pin ', [$strings:slice $ob 0 10], ' has no merge base with ',
+                                            [$strings:slice $p@sha 0 10], ' (fetch failed?)')]]]]]]]]]
+  [= $budget-on [or [$among $args '--budget'] [= [$env:var-or-default 'COST_SHAPES_TRAIN_BUDGET' ''] '1']]]
+  [= $active [?if $budget-on [then [$checks]] [else ('cost-shapes', 'growth')]]]
+  [= $_b [?if [or $budget-on [= [$count $moved] 0]] [then ()]
+           [else [$say 'cost-shapes-train: budget NOT RUN — off by default; --budget or COST_SHAPES_TRAIN_BUDGET=1 runs make budget']]]]
+  [= $runs [?to-array [?for [in $p $new]
+             [yield [?let [= $dir [$cat ($root, '/deps/', $p@repo)]]
+                          [= $ob [$sha-in $old $p@repo]]
+                          [= $is-moved [!= $ob $p@sha]]
+                          [= $want [?if $is-moved [then $active] [else [?if [and $core-moved $budget-on] [then ('budget')] [else ()]]]]]
+                          [= $have [?if [and [> [$count $want] 0] [$io:is-directory $dir]] [then [$targets $dir]] [else ()]]]
+                          [= $had [?if [and $is-moved [!= $ob '']] [then [$targets-at $dir $ob]] [else ()]]]
+                          [= $lack [?to-array [?for [in $c $want] [where [and $is-moved [not [$among $have $c]]]] [yield $c]]]]
+                          [= $gone [?to-array [?for [in $c $lack] [where [$among $had $c]] [yield $c]]]]
+                          [= $never [?to-array [?for [in $c $lack] [where [not [$among $had $c]]] [yield $c]]]]
+                          [= $_s [?if [$empty $never] [then ()]
+                                   [else [$say [$cat ('cost-shapes-train: ', $p@repo, ' SKIPPED ', [$strings:join $never ' '],
+                                                      ' — no such target in its Makefile at its pin ', [$strings:slice $p@sha 0 10])]]]]]
+                          [= $reds [?to-array [?for [in $c $gone]
+                                     [yield [?let [= $_g [$say [$cat ('cost-shapes-train: ', $p@repo, ' ', $c, ' rc=1 target removed — its Makefile had ', $c,
+                                                              ': at the old pin ', [$strings:slice $ob 0 10], ' and has none at ', [$strings:slice $p@sha 0 10])]]]
+                                                 [ran repo=$p@repo check=$c rc='1' ms=0]]]]]]
+                      ([?splice $reds],
+                       [?splice [?to-array [?for [in $c $want] [where [$among $have $c]]
+                                   [yield [$run-check $root $p@repo $c $ob $tooling]]]]])]]]]]
+  [= $ran [?to-array [?for [in $rs $runs] [in $r $rs] [yield $r]]]]
+  [= $reds [?to-array [?for [in $r $ran] [where [!= $r@rc '0']] [yield [$cat ($r@repo, ' ', $r@check)]]]]]
+  [= $total [$secs [cast [$ms-since $t0] :int]]]
+  [?if [= [$count $moved] 0]
+    [then [?do [$say [$cat ('cost-shapes-train: no pin moved since ', $base-rev, ' — nothing a train brings to read')]] [$env:exit 0]]]
+    [else [?if [= [$count $reds] 0]
+            [then [?do [$say [$cat ('cost-shapes-train: GREEN ', [$string [$count $ran]], ' checks in ', $total, ' s')]] [$env:exit 0]]]
+            [else [?do [$say [$cat ('cost-shapes-train: RED ', [$strings:join $reds ', '], ' (', [$string [$count $ran]], ' checks in ', $total, ' s)')]]
+                       [$env:exit 1]]]]]]]

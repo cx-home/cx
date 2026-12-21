@@ -1,0 +1,336 @@
+[test-suite name=perf ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/perf (spec/03-approved/stdlib/perf.md §2;
+https://github.com/cx-home/cx-private/issues/2126, piece P1).
+
+   [$perf:count body] runs the body and answers its counts. steps are the
+   reference evaluator's (the count arms the evaluation budget), so they read
+   the same on every run: case 003 compares two counts of one body, case 004
+   the growth of a linear walk (2x items, at most 2.2x steps). bytes and
+   instructions move with the box and are read by vcx/tests/perf_count_test.v.
+
+   [$perf:growth body n] (piece P2, check A) reads the body at n, 2n and 4n:
+   case 007 passes a [?for] walk, case 008 fails a nested [?for] (every pair of
+   items: n² steps and bytes by construction), case 009 refuses n below 1. The
+   judged numbers at 1,000 items are vcx/tests/perf_growth_test.v's.
+
+   Cases 010 through 014 hold the kernel shapes the cost-shape scanner reported as
+   rules R1, R2 (splice first) and R4 at 2.2x or less a doubling
+   (https://github.com/cx-home/cx-private/issues/2167, DESIGN-2167 slice S2): a
+   walk that passes [$tail] to itself over a built sequence, a json:parse array
+   and a parsed cx sequence; an accumulator whose literal starts with the splice
+   of what it has built; an accumulator that grows a map by [$map-put]. The same
+   bodies are rows of perf/growth.cxd (name=), at 4,000 items.
+#]]
+
+ [case id=perf-001-count-refusals-zero level=core
+  [tags perf count refusals]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[$perf:count [?fn () 42]]@refusals
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=perf-002-steps-positive level=core
+  [tags perf count steps]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[> [$perf:count [?fn () [+ 1 2]]]@steps 0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-003-steps-equal-run-to-run level=core
+  [tags perf count steps determinism]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?let [= $f [?fn () [$count [?for-array [in $i [$range 1 100]] [yield [* $i $i]]]]]]
+  [= [$perf:count $f]@steps [$perf:count $f]@steps]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-004-steps-grow-with-work level=core
+  [tags perf count steps growth]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?def w ($n) [$count [?for-array [in $i [$range 1 $n]] [yield [* $i $i]]]]]
+[?let [= $a [$perf:count [?fn () [$w 100]]]@steps] [= $b [$perf:count [?fn () [$w 200]]]@steps]
+  [and [> $b $a] [<= [* $b 10] [* $a 22]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-005-nested-inside-outer level=core
+  [tags perf count nested]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?let [= $o [$perf:count [?fn () [$perf:count [?fn () [+ 1 2]]]]]]
+  [> $o@steps 0]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-006-body-not-callable level=core
+  [tags perf count CXER0100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[$perf:count 7]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=perf-007-growth-of-a-for-walk-passes level=core
+  [tags perf growth steps bytes]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[$perf:growth [?fn ($n) [$count [?for-array [in $i [$range 1 $n]] [yield [* $i $i]]]]] 100]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-008-growth-of-a-nested-for-fails level=core
+  [tags perf growth steps bytes]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?def pairs ($xs) [$count [?for-array [in $x $xs] [in $y $xs] [yield [* $x $y]]]]]
+[?let [= $g [$perf:growth [?fn ($n) [$pairs [$range 1 $n]]] 20]] [and [not $g@pass] [> $g@steps 3.5e0] [> $g@bytes 3.5e0]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-009-growth-n-below-one level=core
+  [tags perf growth CXER0100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[$perf:growth [?fn ($n) $n] 0]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=perf-010-growth-of-a-tail-walk-of-a-built-sequence level=core
+  [tags perf growth tail walk]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?def gw-walk pure ($xs $n) [?if [= [$count $xs] 0] [then $n] [else [$gw-walk [$tail $xs] [+ $n [$first $xs]]]]]]
+[$perf:growth [?fn ($n) [$gw-walk [$range 1 $n] 0]] 1000]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-011-growth-of-a-tail-walk-of-a-json-array level=core
+  [tags perf growth tail walk json]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/json' as=json]
+[?def gw-walk pure ($xs $n) [?if [= [$count $xs] 0] [then $n] [else [$gw-walk [$tail $xs] [+ $n [$first $xs]]]]]]
+[$perf:growth [?fn ($n) [$gw-walk [$json:parse [$concat '[' [$strings:join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$string $i]]]] ','] ']']] 0]] 1000]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-012-growth-of-a-tail-walk-of-a-parsed-cx-sequence level=core
+  [tags perf growth tail walk parse]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/cx' as=cx]
+[?def gw-walk pure ($xs $n) [?if [= [$count $xs] 0] [then $n] [else [$gw-walk [$tail $xs] [+ $n [$first $xs]]]]]]
+[$perf:growth [?fn ($n) [$gw-walk [$cx:parse [$concat '(' [$strings:join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$string $i]]]] ', '] ')']] 0]] 1000]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-013-growth-of-a-splice-first-accumulator level=core
+  [tags perf growth splice accumulator]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?def gw-build pure ($i $n $acc) [?if [> $i $n] [then $acc] [else [$gw-build [+ $i 1] $n ([?splice $acc], $i)]]]]
+[$perf:growth [?fn ($n) [$count [$gw-build 1 $n ()]]] 1000]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-014-growth-of-a-map-put-accumulator level=core
+  [tags perf growth map-put accumulator]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?def gw-map pure ($i $n $acc) [?if [> $i $n] [then $acc] [else [$gw-map [+ $i 1] $n [$map-put $acc [$string $i] $i]]]]]
+[$perf:growth [?fn ($n) [$count [$gw-map 1 $n {}]]] 1000]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-015-growth-of-code-diagram-over-a-call-chain level=core
+  [tags perf growth diagram code-diagram reachability]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/diagram' as=diagram]
+[?def gd-chain pure ($n) [$strings:join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$concat '[?def f' [$string $i] ' pure ($x) [$f' [$string [?if [= $i $n] [then 1] [else [+ $i 1]]]] ' $x]]']]]] '\n']]
+[$perf:growth [?fn ($n) [$strings:length [$diagram:code-diagram [$concat [$gd-chain $n] '\n[$f1 1]'] 'min']]] 50]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-016-growth-of-code-diagram-erd-min level=core
+  [tags perf growth diagram code-diagram erd]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/diagram' as=diagram]
+[?def gd-record pure ($n) [$concat '[user id=1 ' [$strings:join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$concat '[f' [$string $i] ' ' [$string $i] ']']]]] ' '] ']']]
+[$perf:growth [?fn ($n) [$strings:length [$diagram:code-diagram [$gd-record $n] 'min']]] 25]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-017-growth-of-code-diagram-erd-compact level=core
+  [tags perf growth diagram code-diagram erd]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/diagram' as=diagram]
+[?def gd-record pure ($n) [$concat '[user id=1 ' [$strings:join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$concat '[f' [$string $i] ' ' [$string $i] ']']]]] ' '] ']']]
+[$perf:growth [?fn ($n) [$strings:length [$diagram:code-diagram [$gd-record $n] 'compact']]] 25]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-018-growth-of-code-diagram-erd-full level=core
+  [tags perf growth diagram code-diagram erd]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/diagram' as=diagram]
+[?def gd-record pure ($n) [$concat '[user id=1 ' [$strings:join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$concat '[f' [$string $i] ' ' [$string $i] ']']]]] ' '] ']']]
+[$perf:growth [?fn ($n) [$strings:length [$diagram:code-diagram [$gd-record $n] 'full']]] 25]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+ [case id=perf-019-growth-of-mermaid-flowchart-over-forms level=core
+  [tags perf growth diagram mermaid flowchart]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/diagram' as=diagram]
+[?def gd-calls pure ($n) [$strings:join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$concat '[$f' [$string $i] ' ' [$string $i] ']']]]] '\n']]
+[$perf:growth [?fn ($n) [$strings:length [$string [$diagram:of-source [$gd-calls $n] 'mermaid' detail='min']]]] 200]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=perf-020-growth-of-mermaid-flowchart-over-await-arms level=core
+  [tags perf growth diagram mermaid flowchart]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf']
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/diagram' as=diagram]
+[?def gd-await pure ($n) [$concat '[?await ' [$strings:join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$concat '[$f' [$string $i] ' ' [$string $i] ']']]]] ' '] ']']]
+[$perf:growth [?fn ($n) [$strings:length [$string [$diagram:of-source [$gd-await $n] 'mermaid' detail='full']]]] 100]@pass
+#]]
+  [out-text [#
+true
+#]]
+ ]
+]

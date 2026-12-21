@@ -1,0 +1,2304 @@
+[test-suite name=schema-validate ring=0
+  [doc [#
+# Schema validator conformance suite — Phase 7.74c-schema-validator-v-core
+#.
+#
+#: fixtures use the unified `name::T` ascription
+# + `[clause …]` constraint form throughout.  The legacy `:flag` /
+# `[body:T]` shape was removed in Drop 3 — see §1 and
+# vcx/cx/data_bin_schema_driven.v.
+#
+# Section types:
+#   in_cx          — target document
+#   schema_cxs     — schema source (.cxs)
+#   sv_assert_valid           — '1' to assert zero error diagnostics
+#                               (warnings / info do NOT invalidate)
+#   sv_expected_codes         — comma-separated error-severity codes
+#                               (S002,S003,...) in document order
+#   sv_expected_warn_codes    — comma-separated warn-severity codes
+#                               (Phase 7.74d: strict-mode S001/S012)
+#   sv_expected_info_codes    — comma-separated info-severity codes
+#                               (reserved)
+# Failure if codes don't match exactly. The runner only inspects codes,
+# not messages.
+#]]
+
+ [case id=sv-001 level=must
+  [title [#minimal valid book#]]
+  [tags schema]
+  [in-cx [#
+[book id='b1'
+  [title 'The Stand']
+  [author 'King']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [attr id::string [req]]
+  [elem title [card "1..1"]]
+  [elem author [card "1..*"]]
+]
+
+[type title::string]
+[type author::string]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-002 level=must
+  [title [#S002 missing required attribute#]]
+  [tags schema S002]
+  [in-cx [#
+[book
+  [title 'X']
+  [author 'Y']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [attr id::string [req]]
+  [elem title [card "1..1"]]
+  [elem author [card "1..*"]]
+]
+
+[type title::string]
+[type author::string]
+#]]
+  [expect-codes [:S002]]
+ ]
+
+ [case id=sv-003 level=must
+  [title [#S003 cardinality too few#]]
+  [tags schema S003]
+  [in-cx [#
+[book id='b1'
+  [author 'King']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [attr id::string [req]]
+  [elem title [card "1..1"]]
+  [elem author [card "1..*"]]
+]
+
+[type title::string]
+[type author::string]
+#]]
+  [expect-codes [:S003]]
+ ]
+
+ [case id=sv-004 level=must
+  [title [#S004 cardinality too many#]]
+  [tags schema S004]
+  [in-cx [#
+[book id='b1'
+  [title 'A']
+  [title 'B']
+  [author 'K']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [attr id::string [req]]
+  [elem title [card "1..1"]]
+  [elem author [card "1..*"]]
+]
+
+[type title::string]
+[type author::string]
+#]]
+  [expect-codes [:S004]]
+ ]
+
+ [case id=sv-005 level=must
+  [title [#S005 attr type mismatch#]]
+  [tags schema S005]
+  [in-cx [#
+[server port='not-an-int']
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[server
+  [attr port::i32 [req]]
+]
+#]]
+  [expect-codes [:S005]]
+ ]
+
+ [case id=sv-006 level=must
+  [title [#S005 attr type ok (typed int)#]]
+  [tags schema S005]
+  [in-cx [#
+[server port=8080]
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[server
+  [attr port::i32 [req]]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-007 level=must
+  [title [#S017 root mismatch#]]
+  [tags schema S017]
+  [in-cx [#
+[movie id='m1' [title 'X']]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [attr id::string [req]]
+  [elem title [card "1..1"]]
+]
+
+[type title::string]
+#]]
+  [expect-codes [:S017]]
+ ]
+
+ [case id=sv-008 level=must
+  [title [#unbounded cardinality (1..*) accepts many#]]
+  [tags schema cardinality]
+  [in-cx [#
+[book id='b1'
+  [title 'A']
+  [author 'X']
+  [author 'Y']
+  [author 'Z']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [attr id::string [req]]
+  [elem title [card "1..1"]]
+  [elem author [card "1..*"]]
+]
+
+[type title::string]
+[type author::string]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-009 level=must
+  [title [#multi-error collection (S002 + S003 + S004)#]]
+  [tags schema multi-error]
+  [in-cx [#
+[book
+  [title 'A']
+  [title 'B']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [attr id::string [req]]
+  [elem title [card "1..1"]]
+  [elem author [card "1..*"]]
+]
+
+[type title::string]
+[type author::string]
+#]]
+  [expect-codes [:S002, :S004, :S003]]
+ ]
+
+ [case id=sv-010 level=must
+  [title [#nested element validation recurses#]]
+  [tags schema nested]
+  [in-cx [#
+[book id='b1'
+  [title 'X']
+  [author 'A']
+  [chapter
+    [title 'Ch1']
+  ]
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [attr id::string [req]]
+  [elem title [card "1..1"]]
+  [elem author [card "1..*"]]
+  [elem chapter [card "0..*"]]
+]
+
+[type title::string]
+[type author::string]
+
+[chapter
+  [attr number::i32 [req]]
+  [elem title [card "1..1"]]
+]
+#]]
+  [expect-codes [:S002]]
+ ]
+
+ [case id=sv-011 level=must
+  [title [#opt attribute may be absent#]]
+  [tags schema opt]
+  [in-cx [#
+[server host='localhost']
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[server
+  [attr host::string [req]]
+  [attr port::i32 [opt]]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-012 level=must
+  [title [#attribute with [default ...] is implicit-opt#]]
+  [tags schema def]
+  [in-cx [#
+[server host='localhost']
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[server
+  [attr host::string [req]]
+  [attr port::i32 [default 8080]]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-013 level=must
+  [title [#S008 pattern match success (RE2)#]]
+  [tags schema S008 re2]
+  [in-cx [#
+[x name='hello']
+#]]
+  [schema-cxs [#
+[schema of=x]
+
+[x
+  [attr name::string [pattern '\w+']]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-014 level=must
+  [title [#S008 pattern match failure (RE2)#]]
+  [tags schema S008 re2]
+  [in-cx [#
+[x name='hello world!']
+#]]
+  [schema-cxs [#
+[schema of=x]
+
+[x
+  [attr name::string [pattern '\w+']]
+]
+#]]
+  [expect-codes [:S008]]
+ ]
+
+ [case id=sv-015 level=must
+  [title [#S008 anchored pattern (RE2 ^...$)#]]
+  [tags schema S008 re2]
+  [in-cx [#
+[x ver='1.2.3']
+#]]
+  [schema-cxs [#
+[schema of=x]
+
+[x
+  [attr ver::string [pattern '^\d+\.\d+\.\d+$']]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-016 level=must
+  [title [#S008 anchored pattern rejects extra prefix#]]
+  [tags schema S008 re2]
+  [in-cx [#
+[x ver='vXYZ-1.2.3']
+#]]
+  [schema-cxs [#
+[schema of=x]
+
+[x
+  [attr ver::string [pattern '^\d+\.\d+\.\d+$']]
+]
+#]]
+  [expect-codes [:S008]]
+ ]
+
+ [case id=sv-017 level=must
+  [title [#S001 open mode ignores unknown element#]]
+  [tags schema S001 open]
+  [in-cx [#
+[server host='localhost'
+  [unexpected]
+]
+#]]
+  [schema-cxs [#
+[schema of=server mode=open]
+
+[server
+  [attr host::string [req]]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-018 level=must
+  [title [#S001 strict mode warns on unknown element#]]
+  [tags schema S001 strict]
+  [in-cx [#
+[server host='localhost'
+  [unexpected]
+]
+#]]
+  [schema-cxs [#
+[schema of=server mode=strict]
+
+[server
+  [attr host::string [req]]
+]
+#]]
+  [expect-warn-codes [:S001]]
+ ]
+
+ [case id=sv-019 level=must
+  [title [#S001 closed mode errors on unknown element#]]
+  [tags schema S001 closed]
+  [in-cx [#
+[server host='localhost'
+  [unexpected]
+]
+#]]
+  [schema-cxs [#
+[schema of=server mode=closed]
+
+[server
+  [attr host::string [req]]
+]
+#]]
+  [expect-codes [:S001]]
+ ]
+
+ [case id=sv-020 level=must
+  [title [#S012 open mode ignores unknown attribute#]]
+  [tags schema S012 open]
+  [in-cx [#
+[server host='localhost' weird='1']
+#]]
+  [schema-cxs [#
+[schema of=server mode=open]
+
+[server
+  [attr host::string [req]]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-021 level=must
+  [title [#S012 strict mode warns on unknown attribute#]]
+  [tags schema S012 strict]
+  [in-cx [#
+[server host='localhost' weird='1']
+#]]
+  [schema-cxs [#
+[schema of=server mode=strict]
+
+[server
+  [attr host::string [req]]
+]
+#]]
+  [expect-warn-codes [:S012]]
+ ]
+
+ [case id=sv-022 level=must
+  [title [#S012 closed mode errors on unknown attribute#]]
+  [tags schema S012 closed]
+  [in-cx [#
+[server host='localhost' weird='1']
+#]]
+  [schema-cxs [#
+[schema of=server mode=closed]
+
+[server
+  [attr host::string [req]]
+]
+#]]
+  [expect-codes [:S012]]
+ ]
+
+ [case id=sv-023 level=must
+  [title [#S006 attr range valid (port=8080 in 1..65535)#]]
+  [tags schema S006]
+  [in-cx [#
+[server port=8080]
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[server
+  [attr port::i32 [req] [range 1 65535]]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-024 level=must
+  [title [#S006 attr range above max (port=99999)#]]
+  [tags schema S006]
+  [in-cx [#
+[server port=99999]
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[server
+  [attr port::i32 [req] [range 1 65535]]
+]
+#]]
+  [expect-codes [:S006]]
+ ]
+
+ [case id=sv-025 level=must
+  [title [#S006 attr range below min (port=0 in 1..65535)#]]
+  [tags schema S006]
+  [in-cx [#
+[server port=0]
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[server
+  [attr port::i32 [req] [range 1 65535]]
+]
+#]]
+  [expect-codes [:S006]]
+ ]
+
+ [case id=sv-026 level=must
+  [title [#S018 attr length valid (name='alice' in 3..10)#]]
+  [tags schema S018]
+  [in-cx [#
+[user name='alice']
+#]]
+  [schema-cxs [#
+[schema of=user]
+
+[user
+  [attr name::string [req] [min-length 3] [max-length 10]]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-027 level=must
+  [title [#S018 attr length below min (name='hi')#]]
+  [tags schema S018]
+  [in-cx [#
+[user name='hi']
+#]]
+  [schema-cxs [#
+[schema of=user]
+
+[user
+  [attr name::string [req] [min-length 3] [max-length 10]]
+]
+#]]
+  [expect-codes [:S018]]
+ ]
+
+ [case id=sv-028 level=must
+  [title [#S018 attr length above max (name='thisistoolongname')#]]
+  [tags schema S018]
+  [in-cx [#
+[user name='thisistoolongname']
+#]]
+  [schema-cxs [#
+[schema of=user]
+
+[user
+  [attr name::string [req] [min-length 3] [max-length 10]]
+]
+#]]
+  [expect-codes [:S018]]
+ ]
+
+ [case id=sv-029 level=must
+  [title [#S007 attr enum valid (status='active')#]]
+  [tags schema S007]
+  [in-cx [#
+[u status='active']
+#]]
+  [schema-cxs [#
+[schema of=u]
+
+[u
+  [attr status::string [req] [enum active inactive]]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-030 level=must
+  [title [#S007 attr enum invalid (status='unknown')#]]
+  [tags schema S007]
+  [in-cx [#
+[u status='unknown']
+#]]
+  [schema-cxs [#
+[schema of=u]
+
+[u
+  [attr status::string [req] [enum active inactive]]
+]
+#]]
+  [expect-codes [:S007]]
+ ]
+
+ [case id=sv-031 level=must
+  [title [#S015 child-order strict — declared order accepted#]]
+  [tags schema S015]
+  [in-cx [#
+[book
+  [title 'X']
+  [author 'A']
+  [chapter 'C']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [check ordering=strict]
+  [elem title [card "1..1"]]
+  [elem author [card "1..*"]]
+  [elem chapter [card "0..*"]]
+]
+
+[type title::string]
+[type author::string]
+[type chapter::string]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-032 level=must
+  [title [#S015 child-order strict — chapter before title fails#]]
+  [tags schema S015]
+  [in-cx [#
+[book
+  [chapter 'C']
+  [title 'X']
+  [author 'A']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [check ordering=strict]
+  [elem title [card "1..1"]]
+  [elem author [card "1..*"]]
+  [elem chapter [card "0..*"]]
+]
+
+[type title::string]
+[type author::string]
+[type chapter::string]
+#]]
+  [expect-codes [:S015]]
+ ]
+
+ [case id=sv-033 level=must
+  [title [#S015 child-order strict — author before title fails#]]
+  [tags schema S015]
+  [in-cx [#
+[book
+  [author 'A']
+  [title 'X']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [check ordering=strict]
+  [elem title [card "1..1"]]
+  [elem author [card "1..*"]]
+]
+
+[type title::string]
+[type author::string]
+#]]
+  [expect-codes [:S015]]
+ ]
+
+ [case id=sv-034 level=must
+  [title [#S014 duplicate attribute declaration aborts schema-load#]]
+  [tags schema S014]
+  [in-cx [#
+[server host='localhost']
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[server
+  [attr host::string [req]]
+  [attr host::string [opt]]
+]
+#]]
+  [expect-codes [:S014]]
+ ]
+
+ [case id=sv-035 level=must
+  [title [#S020 unsupported schema-version aborts schema-load#]]
+  [tags schema S020]
+  [in-cx [#
+[u]
+#]]
+  [schema-cxs [#
+[schema of=u version='0.7']
+
+[u]
+#]]
+  [expect-codes [:S020]]
+ ]
+
+ [case id=sv-036 level=must
+  [title [#S019 missing required body content#]]
+  [tags schema S019]
+  [in-cx [#
+[name]
+#]]
+  [schema-cxs [#
+[schema of=name]
+
+[type name::string [req]]
+#]]
+  [expect-codes [:S019]]
+ ]
+
+ [case id=sv-037 level=must
+  [title [#S019 — present scalar body satisfies :req#]]
+  [tags schema S019]
+  [in-cx [#
+[name 'alice']
+#]]
+  [schema-cxs [#
+[schema of=name]
+
+[type name::string [req]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-038 level=must
+  [title [#S009 empty schema (no schema-of, no types) aborts#]]
+  [tags schema S009]
+  [in-cx [#
+[u]
+#]]
+  [schema-cxs [#
+[schema name='empty schema']
+#]]
+  [expect-codes [:S009]]
+ ]
+
+ [case id=sv-039 level=must
+  [title [#S011 default-value coercion failure (int default='abc')#]]
+  [tags schema S011]
+  [in-cx [#
+[server]
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[server
+  [attr port::i32 [default 'abc']]
+]
+#]]
+  [expect-codes [:S011]]
+ ]
+
+ [case id=sv-040 level=must
+  [title [#fragment via anchored type — type-body inlining valid#]]
+  [tags schema fragments]
+  [in-cx [#
+[database
+  [primary host='db1.example' port=5432]
+  [replica host='db2.example' port=5432]
+]
+#]]
+  [schema-cxs [#
+[schema of=database]
+
+[server-config &server-config
+  [attr host::string [req]]
+  [attr port::i32 [req]]
+]
+
+[database
+  [elem primary [card "1..1"]]
+  [elem replica [card "0..*"]]
+]
+
+[primary *server-config]
+[replica *server-config]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-041 level=must
+  [title [#fragment alias missing required attr — S002 fires from inlined attrs#]]
+  [tags schema fragments S002]
+  [in-cx [#
+[database
+  [primary host='db1.example']
+]
+#]]
+  [schema-cxs [#
+[schema of=database]
+
+[server-config &server-config
+  [attr host::string [req]]
+  [attr port::i32 [req]]
+]
+
+[database
+  [elem primary [card "1..1"]]
+]
+
+[primary *server-config]
+#]]
+  [expect-codes [:S002]]
+ ]
+
+ [case id=sv-042 level=must
+  [title [#fragment alias references unknown anchor — S013#]]
+  [tags schema fragments S013]
+  [in-cx [#
+[database
+  [primary host='db1' port=5432]
+]
+#]]
+  [schema-cxs [#
+[schema of=database]
+
+[database
+  [elem primary [card "1..1"]]
+]
+
+[primary *missing-fragment]
+#]]
+  [expect-codes [:S013]]
+ ]
+
+ [case id=sv-043 level=must
+  [title [#self-referential fragment cycle — S016#]]
+  [tags schema fragments S016]
+  [in-cx [#
+[outer]
+#]]
+  [schema-cxs [#
+[schema of=outer]
+
+[outer &outer
+  [elem outer]
+]
+
+[outer *outer]
+#]]
+  [expect-codes [:S016]]
+ ]
+
+ [case id=sv-044 level=must
+  [title [#fragment-only anchored type declaration form#]]
+  [tags schema fragments]
+  [in-cx [#
+[server port=8080]
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[port-range &port-range
+  [body i32 [range 1 65535]]
+]
+
+[server
+  [attr port *port-range [req]]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-045 level=must
+  [title [#fragment-only anchored type declaration — range constraint inherited fires S006#]]
+  [tags schema fragments S006]
+  [in-cx [#
+[server port=99999]
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[port-range &port-range
+  [body i32 [range 1 65535]]
+]
+
+[server
+  [attr port *port-range [req]]
+]
+#]]
+  [expect-codes [:S006]]
+ ]
+
+ [case id=sv-046 level=must
+  [title [#attr-position fragment alias — required flag at site overrides#]]
+  [tags schema fragments S002]
+  [in-cx [#
+[server]
+#]]
+  [schema-cxs [#
+[schema of=server]
+
+[port-range &port-range
+  [body i32 [range 1 65535]]
+]
+
+[server
+  [attr port *port-range [req]]
+]
+#]]
+  [expect-codes [:S002]]
+ ]
+
+ [case id=sv-047 level=must
+  [title [#S008 pattern with `]` inside quoted [pattern '[a-z]+']#]]
+  [tags schema S008 re2]
+  [in-cx [#
+[x name='hello']
+#]]
+  [schema-cxs [#
+[schema of=x]
+
+[x
+  [attr name::string [pattern '[a-z]+']]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-048 level=must
+  [title [#S008 anchored pattern with bracket char class fails#]]
+  [tags schema S008 re2]
+  [in-cx [#
+[x name='Hello']
+#]]
+  [schema-cxs [#
+[schema of=x]
+
+[x
+  [attr name::string [pattern '^[a-z]+$']]
+]
+#]]
+  [expect-codes [:S008]]
+ ]
+
+ [case id=sv-049 level=must
+  [title [#S007 enum quoted whitespace-separated values#]]
+  [tags schema S007]
+  [in-cx [#
+[u status='active']
+#]]
+  [schema-cxs [#
+[schema of=u]
+
+[u
+  [attr status::string [req] [enum active inactive pending]]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-050 level=must
+  [title [#S007 enum bracket-form (spec syntax [enum v1 v2 v3])#]]
+  [tags schema S007]
+  [in-cx [#
+[u status='inactive']
+#]]
+  [schema-cxs [#
+[schema of=u]
+
+[u
+  [attr status::string [req] [enum active inactive pending]]
+]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-051 level=must
+  [title [#S007 enum bracket-form invalid value#]]
+  [tags schema S007]
+  [in-cx [#
+[u status='unknown']
+#]]
+  [schema-cxs [#
+[schema of=u]
+
+[u
+  [attr status::string [req] [enum active inactive pending]]
+]
+#]]
+  [expect-codes [:S007]]
+ ]
+
+ [case id=sv-052 level=must
+  [title [#S010 [?cx schema=PATH] directive in target doc, no schema source supplied#]]
+  [tags schema S010]
+  [in-cx [#
+[?cx schema=path/to/book.cxs]
+[book id='b1'
+  [title 'The Stand']
+]
+#]]
+  [schema-cxs [##]]
+  [expect-codes [:S010]]
+ ]
+
+ [case id=sv-053 level=must
+  [title [#S010 directive present + caller-supplied schema → directive ignored, normal validation#]]
+  [tags schema S010]
+  [in-cx [#
+[?cx schema=ignored/path.cxs]
+[book id='b1'
+  [title 'The Stand']
+  [author 'King']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [attr id::string [req]]
+  [elem title [card "1..1"]]
+  [elem author [card "1..*"]]
+]
+
+[type title::string]
+[type author::string]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-054 level=must
+  [title [#S009 multiple [?cx schema=...] directives in target doc#]]
+  [tags schema S009 S010]
+  [in-cx [#
+[?cx schema=first.cxs]
+[?cx schema=second.cxs]
+[book
+  [title 'X']
+]
+#]]
+  [schema-cxs [##]]
+  [expect-codes [:S009]]
+ ]
+
+ [case id=sv-055 level=must
+  [title [#S010 directive after the root element still detected (mid-document position)#]]
+  [tags schema S010]
+  [in-cx [#
+[u]
+[?cx schema=after_root.cxs]
+#]]
+  [schema-cxs [##]]
+  [expect-codes [:S010]]
+ ]
+
+ [case id=sv-056 level=must
+  [title [#GG10 body :ref accepts ref element with body-position form#]]
+  [tags schema S023 body-ref GG10]
+  [in-cx [#
+[doc
+  [section #s-1
+    [title T]
+  ]
+  [para
+    [ref @s-1]
+  ]
+]
+#]]
+  [schema-cxs [#
+[schema of=doc]
+
+[doc
+  [elem section [card "1..*"]]
+  [elem para [card "0..*"]]
+]
+
+[section
+  [elem title [card "1..1"]]
+]
+
+[type title::string]
+
+[para]
+#]]
+  [expect-codes []]
+ ]
+
+ [case id=sv-057 level=must
+  [title [#GG10 body :ref rejects element lacking body_ref#]]
+  [tags schema S023 body-ref GG10]
+  [in-cx [#
+[doc
+  [xref no body ref here]
+]
+#]]
+  [schema-cxs [#
+[schema of=doc]
+
+[doc
+  [elem xref [card "1..*"]]
+]
+
+[type xref::ref]
+#]]
+  [expect-codes [:S023]]
+ ]
+
+ [case id=sv-058 level=must
+  [title [#schema-name directive with quoted argument accepted#]]
+  [tags schema schema-name directive]
+  [in-cx [#
+[book id=x]
+#]]
+  [schema-cxs [#
+[schema of=book name='Book schema v1']
+
+[book [attr id::string [req]]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-059 level=must
+  [title [#schema-version 0.8 accepted#]]
+  [tags schema schema-version S020]
+  [in-cx [#
+[book id=x]
+#]]
+  [schema-cxs [#
+[schema of=book version='0.8']
+
+[book [attr id::string [req]]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-059a level=must
+  [title [#schema-version full semver 0.8.0 accepted — dialect identity is major.minor#]]
+  [tags schema schema-version semver S020 stream-21 716]
+  [in-cx [#
+[book id=x]
+#]]
+  [schema-cxs [#
+[schema of=book version='0.8.0']
+
+[book [attr id::string [req]]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-059b level=must
+  [title [#schema-version patch revision 0.8.3 accepted — a dialect patch is clarification-only#]]
+  [tags schema schema-version semver S020 stream-21 716]
+  [in-cx [#
+[book id=x]
+#]]
+  [schema-cxs [#
+[schema of=book version='0.8.3']
+
+[book [attr id::string [req]]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-059c level=must
+  [title [#S020 non-semver schema-version rejected#]]
+  [tags schema schema-version semver S020 stream-21 716]
+  [in-cx [#
+[book id=x]
+#]]
+  [schema-cxs [#
+[schema of=book version='latest']
+
+[book [attr id::string [req]]]
+#]]
+  [expect-codes [:S020]]
+ ]
+
+ [case id=sv-060 level=must
+  [title [#atom enum membership satisfied#]]
+  [tags schema enum atom S007]
+  [in-cx [#
+[r lvl=:core]
+#]]
+  [schema-cxs [#
+[schema of=r]
+
+[r [attr lvl::atom [enum :core :extended]]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-061 level=must
+  [title [#atom enum violation raises S007#]]
+  [tags schema enum atom S007]
+  [in-cx [#
+[r lvl=:bogus]
+#]]
+  [schema-cxs [#
+[schema of=r]
+
+[r [attr lvl::atom [enum :core :extended]]]
+#]]
+  [expect-codes [:S007]]
+ ]
+
+ [case id=sv-062 level=must
+  [title [#S006 range on decimal compares EXACTLY (#703 item E — the f64 collapse hid a 1e-20 excess)#]]
+  [tags schema S006 decimal exact range 703]
+  [in-cx [#
+[acct amount=0.12345678901234567891]
+#]]
+  [schema-cxs [#
+[schema of=acct]
+
+[acct
+  [attr amount::decimal [range 0 0.12345678901234567890]]
+]
+#]]
+  [expect-codes [:S006]]
+ ]
+
+ [case id=sv-063 level=must
+  [title [#S006 range on bigint compares EXACTLY beyond 2^53 (#703 item E)#]]
+  [tags schema S006 bigint exact range 703]
+  [in-cx [#
+[ctr n=9223372036854775808]
+#]]
+  [schema-cxs [#
+[schema of=ctr]
+
+[ctr
+  [attr n::bigint [range 0 9223372036854775807]]
+]
+#]]
+  [expect-codes [:S006]]
+ ]
+
+ [case id=sv-064-retired-schema-of-directive level=must
+  [title [#retired [?cx schema-of] directive spelling aborts schema-load — S009#]]
+  [tags schema header retired i5-s1 S009]
+  [in-cx [#
+[server host=x]
+#]]
+  [schema-cxs [#
+[?cx schema-of server]
+
+[server
+  [attr host::string [req]]
+]
+#]]
+  [expect-codes [:S009]]
+ ]
+
+ [case id=sv-065-retired-frag-directive level=must
+  [title [#retired [?cx frag &name ...] directive spelling aborts schema-load — S009#]]
+  [tags schema header retired i5-s1 S009]
+  [in-cx [#
+[server host=x]
+#]]
+  [schema-cxs [#
+[schema of=server]
+[?cx frag &f [body i32]]
+#]]
+  [expect-codes [:S009]]
+ ]
+
+ [case id=sv-066-header-unknown-mode level=must
+  [title [#header with unknown mode= value aborts schema-load — S009#]]
+  [tags schema header retired i5-s1 S009]
+  [in-cx [#
+[server host=x]
+#]]
+  [schema-cxs [#
+[schema of=server mode=bogus]
+
+[server
+  [attr host::string [req]]
+]
+#]]
+  [expect-codes [:S009]]
+ ]
+
+ [case id=sv-067-header-missing-of level=must
+  [title [#header missing required of= attribute aborts schema-load — S009#]]
+  [tags schema header retired i5-s1 S009]
+  [in-cx [#
+[server host=x]
+#]]
+  [schema-cxs [#
+[schema mode=closed]
+
+[server
+  [attr host::string [req]]
+]
+#]]
+  [expect-codes [:S009]]
+ ]
+ [case id=sv-068-or-union-body-and-attr level=must
+  [title [#[or T…] validates member-wise — attr scalar unions + body unions#]]
+  [tags schema algebraic or stream-16 688 706 S005]
+  [in-cx [#
+[order id=7 [alt "text"]]
+#]]
+  [schema-cxs [#
+[schema of=order]
+
+[order
+  [attr id::[or int string] [req]]
+  [elem alt [card "0..1"]]]
+
+[type alt::[or int string]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-069-or-union-no-member-matches level=must
+  [title [#[or int string] refuses a float — S005 naming the union#]]
+  [tags schema algebraic or stream-16 688 706 S005]
+  [in-cx [#
+[order id=2.5e0]
+#]]
+  [schema-cxs [#
+[schema of=order]
+
+[order [attr id::[or int string] [req]]]
+#]]
+  [expect-codes [:S005]]
+ ]
+
+ [case id=sv-070-tuple-fixed-arity level=must
+  [title [#[tuple int int] — arity + per-position item checks#]]
+  [tags schema algebraic tuple stream-16 688 706 S005]
+  [in-cx [#
+[shape [point (1, 2)] [bad (1, 2, 3)]]
+#]]
+  [schema-cxs [#
+[schema of=shape]
+
+[shape [elem point [card "1..1"]] [elem bad [card "0..1"]]]
+
+[type point::[tuple int int]]
+
+[type bad::[tuple int int]]
+#]]
+  [expect-codes [:S005]]
+ ]
+
+ [case id=sv-071-ref-named-type-resolution level=must
+  [title [#[ref Name] resolves the named type; an item mismatch surfaces through it#]]
+  [tags schema algebraic ref stream-16 688 706 S005]
+  [in-cx [#
+[order [xref ("a", 2)]]
+#]]
+  [schema-cxs [#
+[schema of=order]
+
+[order [elem xref [card "0..1"]]]
+
+[Coord [body [tuple int int]]]
+
+[type Coord::[tuple int int]]
+
+[type xref::[ref Coord]]
+#]]
+  [expect-codes [:S005]]
+ ]
+
+ [case id=sv-072-ref-unknown-type-fail-closed level=must
+  [title [#[ref Missing] is S025 — refs resolve fail-closed, never silently pass#]]
+  [tags schema algebraic ref stream-16 688 S025]
+  [in-cx [#
+[order [xref (1, 2)]]
+#]]
+  [schema-cxs [#
+[schema of=order]
+
+[order [elem xref [card "0..1"]]]
+
+[type xref::[ref Missing]]
+#]]
+  [expect-codes [:S025]]
+ ]
+
+ [case id=sv-073-nested-bracket-prefix-recursion level=must
+  [title [#[list [list float]] recurses with real item paths#]]
+  [tags schema container nested stream-16 688 706 S005]
+  [in-cx [#
+[grid [rows [[1.0e0, "x"]]]]
+#]]
+  [schema-cxs [#
+[schema of=grid]
+
+[grid [elem rows [card "1..1"]]]
+
+[type rows::[list [list float]]]
+#]]
+  [expect-codes [:S005]]
+ ]
+
+ [case id=sv-074-container-attr-unsatisfiable level=must
+  [title [#a container type in attribute position is S024 — attrs are strictly scalar#]]
+  [tags schema container attr-scalar stream-16 688 S024 CXER1603]
+  [in-cx [#
+[order tags=3]
+#]]
+  [schema-cxs [#
+[schema of=order]
+
+[order [attr tags::[list string] [req]]]
+#]]
+  [expect-codes [:S024]]
+ ]
+
+ [case id=sv-075-text-body-under-nonstring-kind-refused level=must
+  [title [#a prose/quoted body under a declared :int is S005 — the #813 symmetric repair#]]
+  [tags schema S005 text-body stream-14 686 813]
+  [in-cx [#
+[book
+  [title 'words']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [elem title [card "1..1"]]
+]
+
+[type title::int]
+#]]
+  [expect-codes [:S005]]
+ ]
+
+ [case id=sv-076-text-body-under-string-kind-valid level=must
+  [title [#the same prose body under :string is valid — the symmetric twin#]]
+  [tags schema S005 text-body stream-14 686 813]
+  [in-cx [#
+[book
+  [title 'words']
+]
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book
+  [elem title [card "1..1"]]
+]
+
+[type title::string]
+#]]
+  [expect-valid true]
+ ]
+
+ [; ── EN-2 (#1155): the `[keys CLAUSE…]` key-domain constraint wrapper,
+    schema.md §7.2. Both polarities per wrapped clause kind, the key
+    locus in the message, and the S021 totality code. ──]
+
+ [case id=sv-077-keys-enum-subset-closed-valid level=must
+  [title [#[keys [enum …]] admits a map whose keys are drawn from the set#]]
+  [tags schema keys enum EN-2 1155]
+  [in-cx [#
+[cfg
+  [optable {plus: 1, minus: 2}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem optable [card "1..1"]]]
+
+[type optable::[map string int] [keys [enum plus minus times]]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-078-keys-enum-violation level=must
+  [title [#a key outside [keys [enum …]] is S007 at the KEY locus#]]
+  [tags schema keys enum S007 EN-2 1155]
+  [in-cx [#
+[cfg
+  [optable {plus: 1, div: 9}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem optable [card "1..1"]]]
+
+[type optable::[map string int] [keys [enum plus minus times]]]
+#]]
+  [expect-codes [:S007]]
+  [expect-messages [#
+body of <optable>.key[1]: key 'div' not in [keys [enum 'plus' 'minus' 'times']]
+#]]
+ ]
+
+ [case id=sv-079-keys-total-valid level=must
+  [title [#[keys [enum …] [req]] with every member present validates clean#]]
+  [tags schema keys totality S021 EN-2 1155]
+  [in-cx [#
+[cfg
+  [flags {read: true, write: false, exec: true}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem flags [card "1..1"]]]
+
+[type flags::[map string bool] [keys [enum read write exec] [req]]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-080-keys-total-missing-member level=must
+  [title [#a member absent under [keys … [req]] is S021, naming it#]]
+  [tags schema keys totality S021 EN-2 1155]
+  [in-cx [#
+[cfg
+  [flags {read: true}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem flags [card "1..1"]]]
+
+[type flags::[map string bool] [keys [enum read write exec] [req]]]
+#]]
+  [expect-codes [:S021]]
+  [expect-messages [#
+body of <flags>: [keys … [req]] declares a total key set — member(s) 'write', 'exec' absent
+#]]
+ ]
+
+ [case id=sv-081-keys-subset-absence-legal level=must
+  [title [#without [req] the same absent member is legal — subset-closed#]]
+  [tags schema keys totality EN-2 1155]
+  [in-cx [#
+[cfg
+  [flags {read: true}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem flags [card "1..1"]]]
+
+[type flags::[map string bool] [keys [enum read write exec]]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-082-keys-pattern-valid level=must
+  [title [#[keys [pattern …]] admits keys matching the RE2 pattern#]]
+  [tags schema keys pattern EN-2 1155]
+  [in-cx [#
+[cfg
+  [headers {'x-trace': 'a', 'x-req': 'b'}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem headers [card "1..1"]]]
+
+[type headers::[map string string] [keys [pattern '^x-.*']]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-083-keys-pattern-violation level=must
+  [title [#a key failing [keys [pattern …]] is S008 at the KEY locus#]]
+  [tags schema keys pattern S008 EN-2 1155]
+  [in-cx [#
+[cfg
+  [headers {'x-trace': 'a', 'nope': 'b'}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem headers [card "1..1"]]]
+
+[type headers::[map string string] [keys [pattern '^x-.*']]]
+#]]
+  [expect-codes [:S008]]
+  [expect-messages [#
+body of <headers>.key[1]: key 'nope' does not match [keys [pattern '^x-.*']]
+#]]
+ ]
+
+ [case id=sv-084-keys-len-violation level=must
+  [title [#a key outside [keys [len M N]] is S018 at the KEY locus#]]
+  [tags schema keys len S018 EN-2 1155]
+  [in-cx [#
+[cfg
+  [headers {'abc': 'a', 'ab': 'b'}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem headers [card "1..1"]]]
+
+[type headers::[map string string] [keys [len 3 40]]]
+#]]
+  [expect-codes [:S018]]
+  [expect-messages [#
+body of <headers>.key[1]: key byte length 2 below :len min 3 (declared by [keys [len …]])
+#]]
+ ]
+
+ [case id=sv-085-keys-range-numeric-valid level=must
+  [title [#[keys [range M N]] over an int key domain — inside the range#]]
+  [tags schema keys range EN-2 1155]
+  [in-cx [#
+[cfg
+  [slots {1: 'a', 9: 'b'}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem slots [card "1..1"]]]
+
+[type slots::[map int string] [keys [range 1 10]]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-086-keys-range-numeric-violation level=must
+  [title [#a numeric key outside [keys [range M N]] is S006 at the KEY locus#]]
+  [tags schema keys range S006 EN-2 1155]
+  [in-cx [#
+[cfg
+  [slots {1: 'a', 99: 'b'}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem slots [card "1..1"]]]
+
+[type slots::[map int string] [keys [range 1 10]]]
+#]]
+  [expect-codes [:S006]]
+  [expect-messages [#
+body of <slots>.key[1]: key value 99 above :range max 10 (declared by [keys [range …]])
+#]]
+ ]
+
+ [case id=sv-087-keys-nonstring-key-enum-violation level=must
+  [title [#[keys [enum …]] closes an INT key domain too — the seven key kinds, not strings-only#]]
+  [tags schema keys enum S007 EN-2 1155]
+  [in-cx [#
+[cfg
+  [slots {1: 'a', 4: 'b'}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem slots [card "1..1"]]]
+
+[type slots::[map int string] [keys [enum 1 2 3]]]
+#]]
+  [expect-codes [:S007]]
+  [expect-messages [#
+body of <slots>.key[1]: key 4 not in [keys [enum 1 2 3]]
+#]]
+ ]
+
+ [case id=sv-088-keys-on-non-map-shape level=must
+  [title [#[keys …] on a non-map shape is a schema-load error (S009)#]]
+  [tags schema keys S009 EN-2 1155]
+  [in-cx [#
+[cfg
+  [name 'x']
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem name [card "1..1"]]]
+
+[type name::string [keys [enum a b]]]
+#]]
+  [expect-codes [:S009]]
+  [expect-messages [#
+[keys …] on type 'name' declares a key domain on :string
+#]]
+ ]
+
+ [case id=sv-089-keys-req-without-enum level=must
+  [title [#[req] inside [keys] with no [keys]-level [enum …] is S009#]]
+  [tags schema keys totality S009 EN-2 1155]
+  [in-cx [#
+[cfg
+  [m {a: 1}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem m [card "1..1"]]]
+
+[type m::[map string int] [keys [req]]]
+#]]
+  [expect-codes [:S009]]
+  [expect-messages [#
+carries [req] with no [keys]-level [enum …]
+#]]
+ ]
+
+ [case id=sv-090-keys-member-outside-key-kind level=must
+  [title [#a [keys [enum …]] member outside the declared K is S009 — no coercion#]]
+  [tags schema keys S009 EN-2 1155]
+  [in-cx [#
+[cfg
+  [m {a: 1}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem m [card "1..1"]]]
+
+[type m::[map string int] [keys [enum 7 8]]]
+#]]
+  [expect-codes [:S009]]
+  [expect-messages [#
+declares member 7 outside the declared key kind :string
+#]]
+ ]
+
+ [; ── EN-2 P16: `[enum …]` payload hygiene, schema.md §7.3 (S022). ──]
+
+ [case id=sv-091-enum-duplicate-member level=must
+  [title [#a duplicate [enum] member is S022 at schema-load#]]
+  [tags schema enum hygiene S022 EN-2 P16 1155]
+  [in-cx [#
+[cfg s='a']
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [attr s::string [enum a b a]]]
+#]]
+  [expect-codes [:S022]]
+  [expect-messages [#
+repeats member a
+#]]
+ ]
+
+ [case id=sv-092-enum-empty-payload level=must
+  [title [#an empty [enum] declares a domain no value can inhabit — S022#]]
+  [tags schema enum hygiene S022 EN-2 P16 1155]
+  [in-cx [#
+[cfg s='a']
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [attr s::string [enum]]]
+#]]
+  [expect-codes [:S022]]
+  [expect-messages [#
+declares no members
+#]]
+ ]
+
+ [case id=sv-093-keys-enum-duplicate-member level=must
+  [title [#the hygiene rule reaches inside [keys …] too#]]
+  [tags schema keys enum hygiene S022 EN-2 P16 1155]
+  [in-cx [#
+[cfg
+  [m {a: 1}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem m [card "1..1"]]]
+
+[type m::[map string int] [keys [enum a b b]]]
+#]]
+  [expect-codes [:S022]]
+  [expect-messages [#
+[keys …] on type 'm' repeats member b
+#]]
+ ]
+
+ [case id=sv-094-enum-hygiene-clean level=must
+  [title [#the positive twin — a well-formed enum still validates#]]
+  [tags schema enum hygiene EN-2 P16 1155]
+  [in-cx [#
+[cfg s='a']
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [attr s::string [enum a b c]]]
+#]]
+  [expect-valid true]
+ ]
+
+ [; ── EN-2 rider D4: values render in canonical spelling (schema.md
+    §10.3), and the atom-typed BODY enforces its clauses at all — the
+    attr half was repaired long ago (sv-060/061), the body half was
+    dead: an out-of-set atom body validated clean. ──]
+
+ [case id=sv-095-atom-body-enum-violation level=must
+  [title [#an atom BODY outside its [enum] is S007, spelled :gone#]]
+  [tags schema enum atom S007 EN-2 D4 1155]
+  [in-cx [#
+[job
+  [state :gone]
+]
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[job [elem state [card "1..1"]]]
+
+[type state::atom [enum :ok :err :pending]]
+#]]
+  [expect-codes [:S007]]
+  [expect-messages [#
+body of <state>: value :gone not in [enum :ok :err :pending]
+#]]
+ ]
+
+ [case id=sv-096-atom-body-enum-valid level=must
+  [title [#the positive twin — an in-set atom body validates clean#]]
+  [tags schema enum atom EN-2 1155]
+  [in-cx [#
+[job
+  [state :ok]
+]
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[job [elem state [card "1..1"]]]
+
+[type state::atom [enum :ok :err :pending]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-097-atom-attr-enum-canonical-spelling level=must
+  [title [#the attr half spells the atom and its members canonically too#]]
+  [tags schema enum atom S007 EN-2 D4 1155]
+  [in-cx [#
+[job status=:gone]
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[job [attr status::atom [enum :ok :err :pending]]]
+#]]
+  [expect-codes [:S007]]
+  [expect-messages [#
+attribute 'status' on <job>: value :gone not in [enum :ok :err :pending]
+#]]
+ ]
+
+ [case id=sv-098-string-enum-canonical-spelling level=must
+  [title [#a string domain renders quoted members — :gone and 'gone' stay distinct#]]
+  [tags schema enum S007 EN-2 D4 1155]
+  [in-cx [#
+[job status='gone']
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[job [attr status::string [enum ok err pending]]]
+#]]
+  [expect-codes [:S007]]
+  [expect-messages [#
+attribute 'status' on <job>: value 'gone' not in [enum 'ok' 'err' 'pending']
+#]]
+ ]
+
+ [case id=sv-099-int-enum-canonical-spelling level=must
+  [title [#a numeric domain renders bare — no spurious quotes on 4#]]
+  [tags schema enum S007 EN-2 D4 1155]
+  [in-cx [#
+[job level=4]
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[job [attr level::int [enum 1 2 3]]]
+#]]
+  [expect-codes [:S007]]
+  [expect-messages [#
+attribute 'level' on <job>: value 4 not in [enum 1 2 3]
+#]]
+ ]
+
+ [case id=sv-100-atom-enum-ascription-form level=must
+  [title [#`::[enum :ok :err]` is an ATOM domain — the two spellings of one constraint agree#]]
+  [tags schema enum atom EN-2 1155]
+  [in-cx [#
+[job status=:ok]
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[job [attr status::[enum :ok :err]]]
+#]]
+  [expect-valid true]
+ ]
+
+ [case id=sv-101-atom-enum-ascription-form-violation level=must
+  [title [#and refuses out-of-set atoms in the same canonical spelling#]]
+  [tags schema enum atom S007 EN-2 D4 1155]
+  [in-cx [#
+[job status=:gone]
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[job [attr status::[enum :ok :err]]]
+#]]
+  [expect-codes [:S007]]
+  [expect-messages [#
+attribute 'status' on <job>: value :gone not in [enum :ok :err]
+#]]
+ ]
+ [case id=sv-102-atom-enum-refuses-string-value level=must
+  [title [#a STRING body does not satisfy an atom-declared [enum] — R6's bridge, closed#]]
+  [tags schema enum atom kind S005 EN-A1 1163 1154]
+  [in-cx [#
+[job 'ok']
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[type job::atom [enum :ok :err :pending]]
+#]]
+  [expect-codes [:S005]]
+  [expect-messages [#
+body of <job>: type mismatch (declared :atom, got :string = 'ok')
+#]]
+ ]
+ [case id=sv-103-atom-enum-admits-atom-value level=must
+  [title [#the positive twin — the atom the string was impersonating still validates#]]
+  [tags schema enum atom kind EN-A1 1163 1154]
+  [in-cx [#
+[job :ok]
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[type job::atom [enum :ok :err :pending]]
+#]]
+  [expect-valid true]
+ ]
+ [case id=sv-104-atom-attr-refuses-string-value level=must
+  [title [#the attribute half of the same boundary — a string attr under ::atom is S005#]]
+  [tags schema enum atom kind S005 EN-A1 1163]
+  [in-cx [#
+[job status='ok']
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[job [attr status::atom [enum :ok :err]]]
+#]]
+  [expect-codes [:S005]]
+ ]
+ [case id=sv-105-string-kind-refuses-atom-value level=must
+  [title [#the SYMMETRIC half — an atom body does not satisfy a ::string declaration#]]
+  [tags schema enum atom kind S005 EN-A1 1163]
+  [in-cx [#
+[job :ok]
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[type job::string [enum ok err]]
+#]]
+  [expect-codes [:S005]]
+ ]
+ [case id=sv-106-enum-mixed-kind-payload level=must
+  [title [#a mixed-kind [enum] payload names no single domain — S022 at schema load#]]
+  [tags schema enum kind S022 hygiene EN-A1 P16 1163]
+  [in-cx [#
+[job :ok]
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[type job::atom [enum :ok 'err']]
+#]]
+  [expect-codes [:S022]]
+ ]
+ [case id=sv-107-enum-no-declared-kind-adopts-payload-kind level=must
+  [title [#an [enum] with no ::kind supplies the kind — the atom domain admits its member#]]
+  [tags schema enum atom kind EN-A1 1163]
+  [in-cx [#
+[job :ok]
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[type job [enum :ok :err]]
+#]]
+  [expect-valid true]
+ ]
+ [case id=sv-108-enum-no-declared-kind-refuses-other-kind level=must
+  [title [#and the adopted kind BINDS — the same undeclared-kind enum refuses a string#]]
+  [tags schema enum atom kind S005 EN-A1 1163]
+  [in-cx [#
+[job 'ok']
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[type job [enum :ok :err]]
+#]]
+  [expect-codes [:S005]]
+ ]
+ [case id=sv-109-null-declared-kind-is-checked level=must
+  [title [#::null is a scalar shape like any other — a non-null body under it is S005#]]
+  [tags schema kind null S005 EN-A1 1163]
+  [in-cx [#
+[job 'x']
+#]]
+  [schema-cxs [#
+[schema of=job]
+
+[type job::null]
+#]]
+  [expect-codes [:S005]]
+ ]
+
+ [; ── SPECINV-1: the header's position (schema.md 2) and inference never closing a key set (schema.md 16) ── ]
+
+ [case id=sv-110-header-not-first-is-malformed level=must
+  [title [#S009 the schema header is not the first top-level element#]]
+  [tags schema S009 header specinv]
+  [in-cx [#
+[job s=x]
+#]]
+  [schema-cxs [#
+[job [attr s::int]]
+[schema of=job]
+#]]
+  [expect-codes [:S009]]
+ ]
+
+ [case id=sv-112-a-later-header-without-of-is-malformed level=must
+  [title [#S009 a [schema mode=…] header after a type declaration is not first — the mode is never silently dropped#]]
+  [tags schema S009 header mode specinv REFUTE-1]
+  [in-cx [#
+[job s=x]
+#]]
+  [schema-cxs [#
+[job [attr s::string]]
+[schema mode=closed]
+#]]
+  [expect-codes [:S009]]
+ ]
+
+ [case id=sv-111-inference-never-closes-a-key-set level=must
+  [title [#cx:schema-of never emits a keys clause, however uniform the observed keys#]]
+  [tags schema infer schema-of keys en-2 specinv]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $s [$cx:schema-of ([o {plus: 1, minus: 2}], [o {plus: 3, minus: 4}])]]
+  [probe [keys [$contains $s "[keys"]] [map [$contains $s "[map string int]"]]]]
+#]]
+  [out-text [#
+[probe [keys false] [map true]]
+#]]
+ ]
+ [case id=sv-112-ckey-compound-key-is-not-a-string-key level=must
+  [title [#CKEY-1: a compound map key is no string key — [map string int] refuses it S005 at the key locus, never reading its image as the string it spells#]]
+  [tags schema map key compound S005 CKEY-1]
+  [in-cx [#
+[cfg
+  [optable {[1, 2]: 1}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem optable [card "1..1"]]]
+
+[type optable::[map string int]]
+#]]
+  [expect-codes [:S005]]
+ ]
+
+ [case id=sv-113-ckey-compound-key-satisfies-no-key-enum level=must
+  [title [#CKEY-1: the compound key [7] is not the enum member '[7]' — S005, and the required member stays missing (S021)#]]
+  [tags schema keys enum req compound S005 S021 CKEY-1]
+  [in-cx [#
+[cfg
+  [optable {[7]: 1, plus: 2}]
+]
+#]]
+  [schema-cxs [#
+[schema of=cfg]
+
+[cfg [elem optable [card "1..1"]]]
+
+[type optable::[map string int] [keys [enum '[7]' plus] [req]]]
+#]]
+  [expect-codes [:S005 :S021]]
+ ]
+
+ [case id=sv-116-an-attribute-on-a-type-declaration-is-malformed level=must
+  [title [#S009 an attribute written on a type-declaration element is refused, never dropped#]]
+  [tags schema S009 type-declaration issue-cx-core-data-21]
+  [; cx-core-data#21: a type-declaration element reads only its body, so [order bogus=1 …] loaded as
+     if the attribute were absent — a misplaced constraint silently weakened the contract. A type
+     declaration carries no attribute (the header attributes belong to [schema …]): refused S009, in
+     both declaration forms. Measured RED on release 75a01e5cf: the document validated clean ]
+  [in-cx [#
+[order id=1]
+#]]
+  [schema-cxs [#
+[schema of=order]
+[order bogus=1 [attr id::int]]
+#]]
+  [expect-codes [:S009]]
+ ]
+
+ [case id=sv-117-an-attribute-on-a-type-form-declaration-is-malformed level=must
+  [title [#S009 the [type Name …] form refuses an attribute too#]]
+  [tags schema S009 type-declaration issue-cx-core-data-21]
+  [in-cx [#
+[order id=1]
+#]]
+  [schema-cxs [#
+[schema of=order]
+[type order mode=closed [attr id::int]]
+#]]
+  [expect-codes [:S009]]
+ ]
+
+ [case id=sv-118-a-leading-attribute-on-a-type-form-declaration-is-malformed level=must
+  [title [#S009 an attribute before the name of a [type Name …] declaration is refused#]]
+  [tags schema S009 type-declaration issue-cx-core-data-21]
+  [in-cx [#
+[order id=1]
+#]]
+  [schema-cxs [#
+[schema of=order]
+[type mode=closed order [attr id::int]]
+#]]
+  [expect-codes [:S009]]
+ ]
+
+ [; ── cx-private#697 (RULED: STREAM-1): value-rooted documents (schema.md §2), [record …] over a Map (§4), [rows …] over a table (§6.1) ── ]
+
+ [case id=sv-119-a-value-rooted-document-validates-against-its-root-type level=must
+  [title [#a top-level Map (what --from=json reads an object as) validates against the [type …] the header of= names#]]
+  [tags schema value-root record 697]
+  [in-cx [#
+{name: 'a', tags: ['x'], addr: {city: Oslo, zip: 123}}
+#]]
+  [schema-cxs [#
+[schema of=document]
+
+[type document::[record [field addr::[record [field city::string [req]] [field zip::int [opt]]] [req]] [field name::string [req]] [field tags::[list string] [opt]]]]
+#]]
+  [expect-valid true]
+ ]
+ [case id=sv-120-a-value-outside-the-root-type-is-s005 level=must
+  [title [#a value-rooted document whose value is outside the root type's shape is S005#]]
+  [tags schema value-root S005 697]
+  [in-cx [#
+['a', 'b']
+#]]
+  [schema-cxs [#
+[schema of=document]
+
+[type document::[list int]]
+#]]
+  [expect-codes [:S005 :S005]]
+ ]
+ [case id=sv-121-a-value-against-an-element-root-is-s017 level=must
+  [title [#a value-rooted document against an element root is S017#]]
+  [tags schema value-root S017 697]
+  [in-cx [#
+{name: 'a'}
+#]]
+  [schema-cxs [#
+[schema of=book]
+
+[book [attr id::string [req]]]
+#]]
+  [expect-codes [:S017]]
+ ]
+ [case id=sv-122-a-missing-required-field-is-s002 level=must
+  [title [#a [record] field declared [req] and absent is S002, at any depth#]]
+  [tags schema record req S002 697]
+  [in-cx [#
+{name: 'a', addr: {zip: 1}}
+#]]
+  [schema-cxs [#
+[schema of=document]
+
+[type document::[record [field addr::[record [field city::string [req]] [field zip::int [opt]]] [req]] [field name::string [req]] [field tags::[list string] [opt]]]]
+#]]
+  [expect-codes [:S002]]
+ ]
+ [case id=sv-123-a-field-of-the-wrong-kind-is-s005 level=must
+  [title [#a field value outside its declared shape is S005 — a scalar, a list item, a nested record field#]]
+  [tags schema record S005 697]
+  [in-cx [#
+{name: 7, tags: ['x', 2], addr: {city: Oslo, zip: 'z'}}
+#]]
+  [schema-cxs [#
+[schema of=document]
+
+[type document::[record [field addr::[record [field city::string [req]] [field zip::int [opt]]] [req]] [field name::string [req]] [field tags::[list string] [opt]]]]
+#]]
+  [expect-codes [:S005, :S005, :S005]]
+ ]
+ [case id=sv-124-an-undeclared-field-is-s012-in-closed-mode level=must
+  [title [#a field the record does not declare is S012 in closed mode (an error; strict reports it as a warning, schema.md §9)#]]
+  [tags schema record strict S012 697]
+  [in-cx [#
+{name: 'a', addr: {city: Oslo}, extra: 1}
+#]]
+  [schema-cxs [#
+[schema of=document mode=closed]
+
+[type document::[record [field addr::[record [field city::string [req]] [field zip::int [opt]]] [req]] [field name::string [req]] [field tags::[list string] [opt]]]]
+#]]
+  [expect-codes [:S012]]
+ ]
+ [case id=sv-125-an-undeclared-field-is-admitted-in-open-mode level=must
+  [title [#a field the record does not declare is admitted in open mode#]]
+  [tags schema record open 697]
+  [in-cx [#
+{name: 'a', addr: {city: Oslo}, extra: 1}
+#]]
+  [schema-cxs [#
+[schema of=document]
+
+[type document::[record [field addr::[record [field city::string [req]] [field zip::int [opt]]] [req]] [field name::string [req]] [field tags::[list string] [opt]]]]
+#]]
+  [expect-valid true]
+ ]
+ [case id=sv-126-table-rows-validate-as-records level=must
+  [title [#every row of a table-bearing element validates as the Map from column to cell; a null cell is an absent field#]]
+  [tags schema rows table record 697]
+  [in-cx [#
+[table [table[age::int name]]
+  30 ann
+  null bob
+]
+#]]
+  [schema-cxs [#
+[schema of=table]
+
+[table [rows [record [field age::int [opt]] [field name::string [req]]]]]
+#]]
+  [expect-valid true]
+ ]
+ [case id=sv-127-a-row-failing-its-record-fires-the-records-codes level=must
+  [title [#a row whose required cell is null is S002; a cell of the wrong kind is S005 — a mixed column stays untyped, so its cells are strings (conversions.md §8.2) and 30 there is the string '30'#]]
+  [tags schema rows table S002 S005 697]
+  [in-cx [#
+[table [table[age name]]
+  30 null
+  old bob
+]
+#]]
+  [schema-cxs [#
+[schema of=table]
+
+[table [rows [record [field age::int [opt]] [field name::string [req]]]]]
+#]]
+  [expect-codes [:S005, :S002, :S005]]
+ ]
+ [case id=sv-128-a-nested-quantifier-pattern-answers-in-linear-time level=must
+  [title [#S008 through RE2 is linear-time: ^(a+)+$ on 100 a's and a '!' answers (a backtracking engine takes 2^100 steps, so a swap that loses the guarantee hangs this case) — cx-private#1444 (a)#]]
+  [tags schema S008 re2 redos 1444]
+  [in-cx [#
+[x name='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa!']
+#]]
+  [schema-cxs [#
+[schema of=x]
+
+[x
+  [attr name::string [pattern '^(a+)+$']]
+]
+#]]
+  [expect-codes [:S008]]
+ ]
+ [case id=sv-129-the-nested-quantifier-pattern-still-matches level=must
+  [title [#the same nested-quantifier pattern matches 100 a's — the linear-time row grades an answer, not only a refusal (cx-private#1444 (a))#]]
+  [tags schema S008 re2 redos 1444]
+  [in-cx [#
+[x name='aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']
+#]]
+  [schema-cxs [#
+[schema of=x]
+
+[x
+  [attr name::string [pattern '^(a+)+$']]
+]
+#]]
+  [expect-valid true]
+ ]
+]

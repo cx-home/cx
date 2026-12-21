@@ -1,0 +1,519 @@
+[; cx-platform/session — (principal, tenant) web sessions for the XAP web
+   stack (spec/02-inprogress/xap/stdlib_session.md). The THIN seam between
+   authentication (external IdP → verified token, done by cx-stdlib/crypto)
+   and authorization (cx-stdlib/authz, the PEP). It COMPOSES the shipped
+   modules and adds NO crypto and NO transport of its own (§0).
+
+   - Token verification is delegated ENTIRELY to [$crypto:jwt-verify]
+     (cx-stdlib/crypto §3.10): attach reads the Bearer token, calls
+     jwt-verify, and acts only on the verified [claims …] / fault — session
+     adds no signature / exp / aud logic (§2.2 / N-SESSION-1).
+   - Request reads (Authorization / Cookie headers) + Set-Cookie writes go
+     through cx-platform/http's message model (§0 / §2.8).
+   - Bodies forward to native primitives (vcx/code/stdlib_session.v): the
+     server-held session table (mirrored attach, by-id/by-client/of),
+     the opaque session id + CSRF token CSPRNG minting, and the
+     constant-time CSRF compare are not expressible in pure CX.
+
+   WHERE SESSIONS LIVE (§3.1 `store`, RULED: 1395-a). The table is a
+   cx-platform/store document table, named by `cfg.store` — a store URL or
+   an open [store] handle (the 1271-b1 url-OR-handle widening). Default
+   `mem://`: per-process, dropped at the start of every program, so a
+   restart or a second replica drops every login. `file://` and
+   `cx-store://` survive both, and a cookie minted by one worker resolves
+   at the other. EVERY verb that reads or writes that state takes the
+   SAME `$cfg::map`, defaulted to `{}` so every pre-existing caller is
+   untouched. Capabilities are the STORE's (store.md §15): `mem://` is
+   free, `file://` needs read AND write, remote needs net; a denial is
+   the core CXER0271 from store's own effect point, verbatim.
+
+   CAPABILITY: session is itself CAPABILITY-FREE (§5) — the only network
+   reach is the JWKS fetch INSIDE crypto, gated by crypto's `net`. A
+   literal in-memory jwks key-set needs NO net. session adds no new
+   capability (mirrors http's pure-by-default posture; no effect_alignment
+   entry).
+
+   FAIL-CLOSED (§2.2): attach runs verify → map → bind → mirror-attach
+   all-or-nothing; any verification ambiguity REJECTS and never establishes
+   a half-session.
+
+   ERROR BAND: session owns cx-err:CXER4800–CXER4849 (§8): 4801 token-reject
+   (carries the verbatim crypto fault) / 4802 no-tenant / 4803 no-principal
+   / 4804 invalid-or-detached-session-op / 4805 rebind-refused / 4806
+   insecure-transport / 4807 no-token / 4808 csrf-missing / 4809
+   csrf-mismatch / 4810 cookie-insecure-context / 4811 cookie-unsafe-flags
+   / 4812 anonymous-refused (attach-guest under a policy with no floor).
+
+   The trailing $opts::map {} / $cfg::map {} / $client::map {} are
+   DEFAULTED positional parameters (grammar.ebnf [153b]).
+
+   NOTE: this const and stdlib/session.cx are the same source — edit both. ]
+
+[; §3.2 lifecycle — attach / detach (impure) ]
+[?def attach        scope=public impure [returns element] ($req::element $cfg::map)                  [$session-attach $req $cfg]]
+[?def attach-token  scope=public impure [returns element] ($token::string $cfg::map $client::map {}) [$session-attach-token $token $cfg $client]]
+[?def attach-did    scope=public impure [returns element] ($did::string $challenge::bytes $sig::bytes $cfg::map $client::map {}) [$session-attach-did $did $challenge $sig $cfg $client]]
+[?def attach-cookie scope=public impure [returns element] ($req::element $cfg::map)                  [$session-attach-cookie $req $cfg]]
+[; attach-xsp — the THIRD attach transport (beside bearer + cookie): bind a
+   session from a completed XSP-AUTH handshake (xap_identity_model §4). Given
+   M1/M2/M3 and cfg (eph-priv, tenant?, require-mutual?, initiator-key?,
+   anonymous-floor?), it verifies the handshake, extracts the proven principal
+   (initiator DID or the anonymous floor, §4.7), honors the M3 attach selector
+   (§4.9 mirror|new|id|name), establishes the session, and returns
+   [xsp-attached [session …] [confirm [xsp-auth …]]] — send the xsp-auth
+   child as M4, hold the session locally. N-IDENT-1: no session binds
+   without proof. ]
+[?def attach-xsp    scope=public impure [returns element] ($m1::element $m2::element $m3::element $cfg::map $client::map {}) [$session-attach-xsp $m1 $m2 $m3 $cfg $client]]
+[; attach-guest — the FOURTH attach transport (#857 / GA-1): a session-
+   establishing act for the principal that proves NOTHING — the deployment's
+   anonymous floor (xap_identity_model §4.7). cfg carries the floor principal
+   (`anonymous-floor`, whose presence IS the policy admission) and the
+   `tenant`; no floor configured → the typed CXER4812 refusal (the production
+   default). Mints the SAME [session] through the SAME cookie adapter as
+   attach-cookie (HttpOnly/Secure/SameSite + CSRF synchronizer), registered
+   so of/from-cookie/by-id resolve it; per-visitor INDEPENDENT (guests never
+   mirror). A later proven attach over the guest cookie REMINTS the id
+   (privilege-transition fixation defense) — the pre-login id never survives
+   login. The floor is a real (principal, tenant) the authz PEP gates like
+   any other: no anonymous commit by default. ]
+[?def attach-guest  scope=public impure [returns element] ($req::element $cfg::map)                   [$session-attach-guest $req $cfg]]
+
+[; attach-saml — the FIFTH attach transport (#1360, RULED: 1360-b): an
+   enterprise IdP that speaks only SAML ends its flow with a signed
+   ASSERTION, not a JWT. Verification is IN-PATH and fail-closed exactly
+   as the bearer path's is — verify -> assertion -> validate -> claims ->
+   map-claims -> bind -> mirror-attach, refusing at the first fault and
+   minting nothing. A saml fault is WRAPPED as CXER4801 with the CXER54xx
+   value verbatim in [cause], exactly as attach-token wraps a jwt-verify
+   fault, so a client catches ONE refusal band across all five attach
+   paths. There is deliberately NO verb that attaches a claim set it did
+   not verify. $cfg.saml carries what the saml verbs need (now, issuer,
+   audience, recipient, in-response-to, destination, attrs); replay
+   defense stays the deployment's (saml.md §9).
+
+   THIS PATH IS STRICT AND THERE IS NO OPT-OUT (RULED: 1397-a). A codec
+   does not run a check whose opts key is absent, and cannot run one whose
+   DOCUMENT carries nothing to check — right for a codec, wrong for a
+   login. So $cfg.saml must name issuer, audience, recipient, now, and
+   either in-response-to or an explicit idp-initiated: true, else
+   CXER4813 E_SESSION_ATTACH_UNDERSPECIFIED naming EVERY missing key at
+   once, before the pipeline runs; the caller's fault, so NOT wrapped as
+   CXER4801 and carrying no [cause]. And strict: true always reaches the
+   verbs, discarding whatever the caller wrote there, so the document
+   shapes that leave a required check unrunnable refuse (CXER5406 /
+   CXER5407 / CXER5408, saml.md §2.3) and reach here as CXER4801 with the
+   saml code in [cause]. Clock skew does NOT:
+   $cfg's leeway — or §3.1's 60s default when none is named — is
+   supplied into $cfg.saml when that map names no leeway of its own, so
+   the assertion window gets the same tolerance the JWT paths get; an
+   explicit $cfg.saml.leeway, 0 included, wins (RULED: 1398-a). ]
+[?def attach-saml   scope=public impure [returns element] ($xml::string $keys::[sequence element] $cfg::map $client::map {}) [$session-attach-saml $xml $keys $cfg $client]]
+
+[; attach-oidc — the SIXTH attach transport (#1394, RULED: 1394-a rider 2):
+   an OpenID Connect relying party's callback. It arrives carrying an
+   authorization CODE, not a token — redeeming it is a round trip to the
+   provider's token endpoint and the ID token that comes back must be
+   validated in full before anything binds. So this path runs
+   [$oidc:complete] IN-PATH, exactly as attach-saml runs the saml pipeline
+   in-path, then [$oidc:claims], then the IDENTICAL mapping, binding and
+   mirror-attach every other path runs. An oidc fault is WRAPPED as CXER4801
+   carrying the CXER53xx verbatim in [cause], so a client still catches ONE
+   band across all six attach paths.
+
+   N-SESSION-1 is why it lives here and not in the route that mounts it: a
+   verb that took a claim set it had not verified would be the one entry
+   point a fabricated one walks through, which is why attach-claims was
+   refused at #1360 and is still not introduced.
+
+   It answers [oidc-attached [session …] [tokens …]] — the attach-xsp shape
+   — because the caller needs both halves: the session to set a cookie from,
+   and the tokens, whose `refresh` is what RFC 7009 revocation revokes at
+   logout. $request is the [auth-request …] oidc:begin minted and the caller
+   parked (pending-put, §3.2); $callback is the callback's query parameters
+   as a map. The route that calls it is cx-platform/sso's `callback`. ]
+[?def attach-oidc   scope=public impure [returns element] ($config::element $request::element $callback::map $client-auth::element $now::datetime $cfg::map $client::map {}) [$session-attach-oidc $config $request $callback $client-auth $now $cfg $client]]
+[?def detach        scope=public impure [returns null]    ($session::element $cfg::map {})                       [$session-detach $session $cfg]]
+[?def detach-client scope=public impure [returns element] ($session::element $client-id::string $cfg::map {})    [$session-detach-client $session $client-id $cfg]]
+[?def touch         scope=public impure [returns element] ($session::element $client-id::string $cfg::map {})    [$session-touch $session $client-id $cfg]]
+
+[; reap — the sweep a deployment SCHEDULES (RULED: 1395-a). §4.3's
+   "optional impl background sweep" never existed; it is a verb now.
+   Deletes every session document whose `exp + leeway` is past $now and
+   every pending row past its TTL, answering the count of sessions
+   reaped. Lazy expiry on access is unchanged — the model stays correct
+   with no sweep at all; the sweep bounds a DURABLE store's growth, which
+   an in-process map never needed. ]
+[?def reap          scope=public impure [returns int]     ($cfg::map $now::datetime)                             [$session-reap $cfg $now]]
+
+[; §3.2 the pending-request table (RULED: 1394-a / 1395-a). oidc.md told
+   the caller to persist the authorization request "in the session" to
+   hold state/nonce/code_verifier across the IdP redirect — and there is
+   no session before login (§4.1). The pending request lives in the SAME
+   store the sessions live in (one backend, one `store` key), keyed by the
+   `state` pending-put answers. SINGLE-USE: the take deletes, so a
+   replayed callback is inert. TTL-bounded by `cfg.pending-ttl` (default
+   10m — the authorization-code lifetime OAuth 2.1 §4.1.2 bounds), checked
+   against `cfg.now` exactly as attach reads its clock. Absence — never a
+   fault — when the state is unknown, already taken, or past its TTL. ]
+[?def pending-put   scope=public impure [returns string]  ($req::element $cfg::map)                              [$session-pending-put $req $cfg]]
+[?def pending-take  scope=public impure [returns element] ($state::string $cfg::map)                             [$session-pending-take $state $cfg]]
+
+[; §3.2 the REPLAY table (RULED: 1405-a). A signed assertion, an ID token
+   and a back-channel logout token are all bearer credentials inside their
+   own validity window: an attacker who captured one presentation can make
+   it again unless something REMEMBERS the presentation. Every one of them
+   carries an identifier — the SAML assertion's @ID, projected as `jti` by
+   saml:claims, and the JWT `jti` — so ONE table in this store seam defends
+   all three. replay-claim records $jti until $exp (plus the leeway in
+   force) and refuses a second presentation inside the window with
+   CXER4814; `reap` drops the rows past their window.
+
+   ON BY DEFAULT: `cfg.replay` defaults to true, and attach-saml presents
+   the assertion's identifier itself. `false` is admitted ONLY with a store
+   that is not the per-process mem:// default (CXER4816) — a table that is
+   empty at every start is not a replay defense, so a deployment that opts
+   out of one while running on it is saying one thing and doing another. ]
+[?def replay-claim  scope=public impure [returns element] ($jti::string $exp::int $cfg::map {})                  [$session-replay-claim $jti $exp $cfg]]
+
+[; §2.12 the IDENTITY-LINK TABLE (RULED: 1394-b). One principal across an
+   OIDC (iss, sub), a SAML persistent NameID and a SCIM externalId — the
+   only thing that makes two logins one person. The table lives in
+   `cfg.store` beside the sessions and is partitioned by `cfg.tenant`
+   (required; missing → CXER4802).
+
+   FOUR REFUSALS, all CXER4815: an identifier already linked to ANOTHER
+   principal may not be re-bound (that is the link-table takeover); a
+   principal holds at most ONE link of each kind unless `cfg.multi-link`
+   is set; `email` (and `upn`, and `preferred-username`) is never a link
+   kind, with no opt-in, because "same address, therefore same person" is
+   the merge this table exists to refuse; and an unknown kind is refused
+   rather than stored. Writing the SAME row again is idempotent.
+
+   A LOGIN NEVER WRITES A ROW — it reads one. linked-principal answers the
+   ABSENCE channel for an identifier no row names, and what that means is
+   the DEPLOYMENT's decision, not this module's: under SCIM-only
+   provisioning cx-platform/sso refuses the login with a refusal from its
+   own band; under just-in-time provisioning it provisions and then calls
+   `link`.
+   unlink is the operator act, and it removes the row without touching the
+   principal. ]
+[?def link              scope=public impure [returns element] ($kind::string $value::string $principal::string $cfg::map {}) [$session-link $kind $value $principal $cfg]]
+[?def linked-principal  scope=public impure [returns element] ($kind::string $value::string $cfg::map {})                    [$session-linked-principal $kind $value $cfg]]
+[?def unlink            scope=public impure [returns element] ($kind::string $value::string $cfg::map {})                    [$session-unlink $kind $value $cfg]]
+
+[; §2.15 SERVICE IDENTITIES ARE PRINCIPALS (RULED: 1292-a / 1394-b). An
+   agent or a CLI is not a machine mode: it is a principal with a session,
+   minted from the machine credential it holds — the access token an OAuth
+   client-credentials grant answered (oidc:client-credentials), or any
+   other JWT the identity provider issued it.
+
+   N-SESSION-1 is unchanged: this path runs the same crypto:jwt-verify
+   every other attach runs, and there is still no verb that attaches a
+   claim set it did not verify. What it adds is the principal SHAPE — the
+   binding is `service:<id>` or `agent:<id>` (cfg.service-kind), so "what
+   did this agent do last Tuesday" is a fold over one actor and an
+   authorization rule can name the whole class. The id is the registered
+   CLIENT id: cfg.service-id, else the token's azp / client_id / sub, in
+   that order — and when the identity-link table holds a `scim` row for it
+   the DIRECTORY's principal wins, which is how a machine credential and a
+   directory object become one principal. The client is recorded
+   via=service: no cookie, no CSRF synchronizer, CSRF-exempt by credential
+   shape exactly as a Bearer client is. ]
+[?def attach-service scope=public impure [returns element] ($token::string $cfg::map $client::map {}) [$session-attach-service $token $cfg $client]]
+
+[; §3.3 resolve (impure read of server state) ]
+[?def of        scope=public impure [returns element] ($req-or-conn::element $cfg::map {}) [$session-of $req-or-conn $cfg]]
+[?def by-id     scope=public impure [returns element] ($session-id::string $cfg::map {})   [$session-by-id $session-id $cfg]]
+[?def by-client scope=public impure [returns element] ($client-id::string $cfg::map {})    [$session-by-client $client-id $cfg]]
+[; #24 §4.9 multiplicity reads: enumerate / resolve the N independent sessions
+   a (principal, tenant) holds on this XAP. ]
+[?def list      scope=public impure [returns element] ($principal::string $tenant::string $cfg::map {})               [$session-list $principal $tenant $cfg]]
+[?def by-name   scope=public impure [returns element] ($principal::string $tenant::string $name::string $cfg::map {}) [$session-by-name $principal $tenant $name $cfg]]
+
+[; present-vc — the identity→authority bridge (xap_identity_model §5): verify a
+   presented VC, bind its subject to THIS session's principal (the handshake is
+   the proof of possession — no bearer credentials, §5.1), enforce same-tenant,
+   and yield the §22.2 [delegation …] ready for [$authz-store:delegate]. The PEP
+   (authz:check) is unchanged (R9). Wrong subject → CXER-XSP-AUTH-SUBJECT; a
+   non-valid VC → CXER4801 (carrying the vc-verify status); a cross-tenant
+   delegation → CXER4805. $opts: now (validity clock), revoked (revoked-set). ]
+[?def present-vc scope=public pure [returns element] ($session::element $vc::element $opts::map {}) [$session-present-vc $session $vc $opts]]
+
+[; §3.4 accessors (pure) ]
+[?def principal  scope=public pure [returns element]            ($session::element)             [$session-principal $session]]
+[?def tenant     scope=public pure [returns element]            ($session::element)             [$session-tenant $session]]
+[?def clients    scope=public pure [returns [sequence element]] ($session::element)             [$session-clients $session]]
+[?def valid      scope=public pure [returns bool]               ($session::element $cfg::map {}) [$session-valid $session $cfg]]
+[?def claims     scope=public pure [returns element]            ($session::element $cfg::map {}) [$session-claims $session $cfg]]
+[?def map-claims scope=public pure [returns element]            ($claim-set::element $cfg::map) [$session-map-claims $claim-set $cfg]]
+
+[; §3.5 cookie transport + CSRF (the browser surface) ]
+[?def from-cookie  scope=public impure [returns element] ($req::element $cfg::map {})                 [$session-from-cookie $req $cfg]]
+[?def set-cookie   scope=public impure [returns element] ($session::element $cfg::map {})             [$session-set-cookie $session $cfg]]
+[?def clear-cookie scope=public pure   [returns element] ($cfg::map {})                                [$session-clear-cookie $cfg]]
+[?def rotate       scope=public impure [returns element] ($session::element $cfg::map {})              [$session-rotate $session $cfg]]
+[?def csrf-token   scope=public pure   [returns string]  ($session::element)                          [$session-csrf-token $session]]
+[?def csrf-verify  scope=public impure [returns element] ($req::element $session::element $cfg::map {}) [$session-csrf-verify $req $session $cfg]]
+
+[; co-located docs (seeded — refine in place). ]
+[module-doc name=session
+  [scope """The server-held (principal, tenant) session for a web app. A small, durable association between a verified external identity and a tenant-scoped principal — established by attach, looked up by of, and torn down by detach. One session can carry multiple concurrent clients (a human's browser and their agent mirror-attach to it) and survives the death of any individual client. The attach transports converge on one session model: Bearer tokens for agents and service clients, an opaque-session-id cookie (with synchronizer-token CSRF defense) for browsers, DID/XSP proofs for peers — and attach-guest for the proofless anonymous floor, minting the same cookie-carried session for pre-login state. It delegates all token verification to crypto and all transport to http, adding no cryptography or sockets of its own, and it keeps the sessions themselves in a store you name — an in-memory one by default, which is dropped when the process ends, or a durable one whose logins survive a restart and are shared by every replica behind the load balancer. The same store holds the pending-request table that carries an authorization request across the redirect to the identity provider, back before any session exists; the REPLAY table, which remembers a presented assertion, ID token or logout token by its jti until its own window closes and refuses the second presentation; and the IDENTITY-LINK table, which is the only thing that makes an OIDC (iss, sub), a SAML NameID and a SCIM externalId one person. A session ends at the earliest of its credential exp, an idle bound and an absolute bound, one principal holds a bounded number of them at once, a cookie login always mints a NEW session id, and attach-service mints one for an agent or a CLI from the machine token it holds."""]]
+[fn-doc name=attach scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Verify the request's Bearer token and mirror-attach a client to its (principal, tenant) session."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s [$session:attach [request scheme="https" [headers [header name="Authorization" value="Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A"]]] {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]}]] [$session:principal $s]]"""] [expect """[principal id=user-1 [tenant id=my-api]]"""]]
+]
+[fn-doc name=attach-token scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Attach from a raw token rather than a request — the low-level path for channels and tests."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s [$session:attach-token "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]} {tls: true}]] [$session:tenant $s]]"""] [expect """[tenant id=my-api]"""]]
+]
+[fn-doc name=attach-did scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Attach by verifying a DID-signed challenge — bind a client to its (principal, tenant) session from a did, challenge, and signature."""]
+]
+[fn-doc name=attach-cookie scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Attach the browser path — same verify pipeline, returning the session paired with Set-Cookie directives."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $pair [$session:attach-cookie [request scheme="https" [headers [header name="Authorization" value="Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A"]]] {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]}]] [= $sc [$first [$tail $pair]]] [?let [= $cookie [$first $sc]] $cookie@name]]"""] [expect """__Host-cxsid"""]]
+]
+[fn-doc name=attach-xsp scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Attach from a completed XSP-AUTH handshake: verify M1/M2/M3, extract the proven principal (or the anonymous floor), honor the §4.9 attach selector, and return [xsp-attached [session …] [confirm [xsp-auth …]]]."""]
+]
+[fn-doc name=attach-guest scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Establish a session at the deployment's anonymous floor — no proof required, same cookie adapter and CSRF synchronizer; refuses with CXER4812 when the policy admits no floor, and the id remints on the login transition."""]
+  [example [code """[?lib 'cx-platform/session']
+[?let [= $pair [$session:attach-guest [request scheme="https"] {anonymous-floor: "web-public" tenant: "shop"}]] [= $s [$first $pair]] [?let [= $p [$session:principal $s]] $p@id]]"""] [expect """web-public"""]]
+]
+[fn-doc name=attach-saml scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Establish a session from a SAML SP login: verify the signed document, take its assertion, validate the conditions and subject confirmation, project the claims, and mirror-attach — refusing at the first fault with CXER4801 carrying the saml fault in [cause], and minting nothing. STRICT with no opt-out (RULED: 1397-a): cfg.saml must name issuer, audience, recipient, now and either in-response-to or an explicit idp-initiated: true, else CXER4813 naming every missing key at once and running nothing; and strict: true always reaches the saml verbs, so a document shape that leaves a required check unrunnable refuses instead of skipping it."""]
+]
+
+[fn-doc name=attach-oidc scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Establish a session from an OpenID Connect callback: redeem the authorization code and validate the ID token IN-PATH through oidc:complete, project the claims, and mirror-attach — refusing at the first fault with CXER4801 carrying the oidc fault in [cause], and minting nothing. The sixth attach path, and the reason there is still no verb that attaches a claim set it did not verify. Answers [oidc-attached [session …] [tokens …]], because the caller needs the session to set a cookie from and the tokens whose refresh RFC 7009 revocation revokes at logout."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$session:attach-oidc $c $r {code: "abc", state: "FORGED"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {allow-insecure: true} {}]]"""] [expect """cx-err:CXER4801"""]]
+]
+
+[fn-doc name=reap scope=public purity=impure
+  [sig """-> int"""]
+  [summary """Sweep the session store: delete every session whose token window has lapsed and every pending row past its TTL, answering the count of sessions reaped."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s [$session:attach-token "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]} {tls: true}]] [= $g [$first [$session:attach-guest [request scheme="https"] {anonymous-floor: "web-public" tenant: "shop"}]]] [= $n [$session:reap {} [$time:datetime 2023 11 15 0 0 0]]] [?let [= $p [$session:principal [$session:by-id $g@id]]] $p@id]]"""] [expect """web-public"""]]
+]
+[fn-doc name=pending-put scope=public purity=impure
+  [sig """-> string"""]
+  [summary """Park a pre-login authorization request in the session store and answer the opaque single-use state that names it — the home oidc needs, since no session exists before login."""]
+  [example [code """[?lib 'cx-platform/session']
+[?let [= $st [$session:pending-put [auth-request nonce="n-1" code-verifier="v-1"] {}]] [$session:pending-take $st {}]]"""] [expect """[auth-request nonce=n-1 code-verifier=v-1]"""]]
+]
+[fn-doc name=pending-take scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Take a parked authorization request back exactly once; an unknown, already-taken, or expired state is absence, and an expired take also removes the row."""]
+  [example [code """[?lib 'cx-platform/session']
+[?let [= $st [$session:pending-put [auth-request nonce="n-1"] {}]] [= $a [$session:pending-take $st {}]] [?else [$session:pending-take $st {}] "ABSENT"]]"""] [expect """ABSENT"""]]
+]
+[fn-doc name=replay-claim scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Record a credential identifier until its own window closes and refuse the second presentation inside it with CXER4814 — one table for the SAML assertion @ID, the ID token jti and the back-channel logout token. ON by default, and opting out over the per-process mem:// store is refused."""]
+  [example [code """[?lib 'cx-platform/session']
+[$session:replay-claim "a-1" 1700003600 {}]"""] [expect """[replay-claim jti=a-1 exp=1700003600 recorded=true]"""]]
+]
+[fn-doc name=link scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Bind one identity — an OIDC (iss, sub), a SAML persistent NameID, a SCIM externalId — to a principal in the tenant's link table. Re-binding a value already linked, a second link of one kind without multi-link, an email address, and an unknown kind are all CXER4815; the same row written again is idempotent."""]
+  [example [code """[?lib 'cx-platform/session']
+[?let [= $l [$session:link "oidc" "https://idp.example|user-1" "p-42" {tenant: "acme"}]]
+  [?let [= $p [$session:linked-principal "oidc" "https://idp.example|user-1" {tenant: "acme"}]] $p@id]]"""] [expect """p-42"""]]
+]
+[fn-doc name=linked-principal scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Read the principal behind an identity. An identifier no row names is ABSENCE — what that means is the deployment's provisioning policy, not this module's."""]
+  [example [code """[?lib 'cx-platform/session']
+[?else [$session:linked-principal "oidc" "https://idp.example|nobody" {tenant: "acme"}] "UNPROVISIONED"]"""] [expect """UNPROVISIONED"""]]
+]
+[fn-doc name=unlink scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Remove an identity link. The operator act: it takes the row and leaves the principal, so everything provisioned against it survives to be re-linked."""]
+  [example [code """[?lib 'cx-platform/session']
+[?let [= $a [$session:link "scim" "ext-7" "p-42" {tenant: "acme"}]]
+      [= $u [$session:unlink "scim" "ext-7" {tenant: "acme"}]]
+  [?else [$session:linked-principal "scim" "ext-7" {tenant: "acme"}] "UNLINKED"]]"""] [expect """UNLINKED"""]]
+]
+[fn-doc name=attach-service scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Mint a session for a SERVICE IDENTITY from the machine token it holds — the same crypto jwt-verify every other attach runs, binding service:<id> or agent:<id>, recorded via=service with no cookie. A scim link row for the client id makes the directory's principal win."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s [$session:attach-service "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant: "acme" now: [$time:datetime 2023 11 14 22 13 20]} {tls: true}]]
+  [?let [= $p [$session:principal $s]] $p@id]]"""] [expect """'service:user-1'"""]]
+]
+[fn-doc name=list scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Enumerate every live session a (principal, tenant) holds on this XAP as a [sessions …] element, in id order (#24 multiplicity read)."""]
+  [example [code """[?lib 'cx-platform/session']
+[$session:list "did:key:nobody" "acme"]"""] [expect """[sessions]"""]]
+]
+[fn-doc name=present-vc scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Verify a presented VC, bind its subject to the session principal (the handshake is the proof of possession), enforce same-tenant, and return its §22.2 delegation ready for the unchanged PEP."""]
+]
+[fn-doc name=by-name scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Resolve a named independent session for a (principal, tenant), or absence when none."""]
+  [example [code """[?lib 'cx-platform/session']
+[?else [$session:by-name "did:key:nobody" "acme" "watch"] "ABSENT"]"""] [expect """ABSENT"""]]
+]
+[fn-doc name=detach scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Tear down the whole session, releasing all clients and clearing any cookie; idempotent."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s [$session:attach-token "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]} {tls: true}]] [= $d1 [$session:detach $s]] [$session:detach $s]]"""] [expect """null"""]]
+]
+[fn-doc name=detach-client scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Remove one client; the session survives if others remain, and even at zero clients."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s [$session:attach-token "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]} {id: "c-x" tls: true}]] [= $s2 [$session:detach-client $s "c-x"]] [$session:valid $s2]]"""] [expect """true"""]]
+]
+[fn-doc name=touch scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Refresh a client's last-seen mark for heartbeat liveness; unknown client yields absence."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s [$session:attach-token "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]} {tls: true}]] [?else [$session:touch $s "c-unknown"] "ABSENT"]]"""] [expect """ABSENT"""]]
+]
+[fn-doc name=of scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Resolve the established session for a request or connection, or absence when none is attached."""]
+  [example [code """[?lib 'cx-platform/session']
+[?else [$session:of [request scheme="https"]] "ABSENT"]"""] [expect """ABSENT"""]]
+]
+[fn-doc name=by-id scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Look up a session directly by its id, or absence when unknown."""]
+  [example [code """[?lib 'cx-platform/session']
+[?else [$session:by-id "s-does-not-exist"] "ABSENT"]"""] [expect """ABSENT"""]]
+]
+[fn-doc name=by-client scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Look up the session owning a given client id, or absence when unknown."""]
+  [example [code """[?lib 'cx-platform/session']
+[?else [$session:by-client "c-nope"] "ABSENT"]"""] [expect """ABSENT"""]]
+]
+[fn-doc name=principal scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Return the session's bound principal — the actor-principal the authz PEP reads."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s [$session:attach [request scheme="https" [headers [header name="Authorization" value="Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A"]]] {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]}]] [$session:principal $s]]"""] [expect """[principal id=user-1 [tenant id=my-api]]"""]]
+]
+[fn-doc name=tenant scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Return the session's bound tenant — the hard-partition key."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s [$session:attach-token "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]} {tls: true}]] [$session:tenant $s]]"""] [expect """[tenant id=my-api]"""]]
+]
+[fn-doc name=clients scope=public purity=pure
+  [sig """-> [sequence element]"""]
+  [summary """Return the session's attached clients in attach order; empty for a zero-client session."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s1 [$session:attach-token "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]} {channel: "cx" tls: true}]] [= $s2 [$session:attach-token "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]} {channel: "http" tls: true}]] [$count [$session:clients $s2]]]"""] [expect """2"""]]
+]
+[fn-doc name=valid scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Report whether the session is attached and within its token validity window."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s [$session:attach-token "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]} {tls: true}]] [$session:valid $s]]"""] [expect """true"""]]
+]
+[fn-doc name=claims scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Return the verified claim-set captured at attach; the raw token is never retained."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $s [$session:attach-token "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]} {tls: true}]] [$crypto:claim [$session:claims $s] "iss"]]"""] [expect """'https://idp.example'"""]]
+]
+[fn-doc name=map-claims scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Map a verified claim-set to its (principal, tenant) — the pure transform attach runs internally."""]
+  [example [code """[?lib 'cx-platform/session']
+[$session:map-claims [claims tid="acme" sub="dana"] {}]"""] [expect """[principal id=dana [tenant id=acme]]"""]]
+]
+[fn-doc name=from-cookie scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Resolve the session from the request's session-id cookie, or absence when none is live."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/strings']
+[?let [= $pair [$session:attach-cookie [request scheme="https" [headers [header name="Authorization" value="Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A"]]] {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]}]] [= $s [$first $pair]] [= $cv [$strings:join ("__Host-cxsid=", $s@id) ""]] [= $req2 [request scheme="https" [headers [header name="Cookie" [?attr value $cv]]]]] [?let [= $p [$session:principal [$session:from-cookie $req2 {}]]] $p@id]]"""] [expect """user-1"""]]
+]
+[fn-doc name=set-cookie scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Produce the Set-Cookie directives for a session — the session cookie plus its CSRF companion."""]
+]
+[fn-doc name=clear-cookie scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Produce a clearing Set-Cookie directive for the detach or expiry path."""]
+  [example [code """[?lib 'cx-platform/session']
+[?let [= $c [$first [$session:clear-cookie {}]]] $c@max-age]"""] [expect """'0'"""]]
+]
+[fn-doc name=rotate scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Mint a fresh session id and CSRF token (fixation defense), leaving the binding unchanged."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $pair [$session:attach-cookie [request scheme="https" [headers [header name="Authorization" value="Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A"]]] {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]}]] [= $s [$first $pair]] [= $r [$session:rotate $s]] [?let [= $p [$session:principal $r]] $p@id]]"""] [expect """user-1"""]]
+]
+[fn-doc name=csrf-token scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Return the session's synchronizer CSRF token for the front-end to echo back."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/strings']
+[?let [= $pair [$session:attach-cookie [request scheme="https" [headers [header name="Authorization" value="Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A"]]] {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]}]] [= $s [$first $pair]] [$strings:is-empty [$session:csrf-token $s]]]"""] [expect """false"""]]
+]
+[fn-doc name=csrf-verify scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Constant-time check the request's submitted CSRF token against the session's; a no-op pass for Bearer."""]
+  [example [code """[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $pair [$session:attach-cookie [request scheme="https" [headers [header name="Authorization" value="Bearer eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A"]]] {jwks: [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"}]}"] tenant-claim: "aud" now: [$time:datetime 2023 11 14 22 13 20]}]] [= $s [$first $pair]] [= $tok [$session:csrf-token $s]] [= $req2 [request scheme="https" [headers [header name="X-CSRF-Token" [?attr value $tok]]]]] [?let [= $res [$session:csrf-verify $req2 $s {}]] $res@state]]"""] [expect """attached"""]]
+]

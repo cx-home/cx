@@ -3,15 +3,15 @@
 # replaces LBL-1's label-and-prefix rule).
 #
 # MS-1 (the owner, 2026-10-16): release membership is the milestone. The
-# milestones <release> (from VERSION), the next minor and `Backlog` exist in
-# every deliverable repository: cx-private, cx, cx-examples, v,
+# milestones <release> (from VERSION), the planning milestones (PLANNING
+# below) and `Backlog` exist in every deliverable repository: cx-private, cx, cx-examples, v,
 # cx-standard-features, cx-platform-reference and the component repositories
 # (status=extracted or created in registry/repos.cxd). NOVER-1 (the owner,
 # 2026-10-16T00:15:05Z): no version number in an issue's title or body; the
 # milestone carries it. This step refuses, on the live tracker:
 #
 #   m  an open issue of a deliverable repository that is not on exactly one
-#      of the milestones <release>, the next minor, `Backlog` (on none, or on
+#      of the milestones <release>, a planning milestone, `Backlog` (on none, or on
 #      any other milestone) -- a `board`-labelled issue excepted: boards are
 #      off the milestone (AUDIT-1018 C (a), the owner, 2026-10-18);
 #   t  an open issue created after NOVER-1 whose title or body names a version
@@ -35,6 +35,7 @@
 #
 # Run (from the repository root):
 #   cx --allow-read --allow-write --allow-env --allow-subprocess scripts/issue_label_gate.cx [--self-test]
+#   cx --allow-read --allow-write --allow-env scripts/issue_label_gate.cx --text '<title>' <body-file>   (NOVER-1 before filing)
 # Exit: 0 nothing refused; 1 a refusal (each named on stdout, the step's log,
 # with why, the issue's title and the fix; a count on stderr); 2 a read that
 # failed -- the ENVIRONMENT (no gh, no auth, no network, an answer that is not
@@ -57,6 +58,12 @@
 # the deliverable repositories registry/repos.cxd does not list as components (MS-1's thirty)
 [?const FRONT    ("cx-private", "cx", "cx-examples", "v", "cx-standard-features", "cx-platform-reference")]
 [?const BACKLOG  "Backlog"]
+# PLANNING: the planning milestones beside the release and Backlog, as the
+# operator's planning session re-organized them at 19:46 ET 2026-12-07 (1.0
+# took the next minor's place, with 1.1 and 2.0; every deliverable repository
+# carries the five and none carries the old next minor any more). Names, not
+# derived from VERSION: a re-organization of the milestones edits this list.
+[?const PLANNING ("1.0", "1.1", "2.0")]
 # NOVER-1's hour: an issue created after it names no version
 [?const CUTOFF   "2026-10-16T00:15:05Z"]
 
@@ -71,10 +78,11 @@
 [?def release-of scope=public ($v)
   [?let [= $parts [$strings:split [$strings:trim $v] "."]]
     [$concat "v" [$nth $parts 1] "." [$nth $parts 2]]]]
-# next-of: the next minor of a release (v7.7 -> v7.8); major-of: its major (v7.7 -> 7).
-[?def next-of scope=public ($rel)
-  [?let [= $parts [$strings:split $rel "."]]
-    [$concat [$nth $parts 1] "." [$string [+ [$strings:to-int [$nth $parts 2]] 1]]]]]
+# allowed-of: the milestones an open issue may sit on -- the release, the
+# planning milestones, Backlog, in that order (the printed lines name them so).
+[?def allowed-of scope=public ($rel)
+  [?to-array [?for [in $xs (($rel,), PLANNING, (BACKLOG,))] [in $x $xs] [yield $x]]]]
+# major-of: a release's major (v7.7 -> 7).
 [?def major-of scope=public ($rel)
   [$strings:trim-start-chars [$nth [$strings:split $rel "."] 1] "vV"]]
 # version-rx: a version of this line, `v<major>.<n>[.<n>…]` (any case of v) or
@@ -136,7 +144,7 @@
 # judge: every refusal key, in order -- m then t (the case table's want=
 # grammar). $repos is a sequence of maps {repo: <name>, issues: <issues>}.
 [?def judge scope=public ($release $cutoff $repos)
-  [?let [= $allowed ($release, [$next-of $release], BACKLOG)]
+  [?let [= $allowed [$allowed-of $release]]
         [= $m [?for [in $p $repos]
                 [= $repo [$string [$map:get $p "repo"]]]
                 [in $i [$map:get $p "issues"]]
@@ -172,7 +180,7 @@
                   [= $found [not [= [$string $i] "null"]]]
                   [= $t [?if $found [then [$concat ": '" [$title $i] "'"]] [else ""]]]
                   [= $slug [$concat ORG "/" $repo]]
-                  [= $names [$concat $release " / " [$next-of $release] " / " BACKLOG]]
+                  [= $names [$strings:join [$allowed-of $release] " / "]]
                   [= $why [?if [= $kind "m"]
                             [then [?let [= $ms [?if $found [then [$milestone $i]] [else ""]]]
                                     [$concat [?if [= $ms ""] [then "on no milestone"] [else [$concat "on the milestone '" $ms "'"]]]
@@ -182,7 +190,7 @@
                                            "' in its title or body (the milestone carries the release)"]]]]
                   [= $fix [?if [= $kind "m"]
                             [then [$concat " -- fix: gh issue edit " $n " --repo " $slug " --milestone " $release
-                                           " (or " [$next-of $release] ", or " BACKLOG ")"]]
+                                           " (or " [$strings:join PLANNING ", "] ", or " BACKLOG ")"]]
                             [else [$concat " -- fix: gh issue edit " $n " --repo " $slug " --title/--body without the version"]]]]
               [$concat "issue-label-gate: REFUSED " $key " -- " $why $t $fix]]]]]]
 # read-line: the line a read that failed prints, exit 2 -- the environment,
@@ -191,6 +199,29 @@
   [$concat "issue-label-gate: ENVIRONMENT -- the open issues of " $repo " could not be read (" $why
            "); nothing was judged, this is not a milestone refusal (exit 2)"]]
 
+
+# text-line: NOVER-1 on an issue's text BEFORE it is filed (`--text <title>
+# <body-file>`, `make issue-text-check`): the same version-in the live reading
+# applies, so what passes here passes the gate (merge-speed-a, 12-11: a store
+# issue whose text named a version reddened this gate inside TRAIN 478).
+[?def text-line scope=public ($release $title $body)
+  [?let [= $v [$version-in $release {title: $title, body: $body}]]
+    [?if [= $v ""]
+      [then [$concat "issue-text: OK -- '" $title "' names no version of this line (NOVER-1)"]]
+      [else [$concat "issue-text: REFUSED -- names the version '" $v "' in its title or body (NOVER-1: the milestone carries the release): '"
+                     $title "' -- file it with the version taken out"]]]]]
+
+# text-check: the --text mode; exit 0 (OK), 1 (REFUSED), 2 (the body file cannot be read).
+[?def text-check scope=public impure ($args)
+  [?let [= $title [?if [> [$count $args] 0] [then [$nth $args 1]] [else ""]]]
+        [= $path  [?if [> [$count $args] 1] [then [$nth $args 2]] [else ""]]]
+        [= $body  [?if [= $path ""] [then ""]
+                    [else [?match [$io:read-file $path]
+                            [case [err$e] [?let [= $_c [$cry [$concat "issue-text: REFUSED -- cannot read the body file " $path ": " [$string $e@message]]]] [$env:exit 2]]]
+                            [else [$io:read-file $path]]]]]]
+        [= $line [$text-line [$release-of [$io:read-file "VERSION"]] $title $body]]
+        [= $_s [$say $line]]
+    [$env:exit [?if [$strings:starts-with $line "issue-text: OK"] [then 0] [else 1]]]]]
 
 # ── the self-test (offline) ──────────────────────────────────────────────
 [?def self-test scope=public impure ()
@@ -227,7 +258,13 @@
                     [= $id [$attr $c "id" "?"]]
                     [= $ok [= $got $want]]
                     [yield [row id=$id ok=$ok got=$got want=$want]]]]
-        [= $rows [?to-array [?for [in $xs ($rows, $reads)] [in $x $xs] [yield $x]]]]
+        [= $texts [?for [in $c $root/text-case]
+                    [= $got [$text-line $release [$attr $c "title" ""] [$attr $c "body" ""]]]
+                    [= $want [$attr $c "want" ""]]
+                    [= $id [$attr $c "id" "?"]]
+                    [= $ok [= $got $want]]
+                    [yield [row id=$id ok=$ok got=$got want=$want]]]]
+        [= $rows [?to-array [?for [in $xs ($rows, $reads, $texts)] [in $x $xs] [yield $x]]]]
         [= $_l [?for [in $r $rows]
                  [yield [$say [$concat "  " [?if $r@ok [then "ok "] [else "RED"]] " " [$string $r@id] ": refused '"
                                        [$string $r@got] "'" [?if $r@ok [then ""] [else [$concat " — the table wants '" [$string $r@want] "'"]]]]]]]]
@@ -265,6 +302,10 @@
 [?let
   [= $_st [?if [> [$count [?for [in $x [$env:argv]] [where [= $x "--self-test"]] [yield $x]]] 0]
             [then [$self-test]] [else ()]]]
+  [= $_tx [?let [= $av [?to-array [$env:argv]]]
+                [= $at [?to-array [?for [in $i [$range 1 [$count $av]]] [where [= [$nth $av $i] "--text"]] [yield $i]]]]
+            [?if [$empty $at] [then ()]
+              [else [$text-check [?to-array [?for [in $i [$range 1 [$count $av]]] [where [> $i [$first $at]]] [yield [$nth $av $i]]]]]]]]]
   [= $release [$release-of [$io:read-file "VERSION"]]]
   [= $components [?for [in $r [$cx:parse [$io:read-file REPOS]]//repo]
                    [where [or [= [$attr $r "status" ""] "extracted"] [= [$attr $r "status" ""] "created"]]]
@@ -280,6 +321,6 @@
   [?if [$empty $keys]
     [then [?let [= $_k [$say [$concat "issue-label-gate: " [$string [$count [?for [in $c $repos] [in $i [$map:get $c "issues"]] [yield 1]]]]
                                       " open issue(s) across " [$string [$count $names]] " deliverable repositories, each on one of "
-                                      $release " / " [$next-of $release] " / " BACKLOG "; none filed since NOVER-1 names a version"]]]
+                                      [$strings:join [$allowed-of $release] " / "] "; none filed since NOVER-1 names a version"]]]
             [$env:exit 0]]]
     [else [$env:exit 1]]]]

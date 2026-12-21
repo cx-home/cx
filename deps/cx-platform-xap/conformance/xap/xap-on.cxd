@@ -1,0 +1,596 @@
+[test-suite name=xap-on ring=2
+  [doc [#
+Conformance fixtures for `[$xap:on]` / `[$xap:off]` — the §3.4 intent-handler
+surface and the §4.1 handler cascade (#1294; RULED: 1294-a…f, 1294-a2,
+1294-g, 1294-h).
+
+THESE ARE THE VERB'S FIRST FIXTURES EVER. Before this landing `[$xap:on]` was
+a four-line stub (vcx/platform/stdlib_xap.v, `fn xap_on(args []cx.Node)`) that
+read NONE of its arguments and returned a `null` scalar. Its own docstring said
+it "records the handler for completeness"; it recorded nothing — `struct
+XapRuntime` had no handlers field. A `scope=public` verb accepted a
+registration and discarded it, so every pattern shape behaved identically
+because none of them was ever looked at. Grep for `xap:on` in conformance/,
+docs-src/ and docs/llm/ before this file: zero hits. Nothing was pinned, which
+is why the design was open and why 1294-a…h could settle it.
+
+EVERY case below is red-proved against the PRE-FIX binary, and the pre-fix
+answer is quoted in the case. Two cases are green pre-fix ON PURPOSE and say so
+— the non-match and the unquoted-`$x` cases are negative controls: they pin
+that the new matcher does NOT fire where it must not, and that the quote is
+required. A suite of only positive cases cannot tell a working matcher from one
+that fires on everything.
+
+HOW A HANDLER IS OBSERVED. A handler's return value is not visible from
+outside the runtime, so most cases make the handler REJECT: `CXER4851
+E_XAP_INTENT_REJECTED` is declared (xap.md §8) as "a subscriber rejected an
+admitted intent; the rejection event + flowing `[err]`", so a handler that
+returns an `[err]` makes `emit` answer with that err instead of the committed
+event. That is both the observable AND the ruled behavior, and it lets a case
+prove hole binding by putting the BOUND VALUE in the rejection message.
+
+ADDED BY #1220 (RULED: INT-13), cases 010-012: the EMIT half of the same §2.1
+cascade — which component's slice an intent routes to, and what happens when a
+runtime is an `[err]`. They live here because this is where the cascade's
+fixtures are; the serve half of #1220 is in `xap-serve.cxd`.
+
+ADDED BY #1264 (RULED: INT-13), cases 014-017: the QUALIFIER half of that
+same route. #1220 pinned that a verb no component offers is refused; these
+pin WHICH component an offered verb folds into when more than one component
+declares the same bare verb — the `<feature>/<verb>` form selects it
+(composition spec §5 ρ step 1, "qualified always wins"), a bare term two
+components offer is `CXER4871` rather than the first registered one
+(§5 step 4), and a qualified `emits:` atom offers its own verb.
+
+Hermetic: every runtime here is unbound (no `journal:` option), so there is no
+store, no socket and no capability grant. An unbound runtime has no stream to
+append the rejection event to, so these cases pin the flowing `[err]` half of
+CXER4851; the appended-event half rides the journal-bound runtime cases in
+vcx/tests/xap_umbrella_test.v.
+#]]
+
+  [case id=xap-on-001-returns-a-subscription-handle level=core
+   [tags xap-on registration subscription 1294-g]
+   [; RULED: 1294-g — `on` returns a [subscription id=…] handle and `off`
+      cancels it; a registration that cannot be cancelled is a lifetime leak
+      by construction, so the handle is not optional.
+      PRE-FIX this program died `cx-err:CXER0001: attribute path step on
+      non-element value` — the attribute read hit the `null` scalar the stub
+      returned. That fault IS the red-proof. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: "demo"}]]
+ [= $sub [$xap:on $rt :create [?fn ($ev $holes) $ev]]]
+ [probe [id $sub@id] [state $sub@state]]]
+#]]
+   [out-text [#
+[probe [id xh-1] [state active]]
+#]]
+  ]
+
+  [case id=xap-on-002-verb-atom-fires-and-a-handler-can-reject level=core
+   [tags xap-on dispatch CXER4851 1294-a 1294-b 1294-c 1294-e]
+   [; RULED: 1294-a (the pattern matches the act's qualified verb; a bare atom
+      is one of the four forms), 1294-c (synchronous dispatch inside the
+      cascade, after the fold) and 1294-e (CXER4851 is step 3's own failure
+      path). The handler's `[err]` return IS the subscriber rejection
+      xap.md §8 declares, so it flows out of `emit` in place of the event.
+      PRE-FIX: `[event actor=principal:ann [do :create [id 'e1']]]` — the
+      committed event, because the handler was never called. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: "demo"}]]
+ [= $sub [$xap:on $rt :create [?fn ($ev $holes) [err code=cx-err:CXER4851 message='subscriber refused']]]]
+ [$xap:emit $rt [do :create [id 'e1']] {actor: "principal:ann"}]]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4851 message='subscriber refused']
+#]]
+  ]
+
+  [case id=xap-on-003-quoted-pattern-hole-binds level=core
+   [tags xap-on pattern quote holes 1294-a2]
+   [; RULED: 1294-a2 — a pattern passed as data through [?quote] destructures
+      and BINDS its holes, matched by the SAME engine [?match] uses (one
+      pattern language, C7). The bound value is the rejection MESSAGE here,
+      which is what makes the binding observable rather than asserted: the
+      message can only read 'e1' if `$x` bound to the act's own id.
+      PRE-FIX: the committed event — nothing fired, so nothing bound. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: "demo"}]]
+ [= $sub [$xap:on $rt [?quote [do :create [id $x]]]
+           [?fn ($ev $holes) [err code=cx-err:CXER4851 message=$holes/x]]]]
+ [$xap:emit $rt [do :create [id 'e1']] {actor: "principal:ann"}]]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4851 message=e1]
+#]]
+  ]
+
+  [case id=xap-on-004-a-non-matching-shape-does-not-fire level=core
+   [tags xap-on pattern negative-control 1294-a2]
+   [; NEGATIVE CONTROL, and it is GREEN PRE-FIX on purpose — said plainly
+      because a green-before case is not a red-proof and must not be sold as
+      one. Its job is the other half of 003: a matcher that fired on
+      everything would pass 003 and FAIL here. The pattern names a `colour`
+      field the act does not carry, so it must not fire and `emit` must answer
+      with the committed event. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: "demo"}]]
+ [= $sub [$xap:on $rt [?quote [do :create [colour $c]]]
+           [?fn ($ev $holes) [err code=cx-err:CXER4851 message='fired']]]]
+ [$xap:emit $rt [do :create [id 'e1']] {actor: "principal:ann"}]]
+#]]
+   [out-text [#
+[event actor=principal:ann [do :create [id e1]]]
+#]]
+  ]
+
+  [case id=xap-on-005-off-stops-a-handler-firing level=core
+   [tags xap-on off cancellation 1294-g]
+   [; RULED: 1294-g — `[$xap:off]` is added and cancels the registration.
+      Idempotent by VALUE like `[$bus:off]`: true iff an ACTIVE registration
+      was cancelled, never a fault.
+      PRE-FIX: `[err code=user-undefined message='no callable "xap:off" — did
+      you mean `xap:on`?']` — the verb did not exist at all. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: "demo"}]]
+ [= $sub [$xap:on $rt :create [?fn ($ev $holes) [err code=cx-err:CXER4851 message='fired']]]]
+ [= $off [$xap:off $rt $sub]]
+ [probe [off $off] [emitted [$xap:emit $rt [do :create [id 'e1']] {actor: "principal:ann"}]]]]
+#]]
+   [out-text [#
+[probe [off true] [emitted [event actor=principal:ann [do :create [id e1]]]]]
+#]]
+  ]
+
+  [case id=xap-on-006-two-argument-call-refuses level=core
+   [tags xap-on arity 1294-h]
+   [; RULED: 1294-h — three arguments ALWAYS; an ambient runtime is a hidden
+      global in a process [$xap:run] explicitly allows several of. The two
+      spec examples that omitted the runtime (xap.md Appendix D2,
+      journal.md §6) are corrected in this landing.
+      MEASURED, and it qualifies the ruling's fixture sentence: the arity is
+      enforced by the [?def] declaration, BEFORE the builtin runs, so the
+      fault is `cx-err:CXER0100 missing required argument handler` — it names
+      the parameter that ended up missing, not the runtime the author forgot.
+      Three arguments ARE required (which is 1294-h's substance); the wording
+      cannot name the runtime without changing the arity diagnostic for every
+      [?def] in the language, which is not this issue's to change. Recorded as
+      a finding on #1294 rather than silently pinned as if it were the ruled
+      wording. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: "demo"}]]
+ [$xap:on [do :create] [?fn ($ev $holes) $ev]]]
+#]]
+   [out-err [#
+cx-err:CXER0100
+#]]
+  ]
+
+  [case id=xap-on-007-run-handlers-option-registers level=core
+   [tags xap-on run options handlers 1294-d]
+   [; RULED: 1294-d — `handlers:` is IMPLEMENTED. It was declared in the
+      run-option table (xap.md:247) and in the prose above it, and was read by
+      NOTHING: the same defect as the `on` stub one layer out. Entries are
+      `[on PATTERN HANDLER]` and each goes through the one registration path,
+      so a bad pattern refuses here exactly as it does at the call.
+      PRE-FIX: the committed event — the option was discarded. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: "demo"
+            handlers: ([on :create [?fn ($ev $holes) [err code=cx-err:CXER4851 message='via run']]])}]]
+ [$xap:emit $rt [do :create [id 'e1']] {actor: "principal:ann"}]]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4851 message='via run']
+#]]
+  ]
+
+  [case id=xap-on-008-an-unquoted-hole-is-an-unbound-variable level=core
+   [tags xap-on pattern quote negative-control 1294-a2]
+   [; RULED: 1294-a2, its third stated fixture — "an unquoted pattern with $x
+      raises unbound-variable at the call site as today (the fixture documents
+      why the quote is required)". GREEN PRE-FIX, and that is the point: the
+      refusal is the code language's, not xap's, and this case exists so the
+      reason a pattern must be quoted is written down where an author looking
+      at 003 will find it. A dedicated quoting form for `on` was REFUSED by
+      1294-a2 as a dual-accept of [?quote]. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: "demo"}]]
+ [$xap:on $rt [do :create [id $x]] [?fn ($ev $holes) $ev]]]
+#]]
+   [out-err [#
+cx-err:CXER0001
+#]]
+  ]
+
+  [case id=xap-on-009-handler-re-entry-hits-the-cascade-cap level=core
+   [tags xap-on cascade depth CXER4851 1294-c 1294-e]
+   [; RULED: 1294-c — a per-runtime depth counter and a hard cap named in
+      §4.1 (`xap_handler_depth_cap` = 8); exceeding it refuses per 1294-e.
+      The handler here emits the verb it is registered for, so it re-enters
+      its own cascade; the cap is what makes that terminate as a REJECTED
+      INTENT instead of a stack overflow. Depth is counted on the RUNTIME so
+      the bound holds however handlers chain.
+      PRE-FIX there was no cascade to bound — the handler never ran — so the
+      program answered with the committed event. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: "demo"}]]
+ [= $sub [$xap:on $rt :create
+           [?fn ($ev $holes) [$xap:emit $rt [do :create [id 'again']] {actor: "principal:ann"}]]]]
+ [$xap:emit $rt [do :create [id 'e1']] {actor: "principal:ann"}]]
+#]]
+   [out-err [#
+cx-err:CXER4851
+#]]
+  ]
+
+  [case id=xap-on-010-an-undeclared-verb-is-refused-not-delivered-to-the-first-component level=core gate=enforced
+   [tags xap-on emit routing CXER4872 issue-1220]
+   [; #1220 item 2 (RULED: INT-13). `emits` is "the [do …] intent vocabulary
+      the panel offers" (xap.md §5), so a runtime that DECLARED its
+      `components:` set and emits a verb none of them offers is speaking a verb
+      it does not carry, and the cascade must refuse it —
+      `cx-err:CXER4872 E_XAP_VERB_UNKNOWN` ("ρ: zero candidates",
+      xap_grammar_composition.md §8.1), the same code emit-side ρ already
+      answers for a verb the attached grammar does not define. One band, two
+      documents (xap.md §8).
+
+      PRE-FIX this program answered, verbatim:
+        [probe [code 'committed-not-refused'] [a 1] [b 0]]
+      — `:zzz` is declared by NEITHER component, and the route fell through
+      to "the first bound component", so the row landed in i1220-a's slice.
+      With one component that fall-through is invisible (every probe passes);
+      with two, every undeclared row lands in the first one and the symptom
+      reads as "state does not materialise" in the slice you were watching.
+      The two counts are the load-bearing half of this case: a refusal that
+      still appended somewhere would pass a code-only assertion.
+
+      `components:` is load-bearing here and was a DEAD option before this
+      landing — `XapRuntime.components` existed and was written by nobody, the
+      same shape `handlers:` had before 1294-d. The refusal reads it because the
+      component registry is process-global while `[$xap:run]` allows several
+      runtimes in one process (1294-h): keyed on the registry instead, the
+      components a `xap-compose.cxd` case registers would decide this runtime's
+      vocabulary — measured, five cases of this very file refused a verb their
+      own runtime had no components for. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let
+  [= $a [$xap:component 'i1220-a' {bind: '/a', emits: ([do :x [n :string]]),
+      view: [?fn ($s) [panel [heading 'A']]], working-panel: :none}]]
+  [= $b [$xap:component 'i1220-b' {bind: '/b', emits: ([do :y [n :string]]),
+      view: [?fn ($s) [panel [heading 'B']]], working-panel: :none}]]
+  [= $rt [$xap:run {tenant: 'acme' components: (i1220-a, i1220-b)}]]
+  [= $e [$xap:emit $rt [do :zzz [n 'v']]]]
+  [probe [code [?else $e@code 'committed-not-refused']]
+         [a [$count [$xap:state $rt '/a']]]
+         [b [$count [$xap:state $rt '/b']]]]]
+#]]
+   [out-text [#
+[probe [code cx-err:CXER4872] [a 0] [b 0]]
+#]]
+  ]
+
+  [case id=xap-on-011-declared-verb-lands-in-the-component-that-declares-it level=core gate=enforced
+   [tags xap-on emit routing issue-1220]
+   [; #1220 item 2, the positive twin of the case above, and the reason the
+      refusal is a refusal and not a ban: the SAME two components and the SAME
+      declared set, and `:y` — which i1220-b declares and i1220-a does not —
+      commits into i1220-b's slice and nowhere else. A router that refused
+      everything would pass the case above on its own. This one is GREEN
+      PRE-FIX and says so: it is the control that pins what the fix must not
+      move. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let
+  [= $a [$xap:component 'i1220-a' {bind: '/a', emits: ([do :x [n :string]]),
+      view: [?fn ($s) [panel [heading 'A']]], working-panel: :none}]]
+  [= $b [$xap:component 'i1220-b' {bind: '/b', emits: ([do :y [n :string]]),
+      view: [?fn ($s) [panel [heading 'B']]], working-panel: :none}]]
+  [= $rt [$xap:run {tenant: 'acme' components: (i1220-a, i1220-b)}]]
+  [= $e [$xap:emit $rt [do :y [n 'v']]]]
+  [probe [a [$count [$xap:state $rt '/a']]]
+         [b [$count [$xap:state $rt '/b']]]]]
+#]]
+   [out-text [#
+[probe [a 0] [b 1]]
+#]]
+  ]
+
+  [case id=xap-on-012-emit-and-state-refuse-an-err-runtime level=core gate=enforced
+   [tags xap-on emit state err-propagation CXER4852 issue-1220]
+   [; #1220 item 3, the two entry points that take the runtime as an ARGUMENT.
+      `[$xap:compose]` refuses a non-`[feature]` document (CXER4873), the err
+      binds (code.md §9.2 — navigation and binding do not propagate), and
+      `[$xap:run {… grammar: $g}]` answers that CXER4873 as-is — the compose
+      refusal is the cause (xap-compose-gap1814-028, cx-private#1814; before it,
+      run answered CXER4852 "run grammar must be a composed [grammar …]
+      document"; RULED: STREAM-1, GAPS-1). Handing THAT to `emit` or `state` must
+      answer the err and commit nothing: "an [err …] argument propagates
+      automatically — an operation cannot proceed on a failed operand"
+      (code.md §9.2, Implicit operand propagation).
+      This case is GREEN PRE-FIX and says so: both verbs read the runtime from
+      an operand slot, so §9.2 already covers them. It is here because #1220's
+      third item is that an err runtime SERVES (the two xap-serve cases below) — and the
+      thing that made that possible is `runtime:` arriving as a MAP VALUE,
+      where collection construction deliberately does not propagate. Pinning
+      the operand half is what makes the map half a fix rather than a guess. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $g [$xap:compose [not-a-feature]]]
+      [= $rt [$xap:run {tenant: 'acme' grammar: $g}]]
+      [= $e [$xap:emit $rt [do :x [n 'v']]]]
+      [= $s [$xap:state $rt '/a']]
+  [probe [emit [?else $e@code 'committed']] [state [?else $s@code 'materialised']]]]
+#]]
+   [out-text [#
+[probe [emit cx-err:CXER4873] [state cx-err:CXER4873]]
+#]]
+  ]
+
+  [case id=xap-on-013-a-comprehension-declares-a-vocabulary-like-a-literal level=core gate=enforced
+   [tags xap-on emit emits comprehension iterator issue-1220]
+   [; #1220 item 1 (RULED: 1220-a). `emits:` accepts ANY sequence-like value
+      and MATERIALIZES a comprehension into the sequence it reads — the
+      primer's rule held at the call boundary: "A comprehension yields a
+      sequence." (docs-src/llm/primer.md.tmpl, Collections are values). There
+      is no refusal for the shape and no `[?to-sequence]` remedy text: an
+      `emits:` option is "the [do …] intent vocabulary the panel offers"
+      (xap.md §5), and how the author spelled the container is not part of
+      what is offered.
+
+      THE REPRO, and it is why the two components here differ in exactly one
+      thing: i1220-lit declares its verb with a SEQUENCE LITERAL and
+      i1220-comp declares the identically-shaped `[do …]` element with a
+      COMPREHENSION. A `[?for]` arrives at the option unforced, so before the
+      materialization landed it flattened to NOTHING and i1220-comp
+      registered with no vocabulary at all — silently. Its verb then had no
+      claimant, the route fell through to the first bound component, and
+      `:pick` landed in i1220-lit's `/a`: `[probe [a 1] [b 0]]`, the issue's
+      "state does not materialise" read from the wrong end.
+
+      MEASURED on this tree, all four spellings of the same one-verb
+      vocabulary answer `[a 0] [b 1]`: the sequence literal, this
+      comprehension, an array literal, and a bare `[do …]` element. The
+      materialization itself landed at f43b7634b under #1259 (xap_seq_items's
+      iterator arm); what was missing was an enforced case saying so, which
+      is this one. It is GREEN as landed and says so rather than being sold
+      as a red-proof. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let
+  [= $a [$xap:component 'i1220-lit' {bind: '/a', emits: ([do :sign [n :string]]),
+      view: [?fn ($s) [panel [heading 'A']]], working-panel: :none}]]
+  [= $b [$xap:component 'i1220-comp' {bind: '/b',
+      emits: [?for [in $v (:pick)] [yield [do $v [n :string]]]],
+      view: [?fn ($s) [panel [heading 'B']]], working-panel: :none}]]
+  [= $rt [$xap:run {tenant: 'acme' components: (i1220-lit, i1220-comp)}]]
+  [= $e [$xap:emit $rt [do :pick [n 'v']]]]
+  [probe [a [$count [$xap:state $rt '/a']]] [b [$count [$xap:state $rt '/b']]]]]
+#]]
+   [out-text [#
+[probe [a 0] [b 1]]
+#]]
+  ]
+
+  [case id=xap-on-014-a-qualified-verb-folds-into-the-component-its-qualifier-names level=core gate=enforced
+   [tags xap-on emit routing qualified CXER4872 issue-1264]
+   [; #1264 repro 1 (RULED: INT-13). THE QUALIFIER SELECTS THE COMPONENT.
+      "Qualified always wins. `[do inventory/recount]` … resolves by lookup;
+      steps 2-4 never run." (xap_grammar_composition.md §5, ρ step 1), and
+      "what commits to the journal is always the qualified intent
+      (attribution and audit are exact)". A route that reads only the LOCAL
+      part of `f/x` has thrown the qualifier away before it decided anything,
+      so attribution is exact and delivery is not.
+
+      Two components offer the SAME bare verb `:x` — which N-COMPOSE-0 says
+      is not a collision, because each verb is owned by its feature and
+      addressed `<feature>/<verb>`.
+
+      PRE-FIX this program answered, verbatim:
+        [probe [c 'committed-not-refused'] [a 0] [b 0]]
+      — three rows committed and NOT ONE of them reached either slice the
+      emitting runtime owns. `xap_route_bind_exact` matched the utterance's
+      LOCAL part against every component in the registry, so `f1264a/x`,
+      `f1264b/x` and `f1264c/x` alike were claimed by whichever registered
+      component declares a bare `x` first. That registry is PROCESS-global
+      and the grader runs a shard's corpus files in one process, so the
+      claimant was a component of another suite entirely: the qualifier was
+      discarded, and with it every guarantee about where a row lands. Run the
+      same program alone and all three fold into /a1264 — the misdelivery is
+      the constant, its destination is not.
+
+      `f1264c` names no component of this runtime, and the same local-part
+      read is why its verb was accepted: #1220's CXER4872 refusal asks the
+      same predicate, so it saw an offerer where there is none.
+
+      The three counts are load-bearing together. A fix that refused the
+      qualified form outright would pass a code-only assertion on `c` and
+      lose both deliveries; a fix that only refused `f1264c/x` would still
+      misdeliver `f1264b/x`. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let
+  [= $a [$xap:component 'f1264a' {bind: '/a1264', emits: ([do :x [n :string]]),
+      view: [?fn ($s) [panel [heading 'A']]], working-panel: :none}]]
+  [= $b [$xap:component 'f1264b' {bind: '/b1264', emits: ([do :x [n :string]]),
+      view: [?fn ($s) [panel [heading 'B']]], working-panel: :none}]]
+  [= $rt [$xap:run {tenant: 'acme' components: (f1264a, f1264b)}]]
+  [= $ea [$xap:emit $rt [do 'f1264a/x' [n 'to-a']]]]
+  [= $eb [$xap:emit $rt [do 'f1264b/x' [n 'to-b']]]]
+  [= $ec [$xap:emit $rt [do 'f1264c/x' [n 'to-c']]]]
+  [probe [c [?else $ec@code 'committed-not-refused']]
+         [a [$count [$xap:state $rt '/a1264']]]
+         [b [$count [$xap:state $rt '/b1264']]]]]
+#]]
+   [out-text [#
+[probe [c cx-err:CXER4872] [a 1] [b 1]]
+#]]
+  ]
+
+  [case id=xap-on-015-registration-order-does-not-decide-a-qualified-route level=core gate=enforced
+   [tags xap-on emit routing qualified determinism issue-1264]
+   [; #1264 repro 1, second variant: the SAME two components and the same
+      three emits as the case above, with the registration order REVERSED.
+      The answers must not move — N-COMPOSE-1 (no silent rebinding) makes a
+      qualified utterance "absolutely stable (step 1 is untouchable by
+      extension)", and an order-dependent route is the sharpest reading of
+      that law failing: installing a feature earlier changes where yesterday's
+      sentence writes.
+
+      PRE-FIX this program answered, verbatim:
+        [probe [c 'committed-not-refused'] [a 0] [b 0]]
+      — the same three-rows-nowhere answer as the case above, which is the
+      point: the route was decided by registration order among ALL registered
+      components, so these two cases could not tell each other apart. Run
+      either alone and they differ, /a1264 against /b1264r, and that is what
+      makes this a pair rather than a repeat: on its own, either case could
+      be passed by a router that always picks the `a` slice or always picks
+      the `b` one. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let
+  [= $b [$xap:component 'f1264rb' {bind: '/b1264r', emits: ([do :x [n :string]]),
+      view: [?fn ($s) [panel [heading 'B']]], working-panel: :none}]]
+  [= $a [$xap:component 'f1264ra' {bind: '/a1264r', emits: ([do :x [n :string]]),
+      view: [?fn ($s) [panel [heading 'A']]], working-panel: :none}]]
+  [= $rt [$xap:run {tenant: 'acme' components: (f1264rb, f1264ra)}]]
+  [= $ea [$xap:emit $rt [do 'f1264ra/x' [n 'to-a']]]]
+  [= $eb [$xap:emit $rt [do 'f1264rb/x' [n 'to-b']]]]
+  [= $ec [$xap:emit $rt [do 'f1264rc/x' [n 'to-c']]]]
+  [probe [c [?else $ec@code 'committed-not-refused']]
+         [a [$count [$xap:state $rt '/a1264r']]]
+         [b [$count [$xap:state $rt '/b1264r']]]]]
+#]]
+   [out-text [#
+[probe [c cx-err:CXER4872] [a 1] [b 1]]
+#]]
+  ]
+
+  [case id=xap-on-016-a-qualified-emits-atom-offers-its-own-verb level=core gate=enforced
+   [tags xap-on emit emits qualified issue-1264]
+   [; #1264 repro 2. A component's `emits:` may be QUALIFIED: "The head's
+      spelling follows the subject … a composed grammar addresses its verbs
+      qualified, so its atoms head with a qualified string
+      [do "owner/register" …] — the canonical act form's own head spelling"
+      (xap.md §5, RULED: 1259-e1/e2). That is the spelling
+      `[$xap:emits-of <grammar>]` DERIVES, so this is the shape a panel wired
+      to a composed grammar carries, not an exotic one.
+
+      Such an atom offers exactly its own verb: `f1264qa/x` is an offer of
+      `x` owned by `f1264qa`, so the qualified utterance resolves to it and a
+      bare `:x` resolves to it too — it is the unique owner of that bare term
+      (§5 ρ step 2) among this runtime's components.
+
+      PRE-FIX this program answered, verbatim:
+        [probe [x 'cx-err:CXER4872'] [z 'cx-err:CXER4872'] [a 0] [b 0]]
+      — the route compared a bare `:x` against the stored pattern verb by
+      equality and by LOCAL part of the UTTERANCE only, never by local part
+      of the OFFER, so a qualified atom matched nothing a bare term could
+      say. Under #1220's refusal that is no longer a silent misdelivery: the
+      verb the panel visibly offers is refused as unknown, and the panel's
+      own control cannot be spoken.
+
+      `f1264qb/y` was admitted pre-fix and still folded NOWHERE — `[b 0]`.
+      It matches f1264qb's atom verbatim, but the route scanned the
+      PROCESS-global registry and the first component whose pattern verb
+      equals the utterance's local part `y` won, which in the grader's shared
+      shard process is a component of another suite. The qualifier is what
+      makes the scan unnecessary.
+
+      `f1264qc/z` is the control: a qualifier naming no component of this
+      runtime stays CXER4872 both before and after, so the fix is shown to
+      widen the match by exactly the qualified-offer reading and by nothing
+      else. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let
+  [= $a [$xap:component 'f1264qa' {bind: '/a1264q', emits: ([do 'f1264qa/x' [n :string]]),
+      view: [?fn ($s) [panel [heading 'A']]], working-panel: :none}]]
+  [= $b [$xap:component 'f1264qb' {bind: '/b1264q', emits: ([do 'f1264qb/y' [n :string]]),
+      view: [?fn ($s) [panel [heading 'B']]], working-panel: :none}]]
+  [= $rt [$xap:run {tenant: 'acme' components: (f1264qa, f1264qb)}]]
+  [= $ey [$xap:emit $rt [do 'f1264qb/y' [n 'to-b']]]]
+  [= $ex [$xap:emit $rt [do :x [n 'to-a']]]]
+  [= $ez [$xap:emit $rt [do 'f1264qc/z' [n 'nowhere']]]]
+  [probe [x [?else $ex@code 'committed']]
+         [z [?else $ez@code 'committed-not-refused']]
+         [a [$count [$xap:state $rt '/a1264q']]]
+         [b [$count [$xap:state $rt '/b1264q']]]]]
+#]]
+   [out-text [#
+[probe [x committed] [z cx-err:CXER4872] [a 1] [b 1]]
+#]]
+  ]
+
+  [case id=xap-on-017-a-bare-verb-two-components-offer-is-ambiguous-not-the-first level=core gate=enforced
+   [tags xap-on emit routing ambiguity CXER4871 issue-1264]
+   [; #1264, the other half of the qualifier rule. When the qualifier is
+      ABSENT and more than one candidate survives, ρ "yields
+      an ambiguity VALUE listing the candidates … a client MUST NOT
+      auto-pick" (xap_grammar_composition.md §5 step 4), and §8.1 registers
+      that answer as `cx-err:CXER4871 E_XAP_VERB_AMBIGUOUS` — ">1 candidate
+      survives narrowing … the composer MUST prompt, never pick". The code
+      already exists and already means this; emit-side ρ raises it for a
+      grammar-attached runtime today (xap.md §8.2). The component plane was
+      picking the first registered offerer instead.
+
+      PRE-FIX this program answered, verbatim:
+        [probe [code 'committed-not-refused'] [a 0] [b 0]]
+      — the row was ADMITTED and landed in whichever registered component
+      declares `x` first, silently, and the panel the author was watching
+      never materialised. Both counts read 0 before and after, so `code` is
+      read beside them rather than instead of them: the counts alone cannot
+      tell an auto-pick that lands elsewhere from a refusal that lands
+      nowhere, and the code alone would not notice a refusal that still
+      appended.
+
+      Runtime-scoped, like #1220's refusal and for the same measured reason:
+      the component registry is PROCESS-global and [$xap:run] allows several
+      runtimes in one process (1294-h), so "two components somewhere offer
+      this" is not a fact about the runtime doing the emitting. A runtime
+      that declared no `components:` has made no statement of vocabulary and
+      is untouched. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let
+  [= $a [$xap:component 'f1264ma' {bind: '/a1264m', emits: ([do :x [n :string]]),
+      view: [?fn ($s) [panel [heading 'A']]], working-panel: :none}]]
+  [= $b [$xap:component 'f1264mb' {bind: '/b1264m', emits: ([do :x [n :string]]),
+      view: [?fn ($s) [panel [heading 'B']]], working-panel: :none}]]
+  [= $rt [$xap:run {tenant: 'acme' components: (f1264ma, f1264mb)}]]
+  [= $e [$xap:emit $rt [do :x [n 'v']]]]
+  [probe [code [?else $e@code 'committed-not-refused']]
+         [a [$count [$xap:state $rt '/a1264m']]]
+         [b [$count [$xap:state $rt '/b1264m']]]]]
+#]]
+   [out-text [#
+[probe [code cx-err:CXER4871] [a 0] [b 0]]
+#]]
+  ]
+]

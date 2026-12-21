@@ -1,0 +1,36 @@
+[; reference/connectors/poll-transform-sink/package.cxd ⊢
+   spec/03-approved/xap/xap_schemas/package.cxs — the poll-transform-sink
+   manifest DRAFT (composition.md §3.1, §3.8; reference/connectors/README.md;
+   RULED: COMP-1, 1430-f, 728-CK-1, CK-6, WF-42).
+
+   The example owns ONE feature, the `kind=db` sink of
+   contact-lines.feature.cxd, whose code entry is poll-transform-sink.cx —
+   beside it the one PURE def the flow's transform step names. It composes
+   crm-rest (installed beside it as its own package, the poll), and the flow
+   that orders the two (poll-transform-sink.flow.cx) is a DOCUMENT. So the
+   manifest requires the cx-connector library and no flow library, and names
+   no other package: nothing in this code calls crm-rest (CK-6).
+
+   `[needs [gateways kind=db]]` is the install-time CONSENT for what the one
+   gateway reaches: the order book's file, through the deployment's handle.
+   The consequence ceiling is `reversible`: the one act writes keyed lines a
+   later batch rewrites.
+
+   hash= and [signature] are absent by design, exactly as crm-rest's draft:
+   seal fills hash= and sign fills [signature] (distribution §6.1). ]
+[package name=poll-transform-sink version='1.0.0' kind=feature
+ [summary 'Poll one connector, transform its records in a pure step, write them to a second connector: composition.md §3.1, graded.']
+ [publisher did=did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j name='cx-home internal']
+ [grammar
+  [verb name=upsert-lines effect=act consequence=reversible]
+  [verb name=count-lines effect=observe consequence=none]
+  [noun name=contact-line]]
+ [exports
+  [def name=poll-transform-sink/apply doc='run one act of the contact-lines sink through the connector kit']
+  [def name=poll-transform-sink/readout doc='what the sink connector recorded, read off the host journal']
+  [def name=poll-transform-sink/contacts-to-lines doc='THE TRANSFORM: polled crm-rest pages as one keyed batch of contact lines (pure)']]
+ [requires
+  [require library=cx-connector]]
+ [needs consequence-ceiling=reversible
+  [gateways kind=db]]
+ [license-terms ref=internal]]

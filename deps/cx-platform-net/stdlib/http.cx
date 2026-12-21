@@ -1,0 +1,120 @@
+[; cx-platform/http — the L7 HTTP/1.1 SERVER, built ON net, Ring 2.
+
+   http SERVES, which is what puts it in Ring 2 (core/cx_partition.md §10).
+   Its Ring-1 half — the client verbs and the message codec — is
+   cx-stdlib/http-client, a module of its own since 1427-e, and this file
+   re-exports none of it: a handler that needs to read a request's headers
+   imports http-client BESIDE this module, which is what
+   `cx --migrate-namespace` wrote into every program that used both halves.
+
+   Full surface per spec/03-approved/platform/http.md §3.5–§3.6. Bodies
+   forward to native primitives (vcx/platform/stdlib_http_serve.v): the
+   network verbs reach the network through cx-platform/net and are gated on
+   the `net` capability (§5) — http introduces NO new capability. Under the
+   deny-by-default empty set each network effect point raises
+   cx-err:CXER0271.
+
+   The trailing $opts::map {} is a DEFAULTED positional parameter
+   (grammar.ebnf [153b]: a bare space-separated VALUE after the type), so
+   [$http:listen $url] == [$http:listen $url {}] and the bundled stub
+   arities are preserved exactly.
+
+   ERROR BAND: both halves share cx-err:CXER4525–CXER4543 (E_HTTP_*) — one
+   wire, one band (governance §9.6).
+
+   NOTE: this const (vcx/code/stdlib_bundle.v stdlib_src_http) and
+   stdlib/http.cx are the same source — edit both. ]
+
+[; §3.5 server — programmatic, built on net's listener ]
+[?def serve            scope=public impure [returns element]            ($url::string $handler $opts::map {}) [$http-serve $url $handler $opts]]
+[?def listen           scope=public impure [returns element]            ($url::string $opts::map {})          [$http-listen $url $opts]]
+[?def accept-iter      scope=public impure [returns [iterator element]] ($server::element)                    [$http-accept-iter $server]]
+[?def exchange-request scope=public impure [returns element]            ($exchange::element)                  [$http-exchange-request $exchange]]
+[?def respond          scope=public impure [returns null]               ($exchange::element $resp::element)   [$http-respond $exchange $resp]]
+[?def stop             scope=public impure [returns null]               ($server::element)                    [$http-stop $server]]
+
+[; §3.6 SSE / streaming — the held-open server PUSH side (the client read side is cx-stdlib/http-client) ]
+[; §3.7 the WebSocket upgrade, server half (RULED: 1461-a) — the ONE ws- def in
+   the serving module, because it is the only one that takes a server
+   [exchange]; the client dial, the two pure decisions and the held-open
+   connection are cx-stdlib/http-client's. ]
+[?def ws-accept     scope=public impure [returns element]            ($exchange::element $opts::map {}) [$http-ws-accept $exchange $opts]]
+
+[?def sse           scope=public impure [returns element]            ($exchange::element $opts::map {}) [$http-sse $exchange $opts]]
+[?def send-event    scope=public impure [returns null]               ($stream::element $event::element) [$http-send-event $stream $event]]
+[?def sse-publish   scope=public impure [returns int]                ($topic::string $event::element)   [$http-sse-publish $topic $event]]
+[?def heartbeat     scope=public impure [returns null]               ($stream::element)                 [$http-heartbeat $stream]]
+[?def stream-open   scope=public pure   [returns bool]               ($stream::element)                 [$http-stream-open $stream]]
+
+[; co-located docs (seeded — refine in place). ]
+[module-doc name=http
+  [scope """The HTTP/1.1 SERVER: an event-loop accept/respond surface over the `cx-platform/net` transport, with Server-Sent Events streaming for held-open push. Network operations are gated by the `net` capability — http adds no capability of its own. The client verbs and the pure message codec both halves share are `cx-stdlib/http-client`, a Ring-1 module of its own; a handler imports it beside this one to read a request or build a response."""]]
+[fn-doc name=serve scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Bind a listener and run an accept loop, calling a handler that maps each request to a response."""]
+  [example [code """[?lib 'cx-platform/http']
+[?def h ($req::element) [response status=200]]
+[$http:serve 'tcp://0.0.0.0:8080' $h]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=listen scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Bind a listener for the low-level accept/respond path, returning an `[http-server]`."""]
+  [example [code """[?lib 'cx-platform/http']
+[$http:listen 'tcp://0.0.0.0:8080']"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=accept-iter scope=public purity=impure
+  [sig """-> [iterator element]"""]
+  [summary """Yield `[exchange]` handles for incoming requests as a single-use iterator."""]
+  [example [code """[?lib 'cx-platform/http']
+[$http:accept-iter [http-server url='tcp://0.0.0.0:8080' state=listening]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=exchange-request scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Return the parsed server-form `[request]` for an exchange."""]
+  [example [code """[?lib 'cx-platform/http']
+[$http:exchange-request [exchange state=open url='tcp://0.0.0.0:8080']]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=respond scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Write a response on an exchange's connection; interim 1xx may precede one final response."""]
+  [example [code """[?lib 'cx-platform/http']
+[$http:respond [exchange state=open url='tcp://0.0.0.0:8080'] [response status=200]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=stop scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Gracefully drain a server, answering new exchanges with 503 until the grace period elapses."""]
+  [example [code """[?lib 'cx-platform/http']
+[$http:stop [http-server url='tcp://0.0.0.0:8080' state=listening]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=sse scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Promote an open exchange to a held-open SSE stream, returning a `[sse-stream]` write handle."""]
+  [example [code """[?lib 'cx-platform/http']
+[$http:sse [exchange state=open] {}]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=send-event scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Frame and flush one `[event]` as a chunk on an SSE stream."""]
+  [example [code """[?lib 'cx-platform/http']
+[$http:send-event [sse-stream open=true] [event]]"""] [expect """cx-err:CXER4539"""]]
+]
+[fn-doc name=sse-publish scope=public purity=impure
+  [sig """-> int"""]
+  [summary """Fan out one `[event]` to every connection subscribed to a topic (the concurrent-SSE producer half on the `serve` path); returns the delivered count. Subscribe by returning `[sse-subscribe topic="…" [event …]?]` from a `serve` handler."""]
+  [example [code """[?lib 'cx-platform/http']
+[$http:sse-publish "prices" [event]]"""] [expect """cx-err:CXER4539"""]]
+]
+[fn-doc name=heartbeat scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Write one comment-only liveness frame to an SSE stream."""]
+]
+[fn-doc name=stream-open scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Report whether an SSE write stream is still open — the producer-loop guard."""]
+  [example [code """[?lib 'cx-platform/http']
+[$http:stream-open [sse-stream open=true]]"""] [expect """true"""]]
+]
+
+[fn-doc name=ws-accept scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Promote an open exchange to a WebSocket connection: validate the request through ws-handshake, write that 101 and hold the connection, answering a single-owner ws-conn. opts.request hands back a request the handler already read, since an exchange caches none."""]]

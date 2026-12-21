@@ -1,0 +1,15 @@
+[; spec/03-approved/xap/demos/oriel/data/product-layout.cx — the PRODUCT
+   page's arrangement (P0-116/P0-117, W27). The third route to become data;
+   the base fold projects the tree the route already rendered — the trail, the
+   lead card, the options, the schedule offer, the specifications, the reviews
+   and the review form — so every face holds until an editor moves something.
+   Stream: `layout:product`. ]
+
+[ux:layout
+  [placed id=crumbs       component=crumbs]
+  [placed id=p-lead       component=p-lead]
+  [placed id=p-options    component=p-options]
+  [placed id=p-subscribe  component=p-subscribe]
+  [placed id=p-specs      component=p-specs]
+  [placed id=p-reviews    component=p-reviews]
+  [placed id=p-review-form component=p-review-form]]

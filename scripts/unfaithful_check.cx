@@ -1,0 +1,52 @@
+# scripts/unfaithful_check.cx — the unfaithful-case list over the real tree
+# (cx-private#2038). Written in CX (AGENTS.md rule 6); the body of `make
+# unfaithful-check` after the suite conformance/unfaithful.cxd.
+#
+# It reads registry/unfaithful.cxd (one row per case a gate host cannot run
+# faithfully: id, host, why) and every corpus file this checkout grades — the
+# tracked `*.cxd` under conformance/ here and under each pinned repository's
+# conformance/ (the files `cx corpus` and the fixture shards read) — collects the
+# ids their `[case id=…` heads carry, and prints `[$uf:report …]` of
+# `[$uf:check LIST IDS]` from scripts/unfaithful.cx: the census, then one line
+# per refusal — a row naming an id no corpus carries, a row with no host, a row
+# with no why — or `ok`. The same check runs in scripts/linux_suites_docker.cx
+# before any container starts, so a refusal here is the refusal the Linux step
+# prints.
+#
+# Run from the checkout root (the paths below are cwd-relative):
+#   cx --allow-read --allow-write scripts/unfaithful_check.cx
+#
+# Exit: 0 every row is complete and names a case the tree carries;
+#       1 a refusal; 2 not at a checkout root (no VERSION or no list).
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib './scripts/unfaithful.cx' as=uf]
+
+[?const LIST 'registry/unfaithful.cxd']
+
+# The corpus files: conformance/*.cxd and conformance/*/*.cxd here and under
+# every deps/<repo>/ (the depth the trees use; a runner's own testdata is not
+# a corpus and is not under conformance/).
+[?def corpus-files scope=private impure ()
+  [?to-sequence
+    [?for [in $pat ("conformance/*.cxd", "conformance/*/*.cxd", "deps/*/conformance/*.cxd", "deps/*/conformance/*/*.cxd")]
+          [in $f [$io:glob $pat]]
+      [yield $f]]]]
+
+[?def list-element scope=private impure ()
+  [?let [= $t [$cx:parse [$io:read-file $LIST]]]
+    [$first [?for [in $e $t//unfaithful-cases] [yield $e]]]]]
+
+[?let
+  [= $_root [?if [$io:is-file "VERSION"] [then null]
+             [else [?do [$io:write-line [$env:stderr] "unfaithful-check: run from the checkout root (no VERSION here)"] [$env:exit 2]]]]]
+  [= $_list [?if [$io:is-file $LIST] [then null]
+             [else [?do [$io:write-line [$env:stderr] [$concat "unfaithful-check: no " $LIST]] [$env:exit 2]]]]]
+  [= $list [$list-element]]
+  [= $ids [$distinct [?to-sequence [?for [in $f [$corpus-files]] [in $id [$uf:ids-in [$io:read-file $f]]] [yield $id]]]]]
+  [= $v [$uf:check $list $ids]]
+  [= $_out [$env:write-line [$uf:report $v]]]
+  [$env:exit [?if [$uf:ok $v] [then 0] [else 1]]]]

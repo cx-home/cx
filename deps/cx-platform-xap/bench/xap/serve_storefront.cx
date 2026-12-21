@@ -1,0 +1,46 @@
+[; bench/xap/serve_storefront.cx — the cx arm of the xap-serving row
+   (cx-private#2128): the storefront example's `things` panel (its
+   storefront.surface.cxd shows thing.id thing.owner thing.label) as a
+   running component, seeded with XS_RECORDS records and served by
+   [$xap:serve] on 127.0.0.1:XS_PORT. GET / answers the projected page.
+
+   The peer serving the same page is bench/xap/serve_go/peer (Go net/http +
+   html/template); the load generator is bench/xap/serve_go/load; the run
+   is bench/xap/serve_row.sh.
+
+   `train` as the first argument (the `cx build --native` training run,
+   `-- train`) serves with block: false, GETs the page XS_TRAIN times
+   through the http client, prints the page's byte count and returns. ]
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/http-client' as=http]
+
+[$xap:component things
+  {bind: "/thing"
+   emits: ([do :create [id :string] [owner :string] [label :string]])
+   view: [?fn ($ts)
+           [panel
+             [table [?for [in $t $ts] [yield [row [cell $t/id] [cell $t/owner] [cell $t/label]]]]]]]
+   working-panel: :none}]
+
+[?def seed scope=public impure [returns int] ($rt::element $k::int)
+  [$count [?for [in $i [$range 1 $k]]
+    [yield [$xap:emit $rt [do :create [id [?str 'thing-{$i}']]
+                                      [owner [?str 'owner-{[$mod $i 10]}']]
+                                      [label [?str 'Thing number {$i}']]]]]]]]
+
+[?let
+  [= $k [$cast [$env:var-or-default "XS_RECORDS" "100"] :int]]
+  [= $port [$env:var-or-default "XS_PORT" "28931"]]
+  [= $url [?str 'http://127.0.0.1:{$port}']]
+  [= $train [$contains [$env:argv] "train"]]
+  [= $rt [$xap:run {tenant: "storefront" components: (things)
+                    surfaces: ([$xap:surface "storefront" [$xap:panel things {}]])}]]
+  [= $seeded [$seed $rt $k]]
+  [?if $train
+    [then [?let [= $srv [$xap:serve $url {runtime: $rt block: false}]]
+          [= $w [?sleep 300ms]]
+          [= $n [$cast [$env:var-or-default "XS_TRAIN" "2000"] :int]]
+          [= $ok [$count [?for [in $i [$range 1 $n]] [where [= [$http:get [?str '{$url}/']]@status 200]] [yield $i]]]]
+      [out [?str 'trained seeded={$seeded} gets={$n} ok={$ok}']]]]
+    [else [$xap:serve $url {runtime: $rt}]]]]

@@ -1,0 +1,5 @@
+# R2 SPLICE-BUILD: the answer is built as (first, [?splice (recursive call)]).
+[?def doubled ($xs)
+  [?if [$empty $xs] [then ()]
+    [else ([* [$first $xs] 2], [?splice [$doubled [$nth-rest $xs]]])]]]
+[$doubled (1, 2, 3)]

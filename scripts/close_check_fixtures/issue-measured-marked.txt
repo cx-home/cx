@@ -1,0 +1,3 @@
+cx-fixture#23: no performance label, but its bar read is marked measured — the cx-private#2114 marker for a measured bar on an issue with no performance label.
+
+BAR READ: (measured) 0.40 s against the 0.50 s bound (box-2, cx-sha fffffffff, runs 3 middle, log STREAMS/state/measure/fx23.log).

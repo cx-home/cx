@@ -1,0 +1,20 @@
+[; tooling/migration_primer.cx [--check] — docs/llm/migration-primer.md is cx-platform/migration's `primer`
+   (cx-private#1990): the newcomer's path generated from the module's own data, so the scaffold's
+   todo rows and the primer say the same words. This tool writes the file from the def; with --check
+   it only compares and exits 1 naming the file when they differ. The front door copies the file
+   into its docs through docs/llm/manifest-fragment.cxd (RULED: RS-9). Run from the repository root
+   (make migration-primer). ]
+[?lib './stdlib/migration.cx' as=mig]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+
+[?const out-path 'docs/llm/migration-primer.md']
+
+[?let [= $check [$contains [?to-sequence [$env:argv]] '--check']]
+      [= $want [$mig:primer]]
+      [= $have [?if [$io:exists out-path] [then [$io:read-file out-path]] [else ""]]]
+  [?if [= $want $have]
+    [then [?do [$io:write-line [$env:stdout] "migration-primer OK — docs/llm/migration-primer.md is cx-platform/migration's primer"] [$env:exit 0]]]
+    [else [?if $check
+      [then [?do [$io:write-line [$env:stdout] "migration-primer FAILED — docs/llm/migration-primer.md differs from cx-platform/migration's primer; run make migration-primer-write"] [$env:exit 1]]]
+      [else [?do [$io:make-dirs 'docs/llm'] [$io:write-file out-path $want] [$io:write-line [$env:stdout] "migration-primer: docs/llm/migration-primer.md written"] [$env:exit 0]]]]]]]

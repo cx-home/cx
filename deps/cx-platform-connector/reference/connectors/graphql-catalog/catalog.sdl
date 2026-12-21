@@ -1,0 +1,6 @@
+type Query { products(first: Int! after: String): ProductConnection! }
+type Mutation { addProduct(name: String!): Product! }
+type Product { id: ID! name: String! price: Int }
+type ProductConnection { edges: [ProductEdge!]! pageInfo: PageInfo! }
+type ProductEdge { cursor: String! node: Product! }
+type PageInfo { hasNextPage: Boolean! endCursor: String }

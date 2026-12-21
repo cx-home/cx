@@ -1,0 +1,123 @@
+# scripts/premerge_gate_selftest.cx (cx-private#2154 done-when 2) — the refusing read of
+# scripts/premerge_record.cx, proved on a planted scratch pin.
+#
+# A pinned repository's `make check` went red under the merged cx (cx-platform-flow's corpus,
+# 11-28 to 12-06) and no gate turned red: premerge-record is a timing recorder, it names a red run
+# and exits 0. PREMERGE_REFUSE=1 (make premerge-gate) is the same run that REFUSES: any pinned
+# repository whose `make deps` + `make check` is red under this tree's cx exits 1 and is named.
+#
+# It plants a MIRROR tree under one temporary directory — scripts/ (copies of premerge_record.cx
+# and verification_timings.cx, so the record's root is the mirror) and deps/ with two scratch
+# repositories, each a git repository whose Makefile has `deps:` and `check:`, the check running
+# `cx corpus --manual-clock` on its own two-case corpus:
+#   cx-scratch-green — both cases pass;
+#   cx-scratch-red   — one case expects 7 for [* 2 3] (one failing case, the rest green).
+# Every timings file is under the temporary directory; nothing is written in the checkout.
+#
+# THE PROPERTIES
+#   1. record mode (no PREMERGE_REFUSE) is unchanged: red + green planted, exit 0, the red one named
+#      'red, not recorded: cx-scratch-red', the green one recorded.
+#   2. PREMERGE_REFUSE=1, red + green planted: exit 1, a line 'premerge-gate: RED cx-scratch-red'
+#      and none naming cx-scratch-green; the failing case id is in the log tail it prints.
+#   3. PREMERGE_REFUSE=1, green only: exit 0 and 'premerge-gate: OK'.
+#   4. PREMERGE_REFUSE=1 over the load bound (PREMERGE_LOAD 42) still RUNS — a refusing read never
+#      passes by not running — exit 1 on the red repository, and writes no timing row (a loaded wall
+#      is not a premerge-* measurement).
+#   5. PREMERGE_REFUSE=1 with a repository that cannot be cloned: exit 1, named 'RED cx-no-such-repo'.
+#   6. PREMERGE_TIER=gate (cx-private#2154 S3) with a planted scripts/premerge_gate.cxd that rows
+#      cx-scratch-red as tier=after: only the gate rows run — exit 0, 'premerge-gate: OK', the red one not named.
+#   7. PREMERGE_TIER=after: only cx-scratch-red runs — exit 1, 'RED cx-scratch-red', the green one not run.
+#   8. every repository's check log is kept out of the temporary directory (cx-platform-store#178):
+#      record mode prints '2 check log(s) kept in', and the red one's log names its failing case.
+#
+#   cx --allow-all scripts/premerge_gate_selftest.cx        (or: make premerge-gate-selftest)
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/path'    as=path]
+
+[?def cat scope=public ($parts) [$strings:join $parts '']]
+[?def say scope=public impure ($s) [$env:write-line $s]]
+[?def has scope=public ($s $n) [$strings:contains $s $n]]
+[?def indent scope=public impure ($s) [$say [$strings:join [?for [in $l [$strings:split $s "\n"]] [yield [$cat ('        ', $l)]]] "\n"]]]
+# run — both streams in arrival order into one log, trailing newlines cut
+[?def run scope=public impure ($t $argv $env)
+  [?let [= $log [$cat ($t, '/.run.log')]] [= $_c [$io:write-file $log '']]
+        [= $r [$process:run $argv cwd=$t env=$env capture={stdout: {append: $log}, stderr: :stdout}]]
+    [res rc=[?match $r [case [err$e] 127] [else $r@exit-code]] out=[$strings:trim-end-chars [?else [$io:read-file $log] ''] "\n"]]]]
+[?def must scope=public impure ($argv $cwd)
+  [?let [= $r [$process:run $argv cwd=$cwd stdin=:discard capture={stdout: :discard, stderr: :discard}]]
+    [?match $r [case [err$e] false] [else [= $r@exit-code 0]]]]]
+
+# envs — the record run's environment: CX_BIN this cx, two slots, the load as given, its own timings file
+[?def envs scope=public impure ($load $tm $refuse $repos)
+  {CX_BIN: [$env:executable-path], PREMERGE_JOBS: '2', CX_BENCH_MAX_LOAD: '8', PREMERGE_ANY_LOAD: '0',
+   PREMERGE_LOAD: $load, CX_VERIFICATION_TIMINGS: $tm, PREMERGE_REFUSE: $refuse, PREMERGE_REPOS: $repos}]
+[?def envs-tier scope=public impure ($tm $tier)
+  {CX_BIN: [$env:executable-path], PREMERGE_JOBS: '2', CX_BENCH_MAX_LOAD: '8', PREMERGE_ANY_LOAD: '0',
+   PREMERGE_LOAD: '1', CX_VERIFICATION_TIMINGS: $tm, PREMERGE_REFUSE: '1', PREMERGE_REPOS: '', PREMERGE_TIER: $tier}]
+
+[?const MAKEFILE "deps:\n\t@true\n\ncheck:\n\t@'$(CX_BIN)' corpus --manual-clock conformance/scratch.cxd\n"]
+[?def corpus scope=public ($product)
+  [$cat ("[test-suite name=scratch\n",
+         " [case id=scratch-001-sum level=core gate=enforced\n  [title one plus one]\n  [in-code [# [+ 1 1] #]]\n  [out-text [#\n2\n#]]]\n",
+         " [case id=scratch-002-product level=core gate=enforced\n  [title two times three]\n  [in-code [# [* 2 3] #]]\n  [out-text [#\n", $product, "\n#]]]\n",
+         "]\n")]]
+# plant — deps/<name> as a git repository with one commit (premerge-record clones it)
+[?def plant scope=public impure ($root $name $product)
+  [?let [= $d [$cat ($root, '/deps/', $name)]]
+        [= $_m [$io:make-dirs [$cat ($d, '/conformance')]]]
+        [= $_a [$io:write-file [$cat ($d, '/Makefile')] $MAKEFILE]]
+        [= $_b [$io:write-file [$cat ($d, '/conformance/scratch.cxd')] [$corpus $product]]]
+    [and [$must ('git', 'init', '-q') $d]
+         [$must ('git', 'add', '-A') $d]
+         [$must ('git', '-c', 'user.name=selftest', '-c', 'user.email=selftest@invalid', 'commit', '-q', '-m', 'scratch pin') $d]]]]
+
+[?let [= $self [$path:absolute [$nth [$env:argv] 1]]]
+      [= $repo [$path:dirname [$path:dirname $self]]]
+      [= $cx [$env:executable-path]]
+      [= $t [$io:temp-dir 'cx-premerge-gate.']]
+      [= $_s [$io:make-dirs [$cat ($t, '/scripts')]]]
+      [= $_c1 [$io:write-file [$cat ($t, '/scripts/premerge_record.cx')] [$io:read-file [$cat ($repo, '/scripts/premerge_record.cx')]]]]
+      [= $_c2 [$io:write-file [$cat ($t, '/scripts/verification_timings.cx')] [$io:read-file [$cat ($repo, '/scripts/verification_timings.cx')]]]]
+      [= $pg [and [$plant $t 'cx-scratch-green' '6'] [$plant $t 'cx-scratch-red' '7']]]
+      [= $_tb [$io:write-file [$cat ($t, '/scripts/premerge_gate.cxd')]
+                "[premerge-gate\n  [row repo=cx-scratch-green tier=gate seconds=1 needs='' graded-by='corpus']\n  [row repo=cx-scratch-red tier=after seconds=1 needs='' graded-by='corpus']\n]\n"]]
+      [= $rec [$cat ($t, '/scripts/premerge_record.cx')]]
+      [= $tm [?fn ($n) [$cat ($t, '/timings-', $n, '.cxd')]]]
+      [= $r1 [$run $t ($cx, '--allow-all', $rec) [$envs '1' [$tm '1'] '' '']]]
+      [= $r2 [$run $t ($cx, '--allow-all', $rec) [$envs '1' [$tm '2'] '1' '']]]
+      [= $r3 [$run $t ($cx, '--allow-all', $rec) [$envs '1' [$tm '3'] '1' 'cx-scratch-green']]]
+      [= $r4 [$run $t ($cx, '--allow-all', $rec) [$envs '42' [$tm '4'] '1' '']]]
+      [= $r5 [$run $t ($cx, '--allow-all', $rec) [$envs '1' [$tm '5'] '1' 'cx-scratch-green cx-no-such-repo']]]
+      [= $r6 [$run $t ($cx, '--allow-all', $rec) [$envs-tier [$tm '6'] 'gate']]]
+      [= $r7 [$run $t ($cx, '--allow-all', $rec) [$envs-tier [$tm '7'] 'after']]]
+      [= $checks ({n: 1, ok: [and [= $r1@rc 0] [$has $r1@out 'red, not recorded: cx-scratch-red'] [$has $r1@out 'premerge-cx-scratch-green'] [$has [?else [$io:read-file [$tm '1']] ''] 'premerge-cx-scratch-green']],
+                   what: 'record mode unchanged: a red pinned repository is named and the run exits 0', rc: $r1@rc, out: $r1@out},
+                  {n: 2, ok: [and [= $r2@rc 1] [$has $r2@out 'premerge-gate: RED cx-scratch-red'] [not [$has $r2@out 'premerge-gate: RED cx-scratch-green']] [$has $r2@out 'scratch-002-product']],
+                   what: 'PREMERGE_REFUSE=1 refuses a red make check, named by repository (exit 1)', rc: $r2@rc, out: $r2@out},
+                  {n: 3, ok: [and [= $r3@rc 0] [$has $r3@out 'premerge-gate: OK']],
+                   what: 'PREMERGE_REFUSE=1 passes when every pinned repository is green', rc: $r3@rc, out: $r3@out},
+                  {n: 4, ok: [and [= $r4@rc 1] [$has $r4@out 'premerge-gate: RED cx-scratch-red'] [not [$has $r4@out 'not run (load']] [not [$io:exists [$tm '4']]]],
+                   what: 'PREMERGE_REFUSE=1 over the load bound still runs and refuses, and writes no row', rc: $r4@rc, out: $r4@out},
+                  {n: 5, ok: [and [= $r5@rc 1] [$has $r5@out 'premerge-gate: RED cx-no-such-repo']],
+                   what: 'PREMERGE_REFUSE=1 refuses a repository it cannot clone', rc: $r5@rc, out: $r5@out},
+                  {n: 6, ok: [and [= $r6@rc 0] [$has $r6@out 'premerge-gate: OK'] [not [$has $r6@out 'cx-scratch-red']]],
+                   what: 'PREMERGE_TIER=gate runs only the tier=gate rows of scripts/premerge_gate.cxd (the tier=after red one is not run)', rc: $r6@rc, out: $r6@out},
+                  {n: 7, ok: [and [= $r7@rc 1] [$has $r7@out 'premerge-gate: RED cx-scratch-red'] [not [$has $r7@out 'premerge-cx-scratch-green']]],
+                   what: 'PREMERGE_TIER=after runs only the tier=after rows (the red one, refused)', rc: $r7@rc, out: $r7@out},
+                  {n: 8, ok: [and [$has $r1@out '2 check log(s) kept in'] [$has [?else [$io:read-file [$cat ($t, '/vcx/target/premerge-logs/cx-scratch-red.log')]] ''] 'scratch-002-product']],
+                   what: 'the check log of every repository is kept (vcx/target/premerge-logs/<repo>.log) — the red log names its failing case', rc: $r1@rc, out: $r1@out})]
+      [= $_p [?to-array [?for [in $c $checks]
+               [yield [?if $c/ok [then [$say [$cat ('  ok   ', [$string $c/n], '. ', $c/what)]]]
+                        [else [?do [$say [$cat ('  FAIL ', [$string $c/n], '. ', $c/what, ' — exit ', [$string $c/rc], ', output:')]]
+                                   [$indent $c/out]]]]]]]]
+  [?if [not $pg]
+    [then [?do [$say [$cat ('premerge-gate self-test: cannot plant the scratch repositories under ', $t)]] [$env:exit 2]]]
+    [else [?let [= $bad [$sum [?to-array [?for [in $c $checks] [yield [?if $c/ok [then 0] [else 1]]]]]]]
+                [= $_rm [?else [$io:remove-tree $t] null]]
+            [?if [> $bad 0]
+              [then [?do [$say [$cat ('premerge-gate self-test: ', [$string $bad], ' failure(s)')]] [$env:exit 1]]]
+              [else [?do [$say [$cat ('premerge-gate self-test OK — 8 properties on a planted scratch pin (one failing corpus case), all under ', $t)]] [$env:exit 0]]]]]]]]

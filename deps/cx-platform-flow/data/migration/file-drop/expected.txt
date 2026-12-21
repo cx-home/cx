@@ -1,0 +1,211 @@
+$ cx job.cx fieldmap                     # the record shaping compiled from orders.field_map.cxd, against the def it replaced
+[field-map map=orders.field_map.cxd files=4 identical=true
+  [file name=orders-1.csv records=3 identical=true]
+  [file name=orders-3.xml records=2 identical=true]
+  [file name=orders-4.csv records=2 identical=true]
+  [file name=orders-6.xml parsed=false]
+]
+exit=0
+
+$ cx job.cx plan                         # the schedule, bound: runner.cx's cron row
+[schedule runner=file-drop kind=schedule cron='0 2 * * *' as=service:file-drop starts-job=true takes-occurrence=true
+  [next at='2026-10-08T02:00:00Z']
+  [next at='2026-10-09T02:00:00Z']
+  [next at='2026-10-10T02:00:00Z']
+  [mail sent=0]
+]
+exit=0
+
+$ cx flow serve runner.cx --for 400ms     # the binding starts the occurrence's night; the loader crashes inside orders-4.csv
+exit=3
+
+$ cx job.cx status                       # the night as the runner's journal records it
+[jobs runs=1
+  [job started-by=service:file-drop occurrence-run=true occurrence-arg=true status=:running
+    [pipeline item=1 file=sftp:in/orders-1.csv status=:done extract=:done transform=:done load=:done park=:done
+      [load new=3 duplicates=0]
+    ]
+    [pipeline item=2 file=sftp:in/orders-2.json status=:done extract=:done transform=:done load=:done park=:done
+      [load new=2 duplicates=0]
+    ]
+    [pipeline item=3 file=ftps:in/orders-3.xml status=:done extract=:done transform=:done load=:done park=:done
+      [load new=2 duplicates=0]
+    ]
+    [per-file count=6 done=3 failed=0]
+  ]
+  [warehouse orders=8 landed-entries=8]
+  [mail sent=1
+    [mailed to=ops@acme.example subject='[file-drop] — run-started (flow-events:file-drop-job #1)']
+  ]
+]
+exit=0
+
+$ cx flow serve runner.cx --for 400ms     # restarted: the same occurrence, the same run resumes
+exit=0
+
+$ cx flow serve runner.cx --for 400ms     # again: the night is done, nothing is landed twice
+exit=0
+
+$ cx job.cx status                       # one run, done
+[jobs runs=1
+  [job started-by=service:file-drop occurrence-run=true occurrence-arg=true status=:done
+    [pipeline item=1 file=sftp:in/orders-1.csv status=:done extract=:done transform=:done load=:done park=:done
+      [load new=3 duplicates=0]
+    ]
+    [pipeline item=2 file=sftp:in/orders-2.json status=:done extract=:done transform=:done load=:done park=:done
+      [load new=2 duplicates=0]
+    ]
+    [pipeline item=3 file=ftps:in/orders-3.xml status=:done extract=:done transform=:done load=:done park=:done
+      [load new=2 duplicates=0]
+    ]
+    [pipeline item=4 file=local:orders-4.csv status=:done extract=:done transform=:done load=:done park=:done
+      [load new=1 duplicates=1]
+    ]
+    [pipeline item=5 file=local:orders-5.json status=:done extract=:done transform=:done load=:done park=:done
+      [load new=1 duplicates=0 refused=1]
+      [park new=2 duplicates=0 dead-lettered=2]
+    ]
+    [pipeline item=6 file=local:orders-6.xml status=:done extract=:done transform=:done load=:done park=:done
+      [load new=0 duplicates=0]
+      [park new=1 duplicates=0 dead-lettered=1]
+    ]
+    [per-file count=6 done=6 failed=0]
+  ]
+  [warehouse orders=10 landed-entries=10]
+  [mail sent=4
+    [mailed to=ops@acme.example subject='[file-drop] — run-done (flow-events:file-drop-job #2)']
+    [mailed to=data-quality@acme.example subject='[file-drop dlq] — dead-letter (orders.dlq #1)']
+    [mailed to=data-quality@acme.example subject='[file-drop dlq] — dead-letter (orders.dlq #2)']
+    [mailed to=data-quality@acme.example subject='[file-drop dlq] — dead-letter (orders.dlq #3)']
+  ]
+]
+exit=0
+
+$ cx job.cx parked                       # what waits on the DLQ, and why
+[dlq waiting=3
+  [parked dlq-seq=1 file=orders-5.json id=o-11 reasons='/customer string shorter than minLength; /total value below minimum; /currency string does not match pattern']
+  [parked dlq-seq=2 file=orders-5.json id=o-13 reasons='no GBP ledger in the warehouse']
+  [parked dlq-seq=3 file=orders-6.xml reasons='is not valid XML: cx-err:CXER0100 PARSE_ERROR: XML — 4:9: end tag mismatch: expected </order> got </orders>']
+  [mail sent=0]
+]
+exit=0
+
+$ cx job.cx ledger GBP                   # the cause of o-13 fixed: the warehouse opens a GBP ledger
+[ledger currency=GBP status=opened
+  [ledgers
+    [ledger currency=EUR]
+    [ledger currency=GBP]
+    [ledger currency=USD]
+  ]
+  [mail sent=0]
+]
+exit=0
+
+$ cx job.cx redrive 2                    # o-13 put back: the reprocess consumer lands it
+[redrive dlq-seq=2
+  [redriven dlq-seq=2 stream=orders/rejected seq=2 group=reprocess to-seq=4]
+  [reprocessed received=1 landed=1 duplicates=0 dead-lettered=0]
+  [warehouse orders=11 landed-entries=11]
+  [mail sent=0]
+]
+exit=0
+
+$ cx job.cx redrive 2                    # a dead-letter is put back once
+[redrive dlq-seq=2 refused=cx-err:CXER4920
+  [mail sent=0]
+]
+exit=0
+
+$ cx flow run job.flow.cx --occurrence=2026-10-08T02:00:00Z   # the next night by hand: the FTPS drop is down
+exit=1
+
+$ cx job.cx status                       # the occurrence's night, and the night started by hand
+[jobs runs=2
+  [job started-by=service:file-drop occurrence-run=true occurrence-arg=true status=:done
+    [pipeline item=1 file=sftp:in/orders-1.csv status=:done extract=:done transform=:done load=:done park=:done
+      [load new=3 duplicates=0]
+    ]
+    [pipeline item=2 file=sftp:in/orders-2.json status=:done extract=:done transform=:done load=:done park=:done
+      [load new=2 duplicates=0]
+    ]
+    [pipeline item=3 file=ftps:in/orders-3.xml status=:done extract=:done transform=:done load=:done park=:done
+      [load new=2 duplicates=0]
+    ]
+    [pipeline item=4 file=local:orders-4.csv status=:done extract=:done transform=:done load=:done park=:done
+      [load new=1 duplicates=1]
+    ]
+    [pipeline item=5 file=local:orders-5.json status=:done extract=:done transform=:done load=:done park=:done
+      [load new=1 duplicates=0 refused=1]
+      [park new=2 duplicates=0 dead-lettered=2]
+    ]
+    [pipeline item=6 file=local:orders-6.xml status=:done extract=:done transform=:done load=:done park=:done
+      [load new=0 duplicates=0]
+      [park new=1 duplicates=0 dead-lettered=1]
+    ]
+    [per-file count=6 done=6 failed=0]
+  ]
+  [job started-by=principal:ops-oncall occurrence-run=false occurrence='2026-10-08T02:00:00Z' status=:compensated
+    [pipeline status=:not-started]
+    [failed step=discover]
+  ]
+  [warehouse orders=11 landed-entries=11]
+  [mail sent=2
+    [mailed to=ops@acme.example subject='[file-drop] — run-started (flow-events:file-drop-job #3)']
+    [mailed to=ops@acme.example subject='[file-drop] — run-compensated (flow-events:file-drop-job #4)']
+  ]
+]
+exit=0
+
+$ cx job.cx report                       # read back, verified, replayed
+[report
+  [declared
+    [pipeline name=orders extract=1 transform=1 load=1 park=1]
+    [job name=file-drop runs=1]
+  ]
+  [job status=:done occurrence-run=true
+    [pipelines count=6 done=6 failed=0]
+  ]
+  [extract
+    [fetch subject=sftp://127.0.0.1/drop/in/orders-1.csv attempts=1]
+    [fetch subject=sftp://127.0.0.1/drop/in/orders-2.json attempts=2]
+    [fetch subject=ftp://127.0.0.1/drop/in/orders-3.xml attempts=1]
+  ]
+  [warehouse orders=11
+    [ledgers
+      [ledger currency=EUR]
+      [ledger currency=GBP]
+      [ledger currency=USD]
+    ]
+  ]
+  [log landed-entries=11 distinct-orders=11
+    [landed id=o-13 actor=principal:ops-oncall]
+  ]
+  [dlq rejected=4 dead-letters=3 redriven=1 waiting=2
+    [parked dlq-seq=1 file=orders-5.json id=o-11 reasons='/customer string shorter than minLength; /total value below minimum; /currency string does not match pattern']
+    [parked dlq-seq=3 file=orders-6.xml reasons='is not valid XML: cx-err:CXER0100 PARSE_ERROR: XML — 4:9: end tag mismatch: expected </order> got </orders>']
+  ]
+  [lifecycle
+    [stream name=flow-events:file-drop-job
+      [events head=run-started count=2]
+      [events head=run-done count=1]
+      [events head=run-compensated count=1]
+    ]
+    [stream name=flow-events:orders-pipeline
+      [events head=run-started count=6]
+      [events head=run-done count=6]
+    ]
+    [stream name=flow-events:per-file
+      [events head=run-started count=6]
+      [events head=run-done count=6]
+    ]
+  ]
+  [chain journal=runs streams=18 entries=90 valid=true]
+  [chain journal=drop streams=6 entries=56 valid=true]
+  [replay equal=true orders=11]
+  [mail-record sent=7
+    [sink name=ops stream=flow-events:file-drop-job to=ops@acme.example mailed=4]
+    [sink name=data-quality stream=orders.dlq to=data-quality@acme.example mailed=3]
+  ]
+]
+exit=0
+

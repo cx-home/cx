@@ -1,0 +1,52 @@
+# cx-platform-shell — the component gate (RULED: RS-7, RS-12).
+#
+# #1589's integration model: "Each repo runs only its own tests against pinned
+# releases, on its own runner. The union runs in `cx` when a pin advances; it
+# is on nobody's path." This workflow is the first half of that sentence.
+#
+# THE RUNNER. `role-cx-release` is one of three labels — see
+# tooling/repo-template/README.md, "The runner label scheme". This repository
+# is a pure-CX package (RS-3): it runs on a released `cx`, not on the V
+# toolchain, hence `cx-release`. The three-name enumeration is the template's
+# proposal, not a decision: #1589 states "one label per role" and #1591
+# records the runner model as operational rather than ruled.
+#
+# NOTHING HERE WAITS ON `cx`. A red gate is this repository's to fix; a red pin
+# bump stays open here and the producer keeps moving (RS-7, RS-8).
+
+name: gate
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+
+concurrency:
+  group: gate-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: [self-hosted, cx, role-cx-release]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # The pins, first and always. A stale pin fails here, before anything
+      # compiles, rather than as a confusing failure three steps later.
+      - name: sync the pins
+        run: make deps
+
+      - name: the pins are where deps.cxd says
+        run: make deps-check
+
+      - name: lint
+        run: make lint
+
+      - name: corpus
+        run: make corpus
+
+      - name: real
+        run: make real

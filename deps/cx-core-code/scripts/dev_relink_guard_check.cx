@@ -1,0 +1,189 @@
+# scripts/dev_relink_guard_check.cx — the dev build relinks only when its inputs changed
+# (https://github.com/cx-home/cx-private/issues/2165).
+#
+# The front door's merge gate runs `make build-vcx build-vcx-dev build-vcx-kit` before every chunk of
+# its selection run. `lib` and `cli` (build-vcx) carry UPTODATE_GUARD and answer `up to date`; `lib-dev`
+# and `cli-dev` (build-vcx-dev) carried none, so every chunk relinked libcx-dev and cx-dev from scratch
+# (~11 min a chunk, ~10 chunks a merge). And `lib-dev` ran the portable-links helper IN PLACE on the
+# live target/libcx-dev.dylib, so a second build-vcx-dev in the same tree (a later chunk while a step
+# still ran) raced it: 'portable-links: FAILED to set the install name of target/libcx-dev.dylib'
+# reddened test-vcx-cmd in merges 470 and 471.
+#
+# This check drives vcx/Makefile's lib-dev and cli-dev with a stub V (it records each call and writes
+# the -o file) and a stub portable-links helper (it records the path it was handed), in a scratch
+# TARGET, against a front door's deps:
+#   1. the first build links both artifacts (2 V calls);
+#   2. a second build with nothing changed links neither (0 new V calls; both say `up to date`);
+#   3. a changed define (CX_DFLAGS) relinks both (2 new V calls);
+#   4. the helper never touches the live libcx-dev / cx-dev path — only a side file;
+#   5. two makes started together on a guarded artifact whose identity changed (lib-core-dev) link it ONCE
+#      and both pass: the second waits on the relink lock and reads `up to date`
+#      (https://github.com/cx-home/cx-private/issues/2176; the stub V writes a half file first and the
+#      stub helper refuses a half-written one, as install_name_tool did in merges 466, 467 and 471);
+#   6. a relink lock a dead make left behind is taken over, not waited on forever;
+#   7. one SQLite archive reached through two paths (the main tree's .devbox profile, then a worktree's own
+#      .devbox made by a step mid-gate) is ONE build identity: CX_ENGINES names the header's real directory
+#      (TRAIN 472 chunk 8: cx-train472/.devbox appeared 23:17:56Z, libcx / cx / both dev builds relinked, 1174 s);
+#   8. the commit stamps (CX_COMMIT, CX_CORE_COMMIT, CX_VFORK, CX_EMBED_REPOS) do not move with git's automatic
+#      abbreviation length (TRAIN 472 chunk 9: core's repack 00:03Z took --short from 04776a73b to 04776a73,
+#      cx and cx-dev relinked, 726 s) — core.abbrev 8 and 9 print the same stamps;
+#   9. a guarded artifact whose directory does not exist yet links without waiting: `make cli-kit
+#      CLI_KIT=<a new dir>/kit` (what `make cli-order` runs for kit-cov) took its relink lock with a mkdir that
+#      fails on every try there, read that as `lock held` and took the lock over every 5 s forever
+#      (https://github.com/cx-home/cx-core-code/issues/416). re2-shim is held (-o): the case reads the guard only.
+#  10. `lib` (libcx, build-vcx) links, strips and repairs its install name in a per-pid side directory and
+#      renames the result over the artifact, as lib-dev does: two makes started together on a changed
+#      identity link it ONCE and both pass, and the helper never runs on the live libcx path, not from the
+#      make that relinks and not from one that answers `up to date` (TRAIN 521: five steps' build-vcx read
+#      'portable-links: FAILED to set the install name of target/libcx.dylib' within 3 s,
+#      https://github.com/cx-home/cx-core-code/issues/445).
+#  11. a program a step runs from a pinned root's tests/ directory does not move the build identity: `v run
+#      tests/runners/address_baseline/address_baseline.v` writes its binary beside the source and removes it at
+#      exit, and the input hash read that directory, so a make started meanwhile relinked libcx and the next one
+#      relinked it back (https://github.com/cx-home/cx-core-code/issues/446, merges 521 and 522). A scratch
+#      pinned root stands in for the pin; a changed module source in it still moves every hash.
+#
+#   cx --allow-all scripts/dev_relink_guard_check.cx <front-door root>
+# Exit 0 every case held; 1 a case failed (each named).
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/fp'      as=fp]
+
+[?def concat-seq scope=private ($a $b) [$fp:flat-map ($a, $b) [?fn ($x) $x]]]
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def lines-of scope=private impure ($p)
+  [?if [$io:is-file $p] [then [?to-sequence [?for [in $l [$strings:split-lines [$io:read-file $p]]] [where [> [$strings:length $l] 0]] [yield $l]]]] [else ()]]]
+
+[?def make-argv scope=private ($root $vcx $tgt $stubv $stubp $dflags $targets)
+  [?let [= $argv [$concat-seq ('make', '-C', $vcx, [$concat 'DEPS_CXD_PATH=' $root '/deps.cxd'], [$concat 'DEPS_ROOT_PATH=' $root '/deps'],
+                  [$concat 'DEPS_THIRD_PARTY_PATH=' $root], [$concat 'CX_STAMP_ROOT=' $root], [$concat 'DEPS_EXTRA_VPATH=' $root '/vcx'],
+                  [$concat 'CX_V_PIN=' $root '/third_party/v/v'], [$concat 'TOOL_CX=' $root '/vcx/target/tool-cx'],
+                  [$concat 'TARGET=' $tgt], [$concat 'V=' $stubv], [$concat 'PORTABLE=' $stubp], [$concat 'CX_DFLAGS=' $dflags],
+                  ) $targets]]
+  $argv]]
+[?def make-dev scope=private impure ($root $vcx $tgt $stubv $stubp $dflags)
+  [?let [= $argv [$make-argv $root $vcx $tgt $stubv $stubp $dflags ('lib-dev', 'cli-dev')]]
+        [= $log [$concat $tgt '.make.log']]
+        [= $_rm [?if [$io:is-file $log] [then [$io:remove $log]] [else 0]]]
+        [= $r [$process:run $argv capture={stdout: {append: $log}, stderr: :stdout} timeout-ms=1200000]]
+    [?match $r [case [err$e] [$concat 'RUN-ERROR ' [$string $e]]] [else [$concat [$io:read-file $log] "\nEXIT " [$string $r@exit-code]]]]]]
+
+[?def make-print scope=private impure ($root $vcx $var $extra $env)
+  [?let [= $r [$process:run [$concat-seq ('make', '-s', '--no-print-directory', '-C', $vcx, [$concat 'DEPS_ROOT_PATH=' $root '/deps'],
+                                          [$concat 'DEPS_THIRD_PARTY_PATH=' $root], [$concat 'CX_STAMP_ROOT=' $root]) [$concat-seq $extra ([$concat 'print-' $var],)]]
+                 env=$env timeout-ms=300000]]
+    [?match $r [case [err$e] [$concat 'RUN-ERROR ' [$string $e]]] [else [$strings:trim [$string $r@stdout]]]]]]
+[?def abbrev-env scope=private ($n) {GIT_CONFIG_COUNT: '1', GIT_CONFIG_KEY_0: 'core.abbrev', GIT_CONFIG_VALUE_0: [$string $n]}]
+
+[?def check scope=private impure ($name $ok)
+  [?let [= $_ [$say [$concat [?if $ok [then 'ok   '] [else 'FAIL '] ] $name]]] [?if $ok [then 0] [else 1]]]]
+
+[?let [= $av [$env:argv]]
+      [= $root [?if [> [$count $av] 1] [then [$nth $av 2]] [else '']]]
+  [?if [= $root ''] [then [?let [= $_ [$say 'usage: cx --allow-all scripts/dev_relink_guard_check.cx <front-door root>']] [$env:exit 2]]]
+    [else
+      [?let [= $here [$env:cwd]]
+            [= $vcx [$concat $here '/vcx']]
+            [= $d [$io:temp-dir 'dev-relink-guard']]
+            [= $tgt [$concat $d '/target']]
+            [= $calls [$concat $d '/v.calls']]
+            [= $pcalls [$concat $d '/portable.calls']]
+            [= $stubv [$concat $d '/v']]
+            [= $stubp [$concat $d '/portable']]
+            [= $_1 [$io:write-file $stubv [$concat "#!/bin/sh\n# stub V: record the call, write the -o file (a kit build: its archive and link args too)\necho \"$*\" >> " $calls "\n[ -n \"$CX_KIT_DIR\" ] && { echo stub > \"$CX_KIT_DIR/libcx-cli.a\"; echo stub > \"$CX_KIT_DIR/link.args\"; }\nwhile [ $# -gt 0 ]; do [ \"$1\" = -o ] && { printf 'half' > \"$2\"; sleep 1; printf 'stub %s\\n' \"$$\" > \"$2\"; exit 0; }; shift; done\nexit 0\n"]]]
+            [= $_2 [$io:write-file $stubp [$concat "#!/bin/sh\necho \"$1\" >> " $pcalls "\nhead -c 4 \"$1\" | grep -q stub || { echo \"portable-links: FAILED to set the install name of $1 (half-written)\"; exit 1; }\nexit 0\n"]]]
+            [= $_3 [$process:run ('chmod', '+x', $stubv, $stubp) capture={stdout: :discard, stderr: :discard}]]
+            [= $o1 [$make-dev $root $vcx $tgt $stubv $stubp '']]
+            [= $n1 [$count [$lines-of $calls]]]
+            [= $o2 [$make-dev $root $vcx $tgt $stubv $stubp '']]
+            [= $n2 [$count [$lines-of $calls]]]
+            [= $o3 [$make-dev $root $vcx $tgt $stubv $stubp '-d dev_relink_guard_probe']]
+            [= $n3 [$count [$lines-of $calls]]]
+            [= $nc0 [$count [?for [in $l [$lines-of $calls]] [where [$strings:contains $l 'libcx-core']] [yield $l]]]]
+            [= $cmd [?fn ($k) [$concat [$strings:join [$make-argv $root $vcx $tgt $stubv $stubp '' ('lib-core-dev',)] ' '] ' > ' $d '/conc' $k '.log 2>&1; echo $? > ' $d '/conc' $k '.rc']]]
+            [= $ha [$process:spawn ('sh', '-c', [$cmd 'a']) stdout=:discard stderr=:discard]]
+            [= $hb [$process:spawn ('sh', '-c', [$cmd 'b']) stdout=:discard stderr=:discard]]
+            [= $_wa [?match $ha [case [err$e] 127] [else [?else [$process:wait $ha] 127]]]]
+            [= $_wb [?match $hb [case [err$e] 127] [else [?else [$process:wait $hb] 127]]]]
+            [= $nc [- [$count [?for [in $l [$lines-of $calls]] [where [$strings:contains $l 'libcx-core']] [yield $l]]] $nc0]]
+            [= $rca [$strings:trim [?if [$io:is-file [$concat $d '/conca.rc']] [then [$io:read-file [$concat $d '/conca.rc']]] [else 'none']]]]
+            [= $rcb [$strings:trim [?if [$io:is-file [$concat $d '/concb.rc']] [then [$io:read-file [$concat $d '/concb.rc']]] [else 'none']]]]
+            [= $o5 [$concat [$io:read-file [$concat $d '/conca.log']] "\n--- b\n" [$io:read-file [$concat $d '/concb.log']]]]
+            [= $_st1 [$io:make-dirs [$concat $tgt '/libcx-core.dylib.relink-lock']]]
+            [= $_st2 [$io:write-file [$concat $tgt '/libcx-core.dylib.relink-lock/pid'] '999999']]
+            [= $o6 [?let [= $log6 [$concat $d '/stale.log']]
+                         [= $r6 [$process:run [$make-argv $root $vcx $tgt $stubv $stubp '-d stale_lock_probe' ('lib-core-dev',)] capture={stdout: {append: $log6}, stderr: :stdout} timeout-ms=600000]]
+                     [?match $r6 [case [err$e] 'RUN-ERROR'] [else [$concat [$io:read-file $log6] "\nEXIT " [$string $r6@exit-code]]]]]]
+            [; case 9: cli-kit into a directory that does not exist yet (cx-core-code#416). A guard that cannot take
+               its lock loops forever: the timeout's TERM ends make and the guard's shell (its trap exits). ]
+            [= $kit9 [$concat $d '/fresh9/kit']]
+            [= $o9 [?let [= $log9 [$concat $d '/kit9.log']]
+                         [= $r9 [$process:run [$make-argv $root $vcx $tgt $stubv $stubp '' ('-o', 're2-shim', 'cli-kit', [$concat 'CLI_KIT=' $kit9], 'STRIP=true',
+                                                                                           'CLI_KIT_LAYOUT_CFLAGS=', 'CLI_KIT_STRINGS_SRC=', 'CLI_KIT_DATA_SRC=', 'CX_TCC_KIT=')]
+                                 capture={stdout: {append: $log9}, stderr: :stdout} timeout-ms=90000]]
+                     [?match $r9
+                       [case [err$e] [$concat [$io:read-file $log9] "\nRUN-ERROR " [$string $e]]]
+                       [else [$concat [$io:read-file $log9] "\nEXIT " [$string $r9@exit-code]]]]]]
+            [; case 10: lib — two makes together on a changed identity, then one more with nothing changed (cx-core-code#445) ]
+            [= $nl0 [$count [?for [in $l [$lines-of $calls]] [where [or [$strings:contains $l '/libcx.dylib'] [$strings:contains $l '/libcx.so']]] [yield $l]]]]
+            [= $cmdl [?fn ($k) [$concat [$strings:join [$make-argv $root $vcx $tgt $stubv $stubp '' ('lib', 'STRIP=true')] ' '] ' > ' $d '/lib' $k '.log 2>&1; echo $? > ' $d '/lib' $k '.rc']]]
+            [= $hla [$process:spawn ('sh', '-c', [$cmdl 'a']) stdout=:discard stderr=:discard]]
+            [= $hlb [$process:spawn ('sh', '-c', [$cmdl 'b']) stdout=:discard stderr=:discard]]
+            [= $_wla [?match $hla [case [err$e] 127] [else [?else [$process:wait $hla] 127]]]]
+            [= $_wlb [?match $hlb [case [err$e] 127] [else [?else [$process:wait $hlb] 127]]]]
+            [= $_wlc [$process:run ('sh', '-c', [$cmdl 'c']) capture={stdout: :discard, stderr: :discard} timeout-ms=1200000]]
+            [= $nl [- [$count [?for [in $l [$lines-of $calls]] [where [or [$strings:contains $l '/libcx.dylib'] [$strings:contains $l '/libcx.so']]] [yield $l]]] $nl0]]
+            [= $rcl [?fn ($k) [$strings:trim [?if [$io:is-file [$concat $d '/lib' $k '.rc']] [then [$io:read-file [$concat $d '/lib' $k '.rc']]] [else 'none']]]]]
+            [= $o10 [$strings:join [?to-sequence [?for [in $k ('a', 'b', 'c')] [yield [?if [$io:is-file [$concat $d '/lib' $k '.log']] [then [$io:read-file [$concat $d '/lib' $k '.log']]] [else '']]]]] "\n--- next\n"]]
+            [= $livel [?to-sequence [?for [in $p [$lines-of $pcalls]]
+                                      [where [or [= $p [$concat $tgt '/libcx.dylib']] [= $p [$concat $tgt '/libcx.so']]]]
+                                      [yield $p]]]]
+            [; case 7: one archive, two spellings (two symlinked profiles of one store directory) ]
+            [= $st [$concat $d '/store']]
+            [= $_s1 [$io:make-dirs [$concat $st '/lib']]] [= $_s2 [$io:make-dirs [$concat $st '/include']]]
+            [= $_s3 [$io:write-file [$concat $st '/lib/libsqlite3.a'] 'stub']] [= $_s4 [$io:write-file [$concat $st '/include/sqlite3.h'] '/* stub */']]
+            [= $_s5 [$process:run ('ln', '-s', $st, [$concat $d '/p1']) capture={stdout: :discard, stderr: :discard}]]
+            [= $_s6 [$process:run ('ln', '-s', $st, [$concat $d '/p2']) capture={stdout: :discard, stderr: :discard}]]
+            [= $e1 [$make-print $root $vcx 'CX_ENGINES' ([$concat 'CX_SQLITE_A=' $d '/p1/lib/libsqlite3.a'],) {}]]
+            [= $e2 [$make-print $root $vcx 'CX_ENGINES' ([$concat 'CX_SQLITE_A=' $d '/p2/lib/libsqlite3.a'],) {}]]
+            [; case 8: the stamps under core.abbrev 8 and 9 ]
+            [= $stamps [?fn ($n) [$strings:join [?to-sequence [?for [in $v ('CX_COMMIT', 'CX_CORE_COMMIT', 'CX_VFORK', 'CX_EMBED_REPOS')]
+                                                                [yield [$make-print $root $vcx $v () [$abbrev-env $n]]]]] ' | ']]]
+            [= $a8 [$stamps 8]] [= $a9 [$stamps 9]]
+            [; case 11: a binary written under a pinned root's tests/ (cx-core-code#446); then, as the control, a changed module ]
+            [= $pin [$concat $d '/pin/vcx']]
+            [= $_p1 [$io:make-dirs [$concat $pin '/pinned']]] [= $_p2 [$io:make-dirs [$concat $pin '/tests/runners/probe']]]
+            [= $_p3 [$io:write-file [$concat $pin '/pinned/pinned.v'] "module pinned\n"]]
+            [= $_p4 [$io:write-file [$concat $pin '/tests/runners/probe/probe.v'] "fn main() {}\n"]]
+            [= $hashes [?fn ($k) [?to-sequence [?for [in $v ('LIB_SRC_HASH', 'CLI_SRC_HASH', 'CX_SRC_HASH')]
+                                                 [yield [$make-print $root $vcx $v ([$concat 'DEPS_EXTRA_VPATH=' $root '/vcx|' $pin], [$concat 'CX_V_PIN=' $root '/third_party/v/v'], [$concat 'V=' $stubv]) {}]]]]]]
+            [= $h1 [$strings:join [$hashes 1] ' ']]
+            [= $_p5 [?if [$strings:contains $h1 'RUN-ERROR'] [then 0] [else [$io:write-file [$concat $pin '/tests/runners/probe/probe'] 'a binary'] ]]]
+            [= $h2 [$strings:join [$hashes 2] ' ']]
+            [= $_p6 [?if [= $h2 ''] [then 0] [else [$io:write-file [$concat $pin '/pinned/pinned.v'] "module pinned\n// changed\n"]]]]
+            [= $h3 [$strings:join [$hashes 3] ' ']]
+            [= $live [?to-sequence [?for [in $p [$lines-of $pcalls]]
+                                     [where [or [= $p [$concat $tgt '/libcx-dev.dylib']] [= $p [$concat $tgt '/libcx-dev.so']] [= $p [$concat $tgt '/cx-dev']]]]
+                                     [yield $p]]]]
+            [= $fails [+ [$check [$concat 'first build links libcx-dev and cx-dev (V calls ' [$string $n1] ' of 2)'] [and [= $n1 2] [$strings:contains $o1 'EXIT 0']]]
+                         [$check [$concat 'unchanged inputs: no relink (V calls ' [$string [- $n2 $n1]] ' of 0) and both say up to date'] [and [= $n2 $n1] [$strings:contains $o2 'libcx-dev.dylib: up to date'] [$strings:contains $o2 'cx-dev: up to date'] [$strings:contains $o2 'EXIT 0']]]
+                         [$check [$concat 'a changed define relinks both (V calls ' [$string [- $n3 $n2]] ' of 2)'] [and [= [- $n3 $n2] 2] [$strings:contains $o3 'EXIT 0']]]
+                         [$check [$concat 'portable-links never runs on the live dev artifact (' [$string [$count $live]] ' live of ' [$string [$count [$lines-of $pcalls]]] ' helper calls)'] [and [= [$count $live] 0] [> [$count [$lines-of $pcalls]] 0]]]
+                         [$check [$concat 'two concurrent makes link libcx-core once and both pass (V calls ' [$string $nc] ' of 1; rc ' $rca ' ' $rcb ') — cx-private#2176'] [and [= $nc 1] [= $rca '0'] [= $rcb '0']]]
+                         [$check 'a relink lock left by a dead make is taken over (not waited on forever)' [and [$strings:contains $o6 'takes over a stale relink lock (pid 999999)'] [$strings:contains $o6 'EXIT 0'] [not [$io:exists [$concat $tgt '/libcx-core.dylib.relink-lock']]]]]]]
+            [= $fails [+ $fails
+                         [$check [$concat 'one SQLite archive through two profile paths is one CX_ENGINES (' [?if [= $e1 $e2] [then 'equal'] [else [$concat 'differs: ' $e1 ' / ' $e2]]] ')'] [and [= $e1 $e2] [$strings:contains $e1 'cx_sqlite_include=']]]
+                         [$check [$concat 'core.abbrev 8 and 9 print the same commit stamps (' [?if [= $a8 $a9] [then 'equal'] [else [$concat 'differs: ' $a8 ' / ' $a9]]] ')'] [and [= $a8 $a9] [not [= $a8 '']]]]
+                         [$check 'cli-kit into a new directory links without waiting on its relink lock — cx-core-code#416' [and [$strings:contains $o9 'EXIT 0'] [$strings:contains $o9 'cli-kit: '] [not [$strings:contains $o9 'relink lock']] [not [$strings:contains $o9 'relink held']] [$io:is-file [$concat $kit9 '/cx']]]]]]
+            [= $fails [+ $fails
+                         [$check [$concat 'two concurrent makes link libcx once and all three pass (V calls ' [$string $nl] ' of 1; rc ' [$rcl 'a'] ' ' [$rcl 'b'] ' ' [$rcl 'c'] ') — cx-core-code#445'] [and [= $nl 1] [= [$rcl 'a'] '0'] [= [$rcl 'b'] '0'] [= [$rcl 'c'] '0'] [$strings:contains $o10 'up to date']]]
+                         [$check [$concat 'portable-links never runs on the live libcx (' [$string [$count $livel]] ' live helper calls) — cx-core-code#445'] [and [= [$count $livel] 0] [$io:is-file [$concat $tgt '/libcx' [?if [$io:is-file [$concat $tgt '/libcx.so']] [then '.so'] [else '.dylib']]]]]]]]
+            [= $fails [+ $fails
+                         [$check [$concat 'a binary run from a pinned tests/ directory keeps the build identity (' [?if [= $h1 $h2] [then 'equal'] [else [$concat 'lib cli union: ' $h1 ' -> ' $h2]]] ') — cx-core-code#446'] [and [= $h1 $h2] [= [$strings:length $h1] 50]]]
+                         [$check [$concat 'a changed module in a pinned root moves the build identity (' [?if [= $h2 $h3] [then [$concat 'equal: ' $h2]] [else 'moved']] ')'] [and [not [= $h2 $h3]] [= [$strings:length $h3] 50]]]]]
+            [= $_4 [?if [> $fails 0] [then [$say [$concat "--- run 1\n" $o1 "\n--- run 2\n" $o2 "\n--- run 3\n" $o3 "\n--- concurrent a\n" $o5 "\n--- cli-kit (case 9)\n" $o9 "\n--- lib (case 10)\n" $o10]]] [else 0]]]
+            [= $_5 [$io:remove-tree $d]]
+        [?let [= $_ [$say [$concat 'dev_relink_guard_check: ' [$string [- 13 $fails]] ' of 13']]] [$env:exit [?if [> $fails 0] [then 1] [else 0]]]]]]]]

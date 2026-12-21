@@ -1,0 +1,10 @@
+[flow name="renewal" stall-after=30d
+  [args [subscription::string] [term::string] [owner::string]]
+  [step name="quote-renewal"
+        [do 'subscriptions/quote-renewal' [subscription $args/subscription] [term $args/term]]]
+  [step name="confirm" by=:principal to=role:account-owner deadline=7d
+        [do 'subscriptions/confirm-renewal' [subscription $args/subscription] [decision]]
+        [escalate [to role:renewals within=3d]]]
+  [step name="renew" when="$steps/confirm/result/renewal-confirmed[= $_/@decision 'renew']" pivot=true
+        [do 'subscriptions/renew' [subscription $args/subscription] [term $args/term]]]
+  [step name="notify" [do 'notify/tell' [to $args/owner] [about $args/subscription]]]]

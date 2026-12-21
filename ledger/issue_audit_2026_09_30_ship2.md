@@ -89,7 +89,7 @@ Amendment (owner, relayed 15:2xZ): every actionable OPEN/STALE issue labelled `v
 | cx-private#1608 | OPEN | mute.cx under `--allow-read` prints nothing, exit 0 | v0.18 |
 | cx-private#1604 | OPEN | `cd libtest && cx sub/p.cx` → CXER0210 `./m.cx` not readable | v0.18 |
 | cx-private#1601 | OPEN | devbox.json `setup` has no gitconfig rewrite (and ends `vcx/target/cx --version`, a retired path) | v0.18 |
-| cx-private#1593 | OPEN | cmp-005 bound still 1.50, gauge still box-dependent; dev2 full unions pass (09-28/29/30) at VJOBS=14 | v0.18 (milestone already v0.18) |
+| cx-private#1593 | OPEN | cmp-005 bound still 1.50, gauge still box-dependent; box-2 full unions pass (09-28/29/30) at VJOBS=14 | v0.18 (milestone already v0.18) |
 | cx-private#1440 | OPEN | V fork: `[mut x]` by-value capture, no warning; actionable in the fork | v0.18 |
 | cx-private#1439 | OPEN | V fork: `-shared` exports all symbols; actionable in the fork (include/cx.h now cx-core-code's) | v0.18 |
 | cx-private#1321 | OPEN | not re-measured (bench/flow now cx-platform-flow's); milestone v0.19 stays | v0.18 (milestone v0.19 — integrator to reconcile) |

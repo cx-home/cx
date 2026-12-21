@@ -1,0 +1,24 @@
+[; data/next/catalog.cx — WHAT THE CANDIDATE BUNDLE CHANGES ABOUT THE SEEDED
+   CATALOG (VC-8, #907).
+
+   The seed catalog is a VENDOR document; the products a tenant sells are the
+   TENANT's. So the candidate bundle does not ship a second copy of 1,004
+   products — it ships what CHANGED, and the candidate catalog is the shipped
+   document folded with it. That is the same fold `catalog-live` already
+   performs for a merchant's own edits, for the same reason: a base you ship
+   later still composes with a delta stated earlier, and an untouched catalog
+   is passed through by identity.
+
+   `dropped` is the vendor's act of no longer DEFINING a sku. It is not
+   `catalog-retired`, which is a merchant's act of no longer SELLING one:
+   retirement is a fact about a product that still exists, and a drop is the
+   product ceasing to exist in the bundle at all. Only the second one can
+   orphan a tenant's edit, which is exactly the case `/fleet/preflight` owes a
+   report on — a price a merchant set against a sku the next release does not
+   define is a decision someone has to make before the release ships. ]
+
+[catalog:next
+  [; the wok is discontinued: the supplier stopped making it, so the next
+     bundle does not define CW-0004 at all. Every tenant who priced it, stocked
+     it or rewrote its copy is named by the preflight as needing a decision. ]
+  [dropped sku=CW-0004 why='discontinued by the supplier']]

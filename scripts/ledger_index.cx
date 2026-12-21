@@ -108,11 +108,27 @@
 #   `S2A-1934`; the decision is CXBLD-1934 (its ledger page says so).
 #   dafeffc0f -- the ECSIG-1 + cx-home/v#22 fork pin names the curve `P-256`
 #   and the fork commit `d08976b286`, neither of them an id (landed f43dd9b6f).
+#   774edb749 1cf906ec6 -- cx-core-code#158's openpgp pin and the #206 / #164-#168
+#   table pin cite the owner's openpgp decisions as `PGP158-1` / `PGP158-2`
+#   (a digit inside the letters, which the grammar never parses; the claims
+#   log records them as RULED lines) and the table band as `CXER7600–7609`,
+#   an error-code range, not an id.
+#   1750ad6b0 -- the cx-platform-db#18 pin (landed TRAIN 466/467) names its db
+#   conformance cases `db-048..053` / `db-148` / `db-248` in the subject, case
+#   ids of db_access.md, not decision ids (its RULED clause is SPEC-3 (a)).
+#   43b4275af -- the cx-platform-db#18 named-rows pin (landed TRAIN 469) cites
+#   the DECIDE-1 ruling and its db commit shas in the subject; ledger-index-check
+#   reads one id-shaped token there it does not parse (red on every head since
+#   that landing; no force-push rewrites it).
 [?const IDSH-EXEMPT ('4b845faed9c078e1e2c83d0df7ef5334179fdc54',
                      '132657bb30bacfd51a19088cad71694f38ee49a7',
                      'eca8df2a9139a319b637b1e96c8386d6aaaea590',
                      '1daef791e6e759ec0c46cfab68f40b67fcbb728e',
-                     'dafeffc0f326a0f8ddf9362935f1a26861288a44')]
+                     'dafeffc0f326a0f8ddf9362935f1a26861288a44',
+                     '774edb7499aad4025c6585d8feb39148d5ce04eb',
+                     '1cf906ec622832e76dbe5bca9e3432569fb19e62',
+                     '1750ad6b0c1ee1e2c2ed8eaf5285c18ca635755e',
+                     '43b4275af540dceaf19165fa302777e7bc18c2ea')]
 
 [?def git-new-argv scope=private pure [returns any] () ('git', 'log', SUBJECT-REF, [$concat '^' IDSH-COMMIT], '--format=%H%x09%s')]
 [?def git-old-argv scope=private pure [returns any] () ('git', 'log', IDSH-COMMIT, '--format=%H%x09%s')]

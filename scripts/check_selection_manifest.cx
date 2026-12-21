@@ -55,7 +55,7 @@
   [= $root [$path:dirname [$path:dirname [$path:absolute [$nth [$env:argv] 1]]]]]
   [= $manifest 'scripts/test_changed.sh']
   [= $makefile 'Makefile']
-  [= $private-mk 'flows/private.mk']
+  [= $private-mk 'flows/private-targets.cxd']
   [= $mf [$path:join $root $manifest]]
   [= $mk [$path:join $root $makefile]]
   [= $pm [$path:join $root $private-mk]]
@@ -63,14 +63,16 @@
   [= $_2 [?if [$io:is-file $mk] [then null] [else [$die [$cat ('check-selection-manifest: no ', $makefile)]]]]]
   [= $mk-lines [$strings:split-lines [$io:read-file $mk]]]
   [= $has-pm [$io:is-file $pm]]
-  [= $pm-lines [?if $has-pm [then [$strings:split-lines [$io:read-file $pm]]] [else ()]]]
+  # RULING LANG-1-FLOWS: the private targets are the one-line [target …] rows of flows/private-targets.cxd (it replaced
+  # flows/private.mk); test=true is the old `TEST_TARGETS +=`, globs= the old `<step>.globs := ` row.
+  [= $pm-rows0 [?if $has-pm [then [?to-sequence [?for [in $top [$cx-parse [$io:read-file $pm]]] [in $r $top//target] [yield $r]]]] [else ()]]]
   # The authoritative step list, the same line test_changed.sh itself reads.
   [= $public-hits [?for [in $l $mk-lines] [where [$strings:starts-with $l 'TEST_TARGETS :=']] [yield [$strings:replace-first $l 'TEST_TARGETS := ' '']]]]
   [= $public-line [?if [> [$count $public-hits] 0] [then [$nth $public-hits 1]] [else '']]]
-  # ...plus the private flow steps flows/private.mk adds with `TEST_TARGETS +=`
+  # ...plus the private flow steps flows/private-targets.cxd marks test=true
   # (RULED: PRIVMK-1), when this tree carries that file. The public tree does
   # not, and there neither the steps nor their rows exist.
-  [= $private-steps [?for [in $s [$after-prefix $pm-lines 'TEST_TARGETS += ']] [in $w [$words $s]] [yield $w]]]
+  [= $private-steps [?for [in $r $pm-rows0] [where [= [$string $r@test] 'true']] [yield [$string $r@name]]]]
   [= $targets ([?splice [$words $public-line]], [?splice $private-steps])]
   [= $_3 [?if [= [$count $targets] 0]
            [then [$die [$cat ('check-selection-manifest: derived NO targets from ', $makefile, ' — refusing to vouch')]]] [else null]]]
@@ -81,14 +83,13 @@
   [= $glob-rows [?for [in $l [$globs-block [$strings:split-lines [$io:read-file $mf]] false]]
                   [where [$hit [$re:find $label-rx $l]]]
                   [yield [$re:group [$re:find $label-rx $l] 1]]]]
-  # ...plus the `<step>.globs := …` rows flows/private.mk carries for its own
+  # ...plus the globs= rows flows/private-targets.cxd carries for its own
   # steps (PRIVMK-1): the same row, kept beside the target it selects.
-  [= $pm-rx [$re:compile "^([a-zA-Z0-9][a-zA-Z0-9_-]*)\\.globs := "]]
-  [= $pm-rows [?for [in $l $pm-lines] [where [$hit [$re:find $pm-rx $l]]] [yield [$re:group [$re:find $pm-rx $l] 1]]]]
+  [= $pm-rows [?for [in $r $pm-rows0] [where [not [= [$string [?else $r@globs '']] '']]] [yield [$string $r@name]]]]
   [= $rows ([?splice $glob-rows], [?splice $pm-rows])]
   [= $_4 [?if [= [$count $rows] 0]
            [then [$die [$cat ('check-selection-manifest: derived NO rows from ', $manifest, ' — refusing to vouch')]]] [else null]]]
-  # PRIVMK-1: a step flows/private.mk adds must NOT also sit on the Makefile's
+  # PRIVMK-1: a step flows/private-targets.cxd adds must NOT also sit on the Makefile's
   # own `TEST_TARGETS :=` line. That line is the PUBLIC roster: the public tree's
   # `make test` runs it, and scripts/gen_docs/contributor_facts.cx projects it into
   # docs/llm/contributor-test.md. A private step there is a `make test` step with
@@ -99,13 +100,13 @@
   [= $_5 [?if [> [$count $leaked] 0]
            [then [?do [$say [$cat ("check-selection-manifest: private step(s) on the Makefile's public TEST_TARGETS := line:",
                                    [?splice [?for [in $p $leaked] [yield [$cat (' ', $p)]]]])]]
-                      [$say "  They belong to flows/private.mk's TEST_TARGETS += alone (RULED: PRIVMK-1)."]
+                      [$say "  They belong to flows/private-targets.cxd's test=true rows alone (RULED: PRIVMK-1)."]
                       [$env:exit 1]]]
            [else null]]]
   [= $missing [?for [in $t $targets] [where [not [$member $t $rows]]] [yield $t]]]
   # a row is an orphan when " <row> " is not inside " <targets> " as the shell built that string
-  # (the public line as written, then each private line and a space): a tab on the line is not a space
-  [= $tstr [$cat (' ', $public-line, [?if $has-pm [then [$cat (' ', [?splice [?for [in $s [$after-prefix $pm-lines 'TEST_TARGETS += ']] [yield [$cat ($s, ' ')]]]])]] [else '']], ' ')]]
+  # (the public line as written, then each private step and a space — the shell's tr of one name per line): a tab on the line is not a space
+  [= $tstr [$cat (' ', $public-line, [?if $has-pm [then [$cat (' ', [?splice [?for [in $s $private-steps] [yield [$cat ($s, ' ')]]]])]] [else '']], ' ')]]
   [= $orphans [?for [in $r $rows] [where [not [$strings:contains $tstr [$cat (' ', $r, ' ')]]]] [yield $r]]]
   [= $_6 [?if [> [$count $orphans] 0]
            [then [?do [$say [$cat ('check-selection-manifest: NOTE — row(s) for a step TEST_TARGETS does not name:',

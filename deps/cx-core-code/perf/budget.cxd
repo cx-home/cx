@@ -1,0 +1,11 @@
+# budget rows: check B of cx-private#2126 (cx-tooling tooling/budget_check.cx, make budget). A row
+# runs a public verb on a fixed input in a child cx and records its steps, bytes, flushes and
+# refusals; a read above a row by more than its band (steps, flushes, refusals 5 %; bytes 1 %)
+# fails the merge, below it by more demands the row lowered in the same merge (make budget
+# BUDGET_WRITE=1). One row a line, file= then def= first; the counts are written by the tool.
+# The client path's rows are piece 6.
+[budget-rows
+  [row file='stdlib/perf.cx' def='count' steps=4 bytes=29580 flushes=0 refusals=0 prelude="[?lib 'cx-stdlib/perf' as=p]" body="[?fn () [$p:count [?fn () [$range 1 1000]]]]"]
+  [row file='stdlib/http-client.cx' def='get' steps=8 bytes=175573 flushes=0 refusals=0 allow='--allow-read --allow-random --allow-net=127.0.0.1' prelude="[?lib './stdlib/http-client.cx' as=http] [?lib 'cx-stdlib/bytes' as=bytes] [?lib './bench/growth/http_fixtures.cx' as=hf]" body="[?let [= $s [$hf:serve (1000) 8]] [?fn () [$bytes:length [$http:get [$concat $s@url '/1000']]/body]]]"]
+  [row file='stdlib/http-client.cx' def='send' steps=10 bytes=214265 flushes=0 refusals=0 allow='--allow-read --allow-random --allow-net=127.0.0.1' prelude="[?lib './stdlib/http-client.cx' as=http] [?lib 'cx-stdlib/bytes' as=bytes] [?lib './bench/growth/http_fixtures.cx' as=hf]" body="[?let [= $s [$hf:serve () 8]] [= $c [$http:client]] [= $b [$hf:lines 1000]] [?fn () [$http:send $c [request method='POST' url=[$concat $s@url '/in'] [body $b]]]]]"]
+]

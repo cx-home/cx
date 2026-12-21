@@ -1,0 +1,14 @@
+[; db-cdc/evolve/change-v3.cxs — THE THIRD VERSION: version 2 with `note` removed and an optional
+   `reason` in its place. Removing an attribute is refused (CXER4938, naming change/note): an
+   entry under version 2 may carry a note this version cannot hold. It lands only under the
+   authored :narrowing claim in narrowing.cxd, whose derived rule drops the note. ]
+[schema of=change mode=strict]
+[change
+ [attr schema::string [req] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [attr source::string [req] [enum inventory orders]]
+ [attr id::string [req] [min-length 1]]
+ [attr op::string [req] [enum create change delete retract]]
+ [attr version::string [req] [min-length 20]]
+ [attr change::string [req] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [attr record::string [req]]
+ [attr reason::string [opt]]]

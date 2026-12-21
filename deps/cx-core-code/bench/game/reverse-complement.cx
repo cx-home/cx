@@ -1,0 +1,17 @@
+[; reverse-complement — each sequence of the fasta input (its header line, then the lines up to
+   the next header) is written as its header, then its letters reversed and each replaced by
+   its complement (upper-cased, the IUPAC codes included), 60 to a line. ]
+
+[?lib 'cx-stdlib/re' as=re]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const section [$re:compile "(>[^\n]*)\n([^>]*)"]]
+[?const line [$re:compile '.{1,60}']]
+
+[?def reversed ($s)
+  [?let [= $letters [$str:translate [$str:reverse [$str:replace [$re:group $s 2] "\n" '']]
+                      'ACGTUMRWSYKVHDBNacgtumrwsykvhdbn' 'TGCAAKYWSRMBDHVNTGCAAKYWSRMBDHVN']]
+    [$concat [$re:group $s 1] "\n" [$str:join [$re:find-all-text $line $letters] "\n"] "\n"]]]
+
+[?def main scope=public ($fasta)
+  [$str:join [?for [in $s [$re:find-all $section $fasta]] [yield [$reversed $s]]] '']]

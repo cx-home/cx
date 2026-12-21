@@ -1,0 +1,26 @@
+# reference/connectors/inbound-webhook/scenario/open.cx BINDING TENANT — THE
+# BOOT-TIME CHECKS of one binding for one tenant, with no listener
+# (connector.md §3.10.6, §4.2, §6.2; RULED: 1466-a, SEC-1).
+#
+# `connector:open` is where a deployment of this kind fails if it is going to:
+# the declaration checker, the kind's fragment, the bounds the binding
+# tightens against the feature's, and the resolution of every bound handle
+# through the secrets seam. It dials nothing — this kind never does — and
+# binds no socket, so the PRODUCTION binding is exercised here exactly,
+# without its service.
+# One stable line per open: the deployment, the tenant, and what it answered.
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-platform/journal'   as=journal]
+[?lib 'cx-platform/audit'     as=audit]
+[?lib 'cx-stdlib/io'          as=io]
+[?lib 'cx-stdlib/env'         as=env]
+[?let [= $argv [$env:argv]]
+      [= $tenant [$nth $argv 3]]
+      [= $d [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//deployment"]]]
+      [= $f [$first [$cx:select [$cx:parse [$io:read-file "../inbound-webhook.feature.cxd"]] "//feature"]]]
+      [= $j [$journal:open "mem://inbound-webhook-open" $tenant {durability: 'background', flush-interval-ms: '10'}]]
+      [= $b [$audit:bind $j {tenant: $tenant}]]
+      [= $c [$connector:open [?element "host" [?attr "tenant" $tenant] [features $f] $d $j] 'inbound-webhook']]
+  [?match $c
+    [case [err @code=$code] [open deployment=[$string $d@name] tenant=$tenant refused=[$string $code]]]
+    [else [open deployment=[$string $d@name] tenant=$tenant answered=[$name $c]]]]]

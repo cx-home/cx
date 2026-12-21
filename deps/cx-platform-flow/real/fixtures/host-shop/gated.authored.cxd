@@ -1,0 +1,7 @@
+[xap name=shop-host
+  [features [feature name=gated package='gated']]
+  [runtime [journal url='file://@DIR@/j-host-gated' stream=acts]]
+  [docs url='file://@DIR@/flows-gated']
+  [authz principal="@BINDER@" capabilities="shop/gated"]
+  [courier every=150ms]
+  [on kind=webhook path="/gated" start="@ADDR@" as=@BINDER@ authority=@BASIS@]]

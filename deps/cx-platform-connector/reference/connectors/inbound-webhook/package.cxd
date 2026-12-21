@@ -1,0 +1,38 @@
+[; reference/connectors/inbound-webhook/package.cxd ⊢ spec/03-approved/xap/xap_schemas/package.cxs
+   — the inbound-webhook manifest DRAFT (reference/connectors/README.md §2.7;
+   RULED: 1430-f, 1430-e, 728-CK-1, CK-5).
+
+   A connector is a feature package (CK-1): kind=feature, the grammar
+   projected from inbound-webhook.feature.cxd, the defs of inbound-webhook.cx
+   as its code entry, and `requires` the cx-connector library.
+
+   `[needs [gateways kind=webhook]]` is the install-time CONSENT for what the
+   one gateway opens — and for this kind that is NO socket: the route is
+   mounted on a service the deployment bound, and the kind's capability row
+   names nothing of its own (connector.md §3.10.7). The consequence ceiling is
+   `reversible`: receive-order is the one act verb, and what it does is land
+   one journal entry per accepted delivery.
+
+   hash= and [signature] are absent by design, exactly as crm-rest's: seal
+   fills hash= and sign fills [signature] (distribution §6.1).
+
+   THE SCENARIO is scenario/run.sh against scenario/expected.txt (README §5.1,
+   §5.5): the deployment's own door for each tenant, a sender pushing signed,
+   replayed, forged, misrouted, oversized and flooding deliveries at it, and
+   the journal read back — one loopback port per door, nothing dialled. ]
+[package name=inbound-webhook version='1.0.0' kind=feature
+ [summary 'A vendor pushing order events at a declared route, as a connector feature: verification, replay dedup, back-pressure, two deployments.']
+ [publisher did=did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j name='cx-home internal']
+ [grammar
+  [verb name=receive-order effect=act consequence=reversible]
+  [verb name=list-deliveries effect=observe consequence=none]
+  [noun name=delivery]]
+ [exports
+  [def name=inbound-webhook/apply doc='admit one pushed delivery through the connector kit (connector:run, op=receive) and land it once, or walk the landed queue']
+  [def name=inbound-webhook/readout doc='the deliveries landed on the receive-order stream, as valid at an instant']
+  [def name=inbound-webhook/door doc='one pushed request read into a delivery, admitted, and answered with the status the kit decided']]
+ [requires
+  [require library=cx-connector]]
+ [needs consequence-ceiling=reversible
+  [gateways kind=webhook]]
+ [license-terms ref=internal]]

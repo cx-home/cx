@@ -1,0 +1,33 @@
+# reference/connectors/crm-rest/scenario/publish.cx REGISTRY — the package
+# side of the distribution pipeline (distribution spec §6.1; RULED: KIT-4,
+# 1430-f): the crm-rest package's two entries — the feature document and
+# crm-rest.cx, the declaration and the two defs — sealed into a content tree,
+# signed and published as crm-rest@1.0.0 into the scenario's own file://
+# registry, which the host acquires from through CX_REGISTRY (§6.3 step 1).
+#
+# The publisher key is minted here and never kept: a registry of one run needs
+# no identity that outlives it, and the transcript prints no hash or DID — the
+# manifest address moves with the signature (README §5.2).
+[?lib 'cx-platform/xap'   as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto'  as=crypto]
+[?lib 'cx-stdlib/did'     as=did]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?let [= $s [$store:open [$concat "file://" [$nth [$env:argv] 2]]]]
+      [= $kp [$crypto:ed25519-keypair]]
+      [= $pub [$did:key-create $kp@public]]
+      [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "crm-rest.feature.cxd"] [$io:read-file "../crm-rest.feature.cxd"]],
+                               [?element "entry" [?attr "path" "crm-rest.cx"] [$io:read-file "../crm-rest.cx"]])]]
+      [= $draft [package name=crm-rest version='1.0.0' kind=feature
+                  [?element "publisher" [?attr "did" $pub]]
+                  [exports [def name='crm-rest/apply'] [def name='crm-rest/readout']]]]
+      [= $sealed [$xap:pkg-seal $s $tree $draft]]
+      [= $mh [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp@private]]]
+      [= $p [$xap:pkg-publish $s "crm-rest" "1.0.0" $mh]]
+      # the publisher this run accepts (cx-platform-xap#33, DESIGN-33 §2): the
+      # [publishers] file CX_PKG_PUBLISHERS names, read by install.cx.
+      [= $pf [$env:var-or-default 'CX_PKG_PUBLISHERS' '']]
+      [= $_a [?if [= $pf ''] [then null]
+               [else [$io:write-file $pf [$cx:emit [?element "publishers" [?element "publisher" [?attr "name" "crm-rest"] [?attr "did" $pub]]]]]]]]
+  [?match $p [case [err] $p] [else [published package=crm-rest version='1.0.0']]]]

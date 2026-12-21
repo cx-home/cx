@@ -1,0 +1,1 @@
+Fixture issue 1: the q1 bar. Close read: fx-tracked shows q1 at 0.5x.

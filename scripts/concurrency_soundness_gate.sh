@@ -3,7 +3,8 @@
 #
 # Asserts the collector exhibits ZERO sweep-while-live under the multi-mutator
 # stressors that reproduced the residual GC UAF — multi-reactor HTTP (CX_HTTP_N>=8)
-# and concurrent [?worker] threads (the §10.4.6 DEFAULT; env pinned empty) — using the passive
+# and concurrent [?worker] threads (the §10.4.6 DEFAULT; env pinned empty) and the [par] paths (§7.3,
+# §8.10.5; cx-private#1923) — using the passive
 # detector ORACLE (tag 0xbf1 = a freed map-key buffer read in map_clone_string),
 # plus a crash count. The oracle is masking-proof: a freed-buffer read is caught
 # deterministically at the use site regardless of timing, so 0 catches means no
@@ -83,18 +84,55 @@ PLATFORM_DEFINES="-d cx_platform -d cx_db_sqlite -d cx_db_redis"
 # core_cli OUT DFLAGS: the cx cli built the way `make build-vcx` builds it (cx-core-code's `cli`
 # recipe over this tree's deps.cxd — the platform profile and engines above come with it), to OUT,
 # with the gate's collector mode and extra defines.
+# TOOL_CX: the cx that runs the recipe's darwin helpers (portable_links, check_archive_alignment —
+# cx programs since CXMACH-1; without it the recipe called the retired .sh and the darwin build died
+# with 127, cx-private#2011), as the root Makefile passes it.
+TOOL_CX=${TOOL_CX:-$ROOT/vcx/target/tool-cx}
 core_cli() {
   make -s -C $CORE DEPS_CXD_PATH=$ROOT/deps.cxd DEPS_ROOT_PATH=$ROOT/deps CX_V_PIN=$VFORK_ROOT/v \
-    DEPS_THIRD_PARTY_PATH=$ROOT CX_STAMP_ROOT=$ROOT DEPS_EXTRA_VPATH=$ROOT/vcx \
+    DEPS_THIRD_PARTY_PATH=$ROOT CX_STAMP_ROOT=$ROOT DEPS_EXTRA_VPATH=$ROOT/vcx TOOL_CX=$TOOL_CX \
     cli CLI="$1" CX_GC="$GCMODE" CX_DFLAGS="$2"
 }
-# http_load: the HTTP stressors' load — wrk, or ApacheBench where wrk is absent (dev2 has no
+# http_load: the HTTP stressors' load — wrk, or ApacheBench where wrk is absent (box-2 has no
 # wrk; without a fallback every HTTP stressor was skipped and reported 0 of 0).
 if command -v wrk >/dev/null 2>&1; then
   http_load() { wrk -t12 -c200 -d3s http://127.0.0.1:$PORT/ >/dev/null 2>&1; }
 elif command -v ab >/dev/null 2>&1; then
   http_load() { ab -q -k -c 200 -t 3 -n 100000000 http://127.0.0.1:$PORT/ >/dev/null 2>&1; }
 fi
+# ONE RUN PER BOX (cx-private#2021): every run binds the same $PORT and the stressors' servers carry the
+# same names, so two runs at once (a release train's gate beside a branch's test-vcx-sanitize, 2026-11-10)
+# killed each other's servers and read the kills as real-sweep crashes (http 15/15, churn 13/15). A run
+# takes the box-wide lock below before its first server and holds it to its exit; a second run waits for
+# it (a dead holder's lock is taken), and gives up as SETUP after SOUNDNESS_LOCK_WAIT seconds.
+# The lock is taken BEFORE the two gate binaries are built: two runs started together in one tree both
+# built $CORE/target/cx_soundness_gate at once, and one's strip found the file the other was relinking
+# ("BUILD FAIL (detector)", box-2 19:46 ET 11-10, a merged-head pair on 84eb92e0c).
+# cleanup kills only the server pids THIS run recorded (each background server's $! goes into
+# $GATE_LOCK/pids): never a pattern, never another run's process. A dead holder's lock is taken only after
+# the server pids IT recorded are killed (each checked to still be a fixture under $FIX first, so a reused
+# pid is never hit), which is what keeps an aborted run's server off the port (#743).
+GATE_LOCK=${SOUNDNESS_LOCK:-/tmp/cx-concurrency-soundness-gate.lock}
+gate_lock_wait=${SOUNDNESS_LOCK_WAIT:-7200}; gate_lock_t0=$SECONDS; gate_lock_said=0
+until mkdir $GATE_LOCK 2>/dev/null; do
+  holder=$(cat $GATE_LOCK/pid 2>/dev/null)
+  if [ -n "$holder" ] && ! kill -0 $holder 2>/dev/null; then
+    echo "[gate] taking the lock of a dead run (pid $holder)"
+    for p in $(cat $GATE_LOCK/pids 2>/dev/null); do
+      case "$(ps -o command= -p $p 2>/dev/null)" in *"$FIX/"*) kill -9 $p 2>/dev/null ;; esac
+    done
+    rm -rf $GATE_LOCK; continue
+  fi
+  [ $gate_lock_said -eq 0 ] && { echo "[gate] another soundness gate runs (pid ${holder:-?}, $GATE_LOCK): waiting"; gate_lock_said=1; }
+  [ $(( SECONDS - gate_lock_t0 )) -gt $gate_lock_wait ] && { echo "[gate] SETUP FAIL: the soundness-gate lock $GATE_LOCK held over ${gate_lock_wait} s (pid ${holder:-?})"; exit 2; }
+  sleep 10
+done
+echo $$ > $GATE_LOCK/pid
+GATE_PIDS=$GATE_LOCK/pids; : > $GATE_PIDS
+record_pid() { echo $1 >> $GATE_PIDS; } # every background server's $!, also from $(...) subshells
+cleanup() { local p; for p in $(cat $GATE_PIDS 2>/dev/null); do kill -9 $p 2>/dev/null; done; : > $GATE_PIDS; }
+trap 'cleanup; rm -rf $GATE_LOCK' EXIT
+
 BIN=${CX_SOUNDNESS_BIN:-}
 if [ -z "$BIN" ]; then
   BIN=$CORE/target/cx_soundness_gate
@@ -115,15 +153,14 @@ fi
 # worker stressors' bf1 counts — every catch was attributable to any of them, which
 # mis-directed a whole investigation cycle (#145 "regressed" verdicts that were
 # actually the #58 worker path). Each stressor now gets its own log + verdict line.
-log_http=$(mktemp); log_churn=$(mktemp); log_workers=$(mktemp); log_mainloop=$(mktemp)
+log_http=$(mktemp); log_churn=$(mktemp); log_workers=$(mktemp); log_mainloop=$(mktemp); log_par=$(mktemp)
 
 # cleanup is used by the boot-sanity block below, so it must be defined (and
 # trapped) BEFORE it — the original placement after that block made the
 # pre-boot `cleanup` calls "command not found" no-ops (set -u, no -e), so a
 # stale server from an aborted earlier run could keep the port and answer the
 # boot probe / stressors in place of the freshly-built binary (#743).
-cleanup() { pkill -9 -f "serve57|serve_churn_heavy|serve_mainloop|workers8|wrk -t12" 2>/dev/null; }
-trap cleanup EXIT
+#
 
 # Boot sanity (2026-08-14, #743 battery repair): a serve fixture that cannot
 # even BIND (stdlib-surface drift, a missing pack/define) must fail the gate
@@ -135,7 +172,7 @@ if typeset -f http_load >/dev/null; then
     cleanup; sleep 0.2
     bootlog=$(mktemp)
     "$CRASHBIN" --allow-all $FIX/$fixf >/dev/null 2>$bootlog &
-    BPID=$!; bound=0
+    BPID=$!; record_pid $BPID; bound=0
     for i in $(seq 1 20); do nc -z 127.0.0.1 $PORT 2>/dev/null && { bound=1; break; }; sleep 0.5; done
     kill -9 $BPID 2>/dev/null
     if [ $bound -ne 1 ]; then
@@ -145,7 +182,13 @@ if typeset -f http_load >/dev/null; then
   done
   cleanup
 fi
-crash_http=0; crash_churn=0; crash_workers=0; crash_mainloop=0
+crash_http=0; crash_churn=0; crash_workers=0; crash_mainloop=0; crash_par=0
+# The [par] stressor (cx-private#1923 §2): the parallel paths the multi-core ledger measures — [?map … [par K]]
+# (code.md §8.10.5) at K = 28 and 56 (the box-2 box's cores, and 2x oversubscribed) and [?for … [par] …] (§7.3) —
+# each item churning string-keyed maps at a forced collection cadence. Its own value-integrity oracle (every
+# chunk's answer is known by construction) exits non-zero on a wrong value; the fixture lives beside this gate.
+PARFIX=$ROOT/vcx/tests/soundness/par_churn.cx
+[ -f $PARFIX ] || { echo "[gate] SETUP FAIL: no [par] stressor at $PARFIX"; exit 2; }
 
 # --- multi-reactor HTTP (the #63 reactor stressor) ---
 # Needs `wrk` or `ab` for load (http_load). If both are absent, skip the HTTP stressor (the worker stressor below
@@ -159,7 +202,7 @@ fi
 for r in $(seq 1 $ROUNDS_HTTP); do
   cleanup; sleep 0.3
   CX_HTTP_N=8 "$BIN" --allow-all $FIX/serve57.cx >/dev/null 2>>$log_http &
-  SRV=$!; bound=0
+  SRV=$!; record_pid $SRV; bound=0
   for i in $(seq 1 20); do nc -z 127.0.0.1 $PORT 2>/dev/null && { bound=1; break; }; sleep 0.5; done
   if [ $bound -eq 1 ]; then http_load; fi
   sleep 0.3
@@ -176,7 +219,7 @@ if typeset -f http_load >/dev/null; then
   for r in $(seq 1 $ROUNDS); do
     cleanup; sleep 0.3
     CX_HTTP_N=$NREACT CX_HTTP_GC_KB=4 "$BIN" --allow-all $FIX/serve_churn_heavy.cx >/dev/null 2>>$log_churn &
-    SRV=$!; bound=0
+    SRV=$!; record_pid $SRV; bound=0
     for i in $(seq 1 30); do nc -z 127.0.0.1 $PORT 2>/dev/null && { bound=1; break; }; sleep 0.5; done
     if [ $bound -eq 1 ]; then http_load; fi
     sleep 0.3
@@ -195,6 +238,12 @@ for r in $(seq 1 $ROUNDS); do
   CX_WORKER_THREADS= VGC_NEXT_GC_MB=1 VGC_PACE_MB=0 "$BIN" $FIX/workers4_20k.cx >/dev/null 2>>$log_workers
 done
 
+# --- [par] workers (cx-private#1923) — bf1 detection only on the detector build ---
+for r in $(seq 1 $ROUNDS); do
+  VGC_NEXT_GC_MB=4 VGC_PACE_MB=0 "$BIN" --allow-all $PARFIX 28 2000 200 >/dev/null 2>>$log_par
+  VGC_NEXT_GC_MB=4 VGC_PACE_MB=0 "$BIN" --allow-all $PARFIX 56 2000 200 >/dev/null 2>>$log_par
+done
+
 # --- #57 FIELD SHAPE: DEFAULT-env multi-reactor serve + busy ALLOCATING MAIN thread ---
 # No CX_HTTP_N / CX_WORKER_THREADS overrides: this is the stock posture the field
 # workload (the external reference instance) runs — reactors at the default fan-out plus the main thread
@@ -203,7 +252,7 @@ if typeset -f http_load >/dev/null; then
   for r in $(seq 1 $ROUNDS); do
     cleanup; sleep 0.3
     VGC_NEXT_GC_MB=4 VGC_PACE_MB=0 "$BIN" --allow-all $FIX/serve_mainloop.cx >/dev/null 2>>$log_mainloop &
-    SRV=$!; bound=0
+    SRV=$!; record_pid $SRV; bound=0
     for i in $(seq 1 20); do nc -z 127.0.0.1 $PORT 2>/dev/null && { bound=1; break; }; sleep 0.5; done
     if [ $bound -eq 1 ]; then http_load; fi
     sleep 0.3
@@ -217,13 +266,13 @@ fi
 # nosweep artifact above. bf1 output from this pass (if any) also counts (grep is over
 # the shared $log). This pass is what makes crash>0 trustworthy.
 # ============================================================================
-crashlog_http=$(mktemp); crashlog_churn=$(mktemp); crashlog_mainloop=$(mktemp); crashlog_workers=$(mktemp)
+crashlog_http=$(mktemp); crashlog_churn=$(mktemp); crashlog_mainloop=$(mktemp); crashlog_workers=$(mktemp); crashlog_par=$(mktemp)
 run_serve_crash_rounds() { # fixf, n (empty = default fan-out), env_extra, crashlog; echoes crash count
   local fixf=$1 n=$2 env_extra=$3 clog=$4 cnt=0
   for r in $(seq 1 $ROUNDS); do
     cleanup; sleep 0.3
     env ${n:+CX_HTTP_N=$n} ${env_extra:+${=env_extra}} "$CRASHBIN" --allow-all $FIX/$fixf >/dev/null 2>>$clog &
-    local SRV=$! bound=0
+    local SRV=$! bound=0; record_pid $SRV
     for i in $(seq 1 30); do nc -z 127.0.0.1 $PORT 2>/dev/null && { bound=1; break; }; sleep 0.5; done
     [ $bound -eq 1 ] && http_load
     sleep 0.3
@@ -242,6 +291,14 @@ for r in $(seq 1 $ROUNDS); do
   [ $? -ne 0 ] && crash_workers=$((crash_workers+1))
   CX_WORKER_THREADS= VGC_NEXT_GC_MB=1 VGC_PACE_MB=0 "$CRASHBIN" $FIX/workers4_20k.cx >/dev/null 2>>$crashlog_workers
   [ $? -ne 0 ] && crash_workers=$((crash_workers+1))
+done
+
+# [par] on the real-sweep build: a death OR a wrong value (the fixture's oracle exits 1) is a fault.
+for r in $(seq 1 $ROUNDS); do
+  for k in 28 56; do
+    VGC_NEXT_GC_MB=4 VGC_PACE_MB=0 "$CRASHBIN" --allow-all $PARFIX $k 4000 200 >/dev/null 2>>$crashlog_par
+    [ $? -ne 0 ] && crash_par=$((crash_par+1))
+  done
 done
 
 # --- V-thread RETURN-BOX integrity (v4 addendum, STW-HARDENING-2026-07.md §8) ---
@@ -274,12 +331,12 @@ done
 fail=0
 echo "[gate] stressor=vthread-ret rounds=$ROUNDS checksum-corruptions=$ret_corrupt"
 [ "$ret_corrupt" -ne 0 ] && { echo "[gate]   -> FAIL: thread-return-box result corruption (exit->join UAF; STW-HARDENING-2026-07.md §8)"; fail=1; }
-for s in http churn mainloop workers; do
+for s in http churn mainloop workers par; do
   eval "dlog=\$log_$s; clog=\$crashlog_$s; scrash=\$crash_$s"
   scatch=$(cat $dlog $clog 2>/dev/null | grep -c 'tag=0x[0-9a-f]*bf1 ')
   echo "[gate] stressor=$s rounds=$ROUNDS oracle-catches(0xbf1)=$scatch real-sweep-crashes=$scrash"
   [ "$scatch" -ne 0 ] && { echo "[gate]   -> FAIL: sweep-while-live UAF on the $s stressor (#63/#58/#145)"; fail=1; }
-  [ "$scrash" -ne 0 ] && { echo "[gate]   -> FAIL: real-sweep crash on the $s stressor (genuine fault, not nosweep-OOM)"; fail=1; }
+  [ "$scrash" -ne 0 ] && { echo "[gate]   -> FAIL: real-sweep crash on the $s stressor (genuine fault, not nosweep-OOM; on par also a wrong value)"; fail=1; }
 done
 if [ $fail -ne 0 ]; then
   echo "[gate] CONCURRENCY-SOUNDNESS: FAIL"

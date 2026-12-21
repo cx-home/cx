@@ -1,0 +1,30 @@
+[; reference/connectors/poll-transform-sink/deploy/sandbox.cx — THE
+   SAME-PROCESS SHAPE (deployment-topology.md §2; connector.md §4.6; RULED:
+   COMP-2, 1466-a, SEC-1).
+
+   One process holds everything: the journal at a `mem://` URL, the flow
+   runner embedded beside the connectors, crm-rest's mock on the loopback and
+   orders-db's sqlite file behind the sink's backend handle. The poll binds
+   crm-rest's sandbox facts; the sink binds the order book's handle, whose
+   value (the `sqlite://./var/orders.db` URL) is sealed in the `orders`
+   provider's store and resolved only at the `sql-open` that uses it. ]
+[deployment name=poll-transform-sink-sandbox
+ [runtime
+  [journal url='mem://poll-transform-sink/acts' stream=acts]
+  [store url='mem://poll-transform-sink/store']
+  [secrets
+   [provider name=orders kind=sealed path='./var/orders-sandbox.sealed' key-from='env:CX_SANDBOX_MASTER_KEY']]
+  [connectors
+   [connector feature=crm-rest
+     [gateway name=crm-api base-url='http://127.0.0.1:8801'
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]]
+     [tenant name=tenant-north
+       [credential gateway=crm-api handle='handle:crm/sandbox/north-client']]]
+   [connector feature=contact-lines
+     [gateway name=line-store schema=main
+       [retry max=3 delay=100ms backoff=exponential jitter=full]
+       [budget max=600 per=1m]]
+     [tenant name=tenant-north
+       [credential gateway=line-store handle='handle:orders/sandbox/store']
+       [budget gateway=line-store max=120 per=1m]]]]]]

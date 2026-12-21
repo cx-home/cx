@@ -1,0 +1,4 @@
+# R2 SPLICE-BUILD: the recursive call spliced first, (… [?splice (recursive call)], last) —
+# the call's answer is copied each step wherever the splice stands (4.7x a doubling).
+[?def lw-post pure ($i $n) [?if [> $i $n] [then ()] [else ([?splice [$lw-post [+ $i 1] $n]], $i)]]]
+[$count [$lw-post 1 40]]

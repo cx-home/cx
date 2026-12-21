@@ -1,0 +1,96 @@
+[test-suite name=unfaithful ring=1
+  [doc [#
+# CX Conformance — the unfaithful-case list (cx-private#2038)
+#
+# THE SUBJECT. A gate host that cannot run a conformance case faithfully — an
+# emulator that loses an exec failure in its vfork child, or leaves its own
+# descriptors in every child — must not turn that case into a red nobody can
+# fix, and must not drop it either. The owner's ruling of 11-16: such a case is
+# LISTED, with its reason, in a checked-in file (registry/unfaithful.cxd, one
+# row per case: id, host, why), quoted on the issue; the gate's Linux step
+# hands the host's rows to the grader as CX_CORPUS_UNFAITHFUL (one line per
+# row, '<id> : <why>'), which reports each SKIP with the reason, counted apart
+# from pass and fail; the case stays enforced on every other host.
+#
+# scripts/unfaithful.cx holds the pure half and this file is its executable
+# half: `[$uf:env-value LIST HOST]` is the variable's value for one host, and
+# `[$uf:check LIST IDS]` is the verdict over the list and the ids the tree's
+# corpora carry — a row naming an id no corpus carries, a row with no host or
+# no why, each refused by name. scripts/unfaithful_check.cx builds IDS from the
+# real tree and prints `[$uf:report …]` of the same verdict (`make
+# unfaithful-check`), and scripts/linux_suites_docker.cx refuses to start a
+# container on any refusal.
+#
+# Graded by `make unfaithful-check` (`cx corpus conformance/unfaithful.cxd`
+# from the checkout root, before the tree check runs), which is the claim
+# check_conformance_coverage.cx carries for this suite.
+#]]
+
+ [case id=unfaithful-001-env-value-one-line-per-row-of-the-host grant='read' level=core
+  [tags unfaithful env-value]
+  [title [# the variable's value for a host is one '<id> : <why>' line per row of that host, in file order, and nothing of another host's rows #]]
+  [in-code [#
+[?lib './scripts/unfaithful.cx' as=uf]
+[$uf:env-value
+  [unfaithful-cases
+    [case id=process-102-x host=linux/amd64 why='the exec failure is lost in the vfork child']
+    [case id=store-9-y host=linux/arm64 why='another host, another reason']
+    [case id=process-129-z host=linux/amd64 why='its own descriptors: 8 above 4']]
+  'linux/amd64']
+#]]
+  [out-text [#
+'process-102-x : the exec failure is lost in the vfork child\nprocess-129-z : its own descriptors: 8 above 4'
+#]]
+ ]
+
+ [case id=unfaithful-002-env-value-empty-for-a-host-with-no-rows grant='read' level=core
+  [tags unfaithful env-value empty]
+  [title [# a host with no rows gets an empty value -- the grader then marks nothing #]]
+  [in-code [#
+[?lib './scripts/unfaithful.cx' as=uf]
+[= [$uf:env-value
+  [unfaithful-cases
+    [case id=process-102-x host=linux/amd64 why='the exec failure is lost']]
+  'darwin/arm64'] ""]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=unfaithful-003-check-refuses-an-unknown-id-a-missing-host-and-a-missing-why grant='read' level=core
+  [tags unfaithful check refusal]
+  [title [# a row naming an id no corpus in the tree carries is refused by name (unknown-id), as are a row with no host and a row with no why; the known, complete rows pass #]]
+  [in-code [#
+[?lib './scripts/unfaithful.cx' as=uf]
+[?let [= $v [$uf:check
+  [unfaithful-cases
+    [case id=process-102-x host=linux/amd64 why='the exec failure is lost']
+    [case id=process-999-not-a-case host=linux/amd64 why='a typo']
+    [case id=process-129-z why='no host']
+    [case id=process-130-w host=linux/amd64 why='']]
+  ('process-102-x', 'process-129-z', 'process-130-w', 'store-9-y')]]
+  ($v, [$uf:ok $v], [$uf:report $v])]
+#]]
+  [out-text [#
+([verdict cases=4 [refusal kind=unknown-id id=process-999-not-a-case host='linux/amd64'] [refusal kind=no-host id=process-129-z host=''] [refusal kind=no-why id=process-130-w host='linux/amd64']], false, 'unfaithful list: 4 rows, 3 refused\nUNKNOWN-ID process-999-not-a-case (host=linux/amd64): no corpus in this tree carries a [case id=process-999-not-a-case …]\nNO-HOST process-129-z: the row names no host=\nNO-WHY process-130-w (host=linux/amd64): the row names no why=')
+#]]
+ ]
+
+ [case id=unfaithful-004-check-ok-over-known-complete-rows grant='read' level=core
+  [tags unfaithful check ok]
+  [title [# every row names a known id, a host and a why: no refusal, ok, and the report says so #]]
+  [in-code [#
+[?lib './scripts/unfaithful.cx' as=uf]
+[?let [= $v [$uf:check
+  [unfaithful-cases
+    [case id=process-102-x host=linux/amd64 why='the exec failure is lost']
+    [case id=process-129-z host=linux/amd64 why='its own descriptors']]
+  ('process-102-x', 'process-129-z', 'store-9-y')]]
+  ($v, [$uf:ok $v], [$uf:report $v])]
+#]]
+  [out-text [#
+([verdict cases=2], true, 'unfaithful list: 2 rows, 0 refused\nok')
+#]]
+ ]
+]

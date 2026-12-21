@@ -31,7 +31,7 @@ worktree, so a worktree's own copy of the wrapper finds the same lock.
 The post-merge runner is a flow document, `flows/postmerge.flow.cx`. It lives
 with the integrator protocol in the orchestration repository (`cx-private`),
 beside its acts in `flows/private-acts.cx` and its launchd job
-`flows/runner/ai.cx.postmerge-flow.plist`. There is no shell loop. launchd
+`flows/runner/postmerge-flow.cxd`, rendered into the plist by `flows/runner/render-plist.cx` (`make runner-render-flow`). There is no shell loop. launchd
 runs ONE TICK every 120 seconds (`StartInterval`). It execs cx directly with
 the environment and file limits in the plist, so there is no `/bin/sh`, and it
 never starts a tick while the last one is still running.

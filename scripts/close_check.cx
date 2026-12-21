@@ -1,0 +1,378 @@
+# scripts/close_check.cx — close-check: an issue closes only on report-card rows that are met
+# and can be re-read.
+#
+#   make close-check ISSUE=<repo#n>          e.g. ISSUE=cx-core-code#272
+#   cx --allow-all scripts/close_check.cx <repo#n> [--card <cxd>] [--issue-text <file>] [--labels <a,b>] [--comment <file>] [--now <YYYY-MM-DDTHH:MM UTC>]
+#   cx --allow-all scripts/close_check.cx --self-test
+#
+# The rows an issue cites are the [match] rows of docs-src/site/report-card.cxd whose evidence=
+# names the issue (<repo>#<n>) or whose id the issue's text names. The issue's text (body and
+# every comment) comes from `gh issue view`, or from --issue-text. For each cited match, every
+# measure not superseded must hold all of:
+#   - the match and the row read ahead or parity (the card's words, CARD-WORDS-1; met on a card
+#     before it) — behind, error, not-measured (tracked, queued, close, fail before) refuse: the
+#     bar as written is the bar; a not-measured (tracked) row with no why= under a match reading
+#     ahead or parity is a superseded read on a card before cx-private#2056 and enters no count;
+#     a row not-measured (tracked) why="no provenance" is graded on its was= and the provenance
+#     rule; a row marked superseded=yes enters no count;
+#   - in language-interpreted, no compiler-on read (cx= or the row says "compiler on") and a
+#     command= that sets CX_NATIVE=0 when it names one;
+#   - provenance (cx-private#2056): cx-sha= kit= box= command= runs= and, outside own-bound,
+#     ref-version=, on the row or its match (provenance=pending counts as none). The 48-h rule
+#     (dispatcher ruling 09:20 ET Tue 11-17): until Thu 11-19 09:20 ET (14:20 UTC) a row with no
+#     provenance passes when the issue's text cites a cell log (a token naming a .log file, a
+#     box-p- or box-1- cell); from then on provenance only.
+# A retired match (retired=<ruling id> with retired-note=, RULED: CDM-91: its bar a ruling ruled out)
+# is cited for no issue; so is a match marked superseded=yes and every match in category
+# tracked-history (RULING (OPERATOR) CC-2056-SCOPE (a), 05:15 ET 11-25: out of the graded set,
+# as the card counts them). A match with no measure left after the superseded ones refuses. An issue that cites no row
+# passes only when its text (or the drafted closing comment, --comment) carries a 'BAR READ:' line — the done-when read
+# quoted with its log path (CLOSE RULE, cx tower round 70 (c); EXCEPTIONS 85 / 87: 'cites no report-card row' closed
+# cx-private#2036 at a pin's landing with its bar read 2 of 5; round 73 (f)); with none it refuses (rc 2). A match with bar-of=<repo#n> measures that issue's bar: it is
+# cited by that issue alone, whatever other issue its evidence= or an issue's text names
+# (cx-private#2046: programs-10-native is cx native vs Go, cx-private#2052's bar).
+#
+# Output: 'close-check: <repo#n> OK' (with the cited match ids) and exit 0; else one line per
+# refusal naming the match and row, and exit 2. Exit 3: an environment fault (no card, gh failed).
+#
+# LEVER-AT-CLOSE (LEVERS-1 (1), operator 07:3x ET 11-21 'recommendations accepted'): an issue in a
+# performance bucket (a label naming performance: bucket:performance-interpreted / -native) closes only
+# when its text (the closing comment posted, or --comment <file>, the closing comment drafted) has a
+# line 'lever: <what>; gain <N>×; cost <hours>h' — the top remaining lever with its expected gain and
+# rough cost (the card's lever= form); a line with no gain or no cost is no lever line. The labels come
+# from `gh issue view`, or from --labels <a,b> (none when --issue-text is given without it).
+#
+# MEASURED-CLOSE (cx-private#2114): a close on a measured bar (a label naming performance or native, or a
+# 'BAR READ: (measured)' line) needs a current card row citing its read (read= on the row or its match); the
+# BAR READ line alone no longer closes it. The sim row: cx-fixture#21 (a perf close with no row) refuses.
+#
+# --self-test runs this script on the fixtures in scripts/close_check_fixtures/ (a card and five
+# issue texts): a tracked cited row refuses (rc 2), a met row with provenance passes, a met row
+# with no provenance passes before the 48-h line only with a cited cell log and refuses after it,
+# a compiler-on interpreted read refuses, an own-bound row needs no ref-version, and the card's
+# words (CARD-WORDS-1) read: ahead and parity pass, behind refuses; a retired match, a superseded=yes
+# match and a tracked-history match are cited for no issue; a plain-word id ('fxword') read in prose cites no
+# row, tagged ('row fxword') it does. PRECUT-1 (STREAMS state/launch/PRECUT-1.txt): no
+# close without it.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?const CARD "docs-src/site/report-card.cxd"]
+# MET-WORDS: the words that meet a bar (the card's ahead and parity; met before CARD-WORDS-1);
+# NM-WORDS: a row with no reading the card counts (not-measured; tracked before).
+[?const MET-WORDS ("ahead", "parity", "met")]
+[?const NM-WORDS ("not-measured", "tracked")]
+# 09:20 ET Thu 11-19 = 14:20 UTC, as YYYYMMDDHHMM
+[?const GRACE_END 202611191420]
+[?const PROV ("cx-sha", "kit", "box", "command", "runs")]
+# runs: the report card's rule (scripts/gen_site/report_card.cx RUNS / one-run): an odd
+# count's middle, or runs="1" with run-hours over 10 (RULED: RUNS-2033, operator 11-21).
+# any odd count's middle, 3 to 99 (RULED: RUNS-2033; cx-private#2114: cx-platform-store#107 reads the middle of 49 runs)
+[?const RUNS ("3 middle", "5 middle", "7 middle", "9 middle", "11 middle", "13 middle", "15 middle", "17 middle", "19 middle", "21 middle", "23 middle", "25 middle", "27 middle", "29 middle", "31 middle", "33 middle", "35 middle", "37 middle", "39 middle", "41 middle", "43 middle", "45 middle", "47 middle", "49 middle", "51 middle", "53 middle", "55 middle", "57 middle", "59 middle", "61 middle", "63 middle", "65 middle", "67 middle", "69 middle", "71 middle", "73 middle", "75 middle", "77 middle", "79 middle", "81 middle", "83 middle", "85 middle", "87 middle", "89 middle", "91 middle", "93 middle", "95 middle", "97 middle", "99 middle")]
+
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=private impure ($s) [$io:write-line [$env:stderr] $s]]
+[?def cat scope=private pure ($parts) [$strings:join $parts '']]
+[?def member scope=private ($x $xs) [not [$empty [?for [in $y $xs] [where [= $y $x]] [yield $y]]]]]
+[?def fault scope=private impure ($msg::string) [?do [$cry [$cat ("close-check: ", $msg)]] [$env:exit 3]]]
+
+[?def field scope=private ($e $k $d)
+  [?let [= $hits [?for [in $a [$attrs $e]] [where [= [$string $a@name] $k]] [yield [$string $a]]]]
+    [?if [$empty $hits] [then $d] [else [$first $hits]]]]]
+
+[?def kids scope=private ($e $tag)
+  [?to-array [?for [in $k $e/*] [where [= [?else [$name $k] ""] $tag]] [yield $k]]]]
+
+[?def arg-after scope=private impure ($flag::string $dflt::string)
+  [?let [= $a [$env:argv]]
+        [= $hits [?to-array [?for [in $i [$range 1 [- [$count $a] 1]]] [where [= [$nth $a $i] $flag]] [yield [$nth $a [+ $i 1]]]]]]
+    [?if [> [$count $hits] 0] [then [$nth $hits 1]] [else $dflt]]]]
+
+[?def has-flag scope=private impure ($flag::string)
+  [> [$count [?to-array [?for [in $x [$env:argv]] [where [= $x $flag]] [yield 1]]]] 0]]
+
+# the issue argument: the first argv item after the script that is not a flag or a flag's value
+[?def issue-arg scope=private impure ()
+  [?let [= $a [$env:argv]]
+        [= $hits [?to-array [?for [in $i [$range 2 [$count $a]]]
+                   [= $x [$nth $a $i]]
+                   [where [and [$strings:contains $x "#"] [not [$strings:starts-with $x "--"]]]]
+                   [yield $x]]]]
+    [?if [> [$count $hits] 0] [then [$nth $hits 1]] [else ""]]]]
+
+# norm: punctuation to spaces, padded, so ' <token> ' finds a whole token
+[?def norm scope=private pure ($s::string)
+  [$cat (" ", [?reduce (";", ",", "(", ")", "`", "'", "\"", "[", "]", ":", "\n", "\t", "|", "*")
+                [using [?fn ($acc $p) [$strings:replace $acc $p " "]]] [init $s]], " ")]]
+
+[?def cites-issue scope=private pure ($ev::string $repo::string $n::string)
+  [?let [= $e [$norm $ev]]
+    [or [$strings:contains $e [$cat (" ", $repo, "#", $n, " ")]]
+        [$strings:contains $e [$cat ("/", $repo, "#", $n, " ")]]]]]
+
+# names-id: the issue's text names a match id. A plain-word id (no '-', no digit: 'startup', 'multicore') is a word of
+# prose too — cx-core-code#311 / cx-private#2101 closed 14:33 ET 11-28 on 'close-check OK (startup)' from the word in
+# their text (EXCEPTION 87; the operator's 15:31 ORDER (3)) — so it names the match only when tagged: 'row <id>',
+# 'match <id>' or 'id=<id>'. An id with a '-' or a digit is named by the word alone, as before.
+[?def plain-id scope=private pure ($id::string)
+  [= [$count [?to-array [?for [in $ch ("-", "0", "1", "2", "3", "4", "5", "6", "7", "8", "9")] [where [$strings:contains $id $ch]] [yield 1]]]] 0]]
+[?def names-id scope=private pure ($text::string $id::string)
+  [and [not [= $id ""]]
+       [?if [$plain-id $id]
+         [then [or [$strings:contains $text [$cat (" row ", $id, " ")]] [$strings:contains $text [$cat (" match ", $id, " ")]]
+                   [$strings:contains $text [$cat (" id=", $id, " ")]]]]
+         [else [$strings:contains $text [$cat (" ", $id, " ")]]]]]]
+
+[?def cites-cell-log scope=private pure ($text::string)
+  [> [$count [?to-array [?for [in $w [$strings:split-whitespace $text]]
+                [where [or [$strings:contains $w ".log"] [$strings:starts-with $w "box-p-"] [$strings:starts-with $w "box-1-"]]]
+                [yield 1]]]] 0]]
+
+[?def has-prov scope=private ($m $x $own::bool)
+  [?let [= $need [?if $own [then PROV] [else ([?splice PROV], "ref-version")]]]
+        [= $missing [?to-array [?for [in $k $need]
+                      [= $v [$field $x $k [$field $m $k ""]]]
+                      [where [or [= [$strings:trim $v] ""] [= $v "pending"]]]
+                      [yield $k]]]]
+        [= $pend [or [= [$field $x "provenance" ""] "pending"] [= [$field $m "provenance" ""] "pending"]]]
+        [= $runs [$strings:trim [$field $x "runs" [$field $m "runs" ""]]]]
+        [= $hrs [$strings:trim [$field $x "run-hours" [$field $m "run-hours" ""]]]]
+        [= $runs-ok [?if [$member $runs RUNS] [then true]
+                      [else [?if [and [= $runs "1"] [!= $hrs ""]] [then [> [cast $hrs :float] 10.0e0]] [else false]]]]]
+    [and [$empty $missing] [not $pend] $runs-ok]]]
+
+# b-row (operator GRADE-B-1 B1 + B3, GRADE-B-2, GRADE-B-3, 11-26): a behind row closes at B grade when
+# it is behind by at most 1.15x (a match's b-ratio= states another allowance, B3) and under 1.3x, and the
+# row or its match names the backlog= issue that carries the A bar — the report card computes the same
+# grade (scripts/gen_site/report_card.cx row-grade).
+[?def b-row scope=private ($m $x)
+  [?let [= $bl [$strings:trim [$field $x "backlog" [$field $m "backlog" ""]]]]
+        [= $rs [$strings:trim [$field $x "ratio" ""]]]
+        [= $rate [or [$strings:contains [$field $x "ref" ""] "/s"] [$strings:contains [$field $x "cx" ""] "/s"]]]
+        [= $br [$field $x "b-ratio" [$field $m "b-ratio" "1.15"]]]
+    [?if [or [= $bl ""] [= $rs ""] [!= [$field $x "verdict" ""] "behind"]] [then false]
+      [else [?let [= $r [cast $rs :float]]
+              [?if [<= $r 0] [then false]
+                [else [?let [= $k [?if $rate [then [/ 1.0e0 $r]] [else $r]]]
+                        [and [< $k 1.3e0] [<= $k [cast $br :float]]]]]]]]]]]
+
+# refusals for one cited match
+[?def match-refusals scope=private ($cat-id::string $m $text::string $now::int)
+  [?let [= $id [$field $m "id" ""]]
+        [= $own [= $cat-id "own-bound"]]
+        [= $interp [= $cat-id "language-interpreted"]]
+        [= $st [$field $m "status" ""]]
+        # superseded rows enter no count; on a card before cx-private#2056 a superseded read is
+        # verdict=tracked with no why= — under a met match that is the only kind there can be
+        [= $xs [?to-array [?for [in $x [$kids $m "measure"]]
+                 [= $v [$field $x "verdict" ""]]
+                 [where [not [or [= $v "superseded"] [= [$field $x "superseded" ""] "yes"]
+                                 [and [$member $v NM-WORDS] [$member $st MET-WORDS] [= [$field $x "why" ""] ""] [!= [$field $x "provenance" ""] "pending"]]]]]
+                 [yield $x]]]]
+        [= $logs [$cites-cell-log $text]]
+        [= $grace [< $now GRACE_END]]
+        [= $none [?if [$empty $xs] [then ([$cat ("match '", $id, "': no measure left after the superseded ones")])] [else ()]]]
+        [= $allb [and [= $st "behind"] [not [$empty $xs]]
+                      [$empty [?to-array [?for [in $x $xs] [where [not [or [$member [$field $x "verdict" ""] MET-WORDS] [$b-row $m $x]]]] [yield $x]]]]]]
+        [= $mst [?if [or [$member $st MET-WORDS] $allb] [then ()] [else ([$cat ("match '", $id, "': reads ", $st, ", not ahead or parity")])]]]
+        [= $per [?to-array [?for [in $x $xs]
+                  [= $row [$field $x "row" ""]]
+                  # a row the provenance rule made tracked (why="no provenance") is graded on what
+                  # it claimed (was=) and on the provenance rule below
+                  [= $np [and [$member [$field $x "verdict" ""] NM-WORDS] [= [$field $x "why" ""] "no provenance"]]]
+                  [= $v [?if $np [then [$field $x "was" ""]] [else [$field $x "verdict" ""]]]]
+                  [= $cmd [$field $x "command" [$field $m "command" ""]]]
+                  [= $where [$cat ("match '", $id, "' row '", $row, "'")]]
+                  [in $why ([?if [or [$member $v MET-WORDS] [and [not $np] [$b-row $m $x]]] [then ""] [else [$cat ($where, ": reads ", $v, ", not ahead or parity")]]],
+                            [?if [and $interp [or [$strings:contains [$field $m "cx" ""] "compiler on"] [$strings:contains $row "compiler on"]]]
+                              [then [$cat ($where, ": a compiler-on read in language-interpreted (the bar is CX_NATIVE=0)")]] [else ""]],
+                            [?if [and $interp [not [= $cmd ""]] [not [$strings:contains $cmd "CX_NATIVE=0"]]]
+                              [then [$cat ($where, ": command= does not set CX_NATIVE=0")]] [else ""]],
+                            [?if [and [not $np] [$has-prov $m $x $own]] [then ""]
+                              [else [?if [and $grace $logs] [then ""]
+                                [else [?if $grace
+                                  [then [$cat ($where, ": no provenance (cx-sha kit box command runs", [?if $own [then ""] [else " ref-version"]], ") and the issue cites no cell log")]]
+                                  [else [$cat ($where, ": no provenance (cx-sha kit box command runs", [?if $own [then ""] [else " ref-version"]], ") — the 48-h cell-log grace ended Thu 11-19 09:20 ET")]]]]]]])]
+                  [where [not [= $why ""]]]
+                  [yield $why]]]]
+    [?to-array [?for [in $l ($mst, $none, $per)] [in $y $l] [yield $y]]]]]
+
+[?def now-stamp scope=private impure ()
+  [?let [= $o [$arg-after "--now" ""]]
+        [= $s [?if [= $o ""] [then [$strings:trim [$string [$process:run ("date", "-u", "+%Y%m%d%H%M")]@stdout]]]
+                [else [?reduce ("-", "T", ":", " ") [using [?fn ($a $p) [$strings:replace $a $p ""]]] [init $o]]]]]
+    [$strings:to-int $s]]]
+
+[?def issue-text scope=private impure ($repo::string $n::string)
+  [?let [= $f [$arg-after "--issue-text" ""]]
+    [?if [not [= $f ""]]
+      [then [?if [$io:is-file $f] [then [$io:read-file $f]] [else [$fault [$cat ("no issue text at ", $f)]]]]]
+      [else [?let [= $r [?fallback [$process:run ("gh", "issue", "view", $n, "-R", [$cat ("cx-home/", $repo)], "--json", "body,comments",
+                                                  "--jq", ".body, .comments[].body") timeout-ms=120000]
+                          [recover-with [$fault "cannot run gh"]]]]
+              [?if [= [$string $r@exit-code] "0"] [then [$string $r@stdout]]
+                [else [$fault [$cat ("gh issue view ", $repo, "#", $n, " failed: ", [$strings:trim [$string $r@stderr]])]]]]]]]]]
+
+# LEVER-AT-CLOSE helpers
+[?def is-perf scope=private pure ($labels::string)
+  [> [$count [?to-array [?for [in $l [$strings:split $labels ","]] [where [$strings:contains [$strings:lower [$strings:trim $l]] "performance"]] [yield 1]]]] 0]]
+# MEASURED-CLOSE (cx-private#2114 done-when 1): an issue closes on a measured bar when a label names performance or
+# native (bucket:performance*, perf, bucket:native) or a line of its text reads 'BAR READ: (measured) ...' — unless its
+# bar read is marked 'BAR READ: (pass/fail) ...' (a test-held bar on a performance-labelled issue); such a close
+# needs a current card row (not superseded, under a match not retired) that cites its read: read=<the BAR READ comment
+# url or the log path> on the row or its match. A pass/fail bar (soundness, feature) keeps the BAR READ line as its bar.
+[?def is-measured scope=private pure ($labels::string $raw::string)
+  [and [not [$strings:contains $raw "BAR READ: (pass/fail)"]]
+       [or [> [$count [?to-array [?for [in $l [$strings:split $labels ","]]
+                                   [= $t [$strings:lower [$strings:trim $l]]]
+                                   [where [or [$strings:contains $t "performance"] [= $t "perf"] [= $t "bucket:native"]]] [yield 1]]]] 0]
+           [$strings:contains $raw "BAR READ: (measured)"]]]]
+[?def read-rows scope=private ($m)
+  [?to-array [?for [in $x [$kids $m "measure"]]
+    [= $v [$field $x "verdict" ""]]
+    [where [not [or [= $v "superseded"] [= [$field $x "superseded" ""] "yes"]]]]
+    [where [not [= [$strings:trim [$field $x "read" [$field $m "read" ""]]] ""]]]
+    [yield $x]]]]
+[?def lever-lines scope=private pure ($raw::string)
+  [?to-array [?for [in $l [$strings:split-lines $raw]]
+    [= $t [$strings:lower [$strings:trim $l]]]
+    [where [and [$strings:starts-with $t "lever:"] [$strings:contains $t "gain"] [$strings:contains $t "cost"]]]
+    [yield [$strings:trim $l]]]]]
+[?def issue-labels scope=private impure ($repo::string $n::string)
+  [?let [= $o [$arg-after "--labels" "-"]]
+    [?if [not [= $o "-"]] [then $o]
+      [else [?if [not [= [$arg-after "--issue-text" ""] ""]] [then ""]
+        [else [?let [= $r [?fallback [$process:run ("gh", "issue", "view", $n, "-R", [$cat ("cx-home/", $repo)], "--json", "labels",
+                                                    "--jq", "[.labels[].name] | join(\",\")") timeout-ms=120000]
+                            [recover-with [$fault "cannot run gh"]]]]
+                [?if [= [$string $r@exit-code] "0"] [then [$strings:trim [$string $r@stdout]]]
+                  [else [$fault [$cat ("gh issue view ", $repo, "#", $n, " --json labels failed: ", [$strings:trim [$string $r@stderr]])]]]]]]]]]]]
+
+[?def check scope=private impure ($issue::string)
+  [?let [= $parts [$strings:split $issue "#"]]
+        [= $_p [?if [= [$count $parts] 2] [then true] [else [$fault [$cat ("ISSUE must be <repo>#<n>, got '", $issue, "'")]]]]]
+        [= $repo [?let [= $r [$nth $parts 1]] [= $rs [$strings:split $r "/"]] [$nth $rs [$count $rs]]]]
+        [= $n [$nth $parts 2]]
+        [= $label [$cat ($repo, "#", $n)]]
+        [= $card-path [$arg-after "--card" CARD]]
+        [= $_c [?if [$io:is-file $card-path] [then true] [else [$fault [$cat ("no report card at ", $card-path)]]]]]
+        [= $doc [$cx:parse [$io:read-file $card-path]]]
+        [= $raw [$issue-text $repo $n]]
+        [= $cfile [$arg-after "--comment" ""]]
+        [= $draft [?if [= $cfile ""] [then ""] [else [?if [$io:is-file $cfile] [then [$io:read-file $cfile]] [else [$fault [$cat ("no closing comment at ", $cfile)]]]]]]]
+        [= $text [$norm $raw]]
+        [= $labels [$issue-labels $repo $n]]
+        [= $lever-ref [?if [and [$is-perf $labels] [$empty [$lever-lines [$cat ($raw, "\n", $draft)]]]]
+                        [then ([$cat ("a performance close (labels ", $labels, ") needs a 'lever:' line in its closing comment — the top remaining lever, its gain and cost ",
+                                      "('lever: <what>; gain <N>x; cost <hours>h'; LEVERS-1 (1)); post it or pass the draft with --comment <file>")])]
+                        [else ()]]]
+        [= $now [$now-stamp]]
+        [= $bar-read [$strings:contains [$cat ($raw, "\n", $draft)] "BAR READ:"]]
+        [= $cited [?to-array [?for [in $c [?to-array $doc//category]] [in $m [$kids $c "match"]]
+                    [= $bar-of [$field $m "bar-of" ""]]
+                    # a retired match (retired=<ruling id>, RULED: CDM-91) is cited for no issue; nor is a
+                    # match-level superseded=yes or a match in category tracked-history (CC-2056-SCOPE (a))
+                    [where [= [$strings:trim [$field $m "retired" ""]] ""]]
+                    [where [not [= [$strings:trim [$field $m "superseded" ""]] "yes"]]]
+                    [where [not [= [$field $c "id" ""] "tracked-history"]]]
+                    [where [?if [= $bar-of ""]
+                             [then [or [$cites-issue [$field $m "evidence" ""] $repo $n] [$names-id $text [$field $m "id" ""]]]]
+                             [else [$cites-issue $bar-of $repo $n]]]]
+                    [yield {cat: [$field $c "id" ""], m: $m}]]]]
+        [= $nobar-ref [?if [and [$empty $cited] [not $bar-read]]
+                        [then ([$cat ("it cites no report-card row and its text carries no 'BAR READ: <the read quoted, with its log path>' line — ",
+                                      "no bar is read (CLOSE RULE, cx tower round 70 (c); EXCEPTIONS 85 / 87): post the done-when read, or pass the drafted closing comment with --comment <file>")])]
+                        [else ()]]]
+        [= $nread [$count [?to-array [?for [in $p $cited] [in $x [$read-rows $p.m]] [yield 1]]]]]
+        [= $meas-ref [?if [and [$is-measured $labels [$cat ($raw, "\n", $draft)]] [= $nread 0]]
+                       [then ([$cat ("a measured bar (", [?if [= $labels ""] [then "its BAR READ is marked (measured)"] [else [$cat ("labels ", $labels)]]],
+                                     ") with no current card row citing its read — add the row to docs-src/site/report-card.cxd from the issue's own posted read ",
+                                     "(cx-sha box command runs, and read=<the BAR READ comment url or log path>) in the same step as the close (cx-private#2114)")])]
+                       [else ()]]]
+        [= $refs [?to-array [?for [in $l ([?to-array [?for [in $p $cited] [in $y [$match-refusals $p.cat $p.m $text $now]] [yield $y]]], $lever-ref, $nobar-ref, $meas-ref)] [in $y $l] [yield $y]]]]
+        [= $ids [$strings:join [?to-array [?for [in $p $cited] [yield [$field $p.m "id" ""]]]] " "]]
+    [?if [$empty $refs]
+      [then [?do [$say [$cat ("close-check: ", $label, " OK", [?if [$empty $cited] [then " (cites no report-card row; its BAR READ line is the bar)"] [else [$cat (" (", $ids, ")")]]])]]
+                 [$env:exit 0]]]
+      [else [?do [?to-array [?for [in $y $refs] [yield [$say [$cat ("close-check: ", $label, " REFUSED — ", $y)]]]]]
+                 [$cry [$cat ("close-check: ", $label, ": ", [$string [$count $refs]], " refusal(s); the issue stays open")]]
+                 [$env:exit 2]]]]]]
+
+# ── self-test ────────────────────────────────────────────────────────────────
+[?def case scope=private impure ($want::string $issue::string $txt::string $now::string) [$case-l $want $issue $txt $now ""]]
+# case-l: the same with the issue's labels (--labels, comma-separated; "" = none given)
+[?def case-l scope=private impure ($want::string $issue::string $txt::string $now::string $labels::string)
+  [?let [= $d "scripts/close_check_fixtures"]
+        [= $lb [?if [= $labels ""] [then ()] [else ("--labels", $labels)]]]
+        [= $r [$process:run ([$env:executable-path], "--allow-all", "scripts/close_check.cx", $issue,
+                             "--card", [$cat ($d, "/card.cxd")], "--issue-text", [$cat ($d, "/", $txt)], "--now", $now, [?splice $lb]) timeout-ms=60000]]
+        [= $got [$string $r@exit-code]]
+        [= $out [$strings:trim [$string $r@stdout]]]
+    [?if [= $got $want]
+      [then [?let [= $_s [$say [$cat ("  ok  rc ", $got, "  ", $txt, " at ", $now, ": ", [$first [$strings:split-lines [?if [= $out ""] [then "-"] [else $out]]]])]]] 0]]
+      [else [?let [= $_s [$say [$cat ("  BAD rc ", $got, " (want ", $want, ")  ", $txt, " at ", $now, ": ", $out, " ", [$strings:trim [$string $r@stderr]])]]] 1]]]]]
+
+# ruling-pin: a ruling that moves a match's bar to another issue is pinned on the real card — the
+# match <id> carries bar-of=<want>, so close-check cites it for <want> alone (RULING (OPERATOR)
+# PIVOTS-NATIVE-1 05:15 ET 11-25: https://github.com/cx-home/cx-core-code/issues/163 closes on its
+# interpreted column; pivots-native is https://github.com/cx-home/cx-core-code/issues/273's bar).
+[?def ruling-pin scope=private impure ($id::string $want::string $why::string)
+  [?let [= $doc [$cx:parse [$io:read-file CARD]]]
+        [= $got [?to-array [?for [in $c [?to-array $doc//category]] [in $m [$kids $c "match"]]
+                  [where [= [$field $m "id" ""] $id]]
+                  [yield [$field $m "bar-of" ""]]]]]
+        [= $ok [and [= [$count $got] 1] [= [$first $got] $want]]]
+    [?if $ok
+      [then [?let [= $_s [$say [$cat ("  ok  card match ", $id, " bar-of=", $want, " (", $why, ")")]]] 0]]
+      [else [?let [= $_s [$say [$cat ("  BAD card match ", $id, " bar-of is not ", $want, " (", $why, "; ", [$string [$count $got]], " match(es) with that id)")]]] 1]]]]]
+
+[?def self-test scope=private impure ()
+  [?let [= $bad [+ [$case "2" "cx-fixture#1" "issue-tracked.txt" "2026-11-17T15:00"]
+                   [$case "0" "cx-fixture#2" "issue-met.txt" "2026-11-20T15:00"]
+                   [$case "0" "cx-fixture#3" "issue-pending-log.txt" "2026-11-17T15:00"]
+                   [$case "2" "cx-fixture#3" "issue-pending-log.txt" "2026-11-19T14:20"]
+                   [$case "2" "cx-fixture#4" "issue-nolog.txt" "2026-11-17T15:00"]
+                   [$case "2" "cx-fixture#5" "issue-compiler-on.txt" "2026-11-17T15:00"]
+                   [$case "0" "cx-fixture#6" "issue-nolog.txt" "2026-11-17T15:00"]
+                   [$case "0" "cx-fixture#7" "issue-met.txt" "2026-11-20T15:00"]
+                   [$case "0" "cx-fixture#8" "issue-words.txt" "2026-11-20T15:00"]
+                   [$case "2" "cx-fixture#10" "issue-words.txt" "2026-11-20T15:00"]
+                   [$case "0" "cx-fixture#11" "issue-bar-of.txt" "2026-11-20T15:00"]
+                   [$case "2" "cx-fixture#12" "issue-bar-of.txt" "2026-11-20T15:00"]
+                   [$case-l "2" "cx-fixture#2" "issue-met.txt" "2026-11-21T15:00" "bucket:performance-interpreted,soundness"]
+                   [$case-l "0" "cx-fixture#2" "issue-met-lever.txt" "2026-11-21T15:00" "bucket:performance-interpreted"]
+                   [$case-l "2" "cx-fixture#2" "issue-met-prose-lever.txt" "2026-11-21T15:00" "bucket:performance-native"]
+                   [$case-l "0" "cx-fixture#2" "issue-met.txt" "2026-11-21T15:00" "bucket:feature"]
+                   [$case "0" "cx-fixture#13" "issue-retired.txt" "2026-11-21T22:30"]
+                   [$case "0" "cx-fixture#14" "issue-superseded.txt" "2026-11-25T10:30"]
+                   [$case "0" "cx-fixture#15" "issue-grade-b.txt" "2026-11-26T12:00"]
+                   [$case "2" "cx-fixture#16" "issue-grade-b.txt" "2026-11-26T12:00"]
+                   [$case "2" "cx-fixture#17" "issue-grade-b.txt" "2026-11-26T12:00"]
+                   [$case "0" "cx-fixture#18" "issue-word-prose.txt" "2026-11-28T16:00"]
+                   [$case "2" "cx-fixture#19" "issue-word-row.txt" "2026-11-28T16:00"]
+                   [$case "2" "cx-fixture#20" "issue-no-bar.txt" "2026-11-28T21:00"]
+                   # cx-private#2114: a measured close needs a current card row citing its read (read=)
+                   [$case-l "2" "cx-fixture#21" "issue-measured-nocard.txt" "2026-12-04T05:00" "bucket:performance-native"]
+                   [$case-l "0" "cx-fixture#21" "issue-measured-nocard.txt" "2026-12-04T05:00" "bucket:soundness"]
+                   [$case-l "2" "cx-fixture#22" "issue-measured-noread.txt" "2026-12-04T05:00" "bucket:performance"]
+                   [$case "2" "cx-fixture#23" "issue-measured-marked.txt" "2026-12-04T05:00"]
+                   [$case-l "0" "cx-fixture#24" "issue-perf-passfail.txt" "2026-12-04T05:00" "bucket:performance-native"]
+                   [$ruling-pin "pivots-native" "cx-core-code#273" "RULING (OPERATOR) PIVOTS-NATIVE-1 05:15 ET 11-25"]
+                   # cx-private#2114: a same-run table brought onto the card is the read of ITS OWN issue — #2114's text
+                   # names these ids, so without bar-of close-check graded their numbers against #2114 (14 refusals, 12-04)
+                   [$ruling-pin "t270-h2o-native-same-run" "cx-core-code#270" "cx-private#2114 done-when 3: the #270 table is #270's read"]
+                   [$ruling-pin "t2037-store-w1w2-rocksdb-same-run" "cx-private#2037" "cx-private#2114 done-when 3: the #2037 table is #2037's read"]]]
+    [?if [= $bad 0]
+      [then [?do [$say "close-check --self-test OK — 32/32 fixture cases"] [$env:exit 0]]]
+      [else [?do [$cry [$cat ("close-check --self-test: ", [$string $bad], " of 32 fixture cases wrong")]] [$env:exit 1]]]]]]
+
+[?def main impure ()
+  [?if [$has-flag "--self-test"] [then [$self-test]]
+    [else [?let [= $i [$issue-arg]]
+            [?if [= $i ""] [then [$fault "usage: make close-check ISSUE=<repo>#<n>"]] [else [$check $i]]]]]]]
+
+[$main]

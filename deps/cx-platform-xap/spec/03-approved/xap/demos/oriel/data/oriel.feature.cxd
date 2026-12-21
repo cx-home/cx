@@ -1,0 +1,409 @@
+[; spec/03-approved/xap/demos/oriel/data/oriel.feature.cxd — ORIEL, the storefront domain.
+
+   THIS IS THE DECLARATION EVERYTHING ON SCREEN COMES OUT OF. There is no view
+   code anywhere in this campaign; a department page, a product card, a basket
+   line, a checkout step and an order confirmation are all projections of what
+   is written here. If the store shows something this document does not
+   declare, that is a bug in the store.
+
+   WHY IT LOOKS LIKE THIS. W6's domain was three nouns and one write verb, and
+   the projection of it was a back-office order-entry desk — correctly
+   rendered and not a shop. `design/787/w8/README.md` §1 has the diagnosis.
+   The specific things this domain has that W6's did not, each because the
+   store needs it and not because more is better:
+
+     a DEPARTMENT and CATEGORY hierarchy   so browsing has a shape and every
+                                           location has a URL (P0-78)
+     ATTRIBUTES as a repeating sub-noun    so facets DERIVE from declarations
+                                           instead of being hard-coded, and so
+                                           the facet SET differs by category
+     VARIANTS                              because a variant is a SKU, and a
+                                           SKU is a URL (P0-87)
+     art, rating, review count, promise    because a product card that cannot
+                                           carry them is a catalogue row
+     a BASKET whose lines are session      the architectural ruling, §11
+     state, not service state
+     SUBSCRIBE                             the second intent shape: recurring,
+                                           with an interval the customer names
+     RETURN and CANCEL                     because a store that cannot take
+                                           something back is not showable
+
+   THE MONEY CARRIER. Every amount is `decimal` and rides a string carrier all
+   the way to the renderer, which formats it (P0-65). Nothing here is a float
+   and nothing here is pre-formatted: a tree carrying "$46.00" has done the
+   renderer's job in the wrong place and cannot be re-localised. ]
+
+[feature name=oriel version="1"
+ [summary 'ORIEL — a store. Six departments of invented goods, a basket, a checkout, and what happens after the sale.']
+
+ [keys
+  [key name=sku          via=sku]
+  [key name=order-id     via=id]
+  [key name=slug         via=slug]]
+
+ [nouns
+
+  [; ── browsing ──────────────────────────────────────────────────────────── ]
+
+  [noun name=department
+   [summary 'A top-level part of the store.']
+   [field name=slug  type=text label='Department' doc='the department identifier, and its URL']
+   [field name=name  type=text]
+   [field name=brand type=text doc='the house brand this department carries']
+   [field name=blurb type=text doc='one line about what is in here']
+   [field name=count type=int  label='Products' doc='how many products the department holds']]
+
+  [noun name=category
+   [summary 'A part of a department. Categories are where facets live, because what varies is different in each one.']
+   [field name=slug       type=text label='Category' doc='the category identifier, and the last step of its URL']
+   [field name=name       type=text]
+   [field name=department type=text doc='the department it belongs to']
+   [field name=blurb      type=text]
+   [field name=count      type=int  label='Products']
+   [; THE FACET SET IS DECLARED, PER CATEGORY. This is the whole reason the
+      attribute model is a repeating sub-noun rather than a wide flat schema:
+      cookware facets on material and capacity, headphones facet on whether
+      they are wireless and how long the battery lasts, and a store where
+      every product carried the same five attributes would prove nothing
+      about whether facets can be derived at all. ]
+   [field name=facets     type=text repeats=true label='Facets' doc='which attribute names narrow this category']
+   [field name=sorts      type=text repeats=true doc='the orderings offered here']]
+
+  [noun name=attribute
+   [summary 'One declared property of a product. The unit of faceting.']
+   [field name=name  type=text doc='the attribute key — what a facet narrows on']
+   [field name=label type=text doc='what a customer calls it']
+   [field name=value type=text]
+   [field name=unit  type=text doc='cm, g, hours, — blank when the value is not a measurement']]
+
+  [; ── what is for sale ──────────────────────────────────────────────────── ]
+
+  [noun name=product
+   [summary 'Something ORIEL sells.']
+   [field name=sku         type=text    label='Item code' doc='the catalogue identifier, and the product URL']
+   [field name=name        type=text    label='Product']
+   [field name=brand       type=text]
+   [field name=department  type=text]
+   [field name=category    type=text]
+   [field name=price       type=decimal label='Price'  doc='what one costs, before any subscription discount']
+   [field name=currency    type=text    doc='the currency the price is in']
+   [field name=rating      type=decimal label='Rating' doc='the mean of the reviews, out of five — DERIVED (#865): the catalogue seeds it and the rating deriver (actor deriver:rating) re-records it from the approved reviews; no verb writes it']
+   [field name=reviews     type=int     label='Reviews' doc='how many people have said something']
+   [field name=stock       type=int     label='In stock' doc='units available to promise right now']
+   [field name=promise     type=text    label='Delivery' doc='what the customer is told about arrival']
+   [field name=blurb       type=text    label='About this' doc='what it is, in one sentence']
+   [field name=art         type=text    doc='the served path of the depiction']
+   [field name=alt         type=text    doc='how the depiction is described to someone who cannot see it']
+   [field name=subscribable type=text   doc='whether this product can be delivered on a repeating schedule']
+   [field name=attrs       type=attribute repeats=true label='Specifications']
+   [field name=variants    type=variant   repeats=true label='Options']]
+
+  [noun name=variant
+   [summary 'One buyable configuration of a product. A variant is a SKU, and a SKU is a URL.']
+   [field name=sku    type=text    label='Item code']
+   [field name=label  type=text    label='Option']
+   [field name=axis   type=text    doc='what varies — colour, size, capacity']
+   [field name=price  type=decimal]
+   [field name=stock  type=int]]
+
+  [noun name=review
+   [summary 'What a customer said about a product.']
+   [field name=id       type=text]
+   [field name=sku      type=text]
+   [field name=author   type=text    label='By']
+   [field name=rating   type=decimal label='Rating']
+   [field name=title    type=text    label='Headline']
+   [field name=body     type=text    label='Review']
+   [field name=posted   type=text    label='Posted']]
+
+  [; ── the basket. SESSION state, not service state (spec §11). ───────────── ]
+
+  [noun name=basket-line
+   [summary 'One product in one basket, at a quantity the customer chose.']
+   [field name=sku   type=text]
+   [field name=name  type=text    label='Product']
+   [field name=art   type=text]
+   [field name=alt   type=text]
+   [field name=price type=decimal label='Each']
+   [field name=qty   type=int     label='Quantity']
+   [field name=total type=decimal label='Line total']]
+
+  [noun name=basket
+   [summary 'What one visitor has decided to buy, so far.']
+   [field name=count    type=int     label='Items']
+   [field name=subtotal type=decimal label='Subtotal']
+   [field name=lines    type=basket-line repeats=true]]
+
+  [; ── checkout ──────────────────────────────────────────────────────────── ]
+
+  [noun name=address
+   [summary 'Where the order is going.']
+   [field name=name     type=text label='Full name'    doc='who should be on the parcel']
+   [field name=line1    type=text label='Address']
+   [field name=line2    type=text label='Address line 2' doc='flat, unit, or building — leave blank if there is none']
+   [field name=city     type=text label='Town or city']
+   [field name=region   type=text label='County or state']
+   [field name=postcode type=text label='Postcode']
+   [field name=country  type=text label='Country']]
+
+  [noun name=shipping-option
+   [summary 'A way of getting the order there, and what it costs.']
+   [field name=code    type=text    label='Method']
+   [field name=label   type=text]
+   [field name=promise type=text    label='Arrives']
+   [field name=price   type=decimal label='Cost']]
+
+  [noun name=payment-method
+   [summary 'How the order is paid for. A LABEL and nothing else — this store takes no card details and holds none.']
+   [field name=code  type=text label='Payment']
+   [field name=label type=text]]
+
+  [; ── after the sale ────────────────────────────────────────────────────── ]
+
+  [noun name=order-line
+   [field name=sku   type=text]
+   [field name=name  type=text    label='Product']
+   [field name=qty   type=int     label='Quantity']
+   [field name=price type=decimal label='Each']
+   [field name=total type=decimal label='Line total']]
+
+  [noun name=order
+   [summary 'A placed order, and everything on it.']
+   [field name=id        type=text    label='Order']
+   [field name=placed    type=text    label='Placed']
+   [field name=status    type=text    label='Status']
+   [field name=ship-to   type=text    label='Delivering to']
+   [field name=shipping  type=text    label='Shipping']
+   [field name=promise   type=text    label='Arrives']
+   [field name=payment   type=text    label='Paid with']
+   [field name=subtotal  type=decimal label='Subtotal']
+   [field name=postage   type=decimal label='Shipping']
+   [field name=total     type=decimal label='Total']
+   [field name=lines     type=order-line repeats=true]]
+
+  [noun name=subscription
+   [summary 'A repeating delivery the customer set up. The second intent shape.']
+   [field name=id       type=text    label='Subscription']
+   [field name=sku      type=text]
+   [field name=name     type=text    label='Product']
+   [field name=interval type=text    label='Every'    doc='how often it arrives']
+   [field name=qty      type=int     label='Quantity']
+   [field name=next     type=text    label='Next delivery']
+   [field name=price    type=decimal label='Each delivery']
+   [field name=status   type=text    label='Status']]
+
+  [noun name=return-request
+   [summary 'A customer sending something back.']
+   [field name=id       type=text label='Return']
+   [field name=order-id type=text label='Order']
+   [field name=sku      type=text]
+   [field name=name     type=text label='Product']
+   [field name=qty      type=int  label='Quantity']
+   [field name=reason   type=text label='Reason' doc='why it is coming back — this is what the store learns from']
+   [field name=status   type=text label='Status']]]
+
+ [verbs
+
+  [; ── the basket. Every one of these is an INTENT emitted from inside a
+     collection item (P0-56) — from a product card, from a basket line — which
+     is the thing W6/W7 could not do and the reason they read as a desk. ]
+
+  [verb name=add-to-basket effect=act scope=session consequence=reversible
+   [summary 'Put this in the basket.']
+   [intent [do :add-to-basket [sku] [qty]]]
+   [writes basket]]
+
+  [verb name=set-quantity effect=act scope=session consequence=reversible
+   [summary 'Change how many of this you want.']
+   [intent [do :set-quantity [sku] [qty]]]
+   [writes basket]]
+
+  [verb name=remove-line effect=act scope=session consequence=reversible
+   [summary 'Take this out of the basket.']
+   [intent [do :remove-line [sku]]]
+   [writes basket]]
+
+  [verb name=empty-basket effect=act scope=session consequence=reversible
+   [summary 'Start the basket again.']
+   [intent [do :empty-basket]]
+   [writes basket]]
+
+  [; ── checkout. Four steps, each one a URL, each earlier one editable
+     (P0-57 / P0-89). The step verbs write session state; only place-order
+     commits an order. ]
+
+  [verb name=set-address effect=act scope=session consequence=reversible
+   [summary 'Say where the order should go.']
+   [intent [do :set-address [name] [line1] [line2] [city] [region] [postcode] [country]]]
+   [writes address]]
+
+  [verb name=choose-shipping effect=act scope=session consequence=reversible
+   [summary 'Choose how quickly it should arrive.']
+   [intent [do :choose-shipping [code]]]
+   [writes shipping-option]]
+
+  [verb name=choose-payment effect=act scope=session consequence=reversible
+   [summary 'Choose how to pay. ORIEL takes no card details and stores none.']
+   [intent [do :choose-payment [code]]]
+   [writes payment-method]]
+
+  [verb name=place-order effect=act scope=shared consequence=reversible
+   [summary 'Place the order. This is the commit, and it is the point of no return the review step exists to precede.']
+   [intent [do :place-order]]
+   [writes order]]
+
+  [; ── after the sale ─────────────────────────────────────────────────────── ]
+
+  [verb name=cancel-order effect=act scope=shared consequence=reversible
+   [summary 'Cancel an order that has not shipped yet.']
+   [intent [do :cancel-order [id]]]
+   [writes order]]
+
+  [verb name=request-return effect=act scope=shared consequence=reversible
+   [summary 'Send something back.']
+   [intent [do :request-return [order-id] [sku] [qty] [reason]]]
+   [writes return-request]]
+
+  [verb name=write-review effect=act scope=shared consequence=reversible
+   [summary 'Say what you thought of it.']
+   [intent [do :write-review [sku] [rating] [title] [body]]]
+   [writes review]]
+
+  [; ── the recurring intent. A SECOND INTENT SHAPE, and the reason coffee is
+     in the domain: nobody subscribes to a sauté pan, so a subscription verb
+     declared over cookware would be a verb nobody could motivate. Its
+     parameters are the customer's own words — how often, how many, starting
+     when — rather than the system's. ]
+
+  [verb name=subscribe effect=act scope=shared consequence=reversible
+   [summary 'Have this delivered again and again, on a schedule you choose.']
+   [intent [do :subscribe [sku] [interval] [qty] [starts]]]
+   [writes subscription]]
+
+  [verb name=change-subscription effect=act scope=shared consequence=reversible
+   [summary 'Change how often it arrives, or how much.']
+   [intent [do :change-subscription [id] [interval] [qty]]]
+   [writes subscription]]
+
+  [verb name=cancel-subscription effect=act scope=shared consequence=reversible
+   [summary 'Stop a repeating delivery.']
+   [intent [do :cancel-subscription [id]]]
+   [writes subscription]]
+
+  [; ── the observe side. These commit nothing and journal nothing; they are
+     what the browse routes read. ]
+
+  [verb name=browse-department effect=observe
+   [intent [do :browse-department [slug]]]
+   [reads product]]
+  [verb name=browse-category effect=observe
+   [intent [do :browse-category [slug]]]
+   [reads product]]
+  [verb name=search effect=observe
+   [summary 'Find something by name, brand, or what it is made of.']
+   [intent [do :search [q]]]
+   [reads product]]
+  [verb name=read-product effect=observe
+   [intent [do :read-product [sku]]]
+   [reads product]]
+  [verb name=read-basket effect=observe
+   [intent [do :read-basket]]
+   [reads basket]]
+  [verb name=list-orders effect=observe
+   [intent [do :list-orders]]
+   [reads order]]
+  [verb name=list-subscriptions effect=observe
+   [intent [do :list-subscriptions]]
+   [reads subscription]]
+  [verb name=list-returns effect=observe
+   [intent [do :list-returns]]
+   [reads return-request]]]
+
+ [rules
+  [; §4.4 (#867) — each rule DECLARES the nouns its sentence spans
+     (nouns=): the floor/ceiling edges, checked at compose. These write
+     down what the statements already say; none invents a constraint. ]
+  [rule name=quantity-at-least-one kind=validity nouns='basket-line'
+   [statement 'A basket line MUST carry a quantity of at least one; removing is a separate act.']]
+  [rule name=stock-not-exceeded kind=validity nouns='basket-line product'
+   [statement 'A basket line MUST NOT ask for more units than the product has in stock.']]
+  [rule name=basket-not-empty kind=validity nouns='order basket'
+   [statement 'An order MUST carry at least one line — an empty basket cannot be checked out.']]
+  [rule name=address-before-shipping kind=ordering verb=oriel/choose-shipping after=oriel/set-address
+   [statement 'A shipping method can only be chosen once there is somewhere to ship to.']]
+  [rule name=review-before-commit kind=validity nouns='order address shipping-option payment-method'
+   [statement 'An order MUST NOT be placed until an address, a shipping method and a payment method have all been chosen.']]
+  [rule name=cancel-before-dispatch kind=validity nouns='order'
+   [statement 'An order MUST NOT be cancelled once it has been dispatched.']]
+  [rule name=return-what-was-bought kind=validity nouns='return-request order product'
+   [statement 'A return MUST name a product that was on the order it cites, at no more than the quantity ordered.']]
+  [rule name=subscribe-subscribable kind=validity nouns='subscription product'
+   [statement 'A subscription MUST name a product the store is willing to deliver repeatedly.']]
+  [rule name=price-as-rendered kind=validity nouns='basket-line product'
+   [statement 'An add-to-basket MUST carry the price the customer was shown; a price that has changed since is refused and the change is stated.']]
+  [; the two bonds R8.11 names that had no written rule — both ENFORCED by
+     the service today (an unknown sku refuses review; every product renders
+     under its declared department/category), declared now so the graph can
+     see what the implementation already holds. ]
+  [rule name=review-cites-product kind=validity nouns='review product'
+   [statement 'A review MUST cite a product the store sells.']]
+  [rule name=product-in-taxonomy kind=validity nouns='product category department'
+   [statement 'A product MUST belong to a category and a department the catalogue declares.']]]
+
+ [governance
+  [grant verb=add-to-basket    to=visitor]
+  [grant verb=set-quantity     to=visitor]
+  [grant verb=remove-line      to=visitor]
+  [grant verb=empty-basket     to=visitor]
+  [grant verb=set-address      to=visitor]
+  [grant verb=choose-shipping  to=visitor]
+  [grant verb=choose-payment   to=visitor]
+  [grant verb=place-order      to=visitor]
+  [grant verb=cancel-order     to=customer]
+  [grant verb=request-return   to=customer]
+  [grant verb=write-review     to=customer]
+  [grant verb=subscribe        to=customer]
+  [grant verb=change-subscription to=customer]
+  [grant verb=cancel-subscription to=customer]]
+
+ [requirements
+  [requirement kind=functional as=visitor traces=browse-category
+   [want 'to narrow a department down to the few things I might actually buy']
+   [so 'a thousand products is a store rather than a list']
+   [acceptance 'a category page offers facets derived from that category own declared facet set, each with a count']
+   [acceptance 'every facet selection, sort and page is a URL I can share and reopen']]
+
+  [requirement kind=functional as=visitor traces=add-to-basket
+   [want 'to add something to my basket from the grid, without opening it first']
+   [so 'buying three things is three clicks and not three page loads']
+   [acceptance 'every product card carries a working add control that posts that card own item code']
+   [acceptance 'the basket badge updates without the page reloading']]
+
+  [requirement kind=functional as=visitor traces=set-quantity
+   [want 'to change my mind about how many, in the basket, without retyping anything']
+   [so 'I am not punished for reconsidering']
+   [acceptance 'a quantity control at its lower bound is disabled rather than absent']
+   [acceptance 'the subtotal changes with the quantity, in the same response']]
+
+  [requirement kind=functional as=visitor traces=place-order
+   [want 'to see everything I am committing to before I commit to it, and to go back and fix any part of it']
+   [so 'the point of no return is one I chose to cross']
+   [acceptance 'every completed checkout step is reachable and editable from the step indicator']
+   [acceptance 'the review step restates items, quantities, prices, address, shipping and total']]
+
+  [requirement kind=functional as=customer traces=subscribe
+   [want 'coffee to keep arriving without me remembering to order it']
+   [so 'I stop running out']
+   [acceptance 'the subscription form asks how often, how many, and when to start — in those words']
+   [acceptance 'a subscription can be changed or stopped from the account, and stopping it confirms first']]
+
+  [requirement kind=functional as=customer traces=request-return
+   [want 'to send something back and be told what happens next']
+   [so 'buying the wrong size is recoverable']
+   [acceptance 'a return names an order, a product and a reason, and appears in the return list with a status']]
+
+  [requirement kind=nonfunctional as=visitor
+   [want 'to shop using only the keyboard']
+   [so 'the store works for me at all']
+   [acceptance 'every action, facet, page link, variant and quantity control is reachable and activatable without a pointer']
+   [acceptance 'the terminal face renders the same store, which is the mechanical proof of the above']]]]

@@ -1,0 +1,192 @@
+[; scripts/cli_order/order.cx COV_CLI OUT WORK GAME COV_KIT [KIT_OUT [TRAIN]] — writes the cli's link order (cx-core-code#145; `make cli-order`
+   runs it). COV_CLI is the cli built with func-level sanitizer coverage and scripts/cli_order/order_cov.c (each
+   function's first entry appended to $CX_ORDER_OUT as an address less the slide); COV_KIT is the link kit built with the
+   same coverage. The training: `cx --version`, a program importing array, env, io, process and strings, and
+   bench/game's fannkuch-redux (GAME = that directory) at 10 under the run-time native tier, once with an empty cache
+   (the native library builds during the run) and twice warm, under the same HOME, so they load the library the cold
+   run cached (cx-private#2063: a HOME of their own was an empty cache, a second cold run); then a built program — the floor, `[?def f () 0]`, built
+   `cx build --native` from COV_KIT (strip a no-op, so atos names OUT's functions; its fill compiled with the same
+   coverage, CX_BUILD_FILL_CFLAGS, so the fills OUT enters first are named too) and run as cli_umbrella_test runs it.
+   OUT gets the functions entered, first entry first, one Mach-O symbol a line ("_name") — ld64's -order_file input: the
+   code a run touches lies on few 16 KB pages instead of spread over the whole 27 MB of __TEXT (6.2 MB of it was
+   resident for `cx --version`). The cli's runs come first; then the functions the built program enters and the cli's
+   runs never do (the payload read, the binary program parse, the ring fills, the grants: ~75 of them, cx-private#1934 /
+   cx-private#2063), since the kit carries this order and `cx build` links every OUT in it. A function no run entered
+   keeps the compiler's place, after the ordered ones. cli_umbrella_test's test_cx_build_native_order_names_out_s_own_start
+   reads the kit's copy; cli_order_trainer_test reads a fresh one.
+   KIT_OUT (a sixth argument; WORK/kit.order without it) gets the kit's own order
+   (https://github.com/cx-home/cx-private/issues/2052): the functions built programs enter, first entry first — the
+   floor, then a program that writes lines and seven of the game's programs, each built `cx build --native` from COV_KIT
+   and run (programs that import modules and run native code) — and after them the cli's. `cx build` links every OUT in
+   the kit's order, and in the cli's a built program's functions lie between the ones only the cli enters (the parser's
+   later rules, the native generator, the interpreter's tiers), across the order's whole 1.9 MB: fasta's built program
+   entered 678 functions, 0.97 MB of code, on 116 pages of 16 KB (5,840 KB resident at 1,000 letters; 4,944 with its
+   own functions first). The floor alone was packed already (3,712 KB against 3,680).
+   The kit's order begins with what the training cannot see a built program enter: what the cli's runs enter before
+   main (before-main) and the table lookups and the exit (always-syms); a built program's native helpers of the kit
+   are listed with its other functions (unit-sym).
+   TRAIN (a seventh argument; GAME without it; `make cli-order` passes scripts/cli_order/train) holds the programs the
+   kit's order is trained on (https://github.com/cx-home/cx-core-code/issues/268): cx-examples' benchmarks as the game
+   runs them (benchmarks/<name>/run.cx and <name>.cx at cx-examples d518323b7), the programs the bar's table builds.
+   bench/game's copies are older and enter other functions: the graded n-body's OUT entered the fused comprehension
+   path (_code__eval_for_comp_fused, the planar clause placement), which an order trained on bench/game's never named,
+   ~30 code pages past the ordered front. k-nucleotide and regex-redux read a fasta on stdin: the trainer writes one
+   (the cli runs TRAIN's fasta at 1000) and builds and runs both on it (in-runs). bench/game still feeds the cli's
+   runs (fannkuch-redux under the native tier, the interpreted runs). reverse-complement, the table's tenth program,
+   is an in-run too: cx-examples main's port (c66036c) streams stdin a chunk at a time — a [?loop] over read-bytes,
+   a def that calls itself a chunk and answers a map, string slices, joins and writes on an open handle — and its
+   built program entered 156 pages of code with the run-time native tier off where n-body's entered 89 with it on,
+   never trained; mandelbrot and spectral-norm are c66036c's copies too. ]
+[?lib 'cx-stdlib/process' as=p]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[; the place of a built program's function in the kit's order: by the programs that enter it (share.cx) ]
+[?lib './share.cx' as=sh]
+
+[?def envof ($home $raw) {HOME: $home, XDG_CACHE_HOME: [?str "{$home}/cache"], PATH: "/usr/bin:/bin", CX_ORDER_OUT: $raw}]
+
+[; the interpreted runs (https://github.com/cx-home/cx-examples/issues/249): the run-time native tier off (CX_NATIVE=0),
+   its output to /dev/null (mandelbrot writes a bitmap, no text for a capture), so the functions the interpreter's own tiers enter and a native run never does (the compiled tree's loops,
+   comprehensions and folds, the compact tier, the [par] map's workers, the float and bytes builtins) are in the order
+   too — after the native runs' functions, whose places do not move. Before, the training ran fannkuch-redux under the
+   native tier only, and an interpreted mandelbrot kept 4.4 MB of the cli's code resident, a 16 KB page a function. ]
+[?def envof-interp ($home $raw) {HOME: $home, XDG_CACHE_HOME: [?str "{$home}/cache"], PATH: "/usr/bin:/bin", CX_ORDER_OUT: $raw, CX_NATIVE: "0"}]
+[?def interp-runs () ("fannkuch-redux.run.cx 8", "mandelbrot.run.cx 200", "spectral-norm.run.cx 100", "binary-trees.run.cx 10", "n-body.run.cx 1000", "fasta.run.cx 1000", "pi-digits.run.cx 100")]
+
+[; the connector's graded path (https://github.com/cx-home/cx-core-code/issues/456): TRAIN's connector-path.run.cx,
+   run right after the imports program and before the game's, so the functions a connector session enters lie
+   together near the front and not at the places the game's runs give them (a graded s50 kept 3,536 K more code than
+   its raw twin, a 16 KB page for a function or two). Run once with its entries thrown away, to fill the cache the
+   way a second run meets it (images, kept bodies, kept values), then once more, recorded: the warm run's functions,
+   not the cold parse's. A cli without cx-platform/connector (a core tree's own) trains without it and says so. ]
+[?def conn-env ($home $raw $db) {HOME: $home, XDG_CACHE_HOME: [?str "{$home}/cache"], PATH: "/usr/bin:/bin", CX_ORDER_OUT: $raw, CX_NATIVE: "0", DB_URL: [?str "sqlite://{$db}"]}]
+[?def conn-runs impure ($cli $work $train $raw)
+  [?let [= $home [?str "{$work}/conn"]] [= $db [?str "{$work}/conn/orders.db"]]
+        [= $z0 [$p:run ("mkdir", "-p", [?str "{$home}/cache"])]]
+        [= $z1 [$io:write-file [?str "{$work}/has-connector.cx"] "[?lib 'cx-platform/connector' as=c]\n[?do 0 0]\n"]]
+        [= $has [$p:run ($cli, "--allow-all", "has-connector.cx") cwd=$work env=[$conn-env $home [?str "{$work}/conn-discard.txt"] $db] capture=:both]]
+    [?if [or [not [$io:exists [?str "{$train}/connector-path.run.cx"]]] [not [= $has@exit-code 0]]]
+      [then [$io:write-file "/dev/stdout" "cli-order: no connector-path.run.cx in the training or no cx-platform/connector in this cli; the connector's path is not trained\n"]]
+      [else [?let [= $c0 [$check "connector-path cold" [$p:run ($cli, "--allow-all", "connector-path.run.cx", $db) cwd=$train env=[$conn-env $home [?str "{$work}/conn-discard.txt"] $db] capture=:both timeout-ms=1800000]]]
+                  [= $c1 [$check "connector-path warm" [$p:run ($cli, "--allow-all", "connector-path.run.cx", $db) cwd=$train env=[$conn-env $home $raw $db] capture=:both timeout-ms=1800000]]]
+              [$io:write-file "/dev/stdout" "cli-order: the connector's path trained (warm run recorded)\n"]]]]]]
+
+[; a failed run names its exit code, whether it timed out or was signaled, and both streams (cx-private#2063: a
+   cold fannkuch-redux run failed with an empty stderr and nothing else to read) ]
+[?def check impure ($what $r)
+  [?if [= $r@exit-code 0] [then 0]
+    [else [?let [= $z [$io:write-file "/dev/stderr" [?str "cli-order: {$what} failed: exit-code {$r@exit-code} timed-out {$r@timed-out} signal {$r@signal}\n--- stderr\n{[$string $r@stderr]}\n--- stdout\n{[$string $r@stdout]}\n"]]] [$env:exit 1]]]]]
+
+[; the symbol of one atos line ("name (in cx) + 24" / "name (in cx) (file.c:12)"); "" for an address atos could not name ]
+[?def sym-of ($line)
+  [?let [= $w [$str:split-whitespace [$str:trim $line]]]
+    [?if [or [= [$count $w] 0] [$str:starts-with [$nth $w 1] "0x"]] [then ""] [else [$nth $w 1]]]]]
+
+[; the functions a coverage binary entered: $raw's first-entry addresses (less the slide), named by atos against $bin,
+   first entry first; $what names the run in a failure ]
+[?def syms-of impure ($bin $raw $addrs $what)
+  [?let [= $seen [$distinct [?to-array [?for [in $l [$str:split-lines [$io:read-file $raw]]] [where [> [$str:length [$str:trim $l]] 0]] [yield [?str "0x{[$str:trim $l]}"]]]]]]
+        [= $aj [$str:join $seen "\n"]]
+        [= $z [$io:write-file $addrs [?str "{$aj}\n"]]]
+        [= $at [$p:run ("atos", "-o", $bin, "-l", "0x100000000", "-f", $addrs) capture=:both]]
+        [= $c [$check [?str "atos ({$what})"] $at]]
+    [$distinct [?to-array [?for [in $l [$str:split-lines [$string $at@stdout]]] [= $s [$sym-of $l]] [where [> [$str:length $s] 0]] [yield [?str "_{$s}"]]]]]]]
+
+[; the built programs the kit's order is trained on after the floor and the lines program: the game's programs that
+   take no input, at sizes that end in a moment; each imports modules and runs native code. The first two run their
+   linked native code only; the built programs of the other five also enter the native generator at run time (49-58 of
+   its functions each, box-2 11-28), so they come last and the generator's functions lie after what every built program
+   enters ]
+[?def in-runs () ("k-nucleotide.run.cx 0", "regex-redux.run.cx 0", "reverse-complement.run.cx 0")]
+[?def out-runs () ("n-body.run.cx 1000", "pi-digits.run.cx 100", "fasta.run.cx 1000", "spectral-norm.run.cx 100", "binary-trees.run.cx 10", "mandelbrot.run.cx 200", "fannkuch-redux.run.cx 8")]
+
+[; a program that writes lines from native code through a handle it opens (the game's fasta here folds its output into
+   one string): a module of its own beside it (lines-lib.cx: text and tuple constants, a table's running sums zipped
+   to its letters, a seeded draw of the first row past a random value, a fold that hands each line to a step), the io
+   module's open, write-string and close as a built program reaches them. Trained first after the floor: its built
+   program runs linked native code only ]
+[?def lines-lib () "[?lib 'cx-stdlib/strings' as=str]\n[?lib 'cx-stdlib/io' as=io]\n[?const text [$concat 'abcdefghijklmnopqrstuvwxyz' 'ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789']]\n[?const table (('a', 0.5e0), ('b', 0.25e0), ('c', 0.25e0))]\n[?const im 139968]\n[?def cumulative ($table)\n  [?to-sequence [?zip [?drop 1 [?scan $table [using [?fn ($sum $row) [+ $sum [$nth $row 2]]]] [init 0.0e0]]]\n                      [?for [in $row $table] [yield [$nth $row 1]]]]]]\n[?def drawn ($step $acc $n $seed)\n  [?let [= $rows [$cumulative $table]]\n    [?reduce [$range 1 $n] [using [?fn ($state $i)\n      [?let [= $s [% [+ [* $state.seed 3877] 29573] $im]] [= $r [/ [cast $s :float] [cast $im :float]]]\n        {acc: [$step $state.acc [$concat [$str:slice $text 1 [+ 1 [% $i 60]]] [$first [?for [in ($p, $letter) $rows] [where [> $p $r]] [take 1] [yield $letter]]] \"\\n\"]], seed: $s}]]]\n      [init {acc: $acc, seed: $seed}]]]]\n[?def write scope=public impure ($path $n)\n  [?let [= $out [$io:open $path \"w\"]]\n    [?do [$drawn [?fn ($_ $line) [$io:write-string $out $line]] null $n 42]\n         [$io:close $out]]]]\n"]
+[?def lines-program () "[?lib './lines-lib.cx' as=l]\n[?lib 'cx-stdlib/env' as=env]\n[?lib 'cx-stdlib/strings' as=str]\n[?do [$l:write \"/dev/stdout\" [$str:to-int [$nth [$env:argv] 2]]] [$env:exit 0]]\n"]
+
+[; the functions the built program of $name (in $dir) enters when run with $arg and $in on its stdin (/dev/null for
+   a program that reads none): built `cx build --native` from the coverage kit ($benv), run with its output dropped;
+   its own native functions (_cxn_…, one program's) are not listed ]
+[?def out-syms impure ($cli $dir $ow $benv $name $arg $in)
+  [?let [= $bin [?str "{$ow}/{$name}.out"]] [= $raw [?str "{$ow}/{$name}.raw"]]
+        [= $c1 [$check [?str "cx build --native {$name} (from the coverage kit)"] [$p:run ("/bin/sh", "-c", "exec \"$0\" build --native --allow-all \"$1\" -o \"$2\" -- \"$3\" < \"$4\"", $cli, $name, $bin, $arg, $in) cwd=$dir env=$benv capture=:both timeout-ms=1800000]]]
+        [= $c2 [$check [?str "the OUT of {$name}"] [$p:run ("/usr/bin/env", "-i", [?str "HOME={$ow}/home"], "PATH=", [?str "CX_ORDER_OUT={$raw}"], "/bin/sh", "-c", "exec \"$0\" \"$1\" < \"$2\" > /dev/null", $bin, $arg, $in) cwd=$dir capture=:both timeout-ms=1800000]]]
+    [?to-array [?for [in $s [$syms-of $bin $raw [?str "{$ow}/{$name}.addrs"] [?str "the OUT of {$name}"]]] [where [not [$unit-sym $s]]] [yield $s]]]]]
+
+[; a built program's own native functions are named _cxn_ and 16 hex digits (one program's: never listed). The
+   kit's helpers a built program enters to run them (_cxn_chunks_init, …) are every built program's and are listed:
+   dropped with the units, they kept the place of the cli's later runs — a page of their own, a function each ]
+[?def unit-sym ($s) [and [$str:starts-with $s "_cxn_"] [= [$str:length $s] 21]]]
+
+[; what every built program enters and the training cannot see (https://github.com/cx-home/cx-private/issues/2052):
+   the lookups its own table object defines (cx build compiles that object without the coverage; the kit's copies,
+   which the cli enters, are dropped at the link) and the exit, which the coverage's own report runs ahead of.
+   Listed in the kit's order right after what runs before main ]
+[?def always-syms () ("_cxn_aot_lookup", "_cxn_aot_seeds", "_cxn_aot_recs", "_builtin___v_exit")]
+
+[; the sort path (https://github.com/cx-home/cx-core-code/issues/410, bar 2): the functions one [$arr-sort] enters
+   and no training run does — the entry, a key for each item, the stable index sort, the collection probe, the
+   numeric and string keys, the result array. ~5 KB of code; at the compiler's place they lay on 7 pages of 16 KB
+   across 6 MB of __text, and the first sort in a process (audit's query) made 96-112 KB of code resident against a
+   bar of 64 KB. Listed last in OUT, as one group (out of the runs' places if a run enters one), so they share a page
+   or two; cli_order_interp_test reads the group in vcx/cli.order and here ]
+[?def sort-group () ("_code__arr_native_sort", "_code__similar_sort_keys", "_code__similar_sort_key_of", "_code__order_collection_items", "_code__similar_scalar_f64", "_code__similar_node_string", "_code__arr_native_rebuild")]
+[?def sort-set () [?reduce [$sort-group] [using [?fn ($a $s) [$map-put $a $s 1]]] [init {}]]]
+
+[; the functions of the cli's runs entered before main (the collector's constructor): a built program enters them
+   too, and its own coverage starts after them, so in the kit's order they kept the cli's place among the cli's
+   later runs — a page of their own in every built program. They come first in the kit's order ]
+[?def before-main ($syms)
+  [?let [= $at [?reduce [$range 1 [$count $syms]] [using [?fn ($acc $i) [?if [and [= $acc 0] [= [$nth $syms $i] "_main"]] [then $i] [else $acc]]]] [init 0]]]
+    [?to-array [?for [in $i [$range 1 [$count $syms]]] [where [< $i $at]] [yield [$nth $syms $i]]]]]]
+
+[?def main impure ()
+  [?let [= $argv [$env:argv]]
+        [= $cli [$nth $argv 2]] [= $out [$nth $argv 3]] [= $work [$nth $argv 4]] [= $game [$nth $argv 5]] [= $kit [$nth $argv 6]]
+        [= $raw [?str "{$work}/first-entries.txt"]] [= $ow [?str "{$work}/out"]] [= $oraw [?str "{$ow}/first-entries.txt"]]
+        [= $kout [?if [> [$count $argv] 6] [then [$nth $argv 7]] [else [?str "{$work}/kit.order"]]]]
+        [= $train [?if [> [$count $argv] 7] [then [$nth $argv 8]] [else $game]]]
+        [= $fa [?str "{$ow}/in.fa"]]
+        [= $z0 [$p:run ("rm", "-rf", $work)]]
+        [= $z1 [$p:run ("mkdir", "-p", [?str "{$work}/cold/cache"], [?str "{$ow}/home/cache"], [?str "{$ow}/bin"])]]
+        [= $z2 [$io:write-file [?str "{$work}/imports.cx"] "[?lib 'cx-stdlib/array' as=a]\n[?lib 'cx-stdlib/env' as=env]\n[?lib 'cx-stdlib/io' as=io]\n[?lib 'cx-stdlib/process' as=p]\n[?lib 'cx-stdlib/strings' as=str]\n[?do 0 0]\n"]]
+        [= $c1 [$check "cx --version" [$p:run ($cli, "--version") cwd=$work env=[$envof [?str "{$work}/cold"] $raw] capture=:both]]]
+        [= $c2 [$check "the imports program" [$p:run ($cli, "--allow-all", "imports.cx") cwd=$work env=[$envof [?str "{$work}/cold"] $raw] capture=:both]]]
+        [= $cc [$conn-runs $cli $work $train $raw]]
+        [= $c3 [$check "fannkuch-redux cold" [$p:run ($cli, "--allow-all", "fannkuch-redux.run.cx", "10") cwd=$game env=[$envof [?str "{$work}/cold"] $raw] capture=:both timeout-ms=1800000]]]
+        [= $c4 [$check "fannkuch-redux warm" [$p:run ($cli, "--allow-all", "fannkuch-redux.run.cx", "10") cwd=$game env=[$envof [?str "{$work}/cold"] $raw] capture=:both timeout-ms=1800000]]]
+        [= $c5 [$check "fannkuch-redux warm" [$p:run ($cli, "--allow-all", "fannkuch-redux.run.cx", "10") cwd=$game env=[$envof [?str "{$work}/cold"] $raw] capture=:both timeout-ms=1800000]]]
+        [= $c5i [?to-array [?for [in $run [$interp-runs]] [= $w [$str:split-whitespace $run]]
+                  [yield [$check [?str "{[$nth $w 1]} {[$nth $w 2]} interpreted"] [$p:run ("/bin/sh", "-c", "exec \"$0\" --allow-all \"$1\" \"$2\" > /dev/null", $cli, [$nth $w 1], [$nth $w 2]) cwd=$game env=[$envof-interp [?str "{$work}/cold"] $raw] capture=:both timeout-ms=1800000]]]]]]
+        [= $syms [$syms-of $cli $raw [?str "{$work}/addrs.txt"] "the cli's runs"]]
+        [= $z3 [$io:write-file [?str "{$ow}/floor.cx"] "[?def f () 0]\n"]]
+        [= $z4 [$io:write-file [?str "{$ow}/bin/strip"] "#!/bin/sh\nexit 0\n"]]
+        [= $z5 [$p:run ("chmod", "+x", [?str "{$ow}/bin/strip"])]]
+        [= $benv {HOME: [?str "{$ow}/home"], XDG_CACHE_HOME: [?str "{$ow}/home/cache"], PATH: [?str "{$ow}/bin:/usr/bin:/bin"], CX_NATIVE_KIT: $kit, CX_BUILD_FILL_CFLAGS: "-fsanitize-coverage=func,trace-pc-guard"}]
+        [= $c6 [$check "cx build --native (the floor, from the coverage kit)" [$p:run ($cli, "build", "--native", "--allow-read", "--allow-write", "floor.cx", "-o", "floor", "--") cwd=$ow env=$benv capture=:both timeout-ms=1800000]]]
+        [= $c7 [$check "the floor's OUT" [$p:run ("env", "-i", [?str "HOME={$ow}/home"], "PATH=", [?str "CX_ORDER_OUT={$oraw}"], [?str "{$ow}/floor"]) cwd=$ow capture=:both]]]
+        [= $osyms [$syms-of [?str "{$ow}/floor"] $oraw [?str "{$ow}/addrs.txt"] "the floor's OUT"]]
+        [= $gset [$sort-set]]
+        [= $all ([?splice [?to-array [?for [in $s [$distinct ([?splice $syms], [?splice $osyms])]] [where [not [$map-contains $gset $s]]] [yield $s]]]], [?splice [$sort-group]])]
+        [= $sj [$str:join $all "\n"]]
+        [= $z6 [$io:write-file $out [?str "{$sj}\n"]]]
+        [= $z7 [$io:write-file "/dev/stdout" [?str "cli-order: {[$count $syms]} symbols from the cli's runs, {[- [$count $all] [$count $syms]]} more from the floor's OUT ({[$count $osyms]} it entered) -> {$out}\n"]]]
+        [= $z8 [$io:write-file [?str "{$ow}/lines.cx"] [$lines-program]]]
+        [= $z8b [$io:write-file [?str "{$ow}/lines-lib.cx"] [$lines-lib]]]
+        [= $lsyms [$out-syms $cli $ow $ow $benv "lines.cx" "1000" "/dev/null"]]
+        [= $psyms [?to-array [?for [in $run [$out-runs]] [= $w [$str:split-whitespace $run]] [yield [$out-syms $cli $train $ow $benv [$nth $w 1] [$nth $w 2] "/dev/null"]]]]]
+        [= $c8 [$check "the stdin programs' fasta" [$p:run ("/bin/sh", "-c", "exec \"$0\" --allow-all fasta.run.cx 1000 > \"$1\"", $cli, $fa) cwd=$train env={HOME: [?str "{$work}/cold"], XDG_CACHE_HOME: [?str "{$work}/cold/cache"], PATH: "/usr/bin:/bin"} capture=:both timeout-ms=1800000]]]
+        [= $isyms [?to-array [?for [in $run [$in-runs]] [= $w [$str:split-whitespace $run]] [yield [$out-syms $cli $train $ow $benv [$nth $w 1] [$nth $w 2] $fa]]]]]
+        [= $own [$sh:by-share ($osyms, $lsyms, [?splice $psyms], [?splice $isyms])]]
+        [= $kall [$distinct ([?splice [$before-main $syms]], [?splice [$always-syms]], [?splice $own], [?splice $syms])]]
+        [= $kj [$str:join $kall "\n"]]
+        [= $z9 [$io:write-file $kout [?str "{$kj}\n"]]]
+        [= $z10 [$io:write-file "/dev/stdout" [?str "cli-order: the kit's order: {[$count $own]} symbols built programs enter ({[$count $osyms]} the floor's OUT, {[- [$count $own] [$count $osyms]]} more from {[+ [$count $psyms] [$count $isyms] 1]} programs with imports and native code), then {[- [$count $kall] [$count $own]]} of the cli's -> {$kout}\n"]]]
+    [$env:exit [?if [and [> [$count $syms] 0] [> [$count $all] [$count $syms]] [> [$count $own] [$count $osyms]]] [then 0] [else 1]]]]]
+
+[?do [$main] 0]

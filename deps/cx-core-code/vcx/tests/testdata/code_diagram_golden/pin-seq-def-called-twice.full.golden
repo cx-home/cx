@@ -1,0 +1,12 @@
+sequenceDiagram
+  participant INPUT
+  participant jobs
+  participant producer
+  participant OUTPUT
+  activate producer
+  producer ->>+ jobs : 1
+  deactivate producer
+  activate producer
+  producer ->> jobs : 1
+  deactivate producer
+  Note over INPUT : bind $ch

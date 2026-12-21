@@ -230,7 +230,11 @@ function probeBridgeForward(targets) {
     const host = document.getElementById('cxp-viz-tree');
     const part = host.querySelector('.cxp-viz-part[data-subject="source"]');
     const sec  = (part && part.querySelector('.cxp-viz-part-body')) || host;
-    const input = document.getElementById('cxp-input');
+    // The editor the reader is shown: a data-reading example (PLAY-2,
+    // e8c313d6c8) sits in the document editor #cxp-doc and #cxp-input is
+    // empty, exactly as playground.js's activeEditor() picks it.
+    const input = document.getElementById(
+      document.body.dataset.reading === 'data' ? 'cxp-doc' : 'cxp-input');
     const chips = [...sec.querySelectorAll('.cxt-attr-chip')];
     const res = [];
     for (const t of ${JSON.stringify(targets)}) {
@@ -263,7 +267,11 @@ function probeBridgeReverse(targets) {
     const host = document.getElementById('cxp-viz-tree');
     const part = host.querySelector('.cxp-viz-part[data-subject="source"]');
     const sec  = (part && part.querySelector('.cxp-viz-part-body')) || host;
-    const input = document.getElementById('cxp-input');
+    // The editor the reader is shown: a data-reading example (PLAY-2,
+    // e8c313d6c8) sits in the document editor #cxp-doc and #cxp-input is
+    // empty, exactly as playground.js's activeEditor() picks it.
+    const input = document.getElementById(
+      document.body.dataset.reading === 'data' ? 'cxp-doc' : 'cxp-input');
     const res = [];
     for (const t of ${JSON.stringify(targets)}) {
       let at = -1;

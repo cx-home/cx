@@ -1,0 +1,37 @@
+# real/mcp_real.cx — cx-platform/mcp's client over a REAL loopback
+# socket (formerly vcx/tests/mcp_real_test.v; RULED: RS-31, D64c).
+#
+# The pure layer (request shaping, response extraction, validate-args) is
+# graded by conformance/x/mcp.cxd. THIS grades the effectful transport end to
+# end: a server process answers a JSON-RPC tools/call with a canned result,
+# and a cx client process invokes the tool as a Runnable through
+# cx-platform/run. It fails against any synthetic body — there is no answer
+# without a real POST round trip — so it pins the composition, not a name.
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/mcp_real.cx
+[?lib './real/real_kit.cx' as=kit]
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/strings'   as=strings]
+
+[?def case-call-tool-round-trip impure ()
+  [?let [= $cx [$kit:cx]]
+        [= $port [$kit:port 21000]]
+        [= $dir [$kit:scratch 'mcp']]
+        [= $log [$kit:cat ($dir, '/server')]]
+        [= $url [$kit:cat ('http://127.0.0.1:', $port, '/mcp')]]
+        [= $srv [$kit:spawn ($cx, '--allow-net', 'real/progs/mcp_mock.cx', [$string $port]) $log]]
+        [= $bound [$kit:up $url 50]]
+        [= $out [?if $bound
+                  [then [$kit:client ($cx, [$kit:cat ('--allow-net=127.0.0.1:', $port)], 'real/progs/mcp_client.cx',
+                                      $url, 'get_weather', 'location', 'NYC') 6]]
+                  [else '']]]
+        [= $_s [$kit:stop $srv]]
+        [= $slog [$kit:log-of $log]]
+        [= $_r [?else [$io:remove-tree $dir] null]]
+    [$kit:verdict 'mcp: call-tool as a Runnable returns the canned tool result over a real socket'
+      ([$kit:expect $bound [$kit:cat ('the mock MCP server never bound 127.0.0.1:', $port, '; log: ', $slog)]],
+       [$kit:expect [or [not $bound] [$strings:contains $out '72F and sunny']]
+         [$kit:cat ('[$mcp:call-tool] as a Runnable did not return the canned tool result; got: ', $out, ' | server log: ', $slog)]])]]]
+
+[?let [= $_ [$kit:require-cx 'mcp-real']]
+  [$kit:report 'mcp-real' ([$case-call-tool-round-trip])]]

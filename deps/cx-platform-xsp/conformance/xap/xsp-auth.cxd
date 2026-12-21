@@ -1,0 +1,1251 @@
+[test-suite name=xsp-auth ring=2
+  [doc [#
+conformance fixtures for the XSP-AUTH handshake calculus
+(spec/03-approved/xap/xap_identity_model.md §4, fixture plan §9.8–§9.15 — the
+pure P0 lanes).
+
+   Every case is a standalone pure program: randomness is INJECTED as
+   fixed vectors (RFC 7748 §6.1 X25519 ephemerals; RFC 8032 Ed25519 TEST
+   seeds for the static identity keys), so the corpus runs offline and
+   deterministic — the marine/at-sea property asserted by construction.
+   Vectors:
+     initiator eph  priv 7707…2c2a  pub 8520…4e6a   (RFC 7748 alice)
+     responder eph  priv 5dab…e0eb  pub de9e…2b4f   (RFC 7748 bob)
+     initiator id   seed 9d61…7f60  pub d75a…511a   (RFC 8032 TEST 1)
+     responder id   seed 4ccd…a6fb  pub 3d40…660c   (RFC 8032 TEST 2)
+   DIDs are did:key over the Ed25519 pubs (offline resolution — did.md §2).
+
+   Error lanes assert the exact symbolic CXER-XSP-AUTH-* code (§4.10).
+   Failure is always fail-closed: the failing call yields the err value
+   and nothing attaches.
+#]]
+
+ [case id=xsp-auth-001-happy-mutual-phases level=core gate=enforced
+  [tags xsp-auth handshake mutual golden]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "tcps://helm.local/xsp"}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $m3 [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv, key: $i-seed,
+           attach: [attach [tenant "acme"] [session mirror] [client [channel tui]]]}]]
+  [= $m4 [$xsp-auth:confirm $m1 $m2 $m3 {eph-priv: $r-eph-priv,
+           session: [session id="s-1" [principal $i-did] [tenant "acme"]]}]]
+  [= $done [$xsp-auth:finish $m1 $m2 $m4 {eph-priv: $i-eph-priv}]]
+  [seq [$text $m1/@phase] [$text $m2/@phase] [$text $m3/@phase] [$text $m4/@phase]
+       [= $done/@responder $r-did]]]
+#]]
+  [out-text [#
+[seq 'hello' 'challenge' 'prove' 'confirm' true]
+#]]
+ ]
+
+ [case id=xsp-auth-002-established-session-propagates level=core gate=enforced
+  [tags xsp-auth handshake session attach]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "tcps://helm.local/xsp"}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $m3 [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv, key: $i-seed,
+           attach: [attach [tenant "acme"] [session mirror]]}]]
+  [= $m4 [$xsp-auth:confirm $m1 $m2 $m3 {eph-priv: $r-eph-priv,
+           session: [session id="s-42" [principal $i-did] [tenant "acme"]]}]]
+  [= $done [$xsp-auth:finish $m1 $m2 $m4 {eph-priv: $i-eph-priv}]]
+  [seq [$text $done/session/@id] [> [$length [$text $done/@chan-id]] 0]]]
+#]]
+  [out-text [#
+[seq 's-42' true]
+#]]
+ ]
+
+ [case id=xsp-auth-003-keys-equal-both-sides level=core gate=enforced
+  [tags xsp-auth keys hkdf symmetric]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $ki [$xsp-auth:keys $i-eph-priv $r-eph-pub $n-i $n-r]]
+  [= $kr [$xsp-auth:keys $r-eph-priv $i-eph-pub $n-i $n-r]]
+  [= [$text $ki] [$text $kr]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=xsp-auth-004-replay-m2-fails-sig level=core gate=enforced
+  [tags xsp-auth replay nonce sig]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $n-x [$bytes:from-hex "0303030303030303030303030303030303030303030303030303030303030303"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "tcps://helm.local/xsp"}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $m1-fresh [$xsp-auth:hello {did: $i-did, nonce: $n-x, eph: $i-eph-pub, endpoint: "tcps://helm.local/xsp"}]]
+  [$xsp-auth:prove $m1-fresh $m2 {eph-priv: $i-eph-priv, key: $i-seed,
+    attach: [attach [tenant "acme"] [session mirror]]}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-SIG
+#]]
+ ]
+
+ [case id=xsp-auth-005-wrong-key-fails-verify level=core gate=enforced
+  [tags xsp-auth sig wrong-key]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $t [$xsp-auth:transcript $m1 $m2]]
+  [; verify the genuine responder signature against the WRONG public key ]
+  [$xsp-auth:verify "responder" $t [$text [$first $m2/sig]] $i-pub]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=xsp-auth-006-role-reflection-rejected level=core gate=enforced
+  [tags xsp-auth sig reflection role]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $t [$xsp-auth:transcript $m1 $m2]]
+  [; a responder-role signature must NEVER verify under the initiator role
+     (role labels are inside the signed wrapper — §4.4) ]
+  [$xsp-auth:verify "initiator" $t [$text [$first $m2/sig]] $r-pub "zAAA"]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=xsp-auth-007-unknown-child-rejected level=core gate=enforced
+  [tags xsp-auth downgrade state extras]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+  [; hand-forged M2 smuggling an extra child — v1 rejects unknowns (§4.3) ]
+  [= $m2-evil [xsp-auth phase=challenge [version 1] [responder $r-did]
+    [nonce $n-r] [eph $r-eph-pub] [cb [$bytes:from-hex ""]] [sig "zAAA"] [evil 1]]]
+  [$xsp-auth:prove $m1 $m2-evil {eph-priv: $i-eph-priv,
+    attach: [attach [session mirror]]}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-STATE
+#]]
+ ]
+
+ [case id=xsp-auth-008-version-not-offered level=core gate=enforced
+  [tags xsp-auth downgrade version]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+  [; hand-forged M2 selecting a version the initiator never offered.
+     The §4.4a offer fields are present-and-well-formed so the VERSION
+     lane is what this case tests (a missing offer field is its own
+     refusal — see the downgrade family, cases 025-029). ]
+  [= $m2-v2 [xsp-auth phase=challenge [version 2]
+    [offer-profiles ""] [offer-features ""] [responder $r-did]
+    [nonce $n-r] [eph $r-eph-pub] [cb [$bytes:from-hex ""]] [sig "zAAA"]]]
+  [$xsp-auth:prove $m1 $m2-v2 {eph-priv: $i-eph-priv,
+    attach: [attach [session mirror]]}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-VERSION
+#]]
+ ]
+
+ [case id=xsp-auth-009-channel-binding-mismatch level=core gate=enforced
+  [tags xsp-auth channel-binding cb]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {nonce: $n-i, eph: $i-eph-pub, endpoint: "tcps://helm.local/xsp"}]]
+  [; responder bound to one channel view, initiator computed another ]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed,
+           cb: [$bytes:from-hex "aa"]}]]
+  [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv, cb: [$bytes:from-hex "bb"],
+    attach: [attach [session mirror]]}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-BINDING
+#]]
+ ]
+
+ [case id=xsp-auth-010-anonymous-accepted level=core gate=enforced
+  [tags xsp-auth anonymous floor]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $m3 [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv,
+           attach: [attach [session mirror]]}]]
+  [= $m4 [$xsp-auth:confirm $m1 $m2 $m3 {eph-priv: $r-eph-priv,
+           session: [session id="s-floor" [principal "did:key:dev-floor"]]}]]
+  [= $done [$xsp-auth:finish $m1 $m2 $m4 {eph-priv: $i-eph-priv}]]
+  [; the anonymous initiator still authenticated the RESPONDER (N-IDENT-2)
+     and the session is the deployment's floor principal (§4.7) ]
+  [seq [= $done/@responder $r-did] [$text $done/session/@id]]]
+#]]
+  [out-text [#
+[seq true 's-floor']
+#]]
+ ]
+
+ [case id=xsp-auth-011-anonymous-refused-require-mutual level=core gate=enforced
+  [tags xsp-auth anonymous policy require-mutual]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $m3 [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv,
+           attach: [attach [session mirror]]}]]
+  [$xsp-auth:confirm $m1 $m2 $m3 {eph-priv: $r-eph-priv, require-mutual: true}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-ANONYMOUS-REFUSED
+#]]
+ ]
+
+ [case id=xsp-auth-012-claimed-did-must-prove level=core gate=enforced
+  [tags xsp-auth n-ident-1 claim proof]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [; M1 claims a DID but no signing key is supplied — the calculus refuses to
+     build an unproven claim (N-IDENT-1: proof before principal) ]
+  [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv,
+    attach: [attach [session mirror]]}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-STATE
+#]]
+ ]
+
+ [case id=xsp-auth-013-initiator-tag-corrupt level=core gate=enforced
+  [tags xsp-auth confirm tag key-confirmation]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [; hand-forged M3 with a wrong key-confirmation tag ]
+  [= $m3-bad [xsp-auth phase=prove
+    [tag [$bytes:from-hex "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]]
+    [attach [session mirror]]]]
+  [$xsp-auth:confirm $m1 $m2 $m3-bad {eph-priv: $r-eph-priv}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-CONFIRM
+#]]
+ ]
+
+ [case id=xsp-auth-014-responder-tag-corrupt level=core gate=enforced
+  [tags xsp-auth finish tag key-confirmation]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [; §4.4a fields present-and-well-formed: the CONFIRM (key-confirmation)
+     lane is what this case tests, not the offer-field shape ]
+  [= $m4-bad [xsp-auth phase=confirm
+    [tag [$bytes:from-hex "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff"]]
+    [confirmed-profiles ""] [confirmed-features ""]
+    [session [session id="s-evil"]]]]
+  [$xsp-auth:finish $m1 $m2 $m4-bad {eph-priv: $i-eph-priv}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-CONFIRM
+#]]
+ ]
+
+ [case id=xsp-auth-015-proof-roundtrip level=core gate=enforced
+  [tags xsp-auth proof possession sse-post]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $ks [$xsp-auth:keys $i-eph-priv $r-eph-pub $n-i $n-r]]
+  [= $k [$first $ks/proof-i]]
+  [= $frame [$bytes:from-hex "deadbeefcafe"]]
+  [= $p [$xsp-auth:proof $k 7 $frame]]
+  [seq [$xsp-auth:proof-verify $k 7 $frame $p]
+       [$xsp-auth:proof-verify $k 8 $frame $p]
+       [$xsp-auth:proof-verify $k 7 [$bytes:from-hex "deadbeefcaff"] $p]]]
+#]]
+  [out-text [#
+[seq true false false]
+#]]
+ ]
+
+ [case id=xsp-auth-016-proof-counter-floor level=core gate=enforced
+  [tags xsp-auth proof counter]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$xsp-auth:proof [$bytes:from-hex "00"] 0 [$bytes:from-hex "aa"]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-STATE
+#]]
+ ]
+
+ [case id=xsp-auth-017-frame-roundtrip-transcript-stable level=core gate=enforced
+  [tags xsp-auth frame data-bin stream-0 lossless]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xsp' as=xsp]
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "tcps://helm.local/xsp"}]]
+  [; carry M1 as a real XSP v1 frame on stream 0 (§4.3), decode it back,
+     and run the handshake over the ROUND-TRIPPED element — the data-bin
+     losslessness the transcript signature depends on ]
+  [= $wire [$xsp:encode [frame type=request stream=0 principal=$i-did [payload $m1]]]]
+  [= $decoded [$xsp:decode $wire]]
+  [= $m1-rt [$first $decoded/payload/*]]
+  [= $m2 [$xsp-auth:challenge $m1-rt {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $m3 [$xsp-auth:prove $m1-rt $m2 {eph-priv: $i-eph-priv, key: $i-seed,
+           attach: [attach [session mirror]]}]]
+  [$text $m3/@phase]]
+#]]
+  [out-text [#
+prove
+#]]
+ ]
+
+ [case id=xsp-auth-018-degenerate-shared-secret level=core gate=enforced
+  [tags xsp-auth x25519 low-order rfc7748]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[; an all-zero peer point yields the degenerate shared secret — rejected ]
+[$xsp-auth:keys
+  [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]
+  [$bytes:from-hex "0000000000000000000000000000000000000000000000000000000000000000"]
+  [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]
+  [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-STATE
+#]]
+ ]
+
+ [case id=xsp-auth-019-anonymous-m3-with-sig-rejected level=core gate=enforced
+  [tags xsp-auth anonymous state sig]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $m3 [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv,
+           attach: [attach [session mirror]]}]]
+  [; graft a stray [sig] onto the anonymous M3 — an anonymous channel must
+     not carry a signature (§4.7) ]
+  [= $m3-evil [xsp-auth phase=prove [sig "zAAA"]
+    [tag [$first $m3/tag]] [attach [session mirror]]]]
+  [$xsp-auth:confirm $m1 $m2 $m3-evil {eph-priv: $r-eph-priv}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-STATE
+#]]
+ ]
+
+ [case id=xsp-auth-020-transcript-endpoint-signed level=core gate=enforced
+  [tags xsp-auth endpoint unknown-key-share binding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "tcps://helm.local/xsp"}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [; a hostile relay rewrites the dialed endpoint in M1 — the responder's
+     signature no longer verifies over the doctored transcript (§8.4) ]
+  [= $m1-doctored [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "tcps://evil.example/xsp"}]]
+  [$xsp-auth:prove $m1-doctored $m2 {eph-priv: $i-eph-priv, key: $i-seed,
+    attach: [attach [session mirror]]}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-SIG
+#]]
+ ]
+
+ [case id=xsp-auth-021-did-peer-mutual level=core gate=enforced
+  [tags xsp-auth did-peer numalgo-0 pairwise mutual]
+  [doc [#
+§1: a did:peer numalgo-0 pairwise DID completes the full mutual handshake by the
+same offline synthesis as did:key — the method flows through auth-* unchanged.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:peer-create $i-pub]]
+  [= $r-did [$did:peer-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $m3 [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv, key: $i-seed, attach: [attach [session mirror]]}]]
+  [= $m4 [$xsp-auth:confirm $m1 $m2 $m3 {eph-priv: $r-eph-priv}]]
+  [= $done [$xsp-auth:finish $m1 $m2 $m4 {eph-priv: $i-eph-priv}]]
+  [seq [$text [$did:method $i-did]] [= $done/@responder $r-did]]]
+#]]
+  [out-text [#
+[seq 'peer' true]
+#]]
+ ]
+
+ [case id=xsp-auth-022-rotate-continuity level=core gate=enforced
+  [tags xsp-auth rotate did-web continuity lifecycle]
+  [doc [#
+§6.3: the outgoing key signs the incoming DID bound to the prior channel id; the
+proof verifies against the old key and FAILS against the wrong key — the
+continuity that lets a live session survive a mid-session did:web rotation.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $old-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $old-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $new-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $old-did [$did:key-create $old-pub]]
+  [= $new-did [$did:key-create $new-pub]]
+  [= $rot [$xsp-auth:rotate $old-seed $new-did "840848621c3c2c92b7934fafc6e0adca"]]
+  [seq [$xsp-auth:rotate-verify $rot $old-did [$bytes:from-hex ""]]
+       [$xsp-auth:rotate-verify $rot $new-did [$bytes:from-hex ""]]]]
+#]]
+  [out-text [#
+[seq true false]
+#]]
+ ]
+
+ [case id=xsp-auth-023-rotate-tampered-chan level=core gate=enforced
+  [tags xsp-auth rotate continuity negative]
+  [doc [#
+§6.3: a rotation proof is bound to the prior channel id — verifying a proof
+whose channel binding was altered fails (the sig no longer covers it). Modeled
+by re-deriving a proof for a different prior-chan and checking the two proofs
+differ.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $old-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $old-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $new-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $new-did [$did:key-create $new-pub]]
+  [= $rot-a [$xsp-auth:rotate $old-seed $new-did "chan-A"]]
+  [= $rot-b [$xsp-auth:rotate $old-seed $new-did "chan-B"]]
+  [= [$text [$first $rot-a/sig]] [$text [$first $rot-b/sig]]]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=xsp-auth-024-initiator-frame-roundtrip level=core gate=enforced
+  [tags xsp-auth frame ast-bin sse-post initiator 1269]
+  [doc [#
+§4.12 (P2, issue #394): the INITIATOR consumes M2 and M4 off the wire —
+each rides an XSP v1 stream-0 frame. Until #1269 the payload was data-bin,
+whose object projection ATOMIZED the single-scalar handshake fields
+(version/nonce/eph/cb/sig/tag) into attributes, and this fixture pinned
+that auth-prove/auth-finish read the attr-form messages exactly as the
+fresh child-form ones. The payload is ast-bin now (RULED: 1269), so a
+decoded message is BYTE-IDENTICAL to the fresh one and there is only one
+form to read — the stronger property. The full handshake still runs with
+EVERY message wire round-tripped, finishing established with both sides
+deriving the same channel id.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xsp' as=xsp]
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "http://127.0.0.1:1"}]]
+  [= $w1 [$xsp:encode [frame type=request stream=0 [payload $m1]]]]
+  [= $d1 [$xsp:decode $w1]]
+  [= $m1-srv [$first $d1/payload/*]]
+  [= $m2 [$xsp-auth:challenge $m1-srv {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $w2 [$xsp:encode [frame type=reply stream=0 [payload $m2]]]]
+  [= $d2 [$xsp:decode $w2]]
+  [= $m2c [$first $d2/payload/*]]
+  [= $m3 [$xsp-auth:prove $m1 $m2c {eph-priv: $i-eph-priv, key: $i-seed,
+           attach: [attach [tenant "acme"] [session mirror]]}]]
+  [= $w3 [$xsp:encode [frame type=request stream=0 [payload $m3]]]]
+  [= $d3 [$xsp:decode $w3]]
+  [= $m3-srv [$first $d3/payload/*]]
+  [= $m4 [$xsp-auth:confirm $m1-srv $m2 $m3-srv {eph-priv: $r-eph-priv,
+           session: [session id="s-1"]}]]
+  [= $w4 [$xsp:encode [frame type=reply stream=0 [payload $m4]]]]
+  [= $d4 [$xsp:decode $w4]]
+  [= $m4c [$first $d4/payload/*]]
+  [= $done [$xsp-auth:finish $m1 $m2c $m4c {eph-priv: $i-eph-priv}]]
+  [; both sides derive the same channel id — and since #1269 the decoded M2
+     is the SAME SHAPE as the fresh one, so the read is the child axis on
+     both sides ]
+  [= $ks-c [$xsp-auth:keys $i-eph-priv $m2c/eph $n-i $m2c/nonce]]
+  [seq [$text $done/@responder]
+       [= [$text $done/@chan-id] [$bytes:to-hex [$first $ks-c/chan-id]]]]]
+#]]
+  [out-text [#
+[seq 'did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT' true]
+#]]
+ ]
+
+ [# ── 025-030: §4.4a vocabulary negotiation — the downgrade-strip family
+    (stream 4 / #676 L164; #718 item 1, the security item). Semantic
+    profile+feature OFFERS ride M1/M2 INSIDE the signed transcript; the
+    selection is COMPUTED as their intersection and M4 merely STATES it,
+    re-verified by the initiator. A MITM stripping a token therefore
+    breaks a signature or the M4 check — it can never silently narrow the
+    vocabulary. Landed with the xsp-auth/2/ → /3/ HKDF label bump: the
+    label generation is the version handle for what the transcript
+    covers, so a /2/ transcript is not replayable here. ─── #]
+
+ [case id=xsp-auth-025-offers-negotiated-intersection level=core gate=enforced
+  [tags xsp-auth negotiation offers confirmed intersection i5-stream4]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [; the client offers store+xap and four features (deliberately unsorted
+     on input — builders normalize to the canonical sorted set form);
+     the server offers store only, three features. The confirmed set is
+     the intersection, in canonical order. ]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "",
+           offer-profiles: "xap store", offer-features: "store-feed credit resume store-delta"}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed,
+           offer-profiles: "store", offer-features: "credit resume store-feed"}]]
+  [= $m3 [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv, key: $i-seed,
+           attach: [attach [tenant "acme"] [session mirror]]}]]
+  [= $m4 [$xsp-auth:confirm $m1 $m2 $m3 {eph-priv: $r-eph-priv,
+           session: [session id="s-1" [principal $i-did] [tenant "acme"]]}]]
+  [= $done [$xsp-auth:finish $m1 $m2 $m4 {eph-priv: $i-eph-priv}]]
+  [seq [$text $m1/offer-features]
+       [$text $m4/confirmed-profiles]
+       [$text $m4/confirmed-features]
+       [$text $done/confirmed/@features]]]
+#]]
+  [out-text [#
+[seq 'credit resume store-delta store-feed' 'store' 'credit resume store-feed' 'credit resume store-feed']
+#]]
+ ]
+
+ [case id=xsp-auth-026-stripped-offer-breaks-transcript level=core gate=enforced
+  [doc [#
+THE downgrade-strip case (#718 item 1). A MITM re-writes M2's offer set
+to drop `store-feed`, leaving the responder signature untouched. The
+offers are inside the transcript, so the signature no longer verifies
+and auth-prove aborts — the client never proceeds on a narrowed
+vocabulary. Pre-/3/ this attack was invisible: negotiation lived on the
+post-attach advert, outside every signature.
+#]]
+  [tags xsp-auth negotiation downgrade mitm security i5-stream4 issue-718]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "",
+           offer-profiles: "store", offer-features: "credit store-feed"}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed,
+           offer-profiles: "store", offer-features: "credit store-feed"}]]
+  [; the MITM: same message, same signature, `store-feed` stripped ]
+  [= $m2-stripped [xsp-auth phase=challenge [version 1]
+    [offer-profiles "store"] [offer-features "credit"]
+    [responder $r-did] [nonce $n-r] [eph $r-eph-pub]
+    [cb [$bytes:from-hex ""]] [sig [$text $m2/sig]]]]
+  [$xsp-auth:prove $m1 $m2-stripped {eph-priv: $i-eph-priv, key: $i-seed,
+    attach: [attach [session mirror]]}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-SIG
+#]]
+ ]
+
+ [case id=xsp-auth-027-forged-confirmed-set-refused level=core gate=enforced
+  [doc [#
+The second half of the property: a responder (or a MITM rewriting M4)
+cannot state a selection that is not the intersection. The initiator
+recomputes it from its own M1 and the received M2 and refuses on
+mismatch — so a server cannot quietly disable a feature the client
+believes it negotiated, and cannot claim one neither side offered.
+#]]
+  [tags xsp-auth negotiation downgrade confirmed forged security i5-stream4]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "",
+           offer-profiles: "store", offer-features: "credit store-feed"}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed,
+           offer-profiles: "store", offer-features: "credit store-feed"}]]
+  [= $m3 [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv, key: $i-seed,
+           attach: [attach [session mirror]]}]]
+  [= $m4 [$xsp-auth:confirm $m1 $m2 $m3 {eph-priv: $r-eph-priv, session: [session id="s-1"]}]]
+  [; the forgery: a real M4 (valid tag) with the feature set narrowed ]
+  [= $m4-forged [xsp-auth phase=confirm [tag [$first $m4/tag]]
+    [confirmed-profiles "store"] [confirmed-features "credit"]
+    [session [session id="s-1"]]]]
+  [$xsp-auth:finish $m1 $m2 $m4-forged {eph-priv: $i-eph-priv}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-STATE
+#]]
+ ]
+
+ [case id=xsp-auth-028-offers-required-from-v3 level=core gate=enforced
+  [doc [#
+A pre-/3/ peer's M1 (no offer fields at all) is REFUSED, not tolerated:
+silent tolerance would restore the very unsigned-vocabulary surface the
+bump closes. This is also the cross-generation replay guard on the
+message-shape side — the keyed tags already diverge by derivation.
+#]]
+  [tags xsp-auth negotiation version-handle required refuse i5-stream4]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [; a /2/-era M1: versions/nonce/eph/endpoint, no offer fields ]
+  [= $m1-v2 [xsp-auth phase=hello [versions 1]
+    [nonce $n-i] [eph $i-eph-pub] [endpoint ""]]]
+  [$xsp-auth:challenge $m1-v2 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-STATE
+#]]
+ ]
+
+ [case id=xsp-auth-029-offer-set-must-be-canonical level=core gate=enforced
+  [doc [#
+Token sets are canonical ON THE WIRE (sorted, duplicate-free): the
+transcript signs bytes, so two spellings of one set would be two
+different signed values — an aliasing surface. Builders normalize;
+validators refuse. Here a hand-forged M1 carries an unsorted set.
+#]]
+  [tags xsp-auth negotiation canonical sorted aliasing i5-stream4]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1-bad [xsp-auth phase=hello [versions 1]
+    [offer-profiles "store"] [offer-features "store-feed credit"]
+    [nonce $n-i] [eph $i-eph-pub] [endpoint ""]]]
+  [$xsp-auth:challenge $m1-bad {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+#]]
+  [out-err [#
+cx-err:CXER-XSP-AUTH-STATE
+#]]
+ ]
+
+ [case id=xsp-auth-030-offers-survive-frame-roundtrip level=core gate=enforced
+  [doc [#
+The offer fields are SINGLE-SCALAR so the signed bytes cannot move between
+the fresh and decoded forms. Until #1269 the data-bin payload ATOMIZED them
+into attributes and this fixture read them there; the payload is ast-bin now
+(RULED: 1269) and a decoded M1 is byte-identical to the fresh one, so the
+offer fields are read on the CHILD axis exactly as they were written. The
+full handshake runs with M1 wire round-tripped and the confirmed set is
+unchanged — which is the property this case is really about.
+#]]
+  [tags xsp-auth negotiation frame ast-bin lossless i5-stream4 1269]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xsp' as=xsp]
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "",
+           offer-profiles: "store", offer-features: "credit store-feed"}]]
+  [= $wire [$xsp:encode [frame type=request stream=0 [payload $m1]]]]
+  [= $decoded [$xsp:decode $wire]]
+  [= $m1-rt [$first $decoded/payload/*]]
+  [= $m2 [$xsp-auth:challenge $m1-rt {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed,
+           offer-profiles: "store", offer-features: "credit store-feed"}]]
+  [= $m3 [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv, key: $i-seed,
+           attach: [attach [session mirror]]}]]
+  [= $m4 [$xsp-auth:confirm $m1-rt $m2 $m3 {eph-priv: $r-eph-priv, session: [session id="s-1"]}]]
+  [= $done [$xsp-auth:finish $m1 $m2 $m4 {eph-priv: $i-eph-priv}]]
+  [seq [$text $m1-rt/offer-features] [$text $done/confirmed/@features]]]
+#]]
+  [out-text [#
+[seq 'credit store-feed' 'credit store-feed']
+#]]
+ ]
+
+ [case id=xsp-auth-031-v2-schedule-not-replayable level=core gate=enforced
+  [doc [#
+The label IS the version handle: bumping xsp-auth/2/ → /3/ re-keys the
+whole schedule, so a /2/-era artifact can never verify here. The three
+hex constants below are the ACTUAL /2/ values these exact vectors
+produced on the shipped pre-bump build (recorded 2026-08-06, commit
+c9cb2d41, M1 without offer fields — the closest /2/ transcript to this
+one); the /3/ run must disagree with every one of them. If this case
+ever fails, the key schedule stopped being label-partitioned.
+#]]
+  [tags xsp-auth negotiation label-bump replay key-schedule i5-stream4]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "tcps://helm.local/xsp"}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed}]]
+  [= $m3 [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv, key: $i-seed,
+           attach: [attach [tenant "acme"] [session mirror]]}]]
+  [= $m4 [$xsp-auth:confirm $m1 $m2 $m3 {eph-priv: $r-eph-priv,
+           session: [session id="s-1" [principal $i-did] [tenant "acme"]]}]]
+  [= $done [$xsp-auth:finish $m1 $m2 $m4 {eph-priv: $i-eph-priv}]]
+  [; the recorded /2/ values (tag_i, tag_r, chan-id) — inequality pins ]
+  [seq [not [= [$bytes:to-hex [$first $m3/tag]]
+              "af9520ff5ffbcea8f890c480c97196494b100a4c9a157f952d74eef63594fe56"]]
+       [not [= [$bytes:to-hex [$first $m4/tag]]
+              "29c84f43fe7360b3b09887091d5cdc1218ab9b75d0ce9fe5e71ecf67bf9e78d4"]]
+       [not [= [$text $done/@chan-id] "56fc3863b8b6dce55b60b13bc5eb7c38"]]]]
+#]]
+  [out-text [#
+[seq true true true]
+#]]
+ ]
+
+ [case id=xsp-auth-032-sole-store-attach-shorthand-survives level=core gate=enforced
+  [doc [#
+The sole-store shorthand's M3 carries an EMPTY [attach] (no [tenant]
+child) — the degenerate case of the W2 atomization rule: an empty
+element ATOMIZES to the attribute form (`attach=null`) across the
+data-bin frame round trip, so the prove validation and the attach-xsp
+session reader MUST read the field child-OR-attr. Measured 2026-08-08:
+a child-only read refused the only M3 an anonymous sole-mount client
+can send (`M3 missing [attach]`) — the shorthand had NO live consumer
+until the S6 pushdown client exercised it. This case wire-round-trips
+M3 and requires the handshake to complete.
+#]]
+  [tags xsp-auth attach sole-store atomization frame data-bin i5-stream4 s6]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xsp' as=xsp]
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did [$did:key-create $r-pub]]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "",
+           offer-profiles: "store", offer-features: "credit store-journal"}]]
+  [= $m2 [$xsp-auth:challenge $m1 {did: $r-did, nonce: $n-r, eph: $r-eph-pub, key: $r-seed,
+           offer-profiles: "store", offer-features: "credit store-journal"}]]
+  [= $m3 [$xsp-auth:prove $m1 $m2 {eph-priv: $i-eph-priv, key: $i-seed,
+           attach: [attach]}]]
+  [= $w3 [$xsp:encode [frame type=request stream=0 [payload $m3]]]]
+  [= $d3 [$xsp:decode $w3]]
+  [= $m3-rt [$first $d3/payload/*]]
+  [= $m4 [$xsp-auth:confirm $m1 $m2 $m3-rt {eph-priv: $r-eph-priv, session: [session id="s-1"]}]]
+  [= $done [$xsp-auth:finish $m1 $m2 $m4 {eph-priv: $i-eph-priv}]]
+  [seq [$text $m4/@phase] [$text $done/confirmed/@features]]]
+#]]
+  [out-text [#
+[seq 'confirm' 'credit store-journal']
+#]]
+ ]
+ [case id=xsp-auth-033-a-handle-held-key-signs-the-same-handshake level=core gate=enforced
+  [doc [#
+A deployment's identity key is held by HANDLE (RULED: XCO-3, XCO-5; SEC-1):
+cx-platform/secrets resolves it to a `[?secret]`-typed value alive for the
+one operation, and the operation here is the handshake signature. The
+signing half CONSUMES the secret where it signs (cxdm.md §12.3, Letter
+34.3: a key input is secret by default, and using a key is not a
+declassification), so `challenge` and `prove` given `key: [?secret …]`
+answer M2 and M3 byte-identical to the ones the plain seed answers, and no
+message carries the secret. The handshake completes over them.
+#]]
+  [tags xsp-auth challenge prove secret handle identity-key did-web xco]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-priv [$bytes:from-hex "5dab087e624a8a4b79e17f8b83800ee66f3bb1292618b6fd1c2f8b27ff88e0eb"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+  [= $n-r [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"]]
+  [= $i-did [$did:key-create $i-pub]]
+  [= $r-did "did:web:carrier.example"]
+  [= $m1 [$xsp-auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: "",
+           offer-profiles: "xap", offer-features: "flow"}]]
+  [= $c-opts {did: $r-did, nonce: $n-r, eph: $r-eph-pub, offer-profiles: "xap", offer-features: "flow"}]
+  [= $m2 [$xsp-auth:challenge $m1 [$map-put $c-opts "key" $r-seed]]]
+  [= $m2s [$xsp-auth:challenge $m1 [$map-put $c-opts "key" [?secret $r-seed]]]]
+  [= $p-opts {eph-priv: $i-eph-priv, responder-key: $r-pub, attach: [attach [tenant "acme"]]}]
+  [= $m3 [$xsp-auth:prove $m1 $m2 [$map-put $p-opts "key" $i-seed]]]
+  [= $m3s [$xsp-auth:prove $m1 $m2s [$map-put $p-opts "key" [?secret $i-seed]]]]
+  [= $m4 [$xsp-auth:confirm $m1 $m2s $m3s {eph-priv: $r-eph-priv, session: [session id="s-1" [principal $i-did]]}]]
+  [= $done [$xsp-auth:finish $m1 $m2s $m4 {eph-priv: $i-eph-priv}]]
+  [seq [= [$string [$first $m2/sig]] [$string [$first $m2s/sig]]] [= [$string [$first $m3/sig]] [$string [$first $m3s/sig]]]
+       [+ [$count $m2s//__cx_secret__] [$count $m3s//__cx_secret__]]
+       [$text $done/@responder] [$text $done/confirmed/@features]]]
+#]]
+  [out-text [#
+[seq true true 0 'did:web:carrier.example' 'flow']
+#]]
+ ]
+
+ [case id=xsp-auth-034-a-handle-held-seed-is-its-hex-spelling level=core gate=enforced
+  [doc [#
+A keystore holds a value as TEXT (secrets.md §2.1: `put` seals a string), so
+a handle-held Ed25519 seed is its 64-hex-digit spelling — the spelling a
+deployment's `seed-env=` already reads (xap_identity_model.md §4.12). The
+signing half consumes `[?secret '<64 hex digits>']` as the 32 bytes it
+spells: M2 and M3 are byte-identical to the plain seed's (RULED: XCO-3,
+XCO-5; SEC-1).
+#]]
+  [tags xsp-auth challenge prove secret handle identity-key hex xco]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/xsp-auth']
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/did' as=did]
+[?let
+  [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+  [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+  [= $r-eph-pub  [$bytes:from-hex "de9edb7d7b7dc1b4d35b61c2ece435373f8343c85b78674dadfc7e146f882b4f"]]
+  [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+  [= $i-pub  [$bytes:from-hex "d75a980182b10ab7d54bfed3c964073a0ee172f3daa62325af021a68f707511a"]]
+  [= $r-seed [$bytes:from-hex "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]
+  [= $r-pub  [$bytes:from-hex "3d4017c3e843895a92b70aa74d1b7ebc9c982ccf2ec4968cc0cd55f12af4660c"]]
+  [= $m1 [$xsp-auth:hello {did: [$did:key-create $i-pub], nonce: [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"],
+           eph: $i-eph-pub, endpoint: "", offer-profiles: "xap", offer-features: "flow"}]]
+  [= $c-opts {did: "did:web:carrier.example", nonce: [$bytes:from-hex "0202020202020202020202020202020202020202020202020202020202020202"],
+              eph: $r-eph-pub, offer-profiles: "xap", offer-features: "flow"}]
+  [= $m2 [$xsp-auth:challenge $m1 [$map-put $c-opts "key" $r-seed]]]
+  [= $m2h [$xsp-auth:challenge $m1 [$map-put $c-opts "key" [?secret "4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb"]]]]
+  [= $p-opts {eph-priv: $i-eph-priv, responder-key: $r-pub, attach: [attach [tenant "acme"]]}]
+  [= $m3 [$xsp-auth:prove $m1 $m2 [$map-put $p-opts "key" $i-seed]]]
+  [= $m3h [$xsp-auth:prove $m1 $m2h [$map-put $p-opts "key" [?secret "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]]]
+  [seq [= [$string [$first $m2/sig]] [$string [$first $m2h/sig]]] [= [$string [$first $m3/sig]] [$string [$first $m3h/sig]]]]]
+#]]
+  [out-text [#
+[seq true true]
+#]]
+ ]
+]

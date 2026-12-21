@@ -1,0 +1,5 @@
+[flow name="op"
+  [args [order::string]]
+  [step name="reserve" [do 'stock-reserve' [sku "88"]]]
+  [step name="hold" by=:peer to=peer:bank [do 'bank-hold' [order $args/order]]]
+  [step name="place" pivot=true [do 'orders-place' [order $args/order]]]]

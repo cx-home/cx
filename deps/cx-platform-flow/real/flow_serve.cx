@@ -1,0 +1,736 @@
+# real/flow_serve.cx — `cx flow serve`, the STANDALONE RUNNER (formerly
+# the third family of vcx/tests/flow_umbrella_test.v, #1265 W1-E; RULED:
+# 789-WF-28, WF-28b, WF-30 … WF-37, flow.md §4.23/§4.24/§4.25; moved here by
+# RULED: RS-31, D54c).
+#
+# The division of labour with conformance/platform/flow.cxd: a `.cxd` case is
+# ONE hermetic program in one process, so everything expressible as one stays
+# one — the nonce rule of WF-31 (flow-060), the content-address identity WF-37
+# turns on (flow-061), the `start=` verification of WF-30 (flow-062). What is
+# HERE needs a PROCESS: a runner that boots, binds a listener, ticks, is
+# delivered to over HTTP and stops; the `[runner]` document reader; and the
+# one-law comparison, which needs two journals written by two invocations.
+#
+#   REFUSALS     — every malformed `[runner]` document is CXER4965 naming
+#                  what is wrong, and WF-30's own: a `start=` whose bytes do
+#                  not hash to it.
+#   FOUR KINDS   — one runner serving schedule, file, intent and webhook, each
+#                  obeying WF-31 in its own instantiation (a redelivered
+#                  payload is ONE run; changed file bytes are a new one).
+#   OCCURRENCE   — two courier turns inside ONE schedule period start EXACTLY
+#                  one run (RULED: WF-28b).
+#   OCCURRENCE ARGS — a schedule run's payload is its occurrence, the
+#                  declared `occurrence` argument; a refused start is logged.
+#   INGRESS      — two inputs and no third, told apart by path; an ingress
+#                  that cannot bind is the refusal at exit 1 (flow#28).
+#   OFFER        — a correlated act at the reserved path COMPLETES a parked
+#                  offered step (a peer's acknowledgment, a principal's act),
+#                  and the runner drives the run on (the W3 performer axis).
+#   REARM        — the restore half at §4.15, from the post-crash state.
+#   BASIS        — a run is advanced under ITS OWN recorded basis, never a
+#                  binding row's (RULED: 1265-PB-1).
+#   CAPS         — the runner holds only what it was granted: an ungranted act
+#                  is denied at ITS effect point (CXER0271), in the run; a
+#                  granted one runs under the PROCESS grant, narrowed by its
+#                  own [effects] (RULED: BEX-1, cx-platform-flow#12 (a)).
+#   ONE LAW      — the same flow and acts under `cx flow run` and under
+#                  `cx flow serve` produce BYTE-IDENTICAL transitions.
+#   SUB-FLOW     — a `flow=` reference resolved from the runner's `[docs …]`
+#                  store: the child run, correlated both ways (WF-22).
+#   ONE LAW, OPERATOR ACTS — the same, extended over `pause`, `resume` and
+#                  `cancel`: the reserved path carries an operator act as it
+#                  carries a correlated act (RULED: WF-28b, WF-19, WF-25).
+#   ONE LAW THROUGH A SUB-FLOW — serve `[docs]` and `cx flow run --docs`: one
+#                  parent id, one child id, byte-identical transitions for both.
+#   CALENDAR     — a `calendar=` document from the `[docs]` store: the runner
+#                  states the instant, the activation records the deadline.
+#   ACT SELECT   — `act=` on an intent row: on a busy stream only the
+#                  committed acts of that name start runs (RULED: AA-2).
+#
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/flow_serve.cx
+[?lib './real/real_kit.cx' as=kit]
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/strings'   as=strings]
+[?lib 'cx-stdlib/time'      as=time]
+
+[?def cx-in impure ($dir $args) [$kit:run ([$kit:cx], [?splice $args]) $dir]]
+[?def said pure ($r) [$kit:cat ('exit ', $r@code, ': ', [$kit:out-of $r], ' / ', [$kit:err-of $r])]]
+[?def serve impure ($dir $runner $for $grants)
+  [$cx-in $dir ('flow', 'serve', $runner, '--for', $for, [?splice $grants])]]
+[?def serve-bg impure ($dir $runner $for)
+  [$kit:spawn ([$kit:cx], 'flow', 'serve', $runner, '--for', $for, '--allow-all') $dir
+              [$kit:path $dir 'serve.out'] [$kit:path $dir 'serve.err']]]
+[?def url impure ($port $p) [$kit:cat ('http://127.0.0.1:', $port, $p)]]
+[?def streams impure ($dir $jdir)
+  [?to-sequence [?for [in $l [$strings:split [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'streams.cx'], $jdir)]] "\n"]]
+    [where [$kit:starts $l 'flow:']] [yield [$strings:trim $l]]]]]
+[?def status-text impure ($dir $jdir $id) [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'status.cx'], $jdir, $id)]]]
+
+# ── REFUSALS: every malformed `[runner]` document is CXER4965 ─────────────
+# name → the phrase the refusal must NAME: a refusal that does not name what
+# is wrong is not one an operator can act on. `store-no-url`: `[store …]` is
+# the store slot a feature package's projected command defs call `apply` with
+# (§4.23, RULED: #728 CK-3) and, like every row, names its url= — the runner
+# that loads a feature package with no `[store]` is real/flow_host.cx's.
+[?const refusals (
+  ('fold', 'NAMED LANDING'),
+  ('unknown-kind', 'the kinds are CLOSED'),
+  ('missing-attr', 'kind `file` requires glob='),
+  ('reserved-path', 'RESERVED ingress path'),
+  ('no-start', 'carries no start='),
+  ('no-as', 'carries no as='),
+  ('no-binding', 'carries no [on …] row'),
+  ('bare-port', 'is a bare port'),
+  ('no-journal', 'names no [journal url=…]'),
+  ('no-docs', 'names no [docs url=…]'),
+  ('no-env', 'names no [env …]'),
+  ('no-courier', 'names no [courier every=…]'),
+  ('unknown-row', 'its rows are journal, docs, env, store, ingress, on, courier'),
+  ('store-no-url', '[store …] carries no url='),
+  ('not-a-runner', 'is ONE [runner …] element'),
+  ('no-such-doc', 'has the address start='),
+  ('sub-ms-every', 'the floor is 1ms'))]
+
+[?def case-refusals impure ()
+  [?let [= $dir [$kit:stage 'serve' {}]]
+        [= $addr [$kit:addr [$kit:path $dir 'flows/checkout.cx']]]
+        [= $_o [$kit:overlay 'serve-refusals' $dir {PORT: [$kit:port 0], ADDR: $addr}]]
+        [= $rows [?to-sequence [?for [in $c $refusals]
+                   [= $name [$first $c]]
+                   [= $want [$nth $c 2]]
+                   [= $r [$serve $dir [$kit:cat ('r-', $name, '.cx')] '50ms' ('--allow-all')]]
+                   [yield [$kit:expect [and [= [$kit:code-of $r] 1] [$kit:has [$kit:err-of $r] 'CXER4965'] [$kit:has [$kit:err-of $r] $want]]
+                            [$kit:cat ($name, ': not CXER4965 at exit 1 naming `', $want, '` — ', [$said $r])]]]]]]
+        [; WF-30's own refusal: an address-named document whose bytes no longer
+           hash to the address it is named for. A Tier-1 address is VERIFIED
+           against the bytes it fetches, never trusted because of a name. ]
+        [= $_m [$io:make-dirs [$kit:path $dir 'drift']]]
+        [= $_t [$kit:write [$kit:path $dir 'drift'] [$kit:cat ($addr, '.cx')]
+                 [$strings:replace [$io:read-file [$kit:path $dir 'flows/checkout.cx']] 'name="checkout"' 'name="checkout-tampered"']]]
+        [= $d [$serve $dir 'r-drift.cx' '50ms' ('--allow-all')]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: REFUSALS — every malformed [runner] document is CXER4965 naming the defect, and a drifted start= is refused'
+      ([?splice $rows],
+       [$kit:expect [and [= [$kit:code-of $d] 1] [$kit:has [$kit:err-of $d] 'CXER4965'] [$kit:has [$kit:err-of $d] 'but those bytes hash to']]
+         [$kit:cat ('the start= verification did not refuse naming the mismatch — ', [$said $d])]])]]]
+
+# ── THE FOUR KINDS + WF-31's NONCE RULE, in one runner ─────────────────────
+# COMPLETION IS ASSERTED BY IDENTITY, NEVER OVER THE JOURNAL (RULED: 1313-d):
+# `--for` is a tick BUDGET (RULED: WF-28a), so the newest schedule
+# occurrence's run may get its one courier attempt on the last turn. The four
+# bounded kinds are named by their binding's principal, and the schedule kind
+# is BOUNDED: recurrence, plus at most ONE schedule run in flight.
+[?def case-four-kinds impure ()
+  [?let [= $dir [$kit:stage 'serve' {}]]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $port [$kit:port 1]]
+        [= $addr [$kit:addr [$kit:path $dir 'flows/checkout.cx']]]
+        [= $naddr [$kit:addr [$kit:path $dir 'flows/nightly.cx']]]
+        [= $_o [$kit:overlay 'serve-kinds' $dir {PORT: $port, ADDR: $addr, NADDR: $naddr}]]
+        [= $seed [$cx-in $dir ('--allow-all', 'seed-intent.cx')]]
+        [= $p [$serve-bg $dir 'runner.cx' '1500ms']]
+        [= $bound [$kit:up [$url $port '/'] 200]]
+        [; WF-31 for `webhook`: the nonce is the DELIVERY's content address,
+           so a redelivered payload starts no second run. ]
+        [= $b1 [$kit:post [$url $port '/gh/push'] '[args [sku "77"] [qty 2] [order "o-hook"]]']]
+        [= $b2 [$kit:post [$url $port '/gh/push'] '[args [sku "77"] [qty 2] [order "o-hook"]]']]
+        [= $b3 [$kit:post [$url $port '/gh/push'] '[args [sku "77"] [qty 2] [order "o-hook"]]']]
+        [= $hook-id [$kit:unquote [$kit:between [$kit:body-of $b1] 'id=' ' ']]]
+        [; WF-31 for `file`: CHANGED bytes are a new event. ]
+        [= $before [$count [$streams $dir $jdir]]]
+        [= $_b [$kit:write [$kit:path $dir 'inbox'] 'b.args' '[args [sku "99"] [qty 3] [order "o-file2"]]']]
+        [= $_w [$kit:wait $p]]
+        [= $stdout [$kit:read-or-empty [$kit:path $dir 'serve.out']]]
+        [= $ticks [$kit:int-of [$kit:between $stdout 'ticks=' ' ']]]
+        [= $elapsed [$kit:int-of [$kit:between $stdout 'elapsed-ms=' ' ']]]
+        [= $ids [$streams $dir $jdir]]
+        [= $recs [?to-sequence [?for [in $id $ids] [yield [rec id=$id [t [$status-text $dir $jdir $id]]]]]]]
+        [= $sched [?to-sequence [?for [in $r $recs] [where [$kit:has [$text $r/t] 'actor=principal:did:key:z6MkSched']] [yield $r]]]]
+        [= $others [?to-sequence [?for [in $r $recs] [where [not [$kit:has [$text $r/t] 'actor=principal:did:key:z6MkSched']]] [yield $r]]]]
+        [= $in-flight [$count [?to-sequence [?for [in $r $sched] [where [not [$kit:has [$text $r/t] 'status=:done']]] [yield $r]]]]]
+        [= $hook [?to-sequence [?for [in $r $others] [where [$kit:has [$text $r/t] 'actor=principal:did:key:z6MkHook']] [yield $r]]]]
+        [= $file [?to-sequence [?for [in $r $others] [where [$kit:has [$text $r/t] 'actor=principal:did:key:z6MkFile']] [yield $r]]]]
+        [= $intent [?to-sequence [?for [in $r $others] [where [$kit:has [$text $r/t] 'actor=principal:did:key:z6MkIntent']] [yield $r]]]]
+        [= $nobody [?to-sequence [?for [in $r $others]
+                     [where [not [or [$kit:has [$text $r/t] 'z6MkHook'] [$kit:has [$text $r/t] 'z6MkFile'] [$kit:has [$text $r/t] 'z6MkIntent']]]]
+                     [yield $r]]]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: FOUR KINDS — schedule, file, intent and webhook in one runner, each under the WF-31 nonce rule'
+      ([$kit:expect [= [$kit:code-of $seed] 0] [$kit:cat ('the intent entry was not committed — ', [$said $seed])]],
+       [$kit:expect $bound [$kit:cat ('the ingress never bound 127.0.0.1:', $port)]],
+       [$kit:expect [and [= [$kit:status-of $b1] 200] [= [$kit:status-of $b2] 200] [= [$kit:status-of $b3] 200]]
+         [$kit:cat ('the three deliveries answered ', $b1@status, '/', $b2@status, '/', $b3@status,
+                    ' — b1: ', [$kit:body-of $b1], ' b2: ', [$kit:body-of $b2], ' b3: ', [$kit:body-of $b3])]],
+       [$kit:expect [$kit:has [$kit:body-of $b1] '[flow-run '] [$kit:cat ('the first delivery did not start a run: ', [$kit:body-of $b1])]],
+       [$kit:expect [and [$kit:starts [$kit:body-of $b2] '[deduped'] [$kit:starts [$kit:body-of $b3] '[deduped']]
+         [$kit:cat ('a REDELIVERED payload started a second run: ', [$kit:body-of $b2], ' / ', [$kit:body-of $b3])]],
+       [$kit:expect [$kit:starts $hook-id 'flow:sha2-256:'] [$kit:cat ('no run id in the delivery answer: ', [$kit:body-of $b1])]],
+       [$kit:expect [$kit:starts $stdout '[runner-stopped '] [$kit:cat ('the runner did not answer its own stop: ', $stdout)]],
+       [$kit:expect [$kit:has $stdout 'bindings=4'] [$kit:cat ('the runner did not bind four rows: ', $stdout)]],
+       [$kit:expect [$kit:has $stdout 'documents=2'] [$kit:cat ('the runner did not resolve two documents: ', $stdout)]],
+       [$kit:expect [= $ticks 10] [$kit:cat ('--for 1500ms at every=150ms is a budget of ten turns, not ', $ticks, ': ', $stdout)]],
+       [$kit:expect [>= $elapsed 1500] [$kit:cat ('ten :fixed-delay turns at every=150ms took ', $elapsed, 'ms — below the 1500ms floor: ', $stdout)]],
+       [$kit:expect [> [$count $ids] $before] [$kit:cat ('the CHANGED file bytes started no run (', $before, ' -> ', [$count $ids], ')')]],
+       [?splice [?to-sequence [?for [in $r $sched] [where [not [$kit:has [$text $r/t] [$kit:cat ('flow=', $naddr)]]]]
+         [yield [$kit:cat ('the schedule binding started a run over another document: ', [$text $r/t])]]]]],
+       [?splice [?to-sequence [?for [in $r $hook] [where [not [and [= [$string $r@id] $hook-id] [$kit:has [$text $r/t] 'status=:done']]]]
+         [yield [$kit:cat ('a second webhook run, or the webhook run did not reach :done: ', [$text $r/t])]]]]],
+       [?splice [?to-sequence [?for [in $r $file] [where [not [$kit:has [$text $r/t] 'status=:done']]]
+         [yield [$kit:cat ('a file run did not reach :done: ', [$text $r/t])]]]]],
+       [?splice [?to-sequence [?for [in $r $intent] [where [not [and [$kit:has [$text $r/t] 'o-intent'] [$kit:has [$text $r/t] 'status=:done']]]]
+         [yield [$kit:cat ('the intent run does not carry the committed entry as its [args …] or did not reach :done: ', [$text $r/t])]]]]],
+       [?splice [?to-sequence [?for [in $r $nobody]
+         [yield [$kit:cat ('a run in the journal belongs to none of the four bindings: ', [$text $r/t])]]]]],
+       [$kit:expect [>= [$count $sched] 2] [$kit:cat ('the schedule started ', [$count $sched], ' runs in ', $elapsed, 'ms of a 300ms period — it never recurred')]],
+       [$kit:expect [<= $in-flight 1] [$kit:cat ('the schedule kind left ', $in-flight, ' of ', [$count $sched], ' runs in flight after ', $ticks, ' turns — at most the newest occurrence may be mid-advance')]],
+       [$kit:expect [= [$count $hook] 1] [$kit:cat ('expected one webhook run, got ', [$count $hook])]],
+       [$kit:expect [= [$count $file] 2] [$kit:cat ('expected two file runs (the seeded bytes and the changed bytes), got ', [$count $file])]],
+       [$kit:expect [= [$count [?to-sequence [?for [in $r $file] [where [$kit:has [$text $r/t] 'o-file2']] [yield $r]]]] 1]
+         'the changed file bytes did not start their own run'],
+       [$kit:expect [= [$count $intent] 1] [$kit:cat ('expected one intent run, got ', [$count $intent])]],
+       [$kit:expect [= [$count $others] 4] [$kit:cat ('expected 4 non-schedule runs (two files, one intent, one webhook), got ', [$count $others])]])]]]
+
+# ── ONE RUN PER OCCURRENCE, NOT ONE PER TICK (RULED: WF-28b) ───────────────
+# Deterministic by construction: `--for 2·D` at `[courier every=D]` is exactly
+# two turns however slow the box is, and the schedule's period is wide AND
+# PHASED — `every=1h at="00:MM"` with MM half an hour from the current UTC
+# minute leaves ~30 minutes of margin on both sides of now.
+[?def case-occurrence impure ()
+  [?let [= $dir [$kit:stage 'serve' {}]]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $naddr [$kit:addr [$kit:path $dir 'flows/nightly.cx']]]
+        [= $m [% [+ [$time:minute [$time:utc-now]] 30] 60]]
+        [= $phase [?if [< $m 10] [then [$kit:cat ('0', $m)]] [else [$string $m]]]]
+        [= $_o [$kit:overlay 'serve-occurrence' $dir {PORT: [$kit:port 7], NADDR: $naddr, PHASE: $phase}]]
+        [= $r [$serve $dir 'runner.cx' '300ms' ('--allow-all')]]
+        [= $o [$kit:out-of $r]]
+        [= $ticks [$kit:int-of [$kit:between $o 'ticks=' ' ']]]
+        [= $elapsed [$kit:int-of [$kit:between $o 'elapsed-ms=' ' ']]]
+        [= $ids [$streams $dir $jdir]]
+        [= $rec [?if [= [$count $ids] 1] [then [$status-text $dir $jdir [$first $ids]]] [else '']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: OCCURRENCE — two turns inside one schedule period start exactly one run'
+      ([$kit:expect [and [= [$kit:code-of $r] 0] [$kit:starts $o '[runner-stopped ']] [$kit:cat ('the runner did not answer its own stop — ', [$said $r])]],
+       [$kit:expect [= $ticks 2] [$kit:cat ('--for 300ms at every=150ms is a budget of exactly two turns, not ', $ticks, ': ', $o)]],
+       [$kit:expect [>= $elapsed 300] [$kit:cat ('two :fixed-delay turns at every=150ms took ', $elapsed, 'ms — below the 300ms floor: ', $o)]],
+       [$kit:expect [= [$count $ids] 1] [$kit:cat ('two turns inside ONE 1h occurrence (phase 00:', $phase, ') started ', [$count $ids], ' runs, not exactly one — the schedule is firing per TICK')]],
+       [$kit:expect [or [not [= [$count $ids] 1]] [$kit:has $rec [$kit:cat ('flow=', $naddr)]]] [$kit:cat ('the one run is not the scheduled document: ', $rec)]],
+       [$kit:expect [or [not [= [$count $ids] 1]] [$kit:has $rec 'status=:done']] [$kit:cat ('the scheduled run did not reach :done: ', $rec)]])]]]
+
+# ── CRON (cx-platform-flow#19, flow.md §4.24): a schedule row's calendar form.
+# The nonce is the latest cron occurrence at or before the tick — `0 * * * *`
+# is this hour's :00 — so two courier turns start exactly one run; cron= with
+# every= is the caller's fault, and a cron the grammar does not read refuses
+# at boot, both CXER4965. ─────────────────────────────────────────────────────
+[?def case-cron impure ()
+  [?let [= $dir [$kit:stage 'serve' {}]]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $naddr [$kit:addr [$kit:path $dir 'flows/nightly.cx']]]
+        [= $_o [$kit:overlay 'serve-cron' $dir {PORT: [$kit:port 14], NADDR: $naddr}]]
+        [= $r [$serve $dir 'runner.cx' '300ms' ('--allow-all')]]
+        [= $o [$kit:out-of $r]]
+        [= $ids [$streams $dir $jdir]]
+        [= $rec [?if [= [$count $ids] 1] [then [$status-text $dir $jdir [$first $ids]]] [else '']]]
+        [= $both [$serve $dir 'runner-both.cx' '50ms' ('--allow-all')]]
+        [= $bad [$serve $dir 'runner-bad.cx' '50ms' ('--allow-all')]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: CRON — a cron= schedule row starts one run per occurrence, and a malformed or doubled row refuses at boot'
+      ([$kit:expect [and [= [$kit:code-of $r] 0] [$kit:starts $o '[runner-stopped ']] [$kit:cat ('the cron runner did not answer its own stop — ', [$said $r])]],
+       [$kit:expect [= [$count $ids] 1] [$kit:cat ('two turns inside one hourly cron occurrence started ', [$count $ids], ' runs, not exactly one')]],
+       [$kit:expect [or [not [= [$count $ids] 1]] [$kit:has $rec 'status=:done']] [$kit:cat ('the cron run did not reach :done: ', $rec)]],
+       [$kit:expect [and [= [$kit:code-of $both] 1] [$kit:has [$kit:err-of $both] 'CXER4965']] [$kit:cat ('cron= with every= was not refused at boot — ', [$said $both])]],
+       [$kit:expect [and [= [$kit:code-of $bad] 1] [$kit:has [$kit:err-of $bad] 'CXER4965']] [$kit:cat ('a cron= the grammar does not read was not refused at boot — ', [$said $bad])]])]]]
+
+# ── OCCURRENCE ARGS (cx-platform-flow#25, flow.md §4.24): a schedule's
+# payload is its occurrence instant, the run's `occurrence` argument (RFC 3339
+# text, UTC) when the flow declares one — on the cron and the every= form
+# alike; a flow declaring an argument the payload does not carry is refused at
+# start AND the runner says so on its log sink (binding, code, reason). ──────
+[?def case-occurrence-args impure ()
+  [?let [= $dir [$kit:stage 'serve' {}]]
+        [= $_f [$kit:overlay 'serve-occ-flows' $dir {}]]
+        [= $oaddr [$kit:addr [$kit:path $dir 'flows/occ.cx']]]
+        [= $naddr [$kit:addr [$kit:path $dir 'flows/occ-night.cx']]]
+        [= $_o [$kit:overlay 'serve-occ' $dir {PORT: [$kit:port 15], OADDR: $oaddr, NADDR: $naddr}]]
+        [= $c [$serve $dir 'runner-cron.cx' '300ms' ('--allow-all')]]
+        [= $cids [$streams $dir [$kit:path $dir 'jc']]]
+        [= $crec [?if [= [$count $cids] 1] [then [$status-text $dir [$kit:path $dir 'jc'] [$first $cids]]] [else '']]]
+        [= $e [$serve $dir 'runner-every.cx' '300ms' ('--allow-all')]]
+        [= $eids [$streams $dir [$kit:path $dir 'je']]]
+        [= $erec [?if [= [$count $eids] 1] [then [$status-text $dir [$kit:path $dir 'je'] [$first $eids]]] [else '']]]
+        [= $n [$serve $dir 'runner-night.cx' '300ms' ('--allow-all')]]
+        [= $nids [$streams $dir [$kit:path $dir 'jn']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: OCCURRENCE ARGS — a schedule run carries its occurrence as the declared occurrence argument, and a start the law refuses is logged'
+      ([$kit:expect [and [= [$kit:code-of $c] 0] [= [$count $cids] 1]] [$kit:cat ('the cron runner did not start exactly one run — ', [$said $c])]],
+       [$kit:expect [and [$kit:has $crec "[args [occurrence '"] [$kit:has $crec ":00:00Z']]"] [$kit:has $crec 'status=:done']]
+         [$kit:cat ('the cron run does not carry its occurrence as [args [occurrence …]] (cx-platform-flow#25): ', $crec)]],
+       [$kit:expect [and [= [$kit:code-of $e] 0] [= [$count $eids] 1] [$kit:has $erec "[args [occurrence '"] [$kit:has $erec ":00:00Z']]"]]
+         [$kit:cat ('the every= run does not carry its occurrence: ', [$said $e], ' ', $erec)]],
+       [$kit:expect [= [$count $nids] 0] [$kit:cat ('a flow declaring [night] started a run from a schedule payload: ', [$count $nids])]],
+       [$kit:expect [and [$kit:has [$kit:err-of $n] 'starts no run'] [$kit:has [$kit:err-of $n] 'CXER4965'] [$kit:has [$kit:err-of $n] $naddr]]
+         [$kit:cat ('a refused schedule start was silent — the log names no binding, code or reason (cx-platform-flow#25): ', [$said $n])]])]]]
+
+# ── THE INGRESS: two inputs and no third, told apart BY PATH ────────────────
+[?def case-ingress impure ()
+  [?let [= $dir [$kit:stage 'serve' {}]]
+        [= $port [$kit:port 2]]
+        [= $addr [$kit:addr [$kit:path $dir 'flows/checkout.cx']]]
+        [= $_o [$kit:overlay 'serve-ingress' $dir {PORT: $port, ADDR: $addr}]]
+        [= $p [$serve-bg $dir 'runner.cx' '3s']]
+        [= $bound [$kit:up [$url $port '/'] 200]]
+        [; (0) a second runner whose ingress names the port the first holds
+           has not started: the bind refusal on stderr, exit 1 — never a
+           stopped report at exit 0 (cx-platform-flow#28). ]
+        [= $taken [$serve $dir 'r-taken.cx' '300ms' ('--allow-all')]]
+        [; (1) a DECLARED path is that binding's delivery; bytes that are not
+           an [args …] record are the caller's fault (no mapping language). ]
+        [= $d [$kit:post [$url $port '/gh/push'] '[args [sku "1"] [qty 1] [order "o-1"]]']]
+        [= $id [$kit:unquote [$kit:between [$kit:body-of $d] 'id=' ' ']]]
+        [= $b [$kit:post [$url $port '/gh/push'] '[payload [sku "1"]]']]
+        [; (2) the RESERVED path is a correlated act — the shape `advance`
+           takes, its decision returned verbatim. ]
+        [= $a [$kit:post [$url $port '/.cx/flow/act'] [$kit:cat ('[act run=', $id, ' step=reserve actor=principal:x authority=principal:x]')]]]
+        [= $u [$kit:post [$url $port '/.cx/flow/act'] '[act run=flow:sha2-256:deadbeef step=x actor=a authority=a]']]
+        [= $n [$kit:post [$url $port '/.cx/flow/act'] '[not-an-act]']]
+        [; (3) there is NO third input. ]
+        [= $x [$kit:post [$url $port '/nowhere'] 'x']]
+        [= $_w [$kit:wait $p]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: INGRESS — a declared path, the reserved act path, and nothing else; an ingress that cannot bind is exit 1'
+      ([$kit:expect $bound [$kit:cat ('the ingress never bound 127.0.0.1:', $port)]],
+       [$kit:expect [and [= [$kit:code-of $taken] 1] [$kit:has [$kit:err-of $taken] 'CXER4539'] [not [$kit:has [$kit:out-of $taken] 'runner-stopped']]]
+         [$kit:cat ('a runner whose ingress cannot bind did not exit 1 with the refusal on stderr (cx-platform-flow#28) — ', [$said $taken])]],
+       [$kit:expect [and [= [$kit:status-of $d] 200] [$kit:has [$kit:body-of $d] '[flow-run ']] [$kit:cat ('the declared path did not start a run: ', $d@status, ' ', [$kit:body-of $d])]],
+       [$kit:expect [and [= [$kit:status-of $b] 400] [$kit:has [$kit:body-of $b] 'CXER4965']] [$kit:cat ('a non-[args …] delivery is not a 400 CXER4965: ', $b@status, ' ', [$kit:body-of $b])]],
+       [$kit:expect [and [= [$kit:status-of $a] 200] [$kit:has [$kit:body-of $a] '[flow-run ']] [$kit:cat ('a correlated act for a live run did not reach advance: ', $a@status, ' ', [$kit:body-of $a])]],
+       [$kit:expect [and [= [$kit:status-of $u] 400] [$kit:has [$kit:body-of $u] 'CXER4956']] [$kit:cat ('an act for an unknown run is not a 400 CXER4956: ', $u@status, ' ', [$kit:body-of $u])]],
+       [$kit:expect [and [= [$kit:status-of $n] 400] [$kit:has [$kit:body-of $n] 'CXER4965']] [$kit:cat ('a non-act on the reserved path is not a 400 CXER4965: ', $n@status, ' ', [$kit:body-of $n])]],
+       [$kit:expect [and [= [$kit:status-of $x] 404] [$kit:has [$kit:body-of $x] 'CXER4965'] [$kit:has [$kit:body-of $x] 'declares no binding at that path']]
+         [$kit:cat ('an undeclared path is not a 404 saying what the ingress does take: ', $x@status, ' ', [$kit:body-of $x])]])]]]
+
+# ── OFFER: a correlated act COMPLETES a parked step, and the run goes on ────
+# The W3 performer axis (flow.md §4.6, RULED: WF-4; FW-1) over the one
+# surface a runner with no UX face has for it: the reserved act path. A
+# webhook starts a run that parks on a `:peer` step — the run id is the
+# callback token. A receipt from a system the step was not offered to is a
+# 400 CXER4958; the peer's own acknowledgment completes the step, and the run
+# parks again on the `:principal` step after it. The principal's act — the
+# offered act with its empty field filled — is admitted against HER basis and
+# performed, and the runner then DRIVES THE RUN ON until it parks or ends: the
+# `ship` step after it runs in the same delivery, so a run whose offer is
+# completed at the ingress never waits for a courier turn that nothing would
+# schedule (the courier ticks only runs with pending timers).
+[?def case-offer impure ()
+  [?let [= $dir [$kit:stage 'serve-offer' {}]]
+        [= $port [$kit:port 9]]
+        [= $addr [$kit:addr [$kit:path $dir 'flows/offer.cx']]]
+        [= $_f [$kit:overlay 'serve-offer' $dir {PORT: $port, ADDR: $addr}]]
+        [= $p [$serve-bg $dir 'runner.cx' '4s']]
+        [= $bound [$kit:up [$url $port '/'] 200]]
+        [= $d [$kit:post [$url $port '/orders'] '[args [order "o-1"]]']]
+        [= $id [$kit:unquote [$kit:between [$kit:body-of $d] 'id=' ' ']]]
+        [= $stranger [$kit:post [$url $port '/.cx/flow/act']
+                       [$kit:cat ('[act run=', $id, ' step=hold actor=peer:other authority=cap:other status=:done [result [held]]]')]]]
+        [= $ack [$kit:post [$url $port '/.cx/flow/act']
+                  [$kit:cat ('[act run=', $id, ' step=hold actor=peer:bank authority=cap:bank status=:done [result [held order=o-1]]]')]]]
+        [= $task [$kit:post [$url $port '/.cx/flow/act']
+                   [$kit:cat ('[act run=', $id, " step=decide actor=dana authority=cap:dana [do 'orders-approve' [order 'o-1'] [decision 'ship it']]]")]]]
+        [= $_w [$kit:wait $p]]
+        [= $st [$status-text $dir [$kit:path $dir 'j'] $id]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: OFFER — a correlated act completes a parked step, and the run goes on'
+      ([$kit:expect $bound [$kit:cat ('the ingress never bound 127.0.0.1:', $port)]],
+       [$kit:expect [and [= [$kit:status-of $d] 200] [$kit:has [$kit:body-of $d] 'name=hold status=:pending']] [$kit:cat ('the run did not park on its peer step: ', $d@status, ' ', [$kit:body-of $d])]],
+       [$kit:expect [and [= [$kit:status-of $stranger] 400] [$kit:has [$kit:body-of $stranger] 'CXER4958']] [$kit:cat ('a receipt from a system the step was not offered to is not a 400 CXER4958: ', $stranger@status, ' ', [$kit:body-of $stranger])]],
+       [$kit:expect [and [= [$kit:status-of $ack] 200] [$kit:has [$kit:body-of $ack] 'name=hold status=:done'] [$kit:has [$kit:body-of $ack] 'name=decide status=:pending']] [$kit:cat ('the peer acknowledgment did not complete the step and park on the next offer: ', $ack@status, ' ', [$kit:body-of $ack])]],
+       [$kit:expect [and [= [$kit:status-of $task] 200] [$kit:has [$kit:body-of $task] 'name=decide status=:done'] [$kit:has [$kit:body-of $task] 'name=ship status=:done']] [$kit:cat ('the principal act did not complete the step and drive the run on through `ship`: ', $task@status, ' ', [$kit:body-of $task])]],
+       [$kit:expect [$kit:has $st 'status=:done'] [$kit:cat ('the run is not :done in its journal: ', $st)]])]]]
+
+# ── BOOT `rearm`: the restore half, at §4.15 ────────────────────────────────
+[?def case-rearm impure ()
+  [?let [= $dir [$kit:stage 'serve-dl' {}]]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $addr [$kit:addr [$kit:path $dir 'flows/dl.cx']]]
+        [= $_o [$kit:overlay 'serve-rearm' $dir {PORT: [$kit:port 3], PORT2: [$kit:port 4], ADDR: $addr}]]
+        [= $seed [$cx-in $dir ('--allow-all', [$kit:prog 'seed_parked.cx'], 'flows/dl.cx', $jdir, 'principal:binder', 'n9', 'o-9')]]
+        [= $r [$serve $dir 'runner.cx' '400ms' ('--allow-all')]]
+        [= $e [$serve $dir 'runner-empty.cx' '300ms' ('--allow-all')]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: REARM — boot rearm recovers a pending deadline, reports it, and reports an honest zero'
+      ([$kit:expect [$kit:has [$kit:out-of $seed] '[seeded id='] [$kit:cat ('the post-crash journal was not seeded — ', [$said $seed])]],
+       [$kit:expect [= [$kit:code-of $r] 0] [$kit:cat ('the runner failed — ', [$said $r])]],
+       [$kit:expect [$kit:has [$kit:out-of $r] 'rearmed=1'] [$kit:cat ('boot rearm did NOT recover the pending deadline: ', [$kit:out-of $r])]],
+       [$kit:expect [$kit:has [$kit:out-of $r] 'orphaned=0'] [$kit:cat ('boot rearm orphaned an intent flow itself armed: ', [$kit:out-of $r])]],
+       [$kit:expect [$kit:has [$kit:err-of $r] 'rearmed=1'] [$kit:cat ('the boot report never reached the log sink: ', [$kit:err-of $r])]],
+       [$kit:expect [and [= [$kit:code-of $e] 0] [$kit:has [$kit:out-of $e] 'rearmed=0 skipped=0 orphaned=0']] [$kit:cat ('an empty journal is not rearmed=0 — ', [$said $e])]])]]]
+
+# ── A RUN IS ADVANCED UNDER *ITS OWN* RECORDED BASIS (RULED: 1265-PB-1) ────
+# The run's actor is the OWNER and the FIRST `[on …]` row's binder is another
+# principal, so the right basis and the wrong one are told apart. What is
+# asserted is ATTRIBUTION — the `actor=`/`authority=` on each journal ENTRY.
+[?def case-basis impure ()
+  [?let [= $dir [$kit:stage 'serve-dl' {}]]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $owner 'principal:did:key:z6MkOwner']
+        [= $first 'principal:did:key:z6MkFirstRow']
+        [= $addr [$kit:addr [$kit:path $dir 'flows/dl.cx']]]
+        [= $_o [$kit:overlay 'serve-basis' $dir {PORT: [$kit:port 8], ADDR: $addr, FIRST: $first, OWNER: $owner}]]
+        [= $seed [$cx-in $dir ('--allow-all', [$kit:prog 'seed_parked.cx'], 'flows/dl.cx', $jdir, $owner, 'n9', 'o-9')]]
+        [= $id [$kit:unquote [$kit:between [$kit:out-of $seed] 'id=' ']']]]
+        [= $r [$serve $dir 'runner.cx' '600ms' ('--allow-all')]]
+        [= $probe [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'basis_probe.cx'], $jdir, $id)]]]
+        [= $entries [$strings:count $probe '[en seq=']]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: BASIS — every entry the runner appends is attributed to the run, never to a binding row'
+      ([$kit:expect [$kit:starts $id 'flow:sha2-256:'] [$kit:cat ('no run id in the seed answer — ', [$said $seed])]],
+       [$kit:expect [and [= [$kit:code-of $r] 0] [$kit:has [$kit:out-of $r] 'rearmed=1']] [$kit:cat ('boot rearm did not recover the pending deadline — ', [$said $r])]],
+       [$kit:expect [$kit:has $probe '[rec-status compensated]'] [$kit:cat ('the restored deadline did not fire — nothing was advanced, so nothing is attributed: ', $probe)]],
+       [$kit:expect [>= $entries 3] [$kit:cat ('the runner appended no entry of its own (the seed left two): ', $probe)]],
+       [$kit:expect [$kit:has $probe [$kit:cat ('[rec-actor ', $owner, ']')]] [$kit:cat ('the run no longer records the owner as its basis: ', $probe)]],
+       [$kit:expect [not [$kit:has $probe [$kit:cat ('actor=', $first)]]] [$kit:cat ('an entry is attributed to the FIRST BINDING ROW, not to the run: ', $probe)]],
+       [$kit:expect [not [$kit:has $probe [$kit:cat ('authority=', $first)]]] [$kit:cat ('an entry carries the first binding row as its AUTHORITY: ', $probe)]],
+       [$kit:expect [= [$strings:count $probe [$kit:cat ('actor=', $owner)]] $entries] [$kit:cat ('not every entry is attributed to the run own basis: ', $probe)]])]]]
+
+# ── THE RUNNER HOLDS ONLY WHAT IT WAS GRANTED (§4.5, §4.23) ────────────────
+[?def case-caps impure ()
+  [?let [= $dir [$kit:stage 'serve-caps' {}]]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $addr [$kit:addr [$kit:path $dir 'flows/peek.cx']]]
+        [= $_o [$kit:overlay 'serve-caps' $dir {PORT: [$kit:port 5], ADDR: $addr}]]
+        [; the grants a RUNNER needs and no more: a journal, an ingress and a
+           clock. `env` is deliberately absent, and the step's act needs it. ]
+        [= $r [$serve $dir 'runner.cx' '400ms' ('--allow-read', '--allow-write', '--allow-net', '--allow-clock')]]
+        [= $ids [$streams $dir $jdir]]
+        [= $rec [?if [= [$count $ids] 1] [then [$status-text $dir $jdir [$first $ids]]] [else '']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: CAPS — an ungranted act is denied at its own effect point, recorded in the run under the binder basis'
+      ([$kit:expect [= [$kit:code-of $r] 0] [$kit:cat ('the runner failed — ', [$said $r])]],
+       [$kit:expect [= [$count $ids] 1] [$kit:cat ('the file binding started ', [$count $ids], ' runs')]],
+       [$kit:expect [$kit:has $rec 'CXER0271'] [$kit:cat ('the ungranted act was not denied at its effect point: ', $rec)]],
+       [$kit:expect [$kit:has $rec 'env capability required'] [$kit:cat ('the denial does not name the capability: ', $rec)]],
+       [$kit:expect [$kit:has $rec '[step name=peek status=:failed'] [$kit:cat ('the step did not fail: ', $rec)]],
+       [$kit:expect [$kit:has $rec 'actor=principal:did:key:z6MkB'] [$kit:cat ('the run does not record the BINDER as its actor: ', $rec)]],
+       [$kit:expect [$kit:has $rec 'authority=principal:did:key:z6MkB'] [$kit:cat ('the run does not record the binder as its authority basis: ', $rec)]])]]]
+
+
+# ── …AND AN ACT RUNS UNDER WHAT THE RUNNER WAS GRANTED (RULED: BEX-1) ───────
+# The same runner, the same act, with `--allow-env` added to the process: the
+# act's `env` is the PROCESS grant's (narrowed by the act def's own
+# [effects [read] [write] [env]]), never the runner verb's own
+# `[effects [read] [write] [clock]]` — cx-platform-flow#12 (a), flow.md §5.
+[?def case-caps-granted impure ()
+  [?let [= $dir [$kit:stage 'serve-caps' {}]]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $addr [$kit:addr [$kit:path $dir 'flows/peek.cx']]]
+        [= $_o [$kit:overlay 'serve-caps' $dir {PORT: [$kit:port 12], ADDR: $addr}]]
+        [= $r [$serve $dir 'runner.cx' '400ms' ('--allow-read', '--allow-write', '--allow-net', '--allow-clock', '--allow-env')]]
+        [= $ids [$streams $dir $jdir]]
+        [= $rec [?if [= [$count $ids] 1] [then [$status-text $dir $jdir [$first $ids]]] [else '']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: CAPS GRANTED — an act the runner process was granted runs under that grant, narrowed by its own [effects]'
+      ([$kit:expect [= [$kit:code-of $r] 0] [$kit:cat ('the runner failed — ', [$said $r])]],
+       [$kit:expect [= [$count $ids] 1] [$kit:cat ('the file binding started ', [$count $ids], ' runs')]],
+       [$kit:expect [not [$kit:has $rec 'CXER0271']] [$kit:cat ('the granted act was denied: ', $rec)]],
+       [$kit:expect [$kit:has $rec '[step name=peek status=:done'] [$kit:cat ('the step did not run to :done: ', $rec)]],
+       [$kit:expect [$kit:has $rec '[peeked v='] [$kit:cat ('the act did not answer what it read: ', $rec)]])]]]
+
+# ── …ENV AND SUBPROCESS, A SCHEDULE RUN, --allow-all (cx-platform-flow#40) ──
+# The act reads the environment and runs a subprocess, its run started by a
+# schedule binding. Under `cx flow serve --allow-all`, and under the explicit
+# --allow-env --allow-subprocess beside the runner's own grants, it runs to
+# :done exactly as `cx flow run` runs it; without env and subprocess it is
+# refused at its effect point, the capability named. Before the fix every
+# act needing env or subprocess was refused CXER0271 under serve whatever the
+# process held: the serve loop's own commands ([effects [read] [write]
+# [clock]]) narrowed the act's grant (the narrowing stays on the path since a
+# command no longer runs as a trampolined tail call, cx-core-code#277).
+[; one served run: (exit code, runs started, what the runner said, the run's status text) ]
+[?def caps-all-run impure ($dir $grants)
+  [?let [= $jdir [$kit:path $dir 'j']]
+        [= $_r [?else [$io:remove-tree $jdir] null]]
+        [= $r [$serve $dir 'runner.cx' '400ms' $grants]]
+        [= $ids [$streams $dir $jdir]]
+        [= $rec [?if [= [$count $ids] 1] [then [$status-text $dir $jdir [$first $ids]]] [else '']]]
+    ([$kit:code-of $r], [$count $ids], [$said $r], $rec)]]
+
+[?def case-caps-all impure ()
+  [?let [= $dir [$kit:stage 'serve-caps-all' {}]]
+        [= $addr [$kit:addr [$kit:path $dir 'flows/probe.cx']]]
+        [= $_o [$kit:overlay 'serve-caps-all' $dir {PORT: [$kit:port 17], ADDR: $addr}]]
+        [= $all [$caps-all-run $dir ('--allow-all',)]]
+        [= $named [$caps-all-run $dir ('--allow-read', '--allow-write', '--allow-net', '--allow-clock', '--allow-env', '--allow-subprocess')]]
+        [= $none [$caps-all-run $dir ('--allow-read', '--allow-write', '--allow-net', '--allow-clock')]]
+        [= $run [$cx-in $dir ('flow', 'run', 'flows/probe.cx', '--env', 'env.cx', '--ephemeral', '--allow-all')]]
+        [= $_d [$kit:drop $dir]]
+        [= $ok [?fn ($x $what)
+                 ([$kit:expect [= [$nth $x 1] 0] [$kit:cat ('the runner failed under ', $what, ' — ', [$nth $x 3])]],
+                  [$kit:expect [= [$nth $x 2] 1] [$kit:cat ('the schedule binding started ', [$nth $x 2], ' runs under ', $what)]],
+                  [$kit:expect [not [$kit:has [$nth $x 4] 'CXER0271']] [$kit:cat ('the granted act was denied under ', $what, ': ', [$nth $x 4])]],
+                  [$kit:expect [$kit:has [$nth $x 4] '[step name=probe status=:done'] [$kit:cat ('the step did not run to :done under ', $what, ': ', [$nth $x 4])]],
+                  [$kit:expect [and [$kit:has [$nth $x 4] '[probed home='] [$kit:has [$nth $x 4] "code='0'"]]
+                    [$kit:cat ('the act did not answer what it read and ran under ', $what, ': ', [$nth $x 4])]])]]
+    [$kit:verdict 'flow serve: CAPS ALL — a schedule run whose act needs env and subprocess runs to :done under --allow-all and under the named grants, as under cx flow run, and is refused by name without them'
+      [?to-sequence [?concat
+        [$ok $all '--allow-all']
+        [$ok $named '--allow-env --allow-subprocess']
+        ([$kit:expect [= [$nth $none 2] 1] [$kit:cat ('the schedule binding started ', [$nth $none 2], ' runs without env/subprocess')]],
+         [$kit:expect [$kit:has [$nth $none 4] 'CXER0271'] [$kit:cat ('the ungranted act was not denied at its effect point: ', [$nth $none 4])]],
+         [$kit:expect [$kit:has [$nth $none 4] 'env capability required'] [$kit:cat ('the denial does not name the capability: ', [$nth $none 4])]],
+         [$kit:expect [$kit:has [$nth $none 4] '[step name=probe status=:failed'] [$kit:cat ('the step did not fail: ', [$nth $none 4])]],
+         [$kit:expect [and [= [$kit:code-of $run] 0] [$kit:has [$kit:out-of $run] '[step name=probe status=:done']]
+           [$kit:cat ('cx flow run of the same document did not complete — ', [$said $run])]])]]]]]
+
+# ── THE ONE-LAW GATE (RULED: 789-WF-28b) ───────────────────────────────────
+# Over the `file` kind: its event IS a byte string, so the event the runner
+# sees and the [args …] record the CLI renders are the SAME RECORD, and WF-37
+# makes the two derivations of the nonce coincide. Two journals, two
+# invocations; what is compared is the [flow-transition …] sequence.
+[?def case-one-law impure ()
+  [?let [= $dir [$kit:stage 'serve' {}]]
+        [= $binder 'principal:did:key:z6MkOneLaw']
+        [= $addr [$kit:addr [$kit:path $dir 'flows/checkout.cx']]]
+        [= $_o [$kit:overlay 'serve-onelaw' $dir {PORT: [$kit:port 6], ADDR: $addr, BINDER: $binder}]]
+        [= $s [$serve $dir 'runner.cx' '500ms' ('--allow-all')]]
+        [= $jrun [$kit:path $dir 'j-run']]
+        [= $r [$cx-in $dir ('flow', 'run', 'flows/checkout.cx', '--env', 'env.cx', '--journal', [$kit:cat ('file://', $jrun)],
+                            [$kit:cat ('--actor=', $binder)], [$kit:cat ('--authority=', $binder)],
+                            '--sku=88', '--qty=1', '--order=o-1', '--allow-all')]]
+        [= $id [$kit:unquote [$kit:between [$kit:out-of $r] 'id=' ' ']]]
+        [= $served [$streams $dir [$kit:path $dir 'j-serve']]]
+        [= $a [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], [$kit:path $dir 'j-serve'], $id)]]
+        [= $b [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], $jrun, $id)]]
+        [= $sa [$kit:out-of $a]]
+        [= $sb [$kit:out-of $b]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: ONE LAW — `cx flow run` and `cx flow serve` land on one run id and byte-identical transitions'
+      ([$kit:expect [= [$kit:code-of $s] 0] [$kit:cat ('the runner failed — ', [$said $s])]],
+       [$kit:expect [and [= [$kit:code-of $r] 0] [$kit:has [$kit:out-of $r] 'status=:done']] [$kit:cat ('the CLI run did not reach :done — ', [$said $r])]],
+       [$kit:expect [$kit:starts $id 'flow:sha2-256:'] [$kit:cat ('no run id in the CLI record: ', [$kit:out-of $r])]],
+       [$kit:expect [= [$count $served] 1] [$kit:cat ('the runner started ', [$count $served], ' runs, not one')]],
+       [$kit:expect [= [$string [$first $served]] $id] [$kit:cat ('the two faces derived DIFFERENT run ids — serve: ', [$string [$first $served]], ' run: ', $id)]],
+       [$kit:expect [and [= [$kit:code-of $a] 0] [= [$kit:code-of $b] 0]] [$kit:cat ('reading a journal failed — ', [$said $a], ' | ', [$said $b])]],
+       [$kit:expect [$kit:starts $sa '[transitions [flow-transition '] [$kit:cat ('the serve journal holds no transitions: ', $sa)]],
+       [$kit:expect [and [$kit:has $sa 'status=:started'] [$kit:has $sa 'status=:done']] [$kit:cat ('the serve run did not run to completion: ', $sa)]],
+       [$kit:expect [= $sa $sb] [$kit:cat ('ONE LAW, TWO RUNNERS — the transitions DIVERGE. serve: ', $sa, ' run: ', $sb)]])]]]
+
+# ── SUB-FLOW: a `flow=` reference under `cx flow serve` (RULED: WF-22, WF-30) ──
+# A `flow=` step's reference resolves against a `[flow …]` document the
+# executing environment's resolver carries (flow.md §4.20, §4.1), and the
+# runner's documents live in its `[docs …]` store (RULED: 789-WF-30), so the
+# runner's resolver carries every document that store holds. The parent here
+# starts the child run of `approval.cx` by its content address: the journal
+# holds the parent and the child, the parent's step carries the child's id,
+# the child records its parent, and both finish. `cx flow run` WITHOUT
+# `--docs` has no document store (its `--env` names a module tree), so the
+# same document there refuses the reference it cannot resolve — CXER4967,
+# loud, never a divergent run. The port offset is the refusals case's: those
+# runners are refused before they bind, and the cases run in turn.
+[?def case-subflow impure ()
+  [?let [= $child [$kit:addr 'real/fixtures/serve-subflow/flows/approval.cx']]
+        [= $dir [$kit:stage 'serve-subflow' {CHILD: $child}]]
+        [= $binder 'principal:did:key:z6MkSubFlow']
+        [= $addr [$kit:addr [$kit:path $dir 'flows/order.cx']]]
+        [= $_o [$kit:overlay 'serve-subflow-runner' $dir {PORT: [$kit:port 0], ADDR: $addr, BINDER: $binder}]]
+        [= $s [$serve $dir 'runner.cx' '500ms' ('--allow-all')]]
+        [= $jdir [$kit:path $dir 'j-serve']]
+        [= $ids [$streams $dir $jdir]]
+        [= $texts [?to-sequence [?for [in $i $ids] [yield [$status-text $dir $jdir $i]]]]]
+        [= $parent [?to-sequence [?for [in $t $texts] [where [$kit:has $t '[step name=approve ']] [yield $t]]]]
+        [= $kid [?to-sequence [?for [in $t $texts] [where [$kit:has $t '[parent ']] [yield $t]]]]
+        [= $p [?if [= [$count $parent] 1] [then [$first $parent]] [else '']]]
+        [= $c [?if [= [$count $kid] 1] [then [$first $kid]] [else '']]]
+        [= $bare [$cx-in $dir ('flow', 'run', 'flows/order.cx', '--env', 'env.cx', '--ephemeral',
+                                [$kit:cat ('--actor=', $binder)], [$kit:cat ('--authority=', $binder)], '--order=o-1', '--allow-all')]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: SUB-FLOW — the runner resolves a `flow=` reference from its [docs …] store and runs the child run, correlated both ways'
+      ([$kit:expect [= [$kit:code-of $s] 0] [$kit:cat ('the runner failed — ', [$said $s])]],
+       [$kit:expect [= [$count $ids] 2] [$kit:cat ('the runner holds ', [$count $ids], ' runs, not the parent and its child: ', [$strings:join $texts ' / '])]],
+       [$kit:expect [and [$kit:has $p 'status=:done'] [$kit:has $p '[step name=approve status=:done'] [$kit:has $p 'child=']] [$kit:cat ('the parent did not complete its sub-flow step: ', $p)]],
+       [$kit:expect [and [$kit:has $c 'status=:done'] [$kit:has $c 'step=approve'] [$kit:has $c '[step name=check status=:done']] [$kit:cat ('the child did not run, or does not name the step that started it: ', $c)]],
+       [$kit:expect [and [= [$kit:code-of $bare] 1] [$kit:has [$kit:err-of $bare] 'CXER4967']] [$kit:cat ('`cx flow run`, with no document store, did not refuse the reference it cannot resolve — ', [$said $bare])]])]]]
+
+# ── ONE LAW, SIGNED (flow.md §4.23; cx-platform-secrets#2) ─────────────────
+# The runner signs its anchors with a key named by HANDLE in its
+# [snapshots key=…] row and resolved through the keystore its [runtime
+# [secrets …]] block opens; the CLI run beside it signs nothing. The anchors
+# are not transitions, so the transitions stay byte-identical — and every
+# anchor the runner wrote verifies.
+[?def case-one-law-signed impure ()
+  [?let [= $dir [$kit:stage 'serve' {}]]
+        [= $binder 'principal:did:key:z6MkOneLaw']
+        [= $addr [$kit:addr [$kit:path $dir 'flows/checkout.cx']]]
+        [= $_o [$kit:overlay 'serve-onelaw-signed' $dir {PORT: [$kit:port 16], ADDR: $addr, BINDER: $binder}]]
+        [= $kf [$kit:path $dir 'master.key']]
+        [= $_k [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+        [= $_m [$kit:run ('chmod', '600', $kf) $dir]]
+        [= $_p [$cx-in $dir ('--allow-all', '-e', [$kit:cat ("[?lib 'cx-platform/secrets'] [$secrets:put [deployment name=k [runtime [secrets [provider name=ops kind=sealed path='",
+                  [$kit:path $dir 'ops.sealed'], "' key-from='file:", $kf, "']]]] 'handle:ops/runner-key' '0101010101010101010101010101010101010101010101010101010101010101']")])]]
+        [= $s [$serve $dir 'runner.cx' '500ms' ('--allow-all')]]
+        [= $jrun [$kit:path $dir 'j-run']]
+        [= $r [$cx-in $dir ('flow', 'run', 'flows/checkout.cx', '--env', 'env.cx', '--journal', [$kit:cat ('file://', $jrun)],
+                            [$kit:cat ('--actor=', $binder)], [$kit:cat ('--authority=', $binder)],
+                            '--sku=88', '--qty=1', '--order=o-1', '--allow-all')]]
+        [= $id [$kit:unquote [$kit:between [$kit:out-of $r] 'id=' ' ']]]
+        [= $a [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], [$kit:path $dir 'j-serve'], $id)]]
+        [= $b [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], $jrun, $id)]]
+        [= $n [$cx-in $dir ('--allow-all', [$kit:prog 'snapshots.cx'], [$kit:path $dir 'j-serve'], $id)]]
+        [= $sa [$kit:out-of $a]]
+        [= $sb [$kit:out-of $b]]
+        [= $sn [$kit:out-of $n]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: ONE LAW, SIGNED — the runner signs its anchors with a handle-resolved key and the transitions stay byte-identical with `cx flow run`'
+      ([$kit:expect [= [$kit:code-of $_p] 0] [$kit:cat ('sealing the runner key failed — ', [$said $_p])]],
+       [$kit:expect [= [$kit:code-of $s] 0] [$kit:cat ('the runner failed — ', [$said $s])]],
+       [$kit:expect [and [= [$kit:code-of $r] 0] [$kit:has [$kit:out-of $r] 'status=:done']] [$kit:cat ('the CLI run did not reach :done — ', [$said $r])]],
+       [$kit:expect [$kit:starts $sa '[transitions [flow-transition '] [$kit:cat ('the serve journal holds no transitions: ', $sa)]],
+       [$kit:expect [= $sa $sb] [$kit:cat ('ONE LAW, TWO RUNNERS — the signed runner\'s transitions DIVERGE. serve: ', $sa, ' run: ', $sb)]],
+       [$kit:expect [and [= [$kit:code-of $n] 0] [not [$kit:has $sn 'n=0']] [$kit:has $sn 'anchors n=']] [$kit:cat ('the runner wrote no signed anchor: ', [$said $n])]],
+       [$kit:expect [$kit:has $sn 'all-verify=true'] [$kit:cat ('an anchor did not verify: ', $sn)]])]]]
+
+# ── ONE LAW, EXTENDED OVER THE OPERATOR ACTS (RULED: 789-WF-28b, WF-19, WF-25)
+# The same flow and the same acts — a start that parks on an offered step,
+# then `pause`, `resume` and `cancel` under one operator's authority — under
+# `cx flow run` and the `cx flow` operator verbs, and under `cx flow serve`
+# with the acts delivered at the RESERVED act path, land on one run id and
+# BYTE-IDENTICAL transitions: the operator acts are the module's verbs on
+# both faces, so the cancel's compensation, the reason and the operator's
+# `actor=`/`authority=` are the same bytes. An operator act naming a run the
+# runner does not hold is the 400 CXER4956 an act always was.
+[?def case-one-law-operator impure ()
+  [?let [= $dir [$kit:stage 'serve-oplaw' {}]]
+        [= $port [$kit:port 2]]
+        [= $binder 'principal:did:key:z6MkOpLaw']
+        [= $addr [$kit:addr [$kit:path $dir 'flows/op.cx']]]
+        [= $_o [$kit:overlay 'serve-oplaw' $dir {PORT: $port, ADDR: $addr, BINDER: $binder}]]
+        [= $p [$serve-bg $dir 'runner.cx' '5s']]
+        [= $bound [$kit:up [$url $port '/'] 200]]
+        [= $d [$kit:post [$url $port '/orders'] '[args [order "o-1"]]']]
+        [= $id [$kit:unquote [$kit:between [$kit:body-of $d] 'id=' ' ']]]
+        [= $act [?fn ($body) [$kit:post [$url $port '/.cx/flow/act'] $body]]]
+        [= $pa [$act [$kit:cat ('[pause run=', $id, ' actor=principal:ops authority=cap:ops [reason "audit"]]')]]]
+        [= $re [$act [$kit:cat ('[resume run=', $id, ' actor=principal:ops authority=cap:ops]')]]]
+        [= $ca [$act [$kit:cat ('[cancel run=', $id, ' actor=principal:ops authority=cap:ops [reason "void"]]')]]]
+        [= $un [$act '[cancel run=flow:sha2-256:deadbeef actor=principal:ops authority=cap:ops]']]
+        [= $_w [$kit:wait $p]]
+        [= $jrun [$kit:cat ('file://', [$kit:path $dir 'j-run'])]]
+        [= $cli [?fn ($args) [$cx-in $dir ('flow', [?splice $args], '--journal', $jrun, '--allow-all')]]]
+        [= $r [$cli ('run', 'flows/op.cx', '--env', 'env.cx', [$kit:cat ('--actor=', $binder)], [$kit:cat ('--authority=', $binder)], '--order=o-1')]]
+        [= $cid [$kit:unquote [$kit:between [$kit:out-of $r] 'id=' ' ']]]
+        [= $ops ('--actor=principal:ops', '--authority=cap:ops')]
+        [= $cp [$cli ('pause', 'flows/op.cx', $cid, '--env', 'env.cx', '--reason=audit', [?splice $ops])]]
+        [= $cr [$cli ('resume', 'flows/op.cx', $cid, '--env', 'env.cx', [?splice $ops])]]
+        [= $cc [$cli ('cancel', 'flows/op.cx', $cid, '--env', 'env.cx', '--reason=void', [?splice $ops])]]
+        [= $a [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], [$kit:path $dir 'j-serve'], $id)]]
+        [= $b [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], [$kit:path $dir 'j-run'], $cid)]]
+        [= $sa [$kit:out-of $a]]
+        [= $sb [$kit:out-of $b]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: ONE LAW, OPERATOR ACTS — pause, resume and cancel at the reserved path and on the command line land byte-identical transitions'
+      ([$kit:expect $bound [$kit:cat ('the ingress never bound 127.0.0.1:', $port)]],
+       [$kit:expect [and [= [$kit:status-of $d] 200] [$kit:has [$kit:body-of $d] 'name=hold status=:pending']] [$kit:cat ('the run did not park on its offered step: ', $d@status, ' ', [$kit:body-of $d])]],
+       [$kit:expect [and [= [$kit:status-of $pa] 200] [$kit:has [$kit:body-of $pa] 'status=:paused']] [$kit:cat ('the pause at the reserved path did not answer a :paused record: ', $pa@status, ' ', [$kit:body-of $pa])]],
+       [$kit:expect [and [= [$kit:status-of $re] 200] [$kit:has [$kit:body-of $re] 'status=:running']] [$kit:cat ('the resume at the reserved path did not answer a :running record: ', $re@status, ' ', [$kit:body-of $re])]],
+       [$kit:expect [and [= [$kit:status-of $ca] 200] [$kit:has [$kit:body-of $ca] 'status=:cancelled'] [$kit:has [$kit:body-of $ca] 'name=reserve status=:compensated']] [$kit:cat ('the cancel at the reserved path did not unwind the run: ', $ca@status, ' ', [$kit:body-of $ca])]],
+       [$kit:expect [and [= [$kit:status-of $un] 400] [$kit:has [$kit:body-of $un] 'CXER4956']] [$kit:cat ('an operator act for an unknown run is not a 400 CXER4956: ', $un@status, ' ', [$kit:body-of $un])]],
+       [$kit:expect [and [= [$kit:code-of $cc] 0] [$kit:has [$kit:out-of $cc] 'status=:cancelled']] [$kit:cat ('the command-line cancel did not reach :cancelled — ', [$said $cc])]],
+       [$kit:expect [= $cid $id] [$kit:cat ('the two faces derived DIFFERENT run ids — serve: ', $id, ' run: ', $cid)]],
+       [$kit:expect [and [$kit:has $sa 'status=:paused'] [$kit:has $sa 'status=:cancelling'] [$kit:has $sa 'status=:cancelled']] [$kit:cat ('the serve journal does not carry the operator acts: ', $sa)]],
+       [$kit:expect [= $sa $sb] [$kit:cat ('ONE LAW, TWO RUNNERS — the operator transitions DIVERGE. serve: ', $sa, ' run: ', $sb)]])]]]
+
+# ── ONE LAW THROUGH A SUB-FLOW (RULED: WF-28b, WF-22; CORE-1's flag 2) ──────
+# SUB-FLOW above holds that `cx flow run` with no document store refuses the
+# reference; `--docs DIR` (cli.md §3.10) is the local profile's store, so the
+# one-law comparison now reaches THROUGH the reference: the same parent and
+# child documents under `cx flow serve` (its `[docs url=]`) and under
+# `cx flow run --docs` land on ONE parent run id, ONE child run id, and
+# byte-identical transitions for BOTH runs. The port offset is reused: the
+# cases run in turn and each runner is stopped by `--for` before the next.
+[?def case-onelaw-subflow impure ()
+  [?let [= $child [$kit:addr 'real/fixtures/serve-subflow/flows/approval.cx']]
+        [= $dir [$kit:stage 'serve-subflow' {CHILD: $child}]]
+        [= $binder 'principal:did:key:z6MkSubFlow']
+        [= $addr [$kit:addr [$kit:path $dir 'flows/order.cx']]]
+        [= $_o [$kit:overlay 'serve-subflow-runner' $dir {PORT: [$kit:port 1], ADDR: $addr, BINDER: $binder}]]
+        [= $s [$serve $dir 'runner.cx' '1s' ('--allow-all')]]
+        [= $jrun [$kit:path $dir 'j-run']]
+        [= $r [$cx-in $dir ('flow', 'run', 'flows/order.cx', '--env', 'env.cx', '--docs', 'flows', '--journal', [$kit:cat ('file://', $jrun)],
+                            [$kit:cat ('--actor=', $binder)], [$kit:cat ('--authority=', $binder)], '--order=o-1', '--allow-all')]]
+        [= $id [$kit:unquote [$kit:between [$kit:out-of $r] 'id=' ' ']]]
+        [= $cid [$kit:unquote [$kit:between [$kit:out-of $r] 'child=' ' ']]]
+        [= $jserve [$kit:path $dir 'j-serve']]
+        [= $pa [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], $jserve, $id)]]]
+        [= $pb [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], $jrun, $id)]]]
+        [= $ca [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], $jserve, $cid)]]]
+        [= $cb [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], $jrun, $cid)]]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: ONE LAW THROUGH A SUB-FLOW — serve [docs] vs run --docs: one parent id, one child id, byte-identical transitions for both'
+      ([$kit:expect [= [$kit:code-of $s] 0] [$kit:cat ('the runner failed — ', [$said $s])]],
+       [$kit:expect [and [= [$kit:code-of $r] 0] [$kit:has [$kit:out-of $r] 'status=:done']] [$kit:cat ('run --docs did not reach :done — ', [$said $r])]],
+       [$kit:expect [$kit:starts $cid 'flow:sha2-256:'] [$kit:cat ('no child id in the CLI record: ', [$kit:out-of $r])]],
+       [$kit:expect [and [$kit:starts $pa '[transitions [flow-transition '] [$kit:has $pa 'status=:done']] [$kit:cat ('serve holds no completed parent under the CLI id: ', $pa)]],
+       [$kit:expect [and [$kit:starts $ca '[transitions [flow-transition '] [$kit:has $ca 'status=:done']] [$kit:cat ('serve holds no completed child under the CLI child id: ', $ca)]],
+       [$kit:expect [= $pa $pb] [$kit:cat ('PARENT transitions diverge. serve: ', $pa, ' run: ', $pb)]],
+       [$kit:expect [= $ca $cb] [$kit:cat ('CHILD transitions diverge. serve: ', $ca, ' run: ', $cb)]])]]]
+
+# ── CALENDAR: `calendar=` under `cx flow serve` (RULED: WF-24, 1358-e) ────
+# The runner's `[docs …]` store carries the `[business-calendar]` a document
+# names, and the runner PROCESS holds the clock flow does not: it states the
+# instant of every start, tick and delivered act of a document that names a
+# calendar. A file binding starts the run; its `:started` carries the instant
+# (`at=`) and its step's activation the open-time deadline (`deadline-at=`),
+# and the run completes. The instant is the wall clock's, so the case asserts
+# that each is RECORDED, never which one it is.
+[?def case-calendar impure ()
+  [?let [= $cal [$kit:addr 'real/fixtures/serve-calendar/flows/week.cx']]
+        [= $dir [$kit:stage 'serve-calendar' {CAL: $cal}]]
+        [= $binder 'principal:did:key:z6MkCalendar']
+        [= $addr [$kit:addr [$kit:path $dir 'flows/sla.cx']]]
+        [= $_o [$kit:overlay 'serve-calendar-runner' $dir {PORT: [$kit:port 2], ADDR: $addr, BINDER: $binder}]]
+        [= $s [$serve $dir 'runner.cx' '500ms' ('--allow-all')]]
+        [= $jdir [$kit:path $dir 'j-serve']]
+        [= $ids [$streams $dir $jdir]]
+        [= $ts [?if [= [$count $ids] 1] [then [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], $jdir, [$first $ids])]]] [else '']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: CALENDAR — the [docs] store carries the [business-calendar], the runner states each instant, the activation records the open-time deadline'
+      ([$kit:expect [= [$kit:code-of $s] 0] [$kit:cat ('the runner failed — ', [$said $s])]],
+       [$kit:expect [= [$count $ids] 1] [$kit:cat ('the file binding started ', [$count $ids], ' runs')]],
+       [$kit:expect [and [$kit:has $ts 'status=:started'] [$kit:has $ts ' at='] [$kit:has $ts 'status=:done']] [$kit:cat ('the run did not start with its instant and complete: ', $ts)]],
+       [$kit:expect [$kit:has $ts 'deadline-at='] [$kit:cat ('the step did not record its open-time deadline: ', $ts)]])]]]
+
+# ── ACT SELECT: `act=` on an intent row selects the committed acts that start
+# a run (flow.md §4.24, RULED: AA-2) ────────────────────────────────────────
+# A busy `orders` stream — two `shop/submit` acts among a `shop/comment`, an
+# `[args …]` record naming no act and a `shop/cancel` — under ONE row with
+# `act='shop/submit'`: exactly the two submits start runs, each with its own
+# fields as `[args …]` verbatim and the stream + seq nonce, and reaches :done;
+# nothing else on the stream starts one. An `act=` that is no qualified
+# `ns/verb` is refused at boot, CXER4965, rather than selecting nothing.
+[?def case-act-select impure ()
+  [?let [= $dir [$kit:stage 'serve' {}]]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $addr [$kit:addr [$kit:path $dir 'flows/checkout.cx']]]
+        [= $_o [$kit:overlay 'serve-act' $dir {PORT: [$kit:port 13], ADDR: $addr}]]
+        [= $seed [$cx-in $dir ('--allow-all', 'seed-intent.cx')]]
+        [= $r [$serve $dir 'runner.cx' '600ms' ('--allow-all')]]
+        [= $bad [$serve $dir 'runner-bad.cx' '50ms' ('--allow-all')]]
+        [= $ids [$streams $dir $jdir]]
+        [= $recs [?to-sequence [?for [in $id $ids] [yield [rec id=$id [t [$status-text $dir $jdir $id]]]]]]]
+        [= $sel [?to-sequence [?for [in $r2 $recs] [where [$kit:has [$text $r2/t] 'o-sel-']] [yield $r2]]]]
+        [= $not [?to-sequence [?for [in $r2 $recs] [where [$kit:has [$text $r2/t] 'o-not-']] [yield $r2]]]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: ACT SELECT — an intent row with act= starts a run for exactly the committed acts of that name on a busy stream, and a malformed act= is refused at boot'
+      ([$kit:expect [= [$kit:code-of $seed] 0] [$kit:cat ('the busy stream was not committed — ', [$said $seed])]],
+       [$kit:expect [and [= [$kit:code-of $r] 0] [$kit:starts [$kit:out-of $r] '[runner-stopped ']] [$kit:cat ('the runner did not answer its own stop — ', [$said $r])]],
+       [$kit:expect [= [$count $ids] 2] [$kit:cat ('the stream of five entries started ', [$count $ids], ' runs, not the two shop/submit acts: ', [$strings:join [?to-sequence [?for [in $x $recs] [yield [$text $x/t]]]] ' || '])]],
+       [$kit:expect [= [$count $not] 0] [$kit:cat ('an entry that is not a shop/submit act started a run: ', [$strings:join [?to-sequence [?for [in $x $not] [yield [$text $x/t]]]] ' || '])]],
+       [$kit:expect [and [= [$count $sel] 2]
+                         [= [$count [?to-sequence [?for [in $x $sel] [where [$kit:has [$text $x/t] 'status=:done']] [yield $x]]]] 2]]
+         [$kit:cat ('the two selected acts did not each run to :done with their own fields as [args …]: ', [$strings:join [?to-sequence [?for [in $x $sel] [yield [$text $x/t]]]] ' || '])]],
+       [$kit:expect [and [= [$kit:code-of $bad] 1] [$kit:has [$kit:err-of $bad] 'CXER4965'] [$kit:has [$kit:err-of $bad] 'act=']]
+         [$kit:cat ('an act= that is no qualified ns/verb was not refused at boot — ', [$said $bad])]])]]]
+
+[?let [= $_ [$kit:require-cx 'flow-serve']]
+  [$kit:report 'flow-serve' ([$case-refusals], [$case-four-kinds], [$case-occurrence], [$case-cron], [$case-occurrence-args], [$case-ingress], [$case-offer],
+                                  [$case-rearm], [$case-basis], [$case-caps], [$case-caps-granted], [$case-caps-all], [$case-one-law], [$case-one-law-signed], [$case-subflow], [$case-one-law-operator], [$case-onelaw-subflow], [$case-calendar], [$case-act-select])]]

@@ -1,0 +1,5 @@
+# R3 CONCAT-ACC: the accumulator grows through [$concat $acc ...] each call.
+[?def joined ($n $acc)
+  [?if [= $n 0] [then $acc]
+    [else [$joined [- $n 1] [$concat $acc "x"]]]]]
+[$joined 3 ""]

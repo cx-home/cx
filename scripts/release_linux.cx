@@ -62,6 +62,17 @@
         [= $rc [?match $r [case [err$e] [?let [= $_ [$cry [$string $e@message]]] 127]] [else $r@exit-code]]]
     [?if [= $rc 0] [then null] [else [$env:exit $rc]]]]]
 
+# Release provenance read on the host (#979, CO-4): the pin's Makefile answers print-CX_RELEASE. DEPS_THIRD_PARTY_PATH=<root>
+# rides the argv (cx-private#2144 item 8): without it vcx/Makefile's '?=' default reads deps/cx-core-code/VERSION, which does
+# not exist, CX_VERSION fell back to its dev placeholder, the tag probe's --match of that never matched, and every linux build was stamped dev
+# (R22_EXPECT_HEADLINE refused it after the whole build). A failing probe exits with its code.
+[?def release-probe scope=public impure [returns string] ($root $denv)
+  [?let [= $r [$out $root ('make', '-s', '--no-print-directory', '-C', 'deps/cx-core-code/vcx', [$cat ('CX_STAMP_ROOT=', $root)],
+                           [$cat ('DEPS_THIRD_PARTY_PATH=', $root)], 'print-CX_RELEASE') $denv]]
+    [?if [not [= $r@rc 0]] [then [$env:exit $r@rc]]
+      [else [?let [= $ls [$strings:split $r@out "\n"]]
+              [$strings:replace [$strings:replace [$strings:replace [$nth $ls [$count $ls]] ' ' ''] "\t" ''] "\r" '']]]]]]
+
 # The container program (bash in ubuntu:22.04), @@NAME@@ where the shell spliced '"$NAME"'. Every line
 # carries a leading | (the raw string would otherwise drop its first newline and its common
 # indentation); the bar is cut off line by line, so the text is the shell's byte for byte.
@@ -159,7 +170,11 @@
   [= $argv [$env:argv]]
   [= $self [$path:absolute [$nth $argv 1]]]
   [= $root [$path:dirname [$path:dirname $self]]]
-  [= $args [?to-array [?for [in $i [$range 2 [$count $argv]]] [yield [$nth $argv $i]]]]]
+  [= $args0 [?to-array [?for [in $i [$range 2 [$count $argv]]] [yield [$nth $argv $i]]]]]
+  # --print-release: print the CX_RELEASE this tree's build would be stamped with (the host probe below) and exit — the
+  # cut reads it before the hour-long container build, and release-flow-gate's selftest grades it (cx-private#2144 item 8).
+  [= $print-release [> [$count [?to-array [?for [in $a $args0] [where [= $a '--print-release']] [yield 1]]]] 0]]
+  [= $args [?to-array [?for [in $a $args0] [where [not [= $a '--print-release']]] [yield $a]]]]
   [= $opt [?loop [= $i 1] [= $acc [o amd64='0' dev='0' tag='']]
             [?if [> $i [$count $args]] [then [break $acc]]
               [else [?let [= $a [$nth $args $i]]
@@ -192,6 +207,23 @@
                     [?if [$io:is-file [$cat ($d, '/config.json')]] [then null]
                       [else [$io:write-file [$cat ($d, '/config.json')] "{\"auths\":{\"https://index.docker.io/v1/\":{}}}\n"]]]]]
             [else null]]]
+  # Docker (cx-private#2144 item 7): PATH's docker, else the devbox profile's (devbox.json carries docker-client) — so this
+  # script runs beside a devbox build with no second `devbox run` (two at once race on .devbox/virtenv).
+  [= $docker [?if [= [$out $root ('sh', '-c', 'command -v docker') {}]@rc 0] [then 'docker']
+               [else [?let [= $pb [$cat ($root, '/.devbox/nix/profile/default/bin/docker')]] [?if [$io:is-file $pb] [then $pb] [else 'docker']]]]]]
+  # The docker VM's memory (cx-private#2144 item 5): colima's default 8 GiB VM killed the linux cli compile (exit 137) an hour
+  # in; the 0.18.0 cut built on 24 GiB. Under 20 GiB of MemTotal (a VM reports a little less than its setting; the same
+  # floor as flows/ci-acts.cx REL-LINUX-MIN-GIB) the build refuses before it starts. --dev builds stage nothing and skip it.
+  [= $_mem [?if [or $print-release $dev] [then null]
+             [else [?let [= $m [$out $root ($docker, 'info', '--format', '{{.MemTotal}}') $denv]]
+                         [= $b [?else [$strings:to-int [$strings:trim [$string $m@out]]] 0]]
+                         [= $gib [/ $b 1073741824]]
+                     [?if [>= $gib 20] [then null]
+                       [else [?let [= $_a [$cry [$cat ('release_linux.cx: the docker VM has ', [$string $gib], ' GiB of memory (MemTotal ', [$strings:trim [$string $m@out]],
+                                                       '); the linux cli compile needs 20 GiB or more (8 GiB was killed, exit 137).')]]]
+                                   [= $_b [$cry 'Start a larger VM, e.g. `colima start --profile rel --memory 24 --cpu 8`, and point DOCKER_HOST at it.']]
+                               [$env:exit 2]]]]]]]]
+  [= $_pr [?if $print-release [then [?let [= $_s [$say [$release-probe $root $denv]]] [$env:exit 0]]] [else null]]]
   # Pre-flight (#1674): deps/ must hold the pinned checkouts; the container has no cx to fetch them.
   [= $_pf [?if [and [$io:is-directory [$cat ($root, '/deps/cx-core-code/vcx')]]
                     [= [$out $root ('make', '-s', '--no-print-directory', 'deps-present') $denv]@rc 0]]
@@ -215,10 +247,7 @@
   # Release provenance (#979, RULED: CO-4): read from the pin's Makefile on the host, where the tag
   # and the working tree are; only release|dev accepted; a failing probe exits with its code, as the
   # shell's set -e did on the assignment.
-  [= $rel0 [?let [= $r [$out $root ('make', '-s', '--no-print-directory', '-C', 'deps/cx-core-code/vcx', [$cat ('CX_STAMP_ROOT=', $root)], 'print-CX_RELEASE') $denv]]
-             [?if [not [= $r@rc 0]] [then [$env:exit $r@rc]]
-               [else [?let [= $ls [$strings:split $r@out "\n"]]
-                       [$strings:replace [$strings:replace [$strings:replace [$nth $ls [$count $ls]] ' ' ''] "\t" ''] "\r" '']]]]]]
+  [= $rel0 [$release-probe $root $denv]]
   [= $rel1 [?if [or [= $rel0 'release'] [= $rel0 'dev']] [then $rel0] [else '']]]
   [= $rel [?if [not [= $rel1 '']] [then $rel1]
             [else [?if $dev [then 'dev']
@@ -240,7 +269,7 @@
           [= $mounts [?loop [= $i 1] [= $acc ()]
                      [?if [> $i [$count $tpm]] [then [break $acc]]
                        [else [continue [+ $i 1] ([?splice $acc], '-v', [$nth $tpm $i])]]]]]
-          [= $dargv ('docker', 'run', '--rm', '--platform', $platform, '-v', [$cat ($root, ':/src:ro')],
+          [= $dargv ($docker, 'run', '--rm', '--platform', $platform, '-v', [$cat ($root, ':/src:ro')],
                      [?splice $mounts], '-v', [$cat ($root, '/dist:/out')],
                      '-e', [$cat ('SOURCE_DATE_EPOCH=', $sde)],
                      '-e', [$cat ('R22_EXPECT_HEADLINE=', [$env:var-or-default 'R22_EXPECT_HEADLINE' ''])],
@@ -251,7 +280,20 @@
                 [$say [$cat ('   → dist/public/', $pub, ' + dist/', $nested)]]]]]]]]
   [= $_a [$build-one 'linux/arm64' 'arm64']]
   [= $_x [?if $amd64 [then [$build-one 'linux/amd64' 'x86_64']] [else null]]]
+  # The set's record (cx-private#2144 item 4): dist/linux-set.txt names the tag, the full commit, the release state and the
+  # sha256 of every linux tarball (paths under dist/), so the release flow's package act can take this set as a prebuilt
+  # one (RELEASE_LINUX_PREBUILT=<a dir holding linux-set.txt and those paths>) only for the commit it tags.
+  [= $_rec [?if $dev [then null]
+             [else [?let [= $fs [?to-array [?concat
+                                  [?to-array [?for [in $f [?else [$io:list-dir [$cat ($root, '/dist/public')]] ()]] [where [$re:find [$re:compile '^cx-.*linux.*\.tar\.gz$'] [$string $f]]] [yield [$cat ('public/', [$string $f])]]]]
+                                  [?to-array [?for [in $f [?else [$io:list-dir [$cat ($root, '/dist')]] ()]] [where [$re:find [$re:compile [$cat ('^cx-', $tag, '-linux-.*\.tar\.gz$')]] [$string $f]]] [yield [$string $f]]]]]]]
+                         [= $sums [$out [$cat ($root, '/dist')] [?to-array [?concat ('shasum', '-a', '256') $fs]] {}]]
+                         [= $full [$out $root ('git', 'rev-parse', 'HEAD') {}]]
+                     [$io:write-file [$cat ($root, '/dist/linux-set.txt')]
+                       [$cat ('tag ', $tag, "\ncommit ", $full@out, "\nrelease ", $rel, "\n",
+                              [$strings:join [?to-array [?for [in $l [$strings:split $sums@out "\n"]] [where [not [= [$strings:trim $l] '']]] [yield [$cat ('sha256 ', $l)]]]] "\n"], "\n")]]]]]]
   [= $_e [?for [in $l ('', [$cat ('Done. Upload with the release: gh release upload ', $tag, ' dist/public/cx-*linux*.tar.gz --clobber')],
+                       '(or keep dist/linux-set.txt with the tarballs it lists and hand that dir to the release flow as RELEASE_LINUX_PREBUILT)',
                        "(and refresh dist/SHA256SUMS.txt — the release flow's package act does — to include the linux tarballs before uploading it)")]
            [yield [$say $l]]]]
   [$env:exit 0]]

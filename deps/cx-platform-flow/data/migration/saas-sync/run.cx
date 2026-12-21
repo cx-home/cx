@@ -1,0 +1,38 @@
+[; saas-sync — a SaaS billing API synced incrementally into a warehouse, and a revenue view served
+   from it.
+
+     1. Ledgerly (mock/ledgerly.cx) and the mail catcher start on loopback; the kit's `ingest` turns
+        Ledgerly's OpenAPI document into a feature skeleton the connector feature completes
+     2. sync-1, the baseline: the declarations checked; every customer and invoice read (OAuth2
+        machine token, cursor pages, one 503 retried), validated, landed in the columnar
+        warehouse; the revenue view published; the run's summary mailed to finance by the mail
+        event sink
+     3. the vendor's day: one invoice paid, three new — one of them breaks the contract — and
+        Ledgerly's invoice gains an optional `po`: `cx job.cx adopt schemas/delta-po.cxs` finds
+        the new delta schema derivable (cx:schema-compat) and moves the pipeline's in= to its
+        address, nothing else in the declaration (the declarations are a copy under $SAAS_DECL,
+        so the tree stays as it was)
+     4. sync-2 crashes inside the invoices loader (exit 3), and is started again: the same run
+        resumes and reads only what changed since the watermark (one 429 honoured); the row that
+        landed before the crash is a duplicate, the bad invoice is parked; started a third time it
+        lands nothing
+     5. sync-3: nothing changed, nothing landed
+     6. the view served by the XAP (GET /api/revenue), and the report
+
+   The job runs under cx-columnar (store.md §8): its warehouse is a columnar store, and the
+   released cx carries no Arrow. `make pin` links it beside the pinned cx ($CX_COLUMNAR names
+   another); the services run under $CX.
+   `cx migration scenarios` runs it from saas-sync/:  cx --allow-clock --allow-env --allow-read --allow-write --allow-subprocess run.cx ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path' as=path]
+[?lib 'cx-stdlib/map' as=map]
+
+[?def main impure ()
+  [todo about=main why="what `main` answers in the reference app" like=saas-sync]]
+
+[?def scenario impure ($cx $cxc $env $vport $lport $log)
+  [todo about=scenario why="what `scenario` answers in the reference app" like=saas-sync]]
+
+[$r:finish $main]

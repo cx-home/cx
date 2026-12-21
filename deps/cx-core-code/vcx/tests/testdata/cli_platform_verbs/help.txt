@@ -1,0 +1,107 @@
+Usage:
+  cx [flags] FILE.cx [args...]   Run a CX resource (the default action): parse
+                            and evaluate. A pure-data document evaluates to
+                            itself. Everything after FILE is the PROGRAM's
+                            argv ($env:argv, argv[0]=FILE) — cx flags go
+                            BEFORE the file, program args after (the
+                            interpreter convention; shebang-identical).
+  cx [flags] - [args...]    Run a program from stdin (a pipe into bare `cx`
+                            with no FILE also evaluates stdin).
+  cx [flags] -e 'PROGRAM' [args...]   Run an inline program (also --expression).
+  cx <subcommand> [args]    One of the subcommands below.
+  cx -v | --version         Version / build info.
+  cx -h | --help            This help.
+
+Run flags (the default action; flags bind BEFORE the resource):
+  --cx (default) | --xml | --json | --yaml | --csv | --tsv   render the RESULT
+  --data=FILE|-             separate data input: loaded via the data reading
+                            and bound as $doc/$input before evaluation; the
+                            caller input WINS over the program's data roots.
+  --strict                  enforce declared ::T / [returns T] annotations at
+                            call boundaries + [?pipe] stage flow (code.md §12.7;
+                            default OFF erases annotations — documentation only).
+  --manual-clock            run sched under the deterministic :manual clock so
+                            [$sched:test-clock-advance] works (stdlib_sched.md
+                            §3.3). Default is the production :wall clock, where
+                            armed timers fire at blocking points instead.
+  --plans                   write each plan record (cx:plan-report) to STDERR as its
+                            comprehension over columns finishes: the pass that ran,
+                            each clause's kernel; the result is unchanged.
+  Unknown flags BEFORE FILE are hard usage errors (exit 2) — nothing is
+  ignored; AFTER FILE a cx-flag spelling is the PROGRAM's argv and warns
+  once on stderr, unless the program's [argspec] declares it.
+  Capabilities are deny-by-default (spec/03-approved/core/security.md); grant explicitly:
+    --allow-read --allow-write --allow-net --allow-env --allow-clock
+    --allow-random --allow-subprocess --allow-eval --allow-secret-reveal --allow-keychain
+    --allow-ffi --allow-common --allow-all
+    (three grants take an enforced scope: --allow-net=host[:port],
+     --allow-read=PATH and --allow-write=PATH. A PATH is a directory-component
+     subtree root — --allow-read=/data admits /data/x and refuses /database;
+     the flag repeats and the roots union; a bare grant is the whole
+     filesystem. A resource suffix on any OTHER capability is a usage error,
+     not a narrowing: that scoping is unimplemented, #1059.)
+    --probe is the preset for looking around without changing anything:
+     it expands to --allow-read=. --allow-clock, so a probe that writes or
+     reaches the network refuses with the ordinary capability error.
+    --allow-common is the common working set WITHOUT secret-reveal, keychain and ffi;
+    --allow-all additionally grants secret-reveal, which declassifies secrets,
+    keychain, which reads the OS keychain (env.md §3.6), and ffi, which calls
+    a C library in process (ffi.md §4).
+
+Convert flags (the data reading; an explicit --from selects it):
+  cx --from=FMT [--to=FMT] [--compact] [--lossless] [--include-root=DIR] [FILE]
+    --from: cx|xml|json|yaml|toml|md|csv|tsv|psv|html|url
+            (.xml/.json/.yaml/.toml/.md files auto-detect their format)
+    --to:   cx|xml|json|yaml|toml|md|csv|tsv|psv|html|url
+  Projection shorthands: --ast --cx --xml --json --yaml --toml --md --csv
+                         --tsv --psv --cxcol
+  --compact              minimised output
+  --lossless             emit round-trip-preserving output (conversions.md
+                         0.2/2.2.1): xml carries cx: markers; json/yaml
+                         carry the $tag structure envelope plus a `cx:type`
+                         sidecar / `!!cx:T` tags — element docs re-import
+                         byte-identically (cx/xml/json/yaml targets; other
+                         lanes reject the flag)
+  --include-root=DIR     resolve [?cx include=...] against DIR first
+
+Subcommands (`cx <subcommand> --help` for details):
+  fmt                  Lossless canonical formatter (preserves comments/anchors).
+  canonical            Strict canonical text (strips presentation; data-equivalent).
+  corpus               Grade module corpus files (.cxd `[case …]` with [in-code …]) with this binary.
+  schema               Schema verb family — infer a .cxs from a corpus; convert an XSD; export to JSON Schema; classify compatibility.
+  stdlib               Standard-library inventory — enumerate registered modules and print a module's registered source.
+  tools                Agent-tool verb family — project command defs to MCP tool descriptors.
+  address              Content-address stability drill — re-derive stored pins against a tree.
+  hash                 SHA-256 hex of the strict-canonical bytes.
+  eq                   Exit 0 iff strict-canonical(A) == strict-canonical(B).
+  diff                 Semantic diff (walks the strict-canonical forms).
+  lint                 Style + correctness warnings.
+  imports              List a file's imports against its calls; --fix adds, removes and sorts its [?lib] lines.
+  validate             Validate a document against a CX schema (.cxs).
+  eval                 Evaluate a CX program (alias of the default run action; prefer `cx FILE`).
+  primer               Print the LLM onboarding primer for THIS binary (#938).
+  version              Version / build info (same output as -v / --version).
+  select               CXPath query over a document (matches in canonical CX).
+  diagram              Render a CX program as a diagram (mermaid/svg/png).
+  test                 Run the test-* functions of *_test.cx files (test.md §2.3).
+  code-diagram         Mermaid diagram of a CX source (flowchart / erDiagram).
+  code-tree            Tree View JSON of a CX source.
+  table                Table API over [table[...]] blocks (info / dump / load).
+  build                One executable that runs a program (cx build PROG.cx -o OUT).
+  scaffold             Typed, commented skeleton on stdout (config/data/doc/log/table).
+  xap                  XAP project tooling — scaffold a project (`init`), a composition pattern (`scaffold`), and check (`check-surface`).
+  flow                 cx-platform/flow: the local profile (run / validate / simulate / status / diagram) and the standalone runner (serve).
+  integration          cx-platform/flow: the integration record — check / runs / drift / map / page / field / compile (one routing row to the module defs).
+  migration            The migration kit: new / status / check / scenarios / measure-check / manifests / pin (one routing row to the kit module defs).
+  secrets              cx-platform/secrets: the keystore client verbs (put / rotate / list) — a value is never printed, never read from argv.
+  deps                 The repository dependency pins: sync deps/<repo>/ to each deps.cxd sha, or --check it — a stale pin or a drifted checkout is refused, never warned.
+  demo                 Self-contained showcase (no file I/O, no network, < 1s).
+  lock                 Generate / verify cx.lock from [?lib] directives.
+  lsp                  Language server (LSP) on stdio.
+  store-serve          Run the CX store service daemon from a config.
+  fabric-serve         Run the CX fabric eventing daemon from a config.
+  store-health         Store readiness probe (exit 0 iff accepting).
+  store-rotate-kek     Rotate a store key-encryption key (re-wrap envelopes).
+  store-mint-principal Mint an XSP-AUTH principal offline (seed file + [grant …] stanza).
+  store-operator       Run the cx store operator (reconciles a CxStoreCluster in its cluster).
+  shell                Run the cx shell: one host, features by pin, three ways in.

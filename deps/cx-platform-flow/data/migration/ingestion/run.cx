@@ -1,0 +1,30 @@
+[; ingestion — OUR acceptance suite (acceptance/*.hurl, written from README.md before the code)
+   against the ingestion XAP. Each person's ID token is minted by the in-tree mock identity
+   provider (mint.cx). The server runs on a fresh store and a fresh copy of inbox/ in a temporary
+   directory; after the suite it is stopped and started again on the SAME store, and durable.hurl
+   runs (rule 8). Every server is stopped by the handle this program holds. Hurl's own report is
+   kept at $INGESTION_LOG (from the repository root).
+   `cx migration scenarios` runs it from ingestion/:  cx --allow-env --allow-read --allow-write --allow-subprocess run.cx ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path' as=path]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const suite ('upload.hurl', 'quarantine.hurl', 'search.hurl', 'inbox.hurl', 'errors.hurl', 'spreadsheet.hurl', 'mail.hurl')]
+
+[; the server started, polled until it answers: {server:, up:} ]
+[?def start impure ($cx $root $data $port)
+  [todo about=start why="the server started, polled until it answers: {server:, up:}" like=ingestion]]
+
+[?def suite-run impure ($names $root $data $port $vars $log)
+  [todo about=suite-run why="what `suite-run` answers in the reference app" like=ingestion]]
+
+[?def life impure ($cx $root $data $port $names $vars $log)
+  [todo about=life why="what `life` answers in the reference app" like=ingestion]]
+
+[?def main impure ()
+  [todo about=main why="what `main` answers in the reference app" like=ingestion]]
+
+[$r:finish $main]

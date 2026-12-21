@@ -1,0 +1,39 @@
+[; k-nucleotide — the DNA is the third sequence of the fasta input, upper-cased, kept as one
+   string. Its k-mers are its windows of k letters, which [$str:windows] pulls off that string
+   one at a time (cx-core-code#177: an array of the letters held a value per letter, 10 GB at
+   the official size). The two frequency tables group the 1-mers and 2-mers, most frequent
+   first (ties by the k-mer, descending), each as a percentage of all windows to three places;
+   then each of five sequences is counted among the windows of its length. The seven reports
+   are independent and run under [par], as the game's entries count the frames on separate
+   threads. ]
+
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const wanted ('GGT', 'GGTA', 'GGTATT', 'GGTATTTTAATT', 'GGTATTTTAATTTATAGT')]
+
+[; the third sequence, upper-cased, as one string ]
+[?def dna ($fasta)
+  [?let [= $from-three [?for [in $line [$str:split-lines $fasta]]
+                         [drop-while [not [$str:starts-with $line '>THREE']]]
+                         [yield $line]]]
+        [= $lines [?for [in $line [?drop 1 $from-three]] [take-while [not [$str:starts-with $line '>']]] [yield $line]]]
+    [$str:upper [$str:join $lines '']]]]
+
+[?def frequency-table ($dna $k)
+  [?let [= $total [+ [- [$str:length $dna] $k] 1]]
+        [= $lines [?for [in $m [$str:windows $dna $k]] [group-by $m] [order-by $count desc $m desc]
+                    [yield [$str:format "{} {:.3f}\n" ($m, [/ [* 100 $count] $total])]]]]
+    [$concat [$str:join $lines ''] "\n"]]]
+
+[?def occurrences ($dna $s)
+  [?let [= $n [$count [?for [in $m [$str:windows $dna [$str:length $s]]] [where [= $m $s]] [yield $m]]]]
+    [?str "{$n}\t{$s}\n"]]]
+
+[?def main scope=public ($fasta)
+  [?let [= $dna [$dna $fasta]]
+    [$str:join [?map (1, 2, [?splice $wanted])
+                 [using [?fn ($job) [?match $job
+                                      [case _::int [$frequency-table $dna $job]]
+                                      [else [$occurrences $dna $job]]]]]
+                 [par]]
+               '']]]

@@ -1,0 +1,3 @@
+[?lib 'cx-stdlib/text']
+[?let [= $n 2] $n]
+[emit $n]

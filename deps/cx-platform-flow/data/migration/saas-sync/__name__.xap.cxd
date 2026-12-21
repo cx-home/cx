@@ -1,0 +1,7 @@
+[; The WIRING of the revenue view: job.cx composes the features listed here and runs them on the
+   XAP journal in $SAAS_DATA/xap. ]
+[xap name=saas-sync version="1"
+ [summary 'The revenue view over the Ledgerly warehouse.']
+ [features
+  [feature name=revenue package='./features/revenue.feature.cxd']]
+ [deployment model=in-process role=app]]

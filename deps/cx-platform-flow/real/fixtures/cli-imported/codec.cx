@@ -1,0 +1,5 @@
+# An acts module that imports a CODEC module (cx-stdlib/cx) — cx-private#1709:
+# the --env scan's module table lacked the codecs, so every act defined here
+# "resolved to nothing" while the same module loaded fine as a program.
+[?lib 'cx-stdlib/cx' as=cxm]
+[?def wrap scope=public impure [effects [write]] () [wrapped [$cxm:canonical [w]]]]

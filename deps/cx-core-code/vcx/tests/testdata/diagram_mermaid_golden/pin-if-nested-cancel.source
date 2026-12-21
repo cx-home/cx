@@ -1,0 +1,1 @@
+[?if [> $extremely-long-binding-name-that-overflows-the-truncation-cap 1000000] then=[a-very-long-element-name-here-yes k='vvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvvv' [child]] else=[?cancel $future-handle]]

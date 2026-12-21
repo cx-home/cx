@@ -1,0 +1,31 @@
+[; scheduled-batch/apps.cx — the systems the batch reads, prepared for a run:
+
+     cx apps.cx seed          the product catalog (sqlite, $BATCH_DATA/catalog.db): 5 products in 3
+                              categories; and the day's sales export ($BATCH_DATA/sales.csv), copied
+                              from fixtures/sales.csv
+     cx apps.cx sales N       the sales export replaced by N generated lines (the measurement) ]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/math' as=math]
+
+[?const data [$env:var-required "BATCH_DATA"]]
+
+[?def product impure ($db $sku $name $category)
+  [todo about=product why="what `product` answers in the reference app" like=scheduled-batch]]
+
+[?def seed impure ()
+  [todo about=seed why="what `seed` answers in the reference app" like=scheduled-batch]]
+
+[; N lines over the 5 products, 4 stores and 3 currencies, every one valid ]
+[?def generated ($n)
+  [todo about=generated why="N lines over the 5 products, 4 stores and 3 currencies, every one valid" like=scheduled-batch]]
+
+[?def sales impure ($n)
+  [todo about=sales why="what `sales` answers in the reference app" like=scheduled-batch]]
+
+[?let [= $argv [?to-sequence [$env:argv]]]
+  [?match [?else [$nth $argv 2] 'seed']
+    [case 'seed' [$seed]]
+    [case 'sales' [$sales [$str:to-int [?else [$nth $argv 3] '1000']]]]
+    [else [usage 'cx apps.cx seed|sales N']]]]

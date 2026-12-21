@@ -1,0 +1,14 @@
+# scenario/audit.cx — what the runs RECORDED, read back off the file:// journal
+# after every process exited: one [audit module=connector] record per call,
+# the subject the endpoint and the OPERATION, and the [graphql] detail naming
+# the operation and its kind first-class, with no query text, no variables
+# and no data in it (connector.md §3.11.4).
+[?lib 'cx-platform/audit']
+[?lib '../mock/catalog-host.cx' as=ch]
+[?let [= $h [$ch:host '..' './var' 'http://127.0.0.1:8831']]
+      [= $q [$audit:query {module: 'connector'}]]
+  [scenario-audit records=[$count [?to-sequence [?for [in $a $q/audit] [where [> [$count [?to-sequence $a/detail/outbound/graphql]] 0]] [yield $a]]]]
+    [?splice [?for [in $a $q/audit] [in $g $a/detail/outbound/graphql]
+               [yield [record subject=[$string $a@subject] decision=$a@decision operation=[$string $g@operation] kind=$g@kind
+                        outcome=[?else $g@outcome '-'] errors=[?else $g@errors '-'] codes=[?else [$string $g@codes] '-']
+                        query=[$count [?to-sequence $a//document]] variables=[$count [?to-sequence $a//variables]]]]]]]]

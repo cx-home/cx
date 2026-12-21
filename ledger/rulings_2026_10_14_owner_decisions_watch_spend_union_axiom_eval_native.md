@@ -14,9 +14,9 @@
 
 > RULING owner 2026-10-14T11:00:53Z (via integrator, SCALE1910 = (a)): #1910's k=8 bar stays 1.3x k=1 as written; plat profiles and cuts the k=8 hand-off (awake-executor width / re-arm), closes when a run reads <= 1.3x.
 
-## REFPIN-1 — (relayed as REFPIN = (b)) cx-platform-reference stays dev1's; the items that need its re-pin wait for dev1
+## REFPIN-1 — (relayed as REFPIN = (b)) cx-platform-reference stays box-1's; the items that need its re-pin wait for box-1
 
-> RULING owner 2026-10-14T11:00:53Z (via integrator, REFPIN = (b)): cx-platform-reference stays dev1's — nothing from dev2's streams to that repo; xap#21, #1837's app half, store#17's acceptance row and the db-cdc move wait for dev1's re-pin (plat may post the ask on reference#1 once).
+> RULING owner 2026-10-14T11:00:53Z (via integrator, REFPIN = (b)): cx-platform-reference stays box-1's — nothing from box-2's streams to that repo; xap#21, #1837's app half, store#17's acceptance row and the db-cdc move wait for box-1's re-pin (plat may post the ask on reference#1 once).
 
 ## SPEND-1 — no spend beyond the 5-hour windows: no bridging, a drain of low tens of dollars only to finish a landing within minutes of done
 
@@ -29,6 +29,8 @@
 ## AXIOM-1 — the documentation opens the why page with the owner's axiom statement, verbatim
 
 > RULING owner 2026-10-14T16:14:54Z (via integrator, AXIOM-1; docs — priv's area, first docs item at the 19:30Z relaunch): the cx documentation carries this statement verbatim, as the opening of the why page (and wherever the docs state what cx is): "CX starts from a single axiom: computing is data transformation, nothing more. Languages, frameworks and processes are ceremony around that fact. CX is the principle made a language: transform." Land it through the docs pipeline (cx main via the refresh), DOCS-51 as before: the owner reads the page before the tick counts; no paraphrase, no added adjectives.
+
+The quoted wording is replaced by AXIOM-2 (rulings_2026_12_20_axiom_2_axiom_wording.md, operator, 2026-12-20); the placement and the verbatim rule stand.
 
 ## EVAL-1 — (relayed as EVAL1836 = (a)) #1836's evaluator half: compile every [?def] body once (refined by EVAL-2; its interpreter half superseded by EVAL-3)
 
@@ -56,4 +58,4 @@
 
 ## GOLEDG-1 — (relayed as GOLEDGER-1 = (a)) a measured cx / Python / Go comparison ledger replaces every 'vs Go' expectation (cx-private#1935; not before window 25)
 
-> RULING owner 2026-10-14T17:16:57Z (via integrator, GOLEDGER-1 = (a), NOT this window): a comparison LEDGER replaces every 'vs Go' expectation — the 21 cx-examples workload rows + the Benchmarks Game programs, each measured on dev2 with cx (today, then the native column slice by slice), Python 3.12.15 (PYBASE-1) and Go (the Benchmarks Game's Go entries as they are; Go twins written for the workload rows), time + peak memory + scaling at k per row, published on cx-examples' ledger; cells marked measured, never projected. Filed as a v0.18 issue at the 19:30Z relaunch (priv files; the Go twins ~1 window, priv or core after their current close-first items; the Go toolchain install on dev2 is approved as a reference install under REFS-784's shape, version recorded). Not started in window 23/24's pause.
+> RULING owner 2026-10-14T17:16:57Z (via integrator, GOLEDGER-1 = (a), NOT this window): a comparison LEDGER replaces every 'vs Go' expectation — the 21 cx-examples workload rows + the Benchmarks Game programs, each measured on box-2 with cx (today, then the native column slice by slice), Python 3.12.15 (PYBASE-1) and Go (the Benchmarks Game's Go entries as they are; Go twins written for the workload rows), time + peak memory + scaling at k per row, published on cx-examples' ledger; cells marked measured, never projected. Filed as a v0.18 issue at the 19:30Z relaunch (priv files; the Go twins ~1 window, priv or core after their current close-first items; the Go toolchain install on box-2 is approved as a reference install under REFS-784's shape, version recorded). Not started in window 23/24's pause.

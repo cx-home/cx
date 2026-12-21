@@ -1,0 +1,8 @@
+{"@context": ["https://www.w3.org/ns/did/v1", "https://w3id.org/security/multikey/v1"],
+ "id": "did:web:127.0.0.1%3A@DPORT@",
+ "verificationMethod": [{"id": "did:web:127.0.0.1%3A@DPORT@#key-1", "type": "Multikey",
+                         "controller": "did:web:127.0.0.1%3A@DPORT@",
+                         "publicKeyMultibase": "z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT"}],
+ "assertionMethod": ["did:web:127.0.0.1%3A@DPORT@#key-1"],
+ "service": [{"id": "did:web:127.0.0.1%3A@DPORT@#xap", "type": "XAPStreamEndpoint",
+              "serviceEndpoint": "http://127.0.0.1:@RPORT@"}]}

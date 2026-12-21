@@ -1,0 +1,11 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "drop-file",
+  "description": "What the transform reads: one dropped file, as the extractor fetched it.",
+  "type": "object",
+  "required": ["name", "text"],
+  "properties": {
+    "name": {"type": "string", "pattern": "^[A-Za-z0-9._-]+[.](csv|json|xml)$"},
+    "text": {"type": "string", "maxLength": 1048576}
+  }
+}

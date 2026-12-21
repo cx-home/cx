@@ -1,0 +1,276 @@
+[test-suite name=migrate-namespace ring=1
+  [doc [#
+# CX Conformance -- `cx --migrate-namespace --retired`, the sweep that
+# rewrites a retired resolver name to the spelling that replaced it
+# (RULED: RS-4, 1427-i)
+#
+# RS-4 rules that `cx-xap` and `cx-fabric` give up their own namespaces and
+# import as `cx-platform/xap` and `cx-platform/fabric`, by one run of the
+# 1427-i migration tool. 1427-i ruled that tool: `cx --migrate-namespace`,
+# parser-based and idempotent, with a fixed-string pass for the V test
+# literals. The retirement map is the loader's own table -- the names the
+# binary refuses, each with the spelling its refusal names -- so the tool and
+# the loader cannot disagree about what is retired, and `--retired` needs no
+# registry file: a component repository runs it on its own tree at its pin
+# bump with nothing but the released binary (RS-7, RS-8).
+#
+# What the tool rewrites, and ONLY that:
+#
+#   [?lib]  the resolver literal of a `[?lib ...]` directive -- in a program,
+#           in a raw block, in a fenced example, in a V string literal
+#           (single, double, or the escaped \'...\' form)
+#   ns=     a registry row's `ns=` attribute naming a retired namespace
+#           becomes the namespace of the new spelling (documents only)
+#
+# A line that carries `migrate-namespace: keep` (in a comment) is left
+# alone: a corpus case that pins the REFUSAL of a retired spelling has to
+# survive every later run of the tool over the tree it sits in. A file that
+# carries `migrate-namespace: keep-file` is left alone whole — this one does,
+# because every input below is a retired spelling by construction.
+#
+# A retired name written as a WORD -- a log line, a comment, a title, prose
+# about the package -- is not an import and is left alone: the name of a
+# product is not the name of a namespace.
+#
+# Every case pins three things about one input file:
+#
+#   [in-text]     the file, written to a temporary directory as case.<kind>
+#   [out-text]    the file after `cx --migrate-namespace --retired -w`
+#   [out-report]  what that run prints: one line per site, then the census;
+#                 the temporary path is written back as <file>
+#
+# and the grader then runs the tool a SECOND time and requires the file
+# unchanged and the report `0/1 file(s) changed -- nothing to migrate`
+# (idempotence, which 1427-i names).
+#
+# A raw block cannot contain a raw block, and a `.cxd` input is made of them:
+# inside [in-text] and [out-text], `[%#` and `#%]` stand for the raw-block
+# opening and closing delimiters.
+#
+# Graded by `make test-migrate-namespace`
+# (scripts/check_migrate_namespace_fixtures.cx), which is the claim
+# check_conformance_coverage.sh carries for this suite.
+#]]
+
+ [case id=nsmig-001-program-lib-site-not-the-word kind=cx level=core
+  [tags migrate-namespace retired lib program string-mention]
+  [title a program import is rewritten while the same name in a string or a comment is not]
+  [in-text [#
+[; cx-xap drives the page below ]
+[?lib 'cx-xap' as=xap]
+[?lib 'cx-stdlib/io' as=io]
+[$io:write-line "cx-xap: ready"]
+#]]
+  [out-text [#
+[; cx-xap drives the page below ]
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/io' as=io]
+[$io:write-line "cx-xap: ready"]
+#]]
+  [out-report [#
+<file>:2: [?lib] cx-xap -> cx-platform/xap
+1/1 file(s) changed, 1 retired-name site(s)
+#]]
+ ]
+
+ [case id=nsmig-002-both-names-both-quotes kind=cx level=core
+  [tags migrate-namespace retired lib program quotes no-alias]
+  [title both retired names in one program double-quoted and with no alias each rewritten in place]
+  [in-text [#
+[?lib "cx-fabric"]
+[?lib 'cx-xap'           as=xap]
+[?lib 'cx-platform/journal']
+[done]
+#]]
+  [out-text [#
+[?lib "cx-platform/fabric"]
+[?lib 'cx-platform/xap'           as=xap]
+[?lib 'cx-platform/journal']
+[done]
+#]]
+  [out-report [#
+<file>:1: [?lib] cx-fabric -> cx-platform/fabric
+<file>:2: [?lib] cx-xap -> cx-platform/xap
+1/1 file(s) changed, 2 retired-name site(s)
+#]]
+ ]
+
+ [case id=nsmig-003-fixture-raw-block-and-registry-row kind=cxd level=core
+  [tags migrate-namespace retired lib raw-block ns-attribute document]
+  [title the raw block of a corpus case is rewritten while its title is not and a registry row takes the new namespace]
+  [in-text [#
+[test-suite name=demo ring=1
+ [case id=demo-001
+  [title the cx-xap runtime boots]
+  [in-code [%#
+[?lib 'cx-xap' as=xap]
+[$xap:state [$xap:boot]]
+#%]]]
+ [module name=fabric ring=2 ns=cx-fabric kind=module]
+]
+#]]
+  [out-text [#
+[test-suite name=demo ring=1
+ [case id=demo-001
+  [title the cx-xap runtime boots]
+  [in-code [%#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:state [$xap:boot]]
+#%]]]
+ [module name=fabric ring=2 ns=cx-platform kind=module]
+]
+#]]
+  [out-report [#
+<file>:5: [?lib] cx-xap -> cx-platform/xap
+<file>:8: ns= cx-fabric -> cx-platform
+1/1 file(s) changed, 2 retired-name site(s)
+#]]
+ ]
+
+ [case id=nsmig-004-markdown-fence-not-prose kind=md level=core
+  [tags migrate-namespace retired lib markdown prose]
+  [title a fenced example and an inline import are rewritten while the package named in prose is not]
+  [in-text [#
+The `cx-fabric` package is reached with `[?lib 'cx-fabric']`:
+
+```cx
+[?lib 'cx-fabric' as=fabric]
+[$fabric:publish $f "orders" [order id=1]]
+```
+#]]
+  [out-text [#
+The `cx-fabric` package is reached with `[?lib 'cx-platform/fabric']`:
+
+```cx
+[?lib 'cx-platform/fabric' as=fabric]
+[$fabric:publish $f "orders" [order id=1]]
+```
+#]]
+  [out-report [#
+<file>:1: [?lib] cx-fabric -> cx-platform/fabric
+<file>:4: [?lib] cx-fabric -> cx-platform/fabric
+1/1 file(s) changed, 2 retired-name site(s)
+#]]
+ ]
+
+ [case id=nsmig-005-v-string-literals kind=v level=core
+  [tags migrate-namespace retired lib v-literal escaped-quote]
+  [title the V pass rewrites a program literal in either quoting and leaves a log message naming the package]
+  [in-text [#
+fn prog_a() string {
+	return "[?lib 'cx-xap' as=xap]\n[done]"
+}
+
+fn prog_b() string {
+	return '[?lib \'cx-fabric\' as=fabric]\n[done]'
+}
+
+fn banner() string {
+	return 'cx-xap: serving'
+}
+#]]
+  [out-text [#
+fn prog_a() string {
+	return "[?lib 'cx-platform/xap' as=xap]\n[done]"
+}
+
+fn prog_b() string {
+	return '[?lib \'cx-platform/fabric\' as=fabric]\n[done]'
+}
+
+fn banner() string {
+	return 'cx-xap: serving'
+}
+#]]
+  [out-report [#
+<file>:2: [?lib] cx-xap -> cx-platform/xap
+<file>:6: [?lib] cx-fabric -> cx-platform/fabric
+1/1 file(s) changed, 2 retired-name site(s)
+#]]
+ ]
+
+ [case id=nsmig-006-lookalikes-untouched kind=cx level=core
+  [tags migrate-namespace retired lib boundary lookalike]
+  [title a longer name and a sub-path and a directive that is not the import directive are none of them the retired name]
+  [in-text [#
+[?lib 'cx-xapper' as=xp]
+[?lib 'cx-fabric/extra' as=fx]
+[?library 'cx-xap']
+[done]
+#]]
+  [out-text [#
+[?lib 'cx-xapper' as=xp]
+[?lib 'cx-fabric/extra' as=fx]
+[?library 'cx-xap']
+[done]
+#]]
+  [out-report [#
+0/1 file(s) changed -- nothing to migrate
+#]]
+ ]
+
+ [case id=nsmig-007-already-current kind=cx level=core
+  [tags migrate-namespace retired idempotent]
+  [title a file already on the new spelling is not touched and the run says so]
+  [in-text [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/fabric' as=fabric]
+[done]
+#]]
+  [out-text [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/fabric' as=fabric]
+[done]
+#]]
+  [out-report [#
+0/1 file(s) changed -- nothing to migrate
+#]]
+ ]
+ [case id=nsmig-008-keep-marker kind=cxd level=core
+  [tags migrate-namespace retired keep refusal-case]
+  [title a site whose line says migrate-namespace keep is left alone while the next import is rewritten]
+  [in-text [#
+ [case id=demo-refusal
+  [in-code [%#
+[?lib 'cx-xap' as=xap] [; migrate-namespace: keep -- this case pins the refusal ]
+#%]]]
+ [case id=demo-current
+  [in-code [%#
+[?lib 'cx-xap' as=xap]
+#%]]]
+#]]
+  [out-text [#
+ [case id=demo-refusal
+  [in-code [%#
+[?lib 'cx-xap' as=xap] [; migrate-namespace: keep -- this case pins the refusal ]
+#%]]]
+ [case id=demo-current
+  [in-code [%#
+[?lib 'cx-platform/xap' as=xap]
+#%]]]
+#]]
+  [out-report [#
+<file>:7: [?lib] cx-xap -> cx-platform/xap
+1/1 file(s) changed, 1 retired-name site(s)
+#]]
+ ]
+ [case id=nsmig-009-keep-file-marker kind=cx level=core
+  [tags migrate-namespace retired keep-file corpus]
+  [title a file that says migrate-namespace keep-file keeps every retired spelling it carries]
+  [in-text [#
+[; migrate-namespace: keep-file -- every import below is a fixture of the retired spelling ]
+[?lib 'cx-xap' as=xap]
+[?lib 'cx-fabric' as=fabric]
+[done]
+#]]
+  [out-text [#
+[; migrate-namespace: keep-file -- every import below is a fixture of the retired spelling ]
+[?lib 'cx-xap' as=xap]
+[?lib 'cx-fabric' as=fabric]
+[done]
+#]]
+  [out-report [#
+0/1 file(s) changed -- nothing to migrate
+#]]
+ ]
+]

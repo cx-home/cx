@@ -1,0 +1,36 @@
+# real/llm_real.cx — cx-platform/llm, the first Runnable, over a REAL
+# loopback socket (formerly vcx/tests/llm_real_test.v; RULED: RS-31, D64c).
+#
+# The pure protocol layer (chat-request / completion-of) is graded by
+# conformance/x/llm.cxd. THIS grades the effectful surface end to end: an
+# Ollama-shaped server process answers /api/chat with a canned reply and a
+# cx client process composes [$llm:complete] as a Runnable through
+# cx-platform/run. It fails against any synthetic body — there is no answer
+# without a real POST round trip — so it pins the composition, not a name.
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/llm_real.cx
+[?lib './real/real_kit.cx' as=kit]
+
+[?def case-chat-round-trip impure ()
+  [?let [= $cx [$kit:cx]]
+        [= $port [$kit:port 20000]]
+        [= $dir [$kit:scratch 'llm']]
+        [= $log [$kit:cat ($dir, '/server.log')]]
+        [= $url [$kit:cat ('http://127.0.0.1:', $port)]]
+        [= $srv [$kit:spawn ($cx, '--allow-net', 'real/progs/ollama_mock.cx', [$string $port]) $log]]
+        [= $bound [$kit:up $url 50]]
+        [= $out [?if $bound
+                  [then [$kit:client ($cx, [$kit:cat ('--allow-net=127.0.0.1:', $port)], 'real/progs/llm_client.cx', $url) 6]]
+                  [else '']]]
+        [= $_s [$kit:stop $srv]]
+        [= $slog [$kit:log-of $log]]
+        [= $_r [?else [$io:remove-tree $dir] null]]
+    [$kit:verdict 'llm: the chat Runnable returns the canned completion over a real socket'
+      ([$kit:expect $bound [$kit:cat ('the mock chat server never bound 127.0.0.1:', $port, '; log: ', $slog)]],
+       [$kit:expect [or [not $bound] [$strings:contains $out 'pong-42']]
+         [$kit:cat ('[$llm:complete] as a Runnable did not return the canned completion; got: ', $out, ' | server log: ', $slog)]])]]]
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $_ [$kit:require-cx 'llm-real']]
+  [$kit:report 'llm-real' ([$case-chat-round-trip])]]

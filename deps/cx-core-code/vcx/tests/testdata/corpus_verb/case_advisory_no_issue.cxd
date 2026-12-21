@@ -1,0 +1,29 @@
+[test-suite name=corpus-verb-case-advisory-no-issue ring=1
+
+ [# An advisory case is a sanctioned red, so it names the OPEN issue that
+    tracks it (RULED: QUAL-1 (b), ADVIS-1): issue='<owner>/<repo>#<n>' on the
+    case, or on its [test-suite] element. Case 002 is gate=advisory with no
+    issue= anywhere, so the verb REFUSES the file with exit 2 and names the
+    case — never a quiet ADVISORY-RED nobody is tracking. Case 001 passes and
+    is enforced; the refusal is about the file, not a verdict on 001. #]
+
+ [case id=corpus-verb-adv-issue-001-enforced-passes level=core
+  [tags corpus-verb advisory-issue]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=corpus-verb-adv-issue-002-advisory-without-issue level=core gate=advisory
+  [tags corpus-verb advisory-issue]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+]

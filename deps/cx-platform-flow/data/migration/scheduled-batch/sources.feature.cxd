@@ -1,0 +1,41 @@
+[; scheduled-batch/sources.feature.cxd — two of the batch's three EXTRACTORS as one connector
+   feature (the third, the sales export, is a CSV file the batch reads with cx-stdlib/io):
+
+     catalog   the product catalog, a SQLITE database (cx-platform-db), walked by sku
+     rates     Ratesly's FX rates, a REST API (kind=http), behind a bearer API key
+
+   No URL, no file name and no key is in this document: each is the deployment's, every
+   credential a sealed secrets HANDLE (job.cx). ]
+[feature name=sources version="1"
+ [summary 'The product catalog and the day FX rates.']
+
+ [nouns
+  [noun name=product identity=:todo
+   [field name=sku type=text] [field name=name type=text] [field name=category type=text]]
+  [noun name=rate identity=:todo
+   [field name=currency type=text] [field name=per_eur type=decimal] [field name=date type=text]]]
+
+ [verbs
+  [verb name=list-products effect=observe via=catalog statement=list-products target='main.products'
+   [summary 'Walk the catalog by sku.']
+   [intent [do :list-products]]
+   [reads product]]
+  [verb name=get-rates effect=observe via=rates path='/v1/rates'
+   [summary 'The day rates against EUR.']
+   [intent [do :get-rates [base]]]
+   [reads rate]]]
+
+ [source
+  [gateway name=catalog kind=:todo priority=1 backend=:todo isolation=serializable schema=main rung=snapshot-diff
+    doc='the catalog sqlite file'
+    [paginate style=cursor max-pages=200 path=sku param=after size=500]
+    [statement name=list-products op=read
+      sql="SELECT sku, name, category FROM products WHERE sku > coalesce(:after, '') ORDER BY sku LIMIT 500"]]
+  [gateway name=rates kind=:todo priority=2 auth=:todo rung=snapshot-diff
+    doc='Ratesly, the FX API']]
+
+ [requirements
+  [requirement kind=functional as=finance traces=list-products
+   [want 'the catalog the sales are joined to'] [so 'revenue is reported per category']]
+  [requirement kind=functional as=finance traces=get-rates
+   [want 'the day rates'] [so 'revenue in every currency is reported in EUR']]]]

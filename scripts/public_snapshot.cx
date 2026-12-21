@@ -1,0 +1,534 @@
+# scripts/public_snapshot.cx — the release's source, public
+# (https://github.com/cx-home/cx-private/issues/2131, done-when 2: the public
+# repository is at the release head when the release is published, by a step
+# of the release flow that cannot be skipped — flows/release.flow.cx's
+# public-snapshot, between push and gh-release).
+#
+# ONE commit on the public cx-home/cx main per release, whose tree is:
+#   - the release commit's tree (--rev, default HEAD; the flow passes the tag,
+#     because merge-main has moved HEAD to main by then) less every path registry/repos.cxd allots to
+#     cx-private (a tracked file belongs to the FIRST [path] rule that matches
+#     it; the files a repo=cx rule carves out above a cx-private rule — the
+#     release flow and its acts — stay);
+#   - each pinned repository of deps.cxd that scripts/public_snapshot.cxd
+#     carries, under deps/<repo>/ as ordinary files at its pin, and
+#     deps/SNAPSHOT.cxd naming every pin carried (sha, tree) or omitted (why),
+#     so scripts/deps_snapshot_check.sh verifies the copy with no fetch;
+#   - the two submodule pins (third_party/v, third_party/re2) as gitlinks;
+#   - box names and home paths rewritten by the table's [scrub] rows (RULING
+#     PUBLISH-2131 (b): the published copy carries neither), each deps tree
+#     the rewrite touches re-recorded tree=<rewritten> orig-tree=<pin's tree>
+#     scrubbed=yes;
+#   - the root LICENSE (the table's [licence] row; RULING (OPERATOR)
+#     OPEN-SOURCE-1: all of cx, the platform included, is Apache 2.0) in
+#     every carried deps/<repo>/ that has no licence file of its own, byte for
+#     byte, re-recorded licence=root — in the copy only.
+# Its parent is the public main, read signed out, so the push is a fast-forward;
+# nothing is ever forced.
+#
+# THE STEPS, each a refusal when it does not hold:
+#   0. this checkout has no tracked change; VERSION is not a -dev version and
+#      --tag (when given) is v<VERSION>; the public main is readable signed
+#      out (and is --parent when given); the tag is not on the public
+#      repository (real: refused; dry: said).
+#   1. assemble (above), then scripts/deps_snapshot_check.sh in the copy.
+#   2. scrub: 0 matches after, case-insensitive; then the licence: every
+#      carried deps/<repo>/ with no licence file gets the root's text, one
+#      whose licence file differs from the root's refuses by name, and after
+#      it every carried component holds a licence file identical to the
+#      root's; the pin check again.
+#   3. re-parent the commit on the public main, fetched signed out: refused
+#      when it moved since step 0.
+#   4. scan: scripts/secrets_scan.cx over the copy — 0 hits outside deps/, 0
+#      shapes other than a private-key block, 0 fingerprints without an
+#      [allow] row.
+#   5. deps/SNAPSHOT.cxd names this HEAD.
+#   dry stops here: `[would-snapshot …]` and the would-push line.
+#   6. real: the public main is still the parent; tag v<VERSION> (annotated)
+#      on the commit; push the commit to main and the tag, no force.
+#   7. signed-out read-back: the public main is the commit and the tag is there.
+#
+# Usage (from the release checkout; scripts/public_snapshot.cxd,
+# scripts/secrets_scan.cx and its allowlist are read from --src):
+#   cx --allow-all scripts/public_snapshot.cx --out=<new dir> [--src=.] [--mode=dry|real]
+#        [--tag=vX.Y.Z] [--clones=<dir: default <src>/deps>] [--remote=<url>] [--parent=<sha>]
+#        [--table=<file: default <src>/scripts/public_snapshot.cxd>] [--rev=<the release commit or tag: default HEAD>]
+#   cx --allow-all scripts/public_snapshot.cx --self-test
+# --remote defaults to the table's [remote url]. --self-test builds fixture
+# repositories in a temporary directory (a source tree, two pins, a bare
+# "public" repository) and proves every step and refusal above with no network.
+# Exit 0 published (dry: would publish); 1 a gate refused (scrub, scan,
+# pin check, read-back); 2 a precondition refused or a usage/environment error.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/cx'      as=cx]
+
+[?def cat scope=public pure ($parts) [$strings:join $parts '']]
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def die scope=public impure ($code $s)
+  [?do [$io:write-line [$env:stdout] [$cat ('public-snapshot: ', $s)]] [$env:exit $code]]]
+
+[?def flag scope=public impure ($name $d)
+  [?let [= $p [$cat ('--', $name, '=')]]
+        [= $hits [?to-sequence [?for [in $a [$env:argv]] [where [$strings:starts-with $a $p]]
+                   [yield [$strings:slice $a [+ [$strings:length $p] 1] [$strings:length $a]]]]]]
+    [?if [= [$count $hits] 0] [then $d] [else [$nth $hits 1]]]]]
+[?def has-arg scope=public impure ($a) [> [$count [?to-sequence [?for [in $x [$env:argv]] [where [= $x $a]] [yield $x]]]] 0]]
+[?def member scope=public pure ($x $xs) [> [$count [?to-sequence [?for [in $y $xs] [where [= $y $x]] [yield $y]]]] 0]]
+
+# ── the pure half ────────────────────────────────────────────────────────────
+
+# the allocation rules of registry/repos.cxd, in document order.
+[?def alloc-rules scope=public pure ($doc)
+  [?to-sequence [?for [in $p $doc//path]
+    [yield {exact: [?else [$string $p@exact] ''], prefix: [?else [$string $p@prefix] ''], repo: [$string $p@repo]}]]]]
+[?def rule-hits scope=public pure ($r $f)
+  [?if [not [or [= $r.exact ''] [= $r.exact 'null']]] [then [= $r.exact $f]]
+    [else [and [not [or [= $r.prefix ''] [= $r.prefix 'null']]] [$strings:starts-with $f $r.prefix]]]]]
+# the repository of a tracked path: its FIRST matching rule's ('' when none).
+[?def first-repo scope=public pure ($rules $f)
+  [?let [= $h [?to-sequence [?for [in $r $rules] [where [$rule-hits $r $f]] [yield $r.repo]]]]
+    [?if [= [$count $h] 0] [then ''] [else [$nth $h 1]]]]]
+[?def private-rules scope=public pure ($rules)
+  [?to-sequence [?for [in $r $rules] [where [= $r.repo 'cx-private']] [yield $r]]]]
+# a cx-private rule as a path (a directory prefix loses its slash) — '' for a
+# prefix that is not a directory, which the caller refuses.
+[?def rule-path scope=public pure ($r)
+  [?if [not [or [= $r.exact ''] [= $r.exact 'null']]] [then $r.exact]
+    [else [?if [$strings:ends-with $r.prefix '/'] [then [$strings:slice $r.prefix 1 [- [$strings:length $r.prefix] 1]]] [else '']]]]]
+
+# deps.cxd's pins, in order: [{repo, sha}].
+[?def pins scope=public pure ($text)
+  [?to-sequence [?for [in $m [$re:find-all [$re:compile '\[dep repo=([^ \]]+) sha=([0-9a-f]+)'] $text]]
+    [yield {repo: [$re:group $m 1], sha: [$re:group $m 2]}]]]]
+
+# deps/SNAPSHOT.cxd: `[snapshot head=H tag=T` then one row per pin, then `]`.
+[?def snapshot-text scope=public pure ($head $tag $rows)
+  [$cat ('[snapshot head=', $head, ' tag=', $tag, "\n", [$strings:join $rows ''], "]\n")]]
+[?def dep-row scope=public pure ($repo $sha $tree) [$cat ('  [dep repo=', $repo, ' sha=', $sha, ' tree=', $tree, "]\n")]]
+[?def omit-row scope=public pure ($repo $why) [$cat ('  [omitted repo=', $repo, ' why=\'', $why, "']\n")]]
+[?def rerecord scope=public pure ($text $repo $sha $ot $nt $lic $scrubbed)
+  [$strings:replace $text [$cat ('[dep repo=', $repo, ' sha=', $sha, ' tree=', $ot, ']')]
+                          [$cat ('[dep repo=', $repo, ' sha=', $sha, ' tree=', $nt, ' orig-tree=', $ot,
+                                 [?if $lic [then ' licence=root'] [else '']], [?if $scrubbed [then ' scrubbed=yes'] [else '']], ']')]]]
+
+# the scrub rows as one Perl program (in order, case-insensitive) and as one
+# alternation for counting. A row whose find or to holds '#' is refused.
+[?def scrub-rows scope=public pure ($doc)
+  [?to-sequence [?for [in $s $doc//scrub] [yield {find: [$string $s@find], to: [$string $s@to]}]]]]
+[?def perl-prog scope=public pure ($rows)
+  [$strings:join [?to-sequence [?for [in $r $rows] [yield [$cat ('s#', $r.find, '#', $r.to, '#gi;')]]]] ' ']]
+[?def scrub-pat scope=public pure ($rows)
+  [$strings:join [?to-sequence [?for [in $r $rows] [yield $r.find]]] '|']]
+# the same rows over the tracked paths: each path the rules change, as
+# old NUL new NUL (a file and the text that names it are renamed together).
+[?def perl-paths scope=public pure ($rows)
+  [$cat ('chomp; my $o = $_; ', [$perl-prog $rows], ' print $o, chr(0), $_, chr(0) if $_ ne $o;')]]
+# the [residue] rows as one alternation: what the copy must not hold after the
+# scrub, in text or in a path — patterns of their own, wider than the scrub's.
+[?def residue-pat scope=public pure ($doc)
+  [$strings:join [?to-sequence [?for [in $s $doc//residue] [yield [$string $s@find]]]] '|']]
+[?def scrub-bad scope=public pure ($rows)
+  [?to-sequence [?for [in $r $rows] [where [or [$strings:contains $r.find '#'] [$strings:contains $r.to '#'] [= $r.find '']]] [yield $r.find]]]]
+
+# the scan gate over scripts/secrets_scan.cx's answer: every hit line
+# (`<path>: <line> [<shape> fp=<hex>]`, `ALLOWED ` first when its own
+# allowlist has it) must be under deps/, a private-key block, and carry a
+# fingerprint the table allows.
+[?def scan-hits scope=public pure ($text)
+  [?to-sequence [?for [in $l [$strings:split-lines $text]]
+    [where [$re:matches [$re:compile '.*\[[a-z-]+ fp=[0-9a-f]+\]?\s*$'] $l]]
+    [yield $l]]]]
+[?def hit-fp scope=public pure ($l) [?let [= $m [$re:find [$re:compile 'fp=([0-9a-f]+)'] $l]] [$re:group $m 1]]]
+[?def scan-verdict scope=public pure ($text $allow)
+  [?let [= $hits [$scan-hits $text]]
+        [= $outside [?to-sequence [?for [in $h $hits]
+                      [where [not [or [$strings:starts-with $h 'ALLOWED '] [$strings:starts-with $h 'deps/']]]] [yield $h]]]]
+        [= $new [?to-sequence [?for [in $h $hits] [where [not [$member [$hit-fp $h] $allow]]] [yield [$hit-fp $h]]]]]
+        [= $shapes [?to-sequence [?for [in $h $hits] [where [not [$strings:contains $h '[private-key-block ']]] [yield $h]]]]
+    {hits: [$count $hits], outside: [$count $outside], new: [$count $new], shapes: [$count $shapes],
+     ran: [$strings:contains $text 'secrets-scan:'],
+     ok: [and [= [$count $outside] 0] [= [$count $new] 0] [= [$count $shapes] 0] [$strings:contains $text 'secrets-scan:']]}]]
+
+# ── the impure half ──────────────────────────────────────────────────────────
+
+# git with no global or system configuration and no prompt: every read and
+# every local write of the copy is the same on every box (a user's global
+# excludes file must not drop a tracked file), and a read of the public
+# repository is signed out (no credential helper).
+[?def clean-env scope=public pure () {GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_TERMINAL_PROMPT: '0'}]
+[?def run scope=public impure ($argv $cwd $envs)
+  [?let [= $r [$process:run $argv cwd=$cwd env=$envs timeout-ms=3600000]]
+    [?match $r
+      [case [err$e] {ok: false, out: '', why: [$string $e]}]
+      [else [?if [= [$string $r@exit-code] '0'] [then {ok: true, out: [$strings:trim [$string $r@stdout]], why: ''}]
+              [else {ok: false, out: [$strings:trim [$string $r@stdout]],
+                     why: [$cat ([$strings:join [?to-sequence [?take 3 $argv]] ' '], ': exit ', [$string $r@exit-code], ' ',
+                                 [$strings:trim [$string $r@stderr]])]}]]]]]]
+[?def git scope=public impure ($dir $args) [$run [?to-sequence [?concat ('git', '-c', 'credential.helper=', '-C', $dir) $args]] '.' [$clean-env]]]
+[?def must scope=public impure ($r $what) [?if $r.ok [then $r.out] [else [$die 2 [$cat ($what, ': ', $r.why)]]]]]
+# sh: one bash pipeline, its arguments passed as $1.. (never spliced into the text).
+[?def sh scope=public impure ($script $args $cwd) [$run [?to-sequence [?concat ('bash', '-c', $script, 'public-snapshot') $args]] $cwd [$clean-env]]]
+[?def count-of scope=public impure ($dir $flags $pat)
+  [?let [= $r [$sh [$cat ('{ git grep -I -o ', $flags, ' -P "$1" || true; } | wc -l | tr -d " "')] ($pat) $dir]]
+    [$strings:to-int [?if $r.ok [then $r.out] [else '-1']]]]]
+
+# the licence of one carried component (the [licence] row): its top-level files
+# whose name is `file` or one of `also`, case-insensitively. None: the root's
+# file is copied in, byte for byte -> 'added'. Each one the root's text ->
+# 'same <names>'. One that differs -> 'differs <name>'.
+[?def licence-one scope=public impure ($root $dir $names)
+  [$sh [$cat ('root=$1; dir=$2; shift 2; hit=""; ',
+              'for p in "$dir"/* "$dir"/.[!.]*; do [ -f "$p" ] || continue; b=${p##*/}; ',
+              'lb=$(printf "%s" "$b" | tr "[:upper:]" "[:lower:]"); ',
+              'for n in "$@"; do [ "$lb" = "$(printf "%s" "$n" | tr "[:upper:]" "[:lower:]")" ] && hit="$hit $b"; done; done; ',
+              'if [ -z "$hit" ]; then cp "$root" "$dir/${root##*/}" && echo added; exit $?; fi; ',
+              'for b in $hit; do cmp -s "$root" "$dir/$b" || { echo "differs $b"; exit 0; }; done; echo "same$hit"')]
+       [?to-sequence [?concat ($root, $dir) $names]] '.']]
+[?def snapshot scope=public impure ($src $out $mode $tag0 $clones $remote0 $parent0 $table0 $rev0)
+  [?let
+    [= $_s [?if [not [$io:is-directory [$cat ($src, '/.git')]]] [then [?if [not [$io:is-file [$cat ($src, '/.git')]]] [then [$die 2 [$cat ($src, ' is not a git checkout')]]] [else null]]] [else null]]]
+    [= $table [$cx:parse [$io:read-file [?if [= $table0 ''] [then [$cat ($src, '/scripts/public_snapshot.cxd')]] [else $table0]]]]]
+    [= $remote [?if [= $remote0 ''] [then [?let [= $rr [$nth $table//remote 1]] [$string $rr@url]]] [else $remote0]]]
+    [= $dirty [$must [$git $src ('status', '--porcelain', '-uno', '--', '.', ':(exclude)third_party', ':(exclude)deps')] 'git status']]
+    [= $_d [?if [not [= $dirty '']] [then [$die 2 [$cat ('REFUSE: ', $src, ' has tracked changes')]]] [else null]]]
+    [= $rev [?if [= $rev0 ''] [then 'HEAD'] [else $rev0]]]
+    [= $head [$must [$git $src ('rev-parse', '--verify', [$cat ($rev, '^{commit}')])] [$cat ('rev-parse ', $rev)]]]
+    [= $ver [$strings:trim [$must [$git $src ('show', [$cat ($head, ':VERSION')])] 'VERSION at the release commit']]]
+    [= $tag [$cat ('v', $ver)]]
+    [= $_h [$say [$cat ('release head ', $head, '  tag ', $tag, '  mode ', $mode)]]]
+    [= $_v [?if [$strings:contains $ver '-dev'] [then [$die 2 [$cat ('REFUSE: VERSION ', $ver, ' is a dev version — run on the cut\'s tagged tree')]]] [else null]]]
+    [= $_t [?if [and [not [= $tag0 '']] [not [= $tag0 $tag]]] [then [$die 2 [$cat ('REFUSE: --tag=', $tag0, ' but VERSION says ', $tag)]]] [else null]]]
+    [= $lsr [$git '.' ('ls-remote', $remote, 'refs/heads/main')]]
+    [= $parent [?let [= $w [$strings:split-whitespace [?if $lsr.ok [then $lsr.out] [else '']]]] [?if [= [$count $w] 0] [then ''] [else [$nth $w 1]]]]]
+    [= $_p [?if [= $parent ''] [then [$die 2 [$cat ('REFUSE: cannot read the public main of ', $remote, ' signed out ', $lsr.why)]]] [else null]]]
+    [= $_p2 [?if [and [not [= $parent0 '']] [not [= $parent0 $parent]]] [then [$die 2 [$cat ('REFUSE: public main moved (read ', $parent, ', expected ', $parent0, ')')]]] [else null]]]
+    [= $tagged [$git '.' ('ls-remote', '--exit-code', $remote, [$cat ('refs/tags/', $tag)])]]
+    [= $_tg [?if $tagged.ok [then [?do [$say [$cat ($tag, ' already on the public repository')]]
+                                     [?if [= $mode 'real'] [then [$die 2 [$cat ('REFUSE: ', $tag, ' is already on ', $remote)]]] [else null]]]] [else null]]]
+    [= $_pm [$say [$cat ('public main (parent) ', $parent)]]]
+    # 1. assemble
+    [= $_o [?if [$io:exists $out] [then [$die 2 [$cat ('REFUSE: out exists: ', $out)]]] [else [$io:make-dirs $out]]]]
+    [= $rules [$alloc-rules [$cx:parse [$must [$git $src ('show', [$cat ($head, ':registry/repos.cxd')])] 'registry/repos.cxd at the release commit']]]]
+    [= $priv [$private-rules $rules]]
+    [= $ppaths [?to-sequence [?for [in $r $priv] [yield [$rule-path $r]]]]]
+    [= $_pp [?if [$member '' $ppaths] [then [$die 2 'REFUSE: a cx-private rule of registry/repos.cxd is a prefix that is not a directory']] [else null]]]
+    [= $_pp2 [?if [= [$count $ppaths] 0] [then [$die 2 'REFUSE: registry/repos.cxd allots no path to cx-private']] [else null]]]
+    [= $under [$strings:split-lines [$must [$git $src [?to-sequence [?concat ('ls-tree', '-r', '--name-only', $head, '--') $ppaths]]] 'ls-tree']]]
+    [= $carve [?to-sequence [?for [in $f $under] [where [and [not [= $f '']] [not [= [$first-repo $rules $f] 'cx-private']]]] [yield $f]]]]
+    [= $excl [?to-sequence [?for [in $p $ppaths] [yield [$cat (':(exclude,literal)', $p)]]]]]
+    [= $_a1 [$must [$sh 'src=$1; out=$2; rev=$3; shift 3; git -C "$src" archive "$rev" -- . "$@" | tar -x -C "$out"' [?to-sequence [?concat ($src, $out, $head) $excl]] '.'] 'archive']]
+    [= $_a2 [?if [= [$count $carve] 0] [then null]
+              [else [$must [$sh 'src=$1; out=$2; rev=$3; shift 3; git -C "$src" archive "$rev" -- "$@" | tar -x -C "$out"' [?to-sequence [?concat ($src, $out, $head) $carve]] '.'] 'archive (carved)']]]]
+    [= $_x [$say [$cat ('excluded (repos.cxd cx-private): ', [$strings:join $ppaths ' '], '; carved back: ', [$string [$count $carve]], ' file(s)')]]]
+    [= $carry [?to-sequence [?for [in $c $table//carry] [yield [$string $c@repo]]]]]
+    [= $omits [?to-sequence [?for [in $o $table//omit] [yield $o]]]]
+    [= $omitted [?to-sequence [?for [in $o $omits] [yield [$string $o@repo]]]]]
+    [= $_dd [$io:make-dirs [$cat ($out, '/deps')]]]
+    [= $rows [?to-sequence [?for [in $p [$pins [$must [$git $src ('show', [$cat ($head, ':deps.cxd')])] 'deps.cxd at the release commit']]]
+      [yield [?if [$member $p.repo $omitted]
+        [then [$omit-row $p.repo [?let [= $w [?to-sequence [?for [in $o $omits] [where [= [$string $o@repo] $p.repo]] [yield [$string $o@why]]]]] [$nth $w 1]]]]
+        [else [?if [not [$member $p.repo $carry]]
+          [then [$die 2 [$cat ('REFUSE: deps.cxd pins ', $p.repo, ', which scripts/public_snapshot.cxd neither carries nor omits')]]]
+          [else [?let [= $c [$cat ($clones, '/', $p.repo)]]
+                      [= $have [$git $c ('cat-file', '-e', [$cat ($p.sha, '^{commit}')])]]
+                      [= $_f [?if $have.ok [then null] [else [$must [$git $c ('fetch', '-q', 'origin', $p.sha)] [$cat ('fetch ', $p.repo)]]]]]
+                      [= $tree [$must [$git $c ('rev-parse', [$cat ($p.sha, '^{tree}')])] [$cat ('tree of ', $p.repo)]]]
+                      [= $dst [$cat ($out, '/deps/', $p.repo)]]
+                      [= $_m [$io:make-dirs $dst]]
+                      [= $_a [$must [$sh 'git -C "$1" archive "$2" | tar -x -C "$3"' ($c, $p.sha, $dst) '.'] [$cat ('archive ', $p.repo)]]]
+                      [= $_c [$say [$cat ('carried ', $p.repo, ' ', $p.sha)]]]
+                  [$dep-row $p.repo $p.sha $tree]]]]]]]]]]
+    [= $_w [$io:write-file [$cat ($out, '/deps/SNAPSHOT.cxd')] [$snapshot-text $head $tag $rows]]]
+    [= $_i [$must [$git $out ('init', '-q', '-b', 'main')] 'init']]
+    [= $_ad [$must [$git $out ('add', '-A')] 'add']]
+    [= $_af [$must [$git $out ('add', '-f', 'deps')] 'add deps']]
+    [= $_sm [?to-sequence [?for [in $sm ('third_party/v', 'third_party/re2')]
+              [yield [?let [= $l [$strings:split-whitespace [$must [$git $src ('ls-tree', $head, $sm)] [$cat ('ls-tree ', $sm)]]]]
+                           [= $_e [?if [< [$count $l] 3] [then [$die 2 [$cat ('REFUSE: the release commit has no gitlink ', $sm)]]] [else null]]]
+                           [= $_r [$git $out ('rm', '-q', '-r', '--cached', $sm)]]
+                       [$must [$git $out ('update-index', '--add', '--cacheinfo', [$cat ('160000,', [$nth $l 3], ',', $sm)])] [$cat ('gitlink ', $sm)]]]]]]]
+    [= $who ('-c', 'user.name=cx-release', '-c', 'user.email=release@cxhome.org')]
+    [= $_cm [$must [$git $out [?to-sequence [?concat $who ('commit', '-q', '-m', [$cat ('CX ', $tag, ' source snapshot of ', $head)])]]] 'commit']]
+    [= $_n [$say [$cat ('SNAPSHOT ', [$must [$git $out ('rev-parse', 'HEAD')] 'rev-parse'], ' files=',
+                        [$string [$count [$strings:split-lines [$must [$git $out ('ls-files')] 'ls-files']]]])]]]
+    [= $ck1 [$sh 'sh scripts/deps_snapshot_check.sh 2>&1' () $out]]
+    [= $_k1 [?do [$say $ck1.out] [?if $ck1.ok [then null] [else [$die 1 'REFUSE: the pin check of the assembled copy']]]]]
+    # 2. scrub
+    [= $srows [$scrub-rows $table]]
+    [= $_sb [?if [or [= [$count $srows] 0] [> [$count [$scrub-bad $srows]] 0]] [then [$die 2 'REFUSE: the [scrub] rows are empty, or one holds # or an empty find']] [else null]]]
+    [= $pat [$scrub-pat $srows]]
+    [= $before [$count-of $out '' $pat]]
+    [= $list [$cat ([$io:temp-dir 'public-snapshot-'], '/files')]]
+    [= $_rw [$must [$sh 'git grep -I -l -z -i -P "$1" > "$3" || true; if [ -s "$3" ]; then xargs -0 perl -pi -e "$2" < "$3"; fi' ($pat, [$perl-prog $srows], $list) $out] 'scrub']]
+    [= $moves [$cat ($list, '.moves')]]
+    [= $_mvp [$must [$sh 'git ls-files -z | perl -0 -ne "$1" > "$2"; if [ -s "$2" ]; then xargs -0 -n 2 sh -c \'mkdir -p "$(dirname "$2")" && git mv "$1" "$2"\' _ < "$2"; fi' ([$perl-paths $srows], $moves) $out] 'rename the paths the scrub rows match']]
+    [= $renamed [$strings:to-int [$must [$sh 'tr -cd "\\000" < "$1" | wc -c | tr -d " "' ($moves) $out] 'count the renames']]]
+    [= $after [$count-of $out '' $pat]]
+    [= $ci [$count-of $out '-i' $pat]]
+    [= $_a3 [$must [$git $out ('add', '-A')] 'add']]
+    [= $rpat [$residue-pat $table]]
+    [= $_rp [?if [= $rpat ''] [then [$die 2 'REFUSE: the table has no [residue] row']] [else null]]]
+    [= $res-text [$count-of $out '-i' $rpat]]
+    [= $res-paths [$strings:to-int [$must [$sh 'git ls-files | perl -ne \'BEGIN { $p = shift } print if /$p/i\' "$1" | wc -l | tr -d " "' ($rpat) $out] 'the residue in paths']]]
+    [= $snap0 [$io:read-file [$cat ($out, '/deps/SNAPSHOT.cxd')]]]
+    [= $old [?to-sequence [?for [in $m [$re:find-all [$re:compile '\[dep repo=([^ \]]+) sha=([0-9a-f]+) tree=([0-9a-f]+)\]'] $snap0]]
+              [yield {repo: [$re:group $m 1], sha: [$re:group $m 2], tree: [$re:group $m 3]}]]]]
+    # the licence (the table's [licence] row): the root's text into every
+    # carried component with no licence file, in the copy only.
+    [= $lrows [?to-sequence [?for [in $l $table//licence] [yield $l]]]]
+    [= $_lr0 [?if [= [$count $lrows] 0] [then [$die 2 'REFUSE: the table has no [licence] row']] [else null]]]
+    [= $lrow [$nth $lrows 1]]
+    [= $lfile [$string $lrow@file]]
+    [= $lalso [?let [= $a [?else [$string $lrow@also] '']] [?if [= $a 'null'] [then ''] [else $a]]]]
+    [= $lnames [?to-sequence [?concat ($lfile) [$strings:split-whitespace $lalso]]]]
+    [= $lroot [$cat ($out, '/', $lfile)]]
+    [= $_lr1 [?if [not [$io:is-file $lroot]] [then [$die 2 [$cat ('REFUSE: the release tree has no root ', $lfile, ' to carry into deps/')]]] [else null]]]
+    [= $lic [?to-sequence [?for [in $d $old]
+              [yield [?let [= $st [$must [$git $out ('write-tree', [$cat ('--prefix=deps/', $d.repo, '/')])] 'write-tree']]
+                           [= $v [$must [$licence-one $lroot [$cat ($out, '/deps/', $d.repo)] $lnames] [$cat ('licence of ', $d.repo)]]]
+                       {repo: $d.repo, sha: $d.sha, ot: $d.tree, st: $st, v: $v}]]]]]
+    [= $ladded [?to-sequence [?for [in $d $lic] [where [= $d.v 'added']] [yield $d.repo]]]]
+    [= $lsame [?to-sequence [?for [in $d $lic] [where [$strings:starts-with $d.v 'same']] [yield $d.repo]]]]
+    [= $ldiff [?to-sequence [?for [in $d $lic] [where [$strings:starts-with $d.v 'differs ']]
+                [yield [$cat ($d.repo, ' carries ', [$strings:slice $d.v 9 [$strings:length $d.v]], ', which differs from the root ', $lfile)]]]]]
+    [= $lheld [$count [?to-sequence [?for [in $d $lic]
+                [where [$strings:starts-with [$must [$licence-one $lroot [$cat ($out, '/deps/', $d.repo)] $lnames] [$cat ('licence of ', $d.repo)]] 'same']]
+                [yield $d.repo]]]]]
+    [= $_a5 [?if [= [$count $ladded] 0] [then null] [else [$must [$git $out ('add', '-f', 'deps')] 'add the licence files']]]]
+    [= $moved [?to-sequence [?for [in $d $lic]
+                [yield [?let [= $nt [$must [$git $out ('write-tree', [$cat ('--prefix=deps/', $d.repo, '/')])] 'write-tree']]
+                  {repo: $d.repo, sha: $d.sha, ot: $d.ot, nt: $nt, lic: [= $d.v 'added'], scrubbed: [not [= $d.st $d.ot]]}]]]]]
+    [= $changed [?to-sequence [?for [in $d $moved] [where [not [= $d.nt $d.ot]]] [yield $d]]]]
+    [= $snap1 [?reduce $changed [using [?fn ($t $d) [$rerecord $t $d.repo $d.sha $d.ot $d.nt $d.lic $d.scrubbed]]] [init $snap0]]]
+    [= $_w2 [$io:write-file [$cat ($out, '/deps/SNAPSHOT.cxd')] $snap1]]
+    [= $_a4 [$must [$git $out ('add', '-f', 'deps/SNAPSHOT.cxd')] 'add SNAPSHOT.cxd']]
+    [= $_am [$must [$git $out [?to-sequence [?concat $who ('commit', '-q', '--amend', '--no-edit')]]] 'amend']]
+    [= $_sl [$say [$cat ('SCRUB box names + home paths: before ', [$string $before], ', after ', [$string $after], ' (bar 0), case-insensitive residue ',
+                         [$string $ci], ' (bar 0); paths renamed ', [$string [/ $renamed 2]], '; residue rows: text ', [$string $res-text], ', paths ', [$string $res-paths],
+                         ' (bar 0 and 0); deps trees re-recorded ', [$string [$count $changed]])]]]
+    [= $_sr [?if [not [and [= $after 0] [= $ci 0] [= $res-text 0] [= $res-paths 0]]] [then [$die 1 'SCRUB RED']] [else null]]]
+    [= $_ls [$say [$cat ('LICENCE: ', [$string [$count $old]], ' carried; the root ', $lfile, ' written into ', [$string [$count $ladded]],
+                         [?if [= [$count $ladded] 0] [then ''] [else [$cat (' (', [$strings:join $ladded ' '], ')')]]],
+                         '; the same text already in ', [$string [$count $lsame]], '; a different text in ', [$string [$count $ldiff]],
+                         ' (bar 0); a licence file identical to the root\'s in ', [$string $lheld], ' of ', [$string [$count $old]])]]]
+    [= $_ld [?if [> [$count $ldiff] 0] [then [$die 1 [$cat ('REFUSE: licence: ', [$strings:join $ldiff '; '])]]] [else null]]]
+    [= $_lh [?if [not [= $lheld [$count $old]]] [then [$die 1 [$cat ('REFUSE: licence: ', [$string $lheld], ' of ', [$string [$count $old]], ' carried components hold the root\'s text')]]] [else null]]]
+    [= $ck2 [$sh 'sh scripts/deps_snapshot_check.sh 2>&1' () $out]]
+    [= $_k2 [?do [$say $ck2.out] [?if $ck2.ok [then null] [else [$die 1 'REFUSE: the pin check of the scrubbed copy']]]]]
+    # 3. re-parent on the public main (a fast-forward; refused when it moved)
+    [= $_fe [$must [$git $out ('fetch', '-q', '--depth=1', $remote, 'refs/heads/main')] 'fetch the public main']]
+    [= $fh [$must [$git $out ('rev-parse', 'FETCH_HEAD')] 'FETCH_HEAD']]
+    [= $_mv [?if [not [= $fh $parent]] [then [$die 2 [$cat ('REFUSE: public main moved (', $parent, ' -> ', $fh, ')')]]] [else null]]]
+    [= $tree [$must [$git $out ('rev-parse', 'HEAD^{tree}')] 'tree']]
+    [= $snap [$must [$git $out [?to-sequence [?concat $who ('commit-tree', $tree, '-p', $parent, '-m', [$cat ('CX ', $tag, ' source snapshot of cx-private ', $head)])]]] 'commit-tree']]
+    [= $_ur [$must [$git $out ('update-ref', 'refs/heads/main', $snap)] 'update-ref']]
+    [= $_rs [$must [$git $out ('reset', '-q', '--soft', 'main')] 'reset']]
+    [= $_sn [$say [$cat ('SNAPSHOT ', $snap, ' (parent ', $parent, ', tree ', $tree, ')')]]]
+    # 4. the secret scan, gated on the table's [allow] rows
+    [= $allow [?to-sequence [?for [in $a $table//allow] [yield [$string $a@fingerprint]]]]]
+    [= $scanf [$cat ($out, '.scan.txt')]]
+    [= $stext [?let [= $r [$process:run ([$env:executable-path], '--allow-read', '--allow-write', '--allow-subprocess', '--allow-env',
+                                         'scripts/secrets_scan.cx', '--root', $out) cwd=$src timeout-ms=3600000]]
+                [$cat ([$string $r@stdout], [$string $r@stderr])]]]
+    [= $_sf [$io:write-file $scanf $stext]]
+    [= $v [$scan-verdict $stext $allow]]
+    [= $_sv [$say [$cat ('scan: hits ', [$string $v.hits], '; outside deps/ ', [$string $v.outside], ' (bar 0); fingerprints without an allow row ',
+                         [$string $v.new], ' (bar 0); non-key shapes ', [$string $v.shapes], ' (bar 0); log ', $scanf)]]]
+    [= $_sg [?if [not $v.ran] [then [$die 1 'REFUSE: the scan did not run']] [else [?if [not $v.ok] [then [$die 1 'REFUSE: scan']] [else null]]]]]
+    # 5. the copy names this head
+    [= $_hd [?if [not [$strings:contains $snap1 [$cat ('head=', $head)]]] [then [$die 1 'REFUSE: SNAPSHOT.cxd head']] [else null]]]
+    [?if [not [= $mode 'real']]
+      [then [?do [$say [$cat ('DRY: would push ', $snap, ' to ', $remote, ' main (ff from ', $parent, ') and tag ', $tag)]]
+                 [$say [$cat ('[would-snapshot to=\'', $remote, '\' tag=', $tag, ' snapshot=', $snap, ' parent=', $parent, ' tree=', $tree, ']')]]
+                 [$env:exit 0]]]
+      [else [?let
+        # 6. real: still the parent; the tag; one push, no force
+        [= $l2 [$git '.' ('ls-remote', $remote, 'refs/heads/main')]]
+        [= $now [?let [= $w [$strings:split-whitespace [?if $l2.ok [then $l2.out] [else '']]]] [?if [= [$count $w] 0] [then ''] [else [$nth $w 1]]]]]
+        [= $_m2 [?if [not [= $now $parent]] [then [$die 2 [$cat ('REFUSE: public main moved (', $parent, ' -> ', $now, ')')]]] [else null]]]
+        [= $_tg2 [$must [$git $out [?to-sequence [?concat $who ('tag', '-a', $tag, '-m', [$cat ('CX ', $tag)], $snap)]]] 'tag']]
+        [= $push [$run ('git', '-C', $out, 'push', $remote, [$cat ($snap, ':refs/heads/main')], [$cat ('refs/tags/', $tag)]) '.' {}]]
+        [= $_pu [?if $push.ok [then null] [else [$die 1 [$cat ('REFUSE: push: ', $push.why)]]]]]
+        # 7. signed-out read-back
+        [= $rb [$git '.' ('ls-remote', $remote, 'refs/heads/main', [$cat ('refs/tags/', $tag)])]]
+        [= $_rb [$say $rb.out]]
+        [= $mainnow [?let [= $w [$strings:split-whitespace [$must [$git '.' ('ls-remote', $remote, 'refs/heads/main')] 'read-back']]] [?if [= [$count $w] 0] [then ''] [else [$nth $w 1]]]]]
+        [?if [and [= $mainnow $snap] [$strings:contains $rb.out [$cat ('refs/tags/', $tag)]]]
+          [then [?do [$say [$cat ('PUBLISHED ', $snap, ' ', $tag)]]
+                     [$say [$cat ('[snapshot status=published to=\'', $remote, '\' tag=', $tag, ' snapshot=', $snap, ' parent=', $parent, ' tree=', $tree, ']')]]
+                     [$env:exit 0]]]
+          [else [$die 1 [$cat ('READ-BACK RED: the public main is ', $mainnow)]]]]]]]]]
+
+# ── --self-test: fixture repositories, no network ────────────────────────────
+# A source checkout (VERSION, README naming a box and a home path, the
+# cx-private paths, the release flow carved out of flows/, two gitlinks,
+# registry/repos.cxd, deps.cxd pinning three repositories), two carried pins
+# (dep-a carries the same names and a test key; dep-b is clean), one omitted
+# pin, and a bare "public" repository with an old main. Every box name, home
+# path and key header below is assembled at run time, so this file's own text
+# carries none (it is in the published copy).
+[?def st-run scope=public impure ($self $src $t $name $more)
+  [?let [= $r [$process:run [?to-sequence [?concat ([$env:executable-path], '--allow-all', $self,
+                                                     [$cat ('--src=', $src)], [$cat ('--out=', $t, '/', $name)],
+                                                     [$cat ('--clones=', $t, '/clones')]) $more]] timeout-ms=600000]]
+    {code: [$string $r@exit-code], out: [$cat ([$string $r@stdout], [$string $r@stderr])]}]]
+[?def st-sh scope=public impure ($script $args)
+  [?let [= $r [$sh [$cat ('set -e; g() { git -c user.name=t -c user.email=t@t "$@"; }; ', $script)] $args '.']]
+    [?if $r.ok [then $r.out] [else [$die 2 [$cat ('self-test fixture: ', $r.why)]]]]]]
+[?def st-check scope=public impure ($what $cond $detail)
+  [?let [= $_s [$say [$cat ([?if $cond [then 'ok   '] [else 'FAIL ']], $what, [?if $cond [then ''] [else [$cat (' — ', $detail)]]])]]] $cond]]
+[?def st-table scope=public impure ($t $allow)
+  [?let [= $real [$cx:parse [$io:read-file 'scripts/public_snapshot.cxd']]]
+        [= $scrubs [$strings:join [?to-sequence [?for [in $s $real//scrub]
+                     [yield [$cat ("  [scrub find='", [$string $s@find], "' to='", [$string $s@to], "']\n")]]]] '']]
+        [= $residues [$strings:join [?to-sequence [?for [in $s $real//residue]
+                     [yield [$cat ("  [residue find='", [$string $s@find], "']\n")]]]] '']]
+        [= $licences [$strings:join [?to-sequence [?for [in $s $real//licence]
+                     [yield [$cat ("  [licence file='", [$string $s@file], "' also='", [$string $s@also], "']\n")]]]] '']]
+    [$cat ("[public-snapshot\n  [remote url='file://", $t, "/pub.git' name=fixture]\n",
+           "  [carry repo=dep-a]\n  [carry repo=dep-b]\n  [omit repo=cx-registry why='not a build input']\n",
+           $scrubs, $residues, $licences,
+           [?if [= $allow ''] [then ''] [else [$cat ("  [allow fingerprint=", $allow, " why='the fixture test key']\n")]]],
+           "]\n")]]]
+[?def self-test scope=public impure ()
+  [?let
+    [= $t [$io:temp-dir 'public-snapshot-selftest-']]
+    [= $self [$cat ([$env:cwd], '/scripts/public_snapshot.cx')]]
+    [= $src [$cat ($t, '/src')]]
+    [= $names [$cat ('built on ', 'pb', 'm1 and ', 'ardec-', 'box-3 by ', '/Us', 'ers/', 'de', 'v2/w; see ', 'De', 'v2 logs')]]
+    [= $box [$cat ('pb', 'm1')]]
+    [= $key [$cat ('-----BEGIN RSA', ' PRIVATE KEY-----', "\nMIIBOgIBAAJBAKj34GkxFhD90vcNLYLInFEX6Ppy1tPf9Cnzj4p4WGeKLs1Pt8Qu\n", '-----END RSA', ' PRIVATE KEY-----', "\n")]]
+    [= $here [$env:cwd]]
+    [= $ftag [$cat ('v', '1.2.3')]]
+    [= $_rg [?do [$io:make-dirs [$cat ($src, '/registry')]]
+                 [$io:write-file [$cat ($src, '/registry/repos.cxd')]
+                   [$cat ("[repo-allocation\n",
+                          "  [path prefix='_gate_evidence/' repo=cx-private]\n  [path prefix='.claude/' repo=cx-private]\n",
+                          "  [path exact='CLAUDE.md' repo=cx-private]\n  [path exact='flows/release.flow.cx' repo=cx]\n",
+                          "  [path prefix='flows/sim/release/' repo=cx]\n  [path prefix='flows/' repo=cx-private]]\n")]]]]
+    [= $_f [$st-sh [$cat (
+      'T=$1; HERE=$2; N=$3; K=$4; U=$5; ',
+      'for r in dep-a dep-b cx-registry; do mkdir -p $T/clones/$r; g -C $T/clones/$r init -q -b main; done; ',
+      'printf "%s\n" "$N" > $T/clones/dep-a/a.txt; printf "%s" "$K" > $T/clones/dep-a/key_test.v; echo y > $T/clones/dep-a/run_${U}_y.txt; ',
+      'echo clean > $T/clones/dep-b/b.txt; echo r > $T/clones/cx-registry/r.txt; ',
+      'printf "Apache License\nVersion 2.0, the fixture text\n" > $T/clones/dep-b/LICENSE; ',
+      'for r in dep-a dep-b cx-registry; do g -C $T/clones/$r add -A; g -C $T/clones/$r commit -q -m pin; done; ',
+      'S=$T/src; mkdir -p $S/scripts $S/third_party/v $S/third_party/re2 $S/flows/sim/release $S/_gate_evidence $S/.claude; g -C $S init -q -b main; ',
+      'echo 1.2.3 > $S/VERSION; printf "%s\n" "$N" > $S/README.md; printf "Apache License\nVersion 2.0, the fixture text\n" > $S/LICENSE; echo e > $S/_gate_evidence/e.txt; echo c > $S/.claude/c.txt; ',
+      'mkdir -p $S/ledger; echo "rows of ledger/run_${U}_x.tsv" > $S/ledger/run_${U}_x.tsv; ',
+      'echo a > $S/CLAUDE.md; echo r > $S/flows/release.flow.cx; echo s > $S/flows/sim/release/done.cx; echo m > $S/flows/merge.flow.cx; ',
+      'printf "deps/\n" > $S/.gitignore; ',
+      'cp $HERE/scripts/secrets_scan.cx $HERE/scripts/secrets_scan_allow.cxd $HERE/scripts/deps_snapshot_check.sh $S/scripts/; ',
+      'A=$(g -C $T/clones/dep-a rev-parse HEAD); B=$(g -C $T/clones/dep-b rev-parse HEAD); R=$(g -C $T/clones/cx-registry rev-parse HEAD); ',
+      'printf "%s\n" "[deps" "  [dep repo=dep-a sha=$A]" "  [dep repo=cx-registry sha=$R]" "  [dep repo=dep-b sha=$B]]" > $S/deps.cxd; ',
+      'g -C $S add -A; g -C $S update-index --add --cacheinfo 160000,$A,third_party/v; g -C $S update-index --add --cacheinfo 160000,$B,third_party/re2; ',
+      'g -C $S commit -q -m src; ',
+      'g init -q --bare -b main $T/pub.git; P=$T/pubseed; mkdir -p $P; g -C $P init -q -b main; echo old > $P/README.md; g -C $P add -A; g -C $P commit -q -m old; ',
+      'g -C $P push -q $T/pub.git main')] ($t, $here, $names, $key, $box)]]
+    [= $commit-table [?fn ($allow) [?do [$io:write-file [$cat ($src, '/scripts/public_snapshot.cxd')] [$st-table $t $allow]]
+                                        [$st-sh 'g -C "$1" add -A; g -C "$1" commit -q -m table' ($src)]]]]
+    [= $_t0 [$commit-table '']]
+    [= $old [$st-sh 'g -C "$1/pub.git" rev-parse main' ($t)]]
+    # refusals before anything is built
+    [= $_dirty [$io:write-file [$cat ($src, '/README.md')] "changed\n"]]
+    [= $c1 [$st-run $self $src $t 'o1' ('--mode=dry')]]
+    [= $_undo [$st-sh 'g -C "$1" checkout -q -- README.md' ($src)]]
+    [= $k1 [$st-check 'a tracked change refuses (exit 2)' [and [= $c1.code '2'] [$strings:contains $c1.out 'has tracked changes']] $c1.out]]
+    [= $c2 [$st-run $self $src $t 'o2' ('--mode=dry', [$cat ('--tag=v', '9.9.9')])]]
+    [= $k2 [$st-check '--tag other than v<VERSION> refuses (exit 2)' [and [= $c2.code '2'] [$strings:contains $c2.out [$cat ('but VERSION says ', $ftag)]]] $c2.out]]
+    [= $_dev [$st-sh 'echo 1.2.4-dev > "$1/VERSION"; g -C "$1" commit -q -am dev' ($src)]]
+    [= $c3 [$st-run $self $src $t 'o3' ('--mode=dry')]]
+    [= $_undev [$st-sh 'g -C "$1" reset -q --hard HEAD~1' ($src)]]
+    [= $k3 [$st-check 'a -dev VERSION refuses (exit 2)' [and [= $c3.code '2'] [$strings:contains $c3.out 'is a dev version']] $c3.out]]
+    [= $_unn [$st-sh 'sed -i.bak "/carry repo=dep-b/d" "$1/scripts/public_snapshot.cxd"; rm -f "$1/scripts/public_snapshot.cxd.bak"; g -C "$1" commit -q -am unnamed' ($src)]]
+    [= $c4 [$st-run $self $src $t 'o4' ('--mode=dry')]]
+    [= $_reun [$st-sh 'g -C "$1" reset -q --hard HEAD~1' ($src)]]
+    [= $k4 [$st-check 'a pin the table neither carries nor omits refuses (exit 2)' [and [= $c4.code '2'] [$strings:contains $c4.out 'deps.cxd pins dep-b, which']] $c4.out]]
+    # the copy: assembled, scrubbed, re-recorded; the unallowed test key refuses at the scan
+    [= $c5 [$st-run $self $src $t 'o5' ('--mode=dry')]]
+    [= $o5 [$cat ($t, '/o5')]]
+    [= $snap5 [?else [$io:read-file [$cat ($o5, '/deps/SNAPSHOT.cxd')]] '']]
+    [= $k5 [$st-check 'a test key with no [allow] row refuses at the scan (exit 1)' [and [= $c5.code '1'] [$strings:contains $c5.out 'REFUSE: scan']] $c5.out]]
+    [= $k6 [$st-check 'the cx-private paths are not in the copy; the release flow is'
+              [and [not [$io:exists [$cat ($o5, '/_gate_evidence')]]] [not [$io:exists [$cat ($o5, '/.claude')]]] [not [$io:exists [$cat ($o5, '/CLAUDE.md')]]]
+                   [not [$io:exists [$cat ($o5, '/flows/merge.flow.cx')]]] [$io:is-file [$cat ($o5, '/flows/release.flow.cx')]]
+                   [$io:is-file [$cat ($o5, '/flows/sim/release/done.cx')]] [$io:is-file [$cat ($o5, '/README.md')]]] $c5.out]]
+    [= $rd [?else [$io:read-file [$cat ($o5, '/README.md')]] '']]
+    [= $k7 [$st-check 'box names and home paths are rewritten (case-insensitive), 0 after'
+              [and [= $rd "built on box-p and box-d3 by /home/build/w; see box-2 logs\n"] [$strings:contains $c5.out 'after 0 (bar 0), case-insensitive residue 0']] $rd]]
+    [= $k8 [$st-check 'deps/SNAPSHOT.cxd: dep-a re-recorded scrubbed=yes, dep-b carried as pinned, cx-registry omitted'
+              [and [$strings:contains $snap5 ' orig-tree='] [$strings:contains $snap5 'scrubbed=yes]'] [= [$count [$re:find-all [$re:compile 'scrubbed=yes'] $snap5]] 1]
+                   [$strings:contains $snap5 "[omitted repo=cx-registry why='not a build input']"] [$strings:contains $snap5 'head=']
+                   [$strings:contains $c5.out 'deps-snapshot: OK']] $snap5]]
+    [= $jt [?else [$io:read-file [$cat ($o5, '/ledger/run_box-p_x.tsv')]] '']]
+    [= $jn [$st-sh 'g -C "$1" ls-files | grep -c -i "$2" || true' ($o5, $box)]]
+    [= $k15 [$st-check 'a box name joined by underscores is rewritten too, in text and in file names (none left in any path)'
+               [and [= $jt "rows of ledger/run_box-p_x.tsv\n"] [$io:is-file [$cat ($o5, '/deps/dep-a/run_box-p_y.txt')]] [= $jn '0']]
+               [$cat ('text: ', $jt, ' paths still named: ', $jn)]]]
+    [= $gl [$st-sh 'g -C "$1" ls-files -s third_party | cut -c1-6 | sort -u' ($o5)]]
+    [= $k9 [$st-check 'the two submodule pins are gitlinks' [= $gl '160000'] $gl]]
+    [= $fp [?let [= $h [$scan-hits [?else [$io:read-file [$cat ($o5, '.scan.txt')]] '']]] [?if [= [$count $h] 0] [then ''] [else [$hit-fp [$nth $h 1]]]]]]
+    [= $_t1 [$commit-table $fp]]
+    [= $c6 [$st-run $self $src $t 'o6' ('--mode=dry')]]
+    [= $k10 [$st-check 'with its [allow] row the dry run passes, parented on the public main'
+               [and [= $c6.code '0'] [$strings:contains $c6.out [$cat ('(ff from ', $old, ')')]] [$strings:contains $c6.out '[would-snapshot ']] $c6.out]]
+    [= $o6 [$cat ($t, '/o6')]]
+    [= $snap6 [?else [$io:read-file [$cat ($o6, '/deps/SNAPSHOT.cxd')]] '']]
+    [= $rootlic [$io:read-file [$cat ($src, '/LICENSE')]]]
+    [= $k17 [$st-check 'licence (a): a carried component with no licence file gets the root LICENSE, byte for byte, recorded licence=root'
+               [and [= [?else [$io:read-file [$cat ($o6, '/deps/dep-a/LICENSE')]] ''] $rootlic]
+                    [= [$st-sh 'cmp "$1/LICENSE" "$1/deps/dep-a/LICENSE" && echo same' ($o6)] 'same']
+                    [= [$st-sh 'g -C "$1" ls-files deps/dep-a/LICENSE' ($o6)] 'deps/dep-a/LICENSE']
+                    [$re:matches [$re:compile '(?s).*\[dep repo=dep-a [^\]]* licence=root[ \]].*'] $snap6]
+                    [$strings:contains $c6.out 'LICENCE: 2 carried; the root LICENSE written into 1 (dep-a); the same text already in 1; a different text in 0 (bar 0); a licence file identical to the root\'s in 2 of 2']]
+               [$cat ($snap6, $c6.out)]]]
+    [= $k18 [$st-check 'licence (c): a carried component whose licence text is the root\'s passes untouched (its tree as pinned)'
+               [and [$strings:contains $c6.out [$cat ('carried dep-b ')]]
+                    [= [$st-sh 'g -C "$1" rev-parse HEAD:deps/dep-b' ($o6)] [$st-sh 'g -C "$1/clones/dep-b" rev-parse "HEAD^{tree}"' ($t)]]
+                    [not [$re:matches [$re:compile '(?s).*\[dep repo=dep-b [^\]]*(orig-tree|licence)=.*'] $snap6]]]
+               $snap6]]
+    [= $_lic [$st-sh 'printf "MIT License\nthe other text\n" > "$1/LICENSE"; g -C "$1" commit -q -am otherlicence' ($src)]]
+    [= $c19 [$st-run $self $src $t 'o19' ('--mode=dry')]]
+    [= $_unlic [$st-sh 'g -C "$1" reset -q --hard HEAD~1' ($src)]]
+    [= $k19 [$st-check 'licence (b): a carried component whose licence text differs from the root\'s refuses the snapshot by name (exit 1)'
+               [and [= $c19.code '1'] [$strings:contains $c19.out 'REFUSE: licence: dep-b carries LICENSE, which differs from the root LICENSE']] $c19.out]]
+    [= $_res [$st-sh 'echo "host ${2}x" > "$1/joined.txt"; g -C "$1" add joined.txt; g -C "$1" commit -q -m joined' ($src, $box)]]
+    [= $c16 [$st-run $self $src $t 'o16' ('--mode=dry')]]
+    [= $_unres [$st-sh 'g -C "$1" reset -q --hard HEAD~1' ($src)]]
+    [= $k16 [$st-check 'a form no [scrub] row sees is caught by the [residue] rows: refused (exit 1), never passed'
+               [and [= $c16.code '1'] [$strings:contains $c16.out 'residue rows: text 1, paths 0'] [$strings:contains $c16.out 'SCRUB RED']] $c16.out]]
+    [= $_later [$st-sh 'g -C "$1" checkout -q -b later; echo later > "$1/later.txt"; g -C "$1" add later.txt; g -C "$1" commit -q -m later' ($src)]]
+    [= $rel [$st-sh 'g -C "$1" rev-parse main' ($src)]]
+    [= $c14 [$st-run $self $src $t 'o14' ('--mode=dry', '--rev=main')]]
+    [= $k14 [$st-check '--rev: the release commit is the snapshot, not HEAD (merge-main moves HEAD)'
+               [and [= $c14.code '0'] [$strings:contains $c14.out [$cat ('release head ', $rel)]] [not [$io:exists [$cat ($t, '/o14/later.txt')]]]] $c14.out]]
+    [= $_back [$st-sh 'g -C "$1" checkout -q main' ($src)]]
+    [= $c7 [$st-run $self $src $t 'o7' ('--mode=dry', '--parent=0000000000000000000000000000000000000000')]]
+    [= $k11 [$st-check 'a moved public main refuses (exit 2)' [and [= $c7.code '2'] [$strings:contains $c7.out 'public main moved']] $c7.out]]
+    [= $c8 [$st-run $self $src $t 'o8' ('--mode=real')]]
+    [= $pubmain [$st-sh 'g -C "$1/pub.git" rev-parse main' ($t)]]
+    [= $pubpar [$st-sh 'g -C "$1/pub.git" rev-parse main~1' ($t)]]
+    [= $pubtag [$st-sh 'g -C "$1/pub.git" rev-parse "$2^{commit}"' ($t, $ftag)]]
+    [= $k12 [$st-check 'real: main fast-forwarded to the snapshot, the tag on it, read back signed out'
+               [and [= $c8.code '0'] [$strings:contains $c8.out [$cat ('PUBLISHED ', $pubmain, ' ', $ftag)]] [= $pubpar $old] [= $pubtag $pubmain]] $c8.out]]
+    [= $c9 [$st-run $self $src $t 'o9' ('--mode=real')]]
+    [= $k13 [$st-check 'real again: the tag already public refuses (exit 2), main unchanged'
+               [and [= $c9.code '2'] [$strings:contains $c9.out 'is already on'] [= [$st-sh 'g -C "$1/pub.git" rev-parse main' ($t)] $pubmain]] $c9.out]]
+    [= $ks ($k1, $k2, $k3, $k4, $k5, $k6, $k7, $k15, $k8, $k9, $k10, $k17, $k18, $k19, $k16, $k14, $k11, $k12, $k13)]
+    [= $bad [$count [?to-sequence [?for [in $k $ks] [where [not $k]] [yield $k]]]]]
+    [?if [= $bad 0]
+      [then [?do [$io:remove-tree $t] [$say [$cat ('public-snapshot self-test: OK — ', [$string [$count $ks]], ' checks')]] [$env:exit 0]]]
+      [else [?do [$say [$cat ('public-snapshot self-test: RED — ', [$string $bad], ' of ', [$string [$count $ks]], ' checks (fixtures in ', $t, ')')]] [$env:exit 1]]]]]]
+
+[?if [$has-arg '--self-test'] [then [$self-test]]
+  [else [?let [= $out [$flag 'out' '']]
+              [= $_u [?if [= $out ''] [then [$die 2 'usage: --out=<new dir> [--src=.] [--mode=dry|real] [--tag=vX.Y.Z] [--clones=<dir>] [--remote=<url>] [--parent=<sha>] | --self-test']] [else null]]]
+              [= $mode [$flag 'mode' 'dry']]
+              [= $_m [?if [not [$member $mode ('dry', 'real')]] [then [$die 2 [$cat ('--mode=', $mode, ' is not dry or real')]]] [else null]]]
+              [= $src [$flag 'src' '.']]
+          [$snapshot $src $out $mode [$flag 'tag' ''] [$flag 'clones' [$cat ($src, '/deps')]] [$flag 'remote' ''] [$flag 'parent' ''] [$flag 'table' ''] [$flag 'rev' '']]]]]

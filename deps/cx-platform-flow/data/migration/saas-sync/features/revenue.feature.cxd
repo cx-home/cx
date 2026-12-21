@@ -1,0 +1,25 @@
+[; saas-sync/features/revenue.feature.cxd — the VIEW the warehouse feeds: revenue per customer,
+   one record per customer per sync run, published by the job's `revenue` step and served by
+   `cx job.cx serve` (GET /api/revenue) from the XAP's state. Ungoverned: the job's service
+   principal records it; readers only read. ]
+[feature name=revenue version="1"
+ [summary 'Revenue per customer, as of each sync run.']
+
+ [nouns
+  [noun name=customer-revenue identity=:todo
+   [field name=id type=text doc='<run>/<customer>']
+   [field name=run type=text]
+   [field name=customer type=text]
+   [field name=name type=text]
+   [field name=invoices type=text doc='the count of the customer invoices that are not void']
+   [field name=open type=text doc='the open amount, per currency']
+   [field name=paid type=text doc='the paid amount, per currency']]]
+
+ [verbs
+  [verb name=record-revenue effect=act scope=shared consequence=reversible
+   [intent [do :record-revenue [id] [run] [customer] [name] [invoices] [open] [paid]]]
+   [writes customer-revenue]]]
+
+ [requirements
+  [requirement kind=functional as=finance traces=record-revenue
+   [want 'revenue per customer after every sync'] [so 'the numbers finance reads are the warehouse numbers']]]]

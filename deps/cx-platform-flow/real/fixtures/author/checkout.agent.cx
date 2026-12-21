@@ -1,0 +1,35 @@
+[flow name=checkout stall-after::duration=2d
+  [args
+    [sku::string]
+    [quantity::int]
+    [account::string]
+    [order::string]
+    [amount::decimal]
+  ]
+  [step name=reserve
+    [do 'inventory/reserve' [sku '$args/sku'] [qty '$args/quantity']]
+  ]
+  [step name=authorize
+    [do 'payments/authorize' [acct '$args/account'] [amount '$args/amount']]
+  ]
+  [step name=approve by=:principal to=role:finance when='$args[> $_/amount 10000]' deadline::duration=1d
+    [do 'orders/approve' [order '$args/order'] [amount '$args/amount'] [decision]]
+    [escalate
+      [to role:finance-lead within=1d]
+      [to principal:cfo within=2d]
+    ]
+  ]
+  [step name=place pivot=true
+    [do 'orders/place' [order '$args/order']]
+  ]
+  [step name=ship by=:agent deadline::duration=4h
+    [bounds
+      [count 3]
+      [spend 500 currency=USD]
+    ]
+    [do 'logistics/arrange' [order '$args/order']]
+  ]
+  [step name=notify
+    [do 'notify/send' [order '$args/order']]
+  ]
+]

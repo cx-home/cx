@@ -1,0 +1,2 @@
+cx store-serve: --config <path> is required
+exit=2

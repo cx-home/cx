@@ -51,6 +51,20 @@
 #      -10 % for_mbps are QUIET, not judged (exit 0). At 6.0 another time row
 #      (+20 %) and a streaming peak RSS (+17 %) are still judged (exit 1). At 3.9
 #      the same streaming slowdown is a regression (exit 1).
+#   P  the multi-core row (cx-private#1923 §3): its wall, workload.par_map_k8_ms, at +20 % is QUIET
+#      at load 6.0 (exit 0) and a regression at 3.9 (exit 1); its CPU-per-unit ratio against K = 1,
+#      workload.par_map_k8_cpu_ratio, is a JUDGED row load cannot excuse (cx-private#2020, owner
+#      2026-11-10 (b)): +20 % is a regression at 3.9, at 6.0 and over the bound at 12.0 (exit 1), and
+#      a clean ratio over the bound with the wall +20 % is refused, not failed (exit 3); its peak
+#      RSS at +20 % is judged at 6.0 (exit 1).
+#   S  the same row against its own CPU readings (cx-private#2191): the ratio rises when the 1-worker
+#      run gets cheaper, so a build whose CPU fell at both 1 and 8 workers passes (exit 0; 3 at load
+#      12); +22 % CPU at 8 workers fails at 3.9 and at 12.0; +22 % at both, which leaves the ratio
+#      level, fails at 3.9 on workload.par_map_k8_cpu_s and at 12.0 on workload.par_map_k8_minstr.
+#   R  a `recorded` row is shown, never judged (cx-private#2004, owner 2026-10-21 (b)): the PGO
+#      build's fmt peak at +15 % reads RECORD (exit 0); its judged twin
+#      tooling.fmt_8k_peak_rss_mb_o2 at +11 % is a regression (exit 1); and the same +15 % on a
+#      row without the mark is one too (exit 1).
 # CXMACH-1 (owner 2026-10-16, (a)): the cx rewrite of bench_isolation_selftest.sh — the same
 # planted artifacts byte for byte, the same runs of run_bench_json.cx and compare_bench.cx on the
 # same cx (each run's output read as $(... 2>&1) read it: both streams in arrival order, trailing
@@ -90,6 +104,14 @@
   [$io:write-file $f [$cat ("{\n  \"schema_version\": 1,\n  \"run_id\": \"2026-10-12T08:28:07Z\",\n  \"cx_commit\": \"deadbee\",\n  \"uname\": \"Darwin 25.5.0 arm64\",\n  \"load_1m_start\": ", $ls, ",\n  \"load_1m_end\": ", $le, ",\n  \"load_1m_bound\": 8.0,\n  \"benchmarks\": {\n    \"workload.saga_ms\":          { \"median\": ", $ms, ", \"unit\": \"ms\" },\n    \"workload.saga_peak_rss_mb\": { \"median\": ", $rss, ", \"unit\": \"MB\" },\n    \"tooling.fmt_peak_rss_mb\":   { \"median\": ", $srss, ", \"unit\": \"MB\", \"load_sensitive\": true }\n  }\n}\n")]]]
 [?def pairq scope=public impure ($f $load $sms $mbps $saga $srss)
   [$io:write-file $f [$cat ("{\n  \"schema_version\": 1,\n  \"run_id\": \"2026-10-15T06:37:49Z\",\n  \"cx_commit\": \"deadbee\",\n  \"uname\": \"Darwin 25.5.0 arm64\",\n  \"load_1m_start\": ", $load, ",\n  \"load_1m_end\": ", $load, ",\n  \"load_1m_bound\": 8.0,\n  \"benchmarks\": {\n    \"streaming.streaming_ms\":      { \"median\": ", $sms, ", \"unit\": \"ms\" },\n    \"code_streaming.for_mbps\":     { \"median\": ", $mbps, ", \"unit\": \"MB/s\" },\n    \"workload.saga_ms\":            { \"median\": ", $saga, ", \"unit\": \"ms\" },\n    \"streaming.peak_rss_mb\":       { \"median\": ", $srss, ", \"unit\": \"MB\" }\n  }\n}\n")]]]
+[; pairs: the [par] row with its two CPU readings (cx-private#2191) — CPU seconds at 1 and at 8
+   workers, their ratio, and the 8-worker run's instructions in millions. ]
+[?def pairs scope=public impure ($f $load $c1 $c8 $ratio $mi)
+  [$io:write-file $f [$cat ("{\n  \"schema_version\": 1,\n  \"run_id\": \"2026-12-17T09:00:00Z\",\n  \"cx_commit\": \"deadbee\",\n  \"uname\": \"Darwin 25.5.0 arm64\",\n  \"load_1m_start\": ", $load, ",\n  \"load_1m_end\": ", $load, ",\n  \"load_1m_bound\": 8.0,\n  \"benchmarks\": {\n    \"workload.par_map_k1_cpu_s\":      { \"median\": ", $c1, ", \"unit\": \"s\" },\n    \"workload.par_map_k8_cpu_s\":      { \"median\": ", $c8, ", \"unit\": \"s\" },\n    \"workload.par_map_k8_cpu_ratio\":   { \"median\": ", $ratio, ", \"unit\": \"x\" },\n    \"workload.par_map_k8_minstr\":      { \"median\": ", $mi, ", \"unit\": \"M instructions\" }\n  }\n}\n")]]]
+[?def pairp scope=public impure ($f $load $ms $ratio $rss)
+  [$io:write-file $f [$cat ("{\n  \"schema_version\": 1,\n  \"run_id\": \"2026-11-05T15:00:00Z\",\n  \"cx_commit\": \"deadbee\",\n  \"uname\": \"Darwin 25.5.0 arm64\",\n  \"load_1m_start\": ", $load, ",\n  \"load_1m_end\": ", $load, ",\n  \"load_1m_bound\": 8.0,\n  \"benchmarks\": {\n    \"workload.par_map_k8_ms\":          { \"median\": ", $ms, ", \"unit\": \"ms\" },\n    \"workload.par_map_k8_cpu_ratio\":   { \"median\": ", $ratio, ", \"unit\": \"x\" },\n    \"workload.par_map_k8_peak_rss_mb\": { \"median\": ", $rss, ", \"unit\": \"MB\" }\n  }\n}\n")]]]
+[?def pairr scope=public impure ($f $pgo $rec $o2)
+  [$io:write-file $f [$cat ("{\n  \"schema_version\": 1,\n  \"run_id\": \"2026-10-22T03:00:00Z\",\n  \"cx_commit\": \"deadbee\",\n  \"uname\": \"Darwin 25.5.0 arm64\",\n  \"load_1m_start\": 0.9,\n  \"load_1m_end\": 1.0,\n  \"load_1m_bound\": 8.0,\n  \"benchmarks\": {\n    \"tooling.fmt_8k_peak_rss_mb\":    { \"median\": ", $pgo, ", \"unit\": \"MB\", \"load_sensitive\": true", $rec, " },\n    \"tooling.fmt_8k_peak_rss_mb_o2\": { \"median\": ", $o2, ", \"unit\": \"MB\", \"load_sensitive\": true }\n  }\n}\n")]]]
 
 [?let
   [= $root [$path:dirname [$path:dirname [$path:absolute [$nth [$env:argv] 1]]]]]
@@ -172,8 +194,9 @@
   # J — the collector rows
   [= $rj [$run $root $t ($cx, [?splice $RUN], 'scripts/run_bench_json.cx', '--workload-selftest') {}]]
   [= $j [?if [and [= $rj@rc 0] [$has $rbj "'workload.json_codec_1mb_x100_peak_rss_mb'"] [$has $rbj "'workload.pi_digits_3000_peak_rss_mb'"]
-                  [$has $rbj '[$run-json-codec-bench], [$run-pi-digits-bench]']]
-          [then [$ok 'J' 'the json-codec 1 MB x100 and pi-digits 3000 peak-RSS rows are measured and their answer checks grade planted outputs (#1910)']]
+                  [$has $rbj '[$run-json-codec-bench], [$run-pi-digits-bench], [$run-par-map-bench]']
+                  [$has $rbj "'workload.par_map_k8_ms'"] [$has $rbj "'workload.par_map_k8_peak_rss_mb'"] [$has $rbj "'workload.par_map_k8_cpu_ratio'"]]
+          [then [$ok 'J' 'the json-codec 1 MB x100 and pi-digits 3000 peak-RSS rows and the multi-core [?map … [par 8]] row (time, peak RSS, CPU per unit against k=1) are measured and their answer checks grade planted outputs (#1910, cx-private#1923 §3)']]
           [else [$bad 'J' [$cat ('run_bench_json --workload-selftest — exit ', [$string $rj@rc], ' (or a collector row is gone from the runner): ', $rj@out)]]]]]
   # K — a loaded END makes a loaded reading; code_streaming's peak is a median of five
   [= $_k1 [$pairk [$f 'k_base.json'] '0.9' '1.1' '550.0' '359.0' '307.0']]
@@ -212,8 +235,71 @@
           [then [$ok 'Q' 'streaming.*_ms / code_streaming.*_mbps are QUIET (not judged) at load 4.0 and 6.0, judged at 3.9; other time rows and the streaming peak RSS are still judged at 6.0 (cx-private#1942)']]
           [else [$bad 'Q' [$cat ('the streaming quiet bound — load 6 exit ', [$string $j1@rc], ', load 4 exit ', [$string $j2@rc], ', load-6 saga exit ', [$string $j3@rc],
                                  ', load-6 rss exit ', [$string $j4@rc], ', load-3.9 exit ', [$string $j5@rc], ' (want 0 0 1 1 1): ', $j1@out, ' / ', $j5@out)]]]]]
+  # R — a recorded row is shown, never judged; its judged twin is
+  [= $_r1 [$pairr [$f 'r_base.json'] '203.0' ', \"recorded\": true' '189.3']]
+  [= $_r2 [$pairr [$f 'r_pgo_high.json'] '233.7' ', \"recorded\": true' '189.3']]
+  [= $_r3 [$pairr [$f 'r_o2_grown.json'] '203.0' ', \"recorded\": true' '210.0']]
+  [= $_r4 [$pairr [$f 'r_pgo_unmarked.json'] '233.7' '' '189.3']]
+  [= $r1 [$cmp2 [$f 'r_base.json'] [$f 'r_pgo_high.json']]]
+  [= $r2 [$cmp2 [$f 'r_base.json'] [$f 'r_o2_grown.json']]]
+  [= $r3 [$cmp2 [$f 'r_base.json'] [$f 'r_pgo_unmarked.json']]]
+  [= $rr [?if [and [= $r1@rc 0] [$has $r1@out 'RECORD'] [not [$has $r1@out 'REGRES']]
+                   [= $r2@rc 1] [$has $r2@out 'tooling.fmt_8k_peak_rss_mb_o2: baseline=']
+                   [= $r3@rc 1] [$has $r3@out 'tooling.fmt_8k_peak_rss_mb: baseline=']]
+          [then [$ok 'R' 'a recorded row is shown as RECORD and never judged (PGO fmt peak +15 % -> 0); its plain-cx twin is judged (+11 % -> 1); the same +15 % unmarked -> 1 (cx-private#2004)']]
+          [else [$bad 'R' [$cat ('the recorded mark — PGO high exit ', [$string $r1@rc], ', o2 grown exit ', [$string $r2@rc], ', unmarked exit ', [$string $r3@rc],
+                                 ' (want 0 1 1): ', $r1@out, ' / ', $r2@out)]]]]]
+  # P — the multi-core row's time keys are judged only on a quiet box (cx-private#1923 §3)
+  [= $_p1 [$pairp [$f 'p_base.json'] '2.1' '190.0' '1.13' '131.6']]
+  [= $_p2 [$pairp [$f 'p_six_slow.json'] '6.0' '228.0' '1.36' '131.6']]
+  [= $_p3 [$pairp [$f 'p_quiet_slow.json'] '3.9' '228.0' '1.13' '131.6']]
+  [= $_p4 [$pairp [$f 'p_quiet_spread.json'] '3.9' '190.0' '1.36' '131.6']]
+  [= $_p5 [$pairp [$f 'p_six_rss.json'] '6.0' '190.0' '1.13' '158.0']]
+  [= $_p6 [$pairp [$f 'p_six_ratio.json'] '6.0' '190.0' '1.36' '131.6']]
+  [= $_p7 [$pairp [$f 'p_loaded_ratio.json'] '12.0' '190.0' '1.36' '131.6']]
+  [= $_p8 [$pairp [$f 'p_loaded_slow.json'] '12.0' '228.0' '1.13' '131.6']]
+  [= $p1 [$cmp2 [$f 'p_base.json'] [$f 'p_six_slow.json']]]
+  [= $p2 [$cmp2 [$f 'p_base.json'] [$f 'p_quiet_slow.json']]]
+  [= $p3 [$cmp2 [$f 'p_base.json'] [$f 'p_quiet_spread.json']]]
+  [= $p4 [$cmp2 [$f 'p_base.json'] [$f 'p_six_rss.json']]]
+  [= $p5 [$cmp2 [$f 'p_base.json'] [$f 'p_six_ratio.json']]]
+  [= $p6 [$cmp2 [$f 'p_base.json'] [$f 'p_loaded_ratio.json']]]
+  [= $p7 [$cmp2 [$f 'p_base.json'] [$f 'p_loaded_slow.json']]]
+  [= $pp [?if [and [= $p1@rc 1] [$has $p1@out 'workload.par_map_k8_cpu_ratio: baseline='] [not [$has $p1@out 'workload.par_map_k8_ms: baseline=']]
+                   [= $p2@rc 1] [$has $p2@out 'workload.par_map_k8_ms: baseline=']
+                   [= $p3@rc 1] [$has $p3@out 'workload.par_map_k8_cpu_ratio: baseline=']
+                   [= $p4@rc 1] [$has $p4@out 'workload.par_map_k8_peak_rss_mb: baseline=']
+                   [= $p5@rc 1] [$has $p5@out 'workload.par_map_k8_cpu_ratio: baseline=']
+                   [= $p6@rc 1] [$has $p6@out 'workload.par_map_k8_cpu_ratio: baseline=']
+                   [= $p7@rc 3] [not [$has $p7@out 'REGRES']]]
+          [then [$ok 'P' 'the [par 8] row: its wall at +20 % is QUIET at load 6.0 and a regression at 3.9; its CPU-per-unit ratio at +20 % is a regression at 3.9, 6.0 and 12.0 (load cannot excuse it, cx-private#2020); a clean ratio over the bound refuses the wall (exit 3); its peak RSS (+20 %) is judged at 6.0 (cx-private#1923 §3)']]
+          [else [$bad 'P' [$cat ('the multi-core row — load-6 slow exit ', [$string $p1@rc], ', quiet slow exit ', [$string $p2@rc], ', quiet ratio exit ', [$string $p3@rc],
+                                 ', load-6 rss exit ', [$string $p4@rc], ', load-6 ratio exit ', [$string $p5@rc], ', load-12 ratio exit ', [$string $p6@rc], ', load-12 wall exit ', [$string $p7@rc], ' (want 1 1 1 1 1 1 3): ', $p1@out, ' / ', $p2@out, ' / ', $p3@out)]]]]]
+  # S — the [par] row against its own CPU readings (cx-private#2191)
+  [= $_s0 [$pairs [$f 's_base.json'] '2.1' '0.56' '0.63' '1.125' '13700']]
+  [= $_s1 [$pairs [$f 's_quiet_cheaper.json'] '3.9' '0.45' '0.62' '1.378' '13600']]
+  [= $_s2 [$pairs [$f 's_loaded_cheaper.json'] '12.0' '0.45' '0.62' '1.378' '13600']]
+  [= $_s3 [$pairs [$f 's_quiet_eight_up.json'] '3.9' '0.56' '0.77' '1.375' '13700']]
+  [= $_s4 [$pairs [$f 's_loaded_eight_up.json'] '12.0' '0.56' '0.77' '1.375' '13700']]
+  [= $_s5 [$pairs [$f 's_quiet_both_up.json'] '3.9' '0.68' '0.77' '1.132' '16700']]
+  [= $_s6 [$pairs [$f 's_loaded_both_up.json'] '12.0' '0.68' '0.77' '1.132' '16700']]
+  [= $s1 [$cmp2 [$f 's_base.json'] [$f 's_quiet_cheaper.json']]]
+  [= $s2 [$cmp2 [$f 's_base.json'] [$f 's_loaded_cheaper.json']]]
+  [= $s3 [$cmp2 [$f 's_base.json'] [$f 's_quiet_eight_up.json']]]
+  [= $s4 [$cmp2 [$f 's_base.json'] [$f 's_loaded_eight_up.json']]]
+  [= $s5 [$cmp2 [$f 's_base.json'] [$f 's_quiet_both_up.json']]]
+  [= $s6 [$cmp2 [$f 's_base.json'] [$f 's_loaded_both_up.json']]]
+  [= $ss [?if [and [= $s1@rc 0] [not [$has $s1@out 'REGRES']] [= $s2@rc 3] [not [$has $s2@out 'REGRES']]
+                   [= $s3@rc 1] [$has $s3@out 'workload.par_map_k8_cpu_ratio: baseline=']
+                   [= $s4@rc 1] [$has $s4@out 'workload.par_map_k8_cpu_ratio: baseline=']
+                   [= $s5@rc 1] [$has $s5@out 'workload.par_map_k8_cpu_s: baseline=']
+                   [= $s6@rc 1] [$has $s6@out 'workload.par_map_k8_minstr: baseline='] [not [$has $s6@out 'workload.par_map_k8_cpu_s: baseline=']]
+                   [$has $rbj "'workload.par_map_k1_cpu_s'"] [$has $rbj "'workload.par_map_k8_cpu_s'"] [$has $rbj "'workload.par_map_k8_minstr'"]]
+          [then [$ok 'S' 'the [par 8] row: CPU lower at both 1 and 8 workers passes although the ratio rose 22 % (load 3.9 and 12.0); CPU up 22 % at 8 workers fails at both loads; CPU up at both, ratio level, fails at 3.9 on the CPU row and at 12.0 on the instruction row (cx-private#2191)']]
+          [else [$bad 'S' [$cat ('the [par 8] row and its CPU — cheaper quiet exit ', [$string $s1@rc], ', cheaper loaded ', [$string $s2@rc], ', 8-up quiet ', [$string $s3@rc], ', 8-up loaded ', [$string $s4@rc],
+                                 ', both-up quiet ', [$string $s5@rc], ', both-up loaded ', [$string $s6@rc], ' (want 0 3 1 1 1 1, and run_bench_json writing the three CPU rows): ', $s1@out, ' / ', $s6@out)]]]]]
   [= $_rm [?else [$io:remove-tree $t] null]]
-  [= $fails [$count [?for [in $v ($a, $b, $c, $d, $e, $e2, $fx, $g, $h, $i, $j, $k, $q)] [where [not $v]] [yield 1]]]]
+  [= $fails [$count [?for [in $v ($a, $b, $c, $d, $e, $e2, $fx, $g, $h, $i, $j, $k, $q, $rr, $pp, $ss)] [where [not $v]] [yield 1]]]]
   [?if [> $fails 0]
     [then [?let [= $_ [$cry [$cat ('bench-isolation self-test: ', [$string $fails], ' case(s) FAILED')]]] [$env:exit 1]]]
-    [else [?let [= $_ [$say "bench-isolation self-test: 13/13 (measure-side refusal; judge-side refusal; judged under the bound; a pre-#1450 artifact unchanged; a loaded regression refused and the same number on a quiet box still failing; the harness rows time the running cx, #1751; the peak-RSS reader, the paired judgement and the memory half under load, #1884; the collector rows, #1910; a loaded end and the code_streaming median, #1917; the streaming rows' quiet bound, #1942)"]] [$env:exit 0]]]]]
+    [else [?let [= $_ [$say "bench-isolation self-test: 16/16 (measure-side refusal; judge-side refusal; judged under the bound; a pre-#1450 artifact unchanged; a loaded regression refused and the same number on a quiet box still failing; the harness rows time the running cx, #1751; the peak-RSS reader, the paired judgement and the memory half under load, #1884; the collector rows, #1910; a loaded end and the code_streaming median, #1917; the streaming rows' quiet bound, #1942; a recorded row, cx-private#2004; the [par] row's CPU, cx-private#2191)"]] [$env:exit 0]]]]]

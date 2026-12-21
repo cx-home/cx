@@ -1,0 +1,458 @@
+[; scripts/xlsx_bench.cx — the rerunnable measurement of cx-stdlib/xlsx against the bar of
+   spec/03-approved/stdlib/xlsx.md §6 (owner, cx-core-code#157): time and peak RSS at or better
+   than python-calamine on READ and XlsxWriter on WRITE, interpreted cx against those Python 3.12
+   stacks, on one workbook of five sheets of 200,000 rows each (mixed numbers, text, dates),
+   quiet x3. excelize (Go), openpyxl's read and the multi-core cell are recorded, not judged.
+
+     cx --allow-all scripts/xlsx_bench.cx [--rows N] [--sheets N] [--rounds N] [--out DIR]
+                                          [--quick] [--cx PATH]
+     make xlsx-bench            make xlsx-bench QUICK=1   (2,000 rows: a smoke run)
+
+   Every measured run is its own process under /usr/bin/time -l: its wall time (the monotonic
+   clock around the process) and its peak resident set; the median of the rounds, the rounds
+   interleaved across the competitors, and the 1-minute load below 12 before every run (it
+   waits up to 10 minutes, polling every 30 s, then refuses by name). Every reader's row count
+   and every writer's output (read back and digested by python-calamine) is checked against the
+   dataset, so a wrong answer never reaches the table as a time.
+
+   The dataset is written once by bench/xlsx/python/gen_xlsxwriter.py (the read input of every
+   reader); every writer writes the same rows from the same generator logic. The Python venv is
+   built under OUT/venv from bench/xlsx/python/requirements.txt with the Homebrew Python 3.12
+   (PGO+LTO, refused otherwise); the excelize program is built from bench/xlsx/go. The cx
+   programs the cx rows run are written into OUT, so a run can be repeated by hand.
+
+   Output: the table on stdout and in OUT/table.md. Exit 0 measured; 1 a run failed or a check
+   disagreed; 2 refused (load, interpreter). ]
+
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/process' as=proc]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/re' as=re]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/path' as=path]
+[?lib 'cx-stdlib/hash' as=hash]
+
+[?const LOAD-MAX 12.0e0]
+[?const LOAD-POLLS 20]
+[?const PYTHON '/opt/homebrew/opt/python@3.12/bin/python3.12']
+[?const RSS-RX [$re:compile "([0-9]+) +maximum resident set size"]]
+[?const NOT-LANDED "is not implemented on this tree"]
+
+[; ---- small helpers ---------------------------------------------------------------------- ]
+
+[?def say impure ($s) [$env:write-line $s]]
+[?def note impure ($s) [$io:write-line [$env:stderr] $s]]
+[?def int-str ($n) [?str "{$n}"]]
+[?def f2 ($v) [$str:format "{:.2f}" ($v,)]]
+
+[; ARGV's value after NAME, else DEFAULT ]
+[?def opt ($args $name $default)
+  [?let [= $hits [?for [in $i [$range 1 [- [$count $args] 1]]]
+                   [where [= [$nth $args $i] $name]]
+                   [yield [$nth $args [+ $i 1]]]]]
+    [?if [$empty $hits] [then $default] [else [$first $hits]]]]]
+
+[; run ARGV in CWD: the proc-result, never an err ]
+[?def run impure ($argv $cwd) [$proc:run $argv cwd=$cwd timeout-ms=7200000 capture=:both]]
+
+[; run ARGV; its trimmed stdout, or '' when it failed ]
+[?def out-of impure ($argv $cwd)
+  [?let [= $r [$run $argv $cwd]]
+    [?if [= $r@exit-code 0] [then [$str:trim $r@stdout]] [else '']]]]
+
+[?def refuse impure ($why)
+  [?do [$note [?str "xlsx-bench: REFUSED: {$why}"]] [$env:exit 2]]]
+
+[?def median ($xs)
+  [?let [= $s [$sort $xs]] [= $n [$count $s]]
+    [?if [= [% $n 2] 1]
+      [then [$nth $s [+ [$idiv $n 2] 1]]]
+      [else [/ [+ [$nth $s [$idiv $n 2]] [$nth $s [+ [$idiv $n 2] 1]]] 2.0e0]]]]]
+
+[; ---- the box and its load --------------------------------------------------------------- ]
+
+[?def sysctl impure ($k) [$out-of ('sysctl', '-n', $k) '.']]
+
+[; the 1-minute load average now (`{ 3.47 6.65 10.84 }` -> 3.47) ]
+[?def load1 impure ()
+  [?let [= $w [?for [in $x [$str:split-whitespace [$sysctl 'vm.loadavg']]]
+                [where [not [or [= $x '{'] [= $x '}']]]] [yield $x]]]
+    [$str:to-float [$first $w]]]]
+
+[; the load below LOAD-MAX, waiting for it up to LOAD-POLLS x 30 s; refuses (exit 2) after ]
+[?def wait-quiet impure ()
+  [?loop [= $i 1]
+    [?let [= $l [$load1]]
+      [?if [< $l LOAD-MAX]
+        [then [break $l]]
+        [else [?if [>= $i LOAD-POLLS]
+                [then [break [$refuse [?str "the 1-minute load is {[$f2 $l]}, at or above {[$f2 LOAD-MAX]}, after 10 minutes of waiting; measure on a quiet box"]]]]
+                [else [?let [= $n [$note [?str "xlsx-bench: load {[$f2 $l]} >= {[$f2 LOAD-MAX]}; waiting 30 s ({$i}/{LOAD-POLLS})"]]]
+                            [= $z [$run ('sleep', '30') '.']]
+                        [continue [+ $i 1]]]]]]]]]]
+
+[; ---- one measured run ------------------------------------------------------------------ ]
+
+[; run C's argv under /usr/bin/time -l after the load check: {id, ok, wall (s), peak (MB),
+   out, why} ]
+[?def measure impure ($c)
+  [?let [= $l [$wait-quiet]]
+        [= $t0 [$time:monotonic-now]]
+        [= $r [$run ('/usr/bin/time', '-l', [?splice $c.argv]) '.']]
+        [= $t1 [$time:monotonic-now]]
+        [= $m [$re:find RSS-RX $r@stderr]]
+        [= $wall [/ [cast [- $t1 $t0] :float] 1.0e9]]
+        [= $peak [?if [$present $m] [then [/ [cast [$str:to-int [$re:group $m 1]] :float] 1048576.0e0]] [else -1.0e0]]]
+        [= $ok [= $r@exit-code 0]]
+        [= $all [$concat $r@stdout $r@stderr]]
+        [= $why [?match true
+                  [when $ok '']
+                  [when [$str:contains $all NOT-LANDED] 'not landed']
+                  [else [?str "exit {$r@exit-code}: {[$str:trim [$first [$str:split-lines [$concat [$str:trim $r@stdout] ' ' $r@stderr]]]]}"]]]]
+    {id: $c.id, ok: $ok, wall: $wall, peak: $peak, out: [$str:trim $r@stdout], why: $why}]]
+
+[; N concurrent copies of C's argv, each under /usr/bin/time -l: {wall (s) of the batch,
+   peak (MB, the largest copy), outs, ok} ]
+[?def measure-batch impure ($c $n)
+  [?let [= $l [$wait-quiet]]
+        [= $t0 [$time:monotonic-now]]
+        [= $hs [?to-sequence [?for [in $i [$range 1 $n]]
+                 [yield [$proc:spawn ('/usr/bin/time', '-l', [?splice $c.argv]) stdin=:discard]]]]]
+        [= $rs [?to-sequence [?for [in $h $hs]
+                 [yield {exit: [$proc:wait $h], out: [$str:trim [$io:read-all [$proc:stdout $h]]],
+                         err: [$io:read-all [$proc:stderr $h]]}]]]]
+        [= $t1 [$time:monotonic-now]]
+        [= $peaks [?for [in $r $rs] [= $m [$re:find RSS-RX $r.err]] [where [$present $m]]
+                    [yield [/ [cast [$str:to-int [$re:group $m 1]] :float] 1048576.0e0]]]]
+    {wall: [/ [cast [- $t1 $t0] :float] 1.0e9],
+     peak: [?if [$empty $peaks] [then -1.0e0] [else [$max $peaks]]],
+     outs: [?for [in $r $rs] [yield $r.out]],
+     ok: [$empty [?for [in $r $rs] [where [not [= $r.exit 0]]] [yield $r]]]}]]
+
+[; ---- the cx programs the cx rows run (written into OUT) -------------------------------- ]
+
+[?const CX-ROW """[?fn ($s $r) [$r, [+ [* [cast $r :float] 1.25e0] [cast $s :float]], [$str:format "item-{:05d}" ([% $r 1000],)], [$time:add-days 2020-01-01 [% $r 3650]], [= [% $r 2] 0]]]"""]
+[?const CX-HEADER """['id', 'amount', 'label', 'when', 'ok']"""]
+
+[?const CX-READ-PARSE """[; xlsx-bench: cx parse — FILE: every sheet through xlsx:parse; prints the row count ]
+[?lib 'cx-stdlib/xlsx' as=xlsx]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $wb [$xlsx:parse [$io:read-file-bytes [$nth [$env:argv] 2]]]]
+  [$sum [?for [in $s $wb.sheets] [yield [$count $s.rows]]]]]
+"""]
+
+[?const CX-READ-ROWS """[; xlsx-bench: cx rows — FILE SHEETS: every sheet through xlsx:rows, a row at a time off a
+   handle; prints the row count (a row that is an err stops the count as that err) ]
+[?lib 'cx-stdlib/xlsx' as=xlsx]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?let [= $f [$nth [$env:argv] 2]]
+      [= $k [$str:to-int [$nth [$env:argv] 3]]]
+  [?reduce [$range 1 $k]
+    [using [?fn ($acc $s)
+             [?let [= $h [$io:open $f "r"]]
+                   [= $c [?reduce [$xlsx:rows $h $s]
+                           [using [?fn ($n $row) [?match $row [case [err] $row] [else [+ $n 1]]]]]
+                           [init 0]]]
+                   [= $x [$io:close $h]]
+               [+ $acc $c]]]]
+    [init 0]]]
+"""]
+
+[?const CX-WRITE-EMIT """[; xlsx-bench: cx emit — OUT ROWS SHEETS: the whole workbook map built first (every sheet's
+   rows by a [?for], held at once), then written by xlsx:emit and io:write-file-bytes ]
+[?lib 'cx-stdlib/xlsx' as=xlsx]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $a [$env:argv]]
+      [= $n [$str:to-int [$nth $a 3]]]
+      [= $k [$str:to-int [$nth $a 4]]]
+      [= $row @ROW@]
+      [= $wb {sheets: [?to-sequence [?for [in $s [$range 1 $k]]
+                                      [yield {name: [$concat 'Sheet' [cast $s :string]],
+                                              rows: (@HEADER@, [?splice [?for [in $r [$range 1 $n]] [yield [$row $s $r]]]])}]]]}]
+  [$io:write-file-bytes [$nth $a 2] [$xlsx:emit $wb]]]
+"""]
+
+[?const CX-WRITE-STREAM """[; xlsx-bench: cx writer — OUT ROWS SHEETS: the bench rows written a row at a time through
+   xlsx:writer / write-sheet / write-row / finish onto an io handle ]
+[?lib 'cx-stdlib/xlsx' as=xlsx]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $a [$env:argv]]
+      [= $n [$str:to-int [$nth $a 3]]]
+      [= $k [$str:to-int [$nth $a 4]]]
+      [= $row @ROW@]
+      [= $h [$io:open [$nth $a 2] "w"]]
+      [= $w [$xlsx:writer $h]]
+      [= $put [?fn ($acc $x) [?match $acc [case [err] $acc] [else [$xlsx:write-row $w $x]]]]]
+      [= $done [?reduce [$range 1 $k]
+                 [using [?fn ($acc $s)
+                          [?match $acc
+                            [case [err] $acc]
+                            [else [?let [= $ws [$xlsx:write-sheet $w [$concat 'Sheet' [cast $s :string]]]]
+                                        [= $hd [$put $ws @HEADER@]]
+                                    [?reduce [$range 1 $n] [using [?fn ($b $r) [$put $b [$row $s $r]]]] [init $hd]]]]]]]
+                 [init null]]]
+      [= $fin [?match $done [case [err] $done] [else [$xlsx:finish $w]]]]
+      [= $cl [$io:close $h]]
+  $fin]
+"""]
+
+[; a cx program's text with the shared row generator and header put in ]
+[?def program ($t) [$str:replace [$str:replace $t '@ROW@' CX-ROW] '@HEADER@' CX-HEADER]]
+
+[; ---- setup: the venv, the Go program, the dataset ------------------------------------- ]
+
+[; the venv's python, built from requirements.txt with the Homebrew 3.12 when absent or when
+   the requirements changed; refuses (exit 2) another interpreter or a build without PGO+LTO ]
+[?def venv impure ($root $out)
+  [?let [= $req [?str "{$root}/bench/xlsx/python/requirements.txt"]]
+        [= $want [$hash:sha256-hex [$io:read-file-bytes $req]]]
+        [= $dir [?str "{$out}/venv"]]
+        [= $py [?str "{$dir}/bin/python"]]
+        [= $stamp [?str "{$dir}/requirements.sha256"]]
+        [= $have [?if [$io:exists $stamp] [then [$str:trim [$io:read-file $stamp]]] [else '']]]
+        [= $chk [?if [$io:exists PYTHON] [then [$py-build PYTHON]] [else [$refuse [?str "{PYTHON} is absent; the bench measures the Homebrew Python 3.12 (brew install python@3.12)"]]]]]
+        [= $built [?if [and [$io:exists $py] [= $have $want]]
+                    [then '']
+                    [else [?let [= $n [$note [?str "xlsx-bench: building {$dir} from {$req}"]]]
+                                [= $v [$run (PYTHON, '-m', 'venv', '--clear', $dir) '.']]
+                                [= $p [?if [= $v@exit-code 0] [then [$run ($py, '-m', 'pip', 'install', '-q', '-r', $req) '.']] [else $v]]]
+                            [?if [= $p@exit-code 0]
+                              [then [$io:write-file $stamp $want]]
+                              [else [$refuse [?str "the venv {$dir} could not be built: {[$str:trim $p@stderr]}"]]]]]]]]
+        [= $chk2 [?if [$is-err $built] [then $built] [else [$py-build $py]]]]
+    $py]]
+
+[; PY's version and build line (`3.12.13; CONFIG_ARGS --enable-optimizations --with-lto`); refuses
+   (exit 2) another series or a build without profile-guided and link-time optimization ]
+[?def py-build impure ($py)
+  [?let [= $code 'import sys,sysconfig; a=sysconfig.get_config_var("CONFIG_ARGS") or ""; print(sys.version.split()[0]); print("--enable-optimizations" in a); print("--with-lto" in a)']
+        [= $l [$str:split-lines [$out-of ($py, '-c', $code) '.']]]
+    [?match true
+      [when [not [= [$count $l] 3]] [$refuse [?str "{$py} did not answer the build probe"]]]
+      [when [not [$str:starts-with [$nth $l 1] '3.12.']] [$refuse [?str "{$py} is Python {[$nth $l 1]}; the bar names Python 3.12"]]]
+      [when [not [and [= [$nth $l 2] 'True'] [= [$nth $l 3] 'True']]]
+        [$refuse [?str "{$py} (Python {[$nth $l 1]}) is not a PGO+LTO build (CONFIG_ARGS lacks --enable-optimizations or --with-lto)"]]]
+      [else [?str "Python {[$nth $l 1]} ({PYTHON}; CONFIG_ARGS has --enable-optimizations --with-lto: PGO+LTO)"]]]]]
+
+[; the excelize program, built into OUT; '' when no Go toolchain is on PATH ]
+[?def go-bin impure ($root $out)
+  [?let [= $bin [?str "{$out}/xlsxbench"]]
+        [= $r [$run ('go', 'build', '-o', $bin, '.') [?str "{$root}/bench/xlsx/go"]]]
+    [?if [= $r@exit-code 0] [then $bin]
+      [else [?let [= $n [$note [?str "xlsx-bench: the excelize program did not build: {[$str:trim $r@stderr]}"]]] '']]]]]
+
+[; ---- the run -------------------------------------------------------------------------- ]
+
+
+[; one competitor: SIDE (read / write), ID, WHAT it runs, its ROLE under the bar (judged,
+   reference, recorded), its argv over the dataset and over the 10-row probe input, and for a
+   writer the file it writes in each case. ARGV-OF takes (input, rows, sheets, output). ]
+[?def competitor ($side $id $what $role $argv-of $s)
+  [?let [= $file [?if [= $side 'write'] [then [?str "{$s.out}/out-{$id}.xlsx"]] [else '']]]
+        [= $pfile [?if [= $side 'write'] [then [?str "{$s.out}/probe-{$id}.xlsx"]] [else '']]]
+    {side: $side, id: $id, what: $what, role: $role, file: $file, probe-file: $pfile,
+     argv: [$argv-of $s.input $s.rows $s.sheets $file],
+     probe: [$argv-of $s.tiny '10' '2' $pfile]}]]
+
+[?def competitors ($s)
+  [?let [= $cx $s.cx] [= $py $s.py] [= $gob $s.go] [= $pyd $s.pyd] [= $out $s.out]
+    ([$competitor 'read' 'cx-parse' 'cx `parse` (the whole workbook, count rows)' 'judged'
+       [?fn ($f $n $k $o) ($cx, '--allow-read', [?str "{$out}/cx_read_parse.cx"], $f)] $s],
+     [$competitor 'read' 'cx-rows' 'cx `rows` streaming (all sheets, count rows)' 'judged'
+       [?fn ($f $n $k $o) ($cx, '--allow-read', [?str "{$out}/cx_read_rows.cx"], $f, $k)] $s],
+     [$competitor 'read' 'calamine' 'python-calamine `to_python`, every sheet held at once' 'paired with cx `parse`'
+       [?fn ($f $n $k $o) ($py, [?str "{$pyd}/read_calamine.py"], $f)] $s],
+     [$competitor 'read' 'calamine-sheetwise' 'python-calamine `to_python`, a sheet at a time, each dropped' 'paired with cx `rows`'
+       [?fn ($f $n $k $o) ($py, [?str "{$pyd}/read_calamine_sheetwise.py"], $f)] $s],
+     [$competitor 'read' 'openpyxl' 'openpyxl `read_only`, values, a row at a time' 'paired with cx `rows`'
+       [?fn ($f $n $k $o) ($py, [?str "{$pyd}/read_openpyxl.py"], $f)] $s],
+     [?splice [?if [= $gob ''] [then ()]
+                [else ([$competitor 'read' 'excelize' 'excelize `Rows` (Go, compiled)' 'recorded'
+                         [?fn ($f $n $k $o) ($gob, 'read', $f)] $s],)]]],
+     [$competitor 'write' 'cx-emit' 'cx `emit` (the whole workbook map built first) + `io:write-file-bytes`' 'judged'
+       [?fn ($f $n $k $o) ($cx, '--allow-write', [?str "{$out}/cx_write_emit.cx"], $o, $n, $k)] $s],
+     [$competitor 'write' 'cx-writer' 'cx `writer` / `write-row` / `finish` (rows generated as written)' 'judged'
+       [?fn ($f $n $k $o) ($cx, '--allow-write', [?str "{$out}/cx_write_stream.cx"], $o, $n, $k)] $s],
+     [$competitor 'write' 'xlsxwriter' 'XlsxWriter (default)' 'paired with cx `emit` and `writer`'
+       [?fn ($f $n $k $o) ($py, [?str "{$pyd}/gen_xlsxwriter.py"], $o, $n, $k)] $s],
+     [$competitor 'write' 'xlsxwriter-cm' 'XlsxWriter `constant_memory`' 'paired with cx `writer`'
+       [?fn ($f $n $k $o) ($py, [?str "{$pyd}/gen_xlsxwriter.py"], $o, $n, $k, 'constant')] $s],
+     [?splice [?if [= $gob ''] [then ()]
+                [else ([$competitor 'write' 'excelize-w' 'excelize `StreamWriter` (Go, compiled)' 'recorded'
+                         [?fn ($f $n $k $o) ($gob, 'write', $o, $n, $k)] $s],)]]])]]
+
+[; the first item of XS, or DEFAULT when there is none ]
+[?def first-or ($xs $default) [?if [$empty $xs] [then $default] [else [$first $xs]]]]
+
+[; C's verdict over its preflight result P: '' when it ran and answered right, else why not ]
+[?def preflight-why impure ($c $m $digest $want)
+  [?match true
+    [when [not $m.ok] $m.why]
+    [when [and [= $c.side 'read'] [not [= $m.out '22']]] [?str "counted {$m.out} rows of the 10-row, 2-sheet probe, not 22"]]
+    [when [and [= $c.side 'write'] [not [= [$digest $c.probe-file] $want]]]
+      'its probe output does not read back (python-calamine) as the generator rows']
+    [else '']]]
+
+[?let [= $args [$env:argv]]
+      [= $quick [$contains $args '--quick']]
+      [= $rows [$str:to-int [$opt $args '--rows' [?if $quick [then '2000'] [else '200000']]]]]
+      [= $sheets [$str:to-int [$opt $args '--sheets' '5']]]
+      [= $rounds [$str:to-int [$opt $args '--rounds' '3']]]
+      [= $root [$path:dirname [$path:dirname [$path:absolute [$nth $args 1]]]]]
+      [= $out [$path:absolute [$opt $args '--out' [?str "{$root}/vcx/target/xlsx-bench"]]]]
+      [= $cx [$path:absolute [$opt $args '--cx' [$env:executable-path]]]]
+      [= $mk [$io:make-dirs $out]]
+      [= $py [$venv $root $out]]
+      [= $pyb [$py-build $py]]
+      [= $gob [$go-bin $root $out]]
+      [= $pyd [?str "{$root}/bench/xlsx/python"]]
+      [= $expect [* $sheets [+ $rows 1]]]
+      [= $input [?str "{$out}/input-{$rows}x{$sheets}.xlsx"]]
+      [= $tiny [?str "{$out}/input-10x2.xlsx"]]
+      [; the dataset, generated once by XlsxWriter; and the 10-row, 2-sheet probe input ]
+      [= $gen [?for [in $g ({f: $input, n: [$int-str $rows], k: [$int-str $sheets]}, {f: $tiny, n: '10', k: '2'})]
+                [where [not [$io:exists $g.f]]]
+                [= $n [$note [?str "xlsx-bench: generating {$g.f}"]]]
+                [= $r [$run ($py, [?str "{$pyd}/gen_xlsxwriter.py"], $g.f, $g.n, $g.k) '.']]
+                [yield [?if [= $r@exit-code 0] [then null] [else [$refuse [?str "the generator failed on {$g.f}: {[$str:trim $r@stderr]}"]]]]]]]
+      [= $gen-done [$count $gen]]
+      [= $progs [?to-sequence [?for [in $p ({name: 'cx_read_parse.cx', text: CX-READ-PARSE}, {name: 'cx_read_rows.cx', text: CX-READ-ROWS},
+                                             {name: 'cx_write_emit.cx', text: [$program CX-WRITE-EMIT]},
+                                             {name: 'cx_write_stream.cx', text: [$program CX-WRITE-STREAM]})]
+                                [yield [$io:write-file [?str "{$out}/{$p.name}"] $p.text]]]]]
+      [= $setup {cx: $cx, py: $py, go: $gob, pyd: $pyd, out: $out, input: $input, tiny: $tiny,
+                 rows: [$int-str $rows], sheets: [$int-str $sheets]}]
+      [= $comps [$competitors $setup]]
+      [= $digest [?fn ($f) [$out-of ($py, [?str "{$pyd}/digest_calamine.py"], $f) '.']]]
+      [; the preflight: every competitor once over the probe input. One that fails is not
+         measured, and the table says why by name ]
+      [= $want-tiny [$digest $tiny]]
+      [= $pre [?to-sequence [?for [in $c $comps]
+                [= $m [$measure {id: $c.id, argv: $c.probe}]]
+                [= $why [$preflight-why $c $m $digest $want-tiny]]
+                [= $s [$note [?str "xlsx-bench: preflight {$c.id}: {[?if [= $why ''] [then 'ok'] [else $why]]}"]]]
+                [yield {id: $c.id, why: $why}]]]]
+      [= $live [?to-sequence [?for [in $c $comps] [in $p $pre] [where [and [= $p.id $c.id] [= $p.why '']]] [yield $c]]]]
+      [= $ncpu [$str:to-int [$sysctl 'hw.ncpu']]]
+      [= $mc [?to-sequence [?for [in $c $live] [where [or [= $c.id 'cx-parse'] [= $c.id 'calamine']]] [yield $c]]]]
+      [= $load-before [$wait-quiet]]
+      [= $at [$time:format-iso8601 [$time:utc-now]]]
+      [; the rounds, interleaved: every live competitor once per round; then the multi-core
+         batches, interleaved the same way ]
+      [= $runs [?to-sequence [?for [in $round [$range 1 $rounds]] [in $c $live]
+                 [= $m [$measure $c]]
+                 [= $s [$note [?str "xlsx-bench: round {$round} {$c.id}: {[$f2 $m.wall]} s, {[$f2 $m.peak]} MB{[?if $m.ok [then ''] [else [$concat ' FAILED ' $m.why]]]}"]]]
+                 [yield {id: $c.id, round: $round, ok: $m.ok, wall: $m.wall, peak: $m.peak, out: $m.out, why: $m.why}]]]]
+      [= $batches [?to-sequence [?for [in $round [$range 1 $rounds]] [in $c $mc]
+                    [= $b [$measure-batch $c $ncpu]]
+                    [= $bad [?for [in $o $b.outs] [where [not [= $o [$int-str $expect]]]] [yield $o]]]
+                    [= $s [$note [?str "xlsx-bench: round {$round} {$c.id} x{$ncpu}: {[$f2 $b.wall]} s"]]]
+                    [yield {id: $c.id, round: $round, ok: [and $b.ok [$empty $bad]], wall: $b.wall, peak: $b.peak}]]]]
+      [= $load-after [$load1]]
+      [; the answers: every read counted the dataset's rows; every write reads back as the
+         dataset's rows (python-calamine's digest) ]
+      [= $want [$digest $input]]
+      [= $verdicts [?to-sequence [?for [in $c $live]
+                     [= $mine [?to-sequence [?for [in $r $runs] [where [= $r.id $c.id]] [yield $r]]]]
+                     [= $bad [?for [in $r $mine] [where [not $r.ok]] [yield $r.why]]]
+                     [= $miscount [?for [in $r $mine] [where [not [= $r.out [$int-str $expect]]]] [yield $r.out]]]
+                     [= $why [?match true
+                               [when [not [$empty $bad]] [$first $bad]]
+                               [when [and [= $c.side 'read'] [not [$empty $miscount]]]
+                                 [?str "counted {[$first $miscount]} rows, not {$expect}"]]
+                               [when [and [= $c.side 'write'] [not [= [$digest $c.file] $want]]]
+                                 'its output does not read back (python-calamine) as the dataset rows']
+                               [else '']]]
+                     [yield {id: $c.id, why: $why,
+                             wall: [$median [?for [in $r $mine] [yield $r.wall]]],
+                             peak: [$median [?for [in $r $mine] [yield $r.peak]]],
+                             walls: [?for [in $r $mine] [yield $r.wall]]}]]]]
+      [; why a competitor has no number: its preflight's or its rounds' reason ]
+      [= $status [?fn ($id)
+                   [?let [= $p [$first-or [?for [in $x $pre] [where [= $x.id $id]] [yield $x.why]] 'not measured: no toolchain']]
+                         [= $v [$first-or [?for [in $x $verdicts] [where [= $x.id $id]] [yield $x.why]] '']]
+                     [?if [= $p ''] [then $v] [else $p]]]]]
+      [= $find [?fn ($id) [$first-or [?for [in $v $verdicts] [where [and [= $v.id $id] [= $v.why '']]] [yield $v]] null]]]
+      [= $label [?fn ($why) [?if [= $why 'not landed'] [then 'n/a (not landed)'] [else [?str "n/a ({$why})"]]]]]
+      [= $line [?fn ($c) [?let [= $v [$find $c.id]]
+                           [?if [= $v null]
+                             [then [?str "| {$c.side} | {$c.what} | {$c.role} | {[$label [$status $c.id]]} | n/a | |"]]
+                             [else [?str "| {$c.side} | {$c.what} | {$c.role} | {[$f2 $v.wall]} | {[$f2 $v.peak]} | {[$str:join [?for [in $w $v.walls] [yield [$f2 $w]]] ' / ']} |"]]]]]]
+      [= $ratio [?fn ($id $ref $what)
+                  [?let [= $a [$find $id]] [= $b [$find $ref]]
+                    [?if [or [= $a null] [= $b null]]
+                      [then [?str "| {$what} | {[$label [$status [?if [= $a null] [then $id] [else $ref]]]]} | n/a | not measured |"]]
+                      [else [?let [= $t [/ $a.wall $b.wall]] [= $p [/ $a.peak $b.peak]]
+                              [?str "| {$what} | {[$f2 $t]} | {[$f2 $p]} | {[?if [and [<= $t 1.0e0] [<= $p 1.0e0]] [then 'yes'] [else 'no']]} |"]]]]]]]
+      [= $mcline [?fn ($id $what)
+                   [?let [= $bs [?for [in $b $batches] [where [= $b.id $id]] [yield $b]]]
+                         [= $failed [?for [in $b $bs] [where [not $b.ok]] [yield $b]]]
+                     [?match true
+                       [when [$empty $bs] [?str "| {$what} x{$ncpu} | {[$label [$status $id]]} | n/a | n/a |"]]
+                       [when [not [$empty $failed]] [?str "| {$what} x{$ncpu} | n/a (a copy failed or miscounted) | n/a | n/a |"]]
+                       [else [?let [= $w [$median [?for [in $b $bs] [yield $b.wall]]]]
+                               [?str "| {$what} x{$ncpu} | {[$f2 $w]} | {[$str:format '{:.0f}' ([/ [cast [* $ncpu $expect] :float] $w],)]} | {[$f2 [$median [?for [in $b $bs] [yield $b.peak]]]]} |"]]]]]]]
+      [; the header block ]
+      [= $git [$out-of ('git', 'rev-parse', '--short', 'HEAD') $root]]
+      [= $dirty [?if [= [$out-of ('git', 'status', '--porcelain', '--untracked-files=no') $root] ''] [then ''] [else ' (working tree modified)']]]
+      [= $cxv [$str:join [?for [in $l [$str:split-lines [$out-of ($cx, '--version') '.']]]
+                           [= $t [$str:trim $l]]
+                           [where [or [$str:starts-with $t 'cx '] [$str:starts-with $t 'build'] [$str:starts-with $t 'profile']]]
+                           [yield [$re:replace [$re:compile " +"] $t " "]]] '; ']]
+      [= $build [$first-or [?for [in $l [$str:split-lines [$out-of ($cx, '--version') '.']]] [= $t [$str:trim $l]]
+                                  [where [$str:starts-with $t 'build']] [yield [$re:replace [$re:compile " +"] $t " "]]] 'build unknown']]
+      [= $pkgs [$str:join [?for [in $l [$str:split-lines [$out-of ($py, '-m', 'pip', 'freeze') '.']]]
+                            [where [$contains ('openpyxl', 'xlsxwriter', 'python-calamine', 'pandas', 'odfpy') [$str:lower [$first [$str:split $l '==']]]]]
+                            [yield $l]] ', ']]
+      [= $gov [?if [= $gob ''] [then 'n/a (no Go toolchain built the excelize program)']
+                [else [?str "{[$out-of ('go', 'version') '.']}; {[$out-of ('go', 'list', '-m', 'github.com/xuri/excelize/v2') [?str '{$root}/bench/xlsx/go']]}"]]]]
+      [= $table [$str:join (
+          [?str "## cx-stdlib/xlsx bench: {$sheets} sheets x {$rows} rows, {$rounds} rounds"],
+          '',
+          [?str "- box: {[$out-of ('hostname', '-s') '.']}, {[$sysctl 'machdep.cpu.brand_string']}, hw.ncpu {$ncpu}, {[$idiv [$str:to-int [$sysctl 'hw.memsize']] 1073741824]} GB"],
+          [?str "- load1: {[$f2 $load-before]} before the first run, {[$f2 $load-after]} after the last (every run waited for load1 < {[$f2 LOAD-MAX]})"],
+          [?str "- head: {$git}{$dirty}; {$cxv}"],
+          [?str "- the build that judged the bar: {$cx} ({$build}), at {$at}"],
+          [?str "- python: {$pyb}"],
+          [?str "- packages: {$pkgs}"],
+          [?str "- go: {$gov}"],
+          [?str "- dataset: {[$path:basename $input]}, {$sheets} sheets x ({$rows} rows + header) = {$expect} rows, {[$io:size $input]} bytes (XlsxWriter: id int, amount float, label 10-char text, when date yyyy-mm-dd, ok bool)"],
+          '- a cell: the median of the rounds; wall s is the monotonic clock around the process, peak MB the maximum resident set /usr/bin/time -l reports (2^20 bytes); the rounds interleaved across the competitors; every count and every output checked against the dataset',
+          '',
+          '| side | competitor | role | wall s | peak MB | wall s per round |',
+          '|---|---|---|---|---|---|',
+          [?splice [?for [in $c $comps] [yield [$line $c]]]],
+          '',
+          [?str "The pairs, cx / its competitor (the bar is read by the owner; a ratio at or below 1.00 is at or better than the competitor), judged with {$cx} ({$build}):"],
+          '',
+          '| pair | time ratio | peak ratio | both <= 1.00 |',
+          '|---|---|---|---|',
+          [$ratio 'cx-parse' 'calamine' 'read: cx `parse` / python-calamine, whole workbook'],
+          [$ratio 'cx-rows' 'calamine-sheetwise' 'read: cx `rows` / python-calamine, a sheet at a time'],
+          [$ratio 'cx-rows' 'openpyxl' 'read: cx `rows` / openpyxl `read_only`'],
+          [$ratio 'cx-emit' 'xlsxwriter' 'write: cx `emit` / XlsxWriter default'],
+          [$ratio 'cx-writer' 'xlsxwriter' 'write: cx `writer` / XlsxWriter default'],
+          [$ratio 'cx-writer' 'xlsxwriter-cm' 'write: cx `writer` / XlsxWriter `constant_memory`'],
+          '',
+          [?str "Multi-core (recorded, not judged): hw.ncpu = {$ncpu} concurrent copies of one read, the median of the rounds."],
+          '',
+          '| batch | wall s | rows/s aggregate | peak MB (largest copy) |',
+          '|---|---|---|---|',
+          [$mcline 'cx-parse' 'cx `parse`'],
+          [$mcline 'calamine' 'python-calamine'],
+          '') "\n"]]
+      [= $w [$io:write-file [?str "{$out}/table.md"] $table]]
+      [= $p [$say $table]]
+      [= $failed [?for [in $x ([?splice $pre], [?splice $verdicts])] [where [not [or [= $x.why ''] [= $x.why 'not landed']]]] [yield $x.id]]]
+      [= $q [?if [$empty $failed] [then null] [else [$note [?str "xlsx-bench: FAILED: {[$str:join [$distinct $failed] ', ']}"]]]]]
+  [$env:exit [?if [and [$empty $failed] [not [$is-err $w]]] [then 0] [else 1]]]]

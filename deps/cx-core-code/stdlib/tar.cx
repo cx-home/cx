@@ -1,0 +1,50 @@
+[; cx-stdlib/tar — tar archive codec over the CXDM bytes scalar kind
+   (spec/03-approved/stdlib/tar.md; RULED: T-1…T-9, #1084).
+
+   Bodies bottom out in native tar-* primitives (vcx/code/stdlib_tar.v).
+   Pure archive ↔ bytes conversion; no I/O — file and stream I/O composes
+   via cx-stdlib/io.
+
+   There are NO tar.gz verbs (T-2): that is [$bytes:gzip-compress] over
+   [$tar:pack], and [$tar:unpack] over [$bytes:gzip-decompress] coming
+   back. A wrapper would add surface without adding capability. ]
+
+[; §3 public surface ]
+[?def pack    scope=public pure [returns bytes]          ($entries::[sequence map])      [$tar-pack $entries]]
+[?def unpack  scope=public pure [returns [sequence map]] ($archive::bytes)               [$tar-unpack $archive]]
+[?def entries scope=public pure [returns [sequence map]] ($archive::bytes)               [$tar-entries $archive]]
+[?def extract scope=public pure [returns bytes]          ($archive::bytes $name::string) [$tar-extract $archive $name]]
+
+[; co-located docs. Every example is a conformance case in
+   conformance/stdlib/tar.cxd — guide-check enforces that. ]
+[module-doc name=tar
+  [scope """Tar archive codec over the CX bytes scalar kind. pack turns a sequence of entry maps (name, data, and optional mtime-unix, mode, type and link-target) into deterministic, byte-stable archive bytes; unpack decodes every entry; entries lists metadata without materializing payloads; extract decodes one entry by name. tar has a typeflag, so the entry model states :file / :directory / :symlink / :hardlink outright rather than encoding kind in the name. pack emits ustar when every field fits and pax extended headers only for a field ustar cannot represent. There are no tar.gz verbs — that is cx-stdlib/bytes gzip composed with these, which adds no capability as a wrapper. Refusals split by whose fault it is: a valid record this codec declines is CXER5501, a broken file is CXER5500."""]]
+[fn-doc name=pack scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Pack a sequence of entry maps into deterministic tar archive bytes; refuses unsafe or duplicate names."""]
+  [example [code """[?lib 'cx-stdlib/tar']
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$tar:pack ()]]"""] [expect """1024"""]]
+]
+[fn-doc name=unpack scope=public purity=pure
+  [sig """-> [sequence map]"""]
+  [summary """Decode every archive entry to a map of name, data and metadata, verifying each header checksum."""]
+  [example [code """[?lib 'cx-stdlib/tar']
+[$count [$tar:unpack [$tar:pack ({name: 'docs/a.txt', data: 'alpha'},
+                                 {name: 'docs/b.txt', data: 'beta'})]]]"""] [expect """2"""]]
+]
+[fn-doc name=entries scope=public purity=pure
+  [sig """-> [sequence map]"""]
+  [summary """List entry metadata without materializing payloads — one pass over the headers, skipping each payload by its declared size."""]
+  [example [code """[?lib 'cx-stdlib/tar']
+[?let [= $a [$tar:pack ({name: 'a.txt', data: 'hello'})]]
+      [= $e [$nth [$tar:entries $a] 1]]
+  ($e/name, $e/size, $e/type)]"""] [expect """('a.txt', 5, file)"""]]
+]
+[fn-doc name=extract scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Decode a single entry payload by name; raises CXER5502 when the name is absent."""]
+  [example [code """[?lib 'cx-stdlib/tar']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$tar:extract [$tar:pack ({name: 'a.txt', data: 'hello tar'})] "a.txt"]]"""] [expect """'hello tar'"""]]
+]

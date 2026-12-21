@@ -1,7 +1,7 @@
-# Reference: the `cx` command line — v0.18.0-pre.1
+# Reference: the `cx` command line — v0.18.0
 
 > **GENERATED.** Source: `docs-src/llm/reference-cli.md.tmpl`. The help text
-> below is the v0.18.0-pre.1 binary's own `--help`, captured at generation
+> below is the v0.18.0 binary's own `--help`, captured at generation
 > time — not a transcription. Read `primer.md` first.
 
 ## The one rule
@@ -141,13 +141,16 @@ Run flags (the default action; flags bind BEFORE the resource):
                             [$sched:test-clock-advance] works (stdlib_sched.md
                             §3.3). Default is the production :wall clock, where
                             armed timers fire at blocking points instead.
+  --plans                   write each plan record (cx:plan-report) to STDERR as its
+                            comprehension over columns finishes: the pass that ran,
+                            each clause's kernel; the result is unchanged.
   Unknown flags BEFORE FILE are hard usage errors (exit 2) — nothing is
   ignored; AFTER FILE a cx-flag spelling is the PROGRAM's argv and warns
   once on stderr, unless the program's [argspec] declares it.
   Capabilities are deny-by-default (spec/03-approved/core/security.md); grant explicitly:
     --allow-read --allow-write --allow-net --allow-env --allow-clock
     --allow-random --allow-subprocess --allow-eval --allow-secret-reveal --allow-keychain
-    --allow-common --allow-all
+    --allow-ffi --allow-common --allow-all
     (three grants take an enforced scope: --allow-net=host[:port],
      --allow-read=PATH and --allow-write=PATH. A PATH is a directory-component
      subtree root — --allow-read=/data admits /data/x and refuses /database;
@@ -157,9 +160,10 @@ Run flags (the default action; flags bind BEFORE the resource):
     --probe is the preset for looking around without changing anything:
      it expands to --allow-read=. --allow-clock, so a probe that writes or
      reaches the network refuses with the ordinary capability error.
-    --allow-common is the common working set WITHOUT secret-reveal and keychain;
+    --allow-common is the common working set WITHOUT secret-reveal, keychain and ffi;
     --allow-all additionally grants secret-reveal, which declassifies secrets,
-    and keychain, which reads the OS keychain (env.md §3.6).
+    keychain, which reads the OS keychain (env.md §3.6), and ffi, which calls
+    a C library in process (ffi.md §4).
 
 Convert flags (the data reading; an explicit --from selects it):
   cx --from=FMT [--to=FMT] [--compact] [--lossless] [--include-root=DIR] [FILE]
@@ -204,6 +208,8 @@ Subcommands (`cx <subcommand> --help` for details):
   scaffold             Typed, commented skeleton on stdout (config/data/doc/log/table).
   xap                  XAP project tooling — scaffold a project (`init`), a composition pattern (`scaffold`), and check (`check-surface`).
   flow                 cx-platform/flow: the local profile (run / validate / simulate / status / diagram) and the standalone runner (serve).
+  integration          cx-platform/flow: the integration record — check / runs / drift / map / page / field / compile (one routing row to the module defs).
+  migration            The migration kit: new / status / check / scenarios / measure-check / manifests / pin (one routing row to the kit module defs).
   secrets              cx-platform/secrets: the keystore client verbs (put / rotate / list) — a value is never printed, never read from argv.
   deps                 The repository dependency pins: sync deps/<repo>/ to each deps.cxd sha, or --check it — a stale pin or a drifted checkout is refused, never warned.
   demo                 Self-contained showcase (no file I/O, no network, < 1s).
@@ -214,6 +220,8 @@ Subcommands (`cx <subcommand> --help` for details):
   store-health         Store readiness probe (exit 0 iff accepting).
   store-rotate-kek     Rotate a store key-encryption key (re-wrap envelopes).
   store-mint-principal Mint an XSP-AUTH principal offline (seed file + [grant …] stanza).
+  store-operator       Run the cx store operator (reconciles a CxStoreCluster in its cluster).
+  shell                Run the cx shell: one host, features by pin, three ways in.
 ```
 
 ## The verbs, by what you are trying to do
@@ -266,7 +274,7 @@ by intent.
 | `cx xap init NAME` | scaffold a feature |
 | `cx xap check-surface DIR` | the surface derivation check |
 | `cx lock` | generate / verify `cx.lock` from `[?lib]` imports |
-| `cx build [RUN-FLAGS] PROG.cx -o OUT` | **compiled**: one executable that runs the program as `cx [RUN-FLAGS] PROG.cx` does, with no cx install where it runs (same OS and architecture); `OUT --version` names the program and the cx commit that built it |
+| `cx build [RUN-FLAGS] PROG.cx -o OUT` | **compiled**: one executable that runs the program as `cx [RUN-FLAGS] PROG.cx` does, with no cx install where it runs (same OS and architecture); OUT holds the program's import closure and no other module (made from the link kit's image, which embeds no module source: the kit beside cx, `make cli-kit`); `OUT --version` names the program, the cx commit that built it and the bundled modules it carries |
 | `cx build --native [RUN-FLAGS] PROG.cx -o OUT [-- ARG...]` | **compiled**, the same, with the hot pure defs compiled to machine code from a training run (`-- ARG...` are its arguments, for a program that reads `$env:argv`; OUT takes its own when it runs; a C compiler where OUT is built; the link kit beside cx, `make cli-kit`) |
 | `cx imports FILE.cx` | list the modules a file imports and calls (used / unused / missing); `--fix -w` adds the missing `[?lib]` lines, removes the unused and sorts them |
 | `cx flow run FLOW.cx --env ENV.cx` | run a flow document over a journal — build, release and authoring flows from a checkout, no engine to start |

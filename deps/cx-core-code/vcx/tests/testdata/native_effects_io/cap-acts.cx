@@ -1,0 +1,8 @@
+[; cx-private#2047, the capability rule at an 'eff' site: a command whose declared [effects [random]] covers the site
+   acts — as its own native function and called from an impure def that runs native ]
+[?lib 'cx-stdlib/uuid' as=uuid]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/env' as=env]
+[?def roll impure [effects [random]] () [$str:length [$uuid:v4]]]
+[?def run impure ($n) [+ [$roll] $n]]
+[?do [$env:write-line [$string [$roll]]] [$env:write-line [$string [$run 1]]]]

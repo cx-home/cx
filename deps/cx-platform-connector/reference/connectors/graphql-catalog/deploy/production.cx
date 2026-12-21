@@ -1,0 +1,31 @@
+[; reference/connectors/graphql-catalog/deploy/production.cx — THE PRODUCTION
+   DEPLOYMENT of the same package: an https origin, a key held by the
+   production provider, a tighter document budget and two tenants (RULED:
+   1466-a, 1430-f). It is declared and never booted by the scenario (README
+   §5.6): the production endpoint is not in the tree.
+
+   [cost] here TIGHTENS the gateway's own — a deployment lowers a bound and
+   never raises one, and a raise is refused at open (§3.11.6, §4.6). ]
+[deployment name=graphql-catalog-production
+ [runtime
+  [journal url='file://./var/production/acts' stream=acts]
+  [secrets
+   [provider name=catalog kind=sealed path='./var/catalog-production.sealed' key-from='env:CX_PRODUCTION_MASTER_KEY']]
+  [authz tenant=graphql-catalog-production
+   [delegation d-catalog-production [tenant graphql-catalog-production] [from [principal catalog-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:catalog/production'] [assurance :t1] [signature s]]]
+  [connectors
+   [connector feature=graphql-catalog
+     [gateway name=catalog base-url='https://catalog.example.test' header='X-API-Key'
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]
+       [circuit-breaker failures=5 reset=30s]
+       [cost max-depth=6 max-aliases=4 max-fields=100]
+       [budget max=1200 per=1m]]
+     [tenant name=tenant-north
+       [credential gateway=catalog handle='handle:catalog/production/north-key']
+       [budget gateway=catalog max=300 per=1m]]
+     [tenant name=tenant-south
+       [credential gateway=catalog handle='handle:catalog/production/south-key']
+       [budget gateway=catalog max=120 per=1m]]]]]]

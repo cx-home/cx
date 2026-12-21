@@ -1,0 +1,50 @@
+[# scripts/gen_guide/library_check_cases/page.cxd — the planted page of library_check.cx's
+   self-check (cx-private#2129). Two command blocks hold (c1, c5) and five do not, each for its
+   own reason: c2 prints another answer than the page shows; c3 is a command that is refused
+   where the page shows an answer; c4 is a refusal the page states and cx does not give; c6 loads
+   an https library whose cx.lock hash is not the hash of the file; c7 is a native build that
+   compiles nothing. Read only by `make verify-playground-examples`; no site serves it. #]
+
+[section id=library-planted n='0' title='The planted page'
+  [child id=write-a-library n='0.1' title='Two blocks hold; five do not'
+    [example lang=cx check=none file='twice.cx'
+      """[?def twice scope=public ($n) [* 2 $n]]"""]
+    [example lang=cx check=none file='main.cx'
+      """[?lib './twice.cx']
+[$twice:twice 21]"""]
+    [example lang=sh check=none
+      """$ cx --allow-read main.cx"""]
+    [output
+      """42"""]
+    [example lang=sh check=none
+      """$ cx --allow-read main.cx"""]
+    [output
+      """43"""]
+    [example lang=sh check=none
+      """$ cx main.cx"""]
+    [output
+      """42"""]
+    [example lang=sh check=none fails='CXER9999'
+      """$ cx --allow-read main.cx"""]
+    [example lang=sh check=none fails='CXER0271'
+      """$ cx main.cx"""]
+    [example lang=cx check=none file='web.cx'
+      """[?lib 'https://example.com/cx/twice.cx']
+[$twice:twice 21]"""]
+    [example lang=cx check=none file='cx.lock'
+      """[cx.lock version="1"
+  [modules
+    [module name="https://example.com/cx/twice.cx" resolved="https://example.com/cx/twice.cx"
+      sri="sha384-vwY7VzCsqPZOulRNnIQaKN0WGC2zfC4nt4mE76oMp/KjUrdnmY3vwN2ROjfBmO2y"]]
+]"""]
+    [example lang=sh check=none
+      """$ cx web.cx"""]
+    [output
+      """42"""]
+    [example lang=cx check=none file='flat.cx'
+      """[+ 40 2]"""]
+    [example lang=sh check=none
+      """$ cx build --native flat.cx -o flat
+$ ./flat"""]
+    [output
+      """42"""]]]

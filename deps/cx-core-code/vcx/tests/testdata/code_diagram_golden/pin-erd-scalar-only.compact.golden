@@ -1,0 +1,5 @@
+erDiagram
+  point {
+    int x "e.g. 1"
+    int y "e.g. 2"
+  }

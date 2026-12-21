@@ -1,0 +1,9 @@
+[answers
+  [stream "acts"]
+  [act 'shop/set-status']
+  [subject order]
+  [changed status]
+  [to-value "held"]
+  [approver role:clerk]
+  [approval-act 'shop/assign']
+  [then-act 'shop/notify']]

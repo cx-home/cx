@@ -1,0 +1,27 @@
+[test-suite name=corpus-verb-document-fail ring=0
+
+ [# The DOCUMENT suite with one expectation broken (#1631, RULED: RS-16): the
+    verb grades it through the document-lane core, prints `FAIL <id>` with the
+    mismatch indented under it, and exits 1 — a document failure is judged by
+    the same exit-code rule as a program failure (cli.md §1.2). #]
+
+ [case id=corpus-verb-doc-fail-001 level=core
+  [tags corpus-verb document]
+  [in-cx [#
+[a href=https://example.com/path Click here]
+#]]
+  [out-cx [#
+[a href=https://example.com/path Click here]
+#]]
+ ]
+
+ [case id=corpus-verb-doc-fail-002 level=core
+  [tags corpus-verb document]
+  [in-cx [#
+[input type=text name=q]
+#]]
+  [out-cx [#
+[input type=text name=BROKEN]
+#]]
+ ]
+]

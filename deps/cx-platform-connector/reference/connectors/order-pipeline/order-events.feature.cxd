@@ -1,0 +1,100 @@
+[; reference/connectors/order-pipeline/order-events.feature.cxd ⊢ feature.cxs —
+   THE BUS CONNECTOR of the integration example (reference/connectors/README.md
+   §2.3; connector.md §3.18; RULED: 1430-f, 1430-e, 728-CK-1, CK-3, CK-6).
+
+   The order-pipeline composes three connectors and owns ONE of them: this
+   feature, a `kind=bus` gateway over cx-platform/fabric. crm-rest and orders-db
+   are their own packages, installed beside it; the flow that orders all
+   three (order-pipeline.flow.cx) is the consumer's document and names each
+   verb by its qualified name, so no feature learns that another exists or
+   that a flow does (CK-6).
+
+   ONE POSITION, FIVE VERBS. The gateway declares the subject pattern
+   `cx.orders.*`, the consumer group that is the resume identity, and
+   `ack=on-process` — the offset commits only after the message has been
+   taken, so a crash costs a redelivery and never a loss, which is the only
+   ack mode that honours `rung=complete-ordered` (§3.18.2). Each act verb
+   publishes ONE message on a concrete subject beneath the pattern — the
+   package's `apply` narrows it (order-pipeline.cx) — and `consume` walks the
+   group's uncommitted messages and answers the one it was asked for.
+
+   COMPENSATION LIVES HERE, ON THE VERB (flow.md §4.7, §4.8; RULED: CK-3).
+   `approve` and `publish` are reversible acts and each names its sibling
+   compensator: `withdraw` and `retract` publish a TOMBSTONE on the SAME
+   subject, carrying `[compensates stream= seq= hash=]` — the locator triple
+   of the message it reverses — and no `[supersedes]`, so the compensation
+   entry in the effect's stream is an `:assertion` beside the fact it
+   answers, never a rewrite of it (journal.md §2.9). The CK-3 projection
+   turns each `compensates=` into the command def's `[compensates]` pairing,
+   which is the one place a flow finds it; the flow document never names a
+   compensator.
+
+   `consume` declares `idempotent=true`: reading an event back is safe to
+   repeat, and that declaration is the ONLY thing that admits the flow's
+   `attempts=5 every=2s` on the step that confirms it (flow.md §4.8; RULED:
+   WF-26). None of the four acts is idempotent: a second publish is a second
+   message.
+
+   THE SHAPE IS HERE, THE BINDING IS IN THE DEPLOYMENT (I-2): no fabric, no
+   broker, no stream name. deploy/sandbox.cx binds an EMBEDDED fabric; deploy/
+   production.cx binds the NATS bridge (declared, not booted). ]
+[feature name=order-events version="1"
+ [summary 'The order events of the pipeline, published and read back over a message bus.']
+
+ [nouns
+  [noun name=order-event
+   [summary 'One order event read back from the bus: which order, which event, where it sits.']
+   [field name=order type=text]
+   [field name=event type=text]
+   [field name=seq type=int]
+   [field name=address type=text]]]
+
+ [verbs
+  [verb name=approve effect=act scope=shared consequence=reversible via=order-events
+        idempotent=false compensates=withdraw
+   [summary 'Record one finance decision on an order, as an event on the order subject. Withdrawn by publishing its tombstone.']
+   [intent [do :approve [order] [amount] [decision]]]
+   [writes order-event]]
+  [verb name=withdraw effect=act scope=shared consequence=reversible via=order-events idempotent=false
+   [summary 'Withdraw a recorded finance decision: a tombstone on the same subject, naming the decision it answers.']
+   [intent [do :withdraw [order] [amount] [decision]]]
+   [writes order-event]]
+  [verb name=publish effect=act scope=shared consequence=reversible via=order-events
+        idempotent=false compensates=retract
+   [summary 'Publish one order event on the order subject. Retracted by publishing its tombstone.']
+   [intent [do :publish [order] [tenant] [event]]]
+   [writes order-event]]
+  [verb name=retract effect=act scope=shared consequence=reversible via=order-events idempotent=false
+   [summary 'Retract a published order event: a tombstone on the same subject, naming the event it answers.']
+   [intent [do :retract [order] [tenant] [event]]]
+   [writes order-event]]
+  [verb name=consume effect=observe via=order-events idempotent=true
+   [summary 'Read one order event back from the bus, under the pipeline consumer group.']
+   [intent [do :consume [order] [event]]]
+   [reads order-event]]]
+
+ [source
+  [gateway name=order-events kind=bus auth=none rung=complete-ordered
+    subject='cx.orders.*' group=order-pipeline ack=on-process backend=nats
+    doc='the order event stream — an embedded fabric in the sandbox and the NATS bridge in production'
+    [paginate style=sequence max-pages=50 size=16]
+    [dead-letter max-deliveries=5 dlq='orders.dlq']
+    [limits max-message-bytes=65536 max-subjects=64]]]
+
+
+ [; WHAT EACH VERB IS FOR — one requirement per verb, traced by name, which is
+    what the composition gate asks of a feature a deployment host boots
+    (xap_grammar_composition.md; RULED: KIT-4, OPXAP-1): the scenario's host
+    composes this feature beside crm-rest and orders-db. The acceptance
+    fixtures (order-pipeline.test.cxd) and the scenario are how each is met. ]
+ [requirements
+  [requirement kind=functional as=operator traces=approve
+   [want 'to record a finance decision on an order'] [so 'a large order waits on a person']]
+  [requirement kind=functional as=operator traces=withdraw
+   [want 'to withdraw a recorded decision'] [so 'a wind-back reverses the approval']]
+  [requirement kind=functional as=operator traces=publish
+   [want 'to publish an order event on the bus'] [so 'every party reads one order stream']]
+  [requirement kind=functional as=operator traces=retract
+   [want 'to retract a published order event'] [so 'a wind-back reverses the event with its tombstone']]
+  [requirement kind=functional as=operator traces=consume
+   [want 'to read an order event back under the pipeline group'] [so 'the round trip is confirmed before the pivot']]]]

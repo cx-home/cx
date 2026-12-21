@@ -1,0 +1,387 @@
+# tooling/db_real.cx — the real-server step: the whole db corpus graded
+# on sqlite, postgres, mysql AND redis (RULED: DBLANE-1, DBSRV-1; cx-platform-db#7).
+#
+# WHY A STEP. A `.cxd` case is one program in one process, and a postgres or
+# mysql case needs a SERVER beside it. This program is the thing around the
+# corpus that a case cannot be: it starts the two servers, grades each engine's
+# corpus file against its own server, and removes the servers again.
+#
+#   sqlite    conformance/platform/db.cxd           no server (in-memory)
+#   postgres  conformance/platform/db_postgres.cxd  the official postgres image
+#   mysql     conformance/platform/db_mysql.cxd     the official mysql image
+#   redis     conformance/platform/db_redis.cxd     the official redis image
+#
+# A postgres or mysql case names its engine the way every db case does, by the
+# URL it opens; the URL of a server started here is only known here (its port
+# is ephemeral and its password generated), so a case reads it from the
+# environment this program hands `cx corpus`: CX_DB_POSTGRES_URL,
+# CX_DB_MYSQL_URL and CX_DB_REDIS_URL. That is the whole mechanism. The redis
+# server is here since cx-platform-db#7: db.cxd's db-025 dialled a fixed
+# redis://127.0.0.1:6379 nothing started, so the redis half of the state-code
+# rule (db_access.md §6.1) was graded nowhere; it is db_redis.cxd's db-325 now.
+#
+# THE SERVERS (DBSRV-1, Letter 110 as amended = (b')). The container runtime
+# comes from devbox: colima's VM and the docker client are pinned in
+# devbox.json, and DOCKER_HOST names the VM's socket in devbox's environment.
+# This program starts the VM when `colima status` says it is not running —
+# the same arguments as devbox.json's `containers` script, `--activate=false`
+# among them (cx-platform-db#13: colima's default switched the box's ACTIVE
+# docker context to its own, and every other docker client on the box —
+# another seat's Linux reads on 11-12 — followed it onto the 8 GB VM; devbox's
+# DOCKER_HOST already names the VM's socket, so this program needs no context)
+# — and stops it again when the run is over if it was this run that started it
+# (`vm-down`; a VM that was running is left running) — then runs each
+# image detached with `--rm`, a generated password and an EPHEMERAL host port
+# the daemon picks (`-p 127.0.0.1::<port>`, read back with `docker port`),
+# waits for the server inside the container and then for the port on the
+# host, grades, and removes both containers with `docker rm -f -v` on every
+# exit path — the `-v` so the forced removal reclaims the image's anonymous
+# data volume too (#6, DBSRV-1): without it the volume outlives the
+# container, `--rm` only reclaiming it on the container's OWN exit, never a
+# forced one. It writes no file, so nothing is left under the temporary
+# directory (and, with the fix, nothing is left in `docker volume ls`
+# either — tooling/db_real_selftest.cx proves it).
+#
+# THE BINARY. CX_BIN names the cx under test. It must carry the postgres and
+# mysql engines (`cx --version` lists them on its `engines` line — cx's
+# `make test-db-real-lanes` builds one); a cx without them is a usage error
+# (exit 2), never a skip, because a step that answered without grading two of
+# its three engines would print the same line as one that graded them.
+#
+# THE OTHER CORPORA (RULED: 1455-a, DBLANE-1). A module above db_access that
+# executes against its backends grades ITS cases on the same servers, through
+# this one driver and the same images: each program argument `ENGINE=FILE`
+# names one more corpus file graded against ENGINE's server — the connector
+# kit's kind=db walks are the first (cx: `make test-db-real-lanes` passes
+# cx-platform-connector's connector_db_postgres.cxd and connector_db_mysql.cxd).
+# An argument that is not ENGINE=FILE, an engine that is not sqlite, postgres
+# or mysql, or a FILE that is not there is a usage error (exit 2) — never a
+# file silently left ungraded.
+#
+# Exit: 0 every engine's corpus passed; 1 a step failed, each failure a
+# [step-fail engine= step=] line; 2 usage (CX_BIN missing or without the
+# engines, or a malformed ENGINE=FILE argument).
+#
+# Run from the repository root:
+#   CX_BIN=<cx with the engines> cx --allow-all tooling/db_real.cx [ENGINE=FILE ...]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/random'  as=random]
+[?lib 'cx-stdlib/bytes'   as=bytes]
+
+# The images, pinned by tag (a digest per tag is recorded in the round's
+# evidence). postgres 18.6 and mysql 8.4.11 match the client libraries
+# devbox.json pins (libpq 18.6, mysql84's libmysqlclient 8.4.11).
+[?const postgres-image 'postgres:18.6']
+[?const mysql-image    'mysql:8.4.11']
+[?const redis-image    'redis:7.4']
+
+# The VM, the arguments devbox.json's `containers` script passes too.
+[?const colima-start ('colima', 'start', '--vm-type', 'vz', '--arch', 'aarch64',
+                      '--cpu', '4', '--memory', '8', '--disk', '20', '--activate=false')]
+
+[?def cat scope=private ($parts) [$strings:join [?to-sequence [?for [in $p $parts] [yield [$string $p]]]] '']]
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=private impure ($s) [$io:write-line [$env:stderr] $s]]
+
+# run: a command to completion, as [r exit= out= err=]; a command that could
+# not be started at all (no such binary) answers exit=127 with the refusal.
+[?def run scope=public impure ($argv $ms::int)
+  [?let [= $r [$process:run $argv timeout-ms=$ms]]
+    [?match $r
+      [case [err] [r exit=127 out='' err=[$cat ($r@code, ' ', $r@message)]]]
+      [else [r exit=$r@exit-code out=[?else $r@stdout ''] err=[?else $r@stderr '']]]]]]
+
+[?def fail scope=private pure ($engine::string $step::string $detail)
+  [step-fail engine=$engine step=$step detail=[$strings:trim [$string $detail]]]]
+
+[?def failed scope=private pure ($v) [?match $v [case [step-fail] true] [else false]]]
+
+# ── the binary ───────────────────────────────────────────────────────────────
+
+[?def cx-bin scope=private impure () [$env:var-or-default 'CX_BIN' '']]
+
+[?def engines-line scope=private impure ($cx::string)
+  [?let [= $v [$run ($cx, '--version') 10000]]
+        [= $ls [?to-sequence [?for [in $l [$strings:split-lines $v@out]]
+                               [where [$strings:starts-with [$strings:trim $l] 'engines']]
+                               [yield [$strings:trim $l]]]]]
+    [?if [> [$count $ls] 0] [then [$first $ls]] [else '']]]]
+
+# ── the VM ───────────────────────────────────────────────────────────────────
+
+[?def vm-up scope=public impure ()
+  [?let [= $st [$run ('colima', 'status') 30000]]
+    [?if [= $st@exit 0]
+      [then [vm state=running]]
+      [else [?let [= $_s [$say 'db-real: colima is not running — starting it (the devbox `containers` arguments)']]
+                  [= $up [$run $colima-start 900000]]
+              [?if [= $up@exit 0]
+                [then [vm state=started]]
+                [else [$fail 'all' 'containers' [$cat ('colima start exited ', $up@exit, ': ', $up@err)]]]]]]]]]
+
+# vm-down: the VM left as vm-up found it (cx-platform-db#13) — a VM this run started (state=started)
+# is stopped again, one that was running is left running (another run may be using it); a stop that
+# fails is a [step-fail] line.
+[?def vm-down scope=public impure ($vm)
+  [?match $vm
+    [case [vm]
+      [?if [= $vm@state 'started']
+        [then [?let [= $r [$run ('colima', 'stop') 300000]]
+                [?if [= $r@exit 0]
+                  [then [vm state=stopped]]
+                  [else [$fail 'all' 'containers' [$cat ('colima stop exited ', $r@exit, ': ', $r@err)]]]]]]
+        [else $vm]]]
+    [else $vm]]]
+
+# ── one server ───────────────────────────────────────────────────────────────
+
+# THE POSTGRES SERVER RUNS wal_level=logical (cx-platform-connector#27, the
+# owner's reversal of SYNC-7; RULED: STREAM-1). sync's mode=log reads a
+# postgres source through LOGICAL DECODING — a replication slot and a
+# publication the connector kit installs, pgoutput, the LSN as the ordinal
+# (sync.md §3.4) — and a server at the image's default wal_level=replica
+# refuses pg_create_logical_replication_slot outright. `-c wal_level=logical`
+# is the one setting it needs (the image's max_replication_slots and
+# max_wal_senders, 10 each, already admit a slot); it changes nothing a
+# replica-level server answers, so every other postgres corpus is graded as
+# before. tooling/db_real_selftest.cx's check 3 reads it back.
+[?def server-argv scope=private pure ($e::string $name::string $pw::string)
+  [?if [= $e 'postgres']
+    [then ('docker', 'run', '-d', '--rm', '--name', $name, '-p', '127.0.0.1::5432',
+           '-e', 'POSTGRES_USER=cx', '-e', [$cat ('POSTGRES_PASSWORD=', $pw)], '-e', 'POSTGRES_DB=cx',
+           $postgres-image, '-c', 'wal_level=logical')]
+    [else [?if [= $e 'redis']
+      [then ('docker', 'run', '-d', '--rm', '--name', $name, '-p', '127.0.0.1::6379',
+             $redis-image, 'redis-server', '--requirepass', $pw)]
+      [else ('docker', 'run', '-d', '--rm', '--name', $name, '-p', '127.0.0.1::3306',
+           '-e', [$cat ('MYSQL_ROOT_PASSWORD=', $pw)], '-e', 'MYSQL_USER=cx',
+           '-e', [$cat ('MYSQL_PASSWORD=', $pw)], '-e', 'MYSQL_DATABASE=cx',
+           $mysql-image, '--binlog-row-metadata=FULL')]]]]]
+
+# THE MYSQL SERVER LOGS ROWS WITH FULL METADATA, AND cx READS ITS BINARY LOG
+# (cx-platform-connector#27, sync.md §3.4.3; RULED: STREAM-1, MYSQLCDC-1).
+# sync's mode=log reads a mysql source's binary log as a replica reads it: the
+# image's 8.4 defaults already log (log_bin ON, binlog_format ROW,
+# binlog_row_image FULL), `--binlog-row-metadata=FULL` makes the table map
+# carry every column's name, and the corpus user gets REPLICATION SLAVE and
+# REPLICATION CLIENT once the server is ready — the two grants a reader of the
+# log needs, granted by root inside the container. Neither changes anything
+# the rest of the mysql corpus reads.
+[?def grant-argv scope=private pure ($name::string $pw::string)
+  ('docker', 'exec', '-e', [$cat ('MYSQL_PWD=', $pw)], $name,
+   'mysql', '-h127.0.0.1', '-uroot', '-e', "GRANT REPLICATION SLAVE, REPLICATION CLIENT ON *.* TO 'cx'@'%'")]
+
+[?def image-of scope=private pure ($e::string) [?if [= $e 'postgres'] [then $postgres-image] [else [?if [= $e 'redis'] [then $redis-image] [else $mysql-image]]]]]
+
+[?def inner-port scope=private pure ($e::string) [?if [= $e 'postgres'] [then '5432/tcp'] [else [?if [= $e 'redis'] [then '6379/tcp'] [else '3306/tcp']]]]]
+
+# probe-argv: the readiness question asked INSIDE the container, over TCP —
+# the images' first-boot servers listen on no TCP port, so an answer here is
+# the final server.
+[?def probe-argv scope=private pure ($e::string $name::string $pw::string)
+  [?if [= $e 'postgres']
+    [then ('docker', 'exec', $name, 'pg_isready', '-q', '-h', '127.0.0.1', '-U', 'cx', '-d', 'cx')]
+    [else [?if [= $e 'redis']
+      [then ('docker', 'exec', $name, 'redis-cli', '-h', '127.0.0.1', '-a', $pw, '--no-auth-warning', 'PING')]
+      [else ('docker', 'exec', '-e', [$cat ('MYSQL_PWD=', $pw)], $name,
+           'mysql', '-h127.0.0.1', '-ucx', '-e', 'SELECT 1', 'cx')]]]]]
+
+[?def url scope=private pure ($e::string $pw::string $port::string)
+  [?if [= $e 'redis'] [then [$cat ('redis://:', $pw, '@127.0.0.1:', $port)]]
+    [else [$cat ([?if [= $e 'postgres'] [then 'postgres'] [else 'mysql']], '://cx:', $pw, '@127.0.0.1:', $port, '/cx')]]]]
+
+[?def url-var scope=private pure ($e::string) [?if [= $e 'postgres'] [then 'CX_DB_POSTGRES_URL'] [else [?if [= $e 'redis'] [then 'CX_DB_REDIS_URL'] [else 'CX_DB_MYSQL_URL']]]]]
+
+# wait-inner: $n tries a second apart.
+[?def wait-inner scope=private impure ($argv $n::int)
+  [?let [= $r [$run $argv 20000]]
+    [?if [= $r@exit 0] [then true]
+      [else [?if [<= $n 1] [then false]
+        [else [?let [= $_ [?sleep 1s]] [$wait-inner $argv [- $n 1]]]]]]]]]
+
+# wait-host: the forwarded port answers a real open from the HOST, through the
+# engine under test — the VM forwards a port a moment after the container
+# binds it. Answers '' when it opened, else the last refusal.
+[?def wait-host scope=private impure ($cx::string $var::string $env $n::int)
+  [?let [= $open [?if [= $var 'CX_DB_REDIS_URL'] [then ('redis-close', 'redis-open')] [else ('sql-close', 'sql-open')]]]
+        [= $r [$process:run ($cx, '--allow-net', '--allow-env', '-e',
+                             [$cat ("[?lib 'cx-stdlib/env' as=env] [$", [$first $open], " [$", [$final $open], " [$env:var '", $var, "']]]")])
+                            env=$env timeout-ms=20000]]
+        [= $out [?match $r [case [err] [$cat ($r@code, ' ', $r@message)]]
+                           [else [$strings:trim [$cat ([?else $r@stdout ''], [?else $r@stderr ''])]]]]]
+    [?if [= $out 'null'] [then '']
+      [else [?if [<= $n 1] [then $out]
+        [else [?let [= $_ [?sleep 1s]] [$wait-host $cx $var $env [- $n 1]]]]]]]]]
+
+# vanished-detail: the readiness failure's detail text. `docker logs` on a
+# container `--rm` already removed (the full-disk case, #6) answers only
+# "No such container" — a bare refusal that hides the disk entirely (CXF-8's
+# class). This asks `docker inspect` first (the container's own exit code,
+# when the daemon still has it open) and, when that too is gone, reads the
+# daemon's retained `die` events for the name instead of naming nothing: the
+# exit is reported, never hidden behind the vanished container.
+[?def vanished-detail scope=public impure ($name::string)
+  [?let [= $logs [$run ('docker', 'logs', '--tail', '20', $name) 20000]]
+    [?if [not [$strings:contains $logs@err 'No such container']]
+      [then [$cat ('container log: ', [$strings:trim $logs@err])]]
+      [else [?let [= $insp [$run ('docker', 'inspect', $name) 20000]]
+                  [= $ev [$run ('docker', 'events', '--since', '10m', '--until', '0s', '--filter',
+                                [$cat ('container=', $name)], '--filter', 'event=die') 20000]]
+                  [= $ev-out [$strings:trim $ev@out]]
+        [$cat ('the container exited and --rm removed it before the probe (docker logs: No such container: ',
+               $name, '); docker inspect: ', [$strings:trim $insp@err],
+               '; docker events (die, last 10m): ',
+               [?if [= $ev-out ''] [then '(none retained by the daemon)'] [else $ev-out]])]]]]]]
+
+# start: the container up and answering, as [server engine= name= url=] or a
+# [step-fail]. The name is registered with the caller BEFORE any wait, so the
+# removal on the way out finds every container this run started.
+[?def start scope=public impure ($e::string $name::string $pw::string)
+  [?let [= $r [$run [$server-argv $e $name $pw] 300000]]
+    [?if [not [= $r@exit 0]]
+      [then [$fail $e 'docker run' [$cat ('exit ', $r@exit, ': ', $r@err)]]]
+      [else [?let [= $p [$run ('docker', 'port', $name, [$inner-port $e]) 20000]]
+                  [= $line [$strings:trim [$first [$strings:split-lines [$cat ($p@out, '\n')]]]]]
+                  [= $port [$strings:trim [$final [$strings:split $line ':']]]]
+        [?if [or [not [= $p@exit 0]] [= $port '']]
+          [then [$fail $e 'docker port' [$cat ('exit ', $p@exit, ': ', $p@err, $p@out)]]]
+          [else [?if [not [$wait-inner [$probe-argv $e $name $pw] 180]]
+            [then [$fail $e 'ready (in the container)'
+                    [$cat ('no answer in 180 s; ', [$vanished-detail $name])]]]
+            [else [?let [= $_s [$say [$cat ('db-real: ', $e, ' is up — ', [$image-of $e], ' as ', $name, ' on 127.0.0.1:', $port)]]]
+                    [server engine=$e name=$name url=[$url $e $pw $port] port=$port]]]]]]]]]]]
+
+[?def final scope=private pure ($xs) [$nth $xs [$count $xs]]]
+
+# ── grading ──────────────────────────────────────────────────────────────────
+
+# text-of: a captured stream as text. A server's words can carry bytes that are not
+# UTF-8 (a driver that read an uninitialised buffer did, 2026-09-29), and the
+# step must still print what it graded, so an invalid run reads as U+FFFD.
+[?def text-of scope=private pure ($b) [?if [$present $b] [then [$bytes:to-string-utf8-lossy $b]] [else '']]]
+
+[?def census scope=private pure ($out::string)
+  [?let [= $ls [?to-sequence [?for [in $l [$strings:split-lines $out]]
+                               [where [$strings:contains $l ' passed, ']]
+                               [yield [$strings:trim $l]]]]]
+    [?if [> [$count $ls] 0] [then [$final $ls]] [else '(no census line)']]]]
+
+[?def grade scope=private impure ($cx::string $e::string $file::string $env)
+  [?let [= $r [$process:run ($cx, 'corpus', '--manual-clock', $file) env=$env timeout-ms=900000 encoding=:bytes]]
+        [= $out [?match $r [case [err] [$cat ($r@code, ' ', $r@message)]] [else [$text-of $r@stdout]]]]
+        [= $err [?match $r [case [err] ''] [else [$text-of $r@stderr]]]]
+        [= $code [?match $r [case [err] 127] [else $r@exit-code]]]
+        [= $_o [$io:write-line [$env:stdout] [$strings:trim-end $out]]]
+        [= $_e [?if [= [$strings:trim $err] ''] [then null] [else [$cry [$strings:trim-end $err]]]]]
+        [= $line [$census $out]]
+    [?if [= $code 0]
+      [then [graded engine=$e file=$file census=$line]]
+      [else [$fail $e 'corpus' [$cat ($file, ' exited ', $code, ' — ', $line)]]]]]]
+
+# ── the step ─────────────────────────────────────────────────────────────────
+
+# remove: `docker rm -f -v` on every exit path (#6, DBSRV-1) — `-v` so a
+# forced removal reclaims the anonymous data volume the image declared, the
+# same reclaim `--rm` already gives a container's own natural exit. Without
+# it the volume outlives the container: 137 of them filled colima's disk
+# before a fresh server could even initialise (measured 2026-10-01 01:0xZ).
+# tooling/db_real_selftest.cx proves `docker volume ls -q` is unchanged now.
+[?def remove scope=public impure ($names)
+  [?to-sequence [?for [in $n $names]
+    [yield [?let [= $r [$run ('docker', 'rm', '-f', '-v', $n) 60000]]
+      [$say [$cat ('db-real: removed ', $n, [?if [= $r@exit 0] [then ''] [else [$cat (' (docker rm -f -v exited ', $r@exit, ': ', [$strings:trim $r@err], ')')]]])]]]]]]]
+
+[?def report scope=private impure ($results)
+  [?let [= $fails [?to-sequence [?for [in $x $results] [where [$failed $x]] [yield $x]]]]
+        [= $_l [?to-sequence [?for [in $x $results]
+                 [yield [?match $x
+                   [case [graded] [$say [$cat ('PASS ', $x@engine, ' — ', $x@census)]]]
+                   [case [step-fail] [$cry [$cat ('FAIL ', $x@engine, ' at ', $x@step, ' — ', $x@detail)]]]
+                   [else [$cry [$cat ('FAIL (unexpected value) ', [$string $x])]]]]]]]]
+    [?if [> [$count $fails] 0]
+      [then [?let [= $_c [$cry [$cat ('db-real: ', [$count $fails], ' of ', [$count $results], ' engine step(s) FAILED')]]]
+                  [= $_x [$env:exit 1]] null]]
+      [else [?let [= $_o [$say [$cat ('db-real OK — sqlite, postgres, mysql and redis, ', [$count $results], ' corpus file(s)')]]]
+                  [= $_x [$env:exit 0]] null]]]]]
+
+# ── the other corpora ────────────────────────────────────────────────────────
+
+# extra-of: one program argument as [extra engine= file=], or the [usage why=]
+# it earns — a file this step was asked to grade is graded or refused, never
+# silently left out.
+[?def extra-of scope=private impure ($a)
+  [?let [= $parts [$strings:split-limit [$string $a] '=' 2]]
+    [?if [< [$count $parts] 2]
+      [then [usage why=[$cat ('`', $a, '` is not ENGINE=FILE')]]]
+      [else [?let [= $e [$first $parts]]
+                  [= $f [$final $parts]]
+        [?if [not [or [= $e 'sqlite'] [or [= $e 'postgres'] [or [= $e 'mysql'] [= $e 'redis']]]]]
+          [then [usage why=[$cat ('`', $e, '` is not sqlite, postgres, mysql or redis')]]]
+          [else [?if [not [$io:exists $f]]
+            [then [usage why=[$cat ($f, ' is not there')]]]
+            [else [extra engine=$e file=$f]]]]]]]]]]
+
+[?def extras scope=private impure ()
+  [?to-sequence [?for [in $a [$tail [$env:argv]]] [yield [$extra-of $a]]]]]
+
+[?def usages scope=private pure ($xs)
+  [?to-sequence [?for [in $x $xs] [where [?match $x [case [usage] true] [else false]]] [yield $x]]]]
+
+[?def real-server scope=private impure ($cx::string $xs)
+  [?let [= $vm [$vm-up]]
+        [= $tag [$cat ('cx-dbreal-', [$env:pid], '-')]]
+        [= $pg-name [$cat ($tag, 'postgres')]]
+        [= $my-name [$cat ($tag, 'mysql')]]
+        [= $rd-name [$cat ($tag, 'redis')]]
+        [= $pw [$random:crypto-hex 16]]
+        [= $sqlite [$grade $cx 'sqlite' 'conformance/platform/db.cxd' {CX_DB_REAL: 'sqlite'}]]
+        [= $pg [?if [$failed $vm] [then $vm] [else [$start 'postgres' $pg-name $pw]]]]
+        [= $my [?if [$failed $vm] [then $vm] [else [$start 'mysql' $my-name $pw]]]]
+        [= $rd [?if [$failed $vm] [then $vm] [else [$start 'redis' $rd-name $pw]]]]
+        [= $pg-env {CX_DB_POSTGRES_URL: $pg@url}]
+        [= $my-env {CX_DB_MYSQL_URL: $my@url}]
+        [= $rd-env {CX_DB_REDIS_URL: $rd@url}]
+        [= $pg-host [?if [$failed $pg] [then $pg]
+                      [else [?let [= $w [$wait-host $cx 'CX_DB_POSTGRES_URL' $pg-env 60]] [?if [= $w ''] [then $pg] [else [$fail 'postgres' 'ready (from the host)' $w]]]]]]]
+        [= $my-host [?if [$failed $my] [then $my]
+                      [else [?let [= $w [$wait-host $cx 'CX_DB_MYSQL_URL' $my-env 60]] [?if [= $w ''] [then $my] [else [$fail 'mysql' 'ready (from the host)' $w]]]]]]]
+        [= $my-host [?if [$failed $my-host] [then $my-host]
+                      [else [?let [= $r [$run [$grant-argv $my-name $pw] 20000]]
+                        [?if [= $r@exit 0] [then $my-host] [else [$fail 'mysql' 'the replication grant' [$cat ('exit ', $r@exit, ': ', $r@err)]]]]]]]]
+        [= $rd-host [?if [$failed $rd] [then $rd]
+                      [else [?let [= $w [$wait-host $cx 'CX_DB_REDIS_URL' $rd-env 60]] [?if [= $w ''] [then $rd] [else [$fail 'redis' 'ready (from the host)' $w]]]]]]]
+        [= $pg-graded [?if [$failed $pg-host] [then $pg-host]
+                        [else [$grade $cx 'postgres' 'conformance/platform/db_postgres.cxd' $pg-env]]]]
+        [= $my-graded [?if [$failed $my-host] [then $my-host]
+                        [else [$grade $cx 'mysql' 'conformance/platform/db_mysql.cxd' $my-env]]]]
+        [= $rd-graded [?if [$failed $rd-host] [then $rd-host]
+                        [else [$grade $cx 'redis' 'conformance/platform/db_redis.cxd' $rd-env]]]]
+        [= $x-graded [?to-sequence [?for [in $x $xs]
+                       [yield [?if [= $x@engine 'sqlite'] [then [$grade $cx 'sqlite' $x@file {CX_DB_REAL: 'sqlite'}]]
+                                [else [?if [= $x@engine 'postgres']
+                                  [then [?if [$failed $pg-host] [then $pg-host] [else [$grade $cx 'postgres' $x@file $pg-env]]]]
+                                  [else [?if [= $x@engine 'redis']
+                                    [then [?if [$failed $rd-host] [then $rd-host] [else [$grade $cx 'redis' $x@file $rd-env]]]]
+                                    [else [?if [$failed $my-host] [then $my-host] [else [$grade $cx 'mysql' $x@file $my-env]]]]]]]]]]]]]
+        [= $_rm [$remove ($pg-name, $my-name, $rd-name)]]
+        [= $down [$vm-down $vm]]
+    [?to-sequence ($sqlite, $pg-graded, $my-graded, $rd-graded, [?splice $x-graded],
+                   [?splice [?if [$failed $down] [then ($down,)] [else ()]]])]]]
+
+[?let [= $cx [$cx-bin]]
+      [= $eng [?if [= $cx ''] [then ''] [else [$engines-line $cx]]]]
+  [?if [= $cx '']
+    [then [?let [= $_c [$cry 'db-real: CX_BIN is not set — name the cx under test, one built with the postgres and mysql engines']]
+                [= $_x [$env:exit 2]] null]]
+    [else [?if [not [and [$strings:contains $eng 'postgres'] [and [$strings:contains $eng 'mysql'] [$strings:contains $eng 'redis']]]]
+      [then [?let [= $_c [$cry [$cat ('db-real: ', $cx, ' carries no postgres, mysql and redis engines (its `', $eng, '` line) — build one with -d cx_db_pg -d cx_db_mysql -d cx_db_redis (cx: make test-db-real-lanes)')]]]
+                  [= $_x [$env:exit 2]] null]]
+      [else [?let [= $xs [$extras]]
+                  [= $bad [$usages $xs]]
+              [?if [> [$count $bad] 0]
+                [then [?let [= $_c [$cry [$cat ('db-real: ', [$first $bad]@why, ' — each program argument names ENGINE=FILE, ENGINE one of sqlite, postgres, mysql, redis')]]]
+                            [= $_x [$env:exit 2]] null]]
+                [else [$report [$real-server $cx $xs]]]]]]]]]]

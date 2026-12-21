@@ -1,0 +1,7 @@
+# The loopback service the GRANT case's act dials (flow.md §5; RULED: BEX-1 —
+# cx-platform-flow#12 (a)). An ordinary [?http-service], nothing special-cased:
+# one route, one answer.
+[?http-service on=http port=@PORT@ name="grant-mock"
+  [bind-host "127.0.0.1"]
+  [block true]
+  [resource [get "/ping"] [response status=200 [body "pong"]]]]

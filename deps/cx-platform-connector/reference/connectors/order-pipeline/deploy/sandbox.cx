@@ -1,0 +1,79 @@
+[; reference/connectors/order-pipeline/deploy/sandbox.cx — THE SANDBOX
+   DEPLOYMENT of the integration example: ONE `[deployment]` document binding
+   the three connectors the flow orders, spelled as connector.md §4.6 spells a
+   binding (RULED: 1466-a, 1430-f, SEC-1; deployment-topology.md §2.1).
+
+   ONE TENANT, ONE JOURNAL, ONE AUDIT STREAM. `tenant-north` is bound on every
+   gateway, so the run's authority is the tenant's (README §1.2), and the one
+   journal this document names is where every connector's audit record lands
+   (`cx:audit`) and where the bus's messages land (`orders`): the kit writes no
+   second log for any of the three kinds.
+
+   crm-rest   the in-tree mock on loopback, port 8803 — a port neither
+              crm-rest's scenario (8801) nor bulk-export's (8802) binds — with
+              the machine-token grant on crm-api and a bound bearer on
+              crm-events, the two handles sealed in the `crm` provider.
+   orders-db  NO URL (§3.8.6): the tenant binds the handle
+              `handle:orders/pipeline/store`, whose sealed value is the
+              `sqlite://./var/orders.db` the scenario seeds, resolved only at
+              the `sql-open` that uses it.
+   order-events  an EMBEDDED fabric (§3.18.6, fabric.md's offline posture): the
+              host opens it once over this document's own journal and hands
+              the [fabric] handle to `open`; `stream=orders` is the durable
+              stream the messages land on. `auth=none` on the gateway, so the
+              tenant binds no credential. No socket is opened for it and `net`
+              is not what it costs (§3.18.7).
+
+   THE JOURNAL IS A `file://` CHAIN under the scenario's `./var`, and the fabric
+   is embedded over it, so `fabric=` names the same URL. The XAP host opens it
+   ONCE at boot — the acts it commits land on `acts`, its audit sink on
+   `cx:audit` — composes the embedded fabric over that one handle and hands it
+   to every `open` (scenario/host.cx; RULED: OPXAP-1), so every act of every
+   feature reaches one bus; and because the chain is a file, the acts, the
+   messages and the records outlive the host and are read back after it exits
+   (scenario/audit.cx; RULED: KIT4-1), as crm-rest's sandbox journal is.
+
+   A CREDENTIAL VALUE IS IN NO DOCUMENT (I-5). The `[authz]` rows grant the
+   connector module `secrets:resolve` over the two handle prefixes and nothing
+   else (the `[signature s]` is the in-memory tier's recorded marker, authz.md
+   §3.1). ]
+[deployment name=order-pipeline-sandbox
+ [runtime
+  [journal url='file://./var/sandbox/acts' stream=acts]
+  [secrets
+   [provider name=crm kind=sealed path='./var/crm-pipeline.sealed' key-from='env:CX_SANDBOX_MASTER_KEY']
+   [provider name=orders kind=sealed path='./var/orders-pipeline.sealed' key-from='env:CX_SANDBOX_MASTER_KEY']]
+  [authz tenant=order-pipeline-sandbox
+   [delegation d-pipeline-crm [tenant order-pipeline-sandbox] [from [principal pipeline-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:crm/pipeline'] [assurance :t1] [signature s]]
+   [delegation d-pipeline-orders [tenant order-pipeline-sandbox] [from [principal pipeline-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:orders/pipeline'] [assurance :t1] [signature s]]]
+  [connectors
+   [auth-provider name=crm-oauth scheme=client-credentials token-url='http://127.0.0.1:8803/oauth/token'
+     doc='the CRM machine grant crm-rest names (connector.md §2.5a)']
+   [connector feature=crm-rest
+     [gateway name=crm-api base-url='http://127.0.0.1:8803' allow-insecure=true
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]
+       [token skew=60s]
+       [budget max=600 per=1m]]
+     [gateway name=crm-events base-url='http://127.0.0.1:8803' allow-insecure=true]
+     [tenant name=tenant-north
+       [credential gateway=crm-api handle='handle:crm/pipeline/north-client' client-id='crm-north']
+       [credential gateway=crm-events handle='handle:crm/pipeline/north-bearer']
+       [budget gateway=crm-api max=120 per=1m]]]
+   [connector feature=orders-db
+     [gateway name=order-store schema=main
+       [retry max=3 delay=100ms backoff=exponential jitter=full]
+       [budget max=600 per=1m]]
+     [tenant name=tenant-north
+       [credential gateway=order-store handle='handle:orders/pipeline/store']
+       [budget gateway=order-store max=120 per=1m]]]
+   [connector feature=order-events
+     [gateway name=order-events fabric='file://./var/sandbox/acts' stream=orders
+       [retry max=3 delay=100ms backoff=exponential jitter=full]
+       [budget max=600 per=1m]]
+     [tenant name=tenant-north
+       [budget gateway=order-events max=120 per=1m]]]]]]

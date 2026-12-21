@@ -1,0 +1,16 @@
+# scenario/walk.cx — list-products, a connection WALK over the real endpoint:
+# two pages, two products each, stopped :absent where hasNextPage is false
+# (connector.md §3.11.2). Each page is the kit's digest of one envelope.
+[?lib '../graphql-catalog.cx' as=gc]
+[?lib '../mock/catalog-host.cx' as=ch]
+[?lib 'cx-stdlib/json' as=json]
+[?let [= $h [$ch:host '..' './var' 'http://127.0.0.1:8831']]
+      [= $w [$gc:apply 'graphql-catalog/list-products' [do 'graphql-catalog/list-products'] $h]]
+  [?match $w
+    [case [err @code=$c] [walk refused=[$string $c]]]
+    [else [walk pages=[$count $w]
+            [?splice [?for [in $p $w]
+                       [yield [page state=$p@state status=$p@status
+                                [?splice [?for [in $e [?else [$map-get [$map-get [$map-get [$json:parse [$string $p@json]] 'data'] 'products'] 'edges'] ()]]
+                                           [yield [product id=[$string [$map-get [$map-get $e 'node'] 'id']]]]]]]]]]
+            [readout products=[$string [$first [$gc:readout $h $w]/kv]@v]]]]]]

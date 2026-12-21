@@ -1,0 +1,61 @@
+# reference/connectors/graphql-catalog/mock/catalog-host.cx — THE DEPLOYMENT
+# CONTEXT one scenario process opens the catalog in (reference/connectors/
+# README.md §2.6, §5.2; connector.md §3.11.6, §4.6; RULED: SEC-1, 1430-f).
+#
+# `$connector:open` resolves its gateway in a `$host`, and this module builds
+# that host the way a deployment host does (xap distribution §6.3.1): the
+# installed feature document (the package's own), the SANDBOX `[deployment]`
+# of deploy/sandbox.cx with the endpoint on loopback and the API key sealed
+# behind the tenant's credential HANDLE in a `kind=sealed` provider — never on
+# a row (I-5) — and ONE file:// store with the journal attached, on which the
+# audit sink is bound so every process's records outlive it.
+#
+# THE DOCUMENT'S TEXT is the one row deploy/sandbox.cx cannot spell, because it
+# is a FILE of the package: the gateway names `catalog.graphql`, and the host
+# reads that file and binds its text as the gateway's `document=` beside
+# `base-url=` (§3.11.6), so `plan` stays pure and the document an operator
+# reads is byte for byte the one the endpoint receives.
+
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+
+[?def feature scope=public impure [effects [read]] [returns element] ($root::string)
+  [$first [?for [in $x [$cx:parse [$io:read-file [$path:join $root "graphql-catalog.feature.cxd"]]]//feature] [yield $x]]]]
+
+[?def deployment scope=public pure [returns element] ($sealed::string $key::string $base::string $document::string)
+  [deployment name=graphql-catalog-sandbox
+    [runtime
+      [secrets [provider name=catalog kind=sealed path=$sealed key-from=$key]]
+      [authz tenant=graphql-catalog-sandbox
+        [delegation d-catalog [tenant graphql-catalog-sandbox] [from [principal catalog-operator]] [to [module 'cx-platform/connector']]
+          [capabilities [secrets:resolve]] [over 'handle:catalog/sandbox'] [assurance :t1] [signature s]]]
+      [connectors
+        [connector feature=graphql-catalog
+          [gateway name=catalog base-url=$base document=$document header='X-API-Key'
+            [retry max=2 delay=100ms backoff=exponential jitter=full]
+            [budget max=600 per=1m]]
+          [tenant name=tenant-north
+            [credential gateway=catalog handle='handle:catalog/sandbox/north-key']
+            [budget gateway=catalog max=120 per=1m]]]]]]]
+
+# host — the whole context for one process: `$root` is the package directory,
+# `$dir` a directory this process may write (the key, the sealed store, the
+# store), `$base` the endpoint's origin.
+[?def host scope=public impure [effects [read] [write] [random] [subprocess] [env] [clock]] [returns element]
+     ($root::string $dir::string $base::string)
+  [?let [= $kf [$path:join $dir "master.key"]]
+        [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+        [= $km [$process:run ("chmod", "600", $kf)]]
+        [= $doc [$io:read-file [$path:join $root "catalog.graphql"]]]
+        [= $dep [$deployment [$path:join $dir "catalog.sealed"] [$concat "file:" $kf] $base $doc]]
+        [= $s [$store:open [$concat "file://" [$path:join $dir "store"]]]]
+        [= $j [$journal:attach $s "tenant-north"]]
+        [= $u [$audit:unbind]]
+        [= $b [$audit:bind $j {tenant: "tenant-north"}]]
+        [= $put [$secrets:put [$secrets:open $dep] 'handle:catalog/sandbox/north-key' 'catalog-north-key']]
+    [?element "host" [?attr "tenant" "tenant-north"] [features [$feature $root]] $dep $j $s]]]

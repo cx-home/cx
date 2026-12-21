@@ -1,96 +1,65 @@
 # CX Roadmap
 
-This is CX's public roadmap: what is integrating now, what is queued,
-and what is deliberately *not* planned. It is forward-looking only —
-what has actually shipped lives in [`CHANGELOG.md`](CHANGELOG.md) and
-the per-release `RELEASE_NOTES_v*.md` files, and the current release
-is the version badge in [`README.md`](README.md).
+What is landing now, what is queued, and what CX will not do. What has shipped
+is in [`CHANGELOG.md`](CHANGELOG.md) and the `RELEASE_NOTES_v*.md` files.
 
-Two standing rules for reading this document:
-
-- **Priorities are set by the project owner.** Items below are derived
-  from the open issue tracker; ordering and inclusion can change at the
-  owner's discretion, and nothing here is a delivery commitment.
-- **The tracker is the live queue.** The
-  [issue tracker](https://github.com/cx-home/cx/issues) is always more
-  current than this file.
+The project owner sets priorities, and the
+[issue tracker](https://github.com/cx-home/cx/issues) is the live queue.
+Nothing here is a delivery date.
 
 ## Stability boundary
 
-**v0.8.0 was the API/format-stability boundary:** from v0.8.0 onward <!-- version-literal-ok: the boundary is a fixed point in history -->
-through 1.0, no breaking changes to the public surface (C ABI, binding
-APIs, wire formats, spec-normative grammar) without a documented
+From v0.8.0 through 1.0, no breaking change to the public surface (C ABI, <!-- version-literal-ok: the boundary is a fixed point in history -->
+binding APIs, wire formats, spec-normative grammar) without a documented
 migration in the release notes.
 
 ---
 
 ## Now — the `release/0.18` line
 
-The release in progress (see the *Unreleased* section of
-[`CHANGELOG.md`](CHANGELOG.md) for the authoritative running list). The
-four rings that v0.16.0 drew and v0.17.0 settled become separate <!-- version-literal-ok -->
-repositories:
+The *Unreleased* section of [`CHANGELOG.md`](CHANGELOG.md) is the running
+list. The four rings become separate repositories:
 
-- **The approved multi-repository shape** — this repository is the front
-  door; the two frozen core repositories carry Ring 0
-  (`cx-core-data`) and Ring 1 (`cx-core-code`); each platform product is a
-  `cx-platform-*` repository, each language binding a `cx-binding-*`, and the
-  editor surface `cx-tooling`. The front door pins every one of them by sha
-  in `deps.cxd`, and `registry/repos.cxd` says what each owns and why.
-- **CI and CD as cx flow** — the post-merge run, the pre-merge rounds and
-  the release motion are flow documents run by `cx flow`, graded by steps
-  that read their own load table.
-- **The guide redone** — the documentation rewritten on cx's own terms,
-  every example a conformance case, a phone-width pass, and a dark mode
-  graded at WCAG AA in both modes.
-- **The corpus gaps closed** — the language, stdlib and command gaps found
-  porting real programs (the cx-examples letters) fixed whole, each with a
-  failing case first.
+- **One repository per ring and product** — this repository is the front
+  door. `cx-core-data` is Ring 0 and `cx-core-code` is Ring 1. Each platform
+  product is a `cx-platform-*` repository, each binding a `cx-binding-*`, and
+  the editor surface `cx-tooling`. The front door pins each by sha in
+  `deps.cxd`; `registry/repos.cxd` says what each owns.
+- **CI and CD as cx flow** — the pre-merge rounds, the post-merge run and the
+  release are flow documents run by `cx flow`.
+- **The guide redone** — every example a conformance case, a phone-width
+  pass, and dark mode at WCAG AA.
+- **The corpus gaps closed** — the language, library and command gaps found
+  porting real programs, each fixed with a failing case first.
 
 ## Next — queued in the tracker
 
-Derived from the open issues at the time of writing; see the tracker
-for live state.
-
-- **Consumability** — a browser playground over Ring 0 wasm with
-  shareable content-addressed snippets, `cx schema infer`, a
-  model-facing docs pack, and package-manager distribution of the Ring 0
-  bindings (pip/npm/brew/cargo). These four are what turn "you may adopt
-  Ring 0 alone" from true into easy.
-- **Analytics to parity-or-beyond** — aggregate coverage, generalized
-  pushdown, a typed value-range index, and distributed query execution
-  over composed stores.
-- **Platform tracks in design** — ETL/iPaaS components, a native
-  extension SDK, foreign-runtime engines, a REPL/notebook surface, CX in
-  the browser as a native TypeScript client, and CX as CI/CD and as IaC.
-  Each needs an approved spec before implementation.
-- **HTTP/2 on the serve path** — the liveness contract (one SSE feed
-  per page, pages never poll) structurally wants a multiplexing
-  transport; the platform already carries a tested RFC-7540 codec, so
-  the work is TLS+ALPN integration and stream mapping, not protocol
-  implementation.
-- **Test-suite duration relief** — tiered lanes and per-ring gates, so
-  the partition pays back in build time as well as in architecture.
-- **Deferred smaller items** — ftps:// end-to-end verification on Linux,
-  a spreadsheet-writer module, the XSD→CX schema catalog, and a Windows
-  investigation (investigation only, no port commitment).
+- **Easier to pick up** — a browser playground over Ring 0 wasm with
+  shareable snippets, `cx schema infer`, a model-facing docs pack, and the
+  Ring 0 bindings on pip / npm / brew / cargo.
+- **Analytics** — wider aggregate coverage, generalized pushdown, a typed
+  value-range index, and distributed queries over composed stores.
+- **Platform tracks in design** — ETL components, a native extension SDK,
+  foreign-runtime engines, a REPL and notebook surface, a native TypeScript
+  client for the browser, and CX as CI/CD and as IaC. Each needs an approved
+  spec first.
+- **HTTP/2 on the serve path** — the platform has a tested RFC 7540 codec;
+  the work is TLS + ALPN and stream mapping.
+- **Shorter test runs** — tiered lanes and per-ring gates.
+- **Smaller items** — a spreadsheet writer, the XSD → CX schema catalog,
+  and a Windows investigation (no port commitment).
 
 ## Toward 1.0
 
-- **External security audit** — third-party review of the V core
-  parser, C ABI, and binding FFI shims. Anchors the format/API
-  stability claim ([`SECURITY.md`](SECURITY.md) tracks the interim
-  posture).
-- **Multi-core performance** — completing the scaling work the README
-  status disclaimer names.
+- **External security audit** — a third-party review of the parser, the C ABI
+  and the binding FFI shims. [`SECURITY.md`](SECURITY.md) has today's posture.
 
 ---
 
 ## Released history
 
-Compact record; each release's full surface is in its notes file, and
-binaries/tags live on the
-[GitHub releases page](https://github.com/cx-home/cx/releases).
+Each release's notes file has the detail. Binaries and tags are on the
+[releases page](https://github.com/cx-home/cx/releases).
 
 <!-- version-literal-ok:begin — the shipped releases, history by design -->
 | Release | Date | Theme |
@@ -114,36 +83,26 @@ binaries/tags live on the
 
 ## Deliberate non-features
 
-These are *not* on the roadmap. They are decisions, not gaps.
+Decisions, not gaps.
 
-- **External entity references** (XML's `&foo;` resolved against DTD
-  declarations or external resources). This is the attack surface
-  behind XXE and billion-laughs; CX's `[?cx include=...]` covers the
-  legitimate use case (file inclusion) without the attack vectors.
-- **`xml:space="preserve"` equivalent.** Token context in CX is
-  unambiguous — quoted strings preserve, unquoted bodies normalize,
-  raw-text blocks (`[# ... #]`) preserve verbatim. A per-element
-  override would create three ways to do the same thing.
-- **Multiple character encodings.** CX is UTF-8 only; the cost of
-  multi-encoding parsers is large and the benefit for greenfield
-  deployments is approximately zero.
-- **MessagePack / CBOR / Protobuf as import-export targets.** The CX
-  binary wire formats already cover the compact-wire need; adding more
-  binary formats explodes the conversion matrix. Third parties can
-  write codecs against the C ABI if they want them.
-- **DOCTYPE as active declaration.** CX parses DOCTYPE for XML
-  round-trip only; DTD-driven validation is XML's legacy — schema
-  validation (`.cxs`) is the supported path.
+- **External entity references.** They are the attack surface behind XXE and
+  billion-laughs. `[?cx include=...]` covers file inclusion without it.
+- **An `xml:space="preserve"` equivalent.** Quoted strings preserve, unquoted
+  bodies normalize, raw-text blocks (`[# ... #]`) preserve verbatim. A
+  per-element override would be a third way to say the same thing.
+- **More than one character encoding.** CX is UTF-8.
+- **MessagePack / CBOR / Protobuf as conversion targets.** The CX binary wire
+  formats cover the compact-wire need. Third parties can write codecs against
+  the C ABI.
+- **DOCTYPE as an active declaration.** CX parses DOCTYPE for XML round-trip
+  only. Validation is `.cxs`.
 
 ---
 
 ## Updating this document
 
-- When a "Now"/"Next" item ships, remove it here; the record moves to
+- When a "Now" or "Next" item ships, remove it here. The record moves to
   `CHANGELOG.md` and the release notes.
-- Derive "Next" from the open tracker, never from aspiration; the
-  owner decides priority.
-- When a capability is rejected, add it under "Deliberate
-  non-features" with the rationale.
-
-Keep it honest; keep it short.
+- Derive "Next" from the open tracker. The owner decides priority.
+- When a capability is rejected, add it under "Deliberate non-features" with
+  the reason.

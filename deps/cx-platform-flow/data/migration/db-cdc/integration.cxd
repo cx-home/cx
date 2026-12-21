@@ -1,0 +1,25 @@
+[; integration.cxd — the integration record of __name__ (cx-platform-flow flow.md §4.30), written by
+   `cx migration new __name__ --like db-cdc`. `status=` is the stage (:planned, :loaded, :captured,
+   :cut-over, :retired); a stage holds only when the scenario that proves it is green. ]
+[integration name=__name__ status=:planned area=:todo
+  [todo about=source why="the system this integration reads, and how it authenticates"
+        like="file-drop reads an SFTP and an FTPS drop by password; db-cdc reads a database by its change log; saas-sync calls a REST API with OAuth; scheduled-batch reads a database and an HTTP feed by bearer token; ingestion takes uploads and an inbox directory"]
+  [todo about=engine why="the legacy database engine, postgres or mysql, on the gateway and the service row"
+        like="db-cdc and bulk-load read postgres; cx-platform-reference#18 runs the same proofs on mysql"]
+  [todo about=schedule why="when the integration runs"
+        like="file-drop runs nightly on a cron binding; scheduled-batch runs a nightly batch; saas-sync runs on each tick of the change feed"]
+  [todo about=business-key why="the field that identifies one record in both systems"
+        like="file-drop keys an order by its id; db-cdc keys a row by its primary key; saas-sync keys an invoice by its number"]
+  [todo about=schemas why="the contracts each record is checked against on the way in and on the way out"
+        like="file-drop checks schemas/drop-file and schemas/order; db-cdc checks change, inventory and orders; saas-sync checks billing and delta"]
+  [todo about=owners why="who owns the integration, and the access group that may run it and read its records"
+        like="every reference app names a business owner and one access group in its integration record"]
+  [todo about=sinks why="where failures, parked records and reports are mailed"
+        like="file-drop mails dead letters to data-quality; db-cdc mails drift and parked changes; scheduled-batch mails the report to finance"]
+  [todo about=load why="the measure row: how many records one measured run carries"
+        like="file-drop measures 10000 records; db-cdc 1000 changes and 2000000 reconciled rows; bulk-load 1000000 orders"]
+  [owners business=:todo report=:todo escalation=:todo]
+  [source gateway=:todo]
+  [flow name=__name__ pipeline=:todo job=:todo initiated-by=:schedule]
+  [access group=:todo]
+  [notice sink=:todo]]

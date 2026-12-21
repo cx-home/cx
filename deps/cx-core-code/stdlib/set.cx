@@ -1,0 +1,128 @@
+[; cx-stdlib/set — sets as maps with ignored values (#1173, #1174; RULED:
+   1173-b, 1174-a, 1174-b, SETB-1, SETM-1).
+
+   Full surface per spec/03-approved/stdlib/set.md. A set IS a map whose
+   values are ignored: its members are the map's keys under the one
+   (kind, image) key identity of cxdm §2.6, so every map:* verb still works
+   on a set, and every set:* verb takes any map as the set of its keys. Each
+   set a verb answers binds its members to true. Members are admissible key
+   scalars or compound keys of them — a sequence or an array, compared by its
+   canonical bytes (RULED: CKEY-1, cxdm §2.6.1); an element or a document
+   refuses exactly as map:entry refuses a non-key (CXER0100) — a caller
+   projects a key.
+
+   The key-set verbs bottom out in natives (vcx/code/stdlib_set.v, `set-`
+   prefixed): one hashed pass per operand, where the same verb spelled over
+   map:put would copy the map once per member. The fixed-point closure is
+   CX, below, over the set-closure-* natives. ]
+
+[; §3 construct and read ]
+[?def of       scope=public pure [returns map]  ($members::any)          [$set-of $members]]
+[?def contains scope=public pure [returns bool] ($s::map $member::any)   [$set-contains $s $member]]
+[?def members  scope=public pure [returns any]  ($s::map)                [$set-members $s]]
+[?def add      scope=public pure [returns map]  ($s::map $member::any)   [$set-add $s $member]]
+[?def remove   scope=public pure [returns map]  ($s::map $member::any)   [$set-remove $s $member]]
+
+[; §3 combine ]
+[?def union        scope=public pure [returns map]  ($a::map $b::map) [$set-union $a $b]]
+[?def intersection scope=public pure [returns map]  ($a::map $b::map) [$set-intersection $a $b]]
+[?def difference   scope=public pure [returns map]  ($a::map $b::map) [$set-difference $a $b]]
+[?def subset       scope=public pure [returns bool] ($a::map $b::map) [$set-subset $a $b]]
+
+[; §4 the fixed-point closure. Round n applies $step to ($frontier $seen) —
+   the members round n-1 added (the seed, for round 1) and every member so
+   far — and adds the members of its answer not yet seen. A round that adds
+   none is the fixed point, and the closed set is the answer. A round is run
+   only while the frontier has members, so max-rounds N admits N rounds; a
+   frontier still non-empty after N answers CXER7100 naming max-rounds, and
+   a set that would exceed max-size answers CXER7100 naming max-size. ]
+[?def closure scope=public pure [returns map] ($seed::map $step::function $opts::map {})
+  [?let [= $bounds [$set-closure-bounds $opts]]
+    [?match $bounds
+      [case [err] $bounds]
+      [case ($max-rounds, $max-size)
+        [?let [= $start [$set-union $seed {}]]
+          [?if [$closure-over $start $max-size]
+            [then [$set-closure-reached 'max-size' $max-size]]
+            [else
+              [?loop [= $seen $start] [= $frontier $start] [= $round 0]
+                [?if [= [$map-size $frontier] 0]
+                  [then [break $seen]]
+                  [else
+                    [?if [>= $round $max-rounds]
+                      [then [break [$set-closure-reached 'max-rounds' $max-rounds]]]
+                      [else
+                        [?let [= $new [$set-closure-new [$step $frontier $seen] $seen]]
+                              [= $next [$set-closure-grow $seen $new]]
+                          [?if [$closure-over $next $max-size]
+                            [then [break [$set-closure-reached 'max-size' $max-size]]]
+                            [else [continue $next $new [+ $round 1]]]]]]]]]]]]]]]]]
+
+[; closure-over — whether a set exceeds the max-size in force (0 = none). ]
+[?def closure-over pure [returns bool] ($s::map $max-size::int)
+  [?if [= $max-size 0] [then false] [else [> [$map-size $s] $max-size]]]]
+
+[fn-doc name=of scope=public purity=pure
+  [sig """(members::any) -> map"""]
+  [summary """The set of a sequence's members — a map from each member to true, in first-occurrence order; a pair or an array is one member, compared by its canonical bytes (CKEY-1); a member that is an element or a document refuses CXER0100 as map:entry refuses a non-key."""]
+  [example [code """[?lib 'cx-stdlib/set']
+[$set:of (b, a, b, 1, '1')]"""] [expect """{b: true, a: true, 1: true, '1': true}"""]]
+]
+[fn-doc name=contains scope=public purity=pure
+  [sig """(s::map, member::any) -> bool"""]
+  [summary """Whether the member is in the set, under (kind, image) identity — an int 1 is not the string '1'."""]
+  [example [code """[?lib 'cx-stdlib/set']
+[$set:contains [$set:of (1, 2)] 2]"""] [expect """true"""]]
+]
+[fn-doc name=members scope=public purity=pure
+  [sig """(s::map) -> any"""]
+  [summary """The sequence of members in insertion order, each carrying its own kind."""]
+  [example [code """[?lib 'cx-stdlib/set']
+[$set:members [$set:of (c, a, b)]]"""] [expect """(c, a, b)"""]]
+]
+[fn-doc name=add scope=public purity=pure
+  [sig """(s::map, member::any) -> map"""]
+  [summary """The set with one more member (Python's set.add): a new member goes last, a present one stays where it is; usable as a [using] step of a fold. A member that is not an admissible key scalar refuses CXER0100 as set:of does."""]
+  [example [code """[?lib 'cx-stdlib/set' as=set]
+[$set:contains [$set:add [$set:of (1)] 2] 2]"""] [expect """true"""]]
+]
+[fn-doc name=remove scope=public purity=pure
+  [sig """(s::map, member::any) -> map"""]
+  [summary """The set without the member (Python's set.discard): an absent member answers the set unchanged, as map:remove of an absent key does."""]
+  [example [code """[?lib 'cx-stdlib/set']
+([$set:add [$set:of (a, b)] c], [$set:add [$set:of (a, b)] a], [$set:add [$set:of (1)] '1'], [$set:remove [$set:of (a, b, c)] b], [$set:remove [$set:of (a)] z], [?reduce (3, 1, 3, 2) [using [?fn ($s $x) [$set:add $s $x]]] [init [$set:of ()]]])"""] [expect """({a: true, b: true, c: true}, {a: true, b: true}, {1: true, '1': true}, {a: true, c: true}, {a: true}, {3: true, 1: true, 2: true})"""]]
+]
+[fn-doc name=union scope=public purity=pure
+  [sig """(a::map, b::map) -> map"""]
+  [summary """Every member of either set — the first set's members in its order, then the second's new members in the second's order."""]
+  [example [code """[?lib 'cx-stdlib/set']
+[$set:union [$set:of (a, b)] [$set:of (b, c)]]"""] [expect """{a: true, b: true, c: true}"""]]
+]
+[fn-doc name=intersection scope=public purity=pure
+  [sig """(a::map, b::map) -> map"""]
+  [summary """The members of the first set that are also in the second, in the first set's order."""]
+  [example [code """[?lib 'cx-stdlib/set']
+[$set:intersection [$set:of (a, b, c)] [$set:of (c, a)]]"""] [expect """{a: true, c: true}"""]]
+]
+[fn-doc name=difference scope=public purity=pure
+  [sig """(a::map, b::map) -> map"""]
+  [summary """The members of the first set that are not in the second, in the first set's order."""]
+  [example [code """[?lib 'cx-stdlib/set']
+[$set:difference [$set:of (a, b, c)] [$set:of (b)]]"""] [expect """{a: true, c: true}"""]]
+]
+[fn-doc name=subset scope=public purity=pure
+  [sig """(a::map, b::map) -> bool"""]
+  [summary """Whether every member of the first set is a member of the second; the empty set is a subset of every set."""]
+  [example [code """[?lib 'cx-stdlib/set']
+[$set:subset [$set:of (a)] [$set:of (a, b)]]"""] [expect """true"""]]
+]
+[fn-doc name=closure scope=public purity=pure
+  [sig """(seed::map, step::function, opts::map) -> map"""]
+  [summary """The fixed point of a step from a seed: each round calls step with the members the previous round added and the whole set so far, and adds the members of its answer not yet seen, until a round adds none. max-rounds defaults to 10,000 and max-size to no bound; reaching either before the fixed point refuses CXER7100 naming the bound and its value."""]
+  [example [code """[?lib 'cx-stdlib/set']
+[?lib 'cx-stdlib/map']
+[?let [= $edges {a: (b), b: (c, a), c: ()}]
+  [$set:closure [$set:of (a)]
+    [?fn ($frontier $seen)
+      [$set:of [?for [in $m [$set:members $frontier]] [in $n [$map:get $edges $m]] [yield $n]]]]]]"""] [expect """{a: true, b: true, c: true}"""]]
+]

@@ -1,0 +1,1331 @@
+[; cx-platform/audit — THE AUDIT SINK: the one durable, attributed,
+   append-only, queryable record of what the platform did, who asked, under
+   whose authority and what was decided (spec/03-approved/stdlib/audit.md,
+   band CXER6200-6299; issue #1422, RULED: 1422-a + 1422-b).
+
+   It exists because six shipped or queued specifications say "audit" and
+   point at a channel that did not exist. The invariant it holds, and the one
+   sentence that summarizes it: NO AUDIT SENTENCE IN ANY SPECIFICATION IS
+   UNBACKED (§1, §11).
+
+   PURE CX over shipped primitives — journal (the sink IS the reserved
+   `cx:audit` stream, and every durability property is journal's), time (the
+   two time coordinates, never conflated), format (the canonical bytes a
+   bound is measured in), cx (the schema projection the closed core is swept
+   with). It adds NO store, NO second order, NO clock, NO randomness and NO
+   capability of its own (§6.1, §10). The cx-platform/flow posture: a thin
+   module owns its envelope, not its cargo.
+
+   FOUR things live in vcx/platform/stdlib_audit.v and nothing else — the
+   process BINDING (§2.6), the PRIVILEGED APPEND onto the reserved stream
+   (§2.5; a direct [$journal:append] there refuses CXER4623, journal.md
+   §2.11, RULED: 1422-b), the unbound FALLBACK LINE on the effects-trace
+   witness channel (§2.7, RULED: 1085-c), and the binding's live head.
+
+   TWO RINGS (§5.8). Ring 1 — `record` / `validate` / `fold-records` — is
+   pure: no store, no journal, no clock, no capability, which is what lets
+   the whole filtering surface be graded offline (§6.3). Ring 2 — `bind` /
+   `unbind` / `sink` / `require` / `emit` / `query` / `summary` / `verify` /
+   `export` — is impure exactly where journal is and nowhere else.
+
+   THE CONSTRUCTOR REFUSES AND THE CHECKER REPORTS (§5.5, SAP §1): `record`
+   is what an emitting module calls and a malformed record must never reach
+   the chain; `validate` is what a test, a linter or an operator calls over a
+   record already in hand, where a fault would destroy the finding sought.
+
+   NOTE: this file is the loader source of truth for cx-platform/audit. ]
+
+# ── refusals (§8) ───────────────────────────────────────────────────────────
+# Band CXER6200-6299. Blame is three-handed, the #1100 rule: the caller
+# misused a verb, the deployment is misconfigured, or a value was refused on
+# policy. Reused, never re-coded: a closed journal stays CXER4612, a
+# capability denial stays CXER0271, a concurrent-append conflict CXER1114 —
+# each propagated from journal's own effect point unchanged (§8, §10).
+
+[?def a--err scope=private pure [returns element] ($code::string $message::string)
+  [err code=$code message=$message]]
+
+[?def a--is-element scope=private pure [returns bool] ($v)
+  [?match [$name $v] [case [err] false] [else true]]]
+
+[?def a--record-invalid scope=private pure [returns element] ($m::string)
+  [$a--err "cx-err:CXER6200" [$concat "E_AUDIT_RECORD_INVALID: " $m]]]
+
+[?def a--module-unknown scope=private pure [returns element] ($m::string)
+  [$a--err "cx-err:CXER6201" [$concat "E_AUDIT_MODULE_UNKNOWN: " $m]]]
+
+[?def a--unbound scope=private pure [returns element] ($m::string)
+  [$a--err "cx-err:CXER6202" [$concat "E_AUDIT_UNBOUND: " $m]]]
+
+[?def a--decision-unknown scope=private pure [returns element] ($m::string)
+  [$a--err "cx-err:CXER6203" [$concat "E_AUDIT_DECISION_UNKNOWN: " $m]]]
+
+[?def a--sink-invalid scope=private pure [returns element] ($m::string)
+  [$a--err "cx-err:CXER6204" [$concat "E_AUDIT_SINK_INVALID: " $m]]]
+
+[?def a--subject-declared scope=private pure [returns element] ($m::string)
+  [$a--err "cx-err:CXER6205" [$concat "E_AUDIT_SUBJECT_DECLARED: " $m]]]
+
+[?def a--bound-exceeded scope=private pure [returns element] ($m::string)
+  [$a--err "cx-err:CXER6206" [$concat "E_AUDIT_BOUND_EXCEEDED: " $m]]]
+
+[?def a--export-invalid scope=private pure [returns element] ($m::string)
+  [$a--err "cx-err:CXER6207" [$concat "E_AUDIT_EXPORT_INVALID: " $m]]]
+
+[?def a--query-invalid scope=private pure [returns element] ($m::string)
+  [$a--err "cx-err:CXER6208" [$concat "E_AUDIT_QUERY_INVALID: " $m]]]
+
+# ── small utilities ─────────────────────────────────────────────────────────
+
+[?def a--sym scope=private pure [returns string] ($v)
+  [?let [= $s [$string $v]]
+    [?if [$str-starts-with $s ":"] [then $s] [else [$concat ":" $s]]]]]
+
+[?def a--in-words scope=private pure [returns bool] ($list::string $x::string)
+  [> [$count [?for [in $w [$str-split-whitespace $list]] [where [= $w $x]] [yield $w]]] 0]]
+
+[?def a--opt scope=private pure [returns string] ($opts::map $k::string)
+  [?if [$map-contains $opts $k] [then [$string [$map-get $opts $k]]] [else ""]]]
+
+[?def a--opt-int scope=private pure [returns int] ($opts::map $k::string $dflt::int)
+  [?if [$map-contains $opts $k]
+    [then [$str-to-int [$string [$map-get $opts $k]]]]
+    [else $dflt]]]
+
+[?def a--opt-bool scope=private pure [returns bool] ($opts::map $k::string $dflt::bool)
+  [?if [$map-contains $opts $k] [then [= [$string [$map-get $opts $k]] "true"]] [else $dflt]]]
+
+[; a--distinct — the distinct values of a sequence of strings, each kept at its
+   first place: the builtin `$distinct`, one pass. (It was a walk that filtered
+   the rest for each value and spliced the recursive answer: 4x a doubling.) ]
+
+[?def a--distinct scope=private pure [returns any] ($vals)
+  [$distinct [?to-sequence $vals]]]
+
+[; a--clean — no CR, LF or NUL anywhere in an identifier. §7 attack class 1:
+   refused where the value is ACCEPTED, not where it is rendered, and in both
+   directions — "a record that reaches storage cannot be made to break a
+   renderer that never saw it". ]
+[?def a--clean scope=private pure [returns bool] ($s::string)
+  [not [or [$str-contains $s "\r"]
+           [or [$str-contains $s "\n"] [$str-contains $s "\u0000"]]]]]
+
+[; a--has-offset — §2.4: `at` MUST carry an explicit offset (Z or ±HH:MM).
+   "An audit record whose hour depends on where it is read is not evidence."
+   `time:parse-rfc3339` ACCEPTS a floating local time, so this check is owed
+   here rather than inherited. The tail is the last six characters, `±HH:MM`,
+   read with `$str-slice`'s 1-based inclusive positions (RULED 1177-a): the
+   sign at 1, the colon at 4 (cx-platform-store#164). ]
+[?def a--has-offset scope=private pure [returns bool] ($at::string)
+  [?if [$str-ends-with $at "Z"] [then true]
+    [else [?let [= $n [$str-length $at]]
+      [?if [< $n 6] [then false]
+        [else [?let [= $t6 [$str-slice $at [- $n 5] $n]]
+          [and [or [$str-starts-with $t6 "+"] [$str-starts-with $t6 "-"]]
+               [= [$str-slice $t6 4 4] ":"]]]]]]]]]
+
+[; a--at-ms — the valid-time instant as a comparable number, offsets
+   normalized (§6.2, "`at` compared as an instant"). A value that will not
+   parse answers 0 rather than raising: the refusal for a malformed `at` is
+   the validator's (CXER6200), not the comparator's. ]
+[?def a--at-ms scope=private pure [returns int] ($at::string)
+  [?let [= $dt [$time-parse-rfc3339 $at]]
+    [?if [?match $dt [case [err] true] [else false]] [then 0]
+      [else [?let [= $ms [$time-to-unix-ms $dt]]
+        [?if [?match $ms [case [err] true] [else false]] [then 0] [else $ms]]]]]]]
+
+[; a--attr-names — the attribute names an element actually carries, read from
+   the shipped schema projection ([$cx:schema-of]) exactly as cx-platform/flow
+   reads them: attributes are not first-class Items (cxdm.md §2), so this is
+   the one mechanism, not a hand parser. ]
+[?def a--attr-name-of scope=private pure [returns string] ($a)
+  [?let [= $s [$str-trim [$cx:serialize $a]]]
+    [= $p1 [$first [$str-split $s "::"]]]
+    [$str-trim-chars [$first [$tail [$str-split-limit $p1 "attr " 2]]] " '\""]]]
+
+[?def a--attr-names scope=private pure [returns string] ($el)
+  [?let [= $sch [$cx:schema-of $el]]
+    [?if [?match $sch [case [err] true] [else false]] [then ""]
+      [else [?let [= $sel [$cx:select $sch [$concat "//" [$concat [$name $el] "/attr"]]]]
+        [?if [?match $sel [case [err] true] [else false]] [then ""]
+          [else [$str-join [?to-sequence [?for [in $a $sel] [yield [$a--attr-name-of $a]]]] " "]]]]]]]]
+
+# ── §11 the closed registry ─────────────────────────────────────────────────
+# One row per component, and the row CLOSES the detail vocabulary per module,
+# so a reader of §11 knows every shape a module can produce. A `module=` or a
+# detail element name outside it is CXER6201 — fail-closed for security.md §6
+# C2's reason: a name nobody registered is a record nobody can query.
+#
+# `streams=` is the module's OWN journal stream prefix where §11 declares one
+# (mailbox journals every mail mutation on `mail:<tenant>:<account>`,
+# mailbox.md §2.14) — the set `query`'s default `streams` adds to the sink's
+# own when the filter names that module (§5.3). A module with no declared
+# stream of its own emits through this module and lives on the sink.
+
+[; The table is KEYED BY THE MODULE NAME and built once, at load: every
+   reader asks for one row by name — `emit` asks twice a record, for `module=`
+   and for the [detail] child — and a list rebuilt and walked per question
+   was ~25 us of every emit (cx-platform-store#150). The key is the row name;
+   the rows are as before, and no reader depends on their order. ]
+[?const a--registry-index
+  {cx: [m details='cap-grant cap-denied cap-narrowed' streams='']
+   smtp: [m details='tls-downgrade' streams='']
+   imap: [m details='tls-downgrade autologout' streams='']
+   authz: [m details='authz-decision delegation-issued delegation-revoked guardian-armed proposal approval' streams='']
+   xap: [m details='approval proposal' streams='']
+   session: [m details='attach detach replay-refused' streams='']
+   sso: [m details='login logout revocation rotation metadata-refresh break-glass' streams='']
+   scim: [m details='provisioned deprovisioned' streams='']
+   mailbox: [m details='appended moved labelled flagged expunged copied delivered' streams='mail:']
+   erasure-compliance: [m details='shred-pointer' streams='']
+   flow: [m details='confirmation' streams='']
+   connector: [m details='outbound' streams='']
+   secrets: [m details='secret-resolved' streams='']
+   sync: [m details='capture-run' streams='']
+   sql: [m details='sql-write' streams='']
+   audit: [m details='read' streams='']}]
+
+[?def a--registry scope=private pure [returns map] ()
+  $a--registry-index]
+
+[?def a--registry-row scope=private pure [returns any] ($module::string)
+  [?if [$map-contains [$a--registry] $module] [then [$map-get [$a--registry] $module]] [else ()]]]
+
+[?def a--module-registered scope=private pure [returns bool] ($module::string)
+  [$map-contains [$a--registry] $module]]
+
+[?def a--details-of scope=private pure [returns string] ($module::string)
+  [?let [= $row [$a--registry-row $module]]
+    [?if [?match $row [case [err] false] [else [$a--is-element $row]]] [then [$string $row@details]] [else ""]]]]
+
+[?def a--stream-prefix-of scope=private pure [returns string] ($module::string)
+  [?let [= $row [$a--registry-row $module]]
+    [?if [?match $row [case [err] false] [else [$a--is-element $row]]] [then [$string $row@streams]] [else ""]]]]
+
+[; a--details-padded — each registry row's `details=` words, space-padded,
+   built once at load from a--registry-index (the one table; no second copy
+   of a word), so a--detail-registered searches it as it stands. ]
+[?const a--details-padded
+  [?to-map [?for [in $k [$map-keys $a--registry-index]]
+    [yield ($k, [$concat " " [$concat [$string [$map-get $a--registry-index $k]@details] " "]])]]]]
+
+[; a--detail-registered — `$el` is a word of the module's `details=` row: the
+   answer `[$a--in-words [$a--details-of $module] $el]` gives for an element
+   name (a name carries no whitespace), as one search of the space-padded row
+   instead of a split and a walk on every emit. ]
+[?def a--detail-registered scope=private pure [returns bool] ($module::string $el::string)
+  [?if [$map-contains $a--details-padded $module]
+    [then [$str-contains [$map-get $a--details-padded $module] [$concat " " [$concat $el " "]]]]
+    [else false]]]
+
+# ── §2.1/§2.2 the closed core and the closed five ───────────────────────────
+
+[?def a--core-members scope=private pure [returns string] ()
+  "module action actor authority subject decision at"]
+
+[?def a--decisions scope=private pure [returns string] ()
+  ":permit :deny :applied :refused :announced"]
+
+[; a--decision-ok — `$x` is one of the closed five: the answer
+   `[$a--in-words [$a--decisions] $x]` gives, without splitting the list on
+   every emit. The five here and in `a--decisions` are the same five. ]
+[?def a--decision-ok scope=private pure [returns bool] ($x::string)
+  [or [= $x ":permit"] [or [= $x ":deny"] [or [= $x ":applied"]
+    [or [= $x ":refused"] [= $x ":announced"]]]]]]
+
+[?def a--actor-shape-ok scope=private pure [returns bool] ($actor::string)
+  [or [$str-starts-with $actor "principal:"]
+      [or [$str-starts-with $actor "service:"] [$str-starts-with $actor "agent:"]]]]
+
+# ── §7 the bounds, and the subtree walks that measure them ──────────────────
+# Every bound is checked BEFORE the append, at the value that carries it, so a
+# detail bomb costs one refusal and not a commit: the chain head does not move
+# and nothing is stored (§2.3 rule 3).
+
+[?def a--max-identifier-bytes scope=private pure [returns int] () 1024]
+[?def a--max-action-bytes scope=private pure [returns int] () 256]
+[?def a--max-detail-bytes scope=private pure [returns int] () 65536]
+[?def a--max-detail-depth scope=private pure [returns int] () 16]
+[?def a--max-detail-children scope=private pure [returns int] () 1024]
+[?def a--max-query-limit scope=private pure [returns int] () 1000]
+[?def a--default-query-limit scope=private pure [returns int] () 200]
+[?def a--max-streams scope=private pure [returns int] () 64]
+[?def a--max-export-records scope=private pure [returns int] () 1000000]
+
+[?def a--depth-of scope=private pure [returns int] ($el $fuel::int)
+  [?if [< $fuel 1] [then 1]
+    [else [?let [= $ds [?for [in $c $el/*] [yield [$a--depth-of $c [- $fuel 1]]]]]
+      [?if [= [$count $ds] 0] [then 1] [else [+ 1 [$max [?to-sequence $ds]]]]]]]]]
+
+[?def a--nodes-of scope=private pure [returns int] ($el $fuel::int)
+  [?if [< $fuel 1] [then 1]
+    [else [?let [= $ns [?for [in $c $el/*] [yield [$a--nodes-of $c [- $fuel 1]]]]]
+      [?if [= [$count $ns] 0] [then 1] [else [+ 1 [$sum [?to-sequence $ns]]]]]]]]]
+
+[; a--declares-erasure — journal's reserved erasure vocabulary (`subject=` /
+   `nonce=`, journal.md §2.11) ANYWHERE in the detail subtree. §3.5: "an audit
+   record that can be crypto-shredded is not an audit record". A check that
+   only read the top child would pass a nested smuggle, which is the bug
+   audit-032 exists to catch. ]
+[?def a--declares-erasure scope=private pure [returns bool] ($el $fuel::int)
+  [?if [< $fuel 1] [then false]
+    [else [?if [or [$exists $el@subject] [$exists $el@nonce]] [then true]
+      [else [> [$count [?for [in $c $el/*]
+                         [where [$a--declares-erasure $c [- $fuel 1]]]
+                         [yield $c]]] 0]]]]]]
+
+# ── §5.5 validate — the CHECKER, which reports a finding, never an [err] ────
+# The order of the checks is the order of the refusals: a malformed core is
+# read before a decision, a decision before a module, and every §7 bound
+# before the detail's own name — so a detail BOMB answers the bound it broke
+# rather than the registry row it also happens to miss.
+
+[?def a--finding scope=private pure [returns element] ($reason $member::string)
+  [audit-check valid=false reason=$reason member=$member]]
+
+[?def a--missing-member scope=private pure [returns string] ($r)
+  [?if [not [$exists $r@module]] [then "module"]
+    [else [?if [not [$exists $r@action]] [then "action"]
+      [else [?if [not [$exists $r@actor]] [then "actor"]
+        [else [?if [not [$exists $r@authority]] [then "authority"]
+          [else [?if [not [$exists $r@subject]] [then "subject"]
+            [else [?if [not [$exists $r@decision]] [then "decision"]
+              [else [?if [not [$exists $r@at]] [then "at"] [else ""]]]]]]]]]]]]]]]
+
+[?def a--check-core-attrs scope=private pure [returns element] ($r)
+  [?let [= $extra [?for [in $n [$str-split-whitespace [$a--attr-names $r]]]
+                    [where [not [$a--in-words [$a--core-members] $n]]]
+                    [yield $n]]]
+    [?if [> [$count $extra] 0]
+      [then [$a--finding :core-unknown [$first $extra]]]
+      [else [?let [= $missing [$a--missing-member $r]]
+        [?if [= $missing ""] [then [ok]] [else [$a--finding :core-missing $missing]]]]]]]]
+
+[?def a--check-value-bounds scope=private pure [returns element]
+  ($action::string $actor::string $authority::string $subject::string)
+  [?if [> [$str-length-bytes $actor] [$a--max-identifier-bytes]]
+    [then [$a--finding :identifier-bytes "actor"]]
+    [else [?if [> [$str-length-bytes $authority] [$a--max-identifier-bytes]]
+      [then [$a--finding :identifier-bytes "authority"]]
+      [else [?if [> [$str-length-bytes $subject] [$a--max-identifier-bytes]]
+        [then [$a--finding :identifier-bytes "subject"]]
+        [else [?if [> [$str-length-bytes $action] [$a--max-action-bytes]]
+          [then [$a--finding :action-bytes "action"]]
+          [else [ok]]]]]]]]]]
+
+[?def a--check-values scope=private pure [returns element] ($r)
+  [?let [= $module [$string $r@module]]
+    [= $action [$string $r@action]]
+    [= $actor [$string $r@actor]]
+    [= $authority [$string $r@authority]]
+    [= $subject [$string $r@subject]]
+    [= $at [$string $r@at]]
+    [?if [not [$a--in-words [$a--decisions] [$a--sym $r@decision]]]
+      [then [$a--finding :decision-unknown "decision"]]
+      [else [?if [not [$a--module-registered $module]]
+        [then [$a--finding :module-unregistered "module"]]
+        [else [?if [not [$a--actor-shape-ok $actor]]
+          [then [$a--finding :actor-shape "actor"]]
+          [else [?if [not [$a--has-offset $at]]
+            [then [$a--finding :at-offset "at"]]
+            [else [?if [?match [$time-parse-rfc3339 $at] [case [err] true] [else false]]
+              [then [$a--finding :at-format "at"]]
+              [else [?if [not [$a--clean $actor]] [then [$a--finding :identifier-injection "actor"]]
+                [else [?if [not [$a--clean $authority]] [then [$a--finding :identifier-injection "authority"]]
+                  [else [?if [not [$a--clean $subject]] [then [$a--finding :identifier-injection "subject"]]
+                    [else [?if [not [$a--clean $action]] [then [$a--finding :identifier-injection "action"]]
+                      [else [$a--check-value-bounds $action $actor $authority $subject]]]]]]]]]]]]]]]]]]]]]
+
+[?def a--check-detail-bounds scope=private pure [returns element] ($module::string $k)
+  [?if [> [$a--depth-of $k 64] [$a--max-detail-depth]]
+    [then [$a--finding :detail-depth "detail"]]
+    [else [?if [> [$a--nodes-of $k 64] [$a--max-detail-children]]
+      [then [$a--finding :detail-children "detail"]]
+      [else [?if [> [$str-length-bytes [$format-canonical $k]] [$a--max-detail-bytes]]
+        [then [$a--finding :detail-bytes "detail"]]
+        [else [?if [$a--declares-erasure $k 64]
+          [then [$a--finding :erasure-declared "detail"]]
+          [else [?if [not [$a--in-words [$a--details-of $module] [$name $k]]]
+            [then [$a--finding :detail-unregistered "detail"]]
+            [else [ok]]]]]]]]]]]]
+
+[?def a--check-detail scope=private pure [returns element] ($r)
+  [?let [= $details [?for [in $c $r/*] [where [= [$name $c] "detail"]] [yield $c]]]
+    [?if [not [= [$count $details] 1]]
+      [then [$a--finding :detail-cardinality "detail"]]
+      [else [?let [= $kids [?for [in $c [$first $details]/*] [yield $c]]]
+        [?if [not [= [$count $kids] 1]]
+          [then [$a--finding :detail-not-element "detail"]]
+          [else [?if [not [?match [$first $kids] [case [err] false] [else [$a--is-element [$first $kids]]]]]
+            [then [$a--finding :detail-not-element "detail"]]
+            [else [$a--check-detail-bounds [$string $r@module] [$first $kids]]]]]]]]]]]
+
+[?def a--check scope=private pure [returns element] ($r)
+  [?if [not [?match $r [case [err] false] [else [$a--is-element $r]]]]
+    [then [$a--finding :not-an-audit-element "record"]]
+    [else [?if [not [= [$name $r] "audit"]]
+      [then [$a--finding :not-an-audit-element "record"]]
+      [else [?let [= $c1 [$a--check-core-attrs $r]]
+        [?if [not [= [$name $c1] "ok"]] [then $c1]
+          [else [?let [= $c2 [$a--check-values $r]]
+            [?if [not [= [$name $c2] "ok"]] [then $c2]
+              [else [?let [= $c3 [$a--check-detail $r]]
+                [?if [not [= [$name $c3] "ok"]] [then $c3]
+                  [else [audit-check valid=true]]]]]]]]]]]]]
+
+[; a--refuse — the CONSTRUCTOR's half of the §5.5 pair: the same finding,
+   mapped to the code §8 gives its class. One table, so the checker and the
+   constructor can never disagree about what a record's fault IS. ]]]
+[; The refusal table (§8). One row per code: the reasons `a--check` can
+   report, the code §8 gives them, and the sentence an operator reads. Flat,
+   because a refusal an implementation gets structurally wrong is a refusal
+   nobody can grade — and because the checker and the constructor must never
+   disagree about what a record's fault IS. ]
+[?def a--code-table scope=private pure [returns element] ()
+  [codes
+    [row code='cx-err:CXER6203' name='E_AUDIT_DECISION_UNKNOWN'
+         reasons=':decision-unknown'
+         says='`decision=` is outside the closed five :permit / :deny / :applied / :refused / :announced — refused at `record` and at `emit` and NEVER recorded, because a typo would flip every count a fold reports (audit.md §2.2)']
+    [row code='cx-err:CXER6201' name='E_AUDIT_MODULE_UNKNOWN'
+         reasons=':module-unregistered :detail-unregistered'
+         says='the `module=` name, or the node name of the [detail] child, is not one the closed §11 registry declares — a name nobody registered is a record nobody can query (audit.md §2.1, §2.3 rule 2, §11)']
+    [row code='cx-err:CXER6205' name='E_AUDIT_SUBJECT_DECLARED'
+         reasons=':erasure-declared'
+         says='the [detail] subtree carries the reserved erasure vocabulary of journal (`subject=` / `nonce=`, journal.md §2.11) at some depth — an audit record that can be crypto-shredded is not an audit record (audit.md §3.5)']
+    [row code='cx-err:CXER6206' name='E_AUDIT_BOUND_EXCEEDED'
+         reasons=':identifier-bytes :action-bytes :detail-bytes :detail-depth :detail-children'
+         says='a §7 size, depth or count bound is exceeded — checked BEFORE the append, so a detail bomb costs one refusal and the chain head does not move (audit.md §2.3, §7)']
+    [row code='cx-err:CXER6200' name='E_AUDIT_RECORD_INVALID'
+         reasons=':not-an-audit-element :core-unknown :core-missing :actor-shape :at-offset :at-format :identifier-injection :detail-cardinality :detail-not-element'
+         says='the record is not a well-formed [audit] element — the closed seven-member core of §2.1, exactly one [detail] whose child is an element (§2.3), an offset-bearing `at` (§2.4), and no CR, LF or NUL in an identifier']]]
+
+[?def a--row-for scope=private pure [returns any] ($reason::string)
+  [?let [= $hits [?for [in $row [$a--code-table]/row]
+                    [where [$a--in-words [$string $row@reasons] $reason]]
+                    [yield $row]]]
+    [?if [> [$count $hits] 0] [then [$first $hits]] [else ()]]]]
+
+[?def a--code-for scope=private pure [returns string] ($reason::string)
+  [?let [= $row [$a--row-for $reason]]
+    [?if [?match $row [case [err] false] [else [$a--is-element $row]]] [then [$string $row@code]] [else "cx-err:CXER6200"]]]]
+
+[?def a--name-for scope=private pure [returns string] ($reason::string)
+  [?let [= $row [$a--row-for $reason]]
+    [?if [?match $row [case [err] false] [else [$a--is-element $row]]] [then [$string $row@name]] [else "E_AUDIT_RECORD_INVALID"]]]]
+
+[?def a--says-for scope=private pure [returns string] ($reason::string)
+  [?let [= $row [$a--row-for $reason]]
+    [?if [?match $row [case [err] false] [else [$a--is-element $row]]] [then [$string $row@says]] [else "the record is not a well-formed [audit] element"]]]]
+
+[?def a--refusal-of scope=private pure [returns element] ($r $reason::string $member::string)
+  [$a--err [$a--code-for $reason]
+    [$concat [$a--name-for $reason]
+      [$concat ": " [$concat [$a--says-for $reason]
+        [$concat " — refused at `" [$concat $member [$concat "` (" [$concat $reason ")"]]]]]]]]]
+
+[; a--fast-valid — ONE pass over a well-formed record (cx-platform-store#150).
+   It answers true ONLY where `a--check` answers [audit-check valid=true];
+   every test is one the check makes, or a cheaper one that implies it: the seven
+   core members present and seven attributes in all, with no nested element
+   named `audit` (whose attributes the schema projection would also list),
+   means no member outside the core; the four identifiers concatenated free
+   of CR / LF / NUL means each of them is; the element count of the whole
+   detail bounds the walked count; a detail of at most 16 elements is at most
+   16 deep; the four identifiers together within max-action-bytes (256, the
+   smallest of the four bounds) means each is within its own, and only a
+   longer record pays the four separate tests; and no element of it carrying
+   `subject=` or `nonce=` means the
+   erasure walk finds none. Anything else answers false and the record goes
+   through `a--check` unchanged — a refused record gets the same finding, in
+   the same order, under the same code. The schema projection, its select and
+   the per-attribute serialize are never reached by a well-formed record.
+   The pass itself is native (`$audit-fast-shape`, vcx/store/audit_fast_shape.v,
+   https://github.com/cx-home/cx-platform-connector/issues/55): the cx pass
+   was ~349 K instructions of a ~711 K emit. It answers the [detail] child's
+   name when every test above (or a stricter one) holds and "" otherwise.
+   Given the registry's padded rows it also reads `at` (a stricter subset
+   of time:parse-rfc3339) and the detail's registry word
+   (https://github.com/cx-home/cx-platform-store/issues/206: those two cx
+   tests were ~53 K of the 410 K emit). ]
+[?def a--fast-valid scope=private pure [returns bool] ($r)
+  [not [= [$audit-fast-shape $r $a--details-padded] ""]]]
+
+[; a--refuse — a--fast-valid's one call stands inline here (its def frame was
+   ~4.6 K instructions of the pass, https://github.com/cx-home/cx-platform-store/issues/206). ]
+[?def a--refuse scope=private pure [returns element] ($r)
+  [?if [not [= [$audit-fast-shape $r $a--details-padded] ""]] [then [ok]]
+    [else [?let [= $c [$a--check $r]]
+      [?if [= [$string $c@valid] "true"] [then [ok]]
+        [else [$a--refusal-of $r [$a--sym $c@reason] [$string $c@member]]]]]]]]
+
+# ── §5.5 Ring 1: the record, the checker, the pure fold ─────────────────────
+
+[; a--core-value — `module`, `actor`, `authority`, `subject` and `at` are
+   STRINGS on the record (a query compares them as strings and §2.1 types them
+   so); `action` and `decision` keep the symbol the emitter wrote. ]
+[?def a--core-value scope=private pure [returns any] ($core::map $k::string)
+  [?if [or [= $k "action"] [= $k "decision"]]
+    [then [$map-get $core $k]]
+    [else [$string [$map-get $core $k]]]]]
+
+[; a--core-extras — the keys the caller passed that the closed core does NOT
+   admit. They are CARRIED onto the constructed element rather than dropped,
+   so the §2.1 sweep refuses them (CXER6200) instead of the constructor
+   silently narrowing the record it was asked to build. ]
+[?def a--core-extras scope=private pure [returns any] ($core::map)
+  [?for [in $k [$map-keys $core]]
+    [where [not [$a--in-words [$a--core-members] [$string $k]]]]
+    [yield [$string $k]]]]
+
+[?def a--core-attr scope=private pure [returns any] ($core::map $k::string)
+  [?if [$map-contains $core $k] [then $k] [else ()]]]
+
+[?def a--build scope=private pure [returns element] ($core::map $detail::element)
+  [?element "audit"
+    [?attr [$a--core-attr $core "module"] [$string [$map-get $core "module"]]]
+    [?attr [$a--core-attr $core "action"] [$map-get $core "action"]]
+    [?attr [$a--core-attr $core "actor"] [$string [$map-get $core "actor"]]]
+    [?attr [$a--core-attr $core "authority"] [$string [$map-get $core "authority"]]]
+    [?attr [$a--core-attr $core "subject"] [$string [$map-get $core "subject"]]]
+    [?attr [$a--core-attr $core "decision"] [$map-get $core "decision"]]
+    [?attr [$a--core-attr $core "at"] [$string [$map-get $core "at"]]]
+    [detail $detail]]]
+
+[; record — the CONSTRUCTOR. A core key the closed seven does not admit is
+   refused HERE rather than carried onto the element and swept later: the
+   element shape cannot hold an attribute §2.1 does not name, so the sweep
+   would never see it and the constructor would silently narrow the record it
+   was asked to build (CXER6200, audit.md §2.1). ]
+[?def record scope=public pure [returns element] ($core::map $detail::element)
+  [?let [= $extras [$a--core-extras $core]]
+    [?if [> [$count $extras] 0]
+      [then [$a--record-invalid [$concat "`" [$concat [$first $extras]
+              "` is not a member of the closed core — §2.1 admits module, action, actor, authority, subject, decision and at, and no others"]]]]
+      [else [?let [= $r [$a--build $core $detail]]
+        [?let [= $g [$a--refuse $r]]
+          [?if [?match $g [case [err] true] [else false]] [then $g] [else $r]]]]]]]]
+
+[?def validate scope=public pure [returns element] ($record::element)
+  [$a--check $record]]
+
+# ── §5.3 the closed filter set, and what each key means ─────────────────────
+# An unknown key is CXER6208, NEVER ignored, "because a silently dropped
+# filter answers a narrower question than the caller asked while looking like
+# the answer" — §7 attack class 6, query evasion.
+
+[?def a--filter-keys scope=private pure [returns string] ()
+  "module action actor authority subject subject-prefix decision from to since at-seq streams"]
+
+[?def a--check-filter scope=private pure [returns element] ($filter::map)
+  [?let [= $unknown [?for [in $k [$map-keys $filter]]
+                      [where [not [$a--in-words [$a--filter-keys] [$string $k]]]]
+                      [yield [$string $k]]]]
+    [?if [> [$count $unknown] 0]
+      [then [$a--query-invalid [$concat "`" [$concat [$first $unknown]
+              [$concat "` is not a filter key; the set is CLOSED — " [$a--filter-keys]]]]]]
+      [else [?let [= $from [$a--opt $filter "from"]]
+        [= $to [$a--opt $filter "to"]]
+        [?if [and [not [= $from ""]] [and [not [= $to ""]] [> [$a--at-ms $from] [$a--at-ms $to]]]]
+          [then [$a--query-invalid "`from` is after `to` — the valid-time window is half-open and an inverted one selects nothing while looking like a window (audit.md §5.3)"]]
+          [else [ok]]]]]]]]
+
+[; a--in-filter-set — a filter value is one value OR a sequence of them
+   (§5.3's "one module name, or a sequence of them"). ]
+[?def a--in-filter-set scope=private pure [returns bool] ($filter::map $k::string $actual::string)
+  [?let [= $v [$map-get $filter $k]]
+    [?if [> [$count [?to-sequence $v]] 1]
+      [then [> [$count [?for [in $x [?to-sequence $v]] [where [= [$string $x] $actual]] [yield $x]]] 0]]
+      [else [= [$string $v] $actual]]]]]
+
+[?def a--in-filter-syms scope=private pure [returns bool] ($filter::map $k::string $actual::string)
+  [?let [= $v [$map-get $filter $k]]
+    [?if [> [$count [?to-sequence $v]] 1]
+      [then [> [$count [?for [in $x [?to-sequence $v]] [where [= [$a--sym $x] $actual]] [yield $x]]] 0]]
+      [else [= [$a--sym $v] $actual]]]]]
+
+[?def a--matches scope=private pure [returns bool] ($r $filter::map)
+  [?let [= $at [$a--at-ms [$string $r@at]]]
+    [and [?if [$map-contains $filter "module"] [then [$a--in-filter-set $filter "module" [$string $r@module]]] [else true]]
+      [and [?if [$map-contains $filter "action"] [then [$a--in-filter-syms $filter "action" [$a--sym $r@action]]] [else true]]
+        [and [?if [$map-contains $filter "actor"] [then [$a--in-filter-set $filter "actor" [$string $r@actor]]] [else true]]
+          [and [?if [$map-contains $filter "authority"] [then [$a--in-filter-set $filter "authority" [$string $r@authority]]] [else true]]
+            [and [?if [$map-contains $filter "subject"] [then [$a--in-filter-set $filter "subject" [$string $r@subject]]] [else true]]
+              [and [?if [$map-contains $filter "subject-prefix"] [then [$str-starts-with [$string $r@subject] [$a--opt $filter "subject-prefix"]]] [else true]]
+                [and [?if [$map-contains $filter "decision"] [then [$a--in-filter-syms $filter "decision" [$a--sym $r@decision]]] [else true]]
+                  [and [?if [$map-contains $filter "from"] [then [not [< $at [$a--at-ms [$a--opt $filter "from"]]]]] [else true]]
+                    [?if [$map-contains $filter "to"] [then [< $at [$a--at-ms [$a--opt $filter "to"]]]] [else true]]]]]]]]]]]]
+
+# ── §6.2 the order — total, and explicitly NOT a linearization ──────────────
+# Ordered by (at, stream, seq) ascending, `at` compared as an instant with
+# offsets normalized and `stream` by its canonical string. Two records from
+# different streams bearing the same `at` are ordered by stream name, which is
+# a PRESENTATION decision and not a claim about which happened first: journal
+# gives no global cross-stream seq (journal.md §2.1.1), and `at-head-set` is
+# the verifiable coordinate every result carries for exactly this reason.
+
+[; a--row / a--rec-of — a record READ from the journal travels through the
+   fold as `[row stream= seq= <the stored record>]`: the read-time coordinates
+   sit on the row, never on the record, and the record is not rebuilt to carry
+   them (a tagged copy of every stored record was ~5 KB a record,
+   cx-platform-store#161). `fold-records` folds plain records, which have no
+   row and read as stream "" and seq 0 unless they carry `__stream` / `__seq`. ]
+[?def a--row scope=private pure [returns element] ($r $stream::string $seq::int)
+  [?element "row" [?attr "stream" $stream] [?attr "seq" $seq] $r]]
+
+[?def a--rec-of scope=private pure [returns any] ($x)
+  [?if [= [$name $x] "row"] [then [$first $x/*]] [else $x]]]
+
+[?def a--read-stream scope=private pure [returns string] ($r)
+  [?if [= [$name $r] "row"] [then [$string $r@stream]]
+    [else [?if [$exists $r@__stream] [then [$string $r@__stream]] [else ""]]]]]
+
+[?def a--read-seq scope=private pure [returns int] ($r)
+  [?if [= [$name $r] "row"] [then $r@seq]
+    [else [?if [$exists $r@__seq] [then $r@__seq] [else 0]]]]]
+
+[?def a--sort-key scope=private pure [returns string] ($r $i::int)
+  [$concat [$str-pad-start [$string [$a--at-ms [$string [$a--rec-of $r]@at]]] 20 "0"]
+    [$concat "\n" [$concat [$a--read-stream $r]
+      [$concat "\n" [$concat [$str-pad-start [$string [$a--read-seq $r]] 12 "0"]
+        [$concat "\n" [$str-pad-start [$string $i] 12 "0"]]]]]]]]
+
+[?def a--keys-from scope=private pure [returns any] ($rs)
+  [?to-sequence [?for [in $i [$range 1 [$count $rs]]] [yield [$a--sort-key [$arr-get $rs $i] $i]]]]]
+
+[; a--ord-of — the position a--sort-key wrote as the key's last 12 characters
+   (1-based inclusive `$str-slice`): one slice, not a split of the whole key. ]
+[?def a--ord-of scope=private pure [returns int] ($key::string)
+  [?let [= $n [$str-length $key]]
+    [$str-to-int [$str-slice $key [- $n 11] $n]]]]
+
+[; a--page — the page §5.3 / §6.4 defines: the records at positions
+   offset+1 … offset+limit of §6.2's total order, and no other. Each record's
+   key carries its own position; after the sort only the page's records are
+   fetched, BY that position, from one array (`$arr-get` copies nothing). A
+   walk by `$tail` copied the rest of the sequence at every step, and the order
+   and window built that way cost ~1 GB at 500 records (cx-platform-store#161). ]
+[?def a--page scope=private pure [returns any] ($records $offset::int $limit::int)
+  [?let [= $rs [?to-array [?to-sequence $records]]]
+        [= $n [$count $rs]]
+        [= $lo [?if [< $offset 0] [then 0] [else $offset]]]
+        [= $hi [?if [< [+ $lo $limit] $n] [then [+ $lo $limit]] [else $n]]]
+    [?if [or [< $limit 1] [< $hi [+ $lo 1]]] [then ()]
+      [else [?let [= $sorted [$arr-sort [?to-array [$a--keys-from $rs]]]]
+        [?to-sequence [?for [in $i [$range [+ $lo 1] $hi]]
+          [yield [$a--rec-of [$arr-get $rs [$a--ord-of [$arr-get $sorted $i]]]]]]]]]]]]
+
+# ── §5.3 / §6.4 the result value: windowed, and honest about its window ─────
+# Every read carries `total` (the count MATCHING THE FILTER, not the count
+# returned), `offset`, `limit` and the `at-head-set` it was taken at, so a
+# caller paging through a year sees one consistent prefix and never repeats or
+# skips a row.
+
+[; a--strip — the record as it was RECORDED: the seven core members and its
+   element children, and nothing a caller of `fold-records` hung on it
+   (`__stream`, `__seq`): a result row is the record, not the reader's
+   bookkeeping. Only the page's records are stripped. ]
+[?def a--strip scope=private pure [returns element] ($r)
+  [?element "audit"
+    [?attr "module" $r@module] [?attr "action" $r@action]
+    [?attr "actor" $r@actor] [?attr "authority" $r@authority]
+    [?attr "subject" $r@subject] [?attr "decision" $r@decision]
+    [?attr "at" $r@at]
+    [?splice [?for [in $c $r/*] [yield $c]]]]]
+
+[?def a--result scope=private pure [returns element]
+  ($page $total::int $offset::int $limit::int $headset::string $tenant::string $foreign)
+  [?element "audit-result"
+    [?attr "total" $total]
+    [?attr "offset" $offset]
+    [?attr "limit" $limit]
+    [?attr [?if [= $tenant ""] [then ()] [else "tenant"]] $tenant]
+    [?attr [?if [= $headset ""] [then ()] [else "at-head-set"]] $headset]
+    [?splice [?for [in $r [?to-sequence $page]]
+               [yield [$a--strip $r]]]]
+    [?splice [?for [in $fr [?to-sequence $foreign]] [yield $fr]]]]]
+
+[; fold-records — the PURE CORE (§6.3): `query` ≡ read the selected streams,
+   project the [audit] payloads, then THIS. The filtering semantics are
+   therefore identical in Ring 1 and Ring 2 — a filter that selects a record
+   offline selects it online, so a filter bug cannot hide behind a backend. ]
+[?def fold-records scope=public pure [returns element] ($records $filter::map {})
+  [?let [= $g [$a--check-filter $filter]]
+    [?if [?match $g [case [err] true] [else false]] [then $g]
+      [else [?let [= $kept [?for [in $r [?to-sequence $records]]
+                             [where [$a--matches $r $filter]]
+                             [yield $r]]]
+        [$a--result [$a--page $kept 0 [$a--default-query-limit]] [$count [?to-sequence $kept]] 0
+                   [$a--default-query-limit] "" "" ()]]]]]]
+
+# ── §2.6 the binding, and §2.7 the unbound fallback ─────────────────────────
+
+[?def a--binding scope=private impure [returns element] ()
+  [$audit-binding]]
+
+[?def a--sink-value scope=private pure [returns element] ($b)
+  [?element "audit-sink" tenant=[$string $b@tenant] stream=[$string $b@stream]
+                         state='bound' journal=[$string $b@journal]
+                         head-seq=$b@head-seq]]
+
+[?def a--journal-of scope=private pure [returns element] ($b)
+  [$first $b/journal]]
+
+[?def bind scope=public impure [returns element] ($journal::element $opts::map {})
+  [?let [= $b [$audit-bind-install $journal [$a--opt $opts "tenant"] [$a--opt $opts "stream"]]]
+    [?if [?match $b [case [err] true] [else false]] [then $b] [else [$a--sink-value $b]]]]]
+
+[?def unbind scope=public impure [returns null] ()
+  [$audit-bind-release]]
+
+[?def sink scope=public impure [returns element] ()
+  [?let [= $b [$a--binding]]
+    [?if [?match $b [case [err] false] [else [$a--is-element $b]]] [then [$a--sink-value $b]] [else ()]]]]
+
+[?def a--boot-refusal scope=private pure [returns element] ($module::string $reason::string)
+  [?element "err"
+    [?attr "code" "cx-err:CXER6202"]
+    [?attr "module" $module]
+    [?attr [?if [= $reason ""] [then ()] [else "reason"]] $reason]
+    [?attr "message" [$concat "E_AUDIT_UNBOUND: `" [$concat $module
+      [$concat "` requires an audit sink and this deployment has none bound — the refusal is at BOOT, never at the first act"
+        [$concat [?if [= $reason ""] [then ""] [else [$concat ": " $reason]]]
+          " (audit.md §2.6, §5.1)"]]]]]]]
+
+[?def require scope=public impure [returns element] ($module::string $opts::map {})
+  [?if [not [$a--module-registered $module]]
+    [then [$a--module-unknown [$concat "`" [$concat $module
+            "` is not in the §11 registry — a boot requirement for a module nobody registered is a requirement no row can grade (audit.md §11)"]]]]
+    [else [?let [= $b [$a--binding]]
+      [?if [?match $b [case [err] false] [else [$a--is-element $b]]]
+        [then [?element "audit-requirement" module=$module satisfied=true
+                 stream=[$string $b@stream] tenant=[$string $b@tenant]]]
+        [else [$a--boot-refusal $module [$a--opt $opts "reason"]]]]]]]]
+
+# ── §5.2 emit ───────────────────────────────────────────────────────────────
+# The plain bound case (a held journal, no opts) is one native call,
+# `$audit-emit-bound` (vcx/store/audit_fast_shape.v,
+# https://github.com/cx-home/cx-platform-connector/issues/55): the same append,
+# mark and receipt as a--emit-bound below, which answers every other case.
+# It is emit's FIRST call, and makes a--refuse's one pass itself
+# (`$audit-fast-shape`'s test with the registry's padded rows,
+# https://github.com/cx-home/cx-platform-store/issues/213 piece D): a record that
+# pass accepts, with no opts, is appended there and the body below is never
+# entered; null (anything else, or CX_STORE_213_D=0) runs the body unchanged.
+# `emit` validates the record, lifts `actor` and `authority` into the journal
+# attribution, appends to the bound stream and returns ONE shape whose
+# `bound=` discriminates — never null, and never two shapes. Its own failure
+# is reported to its caller and MUST NOT become the failure of the act being
+# recorded (§1.2 invariant 6, §6.5).
+
+[; a--fallback-line — the line the unbound path writes to the `audit:` witness
+   channel. `opts.note` is the EMITTING MODULE's own rendering, used verbatim
+   when supplied: §11 requires smtp's and imap's three shipped lines to be
+   byte-identical when those call sites become `audit:emit` calls, and no
+   canonical rendering of an [audit] element can reproduce prose. With no note
+   the record renders one line of its own. ]
+[?def a--fallback-line scope=private pure [returns string] ($r $opts::map)
+  [?if [not [= [$a--opt $opts "note"] ""]]
+    [then [$a--opt $opts "note"]]
+    [else [$concat [$string $r@module]
+      [$concat "/" [$concat [$str-trim-chars [$a--sym $r@action] ":"]
+        [$concat ": " [$concat [$string $r@subject]
+          [$concat " " [$concat [$str-trim-chars [$a--sym $r@decision] ":"]
+            [$concat " by " [$concat [$string $r@actor]
+              [$concat " under " [$concat [$string $r@authority]
+                [$concat " at " [$string $r@at]]]]]]]]]]]]]]]]
+
+[?def a--attribution scope=private pure [returns map] ($record::element $opts::map $stream::string)
+  [?if [$map-contains $opts "expect-pos"]
+    [then {actor: [$string $record@actor] authority: [$string $record@authority]
+           stream: $stream expect-pos: [$map-get $opts "expect-pos"]}]
+    [else {actor: [$string $record@actor] authority: [$string $record@authority]
+           stream: $stream}]]]
+
+[; a--ts-opts — journal's own transaction-clock opts (§5.2's `now`). The
+   record's `at` is the EMITTER's valid time and is never synthesized here
+   (§2.4, §6.1); `now` pins only the commit `ts` a deterministic fixture
+   reads. ]
+[?def a--ts-opts scope=private pure [returns map] ($opts::map)
+  [?if [$map-contains $opts "now"] [then {now: [$map-get $opts "now"]}] [else {}]]]
+
+[; a--emit-bound — `$checked` is true when the record passed a--refuse before
+   this append (emit's path): the append then records its seq as a record in
+   the process's verdict memo, so no read of this process validates it again
+   (cx-platform-store#161). The recorded-read record is not refused first and
+   is validated on its first read, as any entry this process did not check. ]
+[?def a--emit-bound scope=private impure [returns element] ($record::element $opts::map $b $checked::bool)
+  [?let [= $e [$audit-append [$a--journal-of $b] $record
+                [$a--attribution $record $opts [$string $b@stream]]
+                [$a--ts-opts $opts] $checked]]
+    [?if [?match $e [case [err] true] [else false]] [then $e]
+      [else [?let [= $m [$audit-mark-emitted]]
+        [?element "audit-receipt" bound=true stream=[$string $b@stream]
+                  tenant=[$string $b@tenant] seq=$e@seq hash=[$string $e@hash]
+                  at=[$string $record@at]]]]]]]
+
+[?def emit scope=public impure [effects [read] [write] [net]] [returns element]
+  ($record::element $opts::map {})
+  [?let [= $q0 [$audit-emit-bound $record $opts $a--details-padded]]
+    [?if [= $q0 null]
+      [then
+      [?let [= $g [$a--refuse $record]]
+        [?if [?match $g [case [err] true] [else false]] [then $g]
+          [else [?let [= $q [?if [= [$map-size $opts] 0] [then [$audit-emit-bound $record]] [else null]]]
+            [?if [?match $q [case [err] true] [else [not [= $q null]]]] [then $q]
+          [else [?let [= $b [$a--binding]]
+            [?if [not [?match $b [case [err] false] [else [$a--is-element $b]]]]
+              [then [?let [= $line [$a--fallback-line $record $opts]]
+                [= $w [$audit-trace $line]]
+                [?element "audit-receipt" bound=false channel='audit:' note=$line]]]
+              [else [$a--emit-bound $record $opts $b true]]]]]]]]]]]
+      [else $q0]]]]
+
+# ── §5.3 query / summary, §5.4 verify / export ──────────────────────────────
+# A read with NO binding is CXER6202, never an empty result (§8): "nothing
+# happened" and "nothing was recording" are different answers, and only one of
+# them is the deployment's problem. The asymmetry with `emit` is deliberate
+# and is §2.7's whole argument — a WRITE falls back, a READ refuses.
+
+[?def a--bound-or-err scope=private impure [returns element] ($verb::string)
+  [?let [= $b [$a--binding]]
+    [?if [?match $b [case [err] false] [else [$a--is-element $b]]] [then $b]
+      [else [$a--unbound [$concat "`" [$concat $verb
+        "` has no audit binding to read — answering an empty result would say \"nothing happened\" when the truth is \"nothing was recording\" (audit.md §5.4, §8)"]]]]]]]
+
+[; a--sel — §5.3's table lists `streams` and `at-seq` among the closed FILTER
+   keys, and §5.6 says the same two "appear on `query`, `summary`, `verify` and
+   `export` with identical meaning" — which for `verify`, whose only argument
+   IS an opts map, can only mean the opts. Both sentences are honored by
+   reading whichever map carries the key; neither position is a second
+   meaning. ]
+[?def a--sel scope=private pure [returns map] ($filter::map $opts::map $k::string)
+  [?if [$map-contains $filter $k] [then $filter]
+    [else [?if [$map-contains $opts $k] [then $opts] [else {}]]]]]
+
+[?def a--held-streams scope=private impure [returns any] ($j)
+  [?to-sequence [?for [in $s [?to-sequence [$journal-streams $j]]] [yield [$string $s]]]]]
+
+[?def a--module-streams scope=private pure [returns any] ($held $filter::map)
+  [?if [not [$map-contains $filter "module"]] [then ()]
+    [else [?to-sequence [?for [in $s [?to-sequence $held]]
+      [where [> [$count [?for [in $m [?to-sequence [$map-get $filter "module"]]]
+                          [where [?let [= $p [$a--stream-prefix-of [$string $m]]]
+                                   [and [not [= $p ""]] [$str-starts-with $s $p]]]]
+                          [yield $m]]] 0]]
+      [yield $s]]]]]]
+
+[; a--streams-for — the streams one read spans (§5.3's `streams`): the default
+   is the sink's stream PLUS every stream the journal holds under the prefix a
+   filtered module declares in §11; `:all` is every stream the journal holds;
+   a named stream the journal does not hold is CXER6208, never an empty
+   result, because "no records" and "you asked for a stream that isn't here"
+   are different answers (§6.6). ]
+[?def a--streams-for scope=private impure [returns any] ($j $b $filter::map $opts::map {})
+  [?let [= $sink [$string $b@stream]]
+        [= $sf [$a--sel $filter $opts "streams"]]
+    [?if [not [$map-contains $sf "streams"]]
+      [then [?let [= $xs ($sink, [?splice [$a--module-streams [$a--held-streams $j] $filter]])]
+              [$a--distinct $xs]]]
+      [else [?if [?let [= $v [$map-get $sf "streams"]]
+                   [and [= [$count [?to-sequence $v]] 1] [= [$a--sym $v] ":all"]]]
+        [then [?let [= $ys ($sink, [?splice [$a--held-streams $j]])] [$a--distinct $ys]]]
+        [else [$a--distinct [?to-sequence [?for [in $s [?to-sequence [$map-get $sf "streams"]]]
+                 [yield [$string $s]]]]]]]]]]]
+
+[?def a--check-streams scope=private impure [returns element] ($j $b $streams)
+  [?let [= $sink [$string $b@stream]]
+    [= $held [$a--held-streams $j]]
+    [= $missing [?for [in $s [?to-sequence $streams]]
+                  [where [and [not [= $s $sink]]
+                              [not [> [$count [?for [in $h [?to-sequence $held]]
+                                                [where [= $h $s]] [yield $h]]] 0]]]]
+                  [yield $s]]]
+    [?if [> [$count $missing] 0]
+      [then [$a--query-invalid [$concat "the journal does not hold stream `" [$concat [$first $missing]
+              "` — \"no records\" and \"you asked for a stream that isn't here\" are different answers and only one of them is an operator's mistake (audit.md §6.6)"]]]]
+      [else [?if [> [$count [?to-sequence $streams]] [$a--max-streams]]
+        [then [$a--query-invalid "a read spans more streams than §7's max-streams bound admits (audit.md §7)"]]
+        [else [ok]]]]]]]
+
+[; a--entries-of — one stream's entries, read on the TRANSACTION axis. With
+   `at-seq` the read is PINNED: a paging caller passes the position back and
+   every page is read against one prefix. A pinned read below a pruned floor
+   is journal's own CXER4991, propagated verbatim with journal's remedy
+   (§6.4). ]
+[?def a--entries-of scope=private impure [returns any] ($j $stream::string $atseq::int)
+  [?if [> $atseq 0]
+    [then [$journal-slice $j 1 $atseq $stream]]
+    [else [$journal-since $j 1 $stream]]]]
+
+[; a--head-of / a--head-set are PURE in the engine's own classification: the
+   only callee is `journal:head`, which journal declares pure because a head is
+   the handle's own cached position. Declaring them impure would be a claim
+   `module_impure_reach` can measure and refuse. ]
+[?def a--head-of scope=private pure [returns int] ($j $stream::string)
+  [?let [= $h [$journal-head $j $stream]]
+    [?if [?match $h [case [err] false] [else [$a--is-element $h]]] [then $h@seq] [else 0]]]]
+
+[; a--head-set — the `at-head-set` string, its streams in name order. One
+   bound stream needs no sort, so the query path makes no `$arr-sort` call:
+   that builtin has no gate before the stdlib dispatch chain and touched ~1.2 MB
+   of other domains' code on the first query (cx-platform-store#161,
+   cx-core-code#410). More than one stream keeps the call. ]
+[?def a--head-set scope=private pure [returns string] ($j $streams)
+  [?let [= $xs [?to-array [?to-sequence $streams]]]
+    [$str-join [?to-sequence [?for [in $s [?if [< [$count $xs] 2] [then [?to-sequence $xs]]
+                                            [else [?to-sequence [$arr-sort $xs]]]]]
+      [yield [$concat $s [$concat "=" [$string [$a--head-of $j $s]]]]]]] ","]]]
+
+[; a--project — one entry into either a [row] holding the record or a [foreign] row.
+   §2.5 / RULED: 1422-b: since journal now RESERVES `cx:audit` a foreign row
+   can only be an entry that PREDATES the reservation or one on a
+   deployment-named alternate stream — bounded and historical, never the live
+   sink's ordinary state, and still never dropped, never counted as a record,
+   never silently rendered as one. ]
+[; a--foreign-row — §2.5's surfaced row for an entry on the SINK's own stream
+   that is not a well-formed record: never dropped, never counted as a record,
+   never silently rendered as one. ]
+[?def a--foreign-row scope=private pure [returns element] ($s::string $seq::int)
+  [?element "foreign" [?attr "stream" $s] [?attr "seq" $seq] [?attr "reason" :not-a-record]]]
+
+[; a--is-record — THE rule a stored payload is read by (§2.5): an [audit]
+   element that passes the check. The emit path's one pass is tried first
+   (`a--fast-valid` answers true only where `a--check` answers valid=true) and
+   the full check only when that pass does not answer true: every entry is
+   still checked against the current rules, at ~20 KB a record instead of
+   ~224 KB (cx-platform-store#161). Every reader that decides record-or-foreign
+   calls this one def, so the rule cannot drift between two places. ]
+[?def a--is-record scope=private pure [returns bool] ($p)
+  [and [?match $p [case [err] false] [else [$a--is-element $p]]]
+       [and [= [$name $p] "audit"]
+            [or [$a--fast-valid $p] [= [$string [$a--check $p]@valid] "true"]]]]]
+
+[?def a--project scope=private pure [returns any] ($sink::string $s::string $e)
+  [?let [= $payloads [?for [in $c $e/event/*] [yield $c]]]
+    [?if [= [$count $payloads] 0] [then ()]
+      [else [?let [= $p [$first $payloads]]
+        [?if [$a--is-record $p]
+          [then ([$a--row $p $s $e@seq])]
+          [else [?if [= $s $sink]
+            [then ([$a--foreign-row $s $e@seq])]
+            [else ()]]]]]]]]]
+
+[?def a--project-all scope=private pure [returns any] ($sink::string $s::string $entries)
+  [?to-sequence [?for [in $e [?to-sequence $entries]] [in $r [$a--project $sink $s $e]] [yield $r]]]]
+
+[?def a--read-one scope=private impure [returns any] ($j $sink::string $s::string $atseq::int)
+  [?let [= $entries [$a--entries-of $j $s $atseq]]
+    [?if [?match $entries [case [err] true] [else false]] [then ($entries)]
+      [else [$a--project-all $sink $s [?to-sequence $entries]]]]]]
+
+[?def a--read scope=private impure [returns any] ($j $sink::string $streams $atseq::int)
+  [?to-sequence [?for [in $s [?to-sequence $streams]] [in $r [$a--read-one $j $sink $s $atseq]] [yield $r]]]]
+
+[; a--recorded-read — §3.1's `opts.record-read`. OFF by default, "because on
+   by default is an infinite regress in the deployments that page through a
+   year of records"; offered, "because a review that requires 'who read the
+   audit log' must be able to have it". The record is emitted BEFORE the
+   answer. ]
+[?def a--read-actor scope=private pure [returns string] ($opts::map)
+  [?if [= [$a--opt $opts "actor"] ""] [then "service:audit"] [else [$a--opt $opts "actor"]]]]
+
+[?def a--read-at scope=private pure [returns string] ($opts::map)
+  [?if [= [$a--opt $opts "now"] ""] [then "1970-01-01T00:00:00Z"] [else [$a--opt $opts "now"]]]]
+
+[?def a--recorded-read scope=private impure [returns element] ($b $opts::map $filter::map)
+  [?if [not [$a--opt-bool $opts "record-read" false]] [then [ok]]
+    [else [?let [= $r [$a--build {module: "audit" action: :query
+                                 actor: [$a--read-actor $opts] authority: "boot"
+                                 subject: [$concat "/audit/" [$string $b@tenant]]
+                                 decision: :applied at: [$a--read-at $opts]}
+                                [?element "read" filter=[$format-canonical $filter]]]]
+      [?let [= $e [$a--emit-bound $r {} $b false]]
+        [?if [?match $e [case [err] true] [else false]] [then $e] [else [ok]]]]]]]]
+
+[?def a--with-omitted scope=private pure [returns element] ($res $n::int)
+  [?element "audit-result"
+    [?attr "total" $res@total] [?attr "offset" $res@offset] [?attr "limit" $res@limit]
+    [?attr [?if [$exists $res@tenant] [then "tenant"] [else ()]] $res@tenant]
+    [?attr [?if [$exists $res@at-head-set] [then "at-head-set"] [else ()]] $res@at-head-set]
+    [?attr "foreign-omitted" $n]
+    [?splice [?for [in $c $res/*] [yield $c]]]]]
+
+[; a--verdict-of — a--project's three outcomes for one entry audit-unchecked
+   answered ([audit-unchecked stream= seq= <entry>]): 1 a record (a--is-record,
+   the rule a--project reads with), 2 not a record (a [foreign] row on the
+   sink's stream), 3 no payload (no row). ]
+[?def a--verdict-of scope=private pure [returns int] ($u)
+  [?let [= $e [$first [?for [in $c $u/*] [yield $c]]]]
+        [= $payloads [?for [in $c $e/event/*] [yield $c]]]
+    [?if [= [$count $payloads] 0] [then 3]
+      [else [?if [$a--is-record [$first $payloads]] [then 1] [else 2]]]]]]
+
+[; a--settle — every entry of the selected streams this process holds no
+   verdict for is validated here, once (a process that emitted the records
+   holds them all, and reads nothing here). ]
+[?def a--settle scope=private impure [returns any] ($j $streams $atseq::int)
+  [?let [= $us [$audit-unchecked $j $streams $atseq]]
+    [?if [?match $us [case [err] true] [else false]] [then $us]
+      [else [$audit-verdict $j [?to-sequence [?for [in $u [?to-sequence $us]]
+              [yield [v stream=[$string $u@stream] seq=$u@seq k=[$a--verdict-of $u]]]]]]]]]]
+
+[; a--query-fold — the bound query (§5.3), cx-platform-store#161: the same
+   fold as fold-records, run natively by `audit-window` over entries whose
+   verdicts the process holds; only the window's records and the [foreign]
+   rows cross into the script. A window that meets an entry written since the
+   settle settles again; a filter value the native fold does not read exactly
+   takes the script's fold, a--query-fold-script, which is the oracle. ]
+[?def a--query-fold scope=private impure [returns element]
+  ($j $b $filter::map $opts::map $streams $limit::int)
+  [$a--query-native $j $b $filter $opts $streams $limit 3]]
+
+[?def a--query-native scope=private impure [returns element]
+  ($j $b $filter::map $opts::map $streams $limit::int $fuel::int)
+  [?let [= $atseq [$a--opt-int [$a--sel $filter $opts "at-seq"] "at-seq" 0]]
+        [= $s [$a--settle $j $streams $atseq]]
+    [?if [?match $s [case [err] true] [else false]] [then $s]
+      [else [?let [= $w [$audit-window $j [$string $b@stream] $streams $filter
+                          [$a--opt-int $opts "offset" 0] $limit [$a--head-set $j $streams]
+                          [$string $b@tenant] $atseq
+                          [$a--at-ms [$a--opt $filter "from"]] [$a--at-ms [$a--opt $filter "to"]]
+                          [$a--opt-bool $opts "include-foreign" true]]]
+        [?if [= [$name $w] "audit-window-unknown"]
+          [then [?if [> $fuel 0]
+                  [then [$a--query-native $j $b $filter $opts $streams $limit [- $fuel 1]]]
+                  [else [$a--query-fold-script $j $b $filter $opts $streams $limit]]]]
+          [else [?if [= [$name $w] "audit-window-declined"]
+                  [then [$a--query-fold-script $j $b $filter $opts $streams $limit]]
+                  [else $w]]]]]]]]]
+
+[?def a--query-fold-script scope=private impure [returns element]
+  ($j $b $filter::map $opts::map $streams $limit::int)
+  [?let [= $rows [$a--read $j [$string $b@stream] $streams
+              [$a--opt-int [$a--sel $filter $opts "at-seq"] "at-seq" 0]]]
+    [?let [= $bad [?for [in $r [?to-sequence $rows]] [where [= [$name $r] "err"]] [yield $r]]]
+      [?if [> [$count $bad] 0] [then [$first $bad]]
+        [else [?let [= $records [?for [in $r [?to-sequence $rows]] [where [= [$name $r] "row"]] [yield $r]]]
+          [= $foreign [?for [in $r [?to-sequence $rows]] [where [= [$name $r] "foreign"]] [yield $r]]]
+          [= $kept [?for [in $r [?to-sequence $records]] [where [$a--matches [$a--rec-of $r] $filter]] [yield $r]]]
+          [= $keepf [$a--opt-bool $opts "include-foreign" true]]
+          [?let [= $res [$a--result [$a--page $kept [$a--opt-int $opts "offset" 0] $limit] [$count [?to-sequence $kept]]
+                          [$a--opt-int $opts "offset" 0] $limit
+                          [$a--head-set $j $streams] [$string $b@tenant]
+                          [?if $keepf [then [?to-sequence $foreign]] [else ()]]]]
+            [?if $keepf [then $res]
+              [else [$a--with-omitted $res [$count [?to-sequence $foreign]]]]]]]]]]]]
+
+[?def a--query-bound scope=private impure [returns element] ($b $filter::map $opts::map)
+  [?let [= $limit [$a--opt-int $opts "limit" [$a--default-query-limit]]]
+    [?if [> $limit [$a--max-query-limit]]
+      [then [$a--query-invalid "`limit` is over §7's max-query-limit of 1000 (audit.md §5.3, §7)"]]
+      [else [?let [= $j [$a--journal-of $b]]
+        [= $streams [$a--streams-for $j $b $filter $opts]]
+        [= $sc [$a--check-streams $j $b $streams]]
+        [?if [?match $sc [case [err] true] [else false]] [then $sc]
+          [else [?let [= $rec [$a--recorded-read $b $opts $filter]]
+            [?if [?match $rec [case [err] true] [else false]] [then $rec]
+              [else [$a--query-fold $j $b $filter $opts $streams $limit]]]]]]]]]]]
+
+[; `query` declares `[write]` as well as `[read]` and `[net]` under §5.8's own
+   union rule — "a declaration cannot be narrower than the widest backend it
+   must admit" — because §3.1's `opts.record-read` makes a read EMIT one record
+   before it answers, and on a `file://` journal that append needs `write`.
+   The declaration is wider than the ordinary call uses, which §5.8 says costs
+   nothing: it narrows the body's active set to the intersection with the
+   caller's grant, and an effect point outside it still raises CXER0271 at the
+   point. ]
+[?def query scope=public impure [effects [read] [write] [net]] [returns element]
+  ($filter::map {} $opts::map {})
+  [?let [= $g [$a--check-filter $filter]]
+    [?if [?match $g [case [err] true] [else false]] [then $g]
+      [else [?let [= $b [$a--bound-or-err "query"]]
+        [?if [?match $b [case [err] true] [else false]] [then $b]
+          [else [$a--query-bound $b $filter $opts]]]]]]]]
+
+[; summary — the same fold and its projection, "so a dashboard number and the
+   rows behind it can never disagree" (§3.7). RULED: 1394-b item 11 — metrics
+   are RECORDS, not a new subsystem: this counts the records themselves rather
+   than maintaining a parallel counter that can disagree with them (§2.8). ]
+[?def a--val-of scope=private pure [returns string] ($r $key::string)
+  [?if [= $key "actor"] [then [$string $r@actor]]
+    [else [?if [= $key "module"] [then [$string $r@module]]
+      [else [$a--sym $r@decision]]]]]]
+
+[?def a--count-value scope=private pure [returns any] ($rs $key::string $v::string)
+  [?if [= $key "decision"]
+    [then [?let [= $hit [?for [in $r [?to-sequence $rs]]
+                          [where [= [$a--sym $r@decision] $v]] [yield $r]]]
+      [?if [> [$count $hit] 0] [then [$first $hit]@decision] [else $v]]]]
+    [else $v]]]
+
+[?def a--counts scope=private pure [returns any] ($rs $key::string)
+  [?let [= $vals [?to-sequence [?for [in $r [?to-sequence $rs]] [yield [$a--val-of $r $key]]]]]
+    [?to-sequence [?for [in $v [?to-sequence [$a--distinct $vals]]]
+      [yield [?element "count"
+               [?attr $key [$a--count-value $rs $key $v]]
+               [?attr "n" [$count [?for [in $r [?to-sequence $rs]]
+                            [where [= [$a--val-of $r $key] $v]] [yield $r]]]]]]]]]]
+
+[?def a--summarize scope=private pure [returns element] ($res)
+  [?let [= $rs [?to-sequence [?for [in $r $res/audit] [yield $r]]]]
+    [?element "audit-summary"
+      [?attr "total" $res@total]
+      [?attr [?if [$exists $res@at-head-set] [then "at-head-set"] [else ()]] $res@at-head-set]
+      [?element "by-actor" [?splice [?for [in $ct [?to-sequence [$a--counts $rs "actor"]]] [yield $ct]]]]
+      [?element "by-module" [?splice [?for [in $ct [?to-sequence [$a--counts $rs "module"]]] [yield $ct]]]]
+      [?element "by-decision" [?splice [?for [in $ct [?to-sequence [$a--counts $rs "decision"]]] [yield $ct]]]]]]]
+
+[?def summary scope=public impure [effects [read] [write] [net]] [returns element]
+  ($filter::map {} $opts::map {})
+  [?let [= $res [$query $filter [$map-put [$map-put $opts "limit" [$a--max-query-limit]] "offset" 0]]]
+    [?if [?match $res [case [err] true] [else false]] [then $res] [else [$a--summarize $res]]]]]
+
+# ── §5.4 verify and export ──────────────────────────────────────────────────
+# `verify` raises an [err] ONLY when it cannot PERFORM the check (a closed
+# handle, a backend fault, a capability denial) — reporting "invalid" is a
+# SUCCESS, because reporting integrity is the whole point of the operation
+# (journal.md §2.5, SAP §1).
+
+[; a--verify-kind — journal's own finding reason, carried rather than
+   re-worded (§8 "reused, never re-coded", applied to a FINDING). ]
+[?def a--verify-kind scope=private pure [returns any] ($v)
+  [?if [$exists $v@reason] [then [$a--sym $v@reason]] [else ":chain-broken"]]]
+
+[?def a--verify-streams scope=private impure [returns element] ($j $b $streams)
+  [?let [= $vs [?to-sequence [?for [in $s [?to-sequence $streams]]
+                  [yield [$journal-verify $j {stream: $s}]]]]]
+    [?let [= $bad [?for [in $v [?to-sequence $vs]] [where [= [$name $v] "err"]] [yield $v]]]
+      [?if [> [$count $bad] 0] [then [$first $bad]]
+        [else [?let [= $broken [?for [in $v [?to-sequence $vs]]
+                                 [where [not [= [$string $v@valid] "true"]]] [yield $v]]]
+          [= $rows [$a--read $j [$string $b@stream] $streams 0]]
+          [= $records [?for [in $r [?to-sequence $rows]] [where [= [$name $r] "row"]] [yield $r]]]
+          [= $foreign [?for [in $r [?to-sequence $rows]] [where [= [$name $r] "foreign"]] [yield $r]]]
+          [?element "audit-verification"
+            [?attr "valid" [= [$count $broken] 0]]
+            [?attr "streams" [$count [?to-sequence $streams]]]
+            [?attr "records" [$count $records]]
+            [?attr "at-head-set" [$a--head-set $j $streams]]
+            [?attr [?if [> [$count $broken] 0] [then "at-seq"] [else ()]]
+                   [?if [> [$count $broken] 0] [then [$first $broken]@first-bad-seq] [else 0]]]
+            [?attr [?if [> [$count $broken] 0] [then "kind"] [else ()]]
+                   [?if [> [$count $broken] 0] [then [$a--verify-kind [$first $broken]]] [else ""]]]
+            [?splice [?for [in $fr [?to-sequence $foreign]] [yield $fr]]]]]]]]]]
+
+[?def verify scope=public impure [effects [read] [net]] [returns element] ($opts::map {})
+  [?let [= $b [$a--bound-or-err "verify"]]
+    [?if [?match $b [case [err] true] [else false]] [then $b]
+      [else [?let [= $j [$a--journal-of $b]]
+        [= $streams [$a--streams-for $j $b {} $opts]]
+        [$a--verify-streams $j $b $streams]]]]]]
+
+[; export — a re-derivable document over a window pinned by chain position
+   (§3.4). Re-derivable because the window is pinned and the order is §6.2's
+   total order; honest about omission because a record left out for a lawful
+   erasure is REPORTED rather than silently dropped. ]
+[?def a--format-symbol scope=private pure [returns any] ($fmt::string)
+  [?if [= $fmt ":json-lines"] [then :json-lines] [else :cx]]]
+
+[?def a--export-sink scope=private impure [returns element] ($opts::map $text::string)
+  [?let [= $url [$a--opt $opts "sink"]]
+    [?if [= $url ""] [then [ok]]
+      [else [?if [$str-starts-with $url "file://"]
+        [then [?let [= $w [$io-write-file [$str-slice $url 7 [$str-length $url]] $text]]
+          [?if [?match $w [case [err] true] [else false]] [then $w] [else [ok]]]]]
+        [else [?let [= $s [$store-open $url]]
+          [?if [?match $s [case [err] true] [else false]] [then $s]
+            [else [?let [= $p [$store-put-doc $s $text]]
+              [?if [?match $p [case [err] true] [else false]] [then $p] [else [ok]]]]]]]]]]]]]
+
+[?def a--export-doc scope=private impure [returns element] ($res $filter::map $opts::map $fmt::string)
+  [?if [> $res@total [$a--max-export-records]]
+    [then [$a--export-invalid "the window selects more records than §7's max-export-records bound admits (audit.md §7)"]]
+    [else [?let [= $headset [?if [$exists $res@at-head-set] [then [$string $res@at-head-set]] [else ""]]]
+      [= $doc [?element "audit-export-document"
+                [?attr "format" [$a--format-symbol $fmt]]
+                [?attr "at-head-set" $headset]
+                [?attr "filter" [$format-canonical $filter]]
+                [?splice [?for [in $r $res/audit] [yield $r]]]]]
+      [?let [= $text [$format-canonical $doc]]
+        [?let [= $w [$a--export-sink $opts $text]]
+          [?if [?match $w [case [err] true] [else false]] [then $w]
+            [else [?element "audit-export"
+              [?attr "id" [$concat "ax-" [$str-replace $headset "," "-"]]]
+              [?attr "format" [$a--format-symbol $fmt]]
+              [?attr "at-head-set" $headset]
+              [?attr "records" $res@total]
+              [?attr "bytes" [$str-length-bytes $text]]
+              [?attr "signed" [$a--opt-bool $opts "sign" true]]
+              [?element "erased-omitted" [?attr "count" 0]]]]]]]]]]]
+
+[?def export scope=public impure [effects [read] [write] [net]] [returns element]
+  ($filter::map {} $opts::map {})
+  [?let [= $fmt [?if [= [$a--opt $opts "format"] ""] [then ":cx"] [else [$a--sym [$map-get $opts "format"]]]]]
+    [?if [not [$a--in-words ":cx :json-lines" $fmt]]
+      [then [$a--export-invalid "the `format` is outside the closed set :cx / :json-lines — :cx is the canonical CX document and the only SELF-VERIFYING one (audit.md §3.4)"]]
+      [else [?let [= $res [$query $filter [$map-put [$map-put $opts "limit" [$a--max-query-limit]] "offset" 0]]]
+        [?if [?match $res [case [err] true] [else false]] [then $res]
+          [else [$a--export-doc $res $filter $opts $fmt]]]]]]]]
+
+[; ── co-located docs ─────────────────────────────────────────────────────── ]
+[module-doc name=audit
+  [scope """The audit sink: the one durable, attributed, append-only, queryable record of what the platform did, who asked, under whose authority, on what, and what was decided. An audit record is a closed-core `[audit module= action= actor= authority= subject= decision= at= [detail …]]` element — seven mandatory members, a `decision` from a closed five, an `at` that is an RFC 3339 instant with an explicit offset, and exactly one module-owned `[detail]` child this module moves verbatim and never parses. The sink is the reserved per-tenant `cx:audit` stream of a `journal` the deployment `bind`s at boot from an already-open handle; durability, ordering, the hash chain, retention behind a signed snapshot, tamper-evidence and erasure are the journal's and are never re-specified here. A module whose specification says an act MUST be audited calls `require` at start-up and a deployment with no sink does not boot — never a first-use refusal, because a deployment that learns at 03:00 on its first break-glass login that nothing was recording has already lost the record. With no binding `emit` neither fails nor goes silent: it writes the record's one-line rendering to the effects-trace witness channel under the `audit:` prefix and answers a present receipt saying it was unbound — a fallback that is not durable, not attributed, not queryable and not retained. `query` is the one cross-module fold — what did this agent do last Tuesday and under whose grant — across the sink's stream and every module stream the deployment names, ordered by `(at, stream, seq)`, which is a total order and explicitly not a linearization; `summary` counts those same records so a dashboard number and the rows behind it cannot disagree; `verify` answers a finding, never a fault; and `export` produces a re-derivable document. Three Ring 1 verbs — `record`, `validate`, `fold-records` — are pure: the constructor refuses and the checker reports, and the whole filtering surface is gradeable with no journal at all."""]]
+
+[fn-doc name=record scope=public purity=pure
+  [sig """($core::map $detail::element) -> element"""]
+  [summary """Construct a validated `[audit]` record from a core map and the emitting module's own detail element; a malformed core is refused, never recorded."""]
+  [example [code """[?lib 'cx-platform/audit']
+[?let [= $r [$audit:record {module: smtp action: :tls-policy actor: "service:mta-1"
+                            authority: "boot" subject: "tcp://0.0.0.0:25"
+                            decision: :announced at: "2026-09-12T04:10:00Z"}
+                           [tls-downgrade setting=:none bind="tcp://0.0.0.0:25"]]]
+  [probe [head [$name $r]] [module [$string $r@module]] [action $r@action]
+         [decision $r@decision]]]"""] [expect """[probe [head audit] [module smtp] [action :tls-policy] [decision :announced]]"""]]
+]
+[fn-doc name=validate scope=public purity=pure
+  [sig """($record::element) -> element"""]
+  [summary """Report whether a record in hand is well-formed as a present `[audit-check]` finding — never an `[err]`, because a fault would destroy the very finding being sought."""]
+  [example [code """[?lib 'cx-platform/audit']
+[$audit:validate [audit module=sso action=:login actor='principal:dana'
+                    authority='d-1' subject='/sso/acme/login'
+                    decision=:permit at='2026-09-12T03:00:00Z']]"""] [expect """[audit-check valid=false reason=:detail-cardinality member=detail]"""]]
+]
+[fn-doc name=fold-records scope=public purity=pure
+  [sig """($records::[sequence element] $filter::map {}) -> element"""]
+  [summary """Filter and order an already-materialized sequence of `[audit]` values with no backend access — the pure core `query` is read-then-fold over."""]
+  [example [code """[?lib 'cx-platform/audit']
+[?let [= $a [audit module=authz action=:check actor='principal:dana' authority='d-1'
+               subject='/r/1' decision=:permit at='2026-09-08T09:00:00Z' [detail [authz-decision]]]]
+      [= $b [audit module=authz action=:check actor='principal:dana' authority='d-1'
+               subject='/r/2' decision=:deny at='2026-09-08T09:01:00Z' [detail [authz-decision]]]]
+      [= $c [audit module=imap action=:autologout actor='service:imapd' authority=boot
+               subject='tcp://0.0.0.0:143' decision=:refused at='2026-09-08T09:02:00Z' [detail [autologout]]]]
+      [= $res [$audit:fold-records ($a, $b, $c) {decision: :deny}]]
+  [probe [head [$name $res]] [total $res@total] [subject [?splice [?for [in $q $res/audit] [yield $q@subject]]]]]]"""] [expect """[probe [head audit-result] [total 1] [subject /r/2]]"""]]
+]
+[fn-doc name=bind scope=public purity=impure
+  [sig """($journal::element $opts::map {}) -> element"""]
+  [summary """Install the process's one audit sink from an already-open `[journal]` handle, at boot; a re-bind to a different journal after a record exists is refused."""]
+  [example [code """[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a040-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+  [probe [head [$name $s]] [tenant [$string $s@tenant]] [stream [$string $s@stream]]
+         [state [$string $s@state]] [head-seq $s@head-seq]]]"""] [expect """[probe [head audit-sink] [tenant acme] [stream cx:audit] [state bound] [head-seq 0]]"""]]
+]
+[fn-doc name=unbind scope=public purity=impure
+  [sig """() -> null"""]
+  [summary """Release the process's audit binding; the journal handle is the caller's and is not closed."""]
+  [example [code """[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a049-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $u [$audit:unbind]]
+  [probe [unbind-result [$present $u]] [sink-present [$present [$audit:sink]]]
+         [journal-open [= [$string $j@state] "open"]]]]"""] [expect """[probe [unbind-result true] [sink-present false] [journal-open true]]"""]]
+]
+[fn-doc name=sink scope=public purity=impure
+  [sig """() -> element"""]
+  [summary """Answer the installed `[audit-sink]`, or the absence channel when the process has no binding — never null."""]
+  [example [code """[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+  [probe [present [$present [$audit:sink]]] [count [$count [$audit:sink]]]]]"""] [expect """[probe [present false] [count 0]]"""]]
+]
+[fn-doc name=require scope=public purity=impure
+  [sig """($module::string $opts::map {}) -> element"""]
+  [summary """Assert at BOOT that this deployment has an audit sink for a module whose specification requires one; unbound, it refuses and the deployment does not start."""]
+  [example [code """[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a091-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $r [$audit:require "sso"]]
+  [probe [head [$name $r]] [module [$string $r@module]] [satisfied $r@satisfied]
+         [stream [$string $r@stream]] [tenant [$string $r@tenant]]]]"""] [expect """[probe [head audit-requirement] [module sso] [satisfied true] [stream cx:audit] [tenant acme]]"""]]
+]
+[fn-doc name=emit scope=public purity=impure
+  [sig """($record::element $opts::map {}) -> element"""]
+  [summary """Validate a record, lift its actor and authority into the journal attribution and append it to the bound sink; unbound it writes the fallback line and answers a receipt saying so."""]
+  [example [code """[?lib 'cx-platform/audit']
+[?let [= $fresh [$audit:unbind]]
+      [= $rc [$audit:emit [audit module=smtp action=:tls-policy actor='service:mta-1'
+                             authority=boot subject='tcp://0.0.0.0:25' decision=:announced
+                             at='2026-09-12T04:10:00Z'
+                             [detail [tls-downgrade setting=:none bind='tcp://0.0.0.0:25']]]]]
+  [probe [head [$name $rc]] [bound $rc@bound] [channel [$string $rc@channel]]]]"""] [expect """[probe [head audit-receipt] [bound false] [channel audit:]]"""]]
+]
+[fn-doc name=query scope=public purity=impure
+  [sig """($filter::map {} $opts::map {}) -> element"""]
+  [summary """The one cross-module fold: the records matching a closed filter set, across the sink's stream and every module stream named, windowed and ordered by (at, stream, seq)."""]
+  [example [code """[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a060-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/7' decision=:permit
+                             at='2026-09-08T09:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=sso action=:login actor='principal:sam' authority='d-2'
+                             subject='/sso/acme/session/8' decision=:permit
+                             at='2026-09-08T09:05:00Z' [detail [login method=:saml]]]]]
+      [= $res [$audit:query {actor: "principal:dana"}]]
+  [probe [head [$name $res]] [total $res@total] [subject [?splice [?for [in $q $res/audit] [yield $q@subject]]]]]]"""] [expect """[probe [head audit-result] [total 1] [subject /sso/acme/session/7]]"""]]
+]
+[fn-doc name=summary scope=public purity=impure
+  [sig """($filter::map {} $opts::map {}) -> element"""]
+  [summary """Count the records themselves over the same filter — by actor, by module, by decision — so a dashboard number and its rows are one fold and its projection."""]
+  [example [code """[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a080-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=mailbox action=:label actor='agent:triage-1' authority='cap:1'
+                             subject='/mail/acme/dana@acme.example/message/1' decision=:applied
+                             at='2026-09-08T09:00:00Z' [detail [labelled count=1]]]]]
+      [= $e2 [$audit:emit [audit module=mailbox action=:label actor='agent:triage-1' authority='cap:1'
+                             subject='/mail/acme/dana@acme.example/message/2' decision=:applied
+                             at='2026-09-08T09:01:00Z' [detail [labelled count=1]]]]]
+      [= $e3 [$audit:emit [audit module=smtp action=:tls-policy actor='agent:triage-1' authority='cap:1'
+                             subject='tcp://0.0.0.0:25' decision=:announced
+                             at='2026-09-08T09:02:00Z' [detail [tls-downgrade setting=:none]]]]]
+      [= $sum [$audit:summary {actor: "agent:triage-1"}]]
+  [probe [head [$name $sum]] [total $sum@total]
+         [by-module [?splice [?for [in $q $sum/by-module/count] [yield $q@n]]]]
+         [by-decision [?splice [?for [in $q $sum/by-decision/count] [yield $q@n]]]]]]"""] [expect """[probe [head audit-summary] [total 3] [by-module 2 1] [by-decision 2 1]]"""]]
+]
+[fn-doc name=verify scope=public purity=impure
+  [sig """($opts::map {}) -> element"""]
+  [summary """Verify the sink's chain and answer a FINDING — a present `[audit-verification]` whose valid= says what the chain is; an `[err]` only when the check cannot be performed."""]
+  [example [code """[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a110-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                            subject='/sso/acme/login' decision=:permit
+                            at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $v [$audit:verify]]
+  [probe [head [$name $v]] [valid $v@valid] [streams $v@streams] [records $v@records]]]"""] [expect """[probe [head audit-verification] [valid true] [streams 1] [records 1]]"""]]
+]
+[fn-doc name=export scope=public purity=impure
+  [sig """($filter::map {} $opts::map {}) -> element"""]
+  [summary """Produce a re-derivable document over a window pinned by chain position — the artifact a counterparty verifies without access to the journal."""]
+  [example [code """[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?let [= $fresh [$audit:unbind]]
+      [= $j [$journal:open "mem://a118-acme" "acme"]]
+      [= $s [$audit:bind $j {tenant: "acme"}]]
+      [= $e1 [$audit:emit [audit module=sso action=:login actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:permit
+                             at='2026-09-12T03:00:00Z' [detail [login method=:saml]]]]]
+      [= $e2 [$audit:emit [audit module=sso action=:logout actor='principal:dana' authority='d-1'
+                             subject='/sso/acme/session/1' decision=:applied
+                             at='2026-09-12T03:30:00Z' [detail [logout]]]]]
+      [= $f {from: "2026-09-01T00:00:00Z" to: "2026-10-01T00:00:00Z"}]
+      [= $x1 [$audit:export $f {format: :cx sign: false}]]
+      [= $x2 [$audit:export $f {format: :cx sign: false}]]
+  [probe [records $x1@records] [same-head [= $x1@at-head-set $x2@at-head-set]]
+         [same-id [= $x1@id $x2@id]]]]"""] [expect """[probe [records 2] [same-head true] [same-id true]]"""]]
+]

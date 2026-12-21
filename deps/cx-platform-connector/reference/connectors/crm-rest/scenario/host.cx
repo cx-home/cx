@@ -1,0 +1,32 @@
+# reference/connectors/crm-rest/scenario/host.cx XAPDOC STORE PORT TENANT — THE
+# DEPLOYMENT HOST as a process of its own (distribution spec §6.3; RULED:
+# KIT-4, KIT4-2, KIT4-3, SEC-1).
+#
+# It boots the INSTALLED deployment document for ONE tenant — one host per
+# tenant (KIT4-2) — and serves it on 127.0.0.1:PORT until it is stopped. The
+# boot is the host's, not this file's: it acquires crm-rest@1.0.0 from
+# CX_REGISTRY and verifies it, composes, binds the audit sink on the
+# deployment's own journal, opens the keystore in the SERVED profile, and opens
+# every `[connector]` row for this tenant — so an unbound credential or a
+# raised bound refuses HERE, at boot, with every refusal listed (KIT4-3), and
+# the socket never binds. This file only names the listener and the store the
+# host requires, and prints a refused boot as one stable line — the deployment,
+# the tenant, and each refusal's feature and code (README §5.2) — and exits
+# 1, a refused boot being a failed one.
+[?lib 'cx-platform/xap'   as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/format'  as=format]
+[?let [= $argv [$env:argv]]
+      [= $x [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//xap"]]]
+      [= $s [$store:open [$concat "file://" [$nth $argv 3]]]]
+      [= $rt [$xap:host $x {url: [$concat "http://127.0.0.1:" [$nth $argv 4]] store: $s tenant: [$nth $argv 5]}]]
+  [?match $rt
+    [case [err]
+      [?do [$env:write-line
+             [$format:canonical
+               [boot deployment=[$string $x@name] tenant=[$nth $argv 5] refused=[$string $rt@code]
+                 [?splice [?for [in $r $rt/refusal] [yield [refusal feature=[$string $r@feature] code=[$string $r@code]]]]]]]]
+           [$env:exit 1]]]
+    [else [boot deployment=[$string $x@name] tenant=[$nth $argv 5] answered=[$name $rt]]]]]

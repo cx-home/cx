@@ -1,0 +1,4 @@
+written by pyarrow 26.0.1 on python 3.14.6 (box-1, queue-a37-w2-ar-pq89.cx) for cx-core-data#89
+pq.write_table(..., compression=NONE); pyarrow stores the ARROW:schema, so an Arrow reader restores large_string / large_binary
+large_utf8_pyarrow.parquet: 974 bytes sha256 570d8224985b8fa12106760e62e727e631f8679e3d23f6bad0030725262f86da schema ['large_string', 'large_binary', 'int64'] rows {'name': ['ann', 'bo', None, 'cé', ''], 'blob': [b'\x00\x01', b'', None, b'xyz', b'\xff'], 'n': [1, 2, 3, 4, 5]}
+large_utf8_pyarrow_twin.parquet: 974 bytes sha256 19af4da54f966cffd334033f2cce6d6b743539969b479656ada0d3fc232edd51 schema ['string', 'binary', 'int64'] rows {'name': ['ann', 'bo', None, 'cé', ''], 'blob': [b'\x00\x01', b'', None, b'xyz', b'\xff'], 'n': [1, 2, 3, 4, 5]}

@@ -1,0 +1,38 @@
+[; scheduled-batch/job.flow.cx — THE JOB: the daily sales report. Declared by job.decl.cx (flow.md
+   §4.27) and STARTED by the cron binding in runner.cx
+   (`cx flow serve`: [on kind=schedule cron=:todo], flow.md §4.24), which delivers the
+   occurrence it serves as the run's one argument (cx-platform-flow#25). The run id is the content
+   address over (this document, the binder, the nonce = the cron occurrence instant), so one
+   occurrence is one run however often the runner ticks or is restarted.
+
+     day          the business day, worked out once from the occurrence and recorded
+     open         [job-started] announced on `batch.events`; its compensation announces [job-failed]
+     sales        the pipeline (pipeline.flow.cx, pinned by address) for each source: the sales
+     catalog        export (CSV), the catalog (sqlite) and the FX rates (REST); a failure in any
+     rates          fails the day — a report is never made of two sources
+     join         JOIN: sales × catalog × rates, per category, in EUR
+     report       the report as a PDF (cx-stdlib/pdf), its octets put in the store
+     mail         THE PIVOT: the PDF attached and mailed to finance through the report-mail SINK
+                  (kind=smtp, TLS, the login a secrets handle)
+     provenance   the record of the day: every input and every output by content address, the
+                  documents that ran by address, the actor and the authority; [job-finished] ]
+[flow name="daily-sales-report"
+  [args [occurrence::string]]
+  [step name="day"
+        [do 'batch/day' [occurrence $args/occurrence]]]
+  [step name="open" needs="day"
+        [do 'batch/open' [run $steps/day/result/day/@run]]]
+  [step name="sales" needs="day open" flow=:todo
+        [args [source "sales"] [run $steps/day/result/day/@run]]]
+  [step name="catalog" needs="day open" flow=:todo
+        [args [source "catalog"] [run $steps/day/result/day/@run]]]
+  [step name="rates" needs="day open" flow=:todo
+        [args [source "rates"] [run $steps/day/result/day/@run]]]
+  [step name="join" needs="day sales catalog rates"
+        [do 'batch/join' [run $steps/day/result/day/@run]]]
+  [step name="report" needs="day join"
+        [do 'batch/report' [run $steps/day/result/day/@run] [joined $steps/join/result/joined/@address]]]
+  [step name="mail" needs="day report" pivot=true
+        [do 'batch/mail' [run $steps/day/result/day/@run] [pdf $steps/report/result/report/@address]]]
+  [step name="provenance" needs="day mail"
+        [do 'batch/provenance' [run $steps/day/result/day/@run]]]]

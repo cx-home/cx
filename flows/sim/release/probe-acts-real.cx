@@ -1,0 +1,72 @@
+# flows/sim/release/probe-acts-real.cx — case F-acts-real of cases.cxd (https://github.com/cx-home/cx-private/issues/2126).
+# Until this case every release act was run for REAL only at a cut: dryflow and the other cases read an act's dry branch or a
+# simulated result. So release-package's real branch — [step … r=<element>], refused by every cx (CXER0100, code.md
+# §6.4.1) — first ran at the v0.18.0 cut and failed it before the pivot. Here every act's REAL branch runs offline as the
+# flow calls it ([?lib './flows/ci-acts.cx'], mode='real', --from-bump), in a scratch git root with a FIXTURE annotated
+# tag v9.9.9 (never a release), origin = a scratch bare repo, fakes on PATH (gh records its calls and 'release view' fails
+# until a create; devbox runs what follows --; make records; npm 'run package' writes a .vsix) and stubs for
+# scripts/r22_profile_gate.cx, scripts/public_snapshot.cx and scripts/release_asset_links_gate.cx. Nothing leaves the
+# machine. One fact per run: [<case> rec=<the act's record name>], rec=failed (a structured ci/release-* refusal) or
+# rec=eval-error (cx refused to evaluate the act).
+# GREEN: package [packaged] with no linux and with the prebuilt linux set the cut takes, a bad set refused, push [pushed] to
+# the bare origin, public-snapshot, gh-release, public-release, packages, org-page and vscode for --publish=no and yes.
+# RED on 3b81a1079a: package rec=eval-error in every package run. Scratch dirs under /tmp, left for the OS.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def j scope=private pure [returns string] ($ps) [$strings:join $ps '']]
+[?const GH "#!/bin/sh\necho \"$*\" >> \"$GH_STATE/log\"\ncase \"$1 $2\" in\n\"release view\") [ -f \"$GH_STATE/created\" ] || exit 1; case \"$*\" in *--json*) cat \"$GH_STATE/assets\";; esac; exit 0;;\n\"release create\"|\"release upload\") touch \"$GH_STATE/created\"; for a in \"$@\"; do [ -f \"$a\" ] && basename \"$a\" >> \"$GH_STATE/assets\"; done; exit 0;;\nesac\nexit 0\n"]
+[?const DEVBOX "#!/bin/sh\nwhile [ $# -gt 0 ] && [ \"$1\" != \"--\" ]; do shift; done; shift; exec \"$@\"\n"]
+[?const MAKE "#!/bin/sh\necho \"make $*\" >> \"$GH_STATE/make.log\"; exit 0\n"]
+[?const NPM "#!/bin/sh\ncase \"$*\" in *package*) echo vsix > cx-language-9.9.9.vsix;; esac; exit 0\n"]
+[?const R22SH "#!/bin/sh\nwhile [ $# -gt 0 ]; do case \"$1\" in collect-platform-files|tar-platform|stage-profiles|profile-gate|vcx-target) break;; esac; shift; done\nfn=$1; shift\ncase \"$fn\" in\ncollect-platform-files) mkdir -p \"$1\" && echo bin > \"$1/cx\";;\ntar-platform) mkdir -p \"$2\" && tar czf \"$2/cx-$3.tar.gz\" -C \"$1\" .;;\nstage-profiles) tar czf \"$1/cx-cli-$2.tar.gz\" VERSION;;\nprofile-gate) echo \"R2.2 ok\";;\nvcx-target) echo \"$PWD/deps/cx-core-code/vcx/target\";;\n*) echo \"r22 stub: no such function\" >&2; exit 2;;\nesac\n"]
+[?const R22CX "[?lib 'cx-stdlib/env' as=env]\n[?lib 'cx-stdlib/io' as=io]\n[?lib 'cx-stdlib/process' as=process]\n[?let [= $r [$process:run [?to-sequence [?concat ('sh', 'scripts/r22stub.sh') [$env:argv]]] timeout-ms=60000]]\n      [= $_ [$io:write-line [$env:stdout] [$string $r@stdout]]]\n  [?if [= [$string $r@exit-code] '0'] [then [$env:exit 0]] [else [$env:exit 1]]]]\n"]
+[?const OKCX "[?lib 'cx-stdlib/env' as=env]\n[?lib 'cx-stdlib/io' as=io]\n[?let [= $_ [$io:write-line [$env:stdout] 'stub: published']] [$env:exit 0]]\n"]
+[?const SETUP "set -e\ncd \"$1\"\nmkdir -p flows scripts fakebin gh conformance deps/cx-core-code/vcx/target deps/cx-tooling/tooling/vscode set/public\nln -s \"$2\" deps/cx-core-code/vcx/target/cx\necho 9.9.9 > VERSION; echo notes > RELEASE_NOTES_v9.9.9.md; echo \"[deps]\" > deps.cxd; echo x > conformance/x.cxd\nchmod +x fakebin/gh fakebin/devbox fakebin/make fakebin/npm\ngit init -q -b release/9.9 . && git -c user.name=t -c user.email=t@t add -A && git -c user.name=t -c user.email=t@t commit -q -m root\ngit -c user.name=t -c user.email=t@t tag -a v9.9.9 -m fixture\ngit init -q --bare origin.git && git remote add origin \"$1/origin.git\"\ncd set && echo l > l && tar czf public/cx-linux-arm64.tar.gz l && tar czf cx-v9.9.9-linux-arm64.tar.gz l\n{ echo \"tag v9.9.9\"; echo \"commit $(git -C .. rev-parse HEAD)\"; echo \"release release\"\n  for x in public/cx-linux-arm64.tar.gz cx-v9.9.9-linux-arm64.tar.gz; do echo \"sha256 $(shasum -a 256 \"$x\")\"; done; } > linux-set.txt\ngit -C .. rev-parse HEAD\n"]
+# one act, run real in the root $d by the probe's own cx; $call is the act call, $set the RELEASE_LINUX_PREBUILT value or ''
+[?def drive scope=private impure [returns string] ($d $name $call $set)
+  [?let [= $_w [$io:write-file [$j ($d, '/drive.cx')] [$j ("[?lib './flows/ci-acts.cx' as=ci]\n", $call, "\n")]]]
+        [= $env0 {PATH: [$j ($d, '/fakebin:/usr/bin:/bin:/usr/sbin:/sbin')], HOME: [$env:var-or-default 'HOME' ''], GH_STATE: [$j ($d, '/gh')]}]
+        [= $env [?if [= $set ''] [then $env0] [else {PATH: [$j ($d, '/fakebin:/usr/bin:/bin:/usr/sbin:/sbin')], HOME: [$env:var-or-default 'HOME' ''],
+                                                     GH_STATE: [$j ($d, '/gh')], RELEASE_LINUX_PREBUILT: $set}]]]
+        [= $r [$process:run ([$env:executable-path], '--allow-all', 'drive.cx') cwd=$d env=$env timeout-ms=600000]]
+        [= $o [$j ([$string $r@stdout], [$string $r@stderr])]]
+        [= $rec [?if [$strings:contains $o 'cx-err:']
+                  [then [?if [$strings:contains $o 'ci/release-'] [then 'failed'] [else 'eval-error']]]
+                  [else [?let [= $ls [?to-sequence [?for [in $l [$strings:split [$string $r@stdout] "\n"]] [where [$strings:starts-with [$strings:trim $l] '[']] [yield [$strings:trim $l]]]]]
+                          [?if [= [$count $ls] 0] [then 'none']
+                            [else [?let [= $l1 [$first $ls]] [$first [$strings:split [$strings:slice $l1 2 [$strings:length $l1]] ' ']]]]]]]]]
+    [$j ('[', $name, ' rec=', $rec, ']')]]]
+[?let [= $d [$strings:trim [$string [$process:run ('mktemp', '-d', '/tmp/actsreal.XXXXXX') timeout-ms=10000]@stdout]]]
+      [= $_m [?for [in $x ('/flows', '/fakebin', '/scripts')] [yield [$io:make-dirs [$j ($d, $x)]]]]]
+      [= $_a [$io:write-file [$j ($d, '/flows/ci-acts.cx')] [$io:read-file 'flows/ci-acts.cx']]]
+      [= $_f [?for [in $p (('/fakebin/gh', GH), ('/fakebin/devbox', DEVBOX), ('/fakebin/make', MAKE), ('/fakebin/npm', NPM),
+                           ('/scripts/r22stub.sh', R22SH), ('/scripts/r22_profile_gate.cx', R22CX),
+                           ('/scripts/public_snapshot.cx', OKCX), ('/scripts/release_asset_links_gate.cx', OKCX))]
+               [yield [$io:write-file [$j ($d, [$first $p])] [$nth $p 2]]]]]
+      [= $s [$process:run ('bash', '-c', SETUP, 'setup', $d, [$env:executable-path]) timeout-ms=120000]]
+      [= $sha [$strings:trim [$string $s@stdout]]]
+      [= $common [$j ("tag='v9.9.9' from-bump='", $sha, "' mode='real'")]]
+      [= $pre [$j ("[preflight branch='release/9.9' notes='RELEASE_NOTES_v9.9.9.md' head='", $sha, "']")]]
+      [= $pk [?fn ($lin) [$j ('[$ci:release-package ', $common, " publish='no' linux='", $lin, "' tagged=[tagged]]")]]]
+      [= $act [?fn ($a $pub $more) [$j ('[$ci:', $a, ' ', $common, " publish='", $pub, "' linux='no'", $more, ']')]]]
+      [= $facts ([$drive $d 'package-linux-no' [$pk 'no'] ''],
+                 [$drive $d 'package-prebuilt-bad' [$pk 'yes'] [$j ($d, '/no-such-set')]],
+                 [$drive $d 'package-linux-no-again' [$pk 'no'] ''],
+                 [$drive $d 'package-prebuilt-good' [$pk 'yes'] [$j ($d, '/set')]],
+                 [$drive $d 'merge-main' [$act 'release-merge-main' 'no' [$j (' preflight=', $pre)]] ''],
+                 [$drive $d 'push' [$act 'release-push' 'no' [$j (' preflight=', $pre)]] ''],
+                 [$j ('[origin ', [$strings:join [?to-sequence [?for [in $l [$strings:split [$string [$process:run ('git', '--git-dir', [$j ($d, '/origin.git')], 'for-each-ref', '--format=%(refname:short)') timeout-ms=10000]@stdout] "\n"]] [where [not [= [$strings:trim $l] '']]] [yield [$strings:trim $l]]]] ','], ']')],
+                 [$drive $d 'public-snapshot' [$act 'release-public-snapshot' 'no' ''] ''],
+                 [$drive $d 'gh-release' [$act 'release-gh' 'no' [$j (' preflight=', $pre)]] ''],
+                 [$drive $d 'public-release' [$act 'release-public-gh' 'no' [$j (' preflight=', $pre)]] ''],
+                 [$drive $d 'packages-publish-no' [$act 'release-packages' 'no' ''] ''],
+                 [$drive $d 'packages-publish-yes' [$act 'release-packages' 'yes' ''] ''],
+                 [$drive $d 'org-page-publish-no' [$act 'release-org-page' 'no' ''] ''],
+                 [$drive $d 'org-page-publish-yes' [$act 'release-org-page' 'yes' ''] ''],
+                 [$drive $d 'vscode-publish-no' [$act 'release-vscode' 'no' ''] ''],
+                 [$drive $d 'vscode-publish-yes' [$act 'release-vscode' 'yes' ''] ''])]
+      [= $line [$strings:join $facts ' ']]
+  [?let [= $_o [$io:write-line [$env:stdout] $line]] $line]]

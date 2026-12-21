@@ -1,0 +1,1820 @@
+[test-suite name=xlsx ring=1
+  [doc [#
+conformance/stdlib/xlsx.cxd — cx-stdlib/xlsx (spec/03-approved/stdlib/xlsx.md §8; cx-core-code#157).
+
+   Auto-run by vcx/tests/code_eval_fixtures_test.v :: test_stdlib_module_fixtures
+   (every conformance/stdlib/*.cxd, no whitelist) and graded by `cx corpus`. Each
+   program imports the bundled module then calls [$xlsx:<fn> args]. Raw bytes
+   render non-deterministically, so results are projected: a parsed workbook's
+   rows, names and cells, or a comparison through cx-stdlib/bytes.
+
+   Public function surface (§3): parse, parse-with-opts, sheet-names, emit,
+   rows, rows-with-opts, writer, writer-with-opts, write-sheet,
+   write-sheet-with-opts, write-row, finish, parse-ods, emit-ods.
+
+   Every case is pure: a workbook emitted in the case, or a reference workbook
+   carried as base64 — written by openpyxl 3.1.5, XlsxWriter 3.2.9 and pandas
+   2.3.3's odf engine under Python 3.12 (the producers the bar names; the
+   generating program is recorded beside each). The streaming verbs need files
+   and live in the V unit lane (vcx/tests/xlsx_stream_test.v); their [fn-doc]
+   examples appear here verbatim under the corpus's empty capability set, where
+   the io:open that makes the handle refuses CXER0271 first (the csv precedent,
+   csv-099).
+
+   Written before the codec (fixture before fix): this red list is the
+   implementation worklist. Expected text is the production renderer's, so
+   every expectation was checked against `cx FILE` on the landed tree.
+#]]
+
+# ── §3.1 / §3.2 the [fn-doc] examples, verbatim ──
+
+ [case id=xlsx-001-sheet-names-doc-example level=core
+  [tags xlsx sheet-names emit]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:sheet-names [$xlsx:emit {sheets: ({name: 'Sales', rows: ()}, {name: 'Stock', rows: ()})}]]
+#]]
+  [out-text [#
+(Sales, Stock)
+#]]
+ ]
+
+ [case id=xlsx-002-parse-doc-example level=core
+  [tags xlsx parse emit roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse [$xlsx:emit {sheets: ({name: 'Sales', rows: (['sku', 'qty'], ['A-1', 3])})}]]]
+  [$nth [$nth [$nth $wb/sheets 1]/rows 2] 2]]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=xlsx-003-parse-with-opts-records-doc-example level=core
+  [tags xlsx parse-with-opts records]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse-with-opts [$xlsx:emit {sheets: ({name: 'Sales', rows: (['sku', 'qty'], ['A-1', 3])})}] {shape: :records}]]
+  [$nth [$nth $wb/sheets 1]/rows 1]/qty]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=xlsx-004-emit-deterministic-doc-example level=core
+  [tags xlsx emit determinism]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[$bytes:equals [$xlsx:emit {sheets: ({name: 'Sales', rows: (['sku', 'qty'], ['A-1', 3])})}]
+               [$xlsx:emit {sheets: ({name: 'Sales', rows: (['sku', 'qty'], ['A-1', 3])})}]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=xlsx-005-parse-ods-doc-example level=core
+  [tags xlsx ods parse-ods emit-ods roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse-ods [$xlsx:emit-ods {sheets: ({name: 'Sales', rows: (['sku', 'qty'], ['A-1', 3])})}]]]
+  [$nth [$nth [$nth $wb/sheets 1]/rows 2] 2]]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=xlsx-006-emit-ods-sheet-names-doc-example level=core
+  [tags xlsx ods emit-ods sheet-names]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:sheet-names [$xlsx:emit-ods {sheets: ({name: 'Sales', rows: ()}, {name: 'Stock', rows: ()})}]]
+#]]
+  [out-text [#
+(Sales, Stock)
+#]]
+ ]
+
+# ── §2.2 typed cells, §2.1 rectangular rows ──
+
+ [case id=xlsx-010-typed-cells-roundtrip level=core
+  [tags xlsx emit parse typed int float date datetime time duration bool null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse [$xlsx:emit {sheets: ({name: 'T', rows: (['A-1', 3, 1.5, 2026-10-20, 2026-10-21T09:30:00, 09:30:00, 1h30m, true, null, -2.5])})}]]]
+  [$nth [$nth $wb/sheets 1]/rows 1]]
+#]]
+  [out-text [#
+['A-1', 3, 1.5e0, 2026-10-20, 2026-10-21T09:30:00, 09:30:00, 1h30m, true, null, -2.5e0]
+#]]
+ ]
+
+ [case id=xlsx-011-ragged-input-rectangular-rows level=core
+  [tags xlsx emit parse ragged rectangular null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse [$xlsx:emit {sheets: ({name: 'T', rows: (['a'], ['b', 2], [])})}]]]
+  [$nth $wb/sheets 1]/rows]
+#]]
+  [out-text [#
+(['a', null], ['b', 2])
+#]]
+ ]
+
+ [case id=xlsx-012-empty-sheet level=core
+  [tags xlsx emit parse empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse [$xlsx:emit {sheets: ({name: 'T', rows: ()})}]]]
+  ([$nth $wb/sheets 1]/rows, [$nth $wb/sheets 1]/columns, [$nth $wb/sheets 1]/merged, $wb/defined-names, $wb/date-system)]
+#]]
+  [out-text [#
+(:epoch-1900)
+#]]
+ ]
+
+ [case id=xlsx-013-text-with-markup-characters level=core
+  [tags xlsx emit parse text escaping]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse [$xlsx:emit {sheets: ({name: 'T', rows: (['x&y<z>"w\'', '  spaced  ', ''])})}]]]
+  [$nth [$nth $wb/sheets 1]/rows 1]]
+#]]
+  [out-text [#
+['x&y<z>"w\'', '  spaced  ', '']
+#]]
+ ]
+
+# ── §2.3 the :cells shape — formulas, number formats, styles ──
+
+ [case id=xlsx-020-formula-with-cached-value level=core
+  [tags xlsx cells formula cached]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse-with-opts [$xlsx:emit {sheets: ({name: 'T', rows: ([1, 2, {formula: 'A1+B1', value: 3}])})}] {shape: :cells}]]
+  [$nth [$nth [$nth $wb/sheets 1]/rows 1] 3]]
+#]]
+  [out-text [#
+{value: 3, type: :number, formula: 'A1+B1'}
+#]]
+ ]
+
+ [case id=xlsx-021-formula-without-cached-value level=core
+  [tags xlsx cells formula empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse-with-opts [$xlsx:emit {sheets: ({name: 'T', rows: ([1, 2, {formula: 'A1+B1'}])})}] {shape: :cells}]]
+  ([$nth [$nth [$nth $wb/sheets 1]/rows 1] 3], [$nth [$nth [$nth [$xlsx:parse [$xlsx:emit {sheets: ({name: 'T', rows: ([1, 2, {formula: 'A1+B1'}])})}]]/sheets 1]/rows 1] 3])]
+#]]
+  [out-text [#
+({value: null, type: :empty, formula: 'A1+B1'}, null)
+#]]
+ ]
+
+ [case id=xlsx-022-cells-shape-plain-values level=core
+  [tags xlsx cells type atoms]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse-with-opts [$xlsx:emit {sheets: ({name: 'T', rows: ([1, 'a', true, 2026-10-20, 2026-10-21T09:30:00, 09:30:00, 1h, null, 'z'])})}] {shape: :cells}]]
+      [= $row [$nth [$nth $wb/sheets 1]/rows 1]]
+  ([?for [in $c $row] [where [$present $c]] [yield $c/type]], [$nth $row 8], [$nth $row 1], [$count $row])]
+#]]
+  [out-text [#
+(:number, :text, :bool, :date, :datetime, :time, :duration, (), :text, null, {value: 1, type: :number}, 9)
+#]]
+ ]
+
+ [case id=xlsx-023-number-format-roundtrip level=core
+  [tags xlsx cells number-format]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse-with-opts [$xlsx:emit {sheets: ({name: 'T', rows: ([{value: 1.5, number-format: '0.00'}, {value: 2026-10-20}, 2026-10-21T09:30:00])})}] {shape: :cells}]]
+  [$nth [$nth $wb/sheets 1]/rows 1]]
+#]]
+  [out-text [#
+[{value: 1.5e0, type: :number, number-format: '0.00'}, {value: 2026-10-20, type: :date, number-format: yyyy-mm-dd}, {value: 2026-10-21T09:30:00, type: :datetime, number-format: 'yyyy-mm-dd hh:mm:ss'}]
+#]]
+ ]
+
+ [case id=xlsx-024-style-roundtrip level=core
+  [tags xlsx cells style font fill align border]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $style {font-name: 'Arial', font-size: 12, bold: true, italic: true, strike: false, underline: :single, font-color: 'FF0000', fill: 'FFFF00', align: :center, valign: :top, wrap: true, border: :thin}]
+      [= $wb [$xlsx:parse-with-opts [$xlsx:emit {sheets: ({name: 'T', rows: ([{value: 'x', style: $style}, {value: 1, style: {border: {top: :thin, bottom: :double, left: :none, right: :none}}}, 'plain'])})}] {shape: :cells}]]
+  [$nth [$nth $wb/sheets 1]/rows 1]]
+#]]
+  [out-text [#
+[{value: x, type: :text, style: {font-name: Arial, font-size: 12, bold: true, italic: true, underline: :single, font-color: FF0000, fill: FFFF00, align: :center, valign: :top, wrap: true, border: :thin}}, {value: 1, type: :number, style: {border: {top: :thin, bottom: :double}}}, {value: plain, type: :text}]
+#]]
+ ]
+
+ [case id=xlsx-025-columns-merged-defined-names-roundtrip level=core
+  [tags xlsx columns merged defined-names]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse [$xlsx:emit {sheets: ({name: 'Sales', rows: (['a', 'b', 'c'], [1, 2, 3]), columns: ({min: 1, max: 1, width: 14.0}, {min: 2, max: 3, width: 8.5}), merged: ('A1:C1')}), defined-names: ({name: 'Total', refers-to: 'Sales!$B$2'}, {name: 'Local', refers-to: 'Sales!$A$1', sheet: 'Sales'})}]]]
+  ([$nth $wb/sheets 1]/columns, [$nth $wb/sheets 1]/merged, $wb/defined-names)]
+#]]
+  [out-text [#
+(({min: 1, max: 1, width: 1.4e1}, {min: 2, max: 3, width: 8.5e0}), ('A1:C1'), ({name: Total, refers-to: 'Sales!$B$2'}, {name: Local, refers-to: 'Sales!$A$1', sheet: Sales}))
+#]]
+ ]
+
+ [case id=xlsx-026-date-system-1904-roundtrip level=core
+  [tags xlsx date-system 1904]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse [$xlsx:emit {sheets: ({name: 'T', rows: ([1904-01-02, 2026-10-20T12:00:00])}), date-system: :epoch-1904}]]]
+  ($wb/date-system, [$nth [$nth $wb/sheets 1]/rows 1])]
+#]]
+  [out-text [#
+(:epoch-1904, [1904-01-02, 2026-10-20T12:00:00])
+#]]
+ ]
+
+# ── §3.1 options: sheets, shape; refusals ──
+
+ [case id=xlsx-030-sheets-by-name-and-position level=core
+  [tags xlsx parse-with-opts sheets]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $b [$xlsx:emit {sheets: ({name: 'Sales', rows: ([1])}, {name: 'Stock', rows: ([2])}, {name: 'Notes', rows: ([3])})}]]
+  ([?for [in $s [$xlsx:parse-with-opts $b {sheets: ('Stock')}]/sheets] [yield $s/name]],
+   [?for [in $s [$xlsx:parse-with-opts $b {sheets: (3, 1)}]/sheets] [yield $s/name]],
+   [$count [$xlsx:parse $b]/sheets])]
+#]]
+  [out-text [#
+(Stock, Notes, Sales, 3)
+#]]
+ ]
+
+ [case id=xlsx-031-records-shape-keys-verbatim level=core
+  [tags xlsx records header]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/map']
+[?let [= $wb [$xlsx:parse-with-opts [$xlsx:emit {sheets: ({name: 'T', rows: (['First Name', 'qty', null], ['Ann', 3, 'x'], ['Bo', 1, null])})}] {shape: :records}]]
+      [= $rows [$nth $wb/sheets 1]/rows]
+  ([$count $rows], [$map:get [$nth $rows 1] 'First Name'], [$nth $rows 2]/qty, [$map:get [$nth $rows 1] 'C'], [$map:keys [$nth $rows 2]])]
+#]]
+  [out-text [#
+(2, Ann, 1, x, ('First Name', qty, C))
+#]]
+ ]
+
+ [case id=xlsx-032-unknown-option-key-refused level=core
+  [tags xlsx parse-with-opts options CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:parse-with-opts [$xlsx:emit {sheets: ({name: 'T', rows: ()})}] {shape: :values, header: true}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+ [case id=xlsx-033-unknown-shape-value-refused level=core
+  [tags xlsx parse-with-opts options CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:parse-with-opts [$xlsx:emit {sheets: ({name: 'T', rows: ()})}] {shape: :tuples}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+ [case id=xlsx-034-sheet-not-found-refused level=core
+  [tags xlsx parse-with-opts sheets CXER7502]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:parse-with-opts [$xlsx:emit {sheets: ({name: 'T', rows: ()})}] {sheets: ('Missing')}]
+#]]
+  [out-err [#
+cx-err:CXER7502
+#]]
+ ]
+
+ [case id=xlsx-035-emit-no-sheets-refused level=core
+  [tags xlsx emit CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ()}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+ [case id=xlsx-036-emit-reserved-sheet-name-refused level=core
+  [tags xlsx emit name CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'a/b', rows: ()})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+ [case id=xlsx-037-emit-duplicate-sheet-name-refused level=core
+  [tags xlsx emit name CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ()}, {name: 'T', rows: ()})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+ [case id=xlsx-038-emit-ill-kinded-cell-refused level=core
+  [tags xlsx emit cell CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ([[1, 2]])})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+ [case id=xlsx-039-emit-unknown-cell-map-key-refused level=core
+  [tags xlsx emit cell-map CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ([{value: 1, color: 'red'}])})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+ [case id=xlsx-040-parse-not-a-zip-refused level=core
+  [tags xlsx parse CXER7500]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[$xlsx:parse [$bytes:from-string-utf8 'not a workbook']]
+#]]
+  [out-err [#
+cx-err:CXER7500
+#]]
+ ]
+
+ [case id=xlsx-041-parse-zip-without-workbook-refused level=core
+  [tags xlsx parse CXER7500]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/zip']
+[$xlsx:parse [$zip:pack ({name: 'a.txt', data: 'alpha'})]]
+#]]
+  [out-err [#
+cx-err:CXER7500
+#]]
+ ]
+
+ [case id=xlsx-042-parse-ole-compound-file-refused level=core
+  [tags xlsx parse CXER7501 ole]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[$xlsx:parse [$bytes:from-hex 'd0cf11e0a1b11ae1000000000000000000000000000000003e000300feff0900']]
+#]]
+  [out-err [#
+cx-err:CXER7501
+#]]
+ ]
+
+# ── reference workbooks: openpyxl 3.1.5 ──
+# Written by: wb=Workbook(); ws='Sales': rows ['sku','qty','price','when','ok','note'] /
+# ['A-1',3,1.5,date(2026,10,20),True,'plain'] / ['A-2',1,2.25,datetime(2026,10,21,9,30),False,None];
+# C4='=SUM(C2:C3)', D4=time(9,30) 'hh:mm:ss', E4='#N/A' (data_type e); A1 Font(bold,italic,12,'Arial',
+# 'FFFF0000') + solid fill 'FFFFFF00' + Alignment(center, top, wrap); B2 thin border all sides; C2 '0.00';
+# D2 'yyyy-mm-dd'; D3 'yyyy-mm-dd hh:mm:ss'; column A width 14; A6:C6 merged with 'merged';
+# sheet 'Stock': ['sku','count'] / ['A-1',10]; defined name Total = Sales!$C$4.
+# openpyxl reads it back as: Sales [['sku','qty','price','when','ok','note'], ['A-1',3,1.5,
+# datetime(2026,10,20,0,0),True,'plain'], ['A-2',1,2.25,datetime(2026,10,21,9,30),False,None],
+# [None,None,'=SUM(C2:C3)',time(9,30),'#N/A',None], [None]*6, ['merged',None,None,None,None,None]].
+
+ [case id=xlsx-050-openpyxl-sheet-names level=core
+  [tags xlsx reference openpyxl sheet-names]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[$xlsx:sheet-names [$bytes:from-base64 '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']]
+#]]
+  [out-text [#
+(Sales, Stock)
+#]]
+ ]
+
+ [case id=xlsx-051-openpyxl-typed-rows level=core
+  [tags xlsx reference openpyxl parse typed]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[?let [= $wb [$xlsx:parse [$bytes:from-base64 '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']]]
+  [$nth $wb/sheets 1]/rows]
+#]]
+  [out-text [#
+(['sku', 'qty', 'price', 'when', 'ok', 'note'], ['A-1', 3, 1.5e0, 2026-10-20, true, 'plain'], ['A-2', 1, 2.25e0, 2026-10-21T09:30:00, false, null], [null, null, null, 09:30:00, '#N/A', null], [null, null, null, null, null, null], ['merged', null, null, null, null, null])
+#]]
+ ]
+
+ [case id=xlsx-052-openpyxl-cells-formula-error-style level=core
+  [tags xlsx reference openpyxl cells formula error style]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[?let [= $wb [$xlsx:parse-with-opts [$bytes:from-base64 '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'] {shape: :cells, sheets: ('Sales')}]]
+      [= $rows [$nth $wb/sheets 1]/rows]
+  ([$nth [$nth $rows 4] 3], [$nth [$nth $rows 4] 5], [$nth [$nth $rows 1] 1], [$nth [$nth $rows 2] 2], [$nth [$nth $rows 2] 3], [$nth [$nth $rows 2] 4])]
+#]]
+  [out-text [#
+({value: null, type: :empty, formula: 'SUM(C2:C3)'}, {value: '#N/A', type: :error}, {value: sku, type: :text, style: {font-name: Arial, font-size: 12, bold: true, italic: true, font-color: FF0000, fill: FFFF00, align: :center, valign: :top, wrap: true}}, {value: 3, type: :number, style: {border: :thin}}, {value: 1.5e0, type: :number, number-format: '0.00'}, {value: 2026-10-20, type: :date, number-format: yyyy-mm-dd})
+#]]
+ ]
+
+ [case id=xlsx-053-openpyxl-columns-merged-names level=core
+  [tags xlsx reference openpyxl columns merged defined-names]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[?let [= $wb [$xlsx:parse [$bytes:from-base64 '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']]]
+  ([$nth $wb/sheets 1]/columns, [$nth $wb/sheets 1]/merged, $wb/defined-names, $wb/date-system, [$nth $wb/sheets 2]/rows)]
+#]]
+  [out-text [#
+(({min: 1, max: 1, width: 1.4e1}), ('A6:C6'), ({name: Total, refers-to: 'Sales!$C$4'}), :epoch-1900, (['sku', 'count'], ['A-1', 10]))
+#]]
+ ]
+
+# ── reference workbook: openpyxl 3.1.5, the §2.4 date edges ──
+# Sheet 'Edges', column A, format 'yyyy-mm-dd hh:mm:ss' on rows 1–7 with the raw serials
+# 1, 59, 60, 61, 0.5, 60.5, 45950.396527777775; row 8 the serial 0.5 under 'hh:mm'; row 9 the
+# serial 1.5 under '[h]:mm:ss'. openpyxl reads: 1900-01-01, 1900-02-28, 1900-02-28, 1900-03-01,
+# time(12,0), 1900-02-28 12:00, 2025-10-20 09:31, time(12,0), timedelta(days=1, seconds=43200).
+
+ [case id=xlsx-054-openpyxl-date-edges level=core
+  [tags xlsx reference openpyxl dates serial 1900]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[?let [= $wb [$xlsx:parse [$bytes:from-base64 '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']]]
+  [$nth $wb/sheets 1]/rows]
+#]]
+  [out-text [#
+([1900-01-01T00:00:00], [1900-02-28T00:00:00], [1900-02-28T00:00:00], [1900-03-01T00:00:00], [12:00:00], [1900-02-28T12:00:00], [2025-10-20T09:31:00], [12:00:00], [1d12h])
+#]]
+ ]
+
+# ── reference workbook: XlsxWriter 3.2.9, constant_memory (inline strings), date_1904 ──
+# Sheet 'Data': ['a','b','c'] / [1,2,=A2+B2 cached 3] / [10,20,=A3+B3 cached 30] /
+# [datetime(1904,1,2) 'yyyy-mm-dd', True, 'x&y<z']. openpyxl reads: [['a','b','c'], [1,2,'=A2+B2'],
+# [10,20,'=A3+B3'], [datetime(1904,1,2,0,0), True, 'x&y<z']], epoch 1904.
+
+ [case id=xlsx-055-xlsxwriter-inline-strings-cached-formulas-1904 level=core
+  [tags xlsx reference xlsxwriter inline-string formula 1904]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[?let [= $b [$bytes:from-base64 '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']]
+      [= $wb [$xlsx:parse $b]]
+  ([$nth $wb/sheets 1]/rows, $wb/date-system, [$nth [$nth [$nth [$xlsx:parse-with-opts $b {shape: :cells}]/sheets 1]/rows 2] 3])]
+#]]
+  [out-text [#
+((['a', 'b', 'c'], [1, 2, 3], [10, 20, 30], [1904-01-02, true, 'x&y<z']), :epoch-1904, {value: 3, type: :number, formula: 'A2+B2'})
+#]]
+ ]
+
+# ── reference document: pandas 3.0.6, engine odf (odfpy 1.4.1) ──
+# Sheet 'Sales': ['sku','qty','price','when','ok'] / ['A-1',3,1.5,date(2026,10,20),True] /
+# ['A-2',1,2.25,date(2026,10,21),False]; sheet 'Stock': ['sku','count'] / ['A-1',10].
+
+ [case id=xlsx-060-pandas-ods-sheet-names-and-rows level=core
+  [tags xlsx ods reference pandas parse-ods]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[?let [= $b [$bytes:from-base64 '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']]
+      [= $wb [$xlsx:parse-ods $b]]
+  ([$xlsx:sheet-names $b], [$nth $wb/sheets 1]/rows, [$nth $wb/sheets 2]/rows)]
+#]]
+  [out-text [#
+((Sales, Stock), (['sku', 'qty', 'price', 'when', 'ok'], ['A-1', 3, 1.5e0, 2026-10-20, true], ['A-2', 1, 2.25e0, 2026-10-21, false]), (['sku', 'count'], ['A-1', 10]))
+#]]
+ ]
+
+ [case id=xlsx-061-emit-ods-typed-roundtrip level=core
+  [tags xlsx ods emit-ods parse-ods typed]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[?let [= $wb {sheets: ({name: 'T', rows: (['A-1', 3, 1.5, 2026-10-20, 2026-10-21T09:30:00, true, null, 'x&y<z'])})}]
+  ([$nth [$nth [$xlsx:parse-ods [$xlsx:emit-ods $wb]]/sheets 1]/rows 1], [$bytes:equals [$xlsx:emit-ods $wb] [$xlsx:emit-ods $wb]], [$xlsx:parse [$xlsx:emit-ods $wb]]/date-system)]
+#]]
+  [out-text [#
+(['A-1', 3, 1.5e0, 2026-10-20, 2026-10-21T09:30:00, true, null, 'x&y<z'], true, :epoch-1900)
+#]]
+ ]
+
+# ── §3.3 / §3.4 the handle verbs' [fn-doc] examples, verbatim: under the corpus's empty
+#    capability set the io:open that makes the handle refuses CXER0271 first (csv-099). ──
+
+ [case id=xlsx-090-rows-doc-example-cap-denied level=core packs=io
+  [tags xlsx rows capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[$xlsx:rows [$io:open "/var/data/sales.xlsx" "r"] 'Sales']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=xlsx-091-rows-with-opts-doc-example-cap-denied level=core packs=io
+  [tags xlsx rows-with-opts capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[$xlsx:rows-with-opts [$io:open "/var/data/sales.xlsx" "r"] 1 {shape: :records}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=xlsx-092-writer-doc-example-cap-denied level=core packs=io
+  [tags xlsx writer capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[$xlsx:writer [$io:open "/var/data/out.xlsx" "w"]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=xlsx-093-writer-with-opts-doc-example-cap-denied level=core packs=io
+  [tags xlsx writer-with-opts capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[$xlsx:writer-with-opts [$io:open "/var/data/out.xlsx" "w"] {date-system: :epoch-1904}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=xlsx-094-write-sheet-doc-example-cap-denied level=core packs=io
+  [tags xlsx write-sheet capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[$xlsx:write-sheet [$xlsx:writer [$io:open "/var/data/out.xlsx" "w"]] 'Sales']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=xlsx-095-write-sheet-with-opts-doc-example-cap-denied level=core packs=io
+  [tags xlsx write-sheet-with-opts capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[$xlsx:write-sheet-with-opts [$xlsx:writer [$io:open "/var/data/out.xlsx" "w"]] 'Sales' {merged: ('A1:B1')}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=xlsx-096-write-row-doc-example-cap-denied level=core packs=io
+  [tags xlsx write-row capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[$xlsx:write-row [$xlsx:writer [$io:open "/var/data/out.xlsx" "w"]] ['sku', 3]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=xlsx-097-finish-doc-example-cap-denied level=core packs=io
+  [tags xlsx finish capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[$xlsx:finish [$xlsx:writer [$io:open "/var/data/out.xlsx" "w"]]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+# ── read path: a hand-written package (Python zipfile, the XML written out by hand) ──
+# Sheet 'Hand & Made' (part xl/worksheets/s1.xml through the relative target
+# 'sheets/../worksheets/s1.xml'; the workbook part xl/wb.xml found through _rels/.rels),
+# sheet 'Two' (an absolute target, an empty sheetData), every element under the x: prefix:
+# shared strings with xml:space, a rich run and a phonetic run (left out), character
+# references and the five entities; cells without r and a row without r; 1.5E3; a shared
+# formula (B4 takes the master B3's text); a t="str" formula; t="d" cells (with a Z zone, and
+# a bare date); a t="e" formula; a custom format with a locale prefix, id 14 over a fraction,
+# id 47 (mmss.0) and id 10 (0.00%); a styled empty cell F6 (counted in the rectangle); an
+# empty row 8 after it (not counted: rows run to the last row with a cell, §2.1); merged
+# A2:C2 and E3:F3; a sheet-local defined name. openpyxl 3.1.5 (data_only=True) reads Sheet 1:
+# ('  spaced  ','rich text','AB<>"\'&',None,None,None) / (None,)*6 /
+# (1500.0,3000,None,datetime(2026,10,20,9,30),None,None) / (-7,-14,'ab',date(2026,10,20),None,None) /
+# (datetime(2026,10,20,0,0),datetime(2026,10,20,12,0),time(6,0),0.125,'#DIV/0!',None) / (None,)*6;
+# max_row 6. The bzip2 variant (case 106) is the same package with every entry under method 12.
+
+ [case id=xlsx-100-hand-written-package-values level=core
+  [tags xlsx reference hand-written namespace-prefix relationships rich-text entities shared-formula iso-date]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[?let [= $wb [$xlsx:parse [$bytes:from-base64 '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']]]
+  ([$nth $wb/sheets 1]/rows, [$nth $wb/sheets 1]/columns, [$nth $wb/sheets 1]/merged, $wb/defined-names, $wb/date-system, [$count [$nth $wb/sheets 2]/rows])]
+#]]
+  [out-text [#
+((['  spaced  ', 'rich text', 'AB<>"\'&', null, null, null], [null, null, null, null, null, null], [1.5e3, 3000, null, 2026-10-20T09:30:00, null, null], [-7, -14, 'ab', 2026-10-20, null, null], [2026-10-20, 2026-10-20T12:00:00, 06:00:00, 1.25e-1, '#DIV/0!', null], [null, null, null, null, null, null]), ({min: 2, max: 3, width: 9.5e0}), ('A2:C2', 'E3:F3'), ({name: Local, refers-to: 'Two!$A$1', sheet: Two}), :epoch-1900, 0)
+#]]
+ ]
+
+ [case id=xlsx-101-hand-written-package-cells level=core
+  [tags xlsx reference hand-written cells shared-formula style border-map number-format]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[?let [= $rows [$nth [$xlsx:parse-with-opts [$bytes:from-base64 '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'] {shape: :cells, sheets: (1)}]/sheets 1]/rows]
+  ([$nth $rows 4], [$nth $rows 5], [$nth [$nth $rows 6] 6])]
+#]]
+  [out-text [#
+([{value: -7, type: :number}, {value: -14, type: :number, formula: 'A4*2'}, {value: ab, type: :text, formula: '"a"&"b"'}, {value: 2026-10-20, type: :date}, null, null], [{value: 2026-10-20, type: :date, number-format: '[$-409]d\-mmm\-yyyy;@', style: {font-size: 1.05e1, strike: true, underline: :single, border: {top: :double, bottom: :thin, left: :thin}}}, {value: 2026-10-20T12:00:00, type: :datetime, number-format: mm-dd-yy, style: {underline: :double, font-color: '00FF00'}}, {value: 06:00:00, type: :time, number-format: 'mmss.0'}, {value: 1.25e-1, type: :number, number-format: '0.00%', style: {align: :right, valign: :center}}, {value: '#DIV/0!', type: :error, formula: '1/0'}, null], {value: null, type: :empty, number-format: '0.00%', style: {align: :right, valign: :center}})
+#]]
+ ]
+
+ [case id=xlsx-102-records-and-sheet-order level=core
+  [tags xlsx parse-with-opts records sheets]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[?let [= $wb [$xlsx:parse-with-opts [$bytes:from-base64 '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'] {shape: :records, sheets: ('Two', 1)}]]
+  ([$nth $wb/sheets 1]/name, [$count [$nth $wb/sheets 1]/rows], [$nth $wb/sheets 2]/name, [$nth [$nth $wb/sheets 2]/rows 2])]
+#]]
+  [out-text [#
+(Two, 0, 'Hand & Made', {'  spaced  ': 1.5e3, 'rich text': 3000, 'AB<>"\'&': null, D: 2026-10-20T09:30:00, E: null, F: null})
+#]]
+ ]
+
+ [case id=xlsx-103-sheets-option-not-a-sequence-refused level=core
+  [tags xlsx parse-with-opts options CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[$xlsx:parse-with-opts [$bytes:from-base64 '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'] {sheets: 'Two'}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+ [case id=xlsx-104-sheet-position-out-of-range-refused level=core
+  [tags xlsx parse-with-opts sheets CXER7502]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[$xlsx:parse-with-opts [$bytes:from-base64 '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'] {sheets: (3)}]
+#]]
+  [out-err [#
+cx-err:CXER7502
+#]]
+ ]
+
+ [case id=xlsx-105-ods-sheet-names level=core
+  [tags xlsx ods sheet-names reference pandas]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[$xlsx:sheet-names [$bytes:from-base64 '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']]
+#]]
+  [out-text [#
+(Sales, Stock)
+#]]
+ ]
+
+ [case id=xlsx-106-unsupported-compression-method-refused level=core
+  [tags xlsx parse CXER7501 zip-method]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/bytes']
+[$xlsx:parse [$bytes:from-base64 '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']]
+#]]
+  [out-err [#
+cx-err:CXER7501
+#]]
+ ]
+
+# ── §3.2 / §5 the write path: the package, the dedup tables, the refusals ──
+
+ [case id=xlsx-200-emit-part-order level=core
+  [tags xlsx emit package parts determinism]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/strings']
+[$strings:join [?for [in $e [$zip:entries [$xlsx:emit {sheets: ({name: 'A', rows: ([1])}, {name: 'B', rows: ()})}]]] [yield $e/name]] ' ']
+#]]
+  [out-text [#
+'[Content_Types].xml _rels/.rels docProps/app.xml docProps/core.xml xl/workbook.xml xl/_rels/workbook.xml.rels xl/styles.xml xl/sharedStrings.xml xl/worksheets/sheet1.xml xl/worksheets/sheet2.xml'
+#]]
+ ]
+ [case id=xlsx-201-emit-styles-and-strings-deduplicated level=core
+  [tags xlsx emit styles shared-strings dedup]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $b [$xlsx:emit {sheets: ({name: 'T', rows: [?for [in $i [$range 1 300]] [yield [{value: $i, style: {bold: true}}, {value: 'x', style: {fill: 'FF0000'}}, 'y']]]})}]]
+      [= $st [$bytes:to-string-utf8 [$zip:extract $b 'xl/styles.xml']]]
+      [= $ss [$bytes:to-string-utf8 [$zip:extract $b 'xl/sharedStrings.xml']]]
+  [[$strings:contains $st '<cellXfs count="3">'], [$strings:contains $ss 'count="600" uniqueCount="2"']]]
+#]]
+  [out-text [#
+[true, true]
+#]]
+ ]
+ [case id=xlsx-202-emit-date1904-only-under-epoch-1904 level=core
+  [tags xlsx emit date-system 1904]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[[$strings:contains [$bytes:to-string-utf8 [$zip:extract [$xlsx:emit {sheets: ({name: 'T', rows: ()}), date-system: :epoch-1904}] 'xl/workbook.xml']] 'date1904="1"'],
+ [$strings:contains [$bytes:to-string-utf8 [$zip:extract [$xlsx:emit {sheets: ({name: 'T', rows: ()})}] 'xl/workbook.xml']] 'date1904']]
+#]]
+  [out-text [#
+[true, false]
+#]]
+ ]
+ [case id=xlsx-203-emit-decimal-bigint-as-double level=core
+  [tags xlsx emit decimal bigint float]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$nth [$nth [$xlsx:parse [$xlsx:emit {sheets: ({name: 'T', rows: ([1.25, 12345678901234567890123, 2.0])})}]]/sheets 1]/rows 1]
+#]]
+  [out-text [#
+[1.25e0, 1.2345678901234568e22, 2.0e0]
+#]]
+ ]
+ [case id=xlsx-204-formula-cached-text-bool-date level=core
+  [tags xlsx emit cells formula cached]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb [$xlsx:parse-with-opts [$xlsx:emit {sheets: ({name: 'T', rows: (['sku', {formula: 'A1&"!"', value: 'sku!'}, {formula: 'A1="sku"', value: true}, {formula: 'TODAY()', value: 2026-10-20}])})}] {shape: :cells}]]
+  [$nth [$nth $wb/sheets 1]/rows 1]]
+#]]
+  [out-text [#
+[{value: sku, type: :text}, {value: 'sku!', type: :text, formula: 'A1&"!"'}, {value: true, type: :bool, formula: 'A1="sku"'}, {value: 2026-10-20, type: :date, formula: 'TODAY()', number-format: yyyy-mm-dd}]
+#]]
+ ]
+ [case id=xlsx-205-emit-sheet-name-too-long-refused level=core
+  [tags xlsx emit name CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'abcdefghijklmnopqrstuvwxyz123456', rows: ()})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-206-emit-unknown-workbook-key-refused level=core
+  [tags xlsx emit workbook CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ()}), author: 'me'}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-207-emit-bad-color-refused level=core
+  [tags xlsx emit style CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ([{value: 1, style: {fill: 'red'}}])})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-208-emit-bad-style-atom-refused level=core
+  [tags xlsx emit style CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ([{value: 1, style: {underline: :wavy}}])})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-209-emit-unknown-style-key-refused level=core
+  [tags xlsx emit style CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ([{value: 1, style: {shadow: true}}])})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-210-emit-bad-merged-range-refused level=core
+  [tags xlsx emit merged CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: (), merged: ('A1-C1')})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-211-emit-defined-name-unknown-sheet-refused level=core
+  [tags xlsx emit defined-names CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ()}), defined-names: ({name: 'X', refers-to: 'T!$A$1', sheet: 'Nope'})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-212-emit-bad-date-system-refused level=core
+  [tags xlsx emit date-system CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ()}), date-system: :epoch-2000}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-213-emit-cell-map-without-value-or-formula-refused level=core
+  [tags xlsx emit cell-map CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ([{style: {bold: true}}])})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-214-emit-row-not-an-array-refused level=core
+  [tags xlsx emit row CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ('a')})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-215-emit-unknown-sheet-key-refused level=core
+  [tags xlsx emit sheet CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: (), hidden: true})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+# ── protection (cx-core-code#175): a sheet's `protect` writes <sheetProtection> with no password,
+#    a column's or a cell's `locked: false` writes <protection locked="0"/>; reading ignores both ──
+
+ [case id=xlsx-216-emit-protected-sheet-and-unlocked-column level=core
+  [tags xlsx emit protect locked columns 175]
+  [title [#a sheet with protect and an unlocked column reads back as the same workbook without them; the worksheet carries sheetProtection with no password, the stylesheet protection locked="0", the column its style#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $rows (['id', 'name', 'qty', 'version'], [1, 'a', 3, 'v1'], [2, 'b', 2026-10-20, null])]
+      [= $plain [$xlsx:emit {sheets: ({name: 'T', rows: $rows, columns: ({min: 2, max: 3, width: 20.0})})}]]
+      [= $prot [$xlsx:emit {sheets: ({name: 'T', rows: $rows, protect: true, columns: ({min: 2, max: 3, width: 20.0, locked: false})})}]]
+      [= $sheet [$bytes:to-string-utf8 [$zip:extract $prot 'xl/worksheets/sheet1.xml']]]
+      [= $styles [$bytes:to-string-utf8 [$zip:extract $prot 'xl/styles.xml']]]
+  [[$eq [$xlsx:parse $prot] [$xlsx:parse $plain]],
+   [$strings:contains $sheet '<sheetProtection sheet="1" objects="1" scenarios="1"/>'],
+   [$strings:contains $sheet 'password'],
+   [$strings:contains $sheet 'style="1" customWidth="1"/>'],
+   [$strings:contains $styles '<protection locked="0"/>'],
+   [$strings:contains [$bytes:to-string-utf8 [$zip:extract $plain 'xl/worksheets/sheet1.xml']] 'sheetProtection']]]
+#]]
+  [out-text [#
+[true, true, false, true, true, false]
+#]]
+ ]
+ [case id=xlsx-217-emit-cell-locked-overrides-its-column level=core
+  [tags xlsx emit protect locked style 175]
+  [title [#in an unlocked column a header cell with style locked true stays locked and a plain value is unlocked; an empty cell with style locked false is written unlocked; one unlocked format serves them all#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $b [$xlsx:emit {sheets: ({name: 'T', protect: true,
+                                     columns: ({min: 2, max: 2, width: 12.0, locked: false}),
+                                     rows: (['id', {value: 'qty', style: {locked: true}}], [1, 2], [{value: null, style: {locked: false}}, null])})}]]
+      [= $sheet [$bytes:to-string-utf8 [$zip:extract $b 'xl/worksheets/sheet1.xml']]]
+      [= $styles [$bytes:to-string-utf8 [$zip:extract $b 'xl/styles.xml']]]
+  [[$strings:contains $sheet '<c r="B1" t="s">'],
+   [$strings:contains $sheet '<c r="A2"><v>1</v></c>'],
+   [$strings:contains $sheet '<c r="B2" s="1"><v>2</v></c>'],
+   [$strings:contains $sheet '<c r="A3" s="1"/>'],
+   [$strings:contains $styles '<cellXfs count="2">']]]
+#]]
+  [out-text [#
+[true, true, true, true, true]
+#]]
+ ]
+ [case id=xlsx-218-emit-protect-not-a-bool-refused level=core
+  [tags xlsx emit protect CXER7503 175]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: (), protect: 'yes'})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-219-emit-locked-not-a-bool-refused level=core
+  [tags xlsx emit locked style CXER7503 175]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit {sheets: ({name: 'T', rows: ([{value: 1, style: {locked: :no}}])})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+# ── ECMA-376 text escapes: a control character is written as _xHHHH_ and a literal _xHHHH_
+#    in text as _x005F_xHHHH_; reading decodes exactly _x + four hex digits + _, once, left to
+#    right (openpyxl's reading), and leaves any other _x… as written ──
+
+ [case id=xlsx-107-text-escapes-roundtrip level=core
+  [tags xlsx emit parse text escape]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $t ['tab\there', 'bell\u0007end', 'lit _x0041_ and _x005F_ and _xZZ_', '_x_']]
+  [?let [= $back [$nth [$nth [$xlsx:parse [$xlsx:emit {sheets: ({name: 'T', rows: ($t)})}]]/sheets 1]/rows 1]]
+    ([$eq $back $t], $back)]]
+#]]
+  [out-text [#
+(true, ['tab\there', 'bell\u0007end', 'lit _x0041_ and _x005F_ and _xZZ_', '_x_'])
+#]]
+ ]
+
+# ── §3.3 rows off a handle: each case writes an emitted workbook to a fresh temp directory
+#    (io's own temp-dir, the cx-145 shape), reads it back a row at a time, and removes it.
+#    The memory bound and the 300,000-row fold are the V lane's (vcx/tests/xlsx_stream_test.v). ──
+
+ [case id=xlsx-401-rows-by-name-and-position-equal-parse level=core grant='read write' packs=io
+  [tags xlsx rows iterator io streaming 157]
+  [title [#rows by name and by 1-based position answer the rows parse answers for that sheet: typed cells, an empty row, rectangular#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsx"]]
+      [= $p [$path:join $d "book.xlsx"]]
+      [= $w [$io:write-file-bytes $p [$xlsx:emit {sheets: ({name: 'Sales', rows: (['sku', 'qty', 'when'], ['A-1', 3, 2026-10-20], [], ['A-2', 1.5, 2026-10-21T09:30:00])}, {name: 'Two', rows: ([true], [null, 'x'])})}]]]
+      [= $parsed [$xlsx:parse [$io:read-file-bytes $p]]/sheets]
+      [= $byname [?for [in $r [$xlsx:rows [$io:open $p "r"] 'Sales']] [yield $r]]]
+      [= $bypos [?for [in $r [$xlsx:rows [$io:open $p "r"] 2]] [yield $r]]]
+      [= $out ([$eq $byname [$nth $parsed 1]/rows], [$eq $bypos [$nth $parsed 2]/rows], [$count $byname], $bypos)]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-text [#
+(true, true, 4, ([true, null], [null, 'x']))
+#]]
+ ]
+
+ [case id=xlsx-402-rows-with-opts-records-and-cells level=core grant='read write' packs=io
+  [tags xlsx rows-with-opts records cells streaming 157]
+  [title [#rows-with-opts {shape: :records} keys every later row by the first; {shape: :cells} answers cell maps — each equal to parse-with-opts' rows#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsx"]]
+      [= $p [$path:join $d "shapes.xlsx"]]
+      [= $w [$io:write-file-bytes $p [$xlsx:emit {sheets: ({name: 'S', rows: (['k', 'v'], ['a', 1], ['b', {value: 2.5, style: {bold: true}}], ['c', {formula: 'B2*2', value: 2}])})}]]]
+      [= $b [$io:read-file-bytes $p]]
+      [= $recs [?for [in $r [$xlsx:rows-with-opts [$io:open $p "r"] 'S' {shape: :records}]] [yield $r]]]
+      [= $cells [?for [in $r [$xlsx:rows-with-opts [$io:open $p "r"] 1 {shape: :cells}]] [yield $r]]]
+      [= $out ([$eq $recs [$nth [$xlsx:parse-with-opts $b {shape: :records}]/sheets 1]/rows],
+               [$eq $cells [$nth [$xlsx:parse-with-opts $b {shape: :cells}]/sheets 1]/rows],
+               [$nth $recs 2]/v, [$nth [$nth $cells 3] 2]/style, [$nth [$nth $cells 4] 2]/formula)]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-text [#
+(true, true, 2.5e0, {bold: true}, 'B2*2')
+#]]
+ ]
+
+ [case id=xlsx-403-rows-folds-under-reduce level=core grant='read write' packs=io
+  [tags xlsx rows reduce streaming 157 91]
+  [title [#[?reduce] over rows folds as it pulls, the rows in sheet order#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsx"]]
+      [= $p [$path:join $d "fold.xlsx"]]
+      [= $w [$io:write-file-bytes $p [$xlsx:emit {sheets: ({name: 'S', rows: (['a', 1], ['b', 2], ['c', 39])})}]]]
+      [= $out [?reduce [$xlsx:rows [$io:open $p "r"] 'S'] [using [?fn ($a $r) [$concat $a [$nth $r 1] [$nth $r 2]]]] [init '']]]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-text [#
+a1b2c39
+#]]
+ ]
+
+ [case id=xlsx-404-rows-early-stop-leaves-the-handle-open level=core grant='read write' packs=io
+  [tags xlsx rows take handle streaming 157]
+  [title [#a walk stopped early leaves the handle open for its caller to close#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsx"]]
+      [= $p [$path:join $d "stop.xlsx"]]
+      [= $w [$io:write-file-bytes $p [$xlsx:emit {sheets: ({name: 'S', rows: ([1], [2], [3], [4])})}]]]
+      [= $h [$io:open $p "r"]]
+      [= $two [?for [in $r [$xlsx:rows $h 1]] [take 2] [yield [$nth $r 1]]]]
+      [= $out ($two, [$io:close $h])]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-text [#
+((1, 2), null)
+#]]
+ ]
+
+ [case id=xlsx-405-rows-closed-handle-is-the-last-item level=core grant='read write' packs=io
+  [tags xlsx rows handle closed CXER3409 157]
+  [title [#a handle closed under the walk answers io's CXER3409 as the walk's last item#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsx"]]
+      [= $p [$path:join $d "closed.xlsx"]]
+      [= $w [$io:write-file-bytes $p [$xlsx:emit {sheets: ({name: 'S', rows: ([1], [2], [3])})}]]]
+      [= $h [$io:open $p "r"]]
+      [= $items [?for [in $r [$xlsx:rows $h 1]] [yield [?if [$is-err $r] [then $r@code] [else [?let [= $c [$io:close $h]] [$nth $r 1]]]]]]]
+      [= $out ([$count $items], $items)]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-text [#
+(2, (1, 'cx-err:CXER3409'))
+#]]
+ ]
+
+ [case id=xlsx-406-rows-absent-sheet-refused level=core grant='read write' packs=io
+  [tags xlsx rows CXER7502 157]
+  [title [#rows naming a sheet the workbook lacks is CXER7502#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsx"]]
+      [= $p [$path:join $d "absent.xlsx"]]
+      [= $w [$io:write-file-bytes $p [$xlsx:emit {sheets: ({name: 'S', rows: ([1])})}]]]
+      [= $out [$xlsx:rows [$io:open $p "r"] 'Missing']]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-err [#
+cx-err:CXER7502
+#]]
+ ]
+
+ [case id=xlsx-407-rows-with-opts-sheets-option-refused level=core grant='read write' packs=io
+  [tags xlsx rows-with-opts CXER7503 157]
+  [title [#rows-with-opts takes shape alone: sheets (parse's option) is an unknown key here, CXER7503#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsx"]]
+      [= $p [$path:join $d "opts.xlsx"]]
+      [= $w [$io:write-file-bytes $p [$xlsx:emit {sheets: ({name: 'S', rows: ([1])})}]]]
+      [= $out [$xlsx:rows-with-opts [$io:open $p "r"] 1 {sheets: (1)}]]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+ [case id=xlsx-408-rows-over-a-standard-stream-refused level=core grant='read' packs=io
+  [tags xlsx rows handle stdin CXER7505 157]
+  [title [#rows over a standard stream (env's stdin) is CXER7505: the package's directory is read from the end of a seekable file#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/env']
+[$xlsx:rows [$env:stdin] 1]
+#]]
+  [out-err [#
+cx-err:CXER7505
+#]]
+ ]
+
+ [case id=xlsx-409-rows-over-a-write-handle-refused level=core grant='read write' packs=io
+  [tags xlsx rows handle mode CXER7505 157]
+  [title [#rows over a handle opened for writing is CXER7505#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsx"]]
+      [= $h [$io:open [$path:join $d "w.xlsx"] "w"]]
+      [= $out [$xlsx:rows $h 1]]
+      [= $c [$io:close $h]]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-err [#
+cx-err:CXER7505
+#]]
+ ]
+
+# ── §3.5 ods: a LibreOffice-shaped content.xml, the emit-ods package, round trips, refusals ──
+
+ [case id=xlsx-300-parse-ods-libreoffice-shapes level=core
+  [tags xlsx ods parse-ods reference libreoffice repeat merged columns]
+  [title [#repeated rows and cells expanded, the trailing filler dropped, a span a merged range, a covered cell and an empty text cell null, an annotation left out, percentage and currency floats, a time a duration, widths in characters at 0.1865 cm each#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/zip']
+[?let [= $content '<office:document-content xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" xmlns:calcext="urn:org:documentfoundation:names:experimental:calc:xmlns:calcext:1.0"><office:automatic-styles><style:style style:name="co1" style:family="table-column"><style:table-column-properties style:column-width="2.258cm"/></style:style><style:style style:name="co2" style:family="table-column"><style:table-column-properties style:column-width="1in"/></style:style></office:automatic-styles><office:body><office:spreadsheet><table:table table:name="LO"><table:table-column table:style-name="co2"/><table:table-column table:style-name="co1" table:number-columns-repeated="1023"/><table:table-header-rows><table:table-row><table:table-cell table:number-columns-spanned="2" table:number-rows-spanned="1" office:value-type="string" calcext:value-type="string"><text:p>Head<text:s text:c="2"/>er <text:span>bold</text:span></text:p><text:p>line<text:tab/>2</text:p><office:annotation><text:p>a comment</text:p></office:annotation></table:table-cell><table:covered-table-cell office:value-type="string"><text:p>hidden</text:p></table:covered-table-cell><table:table-cell office:value-type="percentage" office:value="0.25" calcext:value-type="percentage"><text:p>25%</text:p></table:table-cell><table:table-cell table:number-columns-repeated="1021"/></table:table-row></table:table-header-rows><table:table-row><table:table-cell office:value-type="currency" office:currency="USD" office:value="3" calcext:value-type="currency"><text:p>3.00 USD</text:p></table:table-cell><table:table-cell office:value-type="time" office:time-value="PT36H05M00S" calcext:value-type="time"><text:p>36:05:00</text:p></table:table-cell><table:table-cell office:value-type="float" office:value="7" calcext:value-type="float" table:number-columns-repeated="2"><text:p>7</text:p></table:table-cell><table:table-cell table:number-columns-repeated="1020"/></table:table-row><table:table-row table:number-rows-repeated="2"><table:table-cell table:number-columns-repeated="1024"/></table:table-row><table:table-row><table:table-cell office:value-type="date" office:date-value="2026-10-20T09:30:00" calcext:value-type="date"><text:p>10/20/26 09:30</text:p></table:table-cell><table:table-cell office:value-type="boolean" office:boolean-value="false" calcext:value-type="boolean"><text:p>FALSE</text:p></table:table-cell><table:table-cell office:value-type="string" office:string-value=""><text:p/></table:table-cell><table:table-cell><text:p>no type</text:p></table:table-cell><table:table-cell table:number-columns-repeated="1020"/></table:table-row><table:table-row table:number-rows-repeated="1048571"><table:table-cell table:number-columns-repeated="1024"/></table:table-row></table:table></office:spreadsheet></office:body></office:document-content>']
+      [= $wb [$xlsx:parse-ods [$zip:pack ({name: 'mimetype', data: 'application/vnd.oasis.opendocument.spreadsheet'}, {name: 'content.xml', data: $content})]]]
+      [= $sh [$nth $wb/sheets 1]]
+  ($sh/rows, $sh/columns, $sh/merged, $wb/defined-names, $wb/date-system)]
+#]]
+  [out-text [#
+((['Head  er bold\nline\t2', null, 2.5e-1, null], [3.0e0, 1d12h5m, 7, 7], [null, null, null, null], [null, null, null, null], [2026-10-20T09:30:00, false, null, 'no type']), ({min: 1, max: 1, width: 1.362e1}, {min: 2, max: 1024, width: 1.211e1}), ('A1:B1'), :epoch-1900)
+#]]
+ ]
+ [case id=xlsx-301-emit-ods-part-order level=core
+  [tags xlsx ods emit-ods package parts]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/strings']
+[$strings:join [?for [in $e [$zip:entries [$xlsx:emit-ods {sheets: ({name: 'A', rows: ([1])})}]]] [yield [?str "{$e/name}:{$e/method}"]]] ' ']
+#]]
+  [out-text [#
+'mimetype:store META-INF/manifest.xml:deflate content.xml:deflate styles.xml:deflate meta.xml:deflate'
+#]]
+ ]
+ [case id=xlsx-302-emit-ods-roundtrip-text-times-gaps level=core
+  [tags xlsx ods emit-ods parse-ods roundtrip text duration]
+  [title [#spaces, tabs, newlines and a CR survive; a time and a duration read as durations; a formula writes its cached value; widths and merges are not written; trailing empty rows drop#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $wb {sheets: ({name: 'R', rows: (['  lead', 'a  b', 'tab\there', 'two\nlines', 'cr\r'], [], [09:30:00, 1h30m, 36h5m500ms, {value: 5, formula: 'A1+1'}, {formula: 'B2'}], [1.0e-3, -0.0, 12345678901234, 2026-02-28T23:59:59.5, null], [null], []), columns: ({min: 1, max: 2, width: 20.0}), merged: ('A1:B1')}, {name: 'Empty', rows: ()})}]
+      [= $back [$xlsx:parse-ods [$xlsx:emit-ods $wb]]]
+  ([$nth $back/sheets 1]/rows, [$count [$nth $back/sheets 1]/columns], [$count [$nth $back/sheets 1]/merged], [$count [$nth $back/sheets 2]/rows], [$xlsx:sheet-names [$xlsx:emit-ods $wb]])]
+#]]
+  [out-text [#
+((['  lead', 'a  b', 'tab\there', 'two\nlines', 'cr\r'], [null, null, null, null, null], [9h30m, 1h30m, 1d12h5m500ms, 5, null], [1.0e-3, -0.0e0, 12345678901234, 2026-02-28T23:59:59.5, null]), 0, 0, 0, (R, Empty))
+#]]
+ ]
+ [case id=xlsx-303-emit-ods-no-sheets-refused level=core
+  [tags xlsx ods emit-ods CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit-ods {sheets: ()}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-304-emit-ods-duplicate-sheet-name-refused level=core
+  [tags xlsx ods emit-ods CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit-ods {sheets: ({name: 'A', rows: ()}, {name: 'a', rows: ()})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-305-emit-ods-unknown-cell-map-key-refused level=core
+  [tags xlsx ods emit-ods CXER7503]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:emit-ods {sheets: ({name: 'A', rows: ([{value: 1, colour: 'red'}])})}]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+ [case id=xlsx-306-parse-ods-text-document-refused level=core
+  [tags xlsx ods parse-ods CXER7501]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/zip']
+[$xlsx:parse-ods [$zip:pack ({name: 'mimetype', data: 'application/vnd.oasis.opendocument.text'}, {name: 'content.xml', data: '<x/>'})]]
+#]]
+  [out-err [#
+cx-err:CXER7501
+#]]
+ ]
+ [case id=xlsx-307-parse-ods-xlsx-package-refused level=core
+  [tags xlsx ods parse-ods CXER7500]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[$xlsx:parse-ods [$xlsx:emit {sheets: ({name: 'A', rows: ()})}]]
+#]]
+  [out-err [#
+cx-err:CXER7500
+#]]
+ ]
+ [case id=xlsx-308-parse-ods-bad-float-value-refused level=core
+  [tags xlsx ods parse-ods CXER7500]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/zip']
+[$xlsx:parse-ods [$zip:pack ({name: 'mimetype', data: 'application/vnd.oasis.opendocument.spreadsheet'}, {name: 'content.xml', data: '<a><table:table table:name="T"><table:table-row><table:table-cell office:value-type="float" office:value="x"/></table:table-row></table:table></a>'})]]
+#]]
+  [out-err [#
+cx-err:CXER7500
+#]]
+ ]
+ [case id=xlsx-309-emit-ods-checks-protection-and-writes-none level=core
+  [tags xlsx emit-ods protect locked CXER7503 175]
+  [title [#emit-ods checks protect and locked as emit does and writes neither: the document reads back as the one without them; a protect that is not a bool is refused#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?let [= $rows (['id', 'qty'], [1, {value: 2, style: {locked: false}}])]
+      [= $plain [$xlsx:emit-ods {sheets: ({name: 'T', rows: $rows, columns: ({min: 2, max: 2, width: 12.0})})}]]
+      [= $prot [$xlsx:emit-ods {sheets: ({name: 'T', rows: $rows, protect: true, columns: ({min: 2, max: 2, width: 12.0, locked: false})})}]]
+  [[$eq [$xlsx:parse-ods $prot] [$xlsx:parse-ods $plain]],
+   [?fallback [$xlsx:emit-ods {sheets: ({name: 'T', rows: (), protect: 1})}] [recover-with $err@code]]]]
+#]]
+  [out-text [#
+[true, 'cx-err:CXER7503']
+#]]
+ ]
+
+# ── §3.4 the streaming writer: a workbook written to a handle a row at a time, read back by
+#    parse and by rows; the refusals. Each case writes in a fresh io temp directory and removes it. ──
+
+ [case id=xlsx-410-writer-roundtrip-equals-emit level=core grant='read write' packs=io
+  [tags xlsx writer write-sheet write-row finish roundtrip 157]
+  [title [#a workbook written through writer / write-sheet-with-opts / write-row / finish parses (:cells) equal to emit of the same workbook: typed values, a style, a formula, column widths, merged ranges, a defined name, the 1904 epoch#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsxw"]]
+      [= $p [$path:join $d "streamed.xlsx"]]
+      [= $s1 (['sku', 'qty', 'when'], ['A-1', 3, 2026-10-20], [], ['A-2', {value: 1.5, style: {bold: true, fill: 'FFFF00'}}, 2026-10-21T09:30:00])]
+      [= $s2 ([true, null, 09:30:00], [{formula: 'B1*2', value: 4}, 2, 1h30m])]
+      [= $wb {sheets: ({name: 'Sales', rows: $s1, columns: ({min: 1, max: 1, width: 14.0}), merged: ('A1:C1')}, {name: 'Two', rows: $s2}),
+              defined-names: ({name: 'Total', refers-to: 'Sales!$B$2:$B$4'}), date-system: :epoch-1904}]
+      [= $h [$io:open $p "w"]]
+      [= $w [$xlsx:writer-with-opts $h {defined-names: ({name: 'Total', refers-to: 'Sales!$B$2:$B$4'}), date-system: :epoch-1904}]]
+      [= $a [$xlsx:write-sheet-with-opts $w 'Sales' {columns: ({min: 1, max: 1, width: 14.0}), merged: ('A1:C1')}]]
+      [= $r1 [?for [in $r $s1] [yield [$xlsx:write-row $w $r]]]]
+      [= $b [$xlsx:write-sheet $w 'Two']]
+      [= $r2 [?for [in $r $s2] [yield [$xlsx:write-row $w $r]]]]
+      [= $f [$xlsx:finish $w]]
+      [= $c [$io:close $h]]
+      [= $got [$xlsx:parse-with-opts [$io:read-file-bytes $p] {shape: :cells}]]
+      [= $want [$xlsx:parse-with-opts [$xlsx:emit $wb] {shape: :cells}]]
+      [= $out ([$count $r1], [$eq $got $want], [$xlsx:sheet-names [$io:read-file-bytes $p]], $got/date-system)]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-text [#
+(4, true, (Sales, Two), :epoch-1904)
+#]]
+ ]
+
+ [case id=xlsx-411-rows-over-a-written-workbook level=core grant='read write' packs=io
+  [tags xlsx writer rows streaming 157]
+  [title [#rows reads back, a row at a time, a sheet the writer wrote a row at a time#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsxw"]]
+      [= $p [$path:join $d "both.xlsx"]]
+      [= $h [$io:open $p "w"]]
+      [= $w [$xlsx:writer $h]]
+      [= $a [$xlsx:write-sheet $w 'S']]
+      [= $rs [?for [in $i [$range 1 5]] [yield [$xlsx:write-row $w [$i, [$concat 'r' $i], [* $i 0.5]]]]]]
+      [= $f [$xlsx:finish $w]]
+      [= $c [$io:close $h]]
+      [= $back [?for [in $r [$xlsx:rows-with-opts [$io:open $p "r"] 'S' {shape: :values}]] [yield $r]]]
+      [= $out ([$eq $back [$nth [$xlsx:parse [$io:read-file-bytes $p]]/sheets 1]/rows], [$nth $back 5])]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-text [#
+(true, [5, 'r5', 2.5e0])
+#]]
+ ]
+
+ [case id=xlsx-412-write-row-before-write-sheet-refused level=core grant='read write' packs=io
+  [tags xlsx writer write-row CXER7504 157]
+  [title [#write-row with no sheet started is CXER7504#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsxw"]]
+      [= $h [$io:open [$path:join $d "w.xlsx"] "w"]]
+      [= $w [$xlsx:writer $h]]
+      [= $out [$xlsx:write-row $w [1]]]
+      [= $c [$io:close $h]]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-err [#
+cx-err:CXER7504
+#]]
+ ]
+
+ [case id=xlsx-413-finish-twice-refused level=core grant='read write' packs=io
+  [tags xlsx writer finish CXER7504 157]
+  [title [#finish twice is CXER7504 (as is any verb after finish)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsxw"]]
+      [= $h [$io:open [$path:join $d "w.xlsx"] "w"]]
+      [= $w [$xlsx:writer $h]]
+      [= $a [$xlsx:write-sheet $w 'S']]
+      [= $f [$xlsx:finish $w]]
+      [= $out [$xlsx:finish $w]]
+      [= $c [$io:close $h]]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-err [#
+cx-err:CXER7504
+#]]
+ ]
+
+ [case id=xlsx-414-writer-over-a-read-handle-refused level=core grant='read write' packs=io
+  [tags xlsx writer handle mode CXER7505 157]
+  [title [#writer over a handle opened for reading is CXER7505#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsxw"]]
+      [= $h [$io:open [$path:join $d "w.xlsx"] "w"]]
+      [= $w0 [$xlsx:writer $h]]
+      [= $a [$xlsx:write-sheet $w0 'S']]
+      [= $f [$xlsx:finish $w0]]
+      [= $out [$xlsx:writer [$io:open [$path:join $d "w.xlsx"] "r"]]]
+      [= $c [$io:close $h]]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-err [#
+cx-err:CXER7505
+#]]
+ ]
+
+ [case id=xlsx-415-write-sheet-bad-name-refused level=core grant='read write' packs=io
+  [tags xlsx write-sheet name CXER7503 157]
+  [title [#write-sheet refuses a sheet name emit refuses: a reserved character#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsxw"]]
+      [= $h [$io:open [$path:join $d "w.xlsx"] "w"]]
+      [= $w [$xlsx:writer $h]]
+      [= $out [$xlsx:write-sheet $w 'a/b']]
+      [= $c [$io:close $h]]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+ [case id=xlsx-416-write-row-bad-cell-refused level=core grant='read write' packs=io
+  [tags xlsx write-row cell CXER7503 157]
+  [title [#write-row refuses a cell map with a key outside §2.3, as emit does#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsxw"]]
+      [= $h [$io:open [$path:join $d "w.xlsx"] "w"]]
+      [= $w [$xlsx:writer $h]]
+      [= $a [$xlsx:write-sheet $w 'S']]
+      [= $out [$xlsx:write-row $w [1, {colour: 'red'}]]]
+      [= $c [$io:close $h]]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-err [#
+cx-err:CXER7503
+#]]
+ ]
+
+ [case id=xlsx-417-write-row-after-close-refused level=core grant='read write' packs=io
+  [tags xlsx write-row handle closed CXER3409 157]
+  [title [#a write-row after its handle was closed is io's CXER3409#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $d [$io:temp-dir "cxxlsxw"]]
+      [= $h [$io:open [$path:join $d "w.xlsx"] "w"]]
+      [= $w [$xlsx:writer $h]]
+      [= $a [$xlsx:write-sheet $w 'S']]
+      [= $x [$io:close $h]]
+      [= $out [$xlsx:write-row $w [1]]]
+      [= $c [$io:close $h]]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-err [#
+cx-err:CXER3409
+#]]
+ ]
+ [case id=xlsx-418-writer-protected-sheet-equals-emit level=core grant='read write' packs=io
+  [tags xlsx writer write-sheet-with-opts protect locked 175]
+  [title [#write-sheet-with-opts takes protect and an unlocked column as emit does: the streamed file parses equal to emit of the same workbook and carries sheetProtection and protection locked="0"#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xlsx']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $d [$io:temp-dir "cxxlsxw"]]
+      [= $p [$path:join $d "protected.xlsx"]]
+      [= $rows (['id', {value: 'qty', style: {locked: true, bold: true}}], [1, 2], [2, 3])]
+      [= $cols ({min: 2, max: 2, width: 12.0, locked: false})]
+      [= $h [$io:open $p "w"]]
+      [= $w [$xlsx:writer $h]]
+      [= $a [$xlsx:write-sheet-with-opts $w 'T' {columns: $cols, protect: true}]]
+      [= $r1 [?for [in $r $rows] [yield [$xlsx:write-row $w $r]]]]
+      [= $b [$xlsx:write-sheet $w 'Open']]
+      [= $r2 [$xlsx:write-row $w [1]]]
+      [= $f [$xlsx:finish $w]]
+      [= $c [$io:close $h]]
+      [= $got [$io:read-file-bytes $p]]
+      [= $want [$xlsx:emit {sheets: ({name: 'T', rows: $rows, columns: $cols, protect: true}, {name: 'Open', rows: ([1])})}]]
+      [= $out ([$eq [$xlsx:parse-with-opts $got {shape: :cells}] [$xlsx:parse-with-opts $want {shape: :cells}]],
+               [$strings:contains [$bytes:to-string-utf8 [$zip:extract $got 'xl/worksheets/sheet1.xml']] '<sheetProtection sheet="1" objects="1" scenarios="1"/>'],
+               [$strings:contains [$bytes:to-string-utf8 [$zip:extract $got 'xl/worksheets/sheet2.xml']] 'sheetProtection'],
+               [$strings:contains [$bytes:to-string-utf8 [$zip:extract $got 'xl/styles.xml']] '<protection locked="0"/>'])]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-text [#
+(true, true, false, true)
+#]]
+ ]
+]

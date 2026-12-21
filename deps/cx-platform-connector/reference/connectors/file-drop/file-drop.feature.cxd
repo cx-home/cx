@@ -1,0 +1,87 @@
+[; reference/connectors/file-drop/file-drop.feature.cxd ⊢ feature.cxs — THE FILE
+   DROP's declaration (reference/connectors/README.md §2.4; connector.md §3.13,
+   §3.14; sync.md §3.2; RULED: 1430-f, 1430-e, 728-CK-1; cx-private#1814 §8,
+   #1471).
+
+   ONE FEATURE, TWO GATEWAYS (connector.md I-3: one system is one feature,
+   however many ports it offers). The partner's nightly drop is reachable by
+   SFTP and by FTPS, and both instantiate the ONE file surface
+   (file_surface.md, RULED: 1430-e): the same listing page, the same
+   last-entry-name continuation, the same seven verbs, the same bounds. What
+   differs is each kind's own row — `known-hosts=` (SSH pins its peer by host
+   key) against `tls=` (FTPS by certificate chain, net.md §3.6).
+
+   A GATEWAY DECLARES A ROOT AND NEVER A HOST (I-2, §3.13.6): host, port, user
+   and the known-hosts rows are the deployment's (deploy/sandbox.cx,
+   deploy/production.cx), and the credentials are handles resolved through
+   cx-platform/secrets at the one open that uses them (§4.2).
+
+   THE WALK is the directory LISTING (§3.13.2, §3.14.2): `path='in'` beneath
+   the root, two entries a page, the last entry name the continuation, a
+   listing over `max-items=` refused CXER6324 and never truncated.
+
+   VERBS NAME THEIR GATEWAY (`via=`). The kit routes a verb by `via=` (§2.1);
+   `priority=` records which channel is preferred (lower first), and the
+   failover pair `list-drop-ftp` / `fetch-drop-ftp` is the same operation over
+   the second gateway. The kit does not yet switch a verb from one redundant
+   gateway to the other on its own — stated in README §2.4 and flagged on
+   cx-private#1814 rather than implied.
+
+   THE CAPTURE (sync.md §3.2 shape (b), I-8). A drop directory has no change
+   vocabulary, so the capture is an UNFILTERED content poll: no
+   `since-param=`, every page read, each `[entry]` one record keyed by its
+   `name=` (sync.md §6.1), and `deletes=observable` — legal because a whole
+   listing CAN see absence, so a file that disappeared is a `:delete`
+   (sync-gap1814-044). The CSV inside a fetched file is parsed by
+   cx-stdlib/csv in the feature's `apply`, never by the kit (connector.md §15
+   row 6). ]
+[feature name=file-drop version="1"
+ [summary 'The nightly drop, carried by sftp or by ftp — the same file surface either way.']
+
+ [nouns
+  [noun name=drop-file identity=name
+   [summary 'One file in the drop directory.']
+   [field name=name type=text]
+   [field name=size type=int]
+   [field name=modified type=instant]]]
+
+ [verbs
+  [verb name=list-drop effect=observe via=drop-sftp op=list
+   [summary 'List the drop directory over sftp — the listing IS the walk.']
+   [intent [do :list-drop]]
+   [reads drop-file]]
+  [verb name=fetch-drop effect=observe via=drop-sftp op=get
+   [summary 'Fetch one drop file over sftp.']
+   [intent [do :fetch-drop [path]]]
+   [reads drop-file]]
+  [verb name=list-drop-ftp effect=observe via=drop-ftp op=list
+   [summary 'List the drop directory over the ftp failover channel.']
+   [intent [do :list-drop-ftp]]
+   [reads drop-file]]
+  [verb name=fetch-drop-ftp effect=observe via=drop-ftp op=get
+   [summary 'Fetch one drop file over the ftp failover channel.']
+   [intent [do :fetch-drop-ftp [path]]]
+   [reads drop-file]]]
+
+ [source
+  [gateway name=drop-sftp kind=sftp priority=1 auth=password rung=snapshot-diff
+           root='/drop' known-hosts='drop-known-hosts'
+    doc='the primary channel'
+    [transfer max-bytes=1048576 max-seconds=60 stall-seconds=10]
+    [paginate style=listing max-pages=20 path='in' page-size=2 max-items=1000]
+    [capture mode=polling-diff kind=content key='/name' deletes=observable]]
+  [gateway name=drop-ftp kind=ftp priority=2 auth=basic rung=snapshot-diff
+           root='/drop' tls=:explicit mode=:passive
+    doc='the failover channel, the same file surface'
+    [transfer max-bytes=1048576 max-seconds=60 stall-seconds=10]
+    [paginate style=listing max-pages=20 path='in' page-size=2 max-items=1000]]]
+
+ [requirements
+  [requirement kind=functional as=operator traces=list-drop
+   [want 'to list the drop directory, walked page by page'] [so 'the tenant sees what the partner dropped']]
+  [requirement kind=functional as=operator traces=fetch-drop
+   [want 'to fetch one drop file'] [so 'its rows reach the tenant']]
+  [requirement kind=functional as=operator traces=list-drop-ftp
+   [want 'to list the drop over the failover channel'] [so 'a dead sftp peer does not stop the night']]
+  [requirement kind=functional as=operator traces=fetch-drop-ftp
+   [want 'to fetch one drop file over the failover channel'] [so 'a dead sftp peer does not stop the night']]]]

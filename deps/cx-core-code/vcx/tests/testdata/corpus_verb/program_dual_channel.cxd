@@ -1,0 +1,34 @@
+[test-suite name=corpus-verb-program-dual-channel ring=1
+
+ [# #1636 refutation r02/r03 (RULED: REFUTE-1): the program lane judges ONE value channel — [out-err …], else [out-multiset …], else [out-text …]. A case declaring two would have the second silently never compared, so the file is REFUSED by name (exit 2). #]
+
+ [case id=corpus-verb-dual-001 level=core
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[err code='cx-err:CXER0100' message='boom']
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+  [out-text [#
+999 this text is never compared
+#]]
+ ]
+
+ [case id=corpus-verb-dual-002 level=core
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+(1, 2)
+#]]
+  [out-multiset [#
+1, 2
+#]]
+  [out-text [#
+999
+#]]
+ ]
+]

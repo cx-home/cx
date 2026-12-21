@@ -1,0 +1,148 @@
+# tooling/cxstore/inspect.cx — read a captured store wire (the XSP store
+# profile, xsp_store_profile.md) as an annotated, frame-by-frame transcript
+# (cx-platform-store#7). The wire has no Wireshark dissector, so a capture is
+# 17 + P-byte headers counted out by hand; this composes [$xsp:decode-all]
+# (xsp.md §3) into a document a developer reads.
+#
+#   cx --allow-read tooling/cxstore/inspect.cx C2S [S2C] [--bytes]
+#
+# C2S / S2C: one TCP direction each, raw — Wireshark's Follow → TCP Stream →
+# Save as → Raw, or examples/cxstore/client-server/record.cx (`make capture`).
+# Both directions combine into ONE transcript, correlated by stream-id: each
+# [exchange stream=N] holds the client's frames and the daemon's on that
+# stream in wire order (request, reply; an event stream's frames and its
+# terminating eos or error frame). Per frame: version, type, stream, flags
+# (binary, eos), principal (anonymous when principal-len = 0), the frame's
+# length and its payload's
+# and the payload — a text envelope read back as the CX it carries, a binary
+# (ast-bin) one as its value. A `::bytes` field longer than 16 bytes shows its
+# head and length; `--bytes` writes it whole. A malformed capture is not
+# guessed at: decode's own refusal (CXER5000 version, CXER5001 truncated,
+# CXER5002 type, CXER5003 length, CXER5004 payload, CXER5005 flags) is the
+# answer, verbatim (exit 1). The transcript is the program's value, so it
+# needs no grant beyond reading the two files. A partial trailing frame is a [remainder].
+
+[?lib 'cx-stdlib/xsp'     as=xsp]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/bytes'   as=bytes]
+
+# flags= — the two defined bits by name (xsp.md §2).
+[?def flags-of scope=private pure ($f)
+  [$strings:join [?for [in $x ([?if [= [$string $f@binary] "true"] [then "binary"] [else ()]],
+                              [?if [= [$string $f@eos] "true"] [then "eos"] [else ()]])] [yield $x]] " "]]
+
+# printable — a leaf whose text is printable ASCII reads as itself; the
+# handshake's nonces, ephemeral keys, tags and channel bindings are raw
+# octets and are written as their hex, so the transcript stays a document.
+[?const PRINTABLE [$re:compile "^[\\x20-\\x7e]*$"]]
+[?def printable scope=private pure ($s::string)
+  [$exists [$re:find PRINTABLE $s]]]
+
+[?def leaf-hex scope=private pure ($c)
+  [?if [and [not [$exists $c/*]] [not [$printable [$string $c]]]]
+    [then [?element [$name $c] [$concat "0x" [$bytes:to-hex [$bytes:from-string-utf8 [$string $c]]]]]]
+    [else $c]]]
+
+[?def octets-as-hex scope=private pure ($p)
+  [?match $p
+    [case [xsp-auth] [?element "xsp-auth" [?attr "phase" [$string $p@phase]] [?splice [?for [in $c $p/*] [yield [$leaf-hex $c]]]]]]
+    [else $p]]]
+
+# a text envelope is CX source: read it back so it prints as the document it
+# is; one that does not parse is shown as the text it is.
+[?def payload-of scope=private pure ($f)
+  [?let [= $p [$first $f/payload/*]]
+    [?if [= [$string $f@binary] "true"] [then [?if [$exists $p] [then [$octets-as-hex $p]] [else [$string $f/payload]]]]
+      [else [?match [$cx:parse [$string $f/payload]]
+              [case [err] [$string $f/payload]]
+              [case $d $d]]]]]]
+
+[?def frame-of scope=public pure ($dir::string $f)
+  [?element "frame"
+    [?attr "dir" $dir]
+    [?attr "v" [$string $f@version]]
+    [?attr "type" [$string $f@type]]
+    [?attr "stream" [$string $f@stream]]
+    [?attr [?if [= [$flags-of $f] ""] [then ()] [else "flags"]] [$flags-of $f]]
+    [?attr "principal" [?if [= [$string $f@principal] ""] [then "anonymous"] [else [$string $f@principal]]]]
+    [?attr "frame-bytes" [$string $f@consumed]]
+    [?attr "payload-bytes" [$string [- [$strings:to-int [$string $f@consumed]] [+ 17 [$strings:length-bytes [$string $f@principal]]]]]]
+    [$payload-of $f]]]
+
+# zip — the i-th client frame, then the i-th daemon frame, on one stream: a
+# request then its reply, a handshake's hello, answer, prove, accept; the
+# longer side's tail after.
+[?def zip scope=private pure ($as $bs)
+  [?let [= $n [?if [> [$count $as] [$count $bs]] [then [$count $as]] [else [$count $bs]]]]
+    [?for [in $i [$range 1 $n]]
+      [in $x ([?if [<= $i [$count $as]] [then [$nth $as $i]] [else ()]],
+              [?if [<= $i [$count $bs]] [then [$nth $bs $i]] [else ()]])]
+      [yield $x]]]]
+
+# transcript — the two decoded directions ([frames …] each) as one document.
+[?def transcript scope=public pure ($c2s $s2c)
+  [?let [= $cf [?for [in $f $c2s/frame] [yield [$frame-of "c2s" $f]]]]
+        [= $sf [?for [in $f $s2c/frame] [yield [$frame-of "s2c" $f]]]]
+        [= $all [?for [in $f ($cf, $sf)] [in $g $f] [yield $g]]]
+        [= $ids [?let [= $seen [?for [in $f $all] [yield [$string $f@stream]]]]
+                  [?for [in $i [$range 1 [$count $seen]]]
+                    [where [not [$exists [?for [in $j [$range 1 [- $i 1]]] [where [= [$nth $seen $j] [$nth $seen $i]]] [yield 1]]]]]
+                    [yield [$nth $seen $i]]]]]
+    [?element "xsp-transcript"
+      [?attr "frames" [$count $all]]
+      [?attr "exchanges" [$count $ids]]
+      [?splice [?for [in $s $ids]
+        [= $mine [$zip [?for [in $f $cf] [where [= [$string $f@stream] $s]] [yield $f]]
+                       [?for [in $f $sf] [where [= [$string $f@stream] $s]] [yield $f]]]]
+        [yield [?element "exchange" [?attr "stream" $s]
+                 [?attr "kind" [?if [= $s "0"] [then "handshake"]
+                                 [else [?if [$exists [?for [in $f $mine] [where [= [$string $f@type] "event"]] [yield 1]]] [then "stream"]
+                                   [else "call"]]]]]
+                 [?splice $mine]]]]]
+      [?splice [?for [in $r $c2s/remainder] [yield [remainder dir=c2s bytes=[$bytes:length [$first $r]]]]]]
+      [?splice [?for [in $r $s2c/remainder] [yield [remainder dir=s2c bytes=[$bytes:length [$first $r]]]]]]]]]
+
+# --bytes off: a `::bytes` value longer than 16 bytes keeps its head and length
+# (they dominate the transcript otherwise) — written as text, so the
+# transcript stays a CX document.
+[?def elide-bytes scope=private pure ($text::string)
+  [$re:replace-fn [$re:compile "([A-Za-z_][A-Za-z0-9_.-]*)::bytes([= ])0x([0-9a-f]{32})([0-9a-f]+)"] $text
+    [?fn ($m) [$concat [$re:group $m 1] [$re:group $m 2] "'0x" [$re:group $m 3] "…("
+                        [$string [/ [+ 32 [$strings:length [$re:group $m 4]]] 2]] " bytes)'"]]]]
+
+# refusal-of — decode-all keeps whatever does not decode as a [remainder]; a
+# remainder that is a complete frame decode REFUSES (an unknown version, a
+# reserved flag bit, an over-ceiling length…) is that refusal, verbatim — only
+# a short trailing frame (CXER5001, truncated) is a remainder.
+[?def refusal-of scope=private pure ($fs)
+  [$first [?for [in $b $fs/remainder]
+            [= $c [?match [$xsp:decode [$first $b]] [case [err @code=$c] [$string $c]] [else ""]]]
+            [where [not [or [= $c ""] [= $c "cx-err:CXER5001"]]]]
+            [yield [$xsp:decode [$first $b]]]]]]
+
+[?def decode-file scope=private impure ($path::string)
+  [$xsp:decode-all [$io:read-file-bytes $path]]]
+
+[?let [= $args [?for [in $a [$env:argv]] [yield [$string $a]]]]
+      [= $files [?for [in $i [$range 2 [$count $args]]] [where [not [$strings:starts-with [$nth $args $i] "--"]]] [yield [$nth $args $i]]]]
+      [= $whole [$exists [?for [in $a $args] [where [= $a "--bytes"]] [yield 1]]]]
+  [?if [= [$count $files] 0]
+    [then [err code=cx-err:CXER0001 message='usage: cx --allow-read tooling/cxstore/inspect.cx C2S [S2C] [--bytes]']]
+    [else
+      [?match [$decode-file [$nth $files 1]]
+        [case [err] [$decode-file [$nth $files 1]]]
+        [else [?match [$refusal-of [$decode-file [$nth $files 1]]]
+        [case [err] [$refusal-of [$decode-file [$nth $files 1]]]]
+        [else [?match [$refusal-of [?if [> [$count $files] 1] [then [$decode-file [$nth $files 2]]] [else [frames]]]]
+        [case [err] [$refusal-of [$decode-file [$nth $files 2]]]]
+        [else
+          [?match [?if [> [$count $files] 1] [then [$decode-file [$nth $files 2]]] [else [frames]]]
+            [case [err] [$decode-file [$nth $files 2]]]
+            [else
+              [?let [= $t [$transcript [$decode-file [$nth $files 1]]
+                                       [?if [> [$count $files] 1] [then [$decode-file [$nth $files 2]]] [else [frames]]]]]
+                [?if $whole [then $t] [else [$cx:parse [$elide-bytes [$cx:canonical $t]]]]]]]]]]]]]]]]]

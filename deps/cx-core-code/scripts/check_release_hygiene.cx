@@ -1,0 +1,155 @@
+# scripts/check_release_hygiene.cx — the release-hygiene gate of a cx-home
+# component repository (cx-private#1166 C1, its component halves; the same
+# shape as cx-private's scripts/check_version_consistency.cx checks 4 and 5).
+#
+# Two refusals over every live file of this repository's tree:
+#   1. a STRAY release literal — `vX.Y.Z` or a series `vX.Y.x` — in prose,
+#      a comment or a message: a release label is a claim about the present
+#      and is wrong one release later. History lives in CHANGELOG.md, the
+#      release notes and git; a line that must keep one (an incident, a
+#      third-party pin, a fixture) carries the `version-literal-ok` marker,
+#      and a history table sits between `version-literal-ok:begin` and
+#      `version-literal-ok:end` lines.
+#   2. a DEAD SPEC PATH — a `spec/….md|.ebnf|.txt` that resolves neither in
+#      this tree nor in a pin's checkout under deps/<repo>/. A citation may
+#      name its repository, `<repo>:spec/…` (or a github.com/cx-home/<repo>/
+#      blob/<ref>/spec/… link): one this repository pins is resolved in its
+#      checkout; another cx-home repository (`cx-…`: a platform product, the
+#      front door cx-private, cx-decisions with the process, working and
+#      archived specs) cannot be read from here and is taken as the
+#      deliberate cross-repository citation it spells — the front door, which
+#      pins every repository, is where such a citation is read. A path a
+#      self-test plants carries `spec-path-ok` (or sits between
+#      `spec-path-ok:begin` and `spec-path-ok:end` lines — a path-migration
+#      tool's fixture table); a spec retired with no
+#      successor is named without the `spec/` prefix, `NAME.md (retired)`.
+# Not read: deps/, third_party/, node_modules/, dist/, any _archive(d)/ tree,
+# CHANGELOG.md and RELEASE_NOTES_*.md (history by design); *_test.v for (1)
+# only (fixtures).
+#
+#   cx --allow-read --allow-write scripts/check_release_hygiene.cx
+#   (make release-hygiene; part of make check)
+# Exit 0 green; 1 a refusal (each named) or a broken self-test.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/fp'      as=fp]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cat-seqs scope=private ($ss) [$fp:flat-map $ss [?fn ($x) $x]]]
+
+[?const STRAY-RX [$re:compile "(?:[^A-Za-z0-9]|^)v[0-9]+\\.[0-9]+\\.(?:[0-9]+|x)(?:[^A-Za-z0-9]|$)"]]
+[?const MARKER "version-literal-ok"]
+[?const SPEC-PATH-RX [$re:compile "(?:([a-z][a-z0-9-]*):|github\\.com/cx-home/([a-z0-9-]+)/(?:blob|tree)/[^/ )]+/)?(spec/[A-Za-z0-9_./-]+\\.(?:md|ebnf|txt))"]]
+[?const SPEC-MARKER "spec-path-ok"]
+[?const EXTS ('v', 'cx', 'cxd', 'md', 'ebnf', 'txt', 'c', 'h', 'sh', 'js', 'json', 'html', 'vim', 'lua', 'scm', 'py', 'go', 'rs', 'toml', 'yml')]
+[?const EXCLUDE-DIRS ('deps', 'third_party', 'node_modules', 'dist', '_archive', '_archived', 'target', '.git')]
+
+[?def excluded scope=private ($p)
+  [or [$strings:starts-with $p "CHANGELOG"]
+      [$strings:contains $p "RELEASE_NOTES_"]
+      [> [$count [?for [in $d EXCLUDE-DIRS]
+                   [where [or [$strings:starts-with $p [$concat $d "/"]] [$strings:contains $p [$concat "/" $d "/"]]]]
+                   [yield $d]]] 0]]]
+
+[?def live-files scope=private impure ()
+  [?for [in $e EXTS] [in $g [$io:glob [$concat "**/*." $e]]]
+    [= $p [?if [$strings:starts-with $g "./"] [then [$strings:slice $g 3 [$strings:length $g]]] [else $g]]]
+    [where [not [$excluded $p]]] [yield $p]]]
+
+[?def stray-line scope=private ($line)
+  [$present [$re:find STRAY-RX $line]]]
+
+# block-ranges: the (begin, end) line pairs of a file's marker blocks, read
+# once per file (the k-th :begin pairs with the k-th :end; an unclosed one
+# runs to the end of the file).
+[?def block-ranges scope=private ($lines $mk)
+  [?let [= $n [$count $lines]]
+        [= $opens [?to-sequence [?for [in $k [$range 1 $n]] [where [$strings:contains [$nth $lines $k] [$concat $mk ":begin"]]] [yield $k]]]]
+        [= $closes [?to-sequence [?for [in $k [$range 1 $n]] [where [$strings:contains [$nth $lines $k] [$concat $mk ":end"]]] [yield $k]]]]
+    [?to-sequence [?for [in $j [$range 1 [$count $opens]]]
+                    [yield ([$nth $opens $j], [?if [<= $j [$count $closes]] [then [$nth $closes $j]] [else $n]])]]]]]
+[?def in-ranges scope=private ($ranges $i)
+  [> [$count [?for [in $r $ranges] [where [and [<= [$nth $r 1] $i] [<= $i [$nth $r 2]]]] [yield 1]]] 0]]
+
+[?def stray-hits-in-text scope=private ($p $text)
+  [?let [= $lines [$strings:split-lines $text]]
+        [= $ranges [?if [$strings:contains $text [$concat MARKER ":begin"]] [then [$block-ranges $lines MARKER]] [else ()]]]
+    [?for [in $i [$range 1 [$count $lines]]]
+      [= $line [$nth $lines $i]]
+      [where [not [$strings:contains $line MARKER]]]
+      [where [$stray-line $line]]
+      [where [not [$in-ranges $ranges $i]]]
+      [where [not [$strings:contains $line "badge/version-v"]]]
+      [yield [$concat $p ":" [$string $i] ": " [$strings:trim [$strings:trim-end $line]]]]]]]
+
+[?def spec-resolves scope=private impure ($path $bases)
+  [> [$count [?for [in $d $bases] [where [$io:exists [$concat $d "/" $path]]] [yield $d]]] 0]]
+
+[?def dead-spec-hits-in-text scope=private impure ($p $text $bases $pinned)
+  [?let [= $lines [$strings:split-lines $text]]
+        [= $ranges [?if [$strings:contains $text [$concat SPEC-MARKER ":begin"]] [then [$block-ranges $lines SPEC-MARKER]] [else ()]]]
+    [?for [in $i [$range 1 [$count $lines]]]
+      [= $line [$nth $lines $i]]
+      [where [not [$strings:contains $line SPEC-MARKER]]]
+      [where [not [$in-ranges $ranges $i]]]
+      [in $m [$re:find-all SPEC-PATH-RX $line]]
+      [= $r1 [$string [?else [$re:group $m 1] ""]]]
+      [= $repo [?if [= $r1 ""] [then [$string [?else [$re:group $m 2] ""]]] [else $r1]]]
+      [= $sp [$re:group $m 3]]
+      [where [not [?if [= $repo ""] [then [$spec-resolves $sp $bases]]
+                    [else [?if [$io:is-directory [$concat $pinned "/" $repo]]
+                            [then [$spec-resolves $sp ([$concat $pinned "/" $repo],)]]
+                            [else [$strings:starts-with $repo "cx-"]]]]]]]
+      [yield [$concat $p ":" [$string $i] ": " [?if [= $repo ""] [then ""] [else [$concat $repo ":"]]] $sp]]]]]
+
+# self-test: planted text and a planted tree; a matcher that stops matching
+# would turn the gate into a no-op.
+[?def self-test scope=private impure ()
+  [?let [= $root [$io:temp-dir "release-hygiene-"]]
+        [= $_a [$io:make-dirs [$concat $root "/spec/03-approved/core"]]]
+        [= $_b [$io:write-file [$concat $root "/spec/03-approved/core/code.md"] "x"]]
+        [= $_c [$io:make-dirs [$concat $root "/deps/pin/spec/03-approved/stdlib"]]]
+        [= $_d [$io:write-file [$concat $root "/deps/pin/spec/03-approved/stdlib/io.md"] "x"]]
+        [= $doc [$concat "see spec" "/03-approved/core/code.md.\n"
+                         "and spec" "/03-approved/stdlib/io.md\n"
+                         "the old spec" "/code.md is gone\n"
+                         "planted spec" "/thing.md -- " SPEC-MARKER "\n"
+                         "cx-decisions:spec" "/03-approved/core/cx_partition.md\n"
+                         "nosuchrepo:spec" "/03-approved/core/cx_partition.md\n"
+                         "pin:spec" "/03-approved/stdlib/io.md\n"
+                         "// " SPEC-MARKER ":begin\nold spec" "/std-lib/store.md\n// " SPEC-MARKER ":end\n"
+                         "after spec" "/gone.md\n"]]
+        [= $dead [$dead-spec-hits-in-text "t" $doc ($root, [$concat $root "/deps/pin"]) [$concat $root "/deps"]]]
+        [= $_r [$io:remove-tree $root]]
+        [= $stray [$stray-hits-in-text "t" [$concat "a v" "0.1.0 line\n<!-- " MARKER ":begin -->\n| v" "0.2.0 | x |\n<!-- "
+                                               MARKER ":end -->\nafter v" "0.3.0\nkept v" "0.4.0 " MARKER "\n"
+                                               "deferred to v" "0.8.x\nsee §9.1.2 and 127.0.0.1\nthe v" "0.8.xyz id\n"]]]
+        [= $want-dead ([$concat "t:3: spec" "/code.md"], [$concat "t:6: nosuchrepo:spec" "/03-approved/core/cx_partition.md"],
+                           [$concat "t:11: spec" "/gone.md"])]
+    [$cat-seqs (
+      [?if [= [$strings:join [?for [in $h $dead] [yield [$string $h]]] "|"] [$strings:join $want-dead "|"]] [then ()]
+        [else ([$concat "self-test: dead spec paths on the planted tree answered: " [$strings:join [?for [in $h $dead] [yield [$string $h]]] " | "]],)]],
+      [?if [= [$strings:join [?for [in $h $stray] [yield [$first [$strings:split [$string $h] ": "]]]] "|"] "t:1|t:5|t:7"] [then ()]
+        [else ([$concat "self-test: stray literals on the planted text answered: " [$strings:join [?for [in $h $stray] [yield [$string $h]]] " | "]],)]])]]]
+
+[?let [= $st [$self-test]]
+  [?if [> [$count $st] 0]
+    [then [?let [= $_l [?for [in $e $st] [yield [$say [$concat "release-hygiene: FAIL — " $e]]]]] [$env:exit 1]]]
+    [else
+      [?let [= $bases [$cat-seqs ((".",), [$io:glob "deps/*"])]]
+            [= $files [$live-files]]
+            [= $hits [?for [in $p $files]
+                       [= $t [$string [?else [$io:read-file $p] ""]]]
+                       [in $h [$cat-seqs (
+                                 [?if [$strings:ends-with $p "_test.v"] [then ()] [else [$stray-hits-in-text $p $t]]],
+                                 [$dead-spec-hits-in-text $p $t $bases "deps"])]]
+                       [yield $h]]]
+        [?if [> [$count $hits] 0]
+          [then [?let [= $_l [?for [in $h $hits] [yield [$say [$concat "release-hygiene: " $h]]]]]
+                      [= $_s [$say [$concat "release-hygiene: FAIL — " [$string [$count $hits]] " refusal(s): a stray vX.Y.Z (genericize the prose, or mark a genuine survivor `" MARKER "`) or a dead spec path (name the file that exists, here or in deps/<repo>/; `" SPEC-MARKER "` on a planted one) — cx-private#1166"]]]
+                  [$env:exit 1]]]
+          [else [?let [= $_s [$say [$concat "release-hygiene: OK — no stray release literal and no dead spec path in " [$string [$count $files]] " live files (self-test green)"]]]
+                  [$env:exit 0]]]]]]]]

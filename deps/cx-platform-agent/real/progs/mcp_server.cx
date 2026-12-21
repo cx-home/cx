@@ -1,0 +1,33 @@
+# real/progs/mcp_server.cx PORT — a cx MCP SERVER: cx-platform/http serve and
+# a [?def] handler dispatching through cx-platform/mcp-server. Two tools:
+# `echo` answers its `text` argument; `read-secret` performs an io effect
+# ([$io:read-file]), which the CX `read` capability gates — so under a server
+# granted only `net` the effect is DENIED (CXER0271) and the handler maps
+# that [err] to an isError tool result. The serve half is cx-platform/http;
+# the message codec is the Ring-1 cx-stdlib/http-client (RULED: 1427-e).
+[?lib 'cx-platform/http'        as=http]
+[?lib 'cx-stdlib/http-client'   as=http-client]
+[?lib 'cx-stdlib/json'          as=json]
+[?lib 'cx-stdlib/io'            as=io]
+[?lib 'cx-stdlib/env'           as=env]
+[?lib 'cx-platform/mcp-server'  as=srv]
+[?def handler impure ($req::element)
+  [?let [= $rpc [$json:parse [$http-client:body-text $req]]]
+        [= $id [$srv:id-of $rpc]]
+        [= $method [$srv:method-of $rpc]]
+        [= $reply
+          [?if [= $method "tools/call"]
+            [then [?let [= $name [$srv:tool-name-of $rpc]]
+                        [= $args [$srv:tool-args-of $rpc]]
+                    [?if [= $name "echo"]
+                      [then [$srv:tool-result $id $args/text]]
+                      [else [?if [= $name "read-secret"]
+                              [then [?match [$io:read-file "/etc/hostname"]
+                                      [case [err$e] [$srv:tool-error $id [$concat "denied: " $e/@code]]]
+                                      [case $ok [$srv:tool-result $id $ok]]]]
+                              [else [$srv:tool-error $id "unknown tool"]]]]]]]
+            [else [?if [= $method "initialize"]
+                    [then [$srv:initialize-result $id "cx-demo" "0.1"]]
+                    [else [$srv:protocol-error $id "method-not-found"]]]]]]
+    [response status=200 [body [$json:emit $reply]]]]]
+[$http:serve [$concat "tcp://127.0.0.1:" [$nth [$env:argv] 2]] $handler {block: true}]

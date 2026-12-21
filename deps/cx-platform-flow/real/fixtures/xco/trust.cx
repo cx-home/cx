@@ -1,0 +1,6 @@
+# real/fixtures/xco/trust.cx — the trust anchor the INITIATOR host is given:
+# the test pair's certificate, written to domain-ca.crt for SSL_CERT_FILE (the
+# first place the http client looks, http.md §4.7).
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $pair [$first [$cx:select [$cx:parse [$io:read-file "@DIR@/tls-pair.cxd"]] "//tls-pair"]]]
+  [$io:write-file "@DIR@/domain-ca.crt" [$concat [$str-trim [$string [$text $pair/cert]]] "\n"]]]

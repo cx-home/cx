@@ -1,0 +1,60 @@
+[; saas-sync/__name__.feature.cxd — THE EXTRACTOR's declaration: the Ledgerly billing API as a
+   connector feature (cx-platform/connector, the kind=http REST adapter, connector.md §3.8;
+   cx-platform/sync's capture, sync.md §2).
+
+   __name__.openapi.cxd is the vendor's OpenAPI document; `cx job.cx skeleton` runs the kit's
+   `ingest` over it, and every verb below is one of the skeleton's operations, completed by hand
+   with what the OpenAPI document cannot say: how a list pages, how the source changes, and which
+   credential the gateway uses.
+
+   AUTH is an auth-provider row (connector.md §2.5a): OAuth2 client_credentials at the vendor's
+   token endpoint, the client secret a sealed secrets HANDLE the deployment binds; the kit mints
+   one machine token and re-uses it. PAGINATION is the cursor in the body's `/next`. The RETRY
+   ladder, the per-attempt timeout and the BUDGET (the client-side rate limit) are the
+   deployment's rows. THE CAPTURE is a filtered poll: `updated-since=` carries the watermark (the
+   newest `updated_at` seen, less a one-minute overlap), each record keyed by `/id` and versioned
+   by `/updated_at`, so a sync reads only what changed and the dedup index suppresses what the
+   overlap re-serves. ]
+[feature name=ledgerly version="1"
+ [summary 'The Ledgerly billing API: customers and invoices, synced incrementally.']
+
+ [nouns
+  [noun name=customer identity=:todo
+   [summary 'One customer of the tenant.']
+   [field name=id type=text]
+   [field name=name type=text]
+   [field name=country type=text]
+   [field name=updated_at type=instant]]
+  [noun name=invoice identity=:todo
+   [summary 'One invoice the tenant issued.']
+   [field name=id type=text]
+   [field name=customer type=text]
+   [field name=amount type=decimal]
+   [field name=currency type=text]
+   [field name=status type=text]
+   [field name=updated_at type=instant]]]
+
+ [verbs
+  [verb name=list-customers effect=observe via=ledgerly-api path='/v1/customers'
+   [summary 'List the customers changed since a watermark.']
+   [intent [do :list-customers [updated-since]]]
+   [reads customer]
+   [capture mode=polling-diff kind=instant key='/id' version='/updated_at'
+            since-param=updated-since overlap=1m deletes=unobservable]]
+  [verb name=list-invoices effect=observe via=ledgerly-api path='/v1/invoices'
+   [summary 'List the invoices changed since a watermark.']
+   [intent [do :list-invoices [updated-since]]]
+   [reads invoice]
+   [capture mode=polling-diff kind=instant key='/id' version='/updated_at'
+            since-param=updated-since overlap=1m deletes=unobservable]]]
+
+ [source
+  [gateway name=ledgerly-api kind=:todo priority=1 auth=:todo rung=snapshot-diff
+    doc='the REST API'
+    [paginate style=cursor max-pages=50 path='/next' param=cursor]]]
+
+ [requirements
+  [requirement kind=functional as=operator traces=list-customers
+   [want 'the customers in the warehouse, kept current'] [so 'revenue is reported per customer']]
+  [requirement kind=functional as=operator traces=list-invoices
+   [want 'the invoices in the warehouse, kept current'] [so 'revenue is reported per customer']]]]

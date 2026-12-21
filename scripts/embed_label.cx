@@ -1,0 +1,243 @@
+[; scripts/embed_label.cx — which module text does a cx embed, and from which repository sha
+   (cx-core-code#390 K4, design-core390a T2)?
+
+   A by-name row (`?lib 'cx-platform/connector'`) runs the module text the cx binary embedded
+   at compile time (vcx/platform_sources/platform_sources.v and each repository's
+   bundled_sources.v: `$embed_file` of a deps/ checkout). cx-core-code#390: the 466 kit embedded
+   the connector at the cx-private pin ae5e355, 183 commits behind connector main, and every
+   by-name connector row of record was labelled by the by-path sha (cb97605) it never ran. A
+   checkout moved after the build changes nothing in the binary; only the binary can say.
+
+   WRITE (make build-vcx / build-vcx-dev / build-vcx-pgo, after the link):
+     cx --allow-read --allow-write --allow-subprocess scripts/embed_label.cx <cx binary> <deps dir>
+   asks the binary itself (`cx stdlib list`, `cx stdlib source`) for every module it carries,
+   hashes each text (sha256), finds the deps/ file with that text and its repository's HEAD, and
+   writes <cx binary>.embed beside it:
+     # cx-embed 1 binary-sha256=<hex of the binary>
+     <module> <repo>@<sha>(+dirty) <sha256 of the text> <deps-relative path>
+     <module> synthesized <sha256> -        (a module the binary builds, no .cx file)
+     <module> unmatched <sha256> -          (no deps/ file has this text)
+   A copy of the binary carries its label only when <cx>.embed is copied beside it.
+
+   CHECK (the STREAMS row harnesses, before a row):
+     cx --allow-read --allow-subprocess scripts/embed_label.cx --check <cx binary> <program.cx>...
+   reads the ?lib lines of each program. A program set that loads no module by name
+   is a by-path row: said, no label owed (exit 0). A by-name row first asks the binary itself:
+   a cx that answers `cx version --embedded` (cx-private#2166: one line a module,
+   `<module> <sha256> [<repo>@<sha>]`, the repository stamped at build time) needs no sidecar,
+   and its own lines are printed (`EMBED <line>`, exit 0). A cx built before that answer needs
+   <cx>.embed, written for THIS binary (its binary-sha256 equal to the binary's): each by-name
+   module's line is printed and the row may run (exit 0); otherwise the row is REFUSED (exit 3).
+   With no program named the row counts as by name and every cx-platform/* line is printed.
+
+     cx --allow-read --allow-write --allow-subprocess scripts/embed_label.cx --self-test
+
+   Exit: 0 written / the row may run; 3 refused (no label, a label of another binary, a by-name
+   module the label does not list as embedded is said, not refused); 2 an input is unreadable. ]
+
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+[?def say impure ($line) [$env:write-line $line]]
+
+[?def run impure ($argv $cwd) [$process:run $argv cwd=$cwd timeout-ms=120000]]
+
+[?def out-of impure ($argv $cwd)
+  [?let [= $r [$run $argv $cwd]]
+    [?if [= [?else $r@exit-code 1] 0] [then [?else $r@stdout '']] [else '']]]]
+
+[; sha256 hex of a file's bytes ('' when unreadable) ]
+[?def file-sha impure ($path)
+  [?if [$io:is-file $path] [then [$hash:sha256-hex [$io:read-file-bytes $path]]] [else '']]]
+
+[; the modules the binary carries: ({name, kind}) from `cx stdlib list` (kind bundled | synthesized) ]
+[?def modules impure ($bin)
+  [?for [in $l [$str:split-lines [$out-of ($bin, 'stdlib', 'list') '/']]]
+        [= $f [$str:split-whitespace $l]]
+        [where [>= [$count $f] 2]]
+    [yield {name: [$nth $f 1], kind: [$nth $f 2]}]]]
+
+[; every tracked .cx file under each deps/<repo> checkout: ({sha, repo, head, path}) ]
+[?def candidates impure ($deps)
+  [?for [in $repo [$io:list-dir $deps]]
+        [= $dir [?str "{$deps}/{$repo}"]]
+        [where [or [$io:is-directory [?str "{$dir}/.git"]] [$io:is-file [?str "{$dir}/.git"]]]]
+        [= $head [$str:trim [$out-of ('git', '-C', $dir, 'rev-parse', 'HEAD') '/']]]
+        [in $p [$str:split-lines [$out-of ('git', '-C', $dir, 'ls-files', '--', '*.cx') '/']]]
+        [where [not [= $p '']]]
+    [yield {sha: [$file-sha [?str "{$dir}/{$p}"]], repo: $repo, head: $head, path: $p, dir: $dir}]]]
+
+[; the text after the last SEP in S ]
+[?def after-last ($s $sep)
+  [?let [= $i [$str:rfind $s $sep]]
+    [?if [= $i null] [then $s] [else [$str:slice $s [+ $i [$str:length $sep]] [$str:length $s]]]]]]
+
+[; the label line of one module; among deps files with its text, the one whose base name is the module's last segment ]
+[?def label-line impure ($bin $m $cands)
+  [?let [= $text [$out-of ($bin, 'stdlib', 'source', $m.name) '/']]
+        [= $sha [$bytes:to-hex [$hash:sha256-string $text]]]
+        [= $hits [?for [in $c $cands] [where [= $c.sha $sha]] [yield $c]]]
+        [= $leaf [?str "{[$after-last $m.name '/']}.cx"]]
+        [= $best [?for [in $c $hits] [where [$str:ends-with $c.path [?str "/{$leaf}"]]] [yield $c]]]
+        [= $pick [?else [$first $best] [?else [$first $hits] '']]]
+    [?match true
+      [when [= $m.kind 'synthesized'] [?str "{$m.name} synthesized {$sha} -"]]
+      [when [= $pick ''] [?str "{$m.name} unmatched {$sha} -"]]
+      [else
+        [?let [= $dirty [not [= [$str:trim [$out-of ('git', '-C', $pick.dir, 'status', '--porcelain', '--', $pick.path) '/']] '']]]
+          [?str "{$m.name} {$pick.repo}@{$pick.head}{[?if $dirty [then '+dirty'] [else '']]} {$sha} deps/{$pick.repo}/{$pick.path}"]]]]]]
+
+[; the binary's own answer, `cx version --embedded` (cx-private#2166): its lines, or () from a cx built
+   before it (that refuses the flag, exit 2) ]
+[?def own-answer impure ($bin)
+  [?let [= $r [$run ($bin, 'version', '--embedded') '/']]
+    [?if [= [?else $r@exit-code 1] 0]
+      [then [?for [in $l [$str:split-lines [?else $r@stdout '']]] [where [not [= [$str:trim $l] '']]] [yield $l]]]
+      [else ()]]]]
+
+[; the EMBED lines of a by-name row from a module table ROWS (`<module> ...` lines): each module NAMES
+   loads, or with no name every cx-platform/* row ]
+[?def shown-rows ($bin $names $rows)
+  [?if [= [$count $names] 0]
+    [then [?for [in $r $rows] [where [$str:starts-with $r 'cx-platform/']] [yield [?str "EMBED {$r}"]]]]
+    [else [?for [in $n $names]
+            [= $hit [?else [$first [?for [in $r $rows] [where [$str:starts-with $r [?str "{$n} "]]] [yield $r]]] '']]
+            [yield [?if [= $hit ''] [then [?str "EMBED {$n} not embedded in {$bin} (a builtin, or not a bundled name)"]] [else [?str "EMBED {$hit}"]]]]]]]]
+
+[; does BIN.embed exist and name BIN's own sha256 ]
+[?def labels-this impure ($bin)
+  [?let [= $label [?str "{$bin}.embed"]]
+    [and [$io:is-file $label]
+         [= [$str:trim [$after-last [?else [$first [$str:split-lines [$io:read-file $label]]] ''] 'binary-sha256=']] [$file-sha $bin]]]]]
+
+[; WRITE: {code, line} ]
+[?def write-label impure ($bin $deps)
+  [?match true
+    [when [not [$io:is-file $bin]] {code: 2, line: [?str "embed-label: no cx binary at {$bin}"]}]
+    [when [not [$io:is-directory $deps]] {code: 2, line: [?str "embed-label: no deps directory at {$deps}"]}]
+    [when [$labels-this $bin] {code: 0, line: [?str "embed-label: {$bin}.embed already labels this binary (binary-sha256 equal); kept"]}]
+    [else
+      [?let [= $mods [$modules $bin]]
+        [?if [= [$count $mods] 0]
+          [then {code: 2, line: [?str "embed-label: {$bin} answers no module to stdlib list"]}]
+          [else
+            [?let [= $cands [$candidates $deps]]
+                  [= $lines [?for [in $m $mods] [yield [$label-line $bin $m $cands]]]]
+                  [= $head [?str "# cx-embed 1 binary-sha256={[$file-sha $bin]}"]]
+                  [= $out [?str "{$bin}.embed"]]
+                  [= $tmp [?str "{$out}.tmp"]]
+                  [= $body [$str:join $lines "\n"]]
+                  [= $_ [$io:write-file $tmp [?str "{$head}\n{$body}\n"]]]
+                  [= $_ [$io:rename $tmp $out]]
+                  [= $un [$count [?for [in $l $lines] [where [$str:contains $l ' unmatched ']] [yield $l]]]]
+                  [= $conn [?else [$first [?for [in $l $lines] [where [$str:starts-with $l 'cx-platform/connector ']] [yield $l]]] '']]
+                  [= $sep [?if [= $conn ''] [then ''] [else '; ']]]
+              {code: 0, line: [?str "embed-label: wrote {$out} — {[$count $lines]} modules, {$un} unmatched{$sep}{$conn}"]}]]]]]]]
+
+[; the by-name module names a program loads: a lib line whose name is not a path (the text before the
+   first lib line is prefixed 'x', never a quote, so it yields nothing) ]
+[?def by-name-libs impure ($prog)
+  [?let [= $text [$io:read-file $prog]]
+        [= $parts [$str:split [?str "x{$text}"] '[?lib']]
+    [?for [in $p $parts]
+          [= $t [$str:trim-start $p]]
+          [where [> [$str:length $t] 1]]
+          [= $q [$str:at $t 1]]
+          [where [or [= $q "'"] [= $q '"']]]
+          [= $name [$first [$str:split [$str:slice $t 2 [$str:length $t]] $q]]]
+          [where [not [or [$str:ends-with $name '.cx'] [$str:starts-with $name '.'] [$str:starts-with $name '/'] [$str:contains $name '://']]]]
+      [yield $name]]]]
+
+[; CHECK: {code, lines} ]
+[?def check impure ($bin $progs)
+  [?let [= $missing [?for [in $p $progs] [where [not [$io:is-file $p]]] [yield $p]]]
+    [?match true
+      [when [not [$io:is-file $bin]] {code: 2, lines: ([?str "embed-check: no cx binary at {$bin}"])}]
+      [when [> [$count $missing] 0] {code: 2, lines: ([?str "embed-check: no program at {[$first $missing]}"])}]
+      [else
+        [?let [= $names [?for [in $p $progs] [in $n [$by-name-libs $p]] [yield $n]]]
+              [= $label [?str "{$bin}.embed"]]
+              [= $bypath [and [> [$count $progs] 0] [= [$count $names] 0]]]
+              [= $own [?if $bypath [then ()] [else [$own-answer $bin]]]]
+          [?match true
+            [when $bypath
+              {code: 0, lines: ([?str "EMBED by-path row: no module loaded by name in {[$str:join $progs ' ']}; no label owed"])}]
+            [when [> [$count $own] 0]
+              {code: 0, lines: [$shown-rows $bin $names $own]}]
+            [when [not [$io:is-file $label]]
+              {code: 3, lines: ([?str "EMBED REFUSED: {$label} is absent — a by-name row ({[?if [= [$count $names] 0] [then 'no program named'] [else [$str:join $names ' ']]]}) must name the module text its cx embeds (cx-core-code#390 K4). Build the cx through make build-vcx (it writes the label), or run scripts/embed_label.cx <cx> <deps dir>; copy <cx>.embed with any copy of the binary."])}]
+            [else
+              [?let [= $rows [$str:split-lines [$io:read-file $label]]]
+                    [= $want [$str:trim [$after-last [?else [$first $rows] ''] 'binary-sha256=']]]
+                    [= $have [$file-sha $bin]]
+                [?if [not [= $want $have]]
+                  [then {code: 3, lines: ([?str "EMBED REFUSED: {$label} labels another binary (binary-sha256 {$want}, this cx {$have}) — rebuild, or rewrite the label with scripts/embed_label.cx (cx-core-code#390 K4)"])}]
+                  [else {code: 0, lines: [$shown-rows $bin $names $rows]}]]]]]]]]]]
+
+[?def plant impure ($path $text) [?let [= $_ [$io:write-file $path $text]] $path]]
+[?def case impure ($id $ok $what) [?let [= $_ [$say [?str "  {$id} {[?if $ok [then 'ok  '] [else 'FAIL']]} {$what}"]]] $ok]]
+[?def joined ($r) [$str:join $r.lines '\n']]
+
+[; the self-test: a stand-in cx answers `stdlib list` / `stdlib source` as a built binary does; case C runs first,
+   on the build that wrote no label — the red the harness must give ]
+[?def self-test impure ()
+  [?let [= $d [$io:temp-dir 'embed-label-selftest']]
+        [= $deps [?str "{$d}/deps"]]
+        [= $repo [?str "{$deps}/cx-platform-demo"]]
+        [= $_ [$io:make-dirs [?str "{$repo}/stdlib"]]]
+        [= $_ [$plant [?str "{$repo}/stdlib/demo.cx"] "[?def hello () 'hi']\n"]]
+        [= $_ [$run ('git', '-C', $repo, 'init', '-q') '/']]
+        [= $_ [$run ('git', '-C', $repo, 'add', '.') '/']]
+        [= $_ [$run ('git', '-C', $repo, '-c', 'user.email=t@t', '-c', 'user.name=t', 'commit', '-q', '-m', 'demo') '/']]
+        [= $sha [$str:trim [$out-of ('git', '-C', $repo, 'rev-parse', 'HEAD') '/']]]
+        [= $bin [$plant [?str "{$d}/cx"] [?str "#!/bin/sh\nif [ \"$1\" = version ]; then echo 'cx version: takes no arguments' >&2; exit 2; fi\nif [ \"$1 $2\" = 'stdlib list' ]; then printf 'cx-platform/demo\\tbundled\\ncx-platform/gone\\tbundled\\ncx-stdlib/cx\\tsynthesized\\n'; exit 0; fi\ncase \"$3\" in cx-platform/demo) cat '{$repo}/stdlib/demo.cx';; cx-platform/gone) printf 'old text';; *) printf 'synth';; esac\n"]]]
+        [= $_ [$run ('chmod', '+x', $bin) '/']]
+        [= $own [$plant [?str "{$d}/cx-own"] [?str "#!/bin/sh\nif [ \"$1 $2\" = 'version --embedded' ]; then printf 'cx-platform/demo 5e1f cx-platform-demo@{$sha}\\ncx-stdlib/cx 9a0b cx-core-code@c0de\\n'; exit 0; fi\nexit 2\n"]]]
+        [= $_ [$run ('chmod', '+x', $own) '/']]
+        [= $byname [$plant [?str "{$d}/row-name.cx"] "[?lib 'cx-platform/demo' as=demo]\n[$demo:hello]\n"]]
+        [= $bypath [$plant [?str "{$d}/row-path.cx"] [?str "[?lib '{$repo}/stdlib/demo.cx' as=demo]\n[$demo:hello]\n"]]]
+        [= $builtin [$plant [?str "{$d}/row-db.cx"] "[?lib \"cx-platform/db\" as=db]\n"]]
+        [= $rS [$check $own ($byname)]]
+        [= $rU [$check $own ()]]
+        [= $rC [$check $bin ($byname)]]
+        [= $rE [$check $bin ($bypath)]]
+        [= $rA [$write-label $bin $deps]]
+        [= $lab [?else [$io:read-file [?str "{$bin}.embed"]] '']]
+        [= $rK [$write-label $bin $deps]]
+        [= $rB [$check $bin ($byname)]]
+        [= $rG [$check $bin ($builtin)]]
+        [= $rH [$check $bin ()]]
+        [= $_ [$io:append-file $bin "# relinked\n"]]
+        [= $rD [$check $bin ($byname)]]
+        [= $oks ([$case 'C' [and [= $rC.code 3] [$str:contains [$joined $rC] 'REFUSED'] [$str:contains [$joined $rC] 'is absent']] 'a by-name row on a cx with no <cx>.embed is REFUSED (rc 3) — the red before K4'],
+                 [$case 'E' [and [= $rE.code 0] [$str:contains [$joined $rE] 'by-path row']] 'a by-path row owes no label'],
+                 [$case 'A' [and [= $rA.code 0] [$str:contains $lab [?str "cx-platform/demo cx-platform-demo@{$sha} "]] [$str:contains $lab 'deps/cx-platform-demo/stdlib/demo.cx'] [$str:contains $lab 'binary-sha256=']] 'the label names the module, its repository sha and its deps file'],
+                 [$case 'F' [and [$str:contains $lab 'cx-platform/gone unmatched '] [$str:contains $lab 'cx-stdlib/cx synthesized ']] 'a text no deps file carries reads unmatched; a synthesized module says so'],
+                 [$case 'B' [and [= $rB.code 0] [$str:contains [$joined $rB] [?str "EMBED cx-platform/demo cx-platform-demo@{$sha}"]]] 'a by-name row on a labelled cx runs and prints the embedded sha'],
+                 [$case 'G' [and [= $rG.code 0] [$str:contains [$joined $rG] 'not embedded']] 'a by-name builtin (no embedded text) is said, not refused'],
+                 [$case 'H' [and [= $rH.code 0] [$str:contains [$joined $rH] 'EMBED cx-platform/demo']] 'no program named: every cx-platform line is printed'],
+                 [$case 'K' [and [= $rK.code 0] [$str:contains $rK.line 'already labels']] 'a second write on the same binary keeps its label'],
+                 [$case 'D' [and [= $rD.code 3] [$str:contains [$joined $rD] 'another binary']] 'a label of another binary (relinked after the label) is REFUSED'],
+                 [$case 'S' [and [= $rS.code 0] [$str:contains [$joined $rS] [?str "EMBED cx-platform/demo 5e1f cx-platform-demo@{$sha}"]] [not [$io:is-file [?str "{$own}.embed"]]]] 'a by-name row on a cx that answers version --embedded runs with no sidecar, on the binary its own answer (cx-private#2166)'],
+                 [$case 'U' [and [= $rU.code 0] [$str:contains [$joined $rU] 'EMBED cx-platform/demo 5e1f'] [not [$str:contains [$joined $rU] 'cx-stdlib/cx']]] 'no program named: the binary its own cx-platform lines are printed'])]
+        [= $n [$count [?for [in $o $oks] [where $o] [yield $o]]]]
+        [= $_ [$io:remove-tree $d]]
+        [= $_ [$say [?str "embed-label self-test: {$n}/11"]]]
+    [$env:exit [?if [= $n 11] [then 0] [else 1]]]]]
+
+[?let [= $argv [$env:argv]]
+      [= $a1 [?else [$nth $argv 2] '']]
+  [?match true
+    [when [= $a1 '--self-test'] [$self-test]]
+    [when [= $a1 '--check']
+      [?let [= $r [$check [?else [$nth $argv 3] ''] [?for [in $a $argv] [drop 3] [yield $a]]]]
+            [= $_ [?for [in $l $r.lines] [yield [$say $l]]]]
+        [$env:exit $r.code]]]
+    [else
+      [?let [= $r [$write-label $a1 [?else [$nth $argv 3] '']]]
+            [= $_ [$say $r.line]]
+        [$env:exit $r.code]]]]]

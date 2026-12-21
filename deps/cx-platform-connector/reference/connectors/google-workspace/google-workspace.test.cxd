@@ -1,0 +1,234 @@
+[test-suite name=google-workspace
+  [doc [#
+Acceptance fixtures for the google-workspace connector's Sheets rung
+(cx-platform-connector#35) — the UNIT LANE WITHOUT NETWORK the issue asks for
+(owner 2026-10-21, G-2 (a)). HERMETIC: no port, no socket, no wall clock. Each
+case reads the package's own documents from the repository root, and every
+response it grades is the mock's own bytes (mock/google.cx), which are the
+shapes Google's discovery documents publish; the first credentialed run records
+Google's real answers beside them.
+
+  001  validate: the package's feature has no finding
+  002  the write body: a row of every kind -> its updateCells request, byte for
+       byte — a date and a datetime as serials with their numberFormat, a float
+       with a decimal pattern, text as stringValue so '=1+1' stays text
+  003  the read: a recorded grid answer -> rows of CX values, as wide as the
+       widest row, an empty cell null; and the same rows as xlsx :records
+  004  the routes: each verb plans to its Google URL — the custom methods
+       (:batchUpdate, :append) on their segment, the literal query joined, the
+       document sent verbatim, delete-file a DELETE
+  005  a quota answer: 429 RESOURCE_EXHAUSTED with Google's error body and no
+       Retry-After classifies retryable, so the declared backoff takes it
+  006  the Drive routes (#36): an upload sends the file's octets as the body
+       under application/octet-stream, a rename is a PATCH of JSON, an export
+       names the xlsx MIME type
+  007  the Drive walk: list-files follows nextPageToken into pageToken= and
+       stops when a page carries none
+  008  the Docs write (#37): heading, paragraph and a 2x2 table -> one
+       batchUpdate built back to front, byte for byte — every insert at index
+       1, the table's cells filled last-first at 1 + 4 + r(2c+1) + 2c
+  009  the Docs read: a recorded documents.get answer -> heading, paragraph and
+       table nodes; empty paragraphs and the section break are not nodes
+#]]
+
+  [case id=google-workspace-001-validate level=core ring=1 grant='read'
+   [tags google-workspace connector validate connector-35]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/google-workspace/google-workspace.feature.cxd']]//feature] [yield $x]]]]
+  [validate findings=[$count [?for [in $x [$connector:validate $f]/finding] [yield $x]]]]]
+#]]
+   [out-text [#
+[validate findings=0]
+#]]
+  ]
+
+  [case id=google-workspace-002-the-write-body level=core ring=1 grant='read'
+   [tags google-workspace sheets updateCells typed-values serial connector-35]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib './reference/connectors/google-workspace/google-workspace.cx' as=gw]
+[?lib 'cx-stdlib/time' as=time]
+[$gw:cells-request 0 1 0 ([?to-array ("A-1", 3, 2.0e0, true, [$time:date 2026 10 20], [$time:datetime 2026 10 21 9 30 0], "=1+1", null)])]
+#]]
+   [out-text [#
+'{"requests":[{"updateCells":{"fields":"userEnteredValue,userEnteredFormat.numberFormat","rows":[{"values":[{"userEnteredValue":{"stringValue":"A-1"}},{"userEnteredValue":{"numberValue":3}},{"userEnteredFormat":{"numberFormat":{"pattern":"0.0##############","type":"NUMBER"}},"userEnteredValue":{"numberValue":2.0}},{"userEnteredValue":{"boolValue":true}},{"userEnteredFormat":{"numberFormat":{"pattern":"yyyy-mm-dd","type":"DATE"}},"userEnteredValue":{"numberValue":46315.0}},{"userEnteredFormat":{"numberFormat":{"pattern":"yyyy-mm-dd hh:mm:ss","type":"DATE_TIME"}},"userEnteredValue":{"numberValue":46316.39583333333}},{"userEnteredValue":{"stringValue":"=1+1"}},{}]}],"start":{"columnIndex":0,"rowIndex":1,"sheetId":0}}}]}'
+#]]
+  ]
+
+  [case id=google-workspace-003-the-read level=core ring=1 grant='read'
+   [tags google-workspace sheets read typed-values records xlsx connector-35]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib './reference/connectors/google-workspace/google-workspace.cx' as=gw]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/format' as=format]
+[?let [= $answer [$json:parse '{"sheets":[{"data":[{"rowData":[{"values":[{"effectiveValue":{"stringValue":"sku"}},{"effectiveValue":{"stringValue":"qty"}},{"effectiveValue":{"stringValue":"when"}},{"effectiveValue":{"stringValue":"at"}},{"effectiveValue":{"stringValue":"price"}}]},{"values":[{"effectiveValue":{"stringValue":"A-1"}},{"effectiveValue":{"numberValue":3}},{"effectiveValue":{"numberValue":46315},"effectiveFormat":{"numberFormat":{"type":"DATE","pattern":"yyyy-mm-dd"}}},{"effectiveValue":{"numberValue":46316.395833333336},"effectiveFormat":{"numberFormat":{"type":"DATE_TIME","pattern":"yyyy-mm-dd hh:mm:ss"}}},{"effectiveValue":{"numberValue":2},"effectiveFormat":{"numberFormat":{"type":"NUMBER","pattern":"0.0##############"}}}]},{"values":[{"effectiveValue":{"stringValue":"=1+1"}},{"effectiveValue":{"boolValue":false}}]}]}]}]}']]
+      [= $rows [$gw:rows-of $answer]]
+  ([probe 'rows' [$format:canonical $rows]], [probe 'records' [$format:canonical [$gw:records-of $rows]]])]
+#]]
+   [out-text [#
+([probe 'rows' "(['sku', 'qty', 'when', 'at', 'price'], ['A-1', 3, 2026-10-20, 2026-10-21T09:30:00Z, 2.0e0], ['=1+1', false, null, null, null])"], [probe 'records' "{sku: A-1, qty: 3, when: 2026-10-20, at: 2026-10-21T09:30:00Z, price: 2.0e0}\n{sku: '=1+1', qty: false, when: null, at: null, price: null}"])
+#]]
+  ]
+
+  [case id=google-workspace-004-the-routes level=core ring=1 grant='read'
+   [tags google-workspace connector plan path body-slot connector-35]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?def verb scope=private pure [returns element] ($f $n::string)
+  [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] $n]] [yield $x]]]]
+[?def gate scope=private pure [returns element] ($f $n::string)
+  [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] $n]] [yield $x]]]]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/google-workspace/google-workspace.feature.cxd']]//feature] [yield $x]]]]
+      [= $s [binding base-url='https://sheets.googleapis.com']]
+      [= $d [binding base-url='https://www.googleapis.com']]
+      [= $plan [?fn ($g $b $v $do) [?let [= $r [$connector:plan [$gate $f $g] [$verb $f $v] $b $do]]
+                 [probe verb=$v method=$r@method url=$r@url [?splice [?for [in $x $r/body] [yield [body [$string $x]]]]]]]]]
+  ([$plan 'sheets' $s 'read-range' [do 'google-workspace/read-range' [spreadsheet-id '1AbC'] [ranges 'Sheet1!A1:H1001']]],
+   [$plan 'sheets' $s 'write-range' [do 'google-workspace/write-range' [spreadsheet-id '1AbC'] [request '{"requests":[]}']]],
+   [$plan 'sheets' $s 'append-rows' [do 'google-workspace/append-rows' [spreadsheet-id '1AbC'] [range 'Sheet1'] [request '{"values":[[1]]}']]],
+   [$plan 'drive' $d 'share' [do 'google-workspace/share' [file-id '1AbC'] [request '{"type":"user","role":"reader"}']]],
+   [$plan 'drive' $d 'delete-file' [do 'google-workspace/delete-file' [file-id '1AbC']]])]
+#]]
+   [out-text [#
+([probe verb=read-range method=GET url='https://sheets.googleapis.com/v4/spreadsheets/1AbC?includeGridData=true&fields=sheets(properties(title),data(rowData(values(effectiveValue,effectiveFormat/numberFormat))))&ranges=Sheet1%21A1%3AH1001'], [probe verb=write-range method=POST url='https://sheets.googleapis.com/v4/spreadsheets/1AbC:batchUpdate' [body '{"requests":[]}']], [probe verb=append-rows method=POST url='https://sheets.googleapis.com/v4/spreadsheets/1AbC/values/Sheet1:append?valueInputOption=RAW&insertDataOption=INSERT_ROWS' [body '{"values":[[1]]}']], [probe verb=share method=POST url='https://www.googleapis.com/drive/v3/files/1AbC/permissions?supportsAllDrives=true' [body '{"type":"user","role":"reader"}']], [probe verb=delete-file method=DELETE url='https://www.googleapis.com/drive/v3/files/1AbC?supportsAllDrives=true' [body '{}']])
+#]]
+  ]
+
+  [case id=google-workspace-005-a-quota-answer level=core ring=1 packs=time
+   [tags google-workspace connector classify 429 RESOURCE_EXHAUSTED retry connector-35]
+   [; The mock's first values.append, byte for byte: Google's error body, and
+      no Retry-After header — so no retry-after= is carried, and the declared
+      backoff of the deployment's [retry] governs the wait. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/time']
+[?let [= $r [response status=429
+              [headers [header name='Content-Type' value='application/json; charset=UTF-8']]
+              [body '{"error":{"code":429,"message":"Quota exceeded for quota metric \'Write requests\' and limit \'Write requests per minute per user\' of service \'sheets.googleapis.com\'.","status":"RESOURCE_EXHAUSTED"}}']]]
+      [= $e [$connector:classify $r [$time:datetime 2026 10 22 10 0 0]]]
+  [probe [code [$string $e@code]] [status $e@status] [retry-after [?match $e [case [err @retry-after=$ra] [$string $ra]] [else none]]] [retryable [$string $e@retryable]]]]
+#]]
+   [out-text [#
+[probe [code cx-err:CXER6307] [status 429] [retry-after none] [retryable 'true']]
+#]]
+  ]
+
+  [case id=google-workspace-006-the-drive-routes level=core ring=1 grant='read'
+   [tags google-workspace connector plan drive upload body-slot octets connector-36]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib './reference/connectors/google-workspace/google-workspace.cx' as=gw]
+[?def verb scope=private pure [returns element] ($f $n::string)
+  [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] $n]] [yield $x]]]]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/google-workspace/google-workspace.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'drive']] [yield $x]]]]
+      [= $b [binding base-url='https://www.googleapis.com']]
+      [= $up [$connector:plan $g [$verb $f 'upload-file'] $b [do 'google-workspace/upload-file' [content [$bytes:from-hex "00ff0d0a"]]]]]
+      [= $rn [$connector:plan $g [$verb $f 'rename-file'] $b [do 'google-workspace/rename-file' [file-id 'F1'] [request [$gw:rename-request 'a.bin']]]]]
+      [= $ex [$connector:plan $g [$verb $f 'export-file'] $b [do 'google-workspace/export-file' [file-id 'S1'] [mimeType [$gw:xlsx-mime]]]]]
+  ([probe verb=upload-file method=$up@method url=$up@url type=[$string [$first $up/headers/header]@value]
+          octets=[$bytes:to-hex [$first $up/body/node()]]],
+   [probe verb=rename-file method=$rn@method url=$rn@url body=[$string $rn/body]],
+   [probe verb=export-file method=$ex@method url=$ex@url])]
+#]]
+   [out-text [#
+([probe verb=upload-file method=POST url='https://www.googleapis.com/upload/drive/v3/files?uploadType=media&fields=id,name,size' type='application/octet-stream' octets='00ff0d0a'], [probe verb=rename-file method=PATCH url='https://www.googleapis.com/drive/v3/files/F1?fields=id,name&supportsAllDrives=true' body='{"name":"a.bin"}'], [probe verb=export-file method=GET url='https://www.googleapis.com/drive/v3/files/S1/export?supportsAllDrives=true&mimeType=application%2Fvnd.openxmlformats-officedocument.spreadsheetml.sheet'])
+#]]
+  ]
+
+  [case id=google-workspace-007-the-drive-walk packs=io level=core ring=1 grant='read'
+   [tags google-workspace connector pagination cursor walk drive connector-36]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/google-workspace/google-workspace.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'drive']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-files']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $req [$connector:plan $g $v [binding base-url='https://www.googleapis.com'] [do 'google-workspace/list-files' [q "name contains 'cx-'"]]]]
+      [= $s0 [$connector:walk-begin $p $req]]
+      [= $s1 [$connector:walk-step $p $s0 [response status=200 [body '{"files":[{"id":"1gwFile1","name":"cx-drive-scenario.bin","mimeType":"application/octet-stream","size":"196608"}],"nextPageToken":"1"}']]]]
+      [= $w1 [$first [?for [in $x $s1/walk-state] [yield $x]]]]
+      [= $s2 [$connector:walk-step $p $w1 [response status=200 [body '{"files":[{"id":"1gwMock1","name":"cx-drive-export","mimeType":"application/vnd.google-apps.spreadsheet"}]}']]]]
+  [drive-walk
+    [step $s1@action [$string [$first [?for [in $x $s1/request] [yield $x]]]@url]]
+    [step $s2@action $s2@reason]]]
+#]]
+   [out-text [#
+[drive-walk [step :continue 'https://www.googleapis.com/drive/v3/files?fields=nextPageToken%2Cfiles%28id%2Cname%2CmimeType%2Csize%29&orderBy=name&corpora=allDrives&includeItemsFromAllDrives=true&supportsAllDrives=true&q=name%20contains%20%27cx-%27&pageToken=1'] [step :stop :absent]]
+#]]
+  ]
+
+  [case id=google-workspace-008-the-docs-write level=core ring=1 grant='read'
+   [tags google-workspace docs batchUpdate insertTable index connector-37]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib './reference/connectors/google-workspace/google-workspace.cx' as=gw]
+[$gw:docs-requests ([heading level=2 "H"], [paragraph "P q"], [$gw:table-of ("a", "b") ({a: "1", b: 2})])]
+#]]
+   [out-text [#
+'{"requests":[{"insertTable":{"columns":2,"location":{"index":1},"rows":2}},{"insertText":{"location":{"index":12},"text":"2"}},{"insertText":{"location":{"index":10},"text":"1"}},{"insertText":{"location":{"index":7},"text":"b"}},{"insertText":{"location":{"index":5},"text":"a"}},{"insertText":{"location":{"index":1},"text":"P q\\n"}},{"updateParagraphStyle":{"fields":"namedStyleType","paragraphStyle":{"namedStyleType":"NORMAL_TEXT"},"range":{"endIndex":5,"startIndex":1}}},{"insertText":{"location":{"index":1},"text":"H\\n"}},{"updateParagraphStyle":{"fields":"namedStyleType","paragraphStyle":{"namedStyleType":"HEADING_2"},"range":{"endIndex":3,"startIndex":1}}}]}'
+#]]
+  ]
+
+  [case id=google-workspace-009-the-docs-read level=core ring=1 grant='read'
+   [tags google-workspace docs read nodes connector-37]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib './reference/connectors/google-workspace/google-workspace.cx' as=gw]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/format' as=format]
+[$format:canonical [$gw:nodes-of [$json:parse '{"documentId":"D1","title":"t","body":{"content":[{"startIndex":0,"endIndex":1,"sectionBreak":{}},{"startIndex":1,"endIndex":3,"paragraph":{"elements":[{"startIndex":1,"endIndex":3,"textRun":{"content":"H\\n","textStyle":{}}}],"paragraphStyle":{"namedStyleType":"HEADING_2"}}},{"startIndex":3,"endIndex":7,"paragraph":{"elements":[{"startIndex":3,"endIndex":7,"textRun":{"content":"P q\\n","textStyle":{}}}],"paragraphStyle":{"namedStyleType":"NORMAL_TEXT"}}},{"startIndex":7,"endIndex":8,"paragraph":{"elements":[{"startIndex":7,"endIndex":8,"textRun":{"content":"\\n","textStyle":{}}}],"paragraphStyle":{"namedStyleType":"NORMAL_TEXT"}}},{"startIndex":8,"endIndex":18,"table":{"rows":2,"columns":2,"tableRows":[{"tableCells":[{"content":[{"paragraph":{"elements":[{"textRun":{"content":"a\\n"}}]}}]},{"content":[{"paragraph":{"elements":[{"textRun":{"content":"b\\n"}}]}}]}]},{"tableCells":[{"content":[{"paragraph":{"elements":[{"textRun":{"content":"1\\n"}}]}}]},{"content":[{"paragraph":{"elements":[{"textRun":{"content":"2\\n"}}]}}]}]}]}}]}}']]]
+#]]
+   [out-text [#
+"([heading level=2 H], [paragraph P q], [table [row [cell a] [cell b]] [row [cell '1'] [cell '2']]])"
+#]]
+  ]
+
+  [case id=google-workspace-010-the-shared-drive-routes level=core ring=1 grant='read'
+   [tags google-workspace connector plan drive shared-drive grid connector-35]
+   [; A service account has no Drive storage: create-file makes a file in a Shared Drive (parents)
+      with supportsAllDrives=true, update-content PATCHes its octets, and a write past a sheet's
+      grid first appends the rows and columns it needs (Google refuses an updateCells beyond it). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/json' as=json]
+[?lib './reference/connectors/google-workspace/google-workspace.cx' as=gw]
+[?def verb scope=private pure [returns element] ($f $n::string)
+  [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] $n]] [yield $x]]]]
+[?def kinds ($t) [?for [in $r [$map-get [$json:parse $t] "requests"]]
+  [yield [?if [$map-contains $r "appendDimension"]
+           [then [?let [= $a [$map-get $r "appendDimension"]] [append [$string [$map-get $a "dimension"]] [$map-get $a "length"]]]]
+           [else [$first [$map-keys $r]]]]]]]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/google-workspace/google-workspace.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'drive']] [yield $x]]]]
+      [= $b [binding base-url='https://www.googleapis.com']]
+      [= $mk [$connector:plan $g [$verb $f 'create-file'] $b [do 'google-workspace/create-file' [request [$gw:file-create-request 'cx scenario' 'application/vnd.google-apps.spreadsheet' '0ADrive']]]]]
+      [= $up [$connector:plan $g [$verb $f 'update-content'] $b [do 'google-workspace/update-content' [file-id 'F1'] [content [$bytes:from-hex "00ff"]]]]]
+      [= $big [?to-sequence [?for [in $i [$range 1 1001]] [yield [?to-array ($i,)]]]]]
+      [= $wide [?to-sequence ([?to-array [?for [in $i [$range 1 30]] [yield $i]]],)]]
+  ([probe verb=create-file method=$mk@method url=$mk@url body=[$string $mk/body]],
+   [probe verb=update-content method=$up@method url=$up@url octets=[$bytes:to-hex [$first $up/body/node()]]],
+   [grow-rows [?splice [$kinds [$gw:cells-request-in 0 0 0 $big 1000 26]]]],
+   [grow-cols [?splice [$kinds [$gw:cells-request-in 0 0 0 $wide 1000 26]]]],
+   [fits [?splice [$kinds [$gw:cells-request-in 0 0 0 ([?to-array (1, 2)],) 1000 26]]]])]
+#]]
+   [out-text [#
+([probe verb=create-file method=POST url='https://www.googleapis.com/drive/v3/files?supportsAllDrives=true&fields=id,name' body='{"mimeType":"application/vnd.google-apps.spreadsheet","name":"cx scenario","parents":["0ADrive"]}'], [probe verb=update-content method=PATCH url='https://www.googleapis.com/upload/drive/v3/files/F1?uploadType=media&supportsAllDrives=true&fields=id,name,size' octets='00ff'], [grow-rows [append 'ROWS' 1] 'updateCells'], [grow-cols [append 'COLUMNS' 4] 'updateCells'], [fits updateCells])
+#]]
+  ]
+]

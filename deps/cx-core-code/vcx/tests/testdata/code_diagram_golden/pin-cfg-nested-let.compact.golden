@@ -1,0 +1,15 @@
+flowchart TD
+  start([entry])
+  done([exit])
+  lt1["[= $a 1]"]
+  lt2["[= $b 2]"]
+  i{"if [> $a $b]"}
+  t["[x]"]
+  i -- "true" --> t
+  t --> done
+  e["[y]"]
+  i -- "false" --> e
+  e --> done
+  lt2 --> i
+  lt1 --> lt2
+  start --> lt1

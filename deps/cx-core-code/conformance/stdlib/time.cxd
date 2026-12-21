@@ -1,0 +1,3624 @@
+[test-suite name=time ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/time (spec/03-approved/stdlib/time.md §6).
+
+   Each program imports the bundled module via [?lib 'cx-stdlib/time']
+   (resolver MUST be quoted) then calls [$time:fn args]. The LAST
+   expression is the rendered result. Date/datetime scalars render
+   quoted ("…"); instants/durations are int nanoseconds (bare); bools
+   bare; atoms with leading colon (:monday); sequences in paren form.
+
+   DETERMINISM: now / today / instant-now / monotonic-now / utc-now are
+   impure and never asserted by literal value — they appear only inside
+   pure round-trips / compositions whose result is stable. Error cases
+   use --- out_err with the bare CXER code.
+#]]
+
+ [case id=time-core90-next-occurrence-from-a-fractional-cursor level=core
+  [tags time recurrence cron next-occurrence cx-core-code-90 STREAM-1]
+  [title [#cx-core-code#90: the next occurrence of a per-second cron after a sub-second cursor is the next whole second — the fast-forward from the rule's anchor is one step per probe, not one per interval#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $r [$time:parse-cron "*/1 * * * * *" "UTC"]]
+  ([$time:next-occurrence $r 2026-10-07T02:04:00.759827Z], [$time:next-occurrence $r 2026-10-07T02:04:59.5Z], [$time:next-occurrence [$time:parse-cron "0 */6 * * *" "UTC"] 2026-10-07T13:00:00.25Z])]
+#]]
+  [out-text [#
+(2026-10-07T02:04:01Z, 2026-10-07T02:05:00Z, 2026-10-07T18:00:00Z)
+#]]
+ ]
+ [case id=time-001-date level=core
+  [tags time construction date]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:date 2026 5 26]
+#]]
+  [out-text [#
+2026-05-26
+#]]
+ ]
+
+ [case id=time-002-datetime level=core
+  [tags time construction datetime]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:datetime 2026 5 26 14 30 0]
+#]]
+  [out-text [#
+2026-05-26T14:30:00Z
+#]]
+ ]
+
+ [case id=time-003-date-invalid-component level=core
+  [tags time construction CXER3300]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:date 2026 2 31]
+#]]
+  [out-err [#
+cx-err:CXER3300
+#]]
+ ]
+
+ [case id=time-004-datetime-invalid-month level=core
+  [tags time construction CXER3300]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:datetime 2026 13 1 0 0 0]
+#]]
+  [out-err [#
+cx-err:CXER3300
+#]]
+ ]
+
+ [case id=time-005-from-unix level=core
+  [tags time construction instant from-unix]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:from-unix 1000]
+#]]
+  [out-text [#
+1000000000000
+#]]
+ ]
+
+ [case id=time-006-from-unix-ms level=core
+  [tags time construction instant from-unix-ms]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:from-unix-ms 1500]
+#]]
+  [out-text [#
+1500000000
+#]]
+ ]
+
+ [case id=time-007-from-unix-ns level=core
+  [tags time construction instant from-unix-ns]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:from-unix-ns 42]
+#]]
+  [out-text [#
+42
+#]]
+ ]
+
+ [case id=time-008-epoch level=core
+  [tags time construction epoch]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:epoch]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=time-009-datetime-with-tz-utc level=core
+  [tags time construction tz]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:datetime-with-tz 2026 1 15 12 0 0 "America/New_York"]
+#]]
+  [out-text [#
+2026-01-15T12:00:00-05:00
+#]]
+ ]
+
+ [case id=time-010-datetime-with-tz-dst level=core
+  [tags time construction tz dst]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:datetime-with-tz 2026 7 15 12 0 0 "America/New_York"]
+#]]
+  [out-text [#
+2026-07-15T12:00:00-04:00
+#]]
+ ]
+
+ [case id=time-011-datetime-with-tz-unknown level=core
+  [tags time construction tz CXER3302]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:datetime-with-tz 2026 7 15 12 0 0 "Mars/Olympus"]
+#]]
+  [out-err [#
+cx-err:CXER3302
+#]]
+ ]
+
+ [case id=time-012-year level=core
+  [tags time decomposition year]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:year [$time:parse-date "2026-05-26"]]
+#]]
+  [out-text [#
+2026
+#]]
+ ]
+
+ [case id=time-013-month level=core
+  [tags time decomposition month]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:month [$time:parse-date "2026-05-26"]]
+#]]
+  [out-text [#
+5
+#]]
+ ]
+
+ [case id=time-014-day level=core
+  [tags time decomposition day]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:day [$time:parse-date "2026-05-26"]]
+#]]
+  [out-text [#
+26
+#]]
+ ]
+
+ [case id=time-015-hour-minute-second level=core
+  [tags time decomposition hms]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:hour [$time:parse-datetime "2026-05-26T14:30:45Z"]]
+#]]
+  [out-text [#
+14
+#]]
+ ]
+
+ [case id=time-016-minute level=core
+  [tags time decomposition minute]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:minute [$time:parse-datetime "2026-05-26T14:30:45Z"]]
+#]]
+  [out-text [#
+30
+#]]
+ ]
+
+ [case id=time-017-second level=core
+  [tags time decomposition second]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:second [$time:parse-datetime "2026-05-26T14:30:45Z"]]
+#]]
+  [out-text [#
+45
+#]]
+ ]
+
+ [case id=time-018-nanosecond level=core
+  [tags time decomposition nanosecond]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:nanosecond [$time:parse-datetime "2026-05-26T14:30:45.250Z"]]
+#]]
+  [out-text [#
+250000000
+#]]
+ ]
+
+ [case id=time-019-weekday level=core
+  [tags time decomposition weekday atom]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:weekday [$time:parse-date "2026-05-26"]]
+#]]
+  [out-text [#
+:tuesday
+#]]
+ ]
+
+ [case id=time-020-day-of-year level=core
+  [tags time decomposition day-of-year]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:day-of-year [$time:parse-date "2026-01-01"]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=time-021-day-of-year-leap level=core
+  [tags time decomposition day-of-year leap]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:day-of-year [$time:parse-date "2024-12-31"]]
+#]]
+  [out-text [#
+366
+#]]
+ ]
+
+ [case id=time-022-week-of-year level=core
+  [tags time decomposition week-of-year]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:week-of-year [$time:parse-date "2026-01-05"]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=time-023-timezone-offset level=core
+  [tags time decomposition timezone-offset]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:timezone-offset [$time:parse-datetime "2026-01-15T12:00:00-05:00"]]
+#]]
+  [out-text [#
+-18000
+#]]
+ ]
+
+ [case id=time-024-to-unix level=core
+  [tags time decomposition to-unix]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:to-unix [$time:parse-datetime "1970-01-01T00:16:40Z"]]
+#]]
+  [out-text [#
+1000
+#]]
+ ]
+
+ [case id=time-025-to-unix-ms level=core
+  [tags time decomposition to-unix-ms]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:to-unix-ms [$time:parse-datetime "1970-01-01T00:00:01Z"]]
+#]]
+  [out-text [#
+1000
+#]]
+ ]
+
+ [case id=time-026-to-unix-ns level=core
+  [tags time decomposition to-unix-ns]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:to-unix-ns [$time:parse-datetime "1970-01-01T00:00:01Z"]]
+#]]
+  [out-text [#
+1000000000
+#]]
+ ]
+
+ [case id=time-027-add-duration-datetime level=core
+  [tags time arithmetic add duration]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add [$time:parse-datetime "2026-05-26T14:00:00Z"] [$time:duration-h 2]]
+#]]
+  [out-text [#
+2026-05-26T16:00:00Z
+#]]
+ ]
+
+ [case id=time-028-subtract-duration-datetime level=core
+  [tags time arithmetic subtract duration]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:subtract [$time:parse-datetime "2026-05-26T14:00:00Z"] [$time:duration-h 2]]
+#]]
+  [out-text [#
+2026-05-26T12:00:00Z
+#]]
+ ]
+
+ [case id=time-029-diff level=core
+  [tags time arithmetic diff 44]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:diff [$time:parse-datetime "2026-05-26T14:00:00Z"] [$time:parse-datetime "2026-05-26T13:00:00Z"]]
+#]]
+  [out-text [#
+1h
+#]]
+ ]
+
+ [case id=time-030-add-days level=core
+  [tags time arithmetic period add-days]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-days [$time:parse-date "2026-05-26"] 10]
+#]]
+  [out-text [#
+2026-06-05
+#]]
+ ]
+
+ [case id=time-031-add-months-clamp level=core
+  [tags time arithmetic period add-months clamp]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-months [$time:parse-date "2026-01-31"] 1]
+#]]
+  [out-text [#
+2026-02-28
+#]]
+ ]
+
+ [case id=time-032-add-months-leap-clamp level=core
+  [tags time arithmetic period add-months leap]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-months [$time:parse-date "2024-01-31"] 1]
+#]]
+  [out-text [#
+2024-02-29
+#]]
+ ]
+
+ [case id=time-033-add-months-strict-raises level=core
+  [tags time arithmetic period add-months-strict CXER3300]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-months-strict [$time:parse-date "2026-01-31"] 1]
+#]]
+  [out-err [#
+cx-err:CXER3300
+#]]
+ ]
+
+ [case id=time-034-add-months-strict-ok level=core
+  [tags time arithmetic period add-months-strict]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-months-strict [$time:parse-date "2026-01-15"] 1]
+#]]
+  [out-text [#
+2026-02-15
+#]]
+ ]
+
+ [case id=time-035-add-years level=core
+  [tags time arithmetic period add-years]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-years [$time:parse-date "2024-02-29"] 1]
+#]]
+  [out-text [#
+2025-02-28
+#]]
+ ]
+
+ [case id=time-036-add-hours level=core
+  [tags time arithmetic duration add-hours]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-hours [$time:parse-datetime "2026-05-26T22:00:00Z"] 5]
+#]]
+  [out-text [#
+2026-05-27T03:00:00Z
+#]]
+ ]
+
+ [case id=time-037-add-minutes level=core
+  [tags time arithmetic duration add-minutes]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-minutes [$time:parse-datetime "2026-05-26T14:00:00Z"] 90]
+#]]
+  [out-text [#
+2026-05-26T15:30:00Z
+#]]
+ ]
+
+ [case id=time-038-add-seconds level=core
+  [tags time arithmetic duration add-seconds]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-seconds [$time:parse-datetime "2026-05-26T14:00:00Z"] 75]
+#]]
+  [out-text [#
+2026-05-26T14:01:15Z
+#]]
+ ]
+
+ [case id=time-039-add-hours-across-dst-instant level=core
+  [tags time arithmetic duration dst 44]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:diff [$time:add-hours [$time:parse-datetime "2026-03-08T06:00:00Z"] 1] [$time:parse-datetime "2026-03-08T06:00:00Z"]]
+#]]
+  [out-text [#
+1h
+#]]
+ ]
+
+ [case id=time-040-duration-ms level=core
+  [tags time duration duration-ms]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-ms 100]
+#]]
+  [out-text [#
+100ms
+#]]
+ ]
+
+ [case id=time-041-duration-s level=core
+  [tags time duration duration-s]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-s 5]
+#]]
+  [out-text [#
+5s
+#]]
+ ]
+
+ [case id=time-042-duration-m level=core
+  [tags time duration duration-m]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-m 2]
+#]]
+  [out-text [#
+2m
+#]]
+ ]
+
+ [case id=time-043-duration-h level=core
+  [tags time duration duration-h]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-h 1]
+#]]
+  [out-text [#
+1h
+#]]
+ ]
+
+ [case id=time-044-duration-d level=core
+  [tags time duration duration-d]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-d 1]
+#]]
+  [out-text [#
+1d
+#]]
+ ]
+
+ [case id=time-045-duration-parts level=core
+  [tags time duration duration-parts element]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-parts [$time:parse-duration "1d2h30m45s"]]
+#]]
+  [out-text [#
+[duration-parts days=1 hours=2 minutes=30 seconds=45 nanoseconds=0]
+#]]
+ ]
+
+ [case id=time-046-duration-total-ms level=core
+  [tags time duration total-ms]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-total-ms [$time:duration-s 3]]
+#]]
+  [out-text [#
+3000
+#]]
+ ]
+
+ [case id=time-047-duration-total-s level=core
+  [tags time duration total-s]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-total-s [$time:duration-h 2]]
+#]]
+  [out-text [#
+7200
+#]]
+ ]
+
+ [case id=time-048-duration-total-h level=core
+  [tags time duration total-h]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-total-h [$time:duration-h 2]]
+#]]
+  [out-text [#
+2.0e0
+#]]
+ ]
+
+ [case id=time-049-duration-add level=core
+  [tags time duration add 44]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-add [$time:duration-s 1] [$time:duration-s 2]]
+#]]
+  [out-text [#
+3s
+#]]
+ ]
+
+ [case id=time-050-duration-sub level=core
+  [tags time duration sub 44]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-sub [$time:duration-s 5] [$time:duration-s 2]]
+#]]
+  [out-text [#
+3s
+#]]
+ ]
+
+ [case id=time-051-duration-mul level=core
+  [tags time duration mul 44]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-mul [$time:duration-s 2] 3]
+#]]
+  [out-text [#
+6s
+#]]
+ ]
+
+ [case id=time-052-duration-div level=core
+  [tags time duration div 44]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-div [$time:duration-s 6] 3]
+#]]
+  [out-text [#
+2s
+#]]
+ ]
+
+ [case id=time-053-duration-div-zero level=core
+  [tags time duration div CXER3305 45]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-div [$time:duration-s 6] 0]
+#]]
+  [out-err [#
+cx-err:CXER3305
+#]]
+ ]
+
+ [case id=time-054-parse-date level=core
+  [tags time parse date]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-date "2026-05-26"]
+#]]
+  [out-text [#
+2026-05-26
+#]]
+ ]
+
+ [case id=time-055-parse-date-malformed level=core
+  [tags time parse date CXER3301]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-date "2026/05/26"]
+#]]
+  [out-err [#
+cx-err:CXER3301
+#]]
+ ]
+
+ [case id=time-056-parse-datetime-z level=core
+  [tags time parse datetime]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-datetime "2026-05-26T14:30:00Z"]
+#]]
+  [out-text [#
+2026-05-26T14:30:00Z
+#]]
+ ]
+
+ [case id=time-057-parse-datetime-offset level=core
+  [tags time parse datetime offset]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-datetime "2026-05-26T14:30:00+02:00"]
+#]]
+  [out-text [#
+2026-05-26T14:30:00+02:00
+#]]
+ ]
+
+ [case id=time-058-parse-instant-normalizes-utc level=core
+  [tags time parse instant]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-instant "1970-01-01T00:00:01Z"]
+#]]
+  [out-text [#
+1000000000
+#]]
+ ]
+
+ [case id=time-059-parse-duration-shorthand level=core
+  [tags time parse duration shorthand]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-duration "1h30m"]
+#]]
+  [out-text [#
+1h30m
+#]]
+ ]
+
+ [case id=time-060-parse-duration-ms level=core
+  [tags time parse duration ms]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-duration "100ms"]
+#]]
+  [out-text [#
+100ms
+#]]
+ ]
+
+ [case id=time-061-parse-duration-iso level=core
+  [tags time parse duration iso8601]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-duration "P1DT2H"]
+#]]
+  [out-text [#
+1d2h
+#]]
+ ]
+
+ [case id=time-062-parse-duration-malformed level=core
+  [tags time parse duration CXER3301]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-duration "five hours"]
+#]]
+  [out-err [#
+cx-err:CXER3301
+#]]
+ ]
+
+ [case id=time-doc-list-timezones level=core
+  [tags time timezone list-timezones fn-doc example issue-cx-core-code-129]
+  [title [#the list-timezones fn-doc example in stdlib/time.cx, graded (guide-check backs every example): the zone list is the database's, so the example counts one known zone in it#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$count [?for [in $n [$time:list-timezones]] [where [= $n 'America/New_York']] [yield $n]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=time-zoneinfo-zones-129 level=core gate=enforced
+  [tags time timezone zoneinfo tzif issue-cx-core-code-129]
+  [title [#cx-core-code#129 (time.md §3.8): a zone is its IANA zoneinfo data — New York at 1990-04-01T06:59:59Z is still on EST (US daylight time began on the first Sunday of April then), 2007 and 2024 on the current rule, Kathmandu is +05:45, St Johns -02:30 in July, and list-timezones lists the database's zones (it knew twelve, with today's rule applied to every year)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $z [?fn ($s $tz) [$time:format-iso8601 [$time:to-timezone [$time:parse-rfc3339 $s] $tz]]]]
+      [= $all [$time:list-timezones]]
+  ([$z '1990-04-01T06:59:59Z' 'America/New_York'],
+   [$z '1990-04-01T07:00:00Z' 'America/New_York'],
+   [$z '2024-03-10T07:00:00Z' 'America/New_York'],
+   [$z '2024-07-15T12:00:00Z' 'Asia/Kathmandu'],
+   [$z '2024-07-15T12:00:00Z' 'America/St_Johns'],
+   [$z '2024-01-15T12:00:00Z' 'Australia/Sydney'],
+   [> [$count $all] 300],
+   [$count [?for [in $n $all] [where [= $n 'Asia/Kathmandu']] [yield $n]]])]
+#]]
+  [out-text [#
+('1990-04-01T01:59:59-05:00', '1990-04-01T03:00:00-04:00', '2024-03-10T03:00:00-04:00', '2024-07-15T17:45:00+05:45', '2024-07-15T09:30:00-02:30', '2024-01-15T23:00:00+11:00', true, 1)
+#]]
+ ]
+
+ [case id=time-parse-rfc3339-strict-128 level=core gate=enforced
+  [tags time parse strict issue-cx-core-code-128]
+  [title [#cx-core-code#128 (time.md §3.6): parse-rfc3339 reads RFC 3339 §5.6 date-time only — the eight strings it accepted before (a leap second not at 23:59 UTC, offset hour 24 / minute 60, one-digit month or day, an offset without minutes, no seconds) are refused; a leap second at 23:59 UTC, lowercase t/z and a fraction read#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([?match [$time:parse-rfc3339 '1998-12-31T23:58:60Z'] [case [err$e] :refused] [else :read]], [?match [$time:parse-rfc3339 '1998-12-31T22:59:60Z'] [case [err$e] :refused] [else :read]], [?match [$time:parse-rfc3339 '1990-12-31T15:59:59-24:00'] [case [err$e] :refused] [else :read]], [?match [$time:parse-rfc3339 '1990-12-31T10:00:00+10:60'] [case [err$e] :refused] [else :read]], [?match [$time:parse-rfc3339 '1963-6-19T08:30:06.283185Z'] [case [err$e] :refused] [else :read]], [?match [$time:parse-rfc3339 '1963-06-1T08:30:06.283185Z'] [case [err$e] :refused] [else :read]], [?match [$time:parse-rfc3339 '1985-04-12T23:20:50+01'] [case [err$e] :refused] [else :read]], [?match [$time:parse-rfc3339 '1985-04-12T23:20Z'] [case [err$e] :refused] [else :read]], [?match [$time:parse-rfc3339 '1998-12-31T23:59:60Z'] [case [err$e] :refused] [else :read]], [?match [$time:parse-rfc3339 '1998-12-31T15:59:60.123-08:00'] [case [err$e] :refused] [else :read]], [?match [$time:parse-rfc3339 '1963-06-19t08:30:06.283185z'] [case [err$e] :refused] [else :read]], [?match [$time:parse-rfc3339 '1985-04-12T23:20:50.52Z'] [case [err$e] :refused] [else :read]])
+#]]
+  [out-text [#
+(:refused, :refused, :refused, :refused, :refused, :refused, :refused, :refused, :read, :read, :read, :read)
+#]]
+ ]
+
+ [case id=time-parse-date-strict-128 level=core gate=enforced
+  [tags time parse strict issue-cx-core-code-128]
+  [title [#cx-core-code#128 (time.md §3.6): parse-date reads YYYY-MM-DD — one- or three-digit month or day, a two- or three-digit year and a + sign are refused; a date and cx's own image of a year before 1 read#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([?match [$time:parse-date '1998-1-20'] [case [err$e] :refused] [else :read]], [?match [$time:parse-date '1998-01-1'] [case [err$e] :refused] [else :read]], [?match [$time:parse-date '20-01-01'] [case [err$e] :refused] [else :read]], [?match [$time:parse-date '998-01-01'] [case [err$e] :refused] [else :read]], [?match [$time:parse-date '+2020-01-01'] [case [err$e] :refused] [else :read]], [?match [$time:parse-date '2020-001-01'] [case [err$e] :refused] [else :read]], [?match [$time:parse-date '2020-01-001'] [case [err$e] :refused] [else :read]], [?match [$time:parse-date '2020-01-31'] [case [err$e] :refused] [else :read]], [?match [$time:parse-date '-0044-03-15'] [case [err$e] :refused] [else :read]])
+#]]
+  [out-text [#
+(:refused, :refused, :refused, :refused, :refused, :refused, :refused, :read, :read)
+#]]
+ ]
+
+ [case id=time-parse-duration-strict-128 level=core gate=enforced
+  [tags time parse strict issue-cx-core-code-128]
+  [title [#cx-core-code#128 (time.md §3.6): parse-duration — a day in the time part, a week with another unit, surrounding whitespace, a fraction off the seconds, a T with no time part and designators out of order are refused; years and months are refused by name (calendar units); an absent zero part, a lone week, a seconds fraction, a negative duration and the shorthand read#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([?match [$time:parse-duration 'PT1D'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'P1WT1H'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'P1D '] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration ' P1D'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'PT0.5H'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'P1DT'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'PT1S1M'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'P4Y'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'P1M'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'P1Y2M3DT4H5M6S'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'PT1H2S'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'P2W'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'P1DT2H'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration 'PT0.5S'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration '-P1D'] [case [err$e] :refused] [else :read]], [?match [$time:parse-duration '1h30m'] [case [err$e] :refused] [else :read]])
+
+#]]
+  [out-text [#
+(:refused, :refused, :refused, :refused, :refused, :refused, :refused, :refused, :refused, :refused, :read, :read, :read, :read, :read, :read)
+#]]
+ ]
+
+ [case id=time-063-parse-rfc3339 level=core
+  [tags time parse rfc3339]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-rfc3339 "2026-05-26T14:30:00Z"]
+#]]
+  [out-text [#
+2026-05-26T14:30:00Z
+#]]
+ ]
+
+ [case id=time-064-parse-rfc2822 level=core
+  [tags time parse rfc2822]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-rfc2822 "Tue, 26 May 2026 14:30:00 +0000"]
+#]]
+  [out-text [#
+2026-05-26T14:30:00Z
+#]]
+ ]
+
+ [case id=time-065-parse-rfc2822-offset level=core
+  [tags time parse rfc2822 offset]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-rfc2822 "26 May 2026 14:30:00 +0200"]
+#]]
+  [out-text [#
+2026-05-26T14:30:00+02:00
+#]]
+ ]
+
+ [case id=time-066-parse-with-format level=core
+  [tags time parse with-format ldml]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-with-format "2026-05-26 14:30:00" "yyyy-MM-dd HH:mm:ss"]
+#]]
+  [out-text [#
+2026-05-26T14:30:00Z
+#]]
+ ]
+
+ [case id=time-067-parse-with-format-named-month level=core
+  [tags time parse with-format ldml month-name]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-with-format "26 May 2026" "dd MMM yyyy"]
+#]]
+  [out-text [#
+2026-05-26T00:00:00Z
+#]]
+ ]
+
+ [case id=time-068-parse-with-format-unknown-token level=core
+  [tags time parse with-format CXER3303]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-with-format "2026" "Q"]
+#]]
+  [out-err [#
+cx-err:CXER3303
+#]]
+ ]
+
+ [case id=time-069-parse-strftime level=core
+  [tags time parse strftime escape-hatch]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-strftime "2026-05-26 14:30:00" "%Y-%m-%d %H:%M:%S"]
+#]]
+  [out-text [#
+2026-05-26T14:30:00Z
+#]]
+ ]
+
+ [case id=time-070-parse-strftime-unknown-token level=core
+  [tags time parse strftime CXER3303]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-strftime "2026" "%Q"]
+#]]
+  [out-err [#
+cx-err:CXER3303
+#]]
+ ]
+
+ [case id=time-071-format-iso8601-datetime level=core
+  [tags time format iso8601]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-iso8601 [$time:parse-datetime "2026-05-26T14:30:00Z"]]
+#]]
+  [out-text [#
+'2026-05-26T14:30:00Z'
+#]]
+ ]
+
+ [case id=time-072-format-iso8601-date level=core
+  [tags time format iso8601 date]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-iso8601 [$time:parse-date "2026-05-26"]]
+#]]
+  [out-text [#
+'2026-05-26'
+#]]
+ ]
+
+ [case id=time-073-format-rfc3339 level=core
+  [tags time format rfc3339]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-rfc3339 [$time:parse-datetime "2026-05-26T14:30:00Z"]]
+#]]
+  [out-text [#
+'2026-05-26T14:30:00Z'
+#]]
+ ]
+
+ [case id=time-074-format-rfc2822 level=core
+  [tags time format rfc2822]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-rfc2822 [$time:parse-datetime "2026-05-26T14:30:00Z"]]
+#]]
+  [out-text [#
+'Tue, 26 May 2026 14:30:00 +0000'
+#]]
+ ]
+
+ [case id=time-075-format-with-format level=core
+  [tags time format with-format ldml]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-with-format [$time:parse-datetime "2026-05-26T14:30:00Z"] "yyyy-MM-dd HH:mm:ss"]
+#]]
+  [out-text [#
+'2026-05-26 14:30:00'
+#]]
+ ]
+
+ [case id=time-076-format-with-format-names level=core
+  [tags time format with-format names]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-with-format [$time:parse-datetime "2026-05-26T14:30:00Z"] "EEE, dd MMM yyyy"]
+#]]
+  [out-text [#
+'Tue, 26 May 2026'
+#]]
+ ]
+
+ [case id=time-077-format-with-format-12h level=core
+  [tags time format with-format 12h]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-with-format [$time:parse-datetime "2026-05-26T14:30:00Z"] "hh:mm a"]
+#]]
+  [out-text [#
+'02:30 PM'
+#]]
+ ]
+
+ [case id=time-078-format-with-format-unknown-token level=core
+  [tags time format with-format CXER3303]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-with-format [$time:parse-date "2026-05-26"] "Q"]
+#]]
+  [out-err [#
+cx-err:CXER3303
+#]]
+ ]
+
+ [case id=time-079-format-duration level=core
+  [tags time format duration]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-duration [$time:parse-duration "1d2h30m45s"]]
+#]]
+  [out-text [#
+'1d2h30m45s'
+#]]
+ ]
+
+ [case id=time-080-format-duration-ms level=core
+  [tags time format duration ms]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-duration [$time:duration-ms 100]]
+#]]
+  [out-text [#
+'100ms'
+#]]
+ ]
+
+ [case id=time-081-format-relative-past level=core
+  [tags time format relative past]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-relative [$time:parse-datetime "2026-05-26T12:00:00Z"] [$time:parse-datetime "2026-05-26T14:00:00Z"]]
+#]]
+  [out-text [#
+'2 hours ago'
+#]]
+ ]
+
+ [case id=time-082-format-relative-future level=core
+  [tags time format relative future]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-relative [$time:parse-datetime "2026-05-29T14:00:00Z"] [$time:parse-datetime "2026-05-26T14:00:00Z"]]
+#]]
+  [out-text [#
+'in 3 days'
+#]]
+ ]
+
+ [case id=time-083-timezone-element level=core
+  [tags time timezone element]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:timezone "America/New_York"]
+#]]
+  [out-text [#
+[timezone name='America/New_York' offset=-18000 dst=true]
+#]]
+ ]
+
+ [case id=time-084-timezone-unknown level=core
+  [tags time timezone CXER3302]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:timezone "Mars/Olympus"]
+#]]
+  [out-err [#
+cx-err:CXER3302
+#]]
+ ]
+
+ [case id=time-085-to-timezone level=core
+  [tags time timezone to-timezone]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:to-timezone [$time:parse-datetime "2026-01-15T17:00:00Z"] "America/New_York"]
+#]]
+  [out-text [#
+2026-01-15T12:00:00-05:00
+#]]
+ ]
+
+ [case id=time-086-to-timezone-dst level=core
+  [tags time timezone to-timezone dst]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:to-timezone [$time:parse-datetime "2026-07-15T16:00:00Z"] "America/New_York"]
+#]]
+  [out-text [#
+2026-07-15T12:00:00-04:00
+#]]
+ ]
+
+ [case id=time-087-to-utc level=core
+  [tags time timezone to-utc]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:to-utc [$time:parse-datetime "2026-01-15T12:00:00-05:00"]]
+#]]
+  [out-text [#
+2026-01-15T17:00:00Z
+#]]
+ ]
+
+ [case id=time-088-to-timezone-unknown level=core
+  [tags time timezone to-timezone CXER3302]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:to-timezone [$time:parse-datetime "2026-01-15T17:00:00Z"] "Mars/Olympus"]
+#]]
+  [out-err [#
+cx-err:CXER3302
+#]]
+ ]
+
+ [case id=time-089-list-timezones-contains level=core
+  [tags time timezone list-timezones]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[; the zoneinfo database's zones (cx-core-code#129): every zone the bundled table knows is among them]
+[?let [= $all [$time:list-timezones]]
+  [?for [in $z ('UTC', 'Etc/UTC', 'America/New_York', 'America/Chicago', 'America/Denver', 'America/Los_Angeles', 'Europe/London', 'Europe/Paris', 'Europe/Berlin', 'Asia/Tokyo', 'Asia/Kolkata', 'Australia/Sydney')]
+    [yield [$count [?for [in $n $all] [where [= $n $z]] [yield $n]]]]]]
+#]]
+  [out-text [#
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
+1
+#]]
+ ]
+
+ [case id=time-090-is-leap-year-true level=core
+  [tags time predicate leap]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:is-leap-year 2024]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-091-is-leap-year-false level=core
+  [tags time predicate leap]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:is-leap-year 2025]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=time-092-is-leap-year-century level=core
+  [tags time predicate leap gregorian]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:is-leap-year 2100]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=time-093-is-before level=core
+  [tags time predicate is-before]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:is-before [$time:parse-date "2026-01-01"] [$time:parse-date "2026-12-31"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-094-is-after level=core
+  [tags time predicate is-after]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:is-after [$time:parse-date "2026-12-31"] [$time:parse-date "2026-01-01"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-095-is-same level=core
+  [tags time predicate is-same]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:is-same [$time:parse-datetime "2026-05-26T14:00:00Z"] [$time:parse-datetime "2026-05-26T16:00:00+02:00"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-096-is-same-day level=core
+  [tags time predicate is-same-day]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:is-same-day [$time:parse-datetime "2026-05-26T01:00:00Z"] [$time:parse-datetime "2026-05-26T23:00:00Z"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-097-days-in-month-feb-leap level=core
+  [tags time predicate days-in-month leap]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:days-in-month 2024 2]
+#]]
+  [out-text [#
+29
+#]]
+ ]
+
+ [case id=time-098-days-in-month-feb-common level=core
+  [tags time predicate days-in-month]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:days-in-month 2025 2]
+#]]
+  [out-text [#
+28
+#]]
+ ]
+
+ [case id=time-099-days-in-month-invalid level=core
+  [tags time predicate days-in-month CXER3300]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:days-in-month 2025 13]
+#]]
+  [out-err [#
+cx-err:CXER3300
+#]]
+ ]
+
+ [case id=time-100-now-mock-roundtrip level=core
+  [tags time source now-mock deterministic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-iso8601 [$time:now-mock [$time:datetime 2026 5 26 14 30 0]]]
+#]]
+  [out-text [#
+'2026-05-26T14:30:00Z'
+#]]
+ ]
+
+ [case id=time-101-today-mock-roundtrip level=core
+  [tags time source today-mock deterministic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:year [$time:today-mock [$time:date 2026 5 26]]]
+#]]
+  [out-text [#
+2026
+#]]
+ ]
+
+ [case id=time-102-instant-now-mock-passthrough level=core
+  [tags time source instant-now-mock deterministic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:instant-now-mock 1000000000]
+#]]
+  [out-text [#
+1000000000
+#]]
+ ]
+
+ [case id=time-103-monotonic-now-non-decreasing level=core packs=time
+  [tags time source monotonic-now deterministic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $a [$time:monotonic-now]] [= $b [$time:monotonic-now]] [>= $b $a]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=time-104-utc-now-zero-offset level=core packs=time
+  [tags time source utc-now deterministic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:timezone-offset [$time:utc-now]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=time-105-mock-set-noop-returns-null level=core
+  [tags time source mock-set null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:mock-set [$time:from-unix 1000]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=time-106-mock-advance-noop-returns-null level=core
+  [tags time source mock-advance null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:mock-advance [$time:duration-h 1]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+# NOTE(host-dependent): system-timezone returns the host's IANA tz id (§3.8),
+# which is host-dependent and has no deterministic literal output. The only
+# stable, spec-grounded property is that its result is a resolvable IANA
+# identifier — i.e. round-tripping it through time/timezone does not raise
+# CXER3302. The rendered timezone element (name/offset/dst) still varies by
+# host, so this asserts only the round-trip succeeds via timezone-offset being
+# an int; reconcile once a $mock/CX_TZ_DIR-pinned harness exists for a
+# deterministic host tz. (Host-dependence of system-timezone is declared in
+# README.md "Reference platform — POSIX"; this case's assertion stays as the
+# stable round-trip property.)
+ [case id=time-107-system-timezone-resolvable level=core packs=time
+  [tags time source system-timezone deterministic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[>= [$time:timezone-offset [$time:datetime-with-tz 2026 1 15 12 0 0 [$time:system-timezone]]] -86400]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ # Wall-clock reads require the `clock` capability (§8). Under the empty-cap
+ # runner they raise CXER0271; behavior (a plausible datetime/date/instant)
+ # belongs in a clock-granted / $mock harness.
+ [case id=time-108-now-cap-denied level=core packs=time
+  [tags time source now capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:now]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=time-109-today-cap-denied level=core packs=time
+  [tags time source today capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:today]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=time-110-instant-now-cap-denied level=core packs=time
+  [tags time source instant-now capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:instant-now]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+ [case id=time-111-system-timezone-utc-granted level=core gate=enforced grant='clock' packs=time
+  [tags time source system-timezone granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:system-timezone]
+#]]
+  [out-text [#
+UTC
+#]]
+ ]
+
+ [case id=time-112-instant-now-after-2020-granted level=core gate=enforced grant='clock' packs=time
+  [tags time source instant-now monotonic granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[> [$time:instant-now] 1577836800000000000]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-113-monotonic-now-positive-granted level=core gate=enforced grant='clock' packs=time
+  [tags time source monotonic-now granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[> [$time:monotonic-now] 0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-114-now-year-lower-bound-granted level=core gate=enforced grant='clock' packs=time
+  [tags time source now year granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[>= [$time:year [$time:now]] 2026]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-115-today-year-lower-bound-granted level=core gate=enforced grant='clock' packs=time
+  [tags time source today year granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[>= [$time:year [$time:today]] 2026]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-116-utc-now-year-lower-bound-granted level=core gate=enforced grant='clock' packs=time
+  [tags time source utc-now year granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[>= [$time:year [$time:utc-now]] 2026]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [; ───────────────────────────────────────────────────────────────────
+    §3.10 recurrence — RFC 5545 RRULE + cron (all pure, no clock).
+    Expansion vectors cross-validated against a hand-rolled RFC 5545
+    reference (Node v22) for last-weekday-of-month (BYSETPOS=-1),
+    DST-spanning weekly, and the biweekly MO/WE/FR example.
+    ─────────────────────────────────────────────────────────────────── ]
+
+ [case id=time-117-rrule-round-trip-byday-ordinal level=core gate=enforced
+  [tags time recurrence rrule round-trip byday]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-rrule [$time:parse-rrule 'FREQ=MONTHLY;BYDAY=3TH' '2026-01-01T09:00:00' 'UTC']]
+#]]
+  [out-text [#
+'FREQ=MONTHLY;BYDAY=3TH'
+#]]
+ ]
+
+ [case id=time-118-rrule-round-trip-full level=core gate=enforced
+  [tags time recurrence rrule round-trip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-rrule [$time:parse-rrule 'FREQ=WEEKLY;INTERVAL=2;COUNT=10;BYDAY=MO,WE,FR;BYHOUR=9' '2026-06-01T09:00:00' 'UTC']]
+#]]
+  [out-text [#
+'FREQ=WEEKLY;INTERVAL=2;COUNT=10;BYDAY=MO,WE,FR;BYHOUR=9'
+#]]
+ ]
+
+ [case id=time-119-rrule-byday-ordinal-to-element level=core gate=enforced
+  [tags time recurrence rrule byday nth]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:rule-freq [$time:parse-rrule 'FREQ=MONTHLY;BYDAY=3TH' '2026-01-01T09:00:00' 'UTC']]
+#]]
+  [out-text [#
+:monthly
+#]]
+ ]
+
+ [case id=time-120-rrule-malformed level=core gate=enforced
+  [tags time recurrence rrule CXER3320]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-rrule 'FREQ=BOGUS' '2026-01-01T00:00:00' 'UTC']
+#]]
+  [out-err [#
+cx-err:CXER3320
+#]]
+ ]
+
+ [case id=time-121-cron-round-trip-5field level=core gate=enforced
+  [tags time recurrence cron round-trip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-cron [$time:parse-cron '30 9 * * 1' 'UTC']]
+#]]
+  [out-text [#
+'30 9 * * 1'
+#]]
+ ]
+
+ [case id=time-122-cron-macro-daily level=core gate=enforced
+  [tags time recurrence cron macro]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-cron [$time:parse-cron '@daily' 'UTC']]
+#]]
+  [out-text [#
+'0 0 * * *'
+#]]
+ ]
+
+ [case id=time-123-cron-6field-round-trip level=core gate=enforced
+  [tags time recurrence cron round-trip seconds]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-cron [$time:parse-cron '15 30 9 * * *' 'UTC']]
+#]]
+  [out-text [#
+'15 30 9 * * *'
+#]]
+ ]
+
+ [case id=time-124-cron-inexpressible-interval level=core gate=enforced
+  [tags time recurrence cron CXER3324]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-cron [recurrence freq=:daily anchor='2026-01-01T09:00:00' tz='UTC' interval=2]]
+#]]
+  [out-err [#
+cx-err:CXER3324
+#]]
+ ]
+
+ [case id=time-125-cron-inexpressible-setpos level=core gate=enforced
+  [tags time recurrence cron CXER3324 byset-pos]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-cron [recurrence freq=:monthly anchor='2026-01-01T09:00:00' tz='UTC' [by-day :monday :tuesday :wednesday :thursday :friday] [by-set-pos -1]]]
+#]]
+  [out-err [#
+cx-err:CXER3324
+#]]
+ ]
+
+ [case id=time-126-cron-malformed-fieldcount level=core gate=enforced
+  [tags time recurrence cron CXER3321]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-cron '1 2 3' 'UTC']
+#]]
+  [out-err [#
+cx-err:CXER3321
+#]]
+ ]
+
+ [case id=time-127-occurrences-daily-count level=core gate=enforced
+  [tags time recurrence occurrences-in count]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:occurrences-in [recurrence freq=:daily anchor='2026-06-01T09:00:00' tz='UTC' count=3] '2026-06-01T00:00:00' '2026-06-10T00:00:00']
+#]]
+  [out-text [#
+(2026-06-01T09:00:00Z, 2026-06-02T09:00:00Z, 2026-06-03T09:00:00Z)
+#]]
+ ]
+
+ [case id=time-128-occurrences-setpos-last-weekday level=core gate=enforced
+  [tags time recurrence occurrences-in byset-pos byday last-weekday]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:occurrences-in [recurrence freq=:monthly anchor='2026-01-01T09:00:00' tz='UTC' [by-day :monday :tuesday :wednesday :thursday :friday] [by-set-pos -1]] '2026-01-01T00:00:00' '2026-04-01T00:00:00']
+#]]
+  [out-text [#
+(2026-01-30T09:00:00Z, 2026-02-27T09:00:00Z, 2026-03-31T09:00:00Z)
+#]]
+ ]
+
+ [case id=time-129-occurrences-dst-weekly-keeps-local level=core gate=enforced
+  [tags time recurrence occurrences-in dst weekly tz]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:occurrences-in [recurrence freq=:weekly anchor='2026-03-02T09:00:00' tz='America/New_York' [by-day :monday]] '2026-03-01T00:00:00' '2026-03-30T00:00:00']
+#]]
+  [out-text [#
+(2026-03-02T09:00:00-05:00, 2026-03-09T09:00:00-04:00, 2026-03-16T09:00:00-04:00, 2026-03-23T09:00:00-04:00)
+#]]
+ ]
+
+ [case id=time-130-occurrences-biweekly-mwf level=core gate=enforced
+  [tags time recurrence occurrences-in interval byday]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:occurrences-in [recurrence freq=:weekly interval=2 anchor='2026-06-01T00:00:00' tz='UTC' [by-day :monday :wednesday :friday]] '2026-06-01T00:00:00' '2026-06-20T00:00:00']
+#]]
+  [out-text [#
+(2026-06-01T00:00:00Z, 2026-06-03T00:00:00Z, 2026-06-05T00:00:00Z, 2026-06-15T00:00:00Z, 2026-06-17T00:00:00Z, 2026-06-19T00:00:00Z)
+#]]
+ ]
+
+ [case id=time-131-occurrences-cron-weekly level=core gate=enforced
+  [tags time recurrence occurrences-in cron weekly]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:occurrences-in [$time:parse-cron '30 9 * * 1' 'UTC'] '2026-06-01T00:00:00' '2026-06-30T00:00:00']
+#]]
+  [out-text [#
+(2026-06-01T09:30:00Z, 2026-06-08T09:30:00Z, 2026-06-15T09:30:00Z, 2026-06-22T09:30:00Z, 2026-06-29T09:30:00Z)
+#]]
+ ]
+
+ [case id=time-132-occurrences-empty-window level=core gate=enforced
+  [tags time recurrence occurrences-in empty absence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:occurrences-in [recurrence freq=:daily anchor='2026-06-01T09:00:00' tz='UTC' count=3] '2027-01-01T00:00:00' '2027-02-01T00:00:00']
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=time-133-next-occurrence-exclusive level=core gate=enforced
+  [tags time recurrence next-occurrence exclusive]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:next-occurrence [recurrence freq=:daily anchor='2026-06-01T09:00:00' tz='UTC' count=5] '2026-06-02T09:00:00']
+#]]
+  [out-text [#
+2026-06-03T09:00:00Z
+#]]
+ ]
+
+ [case id=time-134-nth-occurrence level=core gate=enforced
+  [tags time recurrence nth-occurrence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:nth-occurrence [recurrence freq=:weekly interval=2 anchor='2026-06-01T00:00:00' tz='UTC' [by-day :monday :wednesday :friday]] 4]
+#]]
+  [out-text [#
+2026-06-15T00:00:00Z
+#]]
+ ]
+
+ [case id=time-135-nth-occurrence-index-error level=core gate=enforced
+  [tags time recurrence nth-occurrence CXER3326]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:nth-occurrence [recurrence freq=:daily anchor='2026-06-01T09:00:00' tz='UTC' count=3] 0]
+#]]
+  [out-err [#
+cx-err:CXER3326
+#]]
+ ]
+
+ [case id=time-136-rule-contradictory-construction level=core gate=enforced
+  [tags time recurrence CXER3323 contradictory]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:recurrence :yearly '2026-01-01T09:00:00' 'UTC' {by-month: 2 by-month-day: 30}]
+#]]
+  [out-err [#
+cx-err:CXER3323
+#]]
+ ]
+
+ [case id=time-137-rule-count-until-contradictory level=core gate=enforced
+  [tags time recurrence CXER3323 contradictory count until]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:validate-rule [recurrence freq=:weekly anchor='2026-06-01T09:00:00' tz='UTC' count=2 until='2026-12-01T00:00:00']]
+#]]
+  [out-err [#
+cx-err:CXER3323
+#]]
+ ]
+
+ [case id=time-138-rule-field-invalid level=core gate=enforced
+  [tags time recurrence CXER3322 ordinal-byday]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:validate-rule [recurrence freq=:weekly anchor='2026-06-01T09:00:00' tz='UTC' [by-day [nth 3 :thursday]]]]
+#]]
+  [out-err [#
+cx-err:CXER3322
+#]]
+ ]
+
+ [case id=time-139-is-valid-rule-true level=core gate=enforced
+  [tags time recurrence is-valid-rule predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:is-valid-rule [recurrence freq=:monthly anchor='2026-01-01T09:00:00' tz='UTC' [by-day [nth 3 :thursday]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-140-is-valid-rule-false level=core gate=enforced
+  [tags time recurrence is-valid-rule predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:is-valid-rule [recurrence freq=:weekly anchor='2026-06-01T09:00:00' tz='UTC' count=2 until='2026-12-01T00:00:00']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=time-141-rule-freq-introspection level=core gate=enforced
+  [tags time recurrence rule-freq introspection]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:rule-freq [recurrence freq=:weekly anchor='2026-06-01T09:00:00' tz='UTC']]
+#]]
+  [out-text [#
+:weekly
+#]]
+ ]
+
+ [case id=time-142-rule-bound-count level=core gate=enforced
+  [tags time recurrence rule-bound introspection count]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:rule-bound [recurrence freq=:daily anchor='2026-06-01T09:00:00' tz='UTC' count=3]]
+#]]
+  [out-text [#
+[count 3]
+#]]
+ ]
+
+ [case id=time-143-rule-bound-until level=core gate=enforced
+  [tags time recurrence rule-bound introspection until]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:rule-bound [recurrence freq=:daily anchor='2026-06-01T09:00:00' tz='UTC' until='2026-12-01T00:00:00']]
+#]]
+  [out-text [#
+[until 2026-12-01T00:00:00Z]
+#]]
+ ]
+
+ [case id=time-144-rule-is-finite-true level=core gate=enforced
+  [tags time recurrence rule-is-finite introspection]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:rule-is-finite [recurrence freq=:daily anchor='2026-06-01T09:00:00' tz='UTC' count=3]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-145-rule-is-finite-false level=core gate=enforced
+  [tags time recurrence rule-is-finite introspection infinite]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:rule-is-finite [recurrence freq=:daily anchor='2026-06-01T09:00:00' tz='UTC']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=time-146-recurrence-purity level=core gate=enforced
+  [tags time recurrence purity determinism]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[= [$time:occurrences-in [recurrence freq=:daily anchor='2026-06-01T09:00:00' tz='UTC' count=3] '2026-06-01T00:00:00' '2026-06-10T00:00:00'] [$time:occurrences-in [recurrence freq=:daily anchor='2026-06-01T09:00:00' tz='UTC' count=3] '2026-06-01T00:00:00' '2026-06-10T00:00:00']]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-147-recurrence-constructor-validates level=core gate=enforced
+  [tags time recurrence recurrence constructor rule-freq]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:rule-freq [$time:recurrence :weekly '2026-06-01T09:00:00' 'America/New_York' {count: 3}]]
+#]]
+  [out-text [#
+:weekly
+#]]
+ ]
+
+ [case id=time-148-leading-zero-datetime level=core gate=enforced
+  [tags time construction datetime leading-zero]
+  [doc [#
+HOSTILE (core-bug #1): zero-padded datetime components (`01`, `00`) are
+NOT Integer tokens per lexicon [L20c] — they preserve as strings (the
+ZIP/SKU rule). Before the coercion fix, every leading-zero argument made
+`[$time:datetime …]` fail with a misleading `no callable "time-datetime"`
+(the int-param guard rejected the string and dispatch fell through). This
+is the natural way a user writes a timestamp; it MUST construct.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:datetime 2030 01 01 00 00 00]
+#]]
+  [out-text [#
+2030-01-01T00:00:00Z
+#]]
+ ]
+
+ [case id=time-149-leading-zero-date level=core gate=enforced
+  [tags time construction date leading-zero]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:date 2026 05 26]
+#]]
+  [out-text [#
+2026-05-26
+#]]
+ ]
+
+ [case id=time-150-leading-zero-still-validates level=core gate=enforced
+  [tags time construction date leading-zero CXER3300]
+  [doc [#
+The lenient coercion does NOT weaken validation: a zero-padded but
+out-of-range component still raises CXER3300, exactly as the bare form.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:date 2026 02 31]
+#]]
+  [out-err [#
+cx-err:CXER3300
+#]]
+ ]
+
+
+ [case id=time-151-yearly-feb29-skip level=core gate=enforced
+  [tags time recurrence yearly leap RFC5545 skip-invalid]
+  [doc [#
+HOSTILE (blocker): a YEARLY rule anchored on Feb 29 must SKIP non-leap years
+(RFC 5545 §3.3.10 ignores invalid instances), not emit a nonexistent
+2025-02-29 nor clamp to Feb 28. Only the leap years 2024 and 2028 occur.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:occurrences-in [recurrence freq=:yearly anchor='2024-02-29T12:00:00' tz='UTC'] '2024-01-01T00:00:00' '2028-12-31T00:00:00']
+#]]
+  [out-text [#
+(2024-02-29T12:00:00Z, 2028-02-29T12:00:00Z)
+#]]
+ ]
+
+ [case id=time-152-monthly-day31-skip level=core gate=enforced
+  [tags time recurrence monthly RFC5545 skip-not-clamp]
+  [doc [#
+HOSTILE (major): a MONTHLY rule with no BYMONTHDAY recurs on the anchor
+day-of-month; months lacking that day (Feb, Apr) are SKIPPED, not clamped to
+their last day. Jan/Mar/May 31 occur; Feb/Apr do not.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:occurrences-in [recurrence freq=:monthly anchor='2026-01-31T09:00:00' tz='UTC'] '2026-01-01T00:00:00' '2026-07-01T00:00:00']
+#]]
+  [out-text [#
+(2026-01-31T09:00:00Z, 2026-03-31T09:00:00Z, 2026-05-31T09:00:00Z)
+#]]
+ ]
+
+ [case id=time-153-dst-fallback-earlier-offset level=core gate=enforced
+  [tags time recurrence dst fall-back overlap earlier-offset]
+  [doc [#
+HOSTILE (blocker): a fall-back OVERLAP local time exists under both offsets;
+§4.2 adopts the EARLIER instant (pre-transition, -04:00 DST), not the later
+-05:00. NY 2026-11-01 01:30 must render -04:00.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:next-occurrence [recurrence freq=:yearly anchor='2026-11-01T01:30:00' tz='America/New_York'] '2026-01-01T00:00:00']
+#]]
+  [out-text [#
+2026-11-01T01:30:00-04:00
+#]]
+ ]
+
+ [case id=time-154-dst-gap-rollforward level=core gate=enforced
+  [tags time recurrence dst spring-forward gap roll-forward]
+  [doc [#
+HOSTILE (major): a spring-forward GAP local time (NY 2026-03-08 02:30) does
+not exist; §4.2 rolls it FORWARD to the next valid local time (03:30 -04:00)
+rather than emitting the nonexistent 02:30 label.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:next-occurrence [recurrence freq=:yearly anchor='2026-03-08T02:30:00' tz='America/New_York'] '2026-01-01T00:00:00']
+#]]
+  [out-text [#
+2026-03-08T03:30:00-04:00
+#]]
+ ]
+
+ [case id=time-155-instant-overflow level=core gate=enforced
+  [tags time recurrence instant overflow CXER3304]
+  [doc [#
+HOSTILE (blocker): past ~2262-04 the i64-ns instant wraps; a next-occurrence
+whose result lands beyond the representable range must raise CXER3304, NOT
+return a bogus wrapped instant appearing before `after`.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:next-occurrence [recurrence freq=:yearly anchor='2200-06-15T12:00:00' tz='UTC'] '2262-01-01T00:00:00']
+#]]
+  [out-err [#
+cx-err:CXER3304
+#]]
+ ]
+
+ [case id=time-156-format-cron-hourly level=core gate=enforced
+  [tags time recurrence format-cron hourly sub-daily]
+  [doc [#
+HOSTILE (major): an HOURLY rule formats to `M * * * *` (fire every hour at
+the anchor minute). The prior code emitted the anchor hour, silently
+collapsing it to a once-a-day cron.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-cron [recurrence freq=:hourly anchor='2026-01-01T00:15:00' tz='UTC']]
+#]]
+  [out-text [#
+'15 * * * *'
+#]]
+ ]
+
+ [case id=time-157-format-cron-minutely level=core gate=enforced
+  [tags time recurrence format-cron minutely sub-daily]
+  [doc [#
+A MINUTELY rule formats to `* * * * *` (every minute), not the anchor
+minute/hour.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:format-cron [recurrence freq=:minutely anchor='2026-01-01T00:00:00' tz='UTC']]
+#]]
+  [out-text [#
+'* * * * *'
+#]]
+ ]
+
+ [case id=time-158-add-refuses-the-instant-range level=core gate=enforced
+  [tags time arithmetic duration add-hours add-days range overflow CXER3304 CXER3300 issue-1225]
+  [meta [#
+note: #1225 — add-hours (and the whole add family) computed instant_ns() + delta
+note: on plain i64s and WRAPPED: 2263-01-01T00:00:00Z + 720h answered 1678-07-12,
+note: an instant in the PAST, which every expiry comparison reads as long overdue
+note: (fail-open in the destructive direction). time.md §2 bounds instants to
+note: ~±292 years of the epoch and names CXER3304 for arithmetic that leaves it;
+note: the calendar arms refuse a year past ±9999 with CXER3300. Inside the range
+note: nothing changes ($a).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $a [$time:add-hours [$time:parse-datetime "2262-01-01T00:00:00Z"] 720]]
+[= $b [$time:add-hours [$time:parse-datetime "2263-01-01T00:00:00Z"] 720]]
+[= $c [$time:add-hours [$time:parse-datetime "1677-10-01T00:00:00Z"] -720]]
+[= $d [$time:add-days [$time:parse-date "9999-12-01"] 60]]
+($a, $b@code, $c@code, $d@code)]
+#]]
+  [out-text [#
+(2262-01-31T00:00:00Z, 'cx-err:CXER3304', 'cx-err:CXER3304', 'cx-err:CXER3300')
+#]]
+ ]
+
+ [case id=time-159-calendar-add-open-across-weekend level=core gate=enforced
+  [tags time business-calendar add-open-duration weekend WF-24]
+  [doc [#
+WF-24's own example: a 4h open-time duration armed at 15:00 Friday under a
+09:00-17:00 Mon-Fri calendar spends 2h on Friday, skips the closed weekend
+and completes at 11:00 Monday (time.md §3.11).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $cal [business-calendar tz='America/New_York'
+  [hours day=:monday from='09:00' to='17:00'] [hours day=:tuesday from='09:00' to='17:00']
+  [hours day=:wednesday from='09:00' to='17:00'] [hours day=:thursday from='09:00' to='17:00']
+  [hours day=:friday from='09:00' to='17:00']]]
+  [$time:add-open-duration $cal '2026-09-25T15:00:00-04:00' [$time:duration-h 4]]]
+#]]
+  [out-text [#
+2026-09-28T11:00:00-04:00
+#]]
+ ]
+
+ [case id=time-160-calendar-add-open-across-holiday level=core gate=enforced
+  [tags time business-calendar add-open-duration holiday]
+  [doc [#
+A [holiday] closes its whole local day: with Monday a holiday the remaining
+2h run on Tuesday.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $cal [business-calendar tz='America/New_York'
+  [hours day=:monday from='09:00' to='17:00'] [hours day=:tuesday from='09:00' to='17:00']
+  [hours day=:wednesday from='09:00' to='17:00'] [hours day=:thursday from='09:00' to='17:00']
+  [hours day=:friday from='09:00' to='17:00']
+  [holiday date=2026-09-28]]]
+  [$time:add-open-duration $cal '2026-09-25T15:00:00-04:00' [$time:duration-h 4]]]
+#]]
+  [out-text [#
+2026-09-29T11:00:00-04:00
+#]]
+ ]
+
+ [case id=time-161-calendar-add-open-across-closure level=core gate=enforced
+  [tags time business-calendar add-open-duration closure]
+  [doc [#
+A [closure] removes a half-open local interval from the open time: Monday
+opens at 10:30 instead of 09:00, so the remaining 2h end at 12:30.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $cal [business-calendar tz='America/New_York'
+  [hours day=:monday from='09:00' to='17:00'] [hours day=:tuesday from='09:00' to='17:00']
+  [hours day=:wednesday from='09:00' to='17:00'] [hours day=:thursday from='09:00' to='17:00']
+  [hours day=:friday from='09:00' to='17:00']
+  [closure from='2026-09-28T09:00:00' to='2026-09-28T10:30:00']]]
+  [$time:add-open-duration $cal '2026-09-25T15:00:00-04:00' [$time:duration-h 4]]]
+#]]
+  [out-text [#
+2026-09-28T12:30:00-04:00
+#]]
+ ]
+
+ [case id=time-162-calendar-add-open-earliest-instant level=core gate=enforced
+  [tags time business-calendar add-open-duration boundary zero]
+  [doc [#
+The answer is the EARLIEST instant at which the duration of open time has
+elapsed: 2h from 15:00 Friday is 17:00 Friday (the end of the open interval,
+not 09:00 Monday); a zero duration answers the instant itself, open or not;
+8h from 17:00 Friday (closed — the interval is half-open) is 17:00 Monday.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $cal [business-calendar tz='America/New_York'
+  [hours day=:monday from='09:00' to='17:00'] [hours day=:tuesday from='09:00' to='17:00']
+  [hours day=:wednesday from='09:00' to='17:00'] [hours day=:thursday from='09:00' to='17:00']
+  [hours day=:friday from='09:00' to='17:00']]]
+  [= $a [$time:add-open-duration $cal '2026-09-25T15:00:00-04:00' [$time:duration-h 2]]]
+  [= $b [$time:add-open-duration $cal '2026-09-26T12:00:00-04:00' [$time:duration-h 0]]]
+  [= $c [$time:add-open-duration $cal '2026-09-25T17:00:00-04:00' [$time:duration-h 8]]]
+  ($a, $b, $c)]
+#]]
+  [out-text [#
+(2026-09-25T17:00:00-04:00, 2026-09-26T12:00:00-04:00, 2026-09-28T17:00:00-04:00)
+#]]
+ ]
+
+ [case id=time-163-calendar-next-open-inside level=core gate=enforced
+  [tags time business-calendar next-open-instant inside inclusive]
+  [doc [#
+next-open-instant is INCLUSIVE: an instant inside open hours is its own next
+open instant, whatever offset it was written in (the answer is rendered in
+the calendar's tz), and the opening instant itself is open.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $cal [business-calendar tz='America/New_York'
+  [hours day=:monday from='09:00' to='17:00'] [hours day=:tuesday from='09:00' to='17:00']
+  [hours day=:wednesday from='09:00' to='17:00'] [hours day=:thursday from='09:00' to='17:00']
+  [hours day=:friday from='09:00' to='17:00']]]
+  [= $a [$time:next-open-instant $cal '2026-09-25T15:00:00-04:00']]
+  [= $b [$time:next-open-instant $cal '2026-09-25T19:00:00Z']]
+  [= $c [$time:next-open-instant $cal '2026-09-28T09:00:00-04:00']]
+  ($a, $b, $c)]
+#]]
+  [out-text [#
+(2026-09-25T15:00:00-04:00, 2026-09-25T15:00:00-04:00, 2026-09-28T09:00:00-04:00)
+#]]
+ ]
+
+ [case id=time-164-calendar-next-open-outside level=core gate=enforced
+  [tags time business-calendar next-open-instant outside]
+  [doc [#
+Outside open hours the next open instant is the next opening: 17:00 Friday
+is closed (half-open hours) and Saturday is closed, both answering 09:00
+Monday; 07:00 Wednesday answers 09:00 the same day.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $cal [business-calendar tz='America/New_York'
+  [hours day=:monday from='09:00' to='17:00'] [hours day=:tuesday from='09:00' to='17:00']
+  [hours day=:wednesday from='09:00' to='17:00'] [hours day=:thursday from='09:00' to='17:00']
+  [hours day=:friday from='09:00' to='17:00']]]
+  [= $a [$time:next-open-instant $cal '2026-09-25T17:00:00-04:00']]
+  [= $b [$time:next-open-instant $cal '2026-09-26T10:00:00-04:00']]
+  [= $c [$time:next-open-instant $cal '2026-09-30T07:00:00-04:00']]
+  ($a, $b, $c)]
+#]]
+  [out-text [#
+(2026-09-28T09:00:00-04:00, 2026-09-28T09:00:00-04:00, 2026-09-30T09:00:00-04:00)
+#]]
+ ]
+
+ [case id=time-165-calendar-dst level=core gate=enforced
+  [tags time business-calendar add-open-duration dst tz]
+  [doc [#
+Hours are wall-clock LOCAL to the calendar's tz, and open time is measured in
+real elapsed time. Across fall-back and spring-forward weekends a 4h duration
+from 15:00 Friday still lands at 11:00 Monday local, under the new offset. An
+open interval that SPANS the spring-forward gap (00:00-06:00 on the Sunday)
+is 5 real hours, not 6: 5h from its start completes at its end, 06:00 -04:00.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $cal [business-calendar tz='America/New_York'
+  [hours day=:monday from='09:00' to='17:00'] [hours day=:tuesday from='09:00' to='17:00']
+  [hours day=:wednesday from='09:00' to='17:00'] [hours day=:thursday from='09:00' to='17:00']
+  [hours day=:friday from='09:00' to='17:00']]]
+  [= $sun [business-calendar tz='America/New_York' [hours day=:sunday from='00:00' to='06:00']]]
+  [= $a [$time:add-open-duration $cal '2026-10-30T15:00:00-04:00' [$time:duration-h 4]]]
+  [= $b [$time:add-open-duration $cal '2026-03-06T15:00:00-05:00' [$time:duration-h 4]]]
+  [= $c [$time:add-open-duration $sun '2026-03-08T00:00:00-05:00' [$time:duration-h 5]]]
+  ($a, $b, $c)]
+#]]
+  [out-text [#
+(2026-11-02T11:00:00-05:00, 2026-03-09T11:00:00-04:00, 2026-03-08T06:00:00-04:00)
+#]]
+ ]
+
+ [case id=time-166-calendar-zero-open-hours level=core gate=enforced
+  [tags time business-calendar zero-open-hours CXER3307]
+  [doc [#
+A calendar with no [hours] row is never open, so both functions would search
+forever: it REFUSES CXER3307 rather than answering absence (time.md §3.11),
+with or without holidays and closures beside it.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $a [$time:next-open-instant [business-calendar tz='UTC'] '2026-09-25T18:00:00Z']]
+  [= $b [$time:add-open-duration [business-calendar tz='UTC' [holiday date=2026-12-25]] '2026-09-25T18:00:00Z' [$time:duration-h 1]]]
+  ($a@code, $b@code)]
+#]]
+  [out-text [#
+('cx-err:CXER3307', 'cx-err:CXER3307')
+#]]
+ ]
+
+ [case id=time-167-calendar-malformed level=core gate=enforced
+  [tags time business-calendar malformed hours CXER3306]
+  [doc [#
+The value's shape is closed and every departure refuses CXER3306: an [hours]
+row whose from= is not before to=, an unknown day atom, a missing to=, an
+hour past 24:00, an unknown child, a head that is not business-calendar, a
+missing tz=, a closure that ends before it starts, and a closure bound that
+carries an offset (bounds are wall-clock local to tz=).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?def probe ($cal) [$time:next-open-instant $cal '2026-09-25T18:00:00Z']]
+[?let [= $a [$probe [business-calendar tz='UTC' [hours day=:monday from='17:00' to='09:00']]]]
+  [= $b [$probe [business-calendar tz='UTC' [hours day=:funday from='09:00' to='17:00']]]]
+  [= $c [$probe [business-calendar tz='UTC' [hours day=:monday from='09:00']]]]
+  [= $d [$probe [business-calendar tz='UTC' [hours day=:monday from='09:00' to='25:00']]]]
+  [= $e [$probe [business-calendar tz='UTC' [hours day=:monday from='09:00' to='17:00'] [lunch]]]]
+  [= $f [$probe [calendar tz='UTC' [hours day=:monday from='09:00' to='17:00']]]]
+  [= $g [$probe [business-calendar [hours day=:monday from='09:00' to='17:00']]]]
+  [= $h [$probe [business-calendar tz='UTC' [hours day=:monday from='09:00' to='17:00'] [closure from='2026-12-24T17:00:00' to='2026-12-24T12:00:00']]]]
+  [= $i [$probe [business-calendar tz='UTC' [hours day=:monday from='09:00' to='17:00'] [closure from='2026-12-24T12:00:00Z' to='2026-12-24T17:00:00']]]]
+  ($a@code, $b@code, $c@code, $d@code, $e@code, $f@code, $g@code, $h@code, $i@code)]
+#]]
+  [out-text [#
+('cx-err:CXER3306', 'cx-err:CXER3306', 'cx-err:CXER3306', 'cx-err:CXER3306', 'cx-err:CXER3306', 'cx-err:CXER3306', 'cx-err:CXER3306', 'cx-err:CXER3306', 'cx-err:CXER3306')
+#]]
+ ]
+
+ [case id=time-168-calendar-contradictory level=core gate=enforced
+  [tags time business-calendar overlapping closure hours holiday CXER3307]
+  [doc [#
+Each closed or open instant has ONE declaring row: two overlapping closures,
+two overlapping [hours] rows on one day and a repeated holiday date refuse
+CXER3307. Closures that only TOUCH ([12:00,14:00) then [14:00,17:00)) do not
+overlap, and together close the afternoon.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?def probe ($cal) [$time:next-open-instant $cal '2026-12-24T12:30:00Z']]
+[?let [= $a [$probe [business-calendar tz='UTC' [hours day=:thursday from='09:00' to='17:00']
+    [closure from='2026-12-24T12:00:00' to='2026-12-24T17:00:00'] [closure from='2026-12-24T16:00:00' to='2026-12-26T00:00:00']]]]
+  [= $b [$probe [business-calendar tz='UTC' [hours day=:thursday from='09:00' to='13:00'] [hours day=:thursday from='12:00' to='17:00']]]]
+  [= $c [$probe [business-calendar tz='UTC' [hours day=:thursday from='09:00' to='17:00'] [holiday date=2026-12-25] [holiday date=2026-12-25]]]]
+  [= $d [$probe [business-calendar tz='UTC' [hours day=:thursday from='09:00' to='17:00'] [hours day=:friday from='09:00' to='17:00']
+    [closure from='2026-12-24T12:00:00' to='2026-12-24T14:00:00'] [closure from='2026-12-24T14:00:00' to='2026-12-24T17:00:00']]]]
+  ($a@code, $b@code, $c@code, $d)]
+#]]
+  [out-text [#
+('cx-err:CXER3307', 'cx-err:CXER3307', 'cx-err:CXER3307', 2026-12-25T09:00:00Z)
+#]]
+ ]
+
+ [case id=time-169-calendar-unknown-tz level=core gate=enforced
+  [tags time business-calendar tz CXER3302]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:next-open-instant [business-calendar tz='Mars/Olympus_Mons' [hours day=:monday from='09:00' to='17:00']] '2026-09-25T18:00:00Z']
+#]]
+  [out-err [#
+cx-err:CXER3302
+#]]
+ ]
+
+ [case id=time-170-calendar-negative-duration level=core gate=enforced
+  [tags time business-calendar add-open-duration negative CXER3308]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-open-duration [business-calendar tz='UTC' [hours day=:friday from='09:00' to='17:00']] '2026-09-25T15:00:00Z' [$time:duration-h -1]]
+#]]
+  [out-err [#
+cx-err:CXER3308
+#]]
+ ]
+
+ [case id=time-171-calendar-next-open-instant-doc level=core gate=enforced
+  [tags time business-calendar next-open-instant fn-doc]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:next-open-instant [business-calendar tz='UTC' [hours day=:friday from='09:00' to='17:00']] '2026-09-25T18:00:00Z']
+#]]
+  [out-text [#
+2026-10-02T09:00:00Z
+#]]
+ ]
+
+ [case id=time-172-calendar-add-open-duration-doc level=core gate=enforced
+  [tags time business-calendar add-open-duration fn-doc]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-open-duration [business-calendar tz='UTC' [hours day=:friday from='09:00' to='17:00']] '2026-09-25T15:00:00Z' [$time:duration-h 4]]
+#]]
+  [out-text [#
+2026-10-02T11:00:00Z
+#]]
+ ]
+
+ [case id=time-173-calendar-split-hours-and-whole-days level=core gate=enforced
+  [tags time business-calendar split-hours to-24 duration-literal]
+  [doc [#
+Several [hours] rows on one day are split shifts: 4h from 10:00 under
+09:00-12:00 + 13:00-17:00 spends 10-12 and 13-15, and 12:30 opens at 13:00.
+to='24:00' is the end of the local day: 30h from Tuesday 00:00 under an
+all-day Tuesday is 24h, then 6h of the next Tuesday. A duration literal (4h)
+is read as the duration it denotes.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $split [business-calendar tz='UTC' [hours day=:monday from='09:00' to='12:00'] [hours day=:monday from='13:00' to='17:00']]]
+  [= $allday [business-calendar tz='UTC' [hours day=:tuesday from='00:00' to='24:00']]]
+  [= $a [$time:add-open-duration $split '2026-09-28T10:00:00Z' [$time:duration-h 4]]]
+  [= $b [$time:next-open-instant $split '2026-09-28T12:30:00Z']]
+  [= $c [$time:add-open-duration $allday '2026-09-29T00:00:00Z' [$time:duration-h 30]]]
+  [= $d [$time:add-open-duration $split '2026-09-28T10:00:00Z' 4h]]
+  ($a, $b, $c, $d)]
+#]]
+  [out-text [#
+(2026-09-28T15:00:00Z, 2026-09-28T13:00:00Z, 2026-10-06T06:00:00Z, 2026-09-28T15:00:00Z)
+#]]
+ ]
+
+ [case id=time-174-calendar-long-closure-and-purity level=core gate=enforced
+  [tags time business-calendar closure purity]
+  [doc [#
+A closure may span a year: the next open instant after it is the first
+opening past its end (2028-01-01 is a Saturday, so Monday 2028-01-03). The
+functions read no clock — the same (calendar, instant) always answers the
+same instant.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $cal [business-calendar tz='UTC' [hours day=:monday from='09:00' to='17:00']
+    [closure from='2027-01-01T00:00:00' to='2028-01-01T00:00:00']]]
+  [= $a [$time:next-open-instant $cal '2026-12-31T18:00:00Z']]
+  [= $b [$time:next-open-instant $cal '2026-12-31T18:00:00Z']]
+  ($a, [= $a $b])]
+#]]
+  [out-text [#
+(2028-01-03T09:00:00Z, true)
+#]]
+ ]
+
+ [case id=time-175-parse-duration-in-every-profile level=core gate=enforced
+  [tags time parsing duration profile 1586]
+  [doc [#
+The clock-free half of the module is composed into every build that
+evaluates — embed, cli and platform — and only the clock reads are the `time`
+pack an embed build leaves out (RULED: TIMEP-1). A ring=1 case is graded at
+every profile, so this one reads a quoted duration at the embed profile too,
+the reading a pure declaration checker depends on (#1586).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-duration '30s']
+#]]
+  [out-text [#
+30s
+#]]
+ ]
+
+
+ [case id=time-176-parse-duration-feeds-a-timeout-slot level=core gate=enforced
+  [tags time duration parse-duration duration-slot 1681]
+  [doc [#
+parse-duration answers the duration scalar its [returns duration] signature
+declares, so a DURATION slot takes it as it takes a literal (RULED: TDUR-1,
+#1681; code.md's DURATION slot sentence).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?let [= $t '1s'] [?timeout [$time:parse-duration $t] fast]]
+#]]
+  [out-text [#
+fast
+#]]
+ ]
+
+ [case id=time-177-duration-ms-feeds-a-retry-delay-slot level=core gate=enforced
+  [tags time duration duration-ms duration-slot 1681]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[?retry max=2 delay=[$time:duration-ms 10] ok]
+#]]
+  [out-text [#
+ok
+#]]
+ ]
+
+ [case id=time-178-duration-answers-equal-their-literals level=core gate=enforced
+  [tags time duration parse-duration duration-ms duration-s duration-m duration-h duration-d 1681]
+  [doc [#
+Each duration constructor and parse-duration answers the duration scalar in
+the rendering a duration literal already has (canonical shorthand, largest
+unit first), so each equals the literal it names.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([= [$time:parse-duration '1h30m'] 1h30m], [= [$time:parse-duration 'PT1H30M'] 1h30m],
+ [= [$time:duration-ms 1500] 1s500ms], [= [$time:duration-s 90] 1m30s],
+ [= [$time:duration-m 2] 2m], [= [$time:duration-h 1] 1h], [= [$time:duration-d 1] 1d],
+ [$time:duration-ms -5])
+#]]
+  [out-text [#
+(true, true, true, true, true, true, true, -5ms)
+#]]
+ ]
+
+ [case id=time-179-duration-parts-on-the-answer level=core gate=enforced
+  [tags time duration duration-parts 1681]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([$time:duration-parts [$time:duration-h 26]], [$time:duration-parts 1d2h30m45s])
+#]]
+  [out-text [#
+([duration-parts days=1 hours=2 minutes=0 seconds=0 nanoseconds=0], [duration-parts days=1 hours=2 minutes=30 seconds=45 nanoseconds=0])
+#]]
+ ]
+
+ [case id=time-180-duration-totals-on-the-answer level=core gate=enforced
+  [tags time duration duration-total-ms duration-total-s duration-total-h 1681]
+  [doc [#
+duration-total-ms / -s / -h read the constructor's duration scalar, a
+duration literal, and an int nanosecond count alike (`duration` refines
+`int`, time.md §1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([$time:duration-total-ms [$time:parse-duration '3s']], [$time:duration-total-ms 3s],
+ [$time:duration-total-ms 3000000000], [$time:duration-total-s [$time:duration-m 2]],
+ [$time:duration-total-h [$time:duration-m 90]])
+#]]
+  [out-text [#
+(3000, 3000, 3000, 120, 1.5e0)
+#]]
+ ]
+
+ [case id=time-181-duration-add-sub-on-the-answer level=core gate=enforced
+  [tags time duration duration-add duration-sub 1681]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([$time:duration-total-ms [$time:duration-add [$time:parse-duration '3s'] 3s]],
+ [$time:duration-total-ms [$time:duration-sub [$time:duration-s 5] [$time:duration-ms 500]]])
+#]]
+  [out-text [#
+(6000, 4500)
+#]]
+ ]
+
+ [case id=time-182-duration-mul-div-on-the-answer level=core gate=enforced
+  [tags time duration duration-mul duration-div 1681]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([$time:duration-total-ms [$time:duration-mul [$time:duration-ms 250] 4]],
+ [$time:duration-total-ms [$time:duration-div [$time:parse-duration '3s'] 3]])
+#]]
+  [out-text [#
+(1000, 1000)
+#]]
+ ]
+
+ [case id=time-183-format-duration-on-the-answer level=core gate=enforced
+  [tags time duration format-duration 1681]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([$time:format-duration [$time:duration-ms 1500]], [$time:format-duration [$time:parse-duration 'PT1H30M']], [$time:format-duration 90m])
+#]]
+  [out-text [#
+('1s500ms', '1h30m', '1h30m')
+#]]
+ ]
+
+ [case id=time-184-add-subtract-on-the-answer level=core gate=enforced
+  [tags time duration add subtract 1681]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([$time:add [$time:parse-datetime '2026-05-26T14:00:00Z'] [$time:parse-duration '2h']],
+ [$time:subtract [$time:parse-datetime '2026-05-26T14:00:00Z'] [$time:duration-m 30]],
+ [$time:add [$time:parse-datetime '2026-05-26T14:00:00Z'] 90m])
+#]]
+  [out-text [#
+(2026-05-26T16:00:00Z, 2026-05-26T13:30:00Z, 2026-05-26T15:30:00Z)
+#]]
+ ]
+
+ [case id=time-185-add-open-duration-on-the-answer level=core gate=enforced
+  [tags time duration business-calendar add-open-duration 1681]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:add-open-duration [business-calendar tz='UTC' [hours day=:friday from='09:00' to='17:00']] '2026-09-25T15:00:00Z' [$time:parse-duration '4h']]
+#]]
+  [out-text [#
+2026-10-02T11:00:00Z
+#]]
+ ]
+
+ [case id=time-186-duration-op-refuses-a-non-duration level=core gate=enforced
+  [tags time duration duration-total-ms negative 1681]
+  [doc [#
+A duration operation reads a duration scalar or an int; a period (`1mo` has
+no fixed length) or a word is no duration and is refused, never read as 0.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:duration-total-ms 1mo]
+#]]
+  [out-err [#
+cx-err:CXER0136
+#]]
+ ]
+
+ [case id=time-187-week-unit-reads-in-every-duration-op level=core gate=enforced
+  [tags time duration week parse-duration duration-total-s format-duration 1681 refute]
+  [doc [#
+`w` is a duration unit (code.md's duration-unit set, lexicon [L27]): a `1w`
+literal is read by every `$d::duration` op, and parse-duration reads the
+`1w` shorthand and the ISO 8601 `P1W` form — never refused, never 0.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([$time:duration-total-s 1w], [$time:format-duration 1w],
+ [$time:duration-total-s [$time:parse-duration '1w']], [$time:duration-total-s [$time:parse-duration 'P1W']])
+#]]
+  [out-text [#
+(604800, '7d', 604800, 604800)
+#]]
+ ]
+
+ [case id=time-188-duration-overflow-refused-never-wrapped level=core gate=enforced
+  [tags time duration overflow CXER3304 CXER3301 1681 refute]
+  [doc [#
+A duration lies inside ~±292 years (time.md §2): a constructor, a sum or a
+product past it is CXER3304 and a parsed text past it is malformed
+(CXER3301) — never a wrapped, sign-flipped value.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([?match [$time:duration-d 200000] [case [err @code=$k] $k] [else 'wrapped']],
+ [?match [$time:parse-duration '300000d'] [case [err @code=$k] $k] [else 'wrapped']],
+ [?match [$time:duration-add [$time:duration-d 100000] [$time:duration-d 100000]] [case [err @code=$k] $k] [else 'wrapped']],
+ [?match [$time:duration-mul 1d 200000] [case [err @code=$k] $k] [else 'wrapped']])
+#]]
+  [out-text [#
+('cx-err:CXER3304', 'cx-err:CXER3301', 'cx-err:CXER3304', 'cx-err:CXER3304')
+#]]
+ ]
+
+ [case id=time-189-duration-ops-answer-the-duration-scalar level=core gate=enforced
+  [tags time duration duration-add duration-sub duration-mul duration-div diff 44]
+  [doc [#
+duration-add / -sub / -mul / -div (time.md §3.5) and diff (§3.4) are
+declared [returns duration] and answer the duration scalar, rendered as a
+duration literal is — the TDUR-1 reading of every [returns duration] verb
+(cx-core-code#44), never an int nanosecond count.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([$time:duration-add 1s 2s], [$time:duration-sub 5s 500ms], [$time:duration-sub 1s 2s],
+ [$time:duration-mul 250ms 4], [$time:duration-div 3s 2], [$time:duration-div 1h 60],
+ [$time:diff [$time:parse-datetime '2026-05-26T14:00:00Z'] [$time:parse-datetime '2026-05-26T13:30:00Z']],
+ [$time:diff [$time:parse-datetime '2026-05-26T13:30:00Z'] [$time:parse-datetime '2026-05-26T14:00:00Z']])
+#]]
+  [out-text [#
+(3s, 4s500ms, -1s, 1s, 1s500ms, 1m, 30m, -30m)
+#]]
+ ]
+
+ [case id=time-190-duration-op-answers-feed-a-duration-slot level=core gate=enforced
+  [tags time duration duration-add duration-div diff duration-slot 44]
+  [doc [#
+The answer of a duration operation is the duration scalar, so a DURATION
+slot takes it as it takes a literal (cx-core-code#44; the slot refused the
+int these verbs answered before).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([?timeout [$time:duration-add 1s 1s] fast],
+ [?retry max=2 delay=[$time:duration-div 20ms 2] ok],
+ [?timeout [$time:diff [$time:parse-datetime '2026-05-26T14:00:00Z'] [$time:parse-datetime '2026-05-26T13:59:58Z']] quick])
+#]]
+  [out-text [#
+(fast, ok, quick)
+#]]
+ ]
+
+ [case id=time-191-duration-div-by-zero-CXER3305 level=core gate=enforced
+  [tags time duration div CXER3305 45]
+  [doc [#
+duration-div by zero is CXER3305 E_TIME_DURATION_DIV_ZERO, as time.md §5's
+table says, for a literal, a constructor's answer and an int count alike
+(RULED: DIVZ-1, cx-core-code#45).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([?match [$time:duration-div 3s 0] [case [err @code=$k] $k] [else 'divided']],
+ [?match [$time:duration-div [$time:duration-ms 10] 0] [case [err @code=$k] $k] [else 'divided']],
+ [?match [$time:duration-div 1000000 0] [case [err @code=$k] $k] [else 'divided']])
+#]]
+  [out-text [#
+('cx-err:CXER3305', 'cx-err:CXER3305', 'cx-err:CXER3305')
+#]]
+ ]
+
+ [case id=time-192-duration-equality-by-value level=core gate=enforced
+  [tags time duration equality 46]
+  [doc [#
+Two durations are equal by value — their nanosecond count — whatever text
+each was written in, and = / != / distinct agree (RULED: DEQ-1,
+cx-core-code#46). A duration and an int stay unequal: equality across kinds
+is structural and never coerces (code.md §5.2); [cast d :int] is the bridge.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([= 1s 1000ms], [= 90m 1h30m], [= [$time:parse-duration '90m'] 90m], [= 1d 24h],
+ [= [$time:duration-s 60] 1m], [!= 1s 1000ms], [!= 1s 2s], [= 1s 2s],
+ [= 1s 1000000000], [$distinct (1s, 1000ms, 2s, 2000ms)])
+#]]
+  [out-text [#
+(true, true, true, true, true, false, true, false, false, (1s, 2s))
+#]]
+ ]
+
+ [case id=time-193-duration-ordered-comparison-by-value level=core gate=enforced
+  [tags time duration ordered comparison 46]
+  [doc [#
+The ordered comparisons read two durations by value (RULED: DEQ-1,
+cx-core-code#46; code.md §5's ordered-comparison sentence names it).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([< 1s 2s], [< 999ms 1s], [<= 1000ms 1s], [> 1h 59m], [>= 90m 1h30m], [< 2s 1s],
+ [< [$time:duration-add 1s 1s] 3s], [> [$time:parse-duration 'PT1H'] 59m59s], [< [$time:duration-ms -5] 0s])
+#]]
+  [out-text [#
+(true, true, true, true, true, false, true, true, true)
+#]]
+ ]
+
+ [case id=time-194-duration-ordered-against-a-number-refused level=core gate=enforced
+  [tags time duration ordered comparison CXER0100 46]
+  [doc [#
+A duration ordered against an int or a float stays CXER0100: the comparison
+never guesses a unit; [cast d :int] (nanoseconds) is the bridge (DEQ-1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([?match [< 1s 5] [case [err @code=$k] $k] [else 'ordered']],
+ [?match [> 2.5 1s] [case [err @code=$k] $k] [else 'ordered']],
+ [< [cast 1s :int] 5000000000])
+#]]
+  [out-text [#
+('cx-err:CXER0100', 'cx-err:CXER0100', true)
+#]]
+ ]
+
+ [case id=time-195-duration-cast-to-int-answers-nanoseconds level=core gate=enforced
+  [tags time duration cast 46]
+  [doc [#
+[cast d :int] answers a duration's signed nanosecond count (time.md §1:
+duration refines int; RULED: DEQ-1, cx-core-code#46).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+([cast 1s :int], [cast 1h30m :int], [cast [$time:duration-ms -5] :int], [cast 1w :int],
+ [cast [$time:duration-add 1s 500ms] :int], [cast 0s :int])
+#]]
+  [out-text [#
+(1000000000, 5400000000000, -5000000, 604800000000000, 1500000000, 0)
+#]]
+ ]
+
+ [case id=time-206-a-duration-equals-only-a-duration level=core
+  [tags time duration equality string transitive 51]
+  [doc [#
+A duration equals only a duration (cx-core-code#51, RULED: STREAM-1): a
+string of duration text is a string, so [= 1000ms '1000ms'] is false as
+[= 1s '1000ms'] is, and = stays transitive; distinct keeps a duration and
+the string of its text apart, whatever order they arrive in.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([= 1000ms '1000ms'], [= 1s '1000ms'], [= 1s 1000ms], [!= 1s '1s'],
+ [$count [$distinct ('1s', 1s, 1000ms, '1000ms')]], [$count [$distinct (1000ms, '1000ms', 1s, '1s')]])
+#]]
+  [out-text [#
+(false, false, true, true, 3, 3)
+#]]
+ ]
+
+ [case id=time-207-sum-and-avg-over-durations-answer-a-duration level=core
+  [tags time duration aggregate sum avg 50]
+  [doc [#
+$sum and $avg over durations answer the duration their nanosecond counts
+sum to ($avg: divided by the count, truncated to the nanosecond), as $max
+and $min order them by value; a duration beside a number is CXER0100
+(cx-core-code#50, RULED: STREAM-1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([$sum (1s, 2s)], [$sum (1s, 500ms, 1m)], [$avg (1s, 2s)], [$max (1s, 2s, 500ms)], [$min (1s, 2s, 500ms)],
+ [?match [$sum (1s, 3)] [case [err @code=$k] $k] [else 'summed']],
+ [?match [$avg (1s, 3)] [case [err @code=$k] $k] [else 'averaged']],
+ [$sum (1, 2)])
+#]]
+  [out-text [#
+(3s, 1m1s500ms, 1s500ms, 2s, 500ms, 'cx-err:CXER0100', 'cx-err:CXER0100', 3)
+#]]
+ ]
+
+ [case id=time-196-durations-sort-by-value level=core gate=enforced
+  [tags time duration order-by sort ordering 46 refute]
+  [doc [#
+[order-by] and [$sort] read durations by value, as the ordered comparisons
+do (RULED: DEQ-1): after every number and before every other non-number in
+[order-by]'s one total order (code.md §7's [order-by] sentence).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([?for [in $d (2s, 500ms, 1h, 90s)] [order-by $d] [yield $d]],
+ [?for [in $d (2s, 500ms, 1h, 90s)] [order-by $d desc] [yield $d]],
+ [$sort (2s, 500ms, 1h, 90s)],
+ [?for [in $d ('b', 2s, 1, 500ms)] [order-by $d] [yield $d]])
+#]]
+  [out-text [#
+(500ms, 2s, 90s, 1h, 1h, 90s, 2s, 500ms, (500ms, 2s, 90s, 1h), 1, 500ms, 2s, b)
+#]]
+ ]
+
+ [case id=time-197-durations-equal-by-value-inside-elements-and-groups level=core gate=enforced
+  [tags time duration equality attribute group-by 46 refute]
+  [doc [#
+Equality by value reaches a duration attribute as it reaches a duration
+child, and [group-by] partitions by that equality (RULED: DEQ-1; code.md
+§5.2 element equality, §7 [group-by] "value equality").
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([= [d t=1s] [d t=1000ms]], [= [d t=1s] [d t=2s]], [= [d 1s] [d 1000ms]],
+ [$count [$distinct ([d t=1s], [d t=1000ms], [d t=2s])]],
+ [?for [in $d (1s, 1000ms, 2s)] [group-by $d] [yield [$count $group]]])
+#]]
+  [out-text [#
+(true, false, true, 2, 2, 1)
+#]]
+ ]
+ # ── cx-private#1812 gap-172: the options key set is closed ──
+ [case id=time-198-unknown-option-key-refused level=core
+  [tags time recurrence options unknown-key 1812 gap-172]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:recurrence :daily '2026-01-01T09:00:00' 'UTC' {count: 3, nonsense: 1}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=time-198-parse-datetime-reads-a-date-only-string-as-its-midnight-utc level=core gate=enforced
+  [tags time parse iso8601 datetime date issue-1809]
+  [title [#gap-120 (cx-private#1809 §20): time:parse-datetime reads a date-only ISO 8601 string as its midnight — zoneless since cx-private#1843 §20 (no zone written, no zone read)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+[$time:format-iso8601 [$time:parse-datetime '2011-04-25']]
+#]]
+  [out-text [#
+'2011-04-25T00:00:00'
+#]]
+ ]
+
+ [case id=time-gap-319-date-only-stays-zoneless level=core
+  [tags time parse iso8601 datetime date zoneless gap-319 STREAM-1 issue-1843]
+  [title [#gap-319 (cx-private#1843 section 20): a date-only ISO string parses to the zoneless midnight a zoneless datetime string reads as - one rule for every zoneless input; its instant is that midnight read as UTC#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+([$time:format-iso8601 [$time:parse-datetime '2011-04-25']], [$time:format-iso8601 [$time:parse-datetime '2011-04-25T00:00:00']], [= [$time:parse-instant '2011-04-25'] [$time:parse-instant '2011-04-25T00:00:00Z']])
+#]]
+  [out-text [#
+('2011-04-25T00:00:00', '2011-04-25T00:00:00', true)
+#]]
+ ]
+
+ [case id=time-199-cast-a-date-to-datetime-answers-its-midnight-utc level=core gate=enforced
+  [tags time cast date datetime issue-1809]
+  [title [#gap-120 (cx-private#1809 §20): [cast <date> :datetime] answers the date's midnight UTC; a datetime casts to itself; a non-date refuses#]]
+  [doc [#
+The documented date-to-datetime conversion §20's Wanted line names: a date,
+or a string holding an ISO 8601 date, casts to its midnight UTC; a datetime
+casts to itself, offset kept; anything else is CXER0290 (code.md §6.5 P6).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+([cast [$time:parse-date '2011-04-25'] :datetime],
+ [cast 2011-04-25 :datetime],
+ [cast '2011-04-25' :datetime],
+ [cast [$time:parse-datetime '2015-01-24T22:00:00+02:00'] :datetime],
+ [$time:diff [cast 2011-04-25 :datetime] [$time:parse-datetime '2011-04-24T23:00:00Z']],
+ [= [?else [cast 42 :datetime] 'refused'] 'refused'],
+ [= [?else [cast 'tuesday' :datetime] 'refused'] 'refused'])
+#]]
+  [out-text [#
+(2011-04-25T00:00:00Z, 2011-04-25T00:00:00Z, 2011-04-25T00:00:00Z, 2015-01-24T22:00:00+02:00, 1h, true, true)
+#]]
+ ]
+
+ [case id=time-200-add-a-sub-day-duration-to-a-date-never-answers-the-unchanged-date level=core gate=enforced
+  [tags time add date duration issue-1809]
+  [title [#gap-121 (cx-private#1809 §21): time:add of a sub-day duration to a date answers a datetime or refuses, never the unchanged date#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+[!= [?else [$string [$time:add [$time:parse-date '2011-04-25'] [$time:duration-h 1]]] 'refused'] '2011-04-25']
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-201-add-to-a-date-answers-a-datetime-for-a-sub-day-part-a-date-for-whole-days level=core gate=enforced
+  [tags time add subtract date datetime duration issue-1809]
+  [title [#gap-121 (cx-private#1809 §21): a duration with a sub-day part added to a date answers the date's midnight UTC plus the duration; whole days keep answering a date#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+([$time:add [$time:parse-date '2011-04-25'] [$time:duration-h 1]],
+ [$time:add [$time:parse-date '2011-04-25'] [$time:duration-s 1000000000]],
+ [$time:subtract [$time:parse-date '2011-04-25'] 90m],
+ [$time:add [$time:parse-date '2011-04-25'] [$time:duration-d 2]],
+ [$time:subtract [$time:parse-date '2011-04-25'] 1d])
+#]]
+  [out-text [#
+(2011-04-25T01:00:00Z, 2043-01-01T01:46:40Z, 2011-04-24T22:30:00Z, 2011-04-27, 2011-04-24)
+#]]
+ ]
+
+ [case id=time-202-add-days-on-a-datetime-keeps-the-time-of-day level=core gate=enforced
+  [tags time add-days datetime period issue-1809]
+  [title [#gap-122 (cx-private#1809 §22): time:add-days on a datetime keeps the time of day or refuses#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=t]
+[!= [?else [$string [$t:add-days [$t:parse-datetime '2012-02-13T09:30:00'] 1]] 'refused'] '2012-02-14']
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=time-203-period-operations-on-a-datetime-keep-the-wall-clock-and-offset level=core gate=enforced
+  [tags time add-days add-months add-years datetime period issue-1809]
+  [title [#gap-122 (cx-private#1809 §22): add-days, add-months and add-years on a datetime answer a datetime with the same time of day and offset; on a date, a date#]]
+  [doc [#
+time.md §2.1: a Period operation keeps the same wall-clock time on the later
+calendar unit; add-months / add-years still clamp to the month's end (§4.1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+([$time:add-days [$time:parse-datetime '2012-02-13T09:30:00Z'] 1],
+ [$time:add-days [$time:parse-datetime '2012-02-28T23:15:00-05:00'] 2],
+ [$time:add-days [$time:parse-date '2012-02-13'] 1],
+ [$time:add-months [$time:parse-datetime '2012-01-31T09:30:00Z'] 1],
+ [$time:add-years [$time:parse-datetime '2012-02-29T09:30:00+01:00'] 1])
+#]]
+  [out-text [#
+(2012-02-14T09:30:00Z, 2012-03-01T23:15:00-05:00, 2012-02-14, 2012-02-29T09:30:00Z, 2013-02-28T09:30:00+01:00)
+#]]
+ ]
+
+ [case id=time-204-a-zoneless-iso-datetime-round-trips-without-a-zone level=core gate=enforced
+  [tags time local datetime zone parse iso8601 issue-1809]
+  [title [#gap-123 (cx-private#1809 §23): a zoneless ISO datetime round-trips without a zone#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+[$time:format-iso8601 [$time:parse-datetime '2015-01-24T22:00:00']]
+#]]
+  [out-text [#
+'2015-01-24T22:00:00'
+#]]
+ ]
+
+ [case id=time-205-a-zoneless-datetime-stays-zoneless-through-arithmetic-and-reads-as-utc-for-an-instant level=core gate=enforced
+  [tags time local datetime zone arithmetic instant issue-1809]
+  [title [#gap-123 (cx-private#1809 §23): a zoneless datetime keeps no zone through $string, add, subtract, add-hours, add-days and cast; a verb that needs an instant or a zone reads it as UTC; a stated zone is kept as before#]]
+  [doc [#
+time.md §2.2: a datetime written with no Z and no offset is zoneless (a
+local wall clock, as cxdm's offset-less datetime is); arithmetic keeps it
+zoneless; to-unix, is-same, to-utc and timezone-offset read it as UTC.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $local [$time:parse-datetime '2015-01-24T22:00:00']]
+([= [$string $local] '2015-01-24T22:00:00'],
+ $local,
+ [$time:add $local [$time:duration-s 1000000000]],
+ [$time:subtract $local 30m],
+ [$time:add-hours $local 3],
+ [$time:add-days $local 1],
+ [cast '2015-01-24T22:00:00' :datetime],
+ [= [$time:format-iso8601 [$time:parse-datetime '2015-01-24T22:00:00.250']] '2015-01-24T22:00:00.250'],
+ [$time:parse-datetime '2015-01-24T22:00:00Z'],
+ [$time:parse-datetime '2015-01-24T22:00:00+02:00'],
+ [$time:to-unix $local],
+ [$time:is-same $local [$time:parse-datetime '2015-01-24T22:00:00Z']],
+ [$time:to-utc $local],
+ [$time:timezone-offset $local])]
+#]]
+  [out-text [#
+(true, 2015-01-24T22:00:00, 2046-10-02T23:46:40, 2015-01-24T21:30:00, 2015-01-25T01:00:00, 2015-01-25T22:00:00, 2015-01-24T22:00:00, true, 2015-01-24T22:00:00Z, 2015-01-24T22:00:00+02:00, 1422136800, true, 2015-01-24T22:00:00Z, 0)
+#]]
+ ]
+ [case id=time-gap-343-time-to-utc level=core
+  [tags time parse toml-test gap-343 STREAM-1 issue-1875]
+  [title [#cx-private#1875 §17: time:to-utc, to-unix and to-unix-ms are exact over the whole datetime range (they went through i64 nanoseconds and wrapped outside about 1678-2262); to-unix-ns refuses CXER3304 outside the nanosecond range; each truncates toward zero#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+([$time:to-utc [$time:parse-datetime '0001-01-01T00:00:00Z']],
+ [$time:to-utc [$time:parse-datetime '9999-12-31T23:59:59Z']],
+ [$time:to-utc [$time:parse-datetime '1600-01-01T00:00:00+01:00']],
+ [$time:to-unix [$time:parse-datetime '0001-01-01T00:00:00Z']],
+ [$time:to-unix-ms [$time:parse-datetime '9999-12-31T23:59:59.5Z']],
+ [?match [$time:to-unix-ns [$time:parse-datetime '0001-01-01T00:00:00Z']] [case [err$e] $e@code] [else :wrapped]],
+ [$time:to-unix [$time:parse-datetime '1969-12-31T23:59:59.5Z']],
+ [$time:to-unix-ms [$time:parse-datetime '1969-12-31T23:59:59.9995Z']],
+ [$time:to-unix-ns [$time:parse-datetime '2026-10-07T00:00:00.000000001Z']])
+#]]
+  [out-text [#
+(0001-01-01T00:00:00Z, 9999-12-31T23:59:59Z, 1599-12-31T23:00:00Z, -62135596800, 253402300799500, 'cx-err:CXER3304', 0, 0, 1791331200000000001)
+#]]
+ ]
+
+ [case id=time-208-the-time-kind-constructs-parses-and-decomposes level=core
+  [tags time time-of-day issue-1876 STREAM-1 construct parse decompose]
+  [title [#cx-private#1876: the time kind (cxdm.md §2.3) — time:time builds it, parse-time reads an ISO 8601 extended time (its canonical image: trailing fractional zeros strip), time-of answers the wall clock of a datetime as written, and hour / minute / second / nanosecond read a time as they read a datetime#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+([$time:time 7 5 9], [$time:parse-time '23:59:59.000'], [$time:time-of [$time:parse-datetime '2026-05-26T14:30:45.5+02:00']],
+ [$time:hour 07:32:15.25], [$time:minute 07:32:15.25], [$time:second 07:32:15.25], [$time:nanosecond 07:32:15.25], [$kind-of 07:32:15.25])
+#]]
+  [out-text [#
+(07:05:09, 23:59:59, 14:30:45.5, 7, 32, 15, 250000000, :time)
+#]]
+ ]
+
+ [case id=time-209-a-time-plus-a-duration-wraps-around-midnight level=core
+  [tags time time-of-day issue-1876 STREAM-1 add subtract diff wrap]
+  [title [#cx-private#1876 (ruled: java.time LocalTime.plus, SQL TIME + INTERVAL): add / subtract on a time wrap modulo 24 h; diff of two times is the signed duration between their clocks on one day#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+([$time:add 23:30:00 1h], [$time:subtract 00:10:00 20m], [$time:add 12:00:00 25h], [$time:diff 10:00:00 07:30:00], [$time:diff 07:30:00 10:00:00])
+#]]
+  [out-text [#
+(00:30:00, 23:50:00, 13:00:00, 2h30m, -2h30m)
+#]]
+ ]
+
+ [case id=time-210-times-compare-and-order-by-their-clock level=core
+  [tags time time-of-day issue-1876 STREAM-1 compare order equality distinct sort]
+  [title [#cx-private#1876 (cxdm.md §5.1, §5.5): two times compare by their clock — is-before / is-after / is-same, = (07:32:00 = 07:32:00.0), < and the sort and distinct keys — and a time equals no string of its image (type-strict, as a duration)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+([$time:is-before 07:00:00 08:00:00], [$time:is-after 07:00:00 08:00:00], [$time:is-same 07:00:00.5 07:00:00.50],
+ [= 07:32:00 07:32:00.0], [= 07:32:00 '07:32:00'], [< 07:00:00 08:00:00], [$sort [12:00:00, 07:00:00.5, 07:00:00]], [$count [$distinct (07:00:00, 07:00:00.0)]])
+#]]
+  [out-text [#
+(true, false, true, true, false, true, [07:00:00, 07:00:00.5, 12:00:00], 1)
+#]]
+ ]
+
+ [case id=time-211-a-time-refuses-what-it-is-not level=core
+  [tags time time-of-day issue-1876 STREAM-1 negative refusal CXER3300 CXER3301 CXER3303 CXER0290 CXER0100]
+  [title [#cx-private#1876: a time names no instant, so pairing it with a datetime refuses (CXER3300); an out-of-range part (CXER3300), a malformed text (CXER3301), a date or zone format symbol (CXER3303), a cast of a non-time text (CXER0290) and an ordered comparison with a string (CXER0100) refuse by name#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+([$time:is-before 07:00:00 2026-01-01T00:00:00Z]@code, [$time:diff 2026-01-01T00:00:00Z 07:00:00]@code, [$time:time 24 0 0]@code, [$time:parse-time '7:00']@code, [$time:format-with-format 19:05:00 'yyyy']@code, [cast '7:00' :time]@code, [< 07:00:00 '08:00:00']@code)
+#]]
+  [out-text [#
+('cx-err:CXER3300', 'cx-err:CXER3300', 'cx-err:CXER3300', 'cx-err:CXER3301', 'cx-err:CXER3303', 'cx-err:CXER0290', 'cx-err:CXER0100')
+#]]
+ ]
+
+ [case id=time-212-a-time-formats-and-casts level=core
+  [tags time time-of-day issue-1876 STREAM-1 format cast string]
+  [title [#cx-private#1876: format-iso8601 writes the canonical image, format-with-format renders the clock symbols, a cast to :time reads a time text or the wall clock of a datetime, and a time casts to its string#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+([$time:format-iso8601 07:32:00.500], [$time:format-with-format 19:05:00 'hh:mm a'], [$time:format-with-format 07:32:15.25 'HH:mm:ss.SSS'], [cast '12:00:00.10' :time], [cast 2026-01-01T09:15:00Z :time], [cast 07:32:00 :string], [$string 07:32:00])
+#]]
+  [out-text [#
+('07:32:00.5', '07:05 PM', '07:32:15.250', 12:00:00.1, 09:15:00, '07:32:00', '07:32:00')
+#]]
+ ]
+
+ [case id=time-213-guide-time-builds-a-time-of-day level=core
+  [tags time time-of-day issue-1876 STREAM-1 guide]
+  [title [#cx-private#1876: the guide's [fn-doc name=time] example: time:time builds a time of day (stdlib/time.cx's example, verbatim, so guide-check finds it backed)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:time 7 32 0]
+#]]
+  [out-text [#
+07:32:00
+#]]
+ ]
+
+ [case id=time-214-guide-time-of-a-datetime level=core
+  [tags time time-of-day issue-1876 STREAM-1 guide]
+  [title [#cx-private#1876: the guide's [fn-doc name=time-of] example: time-of answers the wall clock of a datetime as written (stdlib/time.cx's example, verbatim, so guide-check finds it backed)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:time-of [$time:parse-datetime "2026-05-26T14:30:45.5+02:00"]]
+#]]
+  [out-text [#
+14:30:45.5
+#]]
+ ]
+
+ [case id=time-215-guide-parse-time-strips-trailing-zeros level=core
+  [tags time time-of-day issue-1876 STREAM-1 guide]
+  [title [#cx-private#1876: the guide's [fn-doc name=parse-time] example: parse-time reads an ISO 8601 extended time, trailing fractional zeros strip (stdlib/time.cx's example, verbatim, so guide-check finds it backed)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time']
+[$time:parse-time "07:32:00.500"]
+#]]
+  [out-text [#
+07:32:00.5
+#]]
+ ]
+
+ [case id=time-core183-instant-reads-as-utc-datetime level=core gate=enforced
+  [tags time instant from-unix datetime core183 core192]
+  [title [#cx-core-code#183 #192 — an instant (from-unix, parse-instant, instant-now) is read as its UTC datetime by every verb that reads a datetime#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $i [$time:from-unix 1700000000]]
+  ([$time:format-iso8601 [$time:from-unix 0]], [$time:year $i], [$time:month $i], [$time:to-unix $i], [$time:to-unix-ms [$time:from-unix-ms 1500]], [$time:to-utc [$time:parse-instant '2024-03-01T10:00:00+02:00']], [$time:weekday $i], [$kind-of $i])]
+#]]
+  [out-text [#
+('1970-01-01T00:00:00Z', 2023, 11, 1700000000, 1500, 2024-03-01T08:00:00Z, :tuesday, :int)
+#]]
+ ]
+
+ [case id=time-core192-to-unix-ms-over-instant-now level=core gate=enforced grant='clock' packs=time
+  [tags time instant instant-now to-unix-ms core192]
+  [title [#cx-core-code#192 — time:to-unix-ms over instant-now answers as over now (an instant reads as its UTC datetime), never E_NO_CALLABLE#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $ms [$time:to-unix-ms [$time:instant-now]]] [= $n [$time:to-unix-ms [$time:now]]]
+  ([$kind-of $ms], [> $ms 1700000000000], [< [$abs [- $n $ms]] 60000])]
+#]]
+  [out-text [#
+(:int, true, true)
+#]]
+ ]
+
+]

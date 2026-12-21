@@ -1,0 +1,267 @@
+$ cx apps.cx engine                        # the order database: mysql, its binary log in rows
+[orders engine=mysql version=8.4.11 log_bin=ON binlog_format=ROW binlog_row_image=FULL binlog_row_metadata=FULL]
+exit=0
+
+$ cx apps.cx seed                          # the two applications, their first day
+[seeded stock=4 orders=4]
+exit=0
+
+$ RUN=cycle-1 cx job.cx run                # capture, publish, apply, lineage, reconcile
+[job run=cycle-1 status=:done
+  [pipeline name=inventory status=:done
+    [extract capture=polling pages=1 created=4 changed=0 deleted=0 suppressed=0]
+    [transform valid=4 rejected=0]
+    [load new=4 duplicates=0]
+  ]
+  [pipeline name=orders status=:done
+    [extract capture=polling pages=1 created=4 changed=0 deleted=0 suppressed=0]
+    [transform valid=4 rejected=0]
+    [load new=4 duplicates=0]
+  ]
+  [applied run=cycle-1 received=8 new=8 duplicates=0 refused=0 dead-lettered=0]
+  [lineage rows=8 resolved=8 agree=8]
+  [reconciled run=cycle-1 partitions=2 source-rows=8 store-rows=8 drift=0]
+]
+exit=0
+
+$ cx job.cx mail                           # the mail sinks, into the in-process SMTP test server
+[mail via=test-server
+  [sink name=ops sent=2 failed=0]
+  [sink name=parked sent=0 failed=0]
+  [sink name=dead-letters sent=0 failed=0]
+  [sink name=drift sent=0 failed=0]
+  [received to=ops@acme.example subject='[db-cdc] — job-started (cdc/jobs #1)']
+  [received to=ops@acme.example subject='[db-cdc] — job-finished (cdc/jobs #2)']
+]
+exit=0
+
+$ cx apps.cx day                           # the next day: moves, a tombstone, new rows, a bad order
+[day stock=3 orders=4]
+exit=0
+
+$ RUN=cycle-2 cx job.cx run                # crashes in apply after one change, before its ack
+exit=3
+
+$ RUN=cycle-2 cx job.cx run                # the restart: the same cycle resumes
+[job run=cycle-2 status=:done
+  [pipeline name=inventory status=:done
+    [extract capture=polling pages=1 created=1 changed=2 deleted=0 suppressed=0]
+    [transform valid=3 rejected=0]
+    [load new=3 duplicates=0]
+  ]
+  [pipeline name=orders status=:done
+    [extract capture=polling pages=1 created=2 changed=2 deleted=0 suppressed=0]
+    [transform valid=3 rejected=1]
+    [load new=3 duplicates=0]
+    [park new=1]
+  ]
+  [applied run=cycle-2 received=6 new=5 duplicates=1 refused=0 dead-lettered=0]
+  [lineage rows=10 resolved=10 agree=10]
+  [reconciled run=cycle-2 partitions=2 source-rows=9 store-rows=8 drift=1
+    [partition source=orders keys=o-0..o-999 source-rows=5 store-rows=4 source-sum=294509a3c7c7edc store-sum=58d526e349c1115 first-keys=o-6]
+  ]
+]
+exit=0
+
+$ cx apps.cx ship                          # the third day: an order shipped, the bad order corrected
+[ship orders=2]
+exit=0
+
+$ RUN=cycle-3 cx job.cx run                # the warehouse has no stage for "shipped"
+[job run=cycle-3 status=:incomplete
+  [pipeline name=inventory status=:done
+    [extract capture=polling pages=1 created=0 changed=0 deleted=0 suppressed=2]
+    [transform valid=0 rejected=0]
+    [load new=0 duplicates=0]
+  ]
+  [pipeline name=orders status=:done
+    [extract capture=polling pages=1 created=0 changed=2 deleted=0 suppressed=1]
+    [transform valid=2 rejected=0]
+    [load new=2 duplicates=0]
+  ]
+  [failed step=apply reason="1 landed, 0 duplicate; orders/o-2 dead-lettered on warehouse.dlq after 2 refused deliveries: orders status 'shipped' has no warehouse stage"]
+]
+exit=0
+
+$ cx job.cx mail                           # what happened since the last pump
+[mail via=test-server
+  [sink name=ops sent=4 failed=0]
+  [sink name=parked sent=1 failed=0]
+  [sink name=dead-letters sent=1 failed=0]
+  [sink name=drift sent=1 failed=0]
+  [received to=ops@acme.example subject='[db-cdc] — job-started (cdc/jobs #3)']
+  [received to=ops@acme.example subject='[db-cdc] — job-finished (cdc/jobs #4)']
+  [received to=ops@acme.example subject='[db-cdc] — job-started (cdc/jobs #5)']
+  [received to=ops@acme.example subject='[db-cdc] — job-failed (cdc/jobs #6)']
+  [received to=ops@acme.example subject='[db-cdc parked] — parked (cdc.dlq #1)']
+  [received to=ops@acme.example subject='[db-cdc dead-letter] — dead-letter (warehouse.dlq #1)']
+  [received to=ops@acme.example subject='[db-cdc drift] — drift (cdc/drift #1)']
+]
+exit=0
+
+$ cx job.cx conform orders status shipped settled   # the operator fixes the cause
+[conformed source=orders field=status from=shipped to=settled by=principal:cdc-operator]
+exit=0
+
+$ cx job.cx redrive                        # the dead-letter put back on cdc/changes
+[redrive dlq=warehouse.dlq
+  [redriven row=orders/o-2 dlq-seq=1 stream=cdc/changes seq=16 to-seq=18]
+]
+exit=0
+
+$ RUN=cycle-3 cx job.cx retry              # the failed tail re-attempted
+[job run=cycle-3 status=:done
+  [pipeline name=inventory status=:done
+    [extract capture=polling pages=1 created=0 changed=0 deleted=0 suppressed=2]
+    [transform valid=0 rejected=0]
+    [load new=0 duplicates=0]
+  ]
+  [pipeline name=orders status=:done
+    [extract capture=polling pages=1 created=0 changed=2 deleted=0 suppressed=1]
+    [transform valid=2 rejected=0]
+    [load new=2 duplicates=0]
+  ]
+  [applied run=cycle-3 received=1 new=1 duplicates=0 refused=0 dead-lettered=0]
+  [lineage rows=11 resolved=11 agree=11]
+  [reconciled run=cycle-3 partitions=2 source-rows=9 store-rows=9 drift=0]
+]
+exit=0
+
+$ cx job.cx mail
+[mail via=test-server
+  [sink name=ops sent=1 failed=0]
+  [sink name=parked sent=0 failed=0]
+  [sink name=dead-letters sent=0 failed=0]
+  [sink name=drift sent=0 failed=0]
+  [received to=ops@acme.example subject='[db-cdc] — job-finished (cdc/jobs #7)']
+]
+exit=0
+
+$ cx job.cx log-start                      # the log started: reconciled, then each baseline read
+[log-started partitions=2 source-rows=9 store-rows=9 drift=0
+  [log source=inventory verb=log-stock baseline=5]
+  [log source=orders verb=log-orders baseline=6]
+]
+exit=0
+
+$ cx apps.cx drift                         # an unstamped change, a hard delete
+[drift stock-unstamped=1 orders-unstamped=1 orders-deleted=1]
+exit=0
+
+$ RUN=cycle-4 cx job.cx run                # polled: neither write seen; reconcile names both
+[job run=cycle-4 status=:done
+  [pipeline name=inventory status=:done
+    [extract capture=polling pages=1 created=0 changed=0 deleted=0 suppressed=2]
+    [transform valid=0 rejected=0]
+    [load new=0 duplicates=0]
+  ]
+  [pipeline name=orders status=:done
+    [extract capture=polling pages=1 created=0 changed=0 deleted=0 suppressed=2]
+    [transform valid=0 rejected=0]
+    [load new=0 duplicates=0]
+  ]
+  [applied run=cycle-4 received=0 new=0 duplicates=0 refused=0 dead-lettered=0]
+  [lineage rows=11 resolved=11 agree=11]
+  [reconciled run=cycle-4 partitions=2 source-rows=8 store-rows=9 drift=2
+    [partition source=inventory keys=sku-0..sku-999 source-rows=4 store-rows=4 source-sum=4c8c84cfb543a4c store-sum=a095e62e1c0f0f3 first-keys=sku-2]
+    [partition source=orders keys=o-0..o-999 source-rows=4 store-rows=5 source-sum=811747ca9318985 store-sum=2e3cfd9a804d170 first-keys='o-1 o-3']
+  ]
+]
+exit=0
+
+$ cx job.cx mail                           # the drift, mailed
+[mail via=test-server
+  [sink name=ops sent=2 failed=0]
+  [sink name=parked sent=0 failed=0]
+  [sink name=dead-letters sent=0 failed=0]
+  [sink name=drift sent=1 failed=0]
+  [received to=ops@acme.example subject='[db-cdc] — job-started (cdc/jobs #8)']
+  [received to=ops@acme.example subject='[db-cdc] — job-finished (cdc/jobs #9)']
+  [received to=ops@acme.example subject='[db-cdc drift] — drift (cdc/drift #2)']
+]
+exit=0
+
+$ cx job.cx cutover                        # from the next cycle, the log is read
+[cutover mode=log by=principal:cdc-operator]
+exit=0
+
+$ RUN=cycle-5 cx job.cx run                # log-based: both writes land; no drift
+[job run=cycle-5 status=:done
+  [pipeline name=inventory status=:done
+    [extract capture=log pages=1 created=0 changed=1 deleted=0 suppressed=0]
+    [transform valid=1 rejected=0]
+    [load new=1 duplicates=0]
+  ]
+  [pipeline name=orders status=:done
+    [extract capture=log pages=1 created=0 changed=1 deleted=1 suppressed=0]
+    [transform valid=2 rejected=0]
+    [load new=2 duplicates=0]
+  ]
+  [applied run=cycle-5 received=3 new=3 duplicates=0 refused=0 dead-lettered=0]
+  [lineage rows=11 resolved=11 agree=11]
+  [reconciled run=cycle-5 partitions=2 source-rows=8 store-rows=8 drift=0]
+]
+exit=0
+
+$ cx job.cx mail
+[mail via=test-server
+  [sink name=ops sent=2 failed=0]
+  [sink name=parked sent=0 failed=0]
+  [sink name=dead-letters sent=0 failed=0]
+  [sink name=drift sent=0 failed=0]
+  [received to=ops@acme.example subject='[db-cdc] — job-started (cdc/jobs #10)']
+  [received to=ops@acme.example subject='[db-cdc] — job-finished (cdc/jobs #11)']
+]
+exit=0
+
+$ cx job.cx report
+[report
+  [warehouse source=inventory rows=5 tombstones=1]
+  [warehouse source=orders rows=6 tombstones=2]
+  [log landed=19 distinct-changes=19]
+  [lineage rows=11 resolved=11 agree=11]
+  [dlq stream=cdc.dlq
+    [parked source=orders id=o-6 reasons="attribute 'total' on <order>: value -3.0e0 below :range min 0"]
+  ]
+  [dlq stream=warehouse.dlq dead-lettered=1 redriven=1 waiting=0]
+  [reconcile
+    [cycle run=cycle-1 partitions=2 source-rows=8 store-rows=8 drift=0]
+    [cycle run=cycle-2 partitions=2 source-rows=9 store-rows=8 drift=1]
+    [cycle run=cycle-3 partitions=2 source-rows=9 store-rows=9 drift=0]
+    [cycle run=cycle-4 partitions=2 source-rows=8 store-rows=9 drift=2]
+    [cycle run=cycle-5 partitions=2 source-rows=8 store-rows=8 drift=0]
+    [drift run=cycle-2 partitions=1
+      [partition source=orders keys=o-0..o-999 source-rows=5 store-rows=4 source-sum=294509a3c7c7edc store-sum=58d526e349c1115 first-keys=o-6]
+    ]
+    [drift run=cycle-4 partitions=2
+      [partition source=inventory keys=sku-0..sku-999 source-rows=4 store-rows=4 source-sum=4c8c84cfb543a4c store-sum=a095e62e1c0f0f3 first-keys=sku-2]
+      [partition source=orders keys=o-0..o-999 source-rows=4 store-rows=5 source-sum=811747ca9318985 store-sum=2e3cfd9a804d170 first-keys='o-1 o-3']
+    ]
+  ]
+  [chain streams=37 valid=true]
+  [lifecycle
+    [stream name=flow-events:cdc-job
+      [events head=run-started count=5]
+      [events head=run-done count=5]
+      [events head=run-incomplete count=1]
+    ]
+    [stream name=flow-events:cdc-pipeline
+      [events head=run-started count=10]
+      [events head=run-done count=10]
+    ]
+  ]
+  [mail
+    [sink name=ops sent=11]
+    [sink name=parked sent=1]
+    [sink name=dead-letters sent=1]
+    [sink name=drift sent=2]
+  ]
+]
+exit=0
+
+$ cx job.cx why orders/o-2                 # a row, and the source change it names
+[why row=orders/o-2 op=change version='2026-10-03T09:00:00Z' stage=settled
+  [change stream=cdc/orders seq=9 by-hash=true chained=true agrees=true]
+]
+exit=0
+

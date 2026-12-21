@@ -1,0 +1,12 @@
+Usage: cx shell [--allow-*]... [status | tools | mcp | serve --url HOST:PORT [--store URL] | FEATURE VERB [ARG...]] [--bundle FILE] [--root DIR]
+
+The cx shell (cx-platform/shell): reads the bundle (--bundle, else the
+nearest shell.xap.cxd, else the built-in edition bundle), verifies every
+pinned feature against the registry CX_REGISTRY binds, and answers:
+  status                the workspace document (the default)
+  tools                 the MCP projection of the loaded features
+  mcp                   the MCP server over stdio (a tools/call proposes, never runs)
+  serve                 the bundle over HTTP through the xap host
+  FEATURE VERB [ARG...] one feature verb, run in a child cx
+Grants: the --allow-* flags given before the words (default --allow-read
+--allow-env --allow-subprocess); a feature verb never gets more.

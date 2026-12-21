@@ -1,0 +1,6 @@
+[xap name=shop-host
+  [features [feature name=shop package='shop']]
+  [runtime [journal url='file://@DIR@/j-storefield' stream=acts]]
+  [docs url='file://@DIR@/flows']
+  [courier every=150ms]
+  [on kind=webhook path="/store-field" start="@ADDR@" as=@BINDER@]]

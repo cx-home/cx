@@ -1,0 +1,183 @@
+# real/author.cx — cx-platform-flow#1's gate (flow.md §4.29): the archetype
+# catalog, the authoring tool set, its MCP server, and the exit gate.
+#
+#   1. archetypes — every catalog row validates under `cx flow validate`
+#      (the CLI, run from the archetype home) AND under the tool set's
+#      `validate`, to the same flow address and the same resolved act
+#      addresses (the tool set derives its resolver in CX; this is what holds
+#      it to the CLI's); every path of its paths table simulates to :done;
+#      every document is already in the normal form.
+#   2. serve — tools/author-serve.cx boots, `tools/list` answers the eight
+#      tools, all read-only, and `tools/call` answers a value, an isError
+#      reply carrying CXER4953 for an act the tenant does not offer, and an
+#      isError reply for an unknown tool — over a real socket.
+#   3. exit gate (the issue's §3) — real/fixtures/author/checkout.agent.cx is
+#      the document an agent produced from checkout.brief.txt with these
+#      tools and nothing else: it validates, simulates :done over its happy
+#      path (every step :done, a sample value per arg), is in the normal form, and is byte-for-byte the
+#      spec's §2.1 checkout example modulo names (the flow's, its args' and
+#      its steps' — renamed positionally in both before the strict-canonical
+#      bytes are compared). The §2.1 text is read from this repository's
+#      flow.md at run time, so the spec and the gate cannot drift apart.
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/author.cx
+[?lib './real/real_kit.cx' as=kit]
+[?lib './tools/author.cx' as=au]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/cx' as=cx]
+[?lib 'cx-stdlib/re' as=re]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?const home 'archetypes']
+
+[?def said impure ($r) [$kit:cat ('exit ', [$kit:code-of $r], ' out: ', [$kit:out-of $r], ' err: ', [$kit:err-of $r])]]
+
+[?def rows-of pure ($v) [?to-sequence [?for [in $a [$cx:select $v "act"]] [yield [$kit:cat ([$string $a@name], '=', [$string $a@resolved])]]]]]
+
+# ── 1. archetypes ─────────────────────────────────────────────────────────
+[?def check-archetype impure ($a)
+  [?let [= $nm [$string $a@name]]
+        [= $ftext [$io:read-file [$kit:cat ($home, '/', [$string $a@flow])]]]
+        [= $ptext [$io:read-file [$kit:cat ($home, '/', [$string $a@paths])]]]
+        [= $cli [$kit:run ([$kit:cx], 'flow', 'validate', [$string $a@flow], '--env', 'standard.env.cx', '--allow-read=.') $home]]
+        [= $cv [?else [$cx:parse [$kit:out-of $cli]] [err]]]
+        [= $tv [$au:validate $ftext]]
+        [= $sim [$au:simulate $ftext $ptext]]
+        [= $paths [$cx:select $sim "path"]]
+        [= $notdone [?to-sequence [?for [in $p $paths] [where [not [= [$string $p@status] [$string :done]]]] [yield [$string $p@name]]]]]
+        [= $norm [$au:normalize $ftext]]
+    ([$kit:expect [$kit:starts [$kit:out-of $cli] '[valid'] [$kit:cat ($nm, ': cx flow validate did not answer [valid …] — ', [$said $cli])]],
+     [$kit:expect [= [$name $tv] 'valid'] [$kit:cat ($nm, ": the tool set's validate answered ", [$cx:serialize $tv])]],
+     [$kit:expect [= [$string $tv@flow] [$string $cv@flow]] [$kit:cat ($nm, ': flow address differs — tool ', [$string $tv@flow], ' vs CLI ', [$string $cv@flow])]],
+     [$kit:expect [= [$rows-of $tv] [$rows-of $cv]] [$kit:cat ($nm, ': resolved acts differ — tool ', [$strings:join [$rows-of $tv] ' '], ' vs CLI ', [$strings:join [$rows-of $cv] ' '])]],
+     [$kit:expect [> [$count $paths] 0] [$kit:cat ($nm, ': simulate answered no path — ', [$cx:serialize $sim])]],
+     [$kit:expect [= [$count $notdone] 0] [$kit:cat ($nm, ': paths not :done — ', [$strings:join $notdone ', '], ' — ', [$cx:serialize $sim])]],
+     [$kit:expect [= [$cx:canonical $norm] [$cx:canonical [$cx:parse $ftext]]] [$kit:cat ($nm, ': not in the normal form; normalize answers ', [$cx:canonical $norm])]])]]
+
+[?def case-archetypes impure ()
+  [?let [= $cat [$cx:parse [$io:read-file [$kit:cat ($home, '/catalog.cxd')]]]]
+        [= $rows [$cx:select $cat "//archetype"]]
+        [= $names [?to-sequence [?for [in $a $rows] [yield [$string $a@name]]]]]
+        [= $checks [?to-sequence [?for [in $a $rows] [in $c [$check-archetype $a]] [yield $c]]]]
+    [$kit:verdict 'author: every archetype validates under the CLI and the tool set to the same addresses, simulates :done on every path, and is in the normal form'
+      ([$kit:expect [= $names ('approval', 'quote-to-cash', 'renewal', 'dunning', 'onboarding', 'release')]
+                    [$kit:cat ('the catalog names ', [$strings:join $names ', '], ' — the issue names approval, quote-to-cash, renewal, dunning, onboarding, release')]],
+       [?splice $checks])]]]
+
+# ── 2. the MCP server, over a real socket ─────────────────────────────────
+[?def rpc impure ($url::string $id::int $method::string $params)
+  [?let [= $r [$kit:post $url [$json:emit {jsonrpc: '2.0', id: $id, method: $method, params: $params}]]]
+    [?else [$json:parse [$kit:body-of $r]] {}]]]
+
+[?def case-serve impure ()
+  [?let [= $port [$kit:port 31]]
+        [= $dir [$kit:scratch 'author']]
+        [= $url [$kit:cat ('http://127.0.0.1:', $port, '/mcp')]]
+        [= $h [$kit:spawn ([$kit:cx], '--allow-read=.', '--allow-env', [$kit:cat ('--allow-net=127.0.0.1:', $port)], 'tools/author-serve.cx', [$string $port])
+                          '.' [$kit:path $dir 'out.log'] [$kit:path $dir 'err.log']]]
+        [= $bound [$kit:up $url 200]]
+        [= $init [$rpc $url 1 'initialize' {}]]
+        [= $list [$rpc $url 2 'tools/list' {}]]
+        [= $tools [?else $list.result.tools ()]]
+        [= $names [?to-sequence [?for [in $t $tools] [yield [$string $t.name]]]]]
+        [= $ro [?to-sequence [?for [in $t $tools] [where [not [= $t.annotations.readOnlyHint true]]] [yield [$string $t.name]]]]]
+        [= $ok [$rpc $url 3 'tools/call' {name: 'validate', arguments: {document: [$io:read-file 'archetypes/release.flow.cx']}}]]
+        [= $bad [$rpc $url 4 'tools/call' {name: 'validate', arguments: {document: "[flow name=x [args [a::string]] [step name=s [do 'nope/x' [a $args/a]]]]"}}]]
+        [= $unk [$rpc $url 5 'tools/call' {name: 'rm-rf', arguments: {}}]]
+        [= $_s [$kit:stop $h]]
+        [= $elog [$kit:read-or-empty [$kit:path $dir 'err.log']]]
+        [= $_d [$kit:drop $dir]]
+        [= $text-of [?fn ($m) [?else [$string [$first $m.result.content].text] '']]]
+    [$kit:verdict 'author: the MCP server lists the eight read-only tools and answers tools/call with a value, a CXER4953 refusal and an unknown-tool refusal over a real socket'
+      ([$kit:expect $bound [$kit:cat ('tools/author-serve.cx never answered at ', $url, ' — ', $elog)]],
+       [$kit:expect [= [?else [$string $init.result.serverInfo.name] ''] 'cx-flow-author'] [$kit:cat ('initialize answered ', [$json:emit $init])]],
+       [$kit:expect [= $names ('archetypes', 'archetype', 'vocabulary', 'acts', 'validate', 'simulate', 'diagram', 'normalize')]
+                    [$kit:cat ('tools/list named ', [$strings:join $names ', '])]],
+       [$kit:expect [= [$count $ro] 0] [$kit:cat ('tools not read-only: ', [$strings:join $ro ', '])]],
+       [$kit:expect [and [= $ok.result.isError false] [$kit:starts [$text-of $ok] '[valid']] [$kit:cat ('validate of release.flow.cx answered ', [$json:emit $ok])]],
+       [$kit:expect [and [= $bad.result.isError true] [$kit:has [$text-of $bad] 'CXER4953']] [$kit:cat ('an unoffered act did not answer isError CXER4953: ', [$json:emit $bad])]],
+       [$kit:expect [= $unk.result.isError true] [$kit:cat ('an unknown tool did not answer isError: ', [$json:emit $unk])]])]]]
+
+# ── 3. the exit gate ──────────────────────────────────────────────────────
+# §2.1's first ```cx block, read from the spec.
+[?def spec-checkout impure ()
+  [?let [= $ls [$strings:split [$io:read-file 'spec/03-approved/platform/flow.md'] "\n"]]
+        [= $n [$count $ls]]
+        [= $h [$first [?to-sequence [?for [in $i [$range 1 $n]] [where [$strings:starts-with [$nth $ls $i] '### §2.1.']] [yield $i]]]]]
+        [= $o [$first [?to-sequence [?for [in $i [$range $h $n]] [where [= [$nth $ls $i] '```cx']] [yield $i]]]]]
+        [= $c [$first [?to-sequence [?for [in $i [$range [+ $o 1] $n]] [where [= [$nth $ls $i] '```']] [yield $i]]]]]
+    [$strings:join [?for [in $i [$range [+ $o 1] [- $c 1]]] [yield [$nth $ls $i]]] "\n"]]]
+
+[?def nb pure () '([^A-Za-z0-9_-]|$)']
+
+[?def sub pure ($text::string $pat::string $tmpl::string) [$re:replace [$re:compile $pat] $text $tmpl]]
+
+# the positional renaming: the flow's name, each declared arg (its
+# declaration, `$args/<arg>` and a guard's `$_/<arg>`), and each step,
+# until, branch or map in document order (its `name=`, `$steps/<name>/` and a
+# `needs=` member).
+[?def construct-names pure ($n)
+  [?to-sequence [?for [in $c $n/*]
+    [where [or [= [$name $c] 'step'] [= [$name $c] 'until'] [= [$name $c] 'branch'] [= [$name $c] 'map'] [= [$name $c] 'seq']]]
+    [in $x [?if [= [$name $c] 'seq'] [then [$construct-names $c]] [else ([$string $c@name], [?splice [$construct-names $c]])]]]
+    [yield $x]]]]
+
+[?def renamed pure ($fl)
+  [?let [= $t0 [$cx:canonical $fl]]
+        [= $t1 [$sub $t0 [$kit:cat ('^\[flow name=', "'?", [$string $fl@name], "'?", [$nb])] '[flow name=cx--F$1']]
+        [= $args [?to-sequence [?for [in $a [$first [$cx:select $fl "args"]]/*] [yield [$name $a]]]]]
+        [= $t2 [$reduce-args $t1 $args 1]]
+        [= $steps [$construct-names $fl]]
+    [$reduce-steps $t2 $steps 1]]]
+
+[?def reduce-args pure ($t::string $names $i::int)
+  [?if [> $i [$count $names]] [then $t]
+    [else [?let [= $a [$nth $names $i]] [= $p [$kit:cat ('cx--A', $i)]]
+            [= $u1 [$sub $t [$kit:cat ('\[', $a, '::')] [$kit:cat ('[', $p, '::')]]]
+            [= $u2 [$sub $u1 [$kit:cat ('\$args/', $a, [$nb])] [$kit:cat ('$$args/', $p, '$1')]]]
+            [= $u3 [$sub $u2 [$kit:cat ('\$_/', $a, [$nb])] [$kit:cat ('$$_/', $p, '$1')]]]
+      [$reduce-args $u3 $names [+ $i 1]]]]]]
+
+[?def reduce-steps pure ($t::string $names $i::int)
+  [?if [> $i [$count $names]] [then $t]
+    [else [?let [= $s [$nth $names $i]] [= $p [$kit:cat ('cx--S', $i)]]
+            [= $u1 [$sub $t [$kit:cat ('name=', "'?", $s, "'?", '([ \]\n]|$)')] [$kit:cat ('name=', $p, '$1')]]]
+            [= $u2 [$sub $u1 [$kit:cat ('\$steps/', $s, '/')] [$kit:cat ('$$steps/', $p, '/')]]]
+            [= $u3 [$sub $u2 [$kit:cat ("(needs='?(?:[A-Za-z0-9_-]+ )*)", $s, "((?: [A-Za-z0-9_-]+)*'?[ \\]\\n])")] [$kit:cat ('${1}', $p, '${2}')]]]
+      [$reduce-steps $u3 $names [+ $i 1]]]]]]
+
+# the happy path of any document, so the gate needs none of the agent's names:
+# one sample value per declared arg (by its type) and every step :done.
+[?def sample pure ($a)
+  [?let [= $t [$strings:lower [$cx:serialize $a]]]
+    [?if [$strings:contains $t '::int'] [then '1']
+      [else [?if [$strings:contains $t '::decimal'] [then '1.00'] [else '"x"']]]]]]
+
+[?def happy-path pure ($fl)
+  [$kit:cat ('[paths [path name="happy" [args ',
+    [$strings:join [?for [in $a [$first [$cx:select $fl "args"]]/*] [yield [$kit:cat ('[', [$name $a], ' ', [$sample $a], ']')]]] ' '],
+    '] [results ',
+    [$strings:join [?for [in $s [$cx:select $fl "//step"]] [yield [$kit:cat ('[step name="', [$string $s@name], '" status=:done [result [ok]]]')]]] ' '],
+    ']]]')]]
+
+[?def case-exit-gate impure ()
+  [?let [= $atext [$io:read-file 'real/fixtures/author/checkout.agent.cx']]
+        [= $ptext [$happy-path [$first [$cx:select [$cx:parse $atext] "//flow"]]]]
+        [= $spec [$spec-checkout]]
+        [= $af [$first [$cx:select [$cx:parse $atext] "//flow"]]]
+        [= $sf [$first [$cx:select [$cx:parse $spec] "//flow"]]]
+        [= $v [$au:validate $atext]]
+        [= $sim [$au:simulate $atext $ptext]]
+        [= $st [?to-sequence [?for [in $p [$cx:select $sim "path"]] [yield [$string $p@status]]]]]
+        [= $ra [$renamed $af]]
+        [= $rs [$renamed $sf]]
+    [$kit:verdict "author: EXIT GATE — the agent's checkout (from checkout.brief.txt, these tools only) validates, simulates :done, is in the normal form and is §2.1's example byte for byte modulo names"
+      ([$kit:expect [$kit:has $spec '[flow name="checkout"'] [$kit:cat ("flow.md §2.1's example was not found: ", $spec)]],
+       [$kit:expect [= [$name $v] 'valid'] [$kit:cat ("the agent's document does not validate: ", [$cx:serialize $v])]],
+       [$kit:expect [and [> [$count $st] 0] [= [$count [?to-sequence [?for [in $s $st] [where [not [= $s [$string :done]]]] [yield $s]]]] 0]] [$kit:cat ('simulate did not reach :done: ', [$cx:serialize $sim])]],
+       [$kit:expect [= [$cx:canonical [$au:normalize $atext]] [$cx:canonical $af]] "the agent's document is not in the normal form"],
+       [$kit:expect [= $ra $rs] [$kit:cat ('not §2.1 modulo names.\n--- agent (renamed)\n', $ra, '\n--- §2.1 (renamed)\n', $rs)]])]]]
+
+[?let [= $_ [$kit:require-cx 'author']]
+  [$kit:report 'author' ([$case-archetypes], [$case-serve], [$case-exit-gate])]]

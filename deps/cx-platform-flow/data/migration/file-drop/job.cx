@@ -1,0 +1,188 @@
+[; file-drop/job.cx — the operator's side of the file-drop job. The job RUNS under `cx flow serve
+   runner.cx` (the cron binding) or `cx flow run job.flow.cx --env acts.cx` (a night by hand);
+   nothing here starts a night.
+
+     cx job.cx plan         the schedule as BOUND: runner.cx's [on kind=schedule cron=:todo] row, the
+                            job it starts (verified by address), the payload it delivers, the next
+                            three occurrences
+     cx job.cx status       every night's run as the runner's journal records it: the run the
+                            binding derives for the latest occurrence, read through job-readout
+                            (one row per dropped file, its stages by the roles __name__.pipeline.cxd
+                            gives them), and every night started by hand
+     cx job.cx parked       what waits on the DLQ (fabric's `parked`)
+     cx job.cx ledger CUR   open the warehouse's ledger for a currency (the operator's fix)
+     cx job.cx redrive SEQ  put dead-letter SEQ back once (fabric's `redrive`); the reprocess
+                            consumer lands it or dead-letters it again
+     cx job.cx report       the declarations, the warehouse, the per-record log, the DLQ, the
+                            lifecycle streams and the mail, read back; both journals' hash chains
+                            verified; the warehouse rebuilt from the journal alone and compared
+                            with the live one by content address
+     cx job.cx measure N    N generated records through one pipeline, timed (the README's numbers)
+
+   THE MAIL: the relay is cx-platform/smtp's in-process test server, and two MAIL SINKS are
+   declared rows (smtp.md §3.9): `ops` mails every lifecycle event of the job — run-started,
+   run-done, run-compensated on `flow-events:file-drop-job`, which flow appends for every run of
+   the job whatever started it (flow.md §4.11a, cx-platform-flow#29) — and `data-quality` mails
+   every dead-letter on `orders.dlq`. Every command pumps both sinks before it exits and prints
+   what the relay accepted; the runner pumps nothing, so a night's mail goes out with the next
+   command. ]
+
+[?lib 'cx-platform/flow' as=flow]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/audit' as=audit]
+[?lib 'cx-platform/smtp' as=smtp]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/math' as=math]
+[?lib './drop.cx' as=d]
+[?lib './transform.cx' as=t]
+
+[?const data [$env:var-required "FILE_DROP_DATA"]]
+
+[; the documents ]
+[?def pipeline impure ()
+  [todo about=pipeline why="the documents" like=file-drop]]
+[?def job impure ()
+  [todo about=job why="what `job` answers in the reference app" like=file-drop]]
+[?def runner impure ()
+  [todo about=runner why="what `runner` answers in the reference app" like=file-drop]]
+[?def binding impure ()
+  [todo about=binding why="what `binding` answers in the reference app" like=file-drop]]
+
+[; the runner's journal (runner.cx's [journal url=]), under the tenant `cx flow serve` writes it as;
+   its fabric carries the lifecycle streams ]
+[?const runs [$journal:open [$string [$first [$d:runner-doc]/journal]@url] 'cx-flow']]
+[?const runs-fabric [$fabric:open $runs]]
+
+[; ---- mail: the sinks, pumped; what the relay accepted ----------------------------------------- ]
+
+[?const relay [$smtp:test-server]]
+
+[; one declared sink (mail.cxd) with the submission URL added ]
+[?def sink-at ($s $url)
+  [todo about=sink-at why="one declared sink (mail.cxd) with the submission URL added" like=file-drop]]
+
+[; the sinks mail.cxd declares (a document of one [mail-sinks] element) ]
+[?def declared-sinks impure ()
+  [todo about=declared-sinks why="the sinks mail.cxd declares (a document of one mail-sinks element)" like=file-drop]]
+
+[?def sinks impure ()
+  [todo about=sinks why="what `sinks` answers in the reference app" like=file-drop]]
+
+[; a lifecycle stream is the runner's journal's; the DLQ is the warehouse's ]
+[?def lifecycle ($s)
+  [todo about=lifecycle why="a lifecycle stream is the runner's journal's; the DLQ is the warehouse's" like=file-drop]]
+[?def fabric-of ($s)
+  [todo about=fabric-of why="what `fabric-of` answers in the reference app" like=file-drop]]
+[?def journal-of ($s)
+  [todo about=journal-of why="what `journal-of` answers in the reference app" like=file-drop]]
+
+[?const submit-opts {submit: {hostname: "file-drop.acme.example", policy: [smtp-policy hostname="file-drop.acme.example" tls=:none]}}]
+
+[?def mail-out impure ()
+  [todo about=mail-out why="what `mail-out` answers in the reference app" like=file-drop]]
+
+[; ---- plan: the schedule as bound ---------------------------------------------------------------- ]
+
+[?def plan-cmd impure ()
+  [todo about=plan-cmd why="---- plan: the schedule as bound ----------------------------------------------------------------" like=file-drop]]
+
+[; ---- status: the nights as the runner's journal records them ---------------------------------- ]
+
+[; the occurrence the runner serves now: the LATEST cron instant at or before the clock (flow.md
+   §4.24), and the run id the binding derives for it — content address over (the job's address,
+   the binder, the occurrence in milliseconds), as `start` derives every id ]
+[?def occurrence impure ()
+  [todo about=occurrence why="the occurrence the runner serves now: the LATEST cron instant at or before the clock (flow.md §4.24), and the run id the binding derives for it — content address over (the job's address, the binder, the occurrence in milliseconds), as `s..." like=file-drop]]
+
+[?def occurrence-run-id impure ()
+  [todo about=occurrence-run-id why="what `occurrence-run-id` answers in the reference app" like=file-drop]]
+
+[; every run of the job document on the runner's journal ]
+[?def job-runs impure ()
+  [todo about=job-runs why="every run of the job document on the runner's journal" like=file-drop]]
+
+[?def result-of ($run $step $head)
+  [todo about=result-of why="what `result-of` answers in the reference app" like=file-drop]]
+
+[; the status job-readout gives the stage a role names, () when it gives none ]
+[?def role-status ($p $role)
+  [todo about=role-status why="the status job-readout gives the stage a role names, () when it gives none" like=file-drop]]
+
+[; one dropped file's row: job-readout's [pipeline step= map= item= run= status=] with each stage's
+   status under the role __name__.pipeline.cxd gives it, and the loader's and the park's results read
+   from the pipeline run's record ]
+[?def file-row impure ($p)
+  [todo about=file-row why="one dropped file's row: job-readout's pipeline step= map= item= run= status= with each stage's status under the role __name__.pipeline.cxd gives it, and the loader's and the park's results read from the pipeline run's record" like=file-drop]]
+
+[; one night's run: the binding's (its args carry the occurrence it serves) or one started by hand
+   (its occurrence printed), each through job-readout ]
+[?def night-row impure ($run $mine)
+  [todo about=night-row why="one night's run: the binding's (its args carry the occurrence it serves) or one started by hand (its occurrence printed), each through job-readout" like=file-drop]]
+
+[?def status-cmd impure ()
+  [todo about=status-cmd why="what `status-cmd` answers in the reference app" like=file-drop]]
+
+[; ---- the DLQ, the ledger, redrive -------------------------------------------------------------- ]
+
+[?def parked-cmd impure ()
+  [todo about=parked-cmd why="---- the DLQ, the ledger, redrive --------------------------------------------------------------" like=file-drop]]
+
+[?def ledger-cmd impure ($cur)
+  [todo about=ledger-cmd why="what `ledger-cmd` answers in the reference app" like=file-drop]]
+
+[; put one dead-letter back (fabric's redrive, under the operator's attribution) and run the
+   reprocess consumer that receives it ]
+[?def redrive-cmd impure ($seq)
+  [todo about=redrive-cmd why="put one dead-letter back (fabric's redrive, under the operator's attribution) and run the reprocess consumer that receives it" like=file-drop]]
+
+[; ---- the report ------------------------------------------------------------------------------ ]
+
+[; the warehouse as one value: every order id and the content address of its row, by id ]
+[?def state-of ($pairs)
+  [todo about=state-of why="the warehouse as one value: every order id and the content address of its row, by id" like=file-drop]]
+
+[?def live-state impure ()
+  [todo about=live-state why="what `live-state` answers in the reference app" like=file-drop]]
+
+[; the warehouse rebuilt from the journal ALONE, into a fresh store: each landed entry's row put
+   again; the first entry for an id is its landing (a second would be a duplicate load) ]
+[?def rebuilt-state impure ()
+  [todo about=rebuilt-state why="the warehouse rebuilt from the journal ALONE, into a fresh store: each landed entry's row put again; the first entry for an id is its landing (a second would be a duplicate load)" like=file-drop]]
+
+[?def chain impure ($name $j)
+  [todo about=chain why="what `chain` answers in the reference app" like=file-drop]]
+
+[?def report-cmd impure ()
+  [todo about=report-cmd why="what `report-cmd` answers in the reference app" like=file-drop]]
+
+[; ---- measure: N generated records through one pipeline run, timed ------------------------------ ]
+
+[?def now-ms impure ()
+  [todo about=now-ms why="---- measure: N generated records through one pipeline run, timed ------------------------------" like=file-drop]]
+
+[; the run is started in this process with drop.cx's own resolver: the rows drop.cx builds carry
+   their functions to flow (cx-home/cx-core-code#87) ]
+[?def measure-cmd impure ($n)
+  [todo about=measure-cmd why="the run is started in this process with drop.cx's own resolver: the rows drop.cx builds carry their functions to flow (cx-home/cx-core-code#87)" like=file-drop]]
+
+[; ---- the field map: the compiled record shaping against the hand-written def it replaced ---------
+   orders.field_map.cxd compiles to transform.cx's to-rows (cx-home/cx-platform-reference#16); the
+   hand-written shaping it replaced is kept here, verbatim, as the reference. Every CSV and XML drop
+   is parsed once and shaped both ways; `identical` compares the two JSON texts byte for byte. ]
+[?def order-of-hand ($id $customer $total $currency)
+  [todo about=order-of-hand why="---- the field map: the compiled record shaping against the hand-written def it replaced --------- orders.field_map.cxd compiles to transform.cx's to-rows (cx-home/cx-platform-reference#16); the hand-written shaping it replaced is kept h..." like=file-drop]]
+
+[?def fieldmap-cmd impure ()
+  [todo about=fieldmap-cmd why="what `fieldmap-cmd` answers in the reference app" like=file-drop]]
+
+[?def main impure ()
+  [todo about=main why="what `main` answers in the reference app" like=file-drop]]
+
+[$main]

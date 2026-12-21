@@ -1,0 +1,97 @@
+[test-suite name=vc-revocation ring=2
+  [doc [#
+conformance fixtures for cx-platform/vc-revocation
+(spec/03-approved/platform/vc-revocation.md) — the durable half of credential
+lifecycle, its own module since RS-14
+(ledger/rulings_2026_09_22_repo_split_followups.md).
+
+   These four cases were vc-009..012 in the vc corpus and moved here with the
+   verbs: recording a revocation is an attributed append to a journal and a
+   fold over one, which outlives the process and is seen by a second party —
+   Ring 2 by the membership test, while issue / verify / valid / present stay
+   pure in cx-stdlib/vc. The seam between the halves is DATA: case 004 hands
+   [$vc-revocation:revoked-set] to [$vc:verify] through opts.revoked, which is
+   the only way the Ring-1 half ever learns of a revocation.
+
+   DETERMINISM: the same golden key material as conformance/stdlib/vc.cxd —
+     issuer  seed-1 0102…1f20 → did-1 did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7
+   mem:// journals give the epoch-counter ts (journal.cxd convention), so the
+   entry hashes pin byte-for-byte and every case is hermetic and offline.
+
+   Id ranges:
+     001-003  revoke event, attribution required (the journal's own refusal),
+              revoked-set fold
+     004      issue -> revoke -> verify end to end, across the ring line
+#]]
+
+ [case id=vc-revocation-001-revoke-journal-event level=core gate=enforced
+  [tags vc-revocation revoke journal event]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/vc-revocation' as=vc-revocation]
+[?lib 'cx-platform/journal']
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [$vc-revocation:revoke $j "urn:vc:1" {actor: "ops", authority: "d-77"}]]
+#]]
+  [out-text [#
+[entry seq=1 tenant=acme actor=ops authority=d-77 ts='1970-01-01T00:00:01Z' prev-hash='genesis:' payload=sha2-256:e68c9af8c2f0629fe0e8b7ef141b67d40f2807689fe23debb88370eee05da22d hash=sha2-256:cec418f2323d355b5b49ddea9571f1d99f1f150ad21a706160c7592e4988b020 [event [revoke vc-id='urn:vc:1']]]
+#]]
+ ]
+
+ [case id=vc-revocation-002-revoke-requires-attribution level=core gate=enforced
+  [tags vc-revocation revoke negative attribution CXER4609]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/vc-revocation' as=vc-revocation]
+[?lib 'cx-platform/journal']
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [$vc-revocation:revoke $j "urn:vc:1"]]
+#]]
+  [out-text [#
+[err code=cx-err:CXER4609 message='E_JOURNAL_ATTRIBUTION_INVALID: append requires non-empty actor + authority (no anonymous appends)' at='4:3']
+#]]
+ ]
+
+ [case id=vc-revocation-003-revoked-set-fold level=core gate=enforced
+  [tags vc-revocation revoked-set fold journal]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/vc-revocation' as=vc-revocation]
+[?lib 'cx-platform/journal']
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $r1 [$vc-revocation:revoke $j "urn:vc:1" {actor: "ops", authority: "d-77"}]]
+  [= $r2 [$vc-revocation:revoke $j "urn:vc:2" {actor: "ops", authority: "d-77"}]]
+  [$vc-revocation:revoked-set $j]]
+#]]
+  [out-text [#
+[revoked-set [id urn:vc:1] [id urn:vc:2]]
+#]]
+ ]
+
+ [case id=vc-revocation-004-issue-revoke-verify-end-to-end level=core gate=enforced
+  [tags vc-revocation issue revoke revoked-set verify end-to-end]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/vc-revocation' as=vc-revocation]
+[?lib 'cx-stdlib/vc']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/bytes']
+[?let [= $claim [delegation d1 [tenant acme] [capabilities [read]]]]
+  [= $cred [$vc:issue "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7" [$bytes:from-hex "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"] "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7" $claim {id: "urn:vc:1", issued-at: 2026-06-16T12:00:00Z, expires: 2026-06-16T13:00:00Z}]]
+  [= $j [$journal:open "mem://t" "acme"]]
+  [= $r [$vc-revocation:revoke $j "urn:vc:1" {actor: "ops", authority: "d-77"}]]
+  [$vc:verify $cred 2026-06-16T12:30:00Z {revoked: [$vc-revocation:revoked-set $j]}]]
+#]]
+  [out-text [#
+[vc-verification status=revoked]
+#]]
+ ]
+]

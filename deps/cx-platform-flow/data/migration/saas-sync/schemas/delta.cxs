@@ -1,0 +1,24 @@
+[; saas-sync/schemas/delta.cxs — ONE DELTA the extractor recorded (the pipeline's in=): a record the
+   API served, created or changed since the watermark, with its version (the delta's content
+   address), every value as served (text). Closed: a field Ledgerly serves that this does not
+   declare rejects the delta whole, so a vendor's new field is a new address of this schema
+   (schemas/delta-po.cxs), adopted by `cx job.cx adopt` when cx:schema-compat finds it derivable.
+   delta.schema.json beside it is its JSON image (cx schema export --to=json-schema). ]
+[schema of=delta mode=closed]
+[delta
+ [attr op::string [req] [enum create change]]
+ [attr address::string [req] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [elem customer [card "0..1"]]
+ [elem invoice [card "0..1"]]]
+[customer
+ [attr id::string [req]]
+ [attr name::string [req]]
+ [attr country::string [req]]
+ [attr updated_at::string [req]]]
+[invoice
+ [attr id::string [req]]
+ [attr customer::string [req]]
+ [attr amount::string [req]]
+ [attr currency::string [req]]
+ [attr status::string [req]]
+ [attr updated_at::string [req]]]

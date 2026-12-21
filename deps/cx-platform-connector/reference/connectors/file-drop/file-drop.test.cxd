@@ -1,0 +1,220 @@
+[test-suite name=file-drop
+  [doc [#
+Acceptance fixtures for the file-drop reference connector — "requirements are
+the tests" (reference/connectors/README.md §2.4, §5.3; connector.md §3.13,
+§3.14; sync.md §3.2; RULED: 1430-f, 1430-e; cx-private#1814 §8, #1471).
+
+Every case reads the PACKAGE's own feature document from the repository root,
+the working directory both graders pin (this repository's `make corpus`, and
+the front door's acceptance-fixture runner), so each is a claim about THIS
+package's declaration and not about a restated copy. All are hermetic: the
+kit's pure decisions over the package's gateways, with the pages a peer would
+answer written in. The round trips against the two real servers are the
+scenario's (scenario/run.sh).
+
+  001  the listing is a bounded walk: two entries a page, the last entry name
+       the continuation, a complete listing the stop (:absent)
+  002  a filename carrying CR, LF or NUL refuses the walk, CXER6311 — it would
+       become a [seen] entry, the next call and a persisted watermark
+  003  a path climbing out of the bound root refuses at plan, CXER6705 (the
+       module's code, re-raised unchanged)
+  004  a symlink out of the root refuses, CXER6706 — never a silently dropped
+       entry
+  005  a listing over the gateway's max-items= refuses, CXER6324 — never
+       truncated
+  006  the capture is an unfiltered content poll and a vanished file is a
+       :delete (sync.md §3.2 shape (b), I-8)
+  007  the audit subject is the host and the path, and no byte of the file
+       reaches the record (§3.13.4, I-5)
+  008  the ftp gateway walks the SAME listing with the SAME continuation —
+       one file surface, two protocols (1430-e)
+#]]
+
+  [case id=file-drop-001-the-listing-is-a-bounded-walk packs='io platform' level=core ring=1 grant='read'
+   [tags file-drop connector sftp listing pagination continuation 1430-f 1471 1814]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/file-drop/file-drop.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'drop-sftp']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-drop']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $s0 [$connector:walk-begin $p [$connector:plan $g $v [binding host='127.0.0.1' port=22] [do 'file-drop/list-drop']]]]
+      [= $o1 [outcome sftp=list state=:ok
+               [listing path='/drop/in' complete=false
+                 [entry name='orders-1.csv' kind=:file size=29]
+                 [entry name='orders-2.csv' kind=:file size=18]]]]
+      [= $s1 [$connector:walk-step $p $s0 $o1]]
+      [= $w1 [$first [?for [in $x $s1/walk-state] [yield $x]]]]
+      [= $o2 [outcome sftp=list state=:ok
+               [listing path='/drop/in' complete=true
+                 [entry name='orders-3.csv' kind=:file size=18]]]]
+      [= $s2 [$connector:walk-step $p $w1 $o2]]
+  [probe [first [action $s1@action] [after [$string [$first [?for [in $c $s1/call] [yield $c@after]]]]]]
+         [second [action $s2@action] [reason $s2@reason]]]]
+#]]
+   [out-text [#
+[probe [first [action :continue] [after orders-2.csv]] [second [action :stop] [reason :absent]]]
+#]]
+  ]
+
+  [case id=file-drop-002-a-control-byte-in-a-filename-refuses packs='io platform' level=core ring=1 grant='read'
+   [tags file-drop connector sftp attack control-bytes CXER6311 1430-f 1471 1814]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/file-drop/file-drop.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'drop-sftp']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-drop']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $s0 [$connector:walk-begin $p [$connector:plan $g $v [binding host='127.0.0.1' port=22] [do 'file-drop/list-drop']]]]
+      [= $o [outcome sftp=list state=:ok
+              [listing path='/drop/in' complete=false
+                [entry name='orders-1.csv\r\nX-Injected: 1' kind=:file size=29]]]]
+  [$connector:walk-step $p $s0 $o]]
+#]]
+   [out-err [#
+cx-err:CXER6311
+#]]
+  ]
+
+  [case id=file-drop-003-a-path-out-of-the-root-refuses-at-plan packs='io platform' level=core ring=1 grant='read'
+   [tags file-drop connector sftp attack path-escape CXER6705 1430-f 1471 1814]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/file-drop/file-drop.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'drop-sftp']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'fetch-drop']] [yield $x]]]]
+  [$connector:plan $g $v [binding host='127.0.0.1' port=22] [do 'file-drop/fetch-drop' [path 'in/../../etc/passwd']]]]
+#]]
+   [out-err [#
+cx-err:CXER6705
+#]]
+  ]
+
+  [case id=file-drop-004-a-symlink-out-of-the-root-refuses packs='io time platform' level=core ring=1 grant='read'
+   [tags file-drop connector sftp attack symlink CXER6706 1430-f 1471 1814]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/time']
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/file-drop/file-drop.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'drop-sftp']] [yield $x]]]]
+      [= $o [outcome sftp=list state=:ok
+              [listing path='/drop/in' complete=true
+                [entry name='nightly.csv' kind=:link target='/etc/shadow']]]]
+  [$connector:classify $o [$time:datetime 2026 9 14 10 0 0] {gateway: $g}]]
+#]]
+   [out-err [#
+cx-err:CXER6706
+#]]
+  ]
+
+  [case id=file-drop-005-a-listing-over-the-bound-refuses packs='io platform' level=core ring=1 grant='read'
+   [tags file-drop connector sftp attack bound max-items CXER6324 1430-f 1471 1814]
+   [; the package declares max-items=1000; a peer answering 1 001 entries in
+      one directory is refused, never truncated (I-6). The effective paginate
+      carries max-items= into walk-step's item bound (cx-platform-connector#24;
+      before, paginate-of dropped it and the walk stopped on the complete
+      listing). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/file-drop/file-drop.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'drop-sftp']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-drop']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $s0 [$connector:walk-begin $p [$connector:plan $g $v [binding host='127.0.0.1' port=22] [do 'file-drop/list-drop']]]]
+      [= $o [outcome sftp=list state=:ok
+              [?element "listing" [?attr "path" "/drop/in"] [?attr "complete" true]
+                [?splice [?for [in $i [$range 0 1001]] [yield [?element "entry" [?attr "name" [$concat "f-" [$string $i]]] [?attr "kind" :file] [?attr "size" 1]]]]]]]]
+  [$connector:walk-step $p $s0 $o]]
+#]]
+   [out-err [#
+cx-err:CXER6324
+#]]
+  ]
+
+  [case id=file-drop-006-a-vanished-file-is-a-delete packs='io platform' level=core ring=1 grant='read'
+   [tags file-drop sync polling-diff content deletes observable I-8 1430-f 1471 1814]
+   [; the package's own [capture]: no since-param=, deletes=observable — the
+      unfiltered poll of sync.md §3.2 shape (b), which validates; diffed with
+      the identities the index holds, a listing without orders-3.csv emits its
+      :delete and suppresses the two files that stayed. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/sync']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/file-drop/file-drop.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'drop-sftp']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-drop']] [yield $x]]]]
+      [= $c [$sync:capture-of $g $v]]
+      [= $ix0 [index source='file-drop/drop-sftp']]
+      [= $l1 [outcome sftp=list state=:ok
+               [listing path='/drop/in' complete=true
+                 [entry name='orders-1.csv' kind=:file size=29]
+                 [entry name='orders-2.csv' kind=:file size=18]
+                 [entry name='orders-3.csv' kind=:file size=18]]]]
+      [= $d1 [$sync:diff-page $c $ix0 $l1 2026-09-14T10:00:00Z]]
+      [= $ix1 [$first [?for [in $x $d1/*] [where [= [$name $x] "index"]] [yield $x]]]]
+      [= $l2 [outcome sftp=list state=:ok
+               [listing path='/drop/in' complete=true
+                 [entry name='orders-1.csv' kind=:file size=29]
+                 [entry name='orders-2.csv' kind=:file size=18]]]]
+      [= $d2 [$sync:diff-page $c $ix1 $l2 2026-09-15T10:00:00Z {known: ('orders-1.csv', 'orders-2.csv', 'orders-3.csv')}]]
+  [probe [valid [$count [$sync:validate $g]]]
+         [first [$count [?for [in $x $d1/delta] [yield $x]]]]
+         [second suppressed=$d2@suppressed [?splice [?for [in $x $d2/delta] [yield [?element "delta" [?attr "op" $x@op] [?attr "identity" $x@identity]]]]]]]]
+#]]
+   [out-text [#
+[probe [valid 0] [first 3] [second suppressed=2 [delta op=:delete identity='orders-3.csv']]]
+#]]
+  ]
+
+  [case id=file-drop-007-the-record-names-host-and-path-never-content packs='io platform' level=core ring=1 grant='read'
+   [tags file-drop connector sftp audit subject I-5 1430-f 1471 1814]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/strings' as=str]
+[?let [= $a [$connector:audit-record
+              [call op=get host='127.0.0.1' port=22 root='/drop' path='/drop/in/orders-1.csv']
+              [outcome sftp=get state=:ok [transfer path='in/orders-1.csv' bytes=29 [data "id,total\no-1,41.00\no-2,12.50\n"]]]
+              {kind: 'sftp', gateway: 'drop-sftp', verb: 'fetch-drop', attempts: 1, tenant: 'tenant-drop'}]]
+  [probe [subject [$string $a@subject]]
+         [content [$str:contains [$cx:canonical $a] 'o-1,41.00']]]]
+#]]
+   [out-text [#
+[probe [subject sftp://127.0.0.1/drop/in/orders-1.csv] [content false]]
+#]]
+  ]
+
+  [case id=file-drop-008-the-ftp-gateway-walks-the-same-listing packs='io platform' level=core ring=1 grant='read'
+   [tags file-drop connector ftp listing pagination continuation one-file-surface 1430-e 1471 1814]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/file-drop/file-drop.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'drop-ftp']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-drop-ftp']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $s0 [$connector:walk-begin $p [$connector:plan $g $v [binding host='127.0.0.1' port=21] [do 'file-drop/list-drop-ftp']]]]
+      [= $o1 [outcome ftp=list state=:ok
+               [listing path='/drop/in' complete=false
+                 [entry name='orders-1.csv' kind=:file size=29]
+                 [entry name='orders-2.csv' kind=:file size=18]]]]
+      [= $s1 [$connector:walk-step $p $s0 $o1]]
+  [probe [action $s1@action] [after [$string [$first [?for [in $c $s1/call] [yield $c@after]]]]]]]
+#]]
+   [out-text [#
+[probe [action :continue] [after orders-2.csv]]
+#]]
+  ]
+]

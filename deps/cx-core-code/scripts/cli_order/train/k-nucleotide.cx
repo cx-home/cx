@@ -1,0 +1,46 @@
+[; ported by claude-opus-5-5 (agent, 2026-10-05); re-pinned 4e72dbc26 (2026-10-06) ]
+[; k-nucleotide — the DNA is the third sequence of the fasta input, upper-cased, kept as one
+   string. Its k-mers are its windows of k letters, which [$str:windows] pulls off that string
+   one at a time (cx-core-code#177: an array of the letters held a value per letter, 10 GB at
+   the official size). The two frequency tables group the 1-mers and 2-mers, most frequent
+   first (ties by the k-mer, descending), each as a percentage of all windows to three places;
+   then each of five sequences is counted among the windows of its length. The seven reports
+   are independent and run under [par], as the game's entries count the frames on separate
+   threads. ]
+
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const wanted ('GGT', 'GGTA', 'GGTATT', 'GGTATTTTAATT', 'GGTATTTTAATTTATAGT')]
+
+[; the third sequence, upper-cased, as one string: the lines after the '>THREE' header up to the
+   next header, joined as they are read — the chain written in place is the join's one reader, so no
+   line is held once it is written (cx-examples#249: the input read whole and split into lines held
+   1.4 GB at the official size) ]
+[?def dna ($lines)
+  [$str:upper [$str:join [?take-while [?drop 1 [?drop-while $lines [using [?fn ($l) [not [$str:starts-with $l '>THREE']]]]]]
+                                      [using [?fn ($l) [not [$str:starts-with $l '>']]]]]
+                         '']]]
+
+[?def frequency-table ($dna $k)
+  [?let [= $total [+ [- [$str:length $dna] $k] 1]]
+        [= $lines [?for [in $m [$str:windows $dna $k]] [group-by $m] [order-by $count desc $m desc]
+                    [yield [$str:format "{} {:.3f}\n" ($m, [/ [* 100 $count] $total])]]]]
+    [$concat [$str:join $lines ''] "\n"]]]
+
+[?def occurrences ($dna $s)
+  [?let [= $n [$count [?for [in $m [$str:windows $dna [$str:length $s]]] [where [= $m $s]] [yield $m]]]]
+    [?str "{$n}\t{$s}\n"]]]
+
+[; main-lines — the reports for the fasta output's lines, a sequence or a lazy source read once
+   (run.cx hands it stdin's lines, [$io:line-iter]); main — the same for the fasta text ]
+[?def main-lines scope=public ($lines)
+  [?let [= $dna [$dna $lines]]
+    [$str:join [?map (1, 2, [?splice $wanted])
+                 [using [?fn ($job) [?match $job
+                                      [case _::int [$frequency-table $dna $job]]
+                                      [else [$occurrences $dna $job]]]]]
+                 [par]]
+               '']]]
+
+[?def main scope=public ($fasta)
+  [$main-lines [$str:split-lines $fasta]]]

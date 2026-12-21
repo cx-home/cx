@@ -1,0 +1,91 @@
+# growth_census_test.cx — the growth census's own test (cx-private#2126, piece P2: checks A, D).
+#
+#   cx --allow-read --allow-write --allow-subprocess --allow-env tooling/growth_census_test.cx
+#
+# The fixture tooling/growth_census/test/verbs.cx (under test/, outside the scans' scope) has
+# three public verbs: a nested [?for] over every pair of items, a [?for] walk and one with no
+# row. Each case writes a rows file and runs the census on the fixture: the [?for] walk's row
+# passes; the nested [?for]'s row fails (exit 1) unless it names an issue (KNOWN, exit 0); a public verb with neither a row nor a reason is MISSING (exit 1); a row
+# whose def is gone is STALE (exit 1); a row whose body errs cannot be run (exit 2); with
+# --base REV only the verbs new since REV must have a row. Exit 0 when every case passes.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def fixture scope=private pure () "tooling/growth_census/test/verbs.cx"]
+[?def prelude scope=private pure () "[?lib './tooling/growth_census/test/verbs.cx' as=v]"]
+
+[?def row scope=private pure ($def $n $body $extra)
+  [$concat "  [row file='" [$fixture] "' def='" $def "' n=" $n " prelude=\"" [$prelude] "\" body=\"" $body "\"" $extra "]\n"]]
+[?def reason scope=private pure ($def)
+  [$concat "  [reason file='" [$fixture] "' def='" $def "' why='a fixture verb of one step']\n"]]
+
+[?def for-row scope=private pure () [$row "for-walk" "200" "[?fn ($n) [$v:for-walk [$range 1 $n]]]" ""]]
+[?def pairs-row scope=private pure ($extra) [$row "pairs" "20" "[?fn ($n) [$v:pairs [$range 1 $n]]]" $extra]]
+
+[?def census scope=private impure ($args $cwd)
+  [$process:run ([$env:executable-path], "--allow-read", "--allow-subprocess", "--allow-env",
+                 [$concat [$env:cwd] "/tooling/growth_census.cx"], [?splice $args])
+                cwd=$cwd timeout-ms=120000]]
+
+[?def rows-case scope=private impure ($id $rows $want $says)
+  [?let [= $dir [$io:temp-dir "growth-census"]]
+        [= $rf [$concat $dir "/growth.cxd"]]
+        [= $_w [$io:write-file $rf [$concat "[growth-rows\n" $rows "]\n"]]]
+        [= $r [$census ("--rows", $rf, [$fixture]) [$env:cwd]]]
+        [= $_x [$io:remove-tree $dir]]
+        [= $out [$string $r@stdout]]
+    [case id=$id ok=[and [= [$string $r@exit-code] $want]
+                         [= [$count [?for [in $s $says] [where [not [$strings:contains $out $s]]] [yield 1]]] 0]]
+          got=[$concat "exit " [$string $r@exit-code] " (want " $want "): " [$strings:trim $out] " | "
+                       [$strings:trim [$string $r@stderr]]]]]]
+
+[?def git scope=private impure ($dir $args)
+  [$process:run ("git", "-c", "user.email=census@test", "-c", "user.name=census", [?splice $args]) cwd=$dir timeout-ms=30000]]
+
+# --base: the fixture committed with two verbs, then a third added; only the new one is judged
+[?def base-case scope=private impure ()
+  [?let [= $dir [$io:temp-dir "growth-census-base"]]
+        [= $f [$concat $dir "/m.cx"]]
+        [= $_1 [$io:write-file $f "[?def old-a scope=public pure ($x) $x]\n[?def old-b scope=public pure ($x) $x]\n"]]
+        [= $_2 [$git $dir ("init", "-q")]]
+        [= $_3 [$git $dir ("add", "m.cx")]]
+        [= $_4 [$git $dir ("commit", "-q", "-m", "base")]]
+        [= $_5 [$io:write-file $f "[?def old-a scope=public pure ($x) $x]\n[?def old-b scope=public pure ($x) $x]\n[?def fresh scope=public pure ($x) $x]\n"]]
+        [= $r [$census ("--base", "HEAD", "m.cx") $dir]]
+        [= $all [$census ("m.cx") $dir]]
+        [= $_x [$io:remove-tree $dir]]
+        [= $out [$string $r@stdout]]
+        [= $out-all [$string $all@stdout]]
+    [case id="base-judges-only-new-verbs"
+          ok=[and [= [$string $r@exit-code] "1"] [$strings:contains $out "MISSING\tm.cx\tfresh"]
+                  [not [$strings:contains $out "old-a"]] [= [$string $all@exit-code] "1"]
+                  [$strings:contains $out-all "MISSING\tm.cx\told-a"]]
+          got=[$concat "--base exit " [$string $r@exit-code] ": " [$strings:trim $out] " | all exit "
+                       [$string $all@exit-code] ": " [$strings:trim $out-all] " | " [$strings:trim [$string $r@stderr]]]]]]
+
+[?let
+  [= $cases (
+    [$rows-case "for-walk-passes"
+      [$concat [$for-row] [$reason "pairs"] [$reason "unrowed"]] "0" ("GROWTH PASS\t", "for-walk")],
+    [$rows-case "nested-for-fails"
+      [$concat [$for-row] [$pairs-row ""] [$reason "unrowed"]] "1" ("GROWTH FAIL\t", "pairs\tgrowth=")],
+    [$rows-case "nested-for-with-issue-is-known"
+      [$concat [$for-row] [$pairs-row " issue='https://github.com/cx-home/cx-private/issues/2167'"] [$reason "unrowed"]]
+      "0" ("GROWTH KNOWN\t", "issues/2167")],
+    [$rows-case "verb-without-row-is-missing"
+      [$concat [$for-row] [$reason "pairs"]] "1" ("MISSING\t", "unrowed")],
+    [$rows-case "row-of-a-gone-def-is-stale"
+      [$concat [$for-row] [$reason "pairs"] [$reason "unrowed"] [$reason "gone"]] "1" ("STALE\t", "gone")],
+    [$rows-case "row-whose-body-errs-is-unrun"
+      [$concat [$row "for-walk" "200" "[?fn ($n) [$idiv $n 0]]" ""] [$reason "pairs"] [$reason "unrowed"]] "2" ()],
+    [$base-case])]
+  [= $bad [?for [in $c $cases] [where [!= [$string $c@ok] "true"]] [yield $c]]]
+  [= $_p [?for [in $c $cases]
+           [yield [$env:write-line [$concat [?if [= [$string $c@ok] "true"] [then "ok   "] [else "FAIL "]] [$string $c@id]
+                                            [?if [= [$string $c@ok] "true"] [then ""] [else [$concat "\n     " [$string $c@got]]]]]]]]]
+  [= $_s [$env:write-line [$concat "growth_census_test: " [$string [- [$count $cases] [$count $bad]]] " of "
+                                   [$string [$count $cases]] " cases pass"]]]
+  [?if [> [$count $bad] 0] [then [$env:exit 1]] [else [$env:exit 0]]]]

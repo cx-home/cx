@@ -1,0 +1,53 @@
+# The cx store image: cx with the store platform (tooling/cxstore/Dockerfile).
+image:
+  repository: cxstore
+  tag: latest
+  pullPolicy: IfNotPresent
+# The node count; 3 is the floor an RF3 group needs.
+replicas: 3
+# [cluster name=]; defaults to the release name.
+cluster: ""
+# The data groups beside placement, every node a voter of each.
+groups: [g]
+# The pods' grant. A pod dials its peers at their pod addresses, which are
+# private (10/8, 172.16/12, 192.168/16) and change when a pod is recreated;
+# net.md §4.5 keeps those ranges denied under a bare --allow-net, and only a
+# literal-IP scope (--allow-net=10.1.2.3) or --allow-all reaches them. With
+# fixed addresses the narrowest grant is
+#   ["--allow-net=<each pod IP>", "--allow-read=/var/lib/cxstore", "--allow-write=/var/lib/cxstore"]
+# (measured: proc-self-join passes under --allow-net=127.0.0.1 --allow-read --allow-write).
+grant: ["--allow-all"]
+# The join secret every pod admits joiners with (>= 16 bytes). Empty: the
+# chart generates one at install and keeps it across upgrades.
+joinSecret: ""
+ports:
+  http: 8443
+  xsp: 7443
+storage:
+  size: 10Gi
+  storageClassName: ""
+resources: {}
+# The certificate serial the CxStoreCluster names ("" = none tracked); under
+# tls.enabled the chart names its own certificate's fingerprint instead.
+certSerial: ""
+# TLS on every listener (cx-private#2036 S7 piece 7): the chart keeps a CA and
+# one node certificate in the <release>-tls Secret; each pod serves it and
+# every dial (pods, operator) trusts the CA. Move rotation (any new value) to
+# issue a new certificate under the same CA: the operator rotates the nodes
+# one at a time (a config reload re-reads the mounted certificate).
+tls:
+  enabled: false
+  rotation: 0
+# The cx store operator (store-serve --operator) and the RBAC it needs.
+operator:
+  enabled: true
+  imageTag: ""
+  # A node gone this long is decommissioned.
+  graceMs: 300000
+  intervalMs: 5000
+  # The operator's grant: it reads the API server and each pod over the store
+  # wire, at private addresses (see grant above). With fixed addresses the
+  # narrowest is ["--allow-net=<API server IP>", "--allow-net=<each pod IP>"]
+  # (measured: proc-operator passes under net=127.0.0.1 alone — no env, clock,
+  # random, read or write).
+  grant: ["--allow-all"]

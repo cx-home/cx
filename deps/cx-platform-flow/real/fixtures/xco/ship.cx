@@ -1,0 +1,7 @@
+# The carrier's §1.2 contract module: `apply` answers the act it was handed, so a
+# committed act's result is a pure function of the act. It declares no effect.
+[?def apply scope=public impure [effects] [returns element] ($verb::string $act::element $host::element)
+  [applied verb=$verb [?splice $act/*]]]
+
+[?def readout scope=public impure [effects [read]] [returns element] ($host::element $t)
+  [readout title='ship']]

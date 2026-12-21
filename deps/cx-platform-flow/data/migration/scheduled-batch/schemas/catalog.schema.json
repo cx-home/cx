@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "product",
+  "type": "object",
+  "required": ["sku", "name", "category"],
+  "properties": {
+    "sku":      {"type": "string", "pattern": "^sku-[0-9]+$"},
+    "name":     {"type": "string", "minLength": 1},
+    "category": {"type": "string", "enum": ["tools", "camping", "outdoor"]}
+  },
+  "additionalProperties": false
+}

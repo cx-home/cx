@@ -1,0 +1,14 @@
+[flow name="quote-to-cash" stall-after=30d
+  [args [quote::string] [account::string] [invoice::string] [amount::decimal]]
+  [step name="issue-quote"
+        [do 'quotes/issue' [quote $args/quote] [account $args/account] [amount $args/amount]]]
+  [step name="accept" by=:principal to=role:customer deadline=14d
+        [do 'quotes/accept' [quote $args/quote] [acceptance]]
+        [escalate [notify to=role:account-manager within=7d]]]
+  [step name="book-order" pivot=true
+        [do 'orders/book' [quote $args/quote] [account $args/account]]]
+  [step name="invoice"
+        [do 'invoices/issue' [invoice $args/invoice] [account $args/account] [amount $args/amount]]]
+  [step name="collect" attempts=3 every=1d
+        [do 'payments/collect' [invoice $args/invoice] [account $args/account]]]
+  [step name="mark-paid" [do 'invoices/mark-paid' [invoice $args/invoice]]]]

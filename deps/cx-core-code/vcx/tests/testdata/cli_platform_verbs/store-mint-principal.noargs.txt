@@ -1,0 +1,3 @@
+cx store-mint-principal: --id and --seed-file are both required
+usage: cx store-mint-principal --id <name> --seed-file <path> --caps "read write" [--for grant|identity] [--force]
+exit=2

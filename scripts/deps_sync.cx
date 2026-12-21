@@ -12,7 +12,10 @@
 # WHAT IT DOES. For each [dep] row, leave deps/<repo>/ a checkout of exactly
 # the pinned sha:
 #   absent                  -> `git init` + `git fetch --depth 1 <url> <sha>`
-#                              + a checkout of FETCH_HEAD
+#                              + a checkout of FETCH_HEAD; <url> is its origin
+#                              (any checkout the sync fetches into keeps or
+#                              gets an origin: a shallow clone can then be
+#                              deepened and merged in)
 #   present and at the sha  -> nothing
 #   present, not at it,     -> the same fetch INTO the checkout + a checkout of
 #     and clean                FETCH_HEAD: the checkout is MOVED to the pin
@@ -106,6 +109,12 @@
     [?if [not [= [$string $init@exit] "0"]]
       [then [failed what=[$string $init@err]]]
       [else [?let
+        [; ORIGIN KEPT (the dispatcher's 00:33 ET 11-20 NOTE: the main checkout's
+           deps/cx-core-code was a depth-1 clone with NO remote, so it could be
+           neither deepened nor merged in): a checkout with no origin gets the
+           pin's fetch URL as origin; an origin already there is left as it is. ]
+        [= $og [$git ("-C", $dir, "remote", "get-url", "origin")]]
+        [= $_o [?if [= [$string $og@exit] "0"] [then null] [else [$git ("-C", $dir, "remote", "add", "origin", $url)]]]]
         [= $f [$git ("-C", $dir, "fetch", "--depth", "1", $url, $sha)]]
         [?if [not [= [$string $f@exit] "0"]]
           [then [failed what=[$strings:replace [$string $f@err] "\n" " / "]]]
@@ -134,7 +143,10 @@
     [= $at   [$head-of $dir]]
     [= $here [not [= $at ""]]]
     [?if [= $at $sha]
-      [then [in-sync repo=$repo]]
+      [then [?let [; an in-sync checkout an older sync left origin-less gets its origin too (not under --check) ]
+                  [= $_o [?if [or $check [= [$string [$git ("-C", $dir, "remote", "get-url", "origin")]@exit] "0"]] [then null]
+                           [else [$git ("-C", $dir, "remote", "add", "origin", [$pins:url-for $row $origin])]]]]
+              [in-sync repo=$repo]]]
       [else [?if [and $here $check]
         [then [refusal kind=checkout-drift row=[$concat "repo=" $repo]
                        what=[$concat $dir " is at " $at ", pinned at " $sha]]]

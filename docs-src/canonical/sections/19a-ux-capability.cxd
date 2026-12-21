@@ -128,4 +128,7 @@
        the conformance corpus exercises projection, addressing, the
        refusal gate, and redaction against goldens. The pack is
        x-tier: bundled and gated in-tree, with its stability promise
-       deliberately unfrozen until its go/kill review passes."""]]]
+       deliberately unfrozen until its go/kill review passes."""]
+    [body
+      """For how projection, composition and workflow shape a product
+       that many clients each customize, see [[saas-platform]]."""]]]

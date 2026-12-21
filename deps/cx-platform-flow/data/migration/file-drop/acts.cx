@@ -1,0 +1,6 @@
+[; file-drop/acts.cx — the runner's module tree (runner.cx's [env …], and `cx flow run --env`):
+   every act the job and the pipeline name is a member of drop.cx, named `drop/<def>`, and the
+   transform is transform.cx's pure `validate`, named `orders/validate` (flow.md §4.1, §4.23;
+   a pure def resolves on the CLI faces, cx-platform-flow#26). ]
+[?lib './drop.cx' as=drop]
+[?lib './transform.cx' as=orders]

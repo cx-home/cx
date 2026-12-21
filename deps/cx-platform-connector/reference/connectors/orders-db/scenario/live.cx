@@ -1,0 +1,32 @@
+# reference/connectors/orders-db/scenario/live.cx — THE LIVE READ, after both
+# capture runs (reference/connectors/README.md §2.2; sync.md §2.4, §4.6; live.md
+# §8; RULED: SYNC-4).
+#
+# The deltas landed on the feature's adapter stream, `orders-db/orders`, and
+# the deployment reads them through `live`: a view opened over that stream
+# answers every change it carries, in order — the three creates of run one
+# and the one change of run two — and the order book it folds holds each
+# order's LATEST state. Beside it, the source's status: the operator's read of
+# the watermark (§5.1).
+[?lib 'cx-platform/sync']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/live']
+[?lib '../mock/orders-host.cx' as=oh]
+
+[?let [= $h [$oh:host '..' './var' 'sqlite://./var/orders.db' 'file://./var/store' [grants]]]
+      [= $j [$first [?for [in $x $h/journal] [yield $x]]]]
+      [= $q [?quote [?for [in $e [$journal:source $jrn "orders-db/orders"]] [yield $e]]]]
+      [= $view [$live:changes-since $q {jrn: $j} [head-set]]]
+      [= $deltas [?to-sequence [?for [in $x $view//delta] [yield $x]]]]
+      [= $ids [$distinct [?to-sequence [?for [in $d $deltas] [yield [$string $d@identity]]]]]]
+      [= $book [?to-sequence [?for [in $id $ids]
+                 [= $mine [?to-sequence [?for [in $d $deltas] [where [= [$string $d@identity] $id]] [yield $d]]]]
+                 [= $last [$nth $mine [$count $mine]]]
+                 [yield [order id=$id total=[$string [$first [?for [in $t $last/record/row/total] [yield $t]]]]]]]]]
+      [= $s [$sync:open $h 'orders-db/order-store' {stream: 'orders-db/orders'}]]
+      [= $st [$sync:status $s]]
+      [= $c [$sync:close $s]]
+  [live stream='orders-db/orders' changes=[$count $deltas]
+    [?splice [?for [in $d $deltas] [yield [delta op=$d@op identity=[$string $d@identity]]]]]
+    [book [?splice $book]]
+    [status state=$st@state cursor=[$string $st@cursor] seq=$st@seq stalled-runs=$st@stalled-runs horizon=$st@horizon]]]

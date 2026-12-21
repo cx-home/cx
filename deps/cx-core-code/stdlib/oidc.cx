@@ -1,0 +1,219 @@
+[; cx-stdlib/oidc — the OpenID Connect relying party
+   (spec/03-approved/stdlib/oidc.md; RULED: O-0…O-8, #1090).
+
+   Bodies bottom out in native oidc-* primitives (vcx/code/stdlib_oidc.v).
+   The module stores NOTHING — no discovery cache, no session, no token
+   store; it hands values back and the caller persists them, which is what
+   cx-platform/session is for. Verification composes cx-stdlib/crypto §3.10
+   rather than repeating it, and the identity provider stays external. ]
+
+[; §3.1 discovery + configuration ]
+[?def discover scope=public impure [returns element] ($issuer::string $opts::map {})     [$oidc-discover $issuer $opts]]
+[?def config   scope=public pure   [returns element] ($provider::element $opts::map {})  [$oidc-config $provider $opts]]
+
+[; §3.2 the flow — begin, redirect, complete ]
+[?def begin    scope=public impure [returns element] ($config::element $opts::map {}) [$oidc-begin $config $opts]]
+[?def complete scope=public impure [returns element] ($config::element $request::element $callback::map $client-auth::element $now::datetime $opts::map {}) [$oidc-complete $config $request $callback $client-auth $now $opts]]
+[?def refresh  scope=public impure [returns element] ($config::element $refresh-token::string $client-auth::element $now::datetime $opts::map {}) [$oidc-refresh $config $refresh-token $client-auth $now $opts]]
+[?def client-credentials scope=public impure [returns element] ($config::element $client-auth::element $now::datetime $opts::map {}) [$oidc-client-credentials $config $client-auth $now $opts]]
+[; §3.2 the jwt-bearer grant — RFC 7523 §2.1 (cx-platform-connector#34). A
+   service account presents an assertion signed with its own key AS the grant:
+   iss = the config's client-id, aud = the token endpoint, scope / sub from opts.
+   No jti, so no `random`; impure by `net` alone. ]
+[?def jwt-bearer scope=public impure [returns element] ($config::element $key::element $now::datetime $opts::map {}) [$oidc-jwt-bearer $config $key $now $opts]]
+
+[; §3.2 the DEVICE grant — RFC 8628, in two verbs (RULED: 1394-b). The
+   grant a terminal logs in with: a CLI, an agent on a machine with no
+   browser, a device with no keyboard worth typing a password on. Two
+   verbs rather than one because the flow has two instants with a person
+   walking to another screen between them, and a verb that blocks for the
+   length of someone's attention is not one a deployment can mount behind
+   a request. WAITING IS A VALUE: device-poll answers [device-pending …]
+   while the authorization has not happened, never a refusal. ]
+[?def device-begin scope=public impure [returns element] ($config::element $client-auth::element $now::datetime $opts::map {}) [$oidc-device-begin $config $client-auth $now $opts]]
+[?def device-poll  scope=public impure [returns element] ($config::element $authorization::element $client-auth::element $now::datetime $opts::map {}) [$oidc-device-poll $config $authorization $client-auth $now $opts]]
+[?def userinfo scope=public impure [returns element] ($config::element $tokens::element $now::datetime $opts::map {}) [$oidc-userinfo $config $tokens $now $opts]]
+
+[; §3.3 the pure half — offline by construction ]
+[?def authorize-url       scope=public pure [returns string]  ($config::element $request::element $opts::map {}) [$oidc-authorize-url $config $request $opts]]
+[?def pkce-challenge      scope=public pure [returns string]  ($verifier::string)                                [$oidc-pkce-challenge $verifier]]
+[?def validate-id-token   scope=public pure [returns element] ($config::element $request::element $id-token::string $now::datetime $opts::map {}) [$oidc-validate-id-token $config $request $id-token $now $opts]]
+[?def logout-url          scope=public pure [returns string]  ($config::element $opts::map {})                   [$oidc-logout-url $config $opts]]
+[?def verify-logout-token scope=public pure [returns element] ($config::element $logout-token::string $now::datetime) [$oidc-verify-logout-token $config $logout-token $now]]
+
+[?def claims scope=public pure [returns element] ($tokens::element) [$oidc-claims $tokens]]
+
+[; co-located docs. Every example below is a conformance case in
+   conformance/stdlib/oidc.cxd — guide-check enforces that. The
+   effectful verbs can only honestly demonstrate their refusal path
+   offline, so that is what they show. ]
+[module-doc name=oidc
+  [scope """The OpenID Connect relying party: the login half of enterprise SSO. discover reads an issuer's well-known document and its JWKS; config adds the caller's own client identity; begin generates state, nonce and a PKCE verifier together and returns the authorization URL with them; complete redeems the code and validates the ID token in full; refresh redeems a refresh token, honouring rotation, and revalidates the returned ID token against the original claims per OIDC Core section 12.2; device-begin and device-poll are RFC 8628, the grant a terminal logs in with — a CLI, an agent, a device with no browser — where waiting answers a device-pending VALUE rather than a refusal; userinfo reads the claims a thin ID token leaves behind the UserInfo endpoint; logout-url and verify-logout-token cover RP-initiated and back-channel logout. Verification composes cx-stdlib/crypto section 3.10 rather than repeating it. The module stores nothing — no discovery cache, no session, no token store — so the caller persists what it needs, and every validation verb is pure and reads no clock, which is what lets a whole login replay in a fixture. When a provider rotates its signing keys the impure verbs re-fetch the published JWKS exactly once on an unknown kid and hand the refreshed set back for the caller to persist; the pure validator never dials, so it refuses and leaves the re-read to its caller."""]]
+[fn-doc name=discover scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Fetch an issuer's discovery document and its JWKS as one provider value; refuses when the document names a different issuer."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[$oidc:discover "https://idp.example" {}]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=config scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Combine provider metadata with this client's own identity; refuses a non-https endpoint outside loopback."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[?let [= $c [$oidc:config [oidc-provider issuer="http://127.0.0.1:9000" authorization-endpoint="http://127.0.0.1:9000/authorize" token-endpoint="http://127.0.0.1:9000/token" jwks-uri="http://127.0.0.1:9000/jwks"] {client-id: "my-client", redirect-uri: "http://127.0.0.1:8080/cb", allow-insecure: true}]]
+  $c@client-id]"""] [expect """my-client"""]]
+]
+[fn-doc name=begin scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Generate state, nonce and a PKCE verifier TOGETHER and return them with the authorization URL — so a caller cannot omit one. opts.client-auth, when given, refuses a public client here rather than after the round trip if the provider does not advertise S256."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:begin $c {}]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=complete scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Redeem the authorization code and validate the ID token in full; checks state before the code is ever spent."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:complete $c $r {code: "abc", state: "FORGED"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]"""] [expect """cx-err:CXER5305"""]]
+]
+[fn-doc name=refresh scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Redeem a refresh token; when the provider rotates, the NEW refresh token is what comes back and must be persisted."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:refresh $c "rt-1" [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=client-credentials scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The machine grant: exchange the client's own credentials for an access token. No user, so no ID token and no refresh token — a machine token is re-minted before expires-at."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:client-credentials $c [client-auth method=:secret-basic secret="s3cr3t"] [$time:datetime 2023 11 14 22 13 20] {scope: "invoices.read"}]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=jwt-bearer scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The service-account grant (RFC 7523 §2.1): sign an assertion with the account's own key — iss = the config's client-id, aud = the token endpoint, scope and sub from opts — and POST it as the grant. Answers the machine grant's [tokens], with no refresh token. The key is an [rsa-private-key] or [ec-private-key]; crypto:private-key-from-pem reads one from the PEM a service account is issued."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/bytes']
+[?let [= $p [oidc-provider issuer="https://accounts.example" authorization-endpoint="https://accounts.example/auth" token-endpoint="https://oauth2.example/token" jwks-uri="https://accounts.example/certs"]]
+      [= $c [$oidc:config $p {client-id: "svc@project.example", redirect-uri: "https://rp.example/cb"}]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+  [$oidc:jwt-bearer $c $k [$time:datetime 2023 11 14 22 13 20] {scope: "https://www.example/auth/spreadsheets", sub: "user@example.com"}]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=device-begin scope=public purity=impure
+  [sig """-> element"""]
+  [summary """RFC 8628 device authorization: ask the provider for a user code and the URL to type it at. Refuses a provider that publishes no device_authorization_endpoint — that identity provider runs no device flow, and saying so is a configuration answer rather than a dial that fails."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:device-begin $c [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]"""] [expect """cx-err:CXER5302"""]]
+]
+[fn-doc name=device-poll scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Ask the token endpoint whether the person has authorized the device yet. Waiting answers [device-pending …] — a VALUE, not a refusal — and a device code past its expires-at is refused here rather than at the provider, because a CLI polls every five seconds forever."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" device-authorization-endpoint="https://idp.example/device"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $d [device-authorization device-code="dc-1" user-code="WDJB-MJHT" verification-uri="https://idp.example/device" interval=5 expires-at=1700000600]]
+  [$oidc:device-poll $c $d [client-auth method=:none] [$time:datetime 2023 11 14 23 13 20] {}]]"""] [expect """cx-err:CXER5306"""]]
+]
+[fn-doc name=userinfo scope=public purity=impure
+  [sig """-> element"""]
+  [summary """GET the UserInfo endpoint with the access token; the response sub MUST equal the ID token's, which is what makes an Okta-style thin ID token usable."""]
+  [example [code """
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" userinfo-endpoint="https://idp.example/userinfo" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'user-1', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+      [= $tk [tokens access="at-1" [$oidc:validate-id-token $c $r $t $now {}]]]
+  [$oidc:userinfo $c $tk $now {}]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=authorize-url scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Build the authorization redirect URL; parameter order is fixed, so an equal request is a byte-identical URL."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:authorize-url $c $r {}]]"""] [expect """'https://idp.example/authorize?response_type=code&client_id=my-client&redirect_uri=https%3A%2F%2Frp.example%2Fcb&scope=openid&state=ST&nonce=NO&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'"""]]
+]
+[fn-doc name=pkce-challenge scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Derive the S256 PKCE code challenge from a verifier (RFC 7636); plain is refused."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[$oidc:pkce-challenge "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]"""] [expect """E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"""]]
+]
+[fn-doc name=validate-id-token scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Validate an ID token beyond its signature — issuer, subject, audience, azp, nonce binding, at_hash and auth_time — each failure with its own code; opts.alg narrows the signature algorithms this deployment accepts."""]
+  [example [code """
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'user-1', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$crypto:claim [$oidc:validate-id-token $c $r $t $now {}] "sub"]]"""] [expect """user-1"""]]
+]
+[fn-doc name=logout-url scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Build the RP-initiated logout URL."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" end-session-endpoint="https://idp.example/logout"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:logout-url $c {post-logout-redirect-uri: "https://rp.example/bye"}]]"""] [expect """'https://idp.example/logout?post_logout_redirect_uri=https%3A%2F%2Frp.example%2Fbye&client_id=my-client'"""]]
+]
+[fn-doc name=verify-logout-token scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Verify an OIDC back-channel logout token; refuses one carrying a nonce, one typed as anything but logout+jwt, or one whose aud is not this client — each of which is some other token presented at the logout endpoint."""]
+  [example [code """
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', exp: 1700003600, events: {'http://schemas.openid.net/event/backchannel-logout': {}}} $k {alg: "ES256", kid: "ec-1", typ: "logout+jwt"}]]
+  [$crypto:claim [$oidc:verify-logout-token $c $t $now] "sub"]]"""] [expect """u"""]]
+]
+
+[fn-doc name=claims scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read the verified claim-set out of a tokens value — a path step does not give the element back, and this is what session and authz consume."""]
+  [example [code """[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: "https://idp.example", sub: "user-1", aud: "my-client", nonce: "NO", exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+      [= $tk [tokens access="at-1" [$oidc:validate-id-token $c $r $t $now {}]]]
+  [$crypto:claim [$oidc:claims $tk] "sub"]]"""] [expect """user-1"""]]
+]

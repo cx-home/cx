@@ -1,0 +1,14 @@
+flowchart TD
+  i0["<span class='cxp-itbl-name'>order</span>"]
+  i1["<span class='cxp-itbl-name'>customer</span>"]
+  i0 --> i1
+  i2["<span class='cxp-itbl-name'>line</span>"]
+  i0 --> i2
+  i3["<span class='cxp-itbl-name'>line</span>"]
+  i0 --> i3
+  i4["<span class='cxp-itbl-name'>greeting</span>"]
+  i0 --> i4
+  i5["<span class='cxp-itbl-name'>memo</span>"]
+  i0 --> i5
+  i6["<span class='cxp-itbl-name'>wide</span>"]
+  i0 --> i6

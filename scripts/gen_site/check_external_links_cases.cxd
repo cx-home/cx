@@ -50,4 +50,59 @@ which the cx-home/cx- prefix row expects.
   [case id=status-zero expect='' want=DEAD tries=1 [a '0']]
   [case id=status-negative expect='' want=DEAD tries=1 [a '-1']]
   [case id=no-answers-planted expect='' want=REFUSED tries=0]
+
+  [; cx-private#2131 — STRICT INSIDE A SOURCE SNAPSHOT. A case with url= and
+     snapshot=yes|no takes its expected status from docs-src/site/links.cxd's
+     rows in force on that side (deps/SNAPSHOT.cxd present = yes: the public
+     main the Site workflow builds), not from a planted expect=. Outside a
+     snapshot (cx-private development, the public main older than the tree)
+     a mapped deps/ target's 404 is accepted as an allowance; inside one
+     there is no 404 row of any kind and the same answer is DEAD. ]
+  [case id=deps-blob-404-outside-snapshot-allowed snapshot=no want=ok tries=1
+        url='https://github.com/cx-home/cx/blob/main/deps/cx-core-code/README.md' [a '404']]
+  [case id=deps-tree-404-outside-snapshot-allowed snapshot=no want=ok tries=1
+        url='https://github.com/cx-home/cx/tree/main/deps/cx-core-data' [a '404']]
+  [case id=deps-blob-404-inside-snapshot-dead snapshot=yes want=DEAD tries=1
+        url='https://github.com/cx-home/cx/blob/main/deps/cx-core-code/README.md' [a '404']]
+  [case id=deps-tree-404-inside-snapshot-dead snapshot=yes want=DEAD tries=1
+        url='https://github.com/cx-home/cx/tree/main/deps/cx-core-data' [a '404']]
+  [case id=deps-blob-200-inside-snapshot snapshot=yes want=ok tries=1
+        url='https://github.com/cx-home/cx/blob/main/deps/cx-core-code/README.md' [a '200']]
+  [case id=unpushed-repo-404-inside-snapshot-dead snapshot=yes want=DEAD tries=1
+        url='https://github.com/cx-home/cx-platform-xsp' [a '404']]
+  [case id=other-404-outside-snapshot-dead snapshot=no want=DEAD tries=1
+        url='https://github.com/cx-home/cx/blob/main/README-missing.md' [a '404']]
+  [rows id=snapshot-side-no-404-row snapshot=yes status=404 want=0]
+  [rows id=development-side-deps-allowance snapshot=no status=404 at-least=2]
+
+  [; a <link rel="preconnect"> names an origin to open a connection to, not a
+     document (the font origins answer 404 at the root): it is not collected,
+     so no row has to accept it; the stylesheet link beside it is. ]
+  [urls id=preconnect-not-a-link
+        in='<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin><link href="https://fonts.googleapis.com/css2?family=X" rel="stylesheet">'
+        want='https://fonts.googleapis.com/css2?family=X']
+
+  [; cx-private#2131 — THE SITE'S OWN PAGES ARE READ FROM THE TREE. The Site
+     workflow runs this check before it deploys, so a page the run is about
+     to serve for the first time is not on the live site yet: fetched, it
+     answers 404, the run refuses, the deploy is skipped, and the page is
+     never served (measured 12-06: llm/migration-primer.md, cited by
+     llms.txt, against a live site built on 10-20). A URL on the site's own
+     host (site/CNAME) whose path is a file of the assembled site/ is
+     answered by that file. A path that is no file of the site is still
+     fetched, and so is every other host. ]
+  [own id=own-page-about-to-be-served host='cxhome.org' files='index.html install llm/migration-primer.md report-card.html'
+       url='https://cxhome.org/llm/migration-primer.md' want='llm/migration-primer.md']
+  [own id=own-root host='cxhome.org' files='index.html install llm/migration-primer.md report-card.html'
+       url='https://cxhome.org/' want='index.html']
+  [own id=own-root-no-slash host='cxhome.org' files='index.html install' url='https://cxhome.org' want='index.html']
+  [own id=own-extensionless-file host='cxhome.org' files='index.html install' url='https://cxhome.org/install' want='install']
+  [own id=own-page-without-its-extension host='cxhome.org' files='index.html about.html' url='https://cxhome.org/about' want='about.html']
+  [own id=own-directory host='cxhome.org' files='index.html llm/index.html' url='https://cxhome.org/llm/' want='llm/index.html']
+  [own id=own-page-with-a-query host='cxhome.org' files='index.html report-card.html'
+       url='https://cxhome.org/report-card.html?row=3' want='report-card.html']
+  [own id=own-path-not-in-the-site-is-fetched host='cxhome.org' files='index.html install' url='https://cxhome.org/gone.html' want='']
+  [own id=another-host-is-fetched host='cxhome.org' files='index.html install' url='https://example.org/index.html' want='']
+  [own id=look-alike-host-is-fetched host='cxhome.org' files='index.html' url='https://cxhome.org.example.net/index.html' want='']
+  [own id=no-own-host-nothing-is-own host='' files='index.html' url='https://cxhome.org/index.html' want='']
 ]

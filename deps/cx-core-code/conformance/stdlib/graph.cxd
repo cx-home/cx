@@ -1,0 +1,472 @@
+[test-suite name=graph ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/graph (spec/03-approved/stdlib/graph.md §6; cx-platform-store#41).
+
+   Each case renders its answers to text (a triple as "s p o", a chain as its
+   triples joined by "|", a reached node as "id:depth") and compares them
+   with the expected sequence, so the verdict is the bool `true`.
+#]]
+
+ [case id=graph-001-match-none-bound level=core
+  [tags graph match]
+  [title [#§3.1: [t] binds nothing — every triple, in order; a t missing a position is no triple (§2.1)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [= [$keys [$graph:match $g [t]]] ("Alice knows Bob", "Bob knows Carol", "Alice likes pizza", "Carol likes tea", "Bob likes tea", "Carol knows Alice")]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-002-match-subject level=core
+  [tags graph match]
+  [title [#§3.1: s bound#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [= [$keys [$graph:match $g [t s=Alice]]] ("Alice knows Bob", "Alice likes pizza")]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-003-match-predicate level=core
+  [tags graph match]
+  [title [#§3.1: p bound#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [= [$keys [$graph:match $g [t p=likes]]] ("Alice likes pizza", "Carol likes tea", "Bob likes tea")]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-004-match-object level=core
+  [tags graph match]
+  [title [#§3.1: o bound#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [= [$keys [$graph:match $g [t o=tea]]] ("Carol likes tea", "Bob likes tea")]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-005-match-two-bound level=core
+  [tags graph match]
+  [title [#§3.1: s and p bound#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [= [$keys [$graph:match $g [t s=Bob p=likes]]] ("Bob likes tea",)]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-006-match-all-bound-and-none-found level=core
+  [tags graph match]
+  [title [#§3.1: all three bound; no match is the empty sequence; Dan's t has no o (§2.1)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [and [= [$keys [$graph:match $g [t s=Alice p=knows o=Bob]]] ("Alice knows Bob",)] [= [$count [$graph:match $g [t s=Alice p=knows o=Carol]]] 0] [= [$count [$graph:match $g [t s=Dan]]] 0]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-007-match-nested-and-sequence-sources level=core
+  [tags graph match source]
+  [title [#§2.2: triples at any depth, members in order; the answers are the elements themselves#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [?let [= $src ([doc [t s=x p=q o=y] [inner [t s=y p=q o=z]]], [t s=z p=q o=x])] [= $m [$graph:match $src [t p=q]]] [and [= [$keys $m] ("x q y", "y q z", "z q x")] [= [$name [$first $m]] "t"]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-008-join-two-hops level=core
+  [tags graph join]
+  [title [#§3.2: two hops — what the people Alice knows like#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [= [$chains [$graph:join $g ([t s=Alice p=knows], [t p=likes])]] ("Alice knows Bob|Bob likes tea",)]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-009-join-three-hops-nested-loop-order level=core
+  [tags graph join]
+  [title [#§3.2: three hops in nested-loop order; a chain may revisit a node#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [= [$chains [$graph:join $g ([t p=knows], [t p=knows], [t p=knows])]] ("Alice knows Bob|Bob knows Carol|Carol knows Alice", "Bob knows Carol|Carol knows Alice|Alice knows Bob", "Carol knows Alice|Alice knows Bob|Bob knows Carol")]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-010-reach-bounds level=core
+  [tags graph reach]
+  [title [#§3.3: reach at bounds 1, 2 and 3; the start is never answered, a cycle back adds nothing#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [and [= [$nodes [$graph:reach $g "Alice" [t p=knows] 1]] ("Bob:1",)] [= [$nodes [$graph:reach $g "Alice" [t p=knows] 2]] ("Bob:1", "Carol:2")] [= [$nodes [$graph:reach $g "Alice" [t p=knows] 3]] ("Bob:1", "Carol:2")]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-011-reach-any-edge-breadth-first level=core
+  [tags graph reach]
+  [title [#§3.3: [t] admits every edge; within a depth, the order first reached#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [= [$nodes [$graph:reach $g "Alice" [t] 2]] ("Bob:1", "pizza:1", "Carol:2", "tea:2")]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-012-reach-duplicate-edge-once level=core
+  [tags graph reach]
+  [title [#§4: a duplicate edge reaches its node once#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [?let [= $d [triples [t s=a p=r o=b] [t s=a p=r o=b] [t s=b p=r o=c]]] [= [$nodes [$graph:reach $d "a" [t p=r] 5]] ("b:1", "c:2")]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-013a-refusal level=core
+  [tags graph refusal]
+  [title [#§2.3: a pattern that is not [t …] — CXER0100#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/graph']
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Dan p=knows]]]
+  [$graph:match $g [x s=Alice]]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=graph-013b-refusal level=core
+  [tags graph refusal]
+  [title [#§2.3: a pattern attribute other than s, p, o — CXER0100#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/graph']
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Dan p=knows]]]
+  [$graph:match $g [t q=1]]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=graph-013c-refusal level=core
+  [tags graph refusal]
+  [title [#§3.2: a join of no patterns — CXER0100#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/graph']
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Dan p=knows]]]
+  [$graph:join $g ()]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=graph-013d-refusal level=core
+  [tags graph refusal]
+  [title [#§3.3: a traversal bound below 1 — CXER0100#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/graph']
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Dan p=knows]]]
+  [$graph:reach $g "Alice" [t] 0]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=graph-014-text-comparison level=core
+  [tags graph match]
+  [title [#§4: positions compare as text, exactly#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/graph']
+[?def key ($t) [?str "{$t@s} {$t@p} {$t@o}"]]
+[?def keys ($ts) [?to-sequence [?for [in $t $ts] [yield [$key $t]]]]]
+[?def chains ($cs) [?to-sequence [?for [in $c $cs] [yield [$str:join [$keys $c/*] "|"]]]]]
+[?def nodes ($ns) [?to-sequence [?for [in $n $ns] [yield [?str "{$n@id}:{$n@depth}"]]]]]
+[?def code ($r) [?match $r [case [err code=$c] $c] [else 'no error']]]
+[?let [= $g [triples [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol] [t s=Alice p=likes o=pizza]
+                     [t s=Carol p=likes o=tea] [t s=Bob p=likes o=tea] [t s=Carol p=knows o=Alice] [t s=Dan p=knows]]]
+  [?let [= $n [triples [t s=1 p=r o=x] [t s=1.0 p=r o=y] [t s="1" p=r o=z]]] [= [$keys [$graph:match $n [t s=1]]] ("1 r x", "1 r z")]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graph-015-doc-reach level=core
+  [tags graph reach doc]
+  [title [#the module page's reach example (graph.cx fn-doc reach): a cycle back to the start adds nothing at bound 2#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/graph']
+[$count [$graph:reach [g [t s=A p=r o=B] [t s=B p=r o=C] [t s=C p=r o=A]] "A" [t p=r] 2]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=graph-016-doc-match-store level=core ring=2
+  [tags graph match-store store impure doc]
+  [title [#§3.4, the module page's match-store example: match over a store's documents#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/graph']
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem:///graph-doc-match"]]
+  [= $_ [$store:put-doc $s [g [t s=Alice p=knows o=Bob] [t s=Bob p=knows o=Carol]]]]
+  [$count [$graph:match-store $s [t p=knows]]]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=graph-017-doc-join-store level=core ring=2
+  [tags graph join-store store impure doc]
+  [title [#§3.4, the module page's join-store example: a chain across two documents#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/graph']
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem:///graph-doc-join"]]
+  [= $_ [$store:put-doc $s [g [t s=Alice p=knows o=Bob]]]]
+  [= $_ [$store:put-doc $s [g [t s=Bob p=likes o=tea]]]]
+  [$count [$graph:join-store $s ([t s=Alice], [t p=likes])]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=graph-018-doc-reach-store level=core ring=2
+  [tags graph reach-store store impure doc]
+  [title [#§3.4, the module page's reach-store example: reach over a store's documents#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/graph']
+[?lib 'cx-platform/store']
+[?let [= $s [$store:open "mem:///graph-doc-reach"]]
+  [= $_ [$store:put-doc $s [g [t s=A p=r o=B] [t s=B p=r o=C]]]]
+  [$count [$graph:reach-store $s "A" [t p=r] 3]]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=graph-019-doc-match level=core
+  [tags graph match doc]
+  [title [#§3.1, the module page's match example: one bound position#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/graph']
+[$count [$graph:match [g [t s=Alice p=knows o=Bob] [t s=Alice p=likes o=tea] [t s=Bob p=knows o=Carol]] [t s=Alice]]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=graph-020-doc-join level=core
+  [tags graph join doc]
+  [title [#§3.2, the module page's join example: a two-pattern chain#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/graph']
+[$count [$graph:join [g [t s=Alice p=knows o=Bob] [t s=Bob p=likes o=tea]] ([t s=Alice p=knows], [t p=likes])]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+]

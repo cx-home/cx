@@ -1,0 +1,187 @@
+[test-suite name=xap-follow ring=2
+  [doc [#
+Conformance fixtures for the FOLLOW — spec/03-approved/xap/xap.md §3.1.1, "Other
+writers on the bound stream" (cx-platform-xap#29).
+
+A runtime bound to a journal folds the STREAM, not only its own commits: every
+committed `[event …]` entry, whoever appended it, in `seq` order, a followed entry
+exactly as boot replay folds it (no PEP, no re-append, no §4.5 handler), and every
+commit decided against the prefix it lands after. Each case binds two runtimes to
+ONE journal handle in one program — the smallest topology with a second writer.
+
+The background follow (rule 2) may fold an entry at any moment, so no case here
+prints how MANY entries a call folded or reads a runtime between another
+runtime's commit and a barrier: each asserts what holds whichever moment folded
+it — the barrier's cursor, the fold, the stream's length. The arm a timing
+decides (the expect-pos retry against the follow having folded first) is pinned
+by the V test that holds the follow back (xap_test.v,
+test_a_commit_that_read_the_fold_is_decided_again_after_another_writer).
+  #]]
+
+  [case id=xap-follow-001-another-runtimes-commit-folds-at-the-barrier level=core gate=enforced
+   [tags xap follow journal two-writers issue-29]
+   [; §3.1.1 rule 3: [$xap:follow] reads to the stream's head and folds what it
+      reads. B commits nothing; after the barrier its fold is A's two commits,
+      in order, with A's actor. PRE-FIX: B's state was empty — a bound runtime
+      folded only its own commits and a boot replay. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/journal']
+[?let [= $rates
+  [feature name=rates
+   [nouns [noun name=rate [field name=v type=int]]]
+   [verbs [verb name=post effect=act scope=shared consequence=reversible [intent [do :post]] [writes rate]]]
+   [requirements [requirement kind=functional as=user traces=post [want 'to post'] [so 'posted']]]]]
+ [= $g [$xap:compose $rates]]
+ [= $j [$journal:open "mem://xf-001" "demo"]]
+ [= $a [$xap:run {tenant: "demo" grammar: $g journal: $j}]]
+ [= $b [$xap:run {tenant: "demo" grammar: $g journal: $j}]]
+ [= $p1 [$xap:emit $a [do :post [v 5]] {actor: "ann" authority: "g"}]]
+ [= $p2 [$xap:emit $a [do :post [v 7]] {actor: "ann" authority: "g"}]]
+ [= $f [$xap:follow $b]]
+  [b seq=[$concat '' $f@seq] [?for [in $s [$xap:state $b '/rate']] [yield [r [?splice $s]]]]]]
+#]]
+   [out-text [#
+[b seq='2' [r {actor: ann, v: 5}] [r {actor: ann, v: 7}]]
+#]]
+  ]
+
+  [case id=xap-follow-002-a-commit-folds-after-every-entry-below-it level=core gate=enforced
+   [tags xap follow journal two-writers stream-order issue-29]
+   [; §3.1.1, "a commit is decided against the prefix it lands after", the
+      second arm: B's commit lands at seq 2, above A's seq 1, so B folds A's
+      entry first and its own last, with no barrier call. Both runtimes then
+      hold the same records in the same order. PRE-FIX: B held [v 7] alone and
+      A held [v 5] alone — two runtimes on one stream, two different states. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/journal']
+[?let [= $rates
+  [feature name=rates
+   [nouns [noun name=rate [field name=v type=int]]]
+   [verbs [verb name=post effect=act scope=shared consequence=reversible [intent [do :post]] [writes rate]]]
+   [requirements [requirement kind=functional as=user traces=post [want 'to post'] [so 'posted']]]]]
+ [= $g [$xap:compose $rates]]
+ [= $j [$journal:open "mem://xf-002" "demo"]]
+ [= $a [$xap:run {tenant: "demo" grammar: $g journal: $j}]]
+ [= $b [$xap:run {tenant: "demo" grammar: $g journal: $j}]]
+ [= $p1 [$xap:emit $a [do :post [v 5]] {actor: "ann" authority: "g"}]]
+ [= $p2 [$xap:emit $b [do :post [v 7]] {actor: "bob" authority: "g"}]]
+ [= $bs [?for [in $s [$xap:state $b '/rate']] [yield [r [?splice $s]]]]]
+ [= $f [$xap:follow $a]]
+  [both [b [?splice $bs]] [a [?splice [?for [in $s [$xap:state $a '/rate']] [yield [r [?splice $s]]]]]]]]
+#]]
+   [out-text [#
+[both [b [r {actor: ann, v: 5}] [r {actor: bob, v: 7}]] [a [r {actor: ann, v: 5}] [r {actor: bob, v: 7}]]]
+#]]
+  ]
+
+  [case id=xap-follow-003-a-followed-entry-runs-no-handler-and-is-not-re-appended level=core gate=enforced
+   [tags xap follow journal handlers no-reappend issue-29]
+   [; §3.1.1, "what is folded": a followed entry folds as a boot-replayed one —
+      no §4.5 handler, no re-append. B's handler rejects every post it
+      commits; A's post reaches B's fold all the same, and the stream still
+      holds ONE entry: B's handler did not run (its rejection would be a second
+      entry) and B appended nothing. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/journal' as=journal]
+[?let [= $rates
+  [feature name=rates
+   [nouns [noun name=rate [field name=v type=int]]]
+   [verbs [verb name=post effect=act scope=shared consequence=reversible [intent [do :post]] [writes rate]]]
+   [requirements [requirement kind=functional as=user traces=post [want 'to post'] [so 'posted']]]]]
+ [= $g [$xap:compose $rates]]
+ [= $j [$journal:open "mem://xf-003" "demo"]]
+ [= $a [$xap:run {tenant: "demo" grammar: $g journal: $j}]]
+ [= $b [$xap:run {tenant: "demo" grammar: $g journal: $j
+          handlers: ([on 'rates/post' [?fn ($ev $holes) [err code=cx-err:CXER4851 message='b refuses posts']]])}]]
+ [= $p1 [$xap:emit $a [do :post [v 5]] {actor: "ann" authority: "g"}]]
+ [= $f [$xap:follow $b]]
+  [b entries=[$concat '' [$journal:fold $j [?fn ($n $e) [+ $n 1]] 0 "acts"]]
+     [?for [in $s [$xap:state $b '/rate']] [yield [r [?splice $s]]]]]]
+#]]
+   [out-text [#
+[b entries='1' [r {actor: ann, v: 5}]]
+#]]
+  ]
+
+  [case id=xap-follow-004-the-loser-of-a-same-slice-race-is-refused-by-the-winners-state level=core gate=enforced
+   [tags xap follow journal transition expect-pos cxer4868 issue-29]
+   [; §3.1.1 with §4.1: a decision that read the fold (a §4.11 transition
+      reads the order's current status) is decided against the prefix it
+      lands after. A packs a1 after both runtimes saw it open; B's pack is
+      then refused by the state A left — CXER4868, actual `packed` — whether
+      B's follow folded A's pack before the decision or B's expect-pos append
+      lost to it and the intent was decided again. The stream holds two
+      entries: B's losing pack appended nothing. PRE-FIX: B packed a1 a
+      second time from a status it no longer had (three entries). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/journal' as=journal]
+[?let [= $shop
+  [feature name=shop
+   [types [type 'state::atom' [enum :open :packed]]]
+   [keys [key name=order-id via=oid]]
+   [nouns [noun name=order [field name=oid type=text] [field name=status type=state]]]
+   [verbs
+    [verb name=open-it effect=act scope=shared consequence=reversible [intent [do :open-it]] [writes order]
+     [transition field=status to=':open']]
+    [verb name=pack effect=act scope=shared consequence=reversible [intent [do :pack]] [writes order]
+     [transition field=status from=':open' to=':packed']]]
+   [requirements [requirement kind=functional as=user traces=pack [want 'to pack'] [so 'packed']]]]]
+ [= $g [$xap:compose $shop]]
+ [= $j [$journal:open "mem://xf-004" "demo"]]
+ [= $a [$xap:run {tenant: "demo" grammar: $g journal: $j}]]
+ [= $b [$xap:run {tenant: "demo" grammar: $g journal: $j}]]
+ [= $o [$xap:emit $a [do :open-it [oid "a1"]] {actor: "ann" authority: "g"}]]
+ [= $f [$xap:follow $b]]
+ [= $pa [$xap:emit $a [do :pack [oid "a1"]] {actor: "ann" authority: "g"}]]
+ [= $pb [$xap:emit $b [do :pack [oid "a1"]] {actor: "bob" authority: "g"}]]
+  [race [$string $pb@code] [$string $pb@actual] entries=[$concat '' [$journal:fold $j [?fn ($n $e) [+ $n 1]] 0 "acts"]]]]
+#]]
+   [out-text [#
+[race entries='2' 'cx-err:CXER4868' 'packed']
+#]]
+  ]
+
+  [case id=xap-follow-005-an-unbound-runtime-follows-nothing level=core gate=enforced
+   [tags xap follow unbound issue-29]
+   [; §3.1.1 rule 3: an unbound runtime has no stream and answers
+      [followed seq=0 folded=0]. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: "demo"}]]
+  [$xap:follow $rt]]
+#]]
+   [out-text [#
+[followed seq=0 folded=0]
+#]]
+  ]
+
+  [case id=xap-follow-006-journal-opts-reach-the-open level=core gate=enforced
+   [tags xap follow journal journal-opts run issue-29]
+   [; §3.1.1, "the journal's own options": a binding map's journal-opts is
+      [$journal:open]'s opts. `create: false` on a journal that does not exist
+      refuses at run with the open's own refusal (journal.md §3.1: CXER4601
+      E_JOURNAL_NOT_FOUND, named in the run's message) —
+      the option reached the open. PRE-FIX: the key was not read and the run
+      created the journal. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $r [?fallback [$xap:run {tenant: "demo" journal: {url: "mem://xf-006-absent" journal-opts: {create: false}}}]
+              [recover-with [context] $err]]]
+  [run [$string $r@code] [$strings:contains [$string $r@message] "E_JOURNAL_NOT_FOUND"]]]
+#]]
+   [out-text [#
+[run 'cx-err:CXER4852' true]
+#]]
+  ]
+]

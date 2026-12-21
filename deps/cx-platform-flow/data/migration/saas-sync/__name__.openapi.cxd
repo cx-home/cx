@@ -1,0 +1,10 @@
+[; saas-sync/__name__.openapi.cxd — the vendor's API description, OpenAPI 3.1 in its CX form (the
+   shape cx-platform/connector's `ingest` reads). `cx job.cx skeleton` turns it into a feature
+   skeleton; __name__.feature.cxd is that skeleton completed: paging, capture and auth. ]
+[openapi version='3.1.0'
+  [info title='Ledgerly' version='1']
+  [paths
+    [path route='/v1/customers'
+      [operation method=GET id='listCustomers' summary='List customers changed since a watermark']]
+    [path route='/v1/invoices'
+      [operation method=GET id='listInvoices' summary='List invoices changed since a watermark']]]]

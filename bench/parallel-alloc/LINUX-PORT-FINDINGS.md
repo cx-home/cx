@@ -3,7 +3,7 @@
 Post-gate forward-phase step (a): port the vgc backstop's two darwin-only OS
 touchpoints to Linux. The allocator and Perceus front line are already
 cross-platform; only these two needed porting. Code lives in the upstream-master
-clone `/Users/ep/git-repos/cx/vlang-v-latest`, uncommitted, captured as
+clone `/home/build/git-repos/cx/vlang-v-latest`, uncommitted, captured as
 `bench/parallel-alloc/vgc-collector-linux.patch` (full working-tree diff =
 collector correctness fixes + this Linux port; supersedes
 `vgc-span-reuse-fix.patch`). All edits are confined to the **non-`__APPLE__`

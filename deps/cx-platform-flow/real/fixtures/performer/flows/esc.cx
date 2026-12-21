@@ -1,0 +1,6 @@
+[flow name="esc"
+  [args [order::string]]
+  [step name="approve" by=:principal to=role:finance deadline=1h
+        [do 'orders-approve' [order $args/order] [decision]]
+        [escalate [notify to=role:eng-lead within=1s] [to role:finance-lead within=2s]]]
+  [step name="place" pivot=true [do 'orders-place' [order $args/order]]]]

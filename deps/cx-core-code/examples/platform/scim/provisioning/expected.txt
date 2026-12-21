@@ -1,0 +1,12 @@
+$ cx --allow-read provision.cx
+[report [validated user-name=bjensen] [family-name-after-patch 'Jensen-Smith'] [email-count 2] [patched '{"active":true,"emails":[{"primary":false,"type":"work","value":"bjensen@example.com"},{"primary":true,"type":"work","value":"bjensen@work.example.com"}],"id":"2819c223-7f76-453a-919d-413861904646","name":{"familyName":"Jensen-Smith","givenName":"Barbara"},"password":"s3cret-from-the-directory","schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"userName":"bjensen"}']]
+exit=0
+
+$ cx --allow-read filter.cx
+[report [parsed [scim-filter source='userName eq "bjensen" and active pr' [logical op=and [compare op=eq [path name=userName] [value 'bjensen']] [present [path name=active]]]]] [matches-bjensen true] [matches-someone-else false] [malformed-filter-is-a-value code=cx-err:CXER5601]]
+exit=0
+
+$ cx provision.cx
+[err code=cx-err:CXER0271 message='E_CAP_DENIED: read capability required for io-read-file; none granted (grant via --allow-read)']error: the result carries an error value — cx-err:CXER0271 at /err
+
+exit=1

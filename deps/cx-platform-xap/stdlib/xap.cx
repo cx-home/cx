@@ -1,0 +1,276 @@
+[; cx-xap — the XAP orchestrator subsystem (spec/03-approved/xap/xap.md). Composes the
+   cx-stdlib primitives (bus/journal/authz/session/sched). component/surface/
+   panel are pure constructors; render is the materializer; run/emit/state/on/
+   dial/why-allowed are the runtime. A Ring-2 module imported as
+   `cx-platform/xap`; its namespace of its own, `cx-xap`, is retired (RS-4). ]
+
+[?def component   scope=public pure   [returns element] ($name $opts::map {})              [$xap-component $name $opts]]
+[; §8.1 composition engine (xap_grammar_composition.md) — pure functions of their
+   inputs (no journal, no PEP, no clock): n feature grammars → ONE grammar, the
+   never-raising conflict report, bare-term resolution ρ, and the Tier-1 hash. ]
+[?def compose        scope=public pure [returns element] (*$features)                            [$xap-compose $features]]
+[?def compose-report scope=public pure [returns element] (*$features)                            [$xap-compose-report $features]]
+[; resolve carries TWO shape-dispatched contracts on one head (#535):
+   ρ term resolution (grammar, term, context?) -> string  — pure, §8.1;
+   context→composition (runtime, context, opts?) -> element|absence — impure
+   (applies the configured resolver, journals the decision), §3.6. The def
+   is typed to the union (impure, unannotated return); the primitive
+   dispatches on the first argument's shape. ]
+[?def resolve        scope=public impure ($target::element $arg $opts::map {}) [$xap-resolve $target $arg $opts]]
+[?def grammar-hash   scope=public pure [returns string]  ($grammar::element)                     [$xap-grammar-hash $grammar]]
+[?def resolver-default scope=public pure [returns element] ($rules)                              [$xap-resolver-default $rules]]
+[?def resolve-respond scope=public impure [returns null]   ($runtime::element $surface $response) [$xap-resolve-respond $runtime $surface $response]]
+[?def surface     scope=public pure   [returns element] ($name $panels $opts::map {})      [$xap-surface $name $panels $opts]]
+[?def panel       scope=public pure   [returns element] ($component $opts::map {})         [$xap-panel $component $opts]]
+[?def render      scope=public impure [returns element] ($surface::element $opts::map {})  [$xap-render $surface $opts]]
+[?def run         scope=public impure [returns element] ($opts::map {})                    [$xap-run $opts]]
+[?def serve       scope=public impure [returns element] ($url::string $opts::map {})        [$xap-serve $url $opts]]
+[?def host        scope=public impure [returns element] ($xap::element $opts::map {})       [$xap-host $xap $opts]]
+[?def host-push   scope=public impure [returns element] ($runtime::element $feature::string) [$xap-host-push $runtime $feature]]
+[?def emit        scope=public impure [returns element] ($runtime::element $intent::element $opts::map {}) [$xap-emit $runtime $intent $opts]]
+[?def derive      scope=public impure [returns element] ($runtime::element $opts::map)                     [$xap-derive $runtime $opts]]
+[?def instantiate scope=public pure   [returns element] ($archetype::element $binding::element)            [$xap-instantiate $archetype $binding]]
+[?def emits-of    scope=public pure   [returns sequence] ($doc::element $opts::map {})                   [$xap-emits-of $doc $opts]]
+[?def instantiate-preflight scope=public pure [returns element] ($archetype::element $binding::element)     [$xap-instantiate-preflight $archetype $binding]]
+[?def cohesion    scope=public pure   [returns element] ($feature::element)                                [$xap-cohesion $feature]]
+[; RULED: 1294-a2 / 1294-g / 1294-h — the pattern widens to any: a verb
+   atom, a qualified verb string, a quoted act pattern whose holes bind, or an
+   arity-1 predicate. on returns the subscription handle off cancels, and the
+   runtime is never ambient: three arguments always. No bracketed form is
+   written in this comment on purpose — a block comment's contents ARE parsed
+   (#1217), so a call written in one is counted by the purity gate. ]
+[?def on          scope=public impure [returns element] ($runtime::element $pattern::any $handler)     [$xap-on $runtime $pattern $handler]]
+[?def off         scope=public impure [returns bool] ($runtime::element $subscription::any)          [$xap-off $runtime $subscription]]
+[?def state       scope=public impure [returns element] ($runtime::element $cxpath::string $at::map {}) [$xap-state $runtime $cxpath $at]]
+[; cx-platform-xap#29 (xap.md §3.1.1 rule 3): the follow barrier — read the bound stream to its head, fold what another writer committed, answer [followed seq= folded=] ]
+[?def follow      scope=public impure [returns element] ($runtime::element) [$xap-follow $runtime]]
+[; #25 Tier-2: transient coordination channel — ephemeral viewport/selection, latest-wins, off the journal/PEP cascade; rides the cx-fabric transient plane (#531 P2, fabric.md §12 — one transient-channel mechanism on the platform) ]
+[?def coord-publish scope=public impure [returns element] ($runtime::element $channel::string $frame::element) [$xap-coord-publish $runtime $channel $frame]]
+[?def coord-read    scope=public impure [returns element] ($runtime::element $channel::string) [$xap-coord-read $runtime $channel]]
+[; §6.1 distribution surface (xap_feature_distribution_market.md) — the package
+   lifecycle's toolchain face: seal/sign/publish on the publisher side,
+   fetch/verify/install/requires-closure on the consumer side. Composes the
+   store/did/vc/compose surfaces; no parallel primitive (§9). ]
+[?def pkg-tree             scope=public pure   [returns element] (*$entries)                                        [$xap-pkg-tree $entries]]
+[?def pkg-seal             scope=public impure [returns element] ($store::element $tree::element $draft::element)   [$xap-pkg-seal $store $tree $draft]]
+[?def pkg-sign             scope=public pure   [returns element] ($manifest::element $private-key::bytes)           [$xap-pkg-sign $manifest $private-key]]
+[?def pkg-publish          scope=public impure [returns element] ($store::element $name::string $version::string $manifest-hash::string) [$xap-pkg-publish $store $name $version $manifest-hash]]
+[?def pkg-fetch            scope=public impure [returns element] ($store::element $ref::string)                     [$xap-pkg-fetch $store $ref]]
+[?def pkg-verify           scope=public impure [returns element] ($store::element $ref::string $opts::map {})       [$xap-pkg-verify $store $ref $opts]]
+[?def pkg-install          scope=public impure [returns element] ($xap::element $store::element $ref::string $opts::map {}) [$xap-pkg-install $xap $store $ref $opts]]
+[?def pkg-requires-closure scope=public impure [returns element] ($store::element $manifest::element)               [$xap-pkg-requires-closure $store $manifest]]
+[?def pkg-catalog          scope=public impure [returns element] ($store::element $opts::map {})                     [$xap-pkg-catalog $store $opts]]
+[; §5/§5.1 entitlements — license = attenuating VC; the enable-time check is a
+   PEP-style question, never a DRM subsystem. ]
+[?def license-issue        scope=public pure   [returns element] ($issuer-did::string $issuer-key::bytes $subject-did::string $terms::map) [$xap-license-issue $issuer-did $issuer-key $subject-did $terms]]
+[?def license-verify       scope=public impure [returns element] ($vc::element $package::string $version::string $opts::map {}) [$xap-license-verify $vc $package $version $opts]]
+[; §5.3 the bundle DOCUMENT: a bundle is a CATALOG OBJECT, and the set it
+   DEFINES is the transitive closure of its own members and every bundle it
+   includes. license-verify's bundle-reference coverage reads this closure --
+   the derivation rule made computable. ]
+[?def bundle-members       scope=public impure [returns element] ($store::element $bundle-ref::string $opts::map {}) [$xap-bundle-members $store $bundle-ref $opts]]
+[?def dial        scope=public impure [returns element] ($runtime::element *$parts) [$xap-dial $runtime $parts]]
+[?def revoke      scope=public impure [returns element] ($runtime::element $id::string) [$xap-revoke $runtime $id]]
+[?def why-allowed scope=public impure [returns element] ($runtime::element $intent::element $opts::map {})    [$xap-why-allowed $runtime $intent $opts]]
+[; §29 Web Push (cx-platform-xap#21): notify a user whose page is closed —
+   RFC 8291 encryption, RFC 8292 VAPID, RFC 8030 delivery. ]
+[?def push-keypair scope=public impure [returns element] ()                                              [$xap-push-keypair]]
+[?def push-encrypt scope=public impure [returns bytes]   ($subscription $payload $opts::map {})            [$xap-push-encrypt $subscription $payload $opts]]
+[?def push-vapid   scope=public impure [returns string]  ($endpoint::string $opts::map)                    [$xap-push-vapid $endpoint $opts]]
+[?def push-send    scope=public impure [returns element] ($subscription $payload $opts::map)               [$xap-push-send $subscription $payload $opts]]
+[?def push-notify  scope=public impure [returns element] ($runtime::element $principal::string $payload $opts::map {}) [$xap-push-notify $runtime $principal $payload $opts]]
+
+[; co-located docs (seeded — refine in place). ]
+[module-doc name=xap
+  [scope """The XAP orchestrator — the experience layer at the top of the CX web stack.
+   It composes the general-purpose primitives (bus, journal, authz, session)
+   into a single runtime: pure constructors build components, surfaces, and panels;
+   render materializes a surface for HTML or agent consumption; and run, emit, on,
+   state, dial, and why-allowed drive the committed cascade, journal-folded state,
+   and authority-delegation surface. It is imported as cx-platform/xap, a Ring-2
+   module rather than a cx-stdlib one — it layers above stdlib and adds no
+   authority, transport, or markup logic of its own."""]]
+[fn-doc name=component scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Construct a named component — the typed state/intent/view triple — as pure data. view: (a closure answering panel/table/list markup that [$xap:serve] renders as HTML at GET /) is xap.md §16.1's single-medium APPLIANCE exception, not the default: a XAP serves its surface as data at GET /surface (application/cx) and GET /events (SSE), and a separate client materializes it (cx-platform/ux + ux-web, or ux-tui) — leave view: out for that, the authored-XAP default (N-CLIENT-2)."""]
+]
+[fn-doc name=compose scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Compose n feature grammars into ONE grammar document — or reject with every W1-W6 conflict (CXER4870); zero arguments yield the empty grammar (the identity). An OPTIONAL trailing map carries the deployment's fulfilment selection — {selection: <the deployment's [features ...] element>} — and runs the three kit-to-fulfilment checks of the composition spec section 4.3b: the claim exists at the kit document's revision (CXER4903), the fulfilment's verbs cover the contract (CXER4904), at most one fulfilment per kit feature (CXER4905). Every violation rides the refusal as a [fulfilment code= at= detail=] entry, and a document the selection bound as a fulfilment contributes its claim and never its verbs, so the composed grammar carries the KIT's vocabulary alone. Without the map nothing of this runs."""]
+]
+[fn-doc name=compose-report scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The never-raising tooling face of the compose gate — [compose-report ok=bool [conflict ...]*]; agrees with compose: it raises iff this reports ok=false. It takes the same optional trailing {selection: ...} map and reports the fulfilment violations as [fulfilment ...] entries."""]
+]
+[fn-doc name=resolve scope=public purity=impure
+  [sig """-> string | element | absence"""]
+  [summary """One head, two shape-dispatched contracts. With a composed [grammar ...] first: rho term resolution (grammar, term, context?) -> string — qualified wins, context narrows, ambiguity is CXER4871 with candidates, unknown is CXER4872 (pure, no journal). With an [xap-runtime ...] handle first: the context->composition entry (runtime, context, opts?) — applies the runtime's configured resolver ({resolver: ...} at run time; :scripted default, or a CX closure applied as ($context $opts) returning an [xap-surface ...] proposal carrying reason=..., or the absence channel), demotes the requested opts.tier per the attention gate (a proposal never seizes the foreground; :foreground caps at foreground-propose), journals the decision as a [resolved ...] event with :reason, and returns the composed surface or absence when nothing meets threshold."""]
+]
+[fn-doc name=grammar-hash scope=public purity=pure
+  [sig """-> string"""]
+  [summary """The Tier-1 content hash of a composed grammar under canonical form — the structural-equality oracle and the distribution supply-chain witness."""]
+]
+[fn-doc name=resolve-respond scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Record the principal's response to a surfacing (xap.md §20.1) — the ramp fold's second input: (runtime, surface-name, response) with response one of :acted-on / :glanced-dismissed / :ignored / :suppressed. Journals a [resolution-response ...] event; the fold attributes it to the (component x class) candidates of the most recent [resolved ...] decision for that surface and scores asymmetrically — two consecutive acted-ons per level step (slow to gain), a dismissal drops a level and any response resets the streak (fast to lose), suppressed sticks at level 0 until a later acted-on or a dial pin. The organic bootstrap for a fresh capability is a summon ([$xap:resolve $rt $ctx {summon: 'component'}] — level 0's own semantics) whose surfacing then accumulates responses."""]
+]
+[fn-doc name=resolver-default scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Build the deterministic scripted resolver from explicit affinity rules ([affinity component=... when=<CXPath> class=<atom> rank=<int>?] ...) — validated now, malformed rules refuse. Returns a [scripted-resolver ...] value that [$xap:run {resolver: ...}] accepts; resolve then runs the fold: when-filter against the [context ...] projection, ramp-level gate per capability x context-class (level >=2 to surface, >=3 for a T2 placement; pins ride the dial as delegations at scope 'ramp/<component>/<class>' with [setting level=N]; unpinned capabilities start at 0 = summon-only), declared rank, and one composed [xap-surface ...] with a generated auditable reason — or the absence channel. The runtime's bare :scripted default runs the same fold over the components' own §3.2 affinity declarations."""]
+]
+[fn-doc name=surface scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Construct a named surface — a composition of placed panels — as pure data."""]
+]
+[fn-doc name=panel scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Place a registered component into a surface as a panel — pure data."""]
+]
+[fn-doc name=render scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Materialize a surface for one medium — an HTML fragment or the application/cx view tree."""]
+]
+[fn-doc name=run scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Wire a single-tenant runtime and register its components, surfaces, and handlers; {grammar: G} pins a composed grammar as the control vocabulary, switching on emit-side resolution and constituent-set PEP evaluation."""]
+]
+[fn-doc name=serve scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Run a runtime over a real socket by bootstrapping the [?http-service] engine. The wire is four routes: GET /surface — the surface as application/cx, THE CLIENT ROUTE (xap.md §16.1, N-CLIENT-2); GET /events — the same surface as server-sent events; POST /intent/<verb> — an intent; GET / — an HTML page of the components' view: panels, the single-medium appliance exception. opts is the closed set {runtime, tenant, shell, auth, session, block}. session: is the cx-platform/session configuration (store, login, the cookie keys): the bridge resolves each request's session — the cookie the sso routes set, or a bearer minted for a CLI or an agent — and every intent commits as that session's principal, the same journal entry an in-process emit with {actor:} writes. A request with no session on a journal-bound runtime answers 401 naming the login route, never a 403 from an attempted anonymous append; a journal-bound runtime served with neither session: nor auth: refuses at BOOT with E_XAP_SERVE_UNATTRIBUTED. An unbound runtime keeps the localhost dev floor."""]
+]
+[fn-doc name=host-push scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Push one hosted feature's fresh contract readout to every /stream subscriber as its named SSE event — the same frame an admitted act pushes. For deployment workers whose changes bypass the intent path (source ingest, simulation ticks)."""]
+]
+[fn-doc name=host scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Boot a complete XAP from its deployment document (distribution spec, deployment host): acquire every pinned feature from the CX_REGISTRY-bound store (fail closed on pin or verification mismatch), compose the grammar (the W-gate at load), load each feature's runtime-contract module from its verified tree, attach the grammar and the document's runtime bindings to a runtime, translate the roles ladder + spec governance + agent capabilities into dials, and serve the standard surface (/grammar /features /surface /surface/{f} /intent /stream). The DURABLE PLANE is deployment DATA, not opts: the document's [runtime …] block declares journal / sources / resolver / log-reduce (one child per [$xap:run] option, compiled into the same run opts that one validator checks), and [principals [deriver …]] binds each derived noun's producer — superseding the derivers opt when present. Naming journal/sources/resolver/log-reduce in opts refuses at boot. opts: url (required), store (required — the working store), tenant, block, routes (adapter path->closure map), resolve-actor (intent->actor closure), derivers (the direct-run parity path — same shape [$xap:run {derivers: (…)}] takes; a document with [deriver] rows supersedes it). A XAP with no custom transport is zero server code."""]
+]
+[fn-doc name=emit scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Run the committed cascade for one intent — PEP check, journal append, ordered dispatch. With a grammar attached, the term resolves through rho first (the committed event is qualified) and a derived verb is admitted by its transitive leaf constituent grants, never the wrapper's name."""]
+]
+[fn-doc name=derive scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Commit one derived-noun event as the noun's bound deriver (composition spec §4.2): {deriver:, noun:, record:} appends under actor deriver:<name> through the ordinary envelope/fold path — a derived noun's only producer; an unbound noun or a mismatched deriver refuses."""]
+]
+[fn-doc name=instantiate scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Derive a feature from an immutable archetype under the refinement contract (composition spec §4.3): a pinned [instance …] binding renames presentation, adds, tightens, and selects — repurposing an inherited name or loosening an inherited signature refuses; the effective [feature …] carries its [instantiated-from …] provenance and composes like any other."""]
+]
+[fn-doc name=emits-of scope=public purity=pure
+  [sig """-> sequence"""]
+  [summary """The client vocabulary a [feature …] or a composed [grammar …] already declares (composition spec §6.1): one [do VERB [field :type]…] atom per ACT verb, in declaration order, ready to hand to [$xap:component]'s emits:. The optional options map selects the effect FAMILIES answered — {effects: (:act)} is the default and names every verb a principal invokes (act, arrange, and the undeclared effect), {effects: (:observe)} names the read verbs, whose slots are typed from the noun they read; the agent-tool projection asks for both so an observe verb projects as a read-only tool. The slots are the verb's declared intent parameters; a bare [intent [do :v]] falls back to the written noun's fields, and every slot's type comes from that noun's [field … type=] declaration — so the derived block equals what a careful author would write, and cannot drift from the grammar the way a hand-restated one does. The head's spelling follows the subject: a feature's atoms head with a bare atom (:register), a composition's with the qualified string the canonical act form uses ('owner/register'), so a derived block and the act it emits need no re-qualification. A withdrawn verb is not in the vocabulary. A subject with no act verbs answers the empty sequence."""]
+]
+[fn-doc name=instantiate-preflight scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The refinement instrument (composition spec §4.3): the same gate [$xap:instantiate] enforces, read as a report — one [refinement status=clean|refused|redundant …] per refinement of the binding, in binding order, with the refused ones carrying their own code. Report-first, never refuses what the gate decides; ok= is false exactly when instantiate would raise. A stale of= pin is itself reported, so a vendor can ask which of a fleet's bindings a candidate archetype would break, and on which refinement, instead of losing the fleet at the first tenant."""]
+]
+[fn-doc name=cohesion scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The granularity instrument (composition spec §4.4): a feature's internal graph under the declared-edge set, reported as components + members + edges. Report-first, never refuses — two components are two features wearing one name, and the components are the split the gate would accept."""]
+]
+[fn-doc name=on scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Register a handler for intents matching a pattern, under the cascade discipline; answers the [subscription id=…] handle that cancels it. The pattern is a verb atom, a qualified verb string, a [?quote]d act pattern whose $x holes bind and reach the handler, or an arity-1 predicate; a handler that RETURNS an [err] rejects the act (CXER4851) and the err flows out of emit."""]
+]
+[fn-doc name=off scope=public purity=impure
+  [sig """-> bool"""]
+  [summary """Cancel a registration made by `on`, named by its [subscription] handle or by its id string; answers whether a live registration was cancelled. A registration that cannot be cancelled is a lifetime leak by construction, which is why `on` hands back a handle at all."""]
+]
+[fn-doc name=state scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Return the journal-folded state slice selected by a CXPath — the server-authoritative truth now."""]
+]
+[fn-doc name=follow scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Read a journal-bound runtime's stream to its head as of the call and fold what other writers committed there — the barrier before acting on another writer's commit; answers [followed seq= folded=]."""]
+]
+[fn-doc name=coord-publish scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Publish a frame to a transient coordination channel — ephemeral viewport/selection, latest-wins, off the journal and PEP cascade."""]
+]
+[fn-doc name=coord-read scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Read the latest frame from a transient coordination channel — the latest-wins value off the journal and PEP cascade."""]
+]
+[fn-doc name=pkg-tree scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Build the canonical package content document from [entry path=... CONTENT] elements — sorted by path, byte-stable, so its store hash is the package's Tier-1 hash."""]
+]
+[fn-doc name=pkg-seal scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Store a package content tree, pin its Tier-1 hash into the manifest, and store the manifest beside it (the tag-object pattern) — returns [sealed hash=... manifest=...]."""]
+]
+[fn-doc name=pkg-sign scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Fill the manifest's detached [signature]: ed25519 by a publisher-DID key over the sealed Tier-1 hash."""]
+]
+[fn-doc name=pkg-publish scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Set the name@version alias to a signed manifest's hash; released aliases are immutable — re-pointing is rejected, a new artifact is a new version."""]
+]
+[fn-doc name=pkg-fetch scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Resolve a Tier-1 hash or name@version alias to its manifest document; aliases only discover hashes, trust never rests on one."""]
+]
+[fn-doc name=pkg-verify scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The fail-closed trust chain: content re-hashes to the pinned Tier-1 hash, the signature verifies against the publisher DID, and every supplied attestation VC verifies — nothing stages on failure."""]
+]
+[fn-doc name=pkg-install scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The consumer pipeline: fetch, verify, per-kind gate (features meet the one W1-W6 compose gate, libraries the exports-surface check, clients the client-spec check), consent-as-grants of exactly the needs set, and enable — returning the updated hash-pinned deployment document."""]
+]
+[fn-doc name=pkg-requires-closure scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Resolve the code-plane requires closure transitively into sorted hash-pinned [pin] entries — the reproducible lockfile view spanning both dependency planes."""]
+]
+[fn-doc name=pkg-catalog scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Discover published packages on any store — local (alias table) or served over cx-store:// (CXPath query pushdown, server-side) — as a sorted [catalog [package ...]] with grammar/exports summaries; opts filter by term, name, or version. Trust never rests on discovery: install re-verifies the fetched artifact."""]
+]
+[fn-doc name=license-issue scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Issue an entitlement VC — an attenuating delegation granting enable of a package (or bundle member set), shaped by the terms: version range, expiry + grace window (subscription), seats and per-seat sub-issuance (the delegation chain is the count), members (bundle). Every commercial model is a shape of this one credential."""]
+]
+[fn-doc name=license-verify scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The enable-time entitlement check: the VC verifies (window plus subscription grace), the coverage holds for package@version (direct or bundle membership), and a seat credential's chain attenuates correctly — offline-capable, journal-recordable, a PEP check rather than a DRM subsystem."""]
+]
+[fn-doc name=bundle-members scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Compute the member set a market bundle DEFINES: its own members plus the closure of every bundle its includes block names, duplicates collapsed on member identity and sorted by it, so one graph has one canonical value. An include cycle refuses, as does an include or -- under require-catalog -- a member pin the store does not carry. A bundle is a catalog object, never a composite feature: this walk never touches the compose gate."""]
+]
+[fn-doc name=dial scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Set the operational-control mode at a scope by issuing a scoped authz delegation."""]
+]
+[fn-doc name=revoke scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Revoke an issued dial delegation by id; the agent's authority lapses and why-allowed flips to false."""]
+]
+[fn-doc name=why-allowed scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Explain why an actor can or cannot emit a given intent — a query over the authority model. With a grammar attached, a derived verb is answered over its transitive leaf constituent grant set — allowed only when every constituent decision permits."""]
+]
+[fn-doc name=push-keypair scope=public purity=impure
+  [sig """-> element"""]
+  [summary """A fresh P-256 key, [ec-private-key crv="P-256" application-server-key=… [x] [y] [d]]: the VAPID key a deployment keeps; its application-server-key is the base64url value a page passes to pushManager.subscribe."""]
+]
+[fn-doc name=push-encrypt scope=public purity=impure
+  [sig """-> bytes"""]
+  [summary """The RFC 8291 aes128gcm body of one push message for one subscription (the Push API map {endpoint, keys: {p256dh, auth}} or a [push-subscription] element), under a fresh sender key and salt."""]
+]
+[fn-doc name=push-vapid scope=public purity=impure
+  [sig """-> string"""]
+  [summary """The RFC 8292 Authorization value `vapid t=<ES256 JWT>, k=<key>` for a push to an endpoint's origin; opts vapid-key, subject (mailto: or https:), expires (seconds, at most 86400)."""]
+]
+[fn-doc name=push-send scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Encrypt, sign and POST one push (RFC 8030): [push-sent status= endpoint= location=], [push-expired] on 404/410 (delete the subscription), or [push-failed status= reason= retry-after=]. opts vapid-key, subject, ttl, urgency, topic, expires; gated on the net grant."""]
+]
+[fn-doc name=push-notify scope=public purity=impure
+  [sig """-> element"""]
+  [summary """One push to every subscription a principal holds on a runtime served with push: (xap.md §29.1); a subscription the push service answers 404/410 for is forgotten. Answers [push-notified principal= sent= expired= failed=] holding each push's result; opts ttl, urgency, topic."""]
+]

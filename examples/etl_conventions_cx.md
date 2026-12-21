@@ -582,6 +582,8 @@ Field maps define what the **target domain** needs and where to find it across o
 
 Unmapped source fields are ignored. The target defines scope, not the source.
 
+> The `[field_map]` grammar below is normative in cx-platform-flow's `flow.md` §4.31 (`$flow:field-map-compile`, `cx integration compile`; its schema `data/field_map.cxs`); the Python reader this document describes is the retired edition's.
+
 ### Format — CX
 
 Field maps are CX files. One file per **target domain**, checked into version control alongside code. A single field map can draw from multiple source systems — source is a per-element attribute, not a file-level concern. Read at runtime using the CX Document API.

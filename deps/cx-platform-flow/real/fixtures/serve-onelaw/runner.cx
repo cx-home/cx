@@ -1,0 +1,7 @@
+[runner name="onelaw"
+  [journal url="file://@DIR@/j-serve"]
+  [docs url="file://@DIR@/flows"]
+  [env 'env.cx']
+  [ingress bind="127.0.0.1:@PORT@"]
+  [on kind=file glob="@DIR@/inbox/*.args" start="@ADDR@" as=@BINDER@]
+  [courier every=200ms]]

@@ -1,0 +1,77 @@
+[; cx-examples benchmarks/fasta/fasta.cx at a279459a (cx-private#2047 family A's fixture) ]
+[; fasta — three sequences, each written 60 letters to a line under its header: the ALU repeat
+   cycled to 2n letters, then 3n letters drawn from the IUB table and 5n from the Homo sapiens
+   one. The output is a fold over its lines: each line is handed on as soon as it is made, so
+   nothing longer than a line is kept. `main` folds the lines into one string (the graded case);
+   `write` writes each one to a file (run.cx, the game's sizes). The draws read one linear
+   congruential stream (seed 42), its seed folded along and carried from the second sequence
+   into the third; a draw is the first letter whose cumulative probability exceeds it. The
+   cumulative probabilities are summed in table order, as the game's entries sum them, so every
+   draw lands on the same letter. ]
+
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/io' as=io]
+
+[?const alu [$concat
+  'GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG'
+  'GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA'
+  'CCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAAT'
+  'ACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCA'
+  'GCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGG'
+  'AGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCC'
+  'AGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA']]
+
+[?const iub (('a', 0.27e0), ('c', 0.12e0), ('g', 0.12e0), ('t', 0.27e0),
+             ('B', 0.02e0), ('D', 0.02e0), ('H', 0.02e0), ('K', 0.02e0), ('M', 0.02e0), ('N', 0.02e0),
+             ('R', 0.02e0), ('S', 0.02e0), ('V', 0.02e0), ('W', 0.02e0), ('Y', 0.02e0))]
+
+[?const homo-sapiens (('a', 0.3029549426680e0), ('c', 0.1979883004921e0),
+                      ('g', 0.1975473066391e0), ('t', 0.3015094502008e0))]
+
+[?const im 139968]
+
+[; where each line of N letters starts: 0, 60, 120, … ]
+[?def line-starts ($n) [$range 0 [- $n 1] 60]]
+
+[; the ALU cycled to N letters, as lines folded into ACC by STEP ]
+[?def repeat-lines ($acc $step $n)
+  [?let [= $twice [$concat $alu $alu]] [= $len [$str:length $alu]]
+    [?reduce [$line-starts $n] [using [?fn ($acc $at)
+      [?let [= $from [% $at $len]]
+        [$step $acc [$concat [$str:slice $twice [+ $from 1] [+ $from [$min 60 [- $n $at]]]] "\n"]]]]]
+      [init $acc]]]]
+
+[; each letter of TABLE paired with its cumulative probability, summed in table order ]
+[?def cumulative ($table)
+  [?to-sequence [?zip [?drop 1 [?scan $table [using [?fn ($sum $row) [+ $sum [$nth $row 2]]]] [init 0.0e0]]]
+                      [?for [in $row $table] [yield [$nth $row 1]]]]]]
+
+[; N letters drawn from TABLE after SEED, as lines folded into ACC by STEP; answers the fold and
+   the seed the stream ends on. Each draw R takes the first letter whose cumulative probability
+   exceeds it. ]
+[?def random-lines ($acc $step $table $n $seed)
+  [?let [= $rows [$cumulative $table]]
+    [?reduce [$line-starts $n] [using [?fn ($state $at)
+      [?let [= $line [?reduce [$range 1 [$min 60 [- $n $at]]] [using [?fn ($line $_)
+                       [?let [= $s [% [+ [* $line.seed 3877] 29573] $im]] [= $r [/ [cast $s :float] [cast $im :float]]]
+                         {seed: $s,
+                          text: [$concat $line.text [$first [?for [in ($p, $letter) $rows] [where [> $p $r]] [take 1] [yield $letter]]]]}]]]
+                     [init {seed: $state.seed, text: ''}]]]
+        {acc: [$step $state.acc [$concat $line.text "\n"]], seed: $line.seed}]]]
+      [init {acc: $acc, seed: $seed}]]]]
+
+[; fasta's output for N, line by line (each with its newline), folded into INIT by STEP ]
+[?def fold-lines ($n $step $init)
+  [?let [= $one [$repeat-lines [$step $init ">ONE Homo sapiens alu\n"] $step [* 2 $n]]]
+        [= $two [$random-lines [$step $one ">TWO IUB ambiguity codes\n"] $step $iub [* 3 $n] 42]]
+        [= $three [$random-lines [$step $two.acc ">THREE Homo sapiens frequency\n"] $step $homo-sapiens [* 5 $n] $two.seed]]
+    $three.acc]]
+
+[?def main scope=public ($n)
+  [$fold-lines $n [?fn ($text $line) [$concat $text $line]] '']]
+
+[; writes fasta's output for N to PATH a line at a time ]
+[?def write scope=public impure ($path $n)
+  [?let [= $out [$io:open $path "w"]]
+    [?do [$fold-lines $n [?fn ($_ $line) [$io:write-string $out $line]] null]
+         [$io:close $out]]]]

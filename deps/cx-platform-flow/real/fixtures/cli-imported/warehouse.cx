@@ -1,0 +1,2 @@
+[?def unpack scope=public impure [effects [write]] ($line='') [unpacked line=[$string $line]]]
+[?def pack scope=public impure [effects [write]] [compensates unpack] ($line='') [packed line=[$string $line]]]

@@ -1,0 +1,67 @@
+[; reference/connectors/order-pipeline/deploy/production.cx — THE PRODUCTION
+   DEPLOYMENT of the same three packages (connector.md §4.6, §3.18.6;
+   deployment-topology.md §2.1, §3; RULED: 1466-a, 1430-f, 1430-e).
+
+   It differs from deploy/sandbox.cx in exactly the facts §4.6 says are
+   deployment facts — a different WHERE per gateway, a different handle per
+   tenant, a longer retry envelope, larger budgets — and in ONE carrier: the
+   order-events gateway binds a SERVED fabric instead of the embedded one,
+   and the NATS bridge (`tooling/cxfabric/nats-bridge.cx` in cx-platform-
+   fabric, run beside `fabric.service.cx`) is the integration edge that
+   carries the order subject to and from a non-CX broker. The bridge's own
+   configuration is deploy/nats-bridge.config.cx beside this one, in the shape its sample
+   (`nats-bridge.config.cx`) spells: an IN-route landing the legacy subject
+   on the `orders` stream, and an OUT-route publishing the stream's events to
+   `cx.orders` under their own group, committed only after the server's
+   `PONG` (fabric.md §14, §18) — which is what `ack=on-process` declares on
+   the gateway (§3.18, "the kit declares what the bridge hand-codes").
+
+   DECLARED, NEVER BOOTED (README §2.3, §5.6). Nothing here is dialed by the
+   graded scenario: every host is a reserved `.example.test` name, a NATS
+   server is not an in-tree mock, and the bus gateway of THIS document would
+   dial at `open`. Whether the reference scenario must exercise the bridge
+   itself is the owner's decision (design document flag 7); the scenario
+   reads this document and states what it binds, and opens none of it.
+   Credentials ride handles and environment variables, never this file
+   (I-5): the bridge's `seed-env=` and `token-env=` name variables. ]
+[deployment name=order-pipeline-production
+ [runtime
+  [journal url='file://./var/production/acts' stream=acts]
+  [secrets
+   [provider name=crm kind=sealed path='./var/crm-production.sealed' key-from='env:CX_PRODUCTION_MASTER_KEY']
+   [provider name=orders kind=sealed path='./var/orders-production.sealed' key-from='env:CX_PRODUCTION_MASTER_KEY']]
+  [authz tenant=order-pipeline-production
+   [delegation d-production-crm [tenant order-pipeline-production] [from [principal pipeline-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:crm/production'] [assurance :t1] [signature s]]
+   [delegation d-production-orders [tenant order-pipeline-production] [from [principal pipeline-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:orders/production'] [assurance :t1] [signature s]]]
+  [connectors
+   [auth-provider name=crm-oauth scheme=client-credentials token-url='https://crm.example.test/oauth/token'
+     doc='the CRM machine grant crm-rest names (connector.md §2.5a)']
+   [connector feature=crm-rest
+     [gateway name=crm-api base-url='https://crm.example.test'
+       [retry max=6 delay=500ms backoff=exponential jitter=decorrelated]
+       [timeout per-attempt=20s]
+       [budget max=6000 per=1m]]
+     [gateway name=crm-events base-url='https://events.example.test']
+     [tenant name=tenant-north
+       [credential gateway=crm-api handle='handle:crm/production/north-client' client-id='crm-north']
+       [credential gateway=crm-events handle='handle:crm/production/north-bearer']
+       [budget gateway=crm-api max=1200 per=1m]]]
+   [connector feature=orders-db
+     [gateway name=order-store schema=main
+       [retry max=6 delay=500ms backoff=exponential jitter=decorrelated]
+       [timeout per-attempt=20s]
+       [budget max=6000 per=1m]]
+     [tenant name=tenant-north
+       [credential gateway=order-store handle='handle:orders/production/store']
+       [budget gateway=order-store max=1200 per=1m]]]
+   [connector feature=order-events
+     [gateway name=order-events fabric='xsp://fabric.example.test:8450' stream=orders
+       [retry max=6 delay=500ms backoff=exponential jitter=decorrelated]
+       [timeout per-attempt=20s]
+       [budget max=6000 per=1m]]
+     [tenant name=tenant-north
+       [budget gateway=order-events max=1200 per=1m]]]]]]

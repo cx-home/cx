@@ -1,0 +1,6 @@
+[; run.cx — the program as the game runs it: `cx run.cx 0 < input` prints reverse-complement's output for the
+   fasta output on stdin, a sequence at a time (the ledger times this; the graded case calls main directly) ]
+[?lib './reverse-complement.cx' as=s]
+[?lib 'cx-stdlib/env' as=env]
+[?do [$s:write "/dev/stdin" "/dev/stdout" 1048576]
+     [$env:exit 0]]

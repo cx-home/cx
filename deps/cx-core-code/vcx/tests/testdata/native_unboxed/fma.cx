@@ -1,0 +1,28 @@
+[; fma.cx — the multiply-then-add shapes cx defines as ONE fused operation (RULING FMA-1 (a),
+   cx-private#2051 LEVER 4): a product written as an operand of + or - is one correctly rounded
+   fma(a, b, c) in every tier. 0.1 * 10.0 rounds to exactly 1.0 on its own, so each answer below
+   is the last bit the separate rounding loses (5.551115123125783e-17 = 2^-54) or 0 where cx
+   does not fuse: a product bound by [?let] is its own rounding. ]
+
+[; a*b + c, the product first ]
+[?def f ($a $b $c) [+ [* $a $b] $c]]
+[; a product bound to a name is NOT fused: the add reads a rounded value ]
+[?def g ($a $b $c) [?let [= $p [* $a $b]] [+ $p $c]]]
+[; c - a*b, the product second ]
+[?def h ($a $b $c) [- $c [* $a $b]]]
+[; a three-factor product: the last multiply fuses, the prefix rounds ]
+[?def k ($a $b $c) [+ [* $a 1.0e0 $b] $c]]
+[; two products: the later one fuses into the earlier one's rounded value ]
+[?def t ($a $b) [- [* $a $b] [* $a $b]]]
+[; an int factor is widened: still a float product ]
+[?def m ($a $c) [+ [* $a 10] $c]]
+[; the fold of + starts from its first operand: IEEE's signed zero survives ]
+[?def z () [+ -0.0e0 -0.0e0]]
+
+[?def main scope=public ($n)
+  [?loop [= $i 0] [= $acc 0.0e0]
+    [?if [= $i $n]
+      [then [?let [= $vf [$f 0.1e0 10.0e0 -1.0e0]] [= $vg [$g 0.1e0 10.0e0 -1.0e0]] [= $vh [$h 0.1e0 10.0e0 1.0e0]]
+                  [= $vk [$k 0.1e0 10.0e0 -1.0e0]] [= $vt [$t 0.1e0 10.0e0]] [= $vm [$m 0.1e0 -1.0e0]] [= $vz [$z]]
+              [break [?str "({$vf}, {$vg}, {$vh}, {$vk}, {$vt}, {$vm}, {$vz}, {$acc})\n"]]]]
+      [else [continue [+ $i 1] [+ $acc [$f 0.1e0 10.0e0 -1.0e0]]]]]]]

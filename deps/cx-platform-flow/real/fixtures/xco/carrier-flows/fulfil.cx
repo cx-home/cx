@@ -1,0 +1,3 @@
+[flow name="fulfil"
+  [args [order::string]]
+  [step name="pack" pivot=true [do 'ship/pack' [order $args/order]]]]

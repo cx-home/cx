@@ -1,0 +1,7 @@
+[; run.cx — the program as the game runs it: `cx run.cx 0 < input` prints regex-redux's output for the
+   fasta output on stdin (the ledger times this; the graded case calls main directly) ]
+[?lib './regex-redux.cx' as=s]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?do [$io:write-file "/dev/stdout" [$s:main [$io:read-file "/dev/stdin"]]]
+     [$env:exit 0]]

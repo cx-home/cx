@@ -1,0 +1,131 @@
+[; real/migration_measure_accept.cx — an owner ruling takes a confirmed regression as the new
+   baseline (flow.md §4.32.7, cx-platform-flow#38: cx-platform-reference's saas-sync under ruling
+   DUR-31). In a fresh project, `orders/measure.cx` prints one row whose time is 1.00 s when the cx
+   it measures (its $CX) is the previous pin's and 2.00 s otherwise: the cx under test (CX_BIN) is
+   twice as slow as the previous pin, side by side. The previous pin's cx is `prev/cx`, a wrapper
+   whose --version names the planted pin b0b0b0b0b and which runs CX_BIN for everything else.
+     1  measure-check at the planted pin (CX = prev/cx) records it: one [pin], orders at 1.00 s
+     2  at CX_BIN's pin, no accept: the row is a REGRESSION side by side, exit 1, nothing recorded
+     3  an accept, but the previous cx's run of the row fails: the row is unmeasured side by side,
+        still a REGRESSION, exit 1, nothing recorded — a ruling never takes an unmeasured row
+     4  a malformed accept (dur31:orders), and one naming a project the run does not measure
+        (DUR-31:nope): each refuses the run, exit 2, before anything is measured
+     5  --accept=DUR-31:orders: the row is ACCEPTED (DUR-31), exit 0, and measure.cxd's newest
+        [pin] is CX_BIN's, orders recorded with accepted='DUR-31' at 2.00 s
+     6  the next pin (CX = next/cx, --version c1c1c1c1c) is judged against the accepted figures:
+        2.00 s against 2.00 s, exit 0, recorded with no accepted=
+   Run from the repository root (make real):  CX_BIN=<cx> cx --allow-all real/migration_measure_accept.cx ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/path' as=path]
+
+[?def case impure ($tag $ok $line)
+  [?let [= $s [$r:say [?str "  {[?if $ok [then 'ok  '] [else 'FAIL']]} {$tag}: {$line}"]]]
+    $ok]]
+
+[?def write impure ($root $rel $text)
+  [?let [= $p [$path:join $root $rel]]
+        [= $d [$io:make-dirs [$path:dirname $p]]]
+    [$io:write-file $p $text]]]
+
+[; a cx at DIR/cx (and DIR/cx-columnar) whose --version is 'cx test+SHA' and which runs REAL
+   (REAL-columnar) for every other call ]
+[?def wrapper impure ($root $dir $sha $real)
+  [?let [= $col [$path:join [$path:dirname $real] 'cx-columnar']]
+        [= $w1 [$write $root [?str "{$dir}/cx"] [?str "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'cx test+{$sha}'; exit 0; fi\nexec '{$real}' \"$@\"\n"]]]
+        [= $w2 [$write $root [?str "{$dir}/cx-columnar"] [?str "#!/bin/sh\nif [ \"$1\" = --version ]; then echo 'cx test+{$sha}'; exit 0; fi\nexec '{$col}' \"$@\"\n"]]]
+        [= $m [$r:run ('chmod', '755', [$path:join $root $dir 'cx'], [$path:join $root $dir 'cx-columnar']) {}]]
+    [$path:join $root $dir 'cx']]]
+
+[; the project: orders/measure.cx, 1.00 s under the previous pin's cx, 2.00 s under any other, and
+   failing under the previous pin's cx while ../prev-fails exists ]
+[?def project impure ($root)
+  [?let [= $w1 [$write $root "orders/grants.cxd" "[grants [program name='measure.cx' allow='env read']]\n"]]
+        [= $w2 [$write $root "orders/measure.cx" "[?lib 'cx-stdlib/env' as=env]\n[?lib 'cx-stdlib/io' as=io]\n[?lib 'cx-stdlib/strings' as=str]\n[?const measure-size '3']\n[?let [= $prev [$str:ends-with [$env:var-or-default 'CX' ''] '/prev/cx']]\n      [= $no [?if [and $prev [$io:exists '../prev-fails']] [then [$env:exit 3]] [else null]]]\n  [measure ok=yes [row id=pipeline what='three records' unit=s better=lower time=[?if $prev [then '1.00'] [else '2.00']] rss-mb='1.00']]]\n"]]
+    [$write $root "measure.cxd" "[measure]\n"]]]
+
+[?def pin impure ($root $sha) [$write $root "pins.cxd" [$concat "[pins [cx repo=cx-private sha='" $sha "']]\n"]]]
+
+[; measure.cxd's [pin] rows, newest first: {sha, accepted (orders'), time (orders' pipeline)} ]
+[?def pins impure ($root)
+  [?to-sequence [?for [in $p [$cx:parse [$io:read-file [$path:join $root "measure.cxd"]]]//pin]
+                  [= $o [$first [?for [in $j $p//project] [where [= [$string $j@name] 'orders']] [yield $j]]]]
+                  [yield {sha: [$string $p@sha],
+                          accepted: [?if [and [$present $o] [$present $o@accepted]] [then [$string $o@accepted]] [else '']],
+                          time: [?if [$present $o] [then [$string [$first $o//row]@time]] [else '']]}]]]]
+
+[?def shown ($ps) [$str:join [?for [in $p $ps] [yield [?str "[pin sha={$p.sha} accepted='{$p.accepted}' time={$p.time}]"]]] " "]]
+
+[?def measure-check impure ($runner $root $cx $prev $extra)
+  [$r:run ([?splice ($runner, 'migration', 'measure-check')], [?splice $extra], '--allow-all')
+          {cwd: $root, env: [?if [= $prev ''] [then {CX: $cx}] [else {CX: $cx, PREV_CX: $prev}]]}]]
+
+[?def said ($o $s) [or [$str:contains $o@out $s] [$str:contains $o@err $s]]]
+
+[?let [= $cx [$env:var-or-default "CX_BIN" ""]]
+      [= $none [?if [= $cx ''] [then [$r:say "migration-measure-accept: CX_BIN is not set — the cx under test"]] [else null]]]
+      [= $v [$r:run ($cx, '--version') {}]]
+      [= $line [$first [$str:split-lines $v@out]]]
+      [= $at [$str:find $line "+"]]
+      [= $sha [?if [$present $at] [then [$str:slice $line [+ $at 1] [$str:length $line]]] [else '']]]
+      [= $root [$r:temp-dir 'measure-accept']]
+      [= $base 'b0b0b0b0b']
+      [= $prev [$wrapper $root 'prev' $base $cx]]
+      [= $next [$wrapper $root 'next' 'c1c1c1c1c' $cx]]
+      [= $p0 [$project $root]]
+      [; 1 the planted pin, measured by the previous pin's cx ]
+      [= $q1 [$pin $root $base]]
+      [= $m1 [$measure-check $cx $root $prev '' ()]]
+      [= $ps1 [$pins $root]]
+      [= $c1 [$case '1 the previous pin is recorded at 1.00 s'
+               [and [= $m1@exit 0] [= [$count $ps1] 1] [= [$first $ps1].sha $base] [= [$first $ps1].time '1.00']]
+               [?str "exit {$m1@exit}, measure.cxd {[$shown $ps1]}"]]]
+      [; 2 this pin, twice as slow side by side, no accept ]
+      [= $q2 [$pin $root $sha]]
+      [= $m2 [$measure-check $cx $root $cx $prev ()]]
+      [= $ps2 [$pins $root]]
+      [= $c2 [$case '2 a confirmed regression with no accept fails and records nothing'
+               [and [= $m2@exit 1] [$said $m2 "REGRESSION orders pipeline"] [$said $m2 "side by side: prev b0b0b0b0b"] [= [$count $ps2] 1]]
+               [?str "exit {$m2@exit}, measure.cxd {[$shown $ps2]}; {[$str:trim $m2@out]}"]]]
+      [; 3 an accept, the previous cx's run failing: unmeasured side by side ]
+      [= $f3 [$write $root "prev-fails" "x\n"]]
+      [= $m3 [$measure-check $cx $root $cx $prev ('--accept=DUR-31:orders',)]]
+      [= $rm3 [$io:remove [$path:join $root "prev-fails"]]]
+      [= $ps3 [$pins $root]]
+      [= $c3 [$case '3 an accept never takes a row the side-by-side run could not measure'
+               [and [= $m3@exit 1] [$said $m3 "REGRESSION orders pipeline"] [$said $m3 "not measured: prev:"] [not [$said $m3 "ACCEPTED"]] [= [$count $ps3] 1]]
+               [?str "exit {$m3@exit}, measure.cxd {[$shown $ps3]}; {[$str:trim $m3@out]}"]]]
+      [; 4 malformed and stray accepts refuse the run before it measures ]
+      [= $m4a [$measure-check $cx $root $cx $prev ('--accept=dur31:orders',)]]
+      [= $m4b [$measure-check $cx $root $cx $prev ('--accept=DUR-31:nope',)]]
+      [= $ps4 [$pins $root]]
+      [= $c4 [$case '4 a malformed accept, or one naming a project not measured, refuses the run'
+               [and [= $m4a@exit 2] [$said $m4a "--accept=dur31:orders: an accept is --accept=RULING:PROJECT"]
+                    [= $m4b@exit 2] [$said $m4b "--accept names nope, not a project this run measures"]
+                    [not [$said $m4a "run 1 of"]] [not [$said $m4b "run 1 of"]] [= [$count $ps4] 1]]
+               [?str "exits {$m4a@exit} and {$m4b@exit}; {[$str:trim $m4a@out]} | {[$str:trim $m4b@out]}"]]]
+      [; 5 the ruling takes the confirmed regression ]
+      [= $m5 [$measure-check $cx $root $cx $prev ('--accept=DUR-31:orders',)]]
+      [= $ps5 [$pins $root]]
+      [= $c5 [$case '5 the ruling takes it: ACCEPTED, recorded with accepted=DUR-31'
+               [and [= $m5@exit 0] [$said $m5 "ACCEPTED (DUR-31) orders pipeline"] [$said $m5 "taken as the new baseline under the owner's ruling DUR-31"]
+                    [$said $m5 "1 row(s) worse taken under DUR-31"]
+                    [= [$count $ps5] 2] [= [$first $ps5].sha $sha] [= [$first $ps5].accepted 'DUR-31'] [= [$first $ps5].time '2.00']
+                    [= [$nth $ps5 2].sha $base]]
+               [?str "exit {$m5@exit}, measure.cxd {[$shown $ps5]}; {[$str:trim $m5@out]}"]]]
+      [; 6 the next pin is judged against the accepted figures ]
+      [= $q6 [$pin $root 'c1c1c1c1c']]
+      [= $m6 [$measure-check $cx $root $next '' ()]]
+      [= $ps6 [$pins $root]]
+      [= $c6 [$case '6 the next pin is judged against the accepted baseline'
+               [and [= $m6@exit 0] [not [$said $m6 "REGRESSION"]] [$said $m6 "orders pipeline: time 2.00 → 2.00 s"]
+                    [= [$count $ps6] 3] [= [$first $ps6].sha 'c1c1c1c1c'] [= [$first $ps6].accepted ''] [= [$nth $ps6 2].accepted 'DUR-31']]
+               [?str "exit {$m6@exit}, measure.cxd {[$shown $ps6]}; {[$str:trim $m6@out]}"]]]
+      [= $rm [$io:remove-tree $root]]
+      [= $all ($c1, $c2, $c3, $c4, $c5, $c6)]
+      [= $failed [$count [?for [in $c $all] [where [not $c]] [yield $c]]]]
+      [= $s [$r:say [?if [= $failed 0] [then 'migration-measure-accept OK — 6 case(s)'] [else [?str "migration-measure-accept FAILED: {$failed} of {[$count $all]} case(s)"]]]]]
+  [$env:exit [?if [> $failed 0] [then 1] [else 0]]]]

@@ -714,7 +714,64 @@
          JSON is the human-readable view. The same logical table moves
          through all four; identity stays at CXCol."""]]
 
-  [child id=see-also n=5.10 title='See also'
+  [child id=pivots-playground n=5.10 title='cx pivots in the playground — the dataset box'
+    [intro
+      """cx pivots is the column work of a dataframe library — group,
+         sum, filter, order — written as one `[?for]` over a list of records.
+         The playground's dataset box gives that query a table to run on:
+         pick one of three sample tables (a TPC-H lineitem sample, a TPC-H
+         orders sample, a small people table) or paste a CSV of your own,
+         and the program reads it as `$data`."""]
+    [body
+      """The box reads the CSV's header line and types each column off
+         its cells: a column of integers is `:int`, a column of numbers
+         with a decimal point is `:decimal` (its digits kept, so a money
+         sum is exact), anything else is text. The result opens on the
+         **Table** tab — the rows as `[$table:print]` writes them, numbers
+         right-aligned — with the raw cx value one tab over. With no
+         dataset chosen `$data` is unbound, and a program that names it
+         answers the engine's own unbound-name error as a value. A pasted
+         CSV is limited in size (the box shows the limit); a bad one shows
+         the reader's error with its row. A share link carries a sample
+         table by its name, never a pasted CSV."""]
+    [body
+      """Natively the same table is two lines before the program — the
+         lines the page itself writes. This is the people sample grouped by
+         department, replayed against this guide's `cx` when the page was
+         built:"""]
+    [fixture id=pivots-data-people-by-dept]
+    [body
+      """In the playground, choose **people** in the dataset box and the
+         program is the `[?for]` alone; the Table tab shows
+
+         ```
+         dept         people   payroll  oldest
+         engineering       5  39050.50      50
+         operations        3  17500.50      48
+         research          4  32151.00      60
+         ```"""]
+
+    [child id=pivots-write-out n=5.10.1 title='Writing a result out — a CSV file and a terminal table'
+      [body
+        """A cx pivots result is a list of records, and two calls take it
+           out of the program. `[$csv:write rows path]` writes it to a CSV
+           file in one call: the columns are the union of the row keys in
+           first-seen order (or the `{columns: (…)}` you list), the cells
+           quoted as the reader reads them, so `[$csv:rows]` of the file
+           gives the rows back — text for text, a decimal keeping its
+           digits. It is a write effect: it needs the write grant, and a
+           path that cannot be opened is an error that names it."""]
+      [fixture id=csv-256-write-round-trips-through-rows]
+      [body
+        """`[$table:print rows]` writes the same rows to the terminal as
+           aligned columns under a header line, and `[$table:render rows]`
+           answers that text as a value: numbers right-aligned, text
+           left-aligned, a null or a missing key an empty cell, and
+           `{limit: n}` to cut a long result with a `... n more rows` line.
+           TPC-H q01 in the core repository prints its answer this way."""]
+      [fixture id=table-256-render-mixed-kinds-and-nulls]]]
+
+  [child id=see-also n=5.11 title='See also'
     [list
       [item """[[identity]] — canonical bytes + SHA-256. CXCol identity
               rests on the same primitive over canonical bytes; the rule

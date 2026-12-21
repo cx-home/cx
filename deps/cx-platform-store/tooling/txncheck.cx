@@ -1,0 +1,115 @@
+# tooling/txncheck.cx — the transaction checker of distributed_store.md §5.3
+# property 4 (cx-platform-store#18 window 9): a history of transactions over
+# append-only streams has no G0, G1 or G2 anomaly (Adya's anomalies, checked
+# as Elle checks its list-append workload).
+#
+#   cx --data=HISTORY tooling/txncheck.cx
+#     -> [txncheck ok=true txns=N streams=M edges=E]
+#     -> [txncheck ok=false txns=N streams=M edges=E [anomaly kind= what=]…]
+#
+# A history is one element of transactions, in any order:
+#   [txn id= status=ok|fail|info      a transaction; ok committed, fail did
+#     [r stream= vals="v1 v2 …"]      not, info unknown (its answer was lost)
+#     [a stream= val=]…]              a read: the stream's appends it saw, in
+#                                     order; an append of a value unique to
+#                                     its stream
+# A final read of every stream (a transaction with reads only, status ok)
+# names each stream's whole order.
+#
+# Each stream's appends form one order, the longest read of it (the
+# witness); every read is a prefix of it. Between the transactions that
+# committed (ok, or info whose append the witness holds):
+#   ww  the writer of a stream's i-th value precedes the writer of its
+#       (i+1)-th;
+#   wr  the writer of the last value a read saw precedes the reader;
+#   rw  a reader precedes the writer of the first value it did not see.
+# A cycle of ww edges is G0, of ww and wr edges G1c, with an rw edge G2. A
+# read of a value a failed transaction appended is G1a. A cycle is found by
+# peeling every transaction no remaining edge reaches; what never peels lies
+# on a cycle.
+
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def toks scope=private pure ($s)
+  [?if [= [$string $s] ""] [then ()] [else [$strings:split [$string $s] " "]]]]
+
+[?def has scope=private pure ($xs $x) [$present [$position $xs $x]]]
+
+[?def bad scope=private pure ($kind $what) [anomaly kind=$kind what=$what]]
+
+# the witness of a stream: its longest read
+[?def witness scope=private pure ($reads)
+  [?reduce $reads
+    [using [?fn ($w $r) [?if [> [$count [$toks $r/@vals]] [$count $w]] [then [$toks $r/@vals]] [else $w]]]]
+    [init ()]]]
+
+# every read is a prefix of its stream's witness
+[?def check-prefix scope=private pure ($s $w $reads)
+  [?for [in $r $reads]
+        [= $rt [$toks $r/@vals]]
+        [where [or [> [$count $rt] [$count $w]]
+                   [> [$count [?for [in $i [?if [> [$count $rt] 0] [then [$range 1 [$count $rt]]] [else ()]]]
+                                    [where [not [= [$nth $rt $i] [$nth $w $i]]]] [yield 1]]] 0]]]
+        [yield [$bad "incompatible-order" [$concat "a read of " $s " by " [$string $r/@txn] " is not a prefix of its order: " [$string $r/@vals]]]]]]
+
+# the transaction that appended `v` to stream `s`, or ""
+[?def writer scope=private pure ($ws $s $v)
+  [?reduce $ws [using [?fn ($acc $x) [?if [and [= $x/@stream $s] [= $x/@val $v]] [then [$string $x/@txn]] [else $acc]]]] [init ""]]]
+
+[?def edges-of scope=private pure ($s $w $reads $ws)
+  [?concat
+    [?for [in $i [?if [> [$count $w] 1] [then [$range 1 [- [$count $w] 1]]] [else ()]]]
+          [= $a [$writer $ws $s [$nth $w $i]]]
+          [= $b [$writer $ws $s [$nth $w [+ $i 1]]]]
+          [where [and [not [= $a ""]] [not [= $b ""]] [not [= $a $b]]]]
+          [yield [e from=$a to=$b kind=ww]]]
+    [?for [in $r $reads]
+          [= $rt [$toks $r/@vals]]
+          [= $n [$count $rt]]
+          [= $last [?if [> $n 0] [then [$writer $ws $s [$nth $rt $n]]] [else ""]]]
+          [where [and [not [= $last ""]] [not [= $last [$string $r/@txn]]]]]
+          [yield [e from=$last to=[$string $r/@txn] kind=wr]]]
+    [?for [in $r $reads]
+          [= $n [$count [$toks $r/@vals]]]
+          [where [< $n [$count $w]]]
+          [= $next [$writer $ws $s [$nth $w [+ $n 1]]]]
+          [where [and [not [= $next ""]] [not [= $next [$string $r/@txn]]]]]
+          [yield [e from=[$string $r/@txn] to=$next kind=rw]]]]]
+
+# peel the transactions no remaining edge reaches, and those that reach no
+# remaining one; what is left lies on cycles
+[?def peel scope=private pure ($nodes $edges)
+  [?let [= $live [?for [in $e $edges] [where [and [$has $nodes $e/@from] [$has $nodes $e/@to]]] [yield $e]]]
+        [= $reached [$distinct [?for [in $e $live] [yield [$string $e/@to]]]]]
+        [= $reaching [$distinct [?for [in $e $live] [yield [$string $e/@from]]]]]
+        [= $rest [?for [in $n $nodes] [where [and [$has $reached $n] [$has $reaching $n]]] [yield $n]]]
+    [?if [= [$count $rest] [$count $nodes]] [then $nodes] [else [$peel $rest $edges]]]]]
+
+[?def kinds scope=private pure ($edges $ks)
+  [?for [in $e $edges] [where [$has $ks [$string $e/@kind]]] [yield $e]]]
+
+[?let [= $txns [?for [in $t //history/txn] [yield $t]]]
+      [= $reads [?for [in $t $txns] [in $r $t/r] [yield [r txn=[$string $t/@id] stream=[$string $r/@stream] vals=[$string $r/@vals]]]]]
+      [= $ws [?for [in $t $txns] [in $a $t/a] [yield [w txn=[$string $t/@id] status=[$string $t/@status] stream=[$string $a/@stream] val=[$string $a/@val]]]]]
+      [= $streams [$distinct [?concat [?for [in $r $reads] [yield [$string $r/@stream]]] [?for [in $x $ws] [yield [$string $x/@stream]]]]]]
+      [= $failed [?for [in $x $ws] [where [= $x/@status "fail"]] [yield $x]]]
+      [= $kept [?for [in $x $ws] [where [not [= $x/@status "fail"]]] [yield $x]]]
+      [= $prefix [?for [in $s $streams]
+                       [= $sr [?for [in $r $reads] [where [= $r/@stream $s]] [yield $r]]]
+                       [in $v [$check-prefix $s [$witness $sr] $sr]] [yield $v]]]
+      [= $g1a [?for [in $r $reads] [in $v [$toks $r/@vals]]
+                    [where [> [$count [?for [in $x $failed] [where [and [= $x/@stream $r/@stream] [= $x/@val $v]]] [yield 1]]] 0]]
+                    [yield [$bad "G1a" [$concat [$string $r/@txn] " read " $v " of " [$string $r/@stream] ", appended by a transaction that failed"]]]]]
+      [= $edges [?for [in $s $streams]
+                      [= $sr [?for [in $r $reads] [where [= $r/@stream $s]] [yield $r]]]
+                      [in $e [$edges-of $s [$witness $sr] $sr $kept]] [yield $e]]]
+      [= $ids [$distinct [?for [in $t $txns] [where [not [= $t/@status "fail"]]] [yield [$string $t/@id]]]]]
+      [= $c0 [$peel $ids [$kinds $edges ("ww")]]]
+      [= $c1 [$peel $ids [$kinds $edges ("ww", "wr")]]]
+      [= $c2 [$peel $ids $edges]]
+      [= $cyc [?if [> [$count $c0] 0] [then ([$bad "G0" [$concat "a cycle of write dependencies through " [$strings:join $c0 " "]]])]
+               [else [?if [> [$count $c1] 0] [then ([$bad "G1c" [$concat "a cycle of write and read dependencies through " [$strings:join $c1 " "]]])]
+               [else [?if [> [$count $c2] 0] [then ([$bad "G2" [$concat "a cycle with an anti-dependency through " [$strings:join $c2 " "]]])]
+               [else ()]]]]]]]
+      [= $vs [?concat $prefix $g1a $cyc]]
+  [txncheck ok=[= [$count $vs] 0] txns=[$count $txns] streams=[$count $streams] edges=[$count $edges] [?splice $vs]]]

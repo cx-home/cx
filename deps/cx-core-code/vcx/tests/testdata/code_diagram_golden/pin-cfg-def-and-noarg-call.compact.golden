@@ -1,0 +1,15 @@
+flowchart TD
+  subgraph helper
+    d1_helpers[/"def helper"/]
+    d1_helpere([exit])
+    d1_helperb1["1"]
+  d1_helpers --> d1_helperb1
+  d1_helperb1 --> d1_helpere
+  end
+  subgraph main
+    d2_mains[/"def main"/]
+    d2_maine([exit])
+    d2_mainb1["[helper]"]
+  d2_mains --> d2_mainb1
+  d2_mainb1 --> d2_maine
+  end

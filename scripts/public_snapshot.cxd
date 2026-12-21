@@ -1,0 +1,197 @@
+# scripts/public_snapshot.cxd — the rows scripts/public_snapshot.cx reads
+# (https://github.com/cx-home/cx-private/issues/2131). Read relative to the
+# invoking checkout (the release's own tree), never the snapshot it builds.
+#
+#   [remote url= name=]   the public repository the snapshot goes to.
+#   [carry repo=]         a pinned repository (deps.cxd) the snapshot carries
+#                         under deps/<repo>/ at its pin, as tracked files.
+#   [omit repo= why=]     a pinned repository the snapshot does not carry:
+#                         deps/SNAPSHOT.cxd names it in an [omitted] row with
+#                         this why. A pin named by neither row refuses.
+#   [scrub find= to= why=]
+#                         one rewrite of the published copy (RULING
+#                         PUBLISH-2131 (b), 12-06: no box name and no home
+#                         path). `find` is a Perl regular expression, matched
+#                         case-insensitively; `to` is its replacement ($1 is
+#                         the first group). The rules run in this order, as
+#                         one `perl -pi` over every text file that matches any
+#                         of them, and the snapshot is refused if any `find`
+#                         still matches after (case-insensitively). Each
+#                         deps/<repo> the rewrite touches is re-recorded in
+#                         deps/SNAPSHOT.cxd as tree=<rewritten> orig-tree=<the
+#                         pin's tree> scrubbed=yes. A tracked PATH a rule
+#                         matches is renamed by the same rules, so a file
+#                         and the text that names it move together. Each
+#                         `find` is written so
+#                         that it does not match its own text (de[v], pb[m]1):
+#                         this table is in the published copy too, and must
+#                         read the same there.
+#   [residue find= why=]  what the published copy must not hold after the
+#                         scrub, in any text file or any path, matched
+#                         case-insensitively: its own patterns, written
+#                         wider than the [scrub] rows, so a form a scrub
+#                         row does not see refuses the snapshot instead of
+#                         passing a count taken with the same row. No
+#                         [residue] row refuses too.
+#   [licence file= also= why=]
+#                         the licence of the published copy (RULING (OPERATOR)
+#                         OPEN-SOURCE-1, 12-06: all of cx, the platform
+#                         included, is Apache 2.0 and the copy says so in
+#                         every component). `file` is the root licence of the
+#                         release tree; `also` the other names a component's
+#                         own licence file may have (matched case-insensitively,
+#                         in the component's top directory). A carried
+#                         deps/<repo>/ with no such file gets `file`, the
+#                         root's text byte for byte, in the COPY only (the
+#                         component's repository is not touched); one whose
+#                         licence file differs from the root's text refuses the
+#                         snapshot, naming the component and the file; one
+#                         whose text is the root's passes untouched. A
+#                         component the licence step writes into is
+#                         re-recorded in deps/SNAPSHOT.cxd as tree=<the copy's>
+#                         orig-tree=<the pin's tree> licence=root. No
+#                         [licence] row refuses.
+#   [allow fingerprint= why=]
+#                         a secret-scan fingerprint the snapshot may carry
+#                         under deps/, with the reason it is not a secret.
+#                         A hit outside deps/, a shape other than a
+#                         private-key block, or a fingerprint not listed here
+#                         refuses the snapshot. Fingerprints are
+#                         scripts/secrets_scan.cx's (the matched text, or the
+#                         whole file for a private-key block).
+[public-snapshot
+  [remote url='https://github.com/cx-home/cx.git' name='cx-home/cx']
+
+  [; the carried set: the 18 repositories the build needs (RULING
+     (DISPATCHER) GO-PUBLISH-2131, 12-06) and the source of the four
+     bindings (RULING (OPERATOR) BINDINGS-YES, 12-06 15:40: the operator
+     answered yes; the binding repositories themselves stay private).
+     A repository joins by moving its row from
+     [omit] to [carry]; a pinned repository named by neither refuses.]
+  [carry repo=cx-core-code]
+  [carry repo=cx-core-data]
+  [carry repo=cx-tooling]
+  [carry repo=cx-platform-agent]
+  [carry repo=cx-platform-ux]
+  [carry repo=cx-platform-shell]
+  [carry repo=cx-platform-sso]
+  [carry repo=cx-platform-flow]
+  [carry repo=cx-platform-db]
+  [carry repo=cx-platform-net]
+  [carry repo=cx-platform-mail]
+  [carry repo=cx-platform-store]
+  [carry repo=cx-platform-identity]
+  [carry repo=cx-platform-connector]
+  [carry repo=cx-platform-secrets]
+  [carry repo=cx-platform-fabric]
+  [carry repo=cx-platform-xsp]
+  [carry repo=cx-platform-xap]
+  [carry repo=cx-binding-python]
+  [carry repo=cx-binding-go]
+  [carry repo=cx-binding-rust]
+  [carry repo=cx-binding-v]
+  [omit repo=cx-registry why='not a build input; not published with this release']
+  [omit repo=cx-decisions why='not a build input; not published with this release']
+
+  [scrub find='/User[s]/(de[v][0-9]+|pbde[v][0-9]+|ep)(?![A-Za-z0-9])' to='/home/build' why='a build box home path']
+  [scrub find='ardec-de[v](\w*)' to='box-d$1' why='a build box name']
+  [scrub find='(?<![A-Za-z0-9])pb[m]1(?![A-Za-z0-9])' to='box-p' why='a build box name; bounded by anything but a letter or digit, so run_<name>_x.tsv is rewritten (\b does not see an underscore)']
+  [scrub find='(?<![A-Za-z0-9])de[v]([123])(?![A-Za-z0-9])' to='box-$1' why='a build box name; the same bound']
+  [scrub find='pbde[v]([0-9]*)' to='box-user$1' why='a build box account outside a home path (comments in cx-platform-flow 44 name one as a principal); after the home-path row, unbounded like its [residue] row']
+
+  [licence file='LICENSE' also='LICENCE LICENSE.md LICENSE.txt LICENCE.md LICENCE.txt COPYING COPYING.md COPYING.txt'
+    why='RULING (OPERATOR) OPEN-SOURCE-1 (12-06 15:50): all of cx, the platform included, is published as Apache 2.0, and each deps/<component>/ of the public copy carries that text']
+
+  [residue find='pb[m]1' why='a build box name, anywhere']
+  [residue find='ardec-de[v]' why='a build box name, anywhere']
+  [residue find='pbde[v]' why='a build box account, anywhere']
+  [residue find='(?<![A-Za-z0-9])de[v][123](?![A-Za-z0-9])' why='a build box name standing alone']
+  [residue find='/User[s]/(de[v][0-9]|ep)(?![A-Za-z0-9])' why='a build box home path']
+
+  [; the 31 fingerprints classified for the v0.18 snapshot (issue 2131, the
+     09:30 and 12:10 reads; all test material): one row per fingerprint, the
+     file(s) it was read in. Added since: a00a54ff (the core pin with
+     cx-core-code#357, the 17:58 ET 12-06 read); 8a1a7c66 and ea2b83bf (the
+     TRAIN 468 head f470981a6, the 00:40 ET 12-09 read); 043c3190, 2a073931,
+     577d0b0c, ccb5c22a, d72672a7 (TRAIN 590 head d6c41dbb5, the 19:11 ET 12-20
+     snapdry read: test files consolidated or rewritten since 12-09).]
+  [allow fingerprint=043c31904470f6e2c9492fe0b8901c6c04ab09301c4dc2054655d47131e88758
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/tests/cli_umbrella_test.v)']
+  [allow fingerprint=05eda17917aa0d5bdc850af09d0014bbd85047d98546ba7a0cfe1a889c369133
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-platform-net/vcx/tests/http_remote_addr_test.v)']
+  [allow fingerprint=09a411ddcaed95b211469a4ad4c9f678f292b1d4f83ebd551b13526f65964026
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/code/http_tls_client_cert_test.v)']
+  [allow fingerprint=0fe029d1d6a4153c0cdb133f24f19e62fc1104fd3746d2c084be68715be4d513
+    why='holds only the header line of a key, to test the refusal (cx-platform-net/conformance/platform/sftp.cxd)']
+  [allow fingerprint=2a07393107687ea9159d264a00c8eabbbe8d3009cd4e013dfdfc741eb9dee95c
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/code/code_module_umbrella_test.v)']
+  [allow fingerprint=2a6ffd191f097ddeecfb2943bf291d0c498dce254629b859f94cc6f9ef286169
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-platform-store/vcx/store/store_pgwire_test.v)']
+  [allow fingerprint=2a712ed532f27f6eafe63fc17276a6ccbd91b6dff473828c132f1bb30aec878c
+    why='a conformance vector or doc example that must carry a test key to show the verb working (cx-core-code/conformance/stdlib/crypto.cxd)']
+  [allow fingerprint=2eb6ee733dd9e004b25e282924f2fc388159a154c44e690a66866ebad7c0b560
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-platform-net/vcx/tests/http_h2_serve_test.v)']
+  [allow fingerprint=2f406d850aab3b69534e83d2fd56ae8c5b7f5c0ba0ee0e07abb6e2f4539e272a
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/code/code_module_umbrella_test.v)']
+  [allow fingerprint=3a5df2d7800986171815f2572bc7ac6ced95e2183a1b83a563c25b01ef648d97
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/tests/cli_umbrella_test.v)']
+  [allow fingerprint=3ef5a96e951c5a17d13ed93dd8e97b9171555e230c7b6052a09b3ca29c88a466
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-platform-store/vcx/store/platform_store_core_umbrella_test.v)']
+  [allow fingerprint=47ce58c36e8f005ba68a12a713de0a8a3325ad30f7622c492c96df277411204a
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-platform-net/vcx/tests/http_h2_conformance_test.v)']
+  [allow fingerprint=4e3de2ab20bbb86470c8dbb378d7c4d83e6968e4f4883ae0497cce90fa9f0c9d
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/tests/cli_umbrella_test.v)']
+  [allow fingerprint=5550f12b7ab75b16fa5a45b95156534f3535d81809a7026a4aeea1dd29546f3b
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/tests/cx_lock_cli_test.v)']
+  [allow fingerprint=577d0b0c57cb11259395f6f837f4d87fdd4b3e1d2a6a57195e0bc0b05bf4f178
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/code/http_client_opts_test.v)']
+  [allow fingerprint=5d01534ee489a80577715228f77a1301e5cc43c7fc43879845f49ea9a96fe11c
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/tests/cli_umbrella_test.v)']
+  [allow fingerprint=6a57c579ecc9f2219770a4b1142331e6988f295061d368ea8ebed7bb295bed22
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-platform-store/vcx/store/store_fault_inject_test.v)']
+  [allow fingerprint=710ab5ea160ea78e0042ebf9d798f84444236e5a168cb6907d67adabf5fe5417
+    why='test material in a test file: a key made for the test, or a placeholder after the key header; the same two blocks as before (the lockh_key fixture, byte for byte, and the AAAA placeholder), the file around them moved with the core pin d3f5784bb (cx-core-code 358 tests) (cx-core-code/vcx/tests/cli_umbrella_test.v)']
+  [allow fingerprint=7ea7aa64b979273b42ccc88127111aba6e13a61aa87e38438afcb9dadf762198
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-platform-net/vcx/tests/http_client_tls_transport_test.v)']
+  [allow fingerprint=86e67b0f08ae0218d5efff4415e75d066d9e79cb625ab01eeef8b97916c1a59c
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/code/net_alpn_test.v)']
+  [allow fingerprint=8a1a7c668ccb2a212be4c76fdd0c4c833fb3e0a86198cf3bb0a257ac1c501b21
+    why='test material in a test file: a key made for the test; the co_key block is byte for byte the key of http_tls_client_cert_test.v / http_cut_body_test.v / cli_umbrella_test.v (cx-core-code#370 tests, core pin 03285ad16; the 00:40 ET 12-09 read) (cx-core-code/vcx/code/http_client_opts_test.v)']
+  [allow fingerprint=a00a54ff144d5eeba272820b4a0c5f1f3898d32438002e201aed400b3125bfdb
+    why='test material in a test file: the loopback TLS fixture key of http_tls_client_cert_test.v (self-signed CN=localhost, O=cx conformance), byte for byte, serving the cx lock fetch tests; read with the core pin that carries cx-core-code#357 (cx-core-code/vcx/tests/cx_lock_cli_test.v)']
+  [allow fingerprint=a463e24b584189998f556f1be9d8022756575497f60ed3ddbeede8d87b1bdccc
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-platform-store/vcx/store/platform_store_core_umbrella_test.v)']
+  [allow fingerprint=a54b64990b74df10595c8983562eda0fbc8f70d07cacfb3fda282451a659304a
+    why='a conformance vector or doc example that must carry a test key to show the verb working (cx-core-code/stdlib/crypto.cx)']
+  [allow fingerprint=b3d101a8c1bc8f577b78be722661465913a98234d8e060246f2084641c3ae4dc
+    why='a comment naming the PEM header; no key (cx-core-code/vcx/code/crypto_x509.v)']
+  [allow fingerprint=bbcfc9083060666c76160d62db6c6dac934886545bc03d0b0e76d0b597e694a1
+    why='a conformance vector or doc example that must carry a test key to show the verb working (cx-core-code/conformance/stdlib/saml.cxd)']
+  [allow fingerprint=bdd371911d54627f974af47f6ee6dfc6bb427e58e24d9ab302080986c09b48a3
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/code/http_cut_body_test.v)']
+  [allow fingerprint=ccb5c22a2224491085d7d9907664ab5ebaa5e689f7aca90f89a0c5918ce5b75c
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-platform-store/vcx/store/platform_store_core_umbrella_test.v)']
+  [allow fingerprint=d6f4555e1e04369f5446797cac83ce408324da08852b083e533e10129939ac66
+    why='holds only the header line of a key, to test the refusal (cx-platform-connector/conformance/platform/connector.cxd)']
+  [allow fingerprint=d72672a7cee5ef46921def86a9b97f2fa04f5445e8cbc0c93764197fa93cf05a
+    why='holds only the header line of a key, to test the refusal (cx-platform-connector/conformance/platform/connector.cxd)']
+  [allow fingerprint=dd019d90fdfdc6f74ffaca33c947be886539ad8d83247f72734246518b179c24
+    why='the OpenSSH key header as a constant marker; no key (cx-platform-store/vcx/store/store_remote_sftp_d_cx_sftp.v)']
+  [allow fingerprint=ddd618d103a07fc3a545e8d4090a76cc1878579d5765c576bd3ea83b227fc896
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-platform-xap/vcx/tests/xap_h2_serve_test.v)']
+  [allow fingerprint=e18ba1773bb6f9d013a0ce29bfcbaf1c4298f6089539e5167b28e458357eb203
+    why='the PEM writer of the sftp test server; a key generated for the test (cx-platform-net/vcx/cxnet/sftp_test_server_notd_wasm32_emcc.v)']
+  [allow fingerprint=e324ee55c4c250283024c8db7567e184f78b89f95677a595be4e0420da18957f
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-core-code/vcx/code/code_module_umbrella_test.v)']
+  [allow fingerprint=e859fd6cdc131d37dc15ce1d979f834d5587b46ddca52ea81be9c38a216d1405
+    why='test material in a test file: a key made for the test, or a placeholder after the key header (cx-platform-flow/real/fixtures/xco/tls-pair.cxd)']
+  [allow fingerprint=ea2b83bf840a701f59ca64dd92937fb4725ba0a0fc5a58fa1696692ae7660f3e
+    why='holds only the header line of a key, to test the refusal: the gateway private-key attribute of the sftp validate example (connector pin 32573c1; the 00:40 ET 12-09 read) (cx-platform-connector/conformance/platform/connector.cxd)']
+  [allow fingerprint=eb7c0deaab5f60c47e69a5034069aefa14656b131925add37b29f5b0f0cf52b8
+    why='a conformance vector or doc example that must carry a test key to show the verb working (cx-core-code/conformance/stdlib/oidc.cxd)']
+  [allow fingerprint=f098df15fa903f4752ba3df40906d95a3ae28e74d8a862e79144cc58536791a9
+    why='holds only the header line of a key, to test the refusal (cx-platform-net/stdlib/sftp.cx)']
+  [allow fingerprint=fa10b824390a6202354b5f6615502411d9d1a11f8d0db590b37125326315ad8c
+    why='the PEM writer of the sftp test server; a key generated for the test (cx-platform-net/vcx/cxnet/sftp_test_server_notd_wasm32_emcc.v)']
+  [allow fingerprint=fc7c5fd018ff192ac0fc778476b19e2343f5ffcec74b1ae910682f8d7d8984c2
+    why='the test that forbids keys in test data names the header; no key (cx-platform-mail/vcx/tests/testdata_no_private_key_test.v, cx-platform-net/vcx/tests/testdata_no_private_key_test.v)']]

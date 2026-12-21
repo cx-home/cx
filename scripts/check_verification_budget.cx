@@ -194,6 +194,8 @@
   # measured name it prefixes — `premerge-*` judges each premerge-<repo> row's
   # median on its own (scripts/premerge_record.cx writes them). With no
   # measured name under it, the family reports itself unmeasured.
+  # Each member carries the family's rows-from= (cx-private#2002): before it, a family's
+  # members were made with the seconds alone and a rows-from on the family judged nothing.
   [= $judged [?to-sequence [?for [in $b $bounds]
     [= $bn [$string $b@name]]
     [= $fam [$strings:ends-with $bn '*']]
@@ -203,7 +205,7 @@
                           [where [$strings:starts-with [$string $t@name] $pre]] [yield [$string $t@name]]]]]]]
                   [else ()]]]
     [in $j [?if [or [not $fam] [= [$count $members] 0]] [then ($b)]
-             [else [?to-sequence [?for [in $m $members] [yield [bound name=$m seconds=[$string $b@seconds]]]]]]]]
+             [else [?to-sequence [?for [in $m $members] [yield [bound name=$m seconds=[$string $b@seconds] rows-from=[$string [?else $b@rows-from '']]]]]]]]]
     [yield $j]]]]
   [= $lb [$load-bound]]
   [= $over [?to-sequence [?for [in $b $judged]

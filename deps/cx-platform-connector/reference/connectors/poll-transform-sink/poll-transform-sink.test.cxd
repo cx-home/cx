@@ -1,0 +1,174 @@
+[test-suite name=poll-transform-sink
+  [doc [#
+Acceptance fixtures for the poll-transform-sink reference example —
+composition.md §3.1's pattern, graded (§3.8; RULED: COMP-1, WF-42, WF-26,
+CK-4b, CK-6; cx-private#1491).
+
+Every case reads the PACKAGE's own documents — the flow document, the sink
+feature and the package code — from the repository root, the working
+directory both graders pin: this repository's `make corpus`
+(`cx corpus --manual-clock`), and the front door's acceptance-fixture runner
+(the `connectors` suite of conformance/gates.cxd).
+
+The poll answers crm-rest's mock's RECORDED pages (its three cursor pages, the
+bytes reference/connectors/crm-rest/mock/crm.cx serves), so every case stays
+hermetic; the transform is the package's own pure def under the shipped
+runner; the sink's statement is the feature's own SQL, run against a sqlite
+file shaped as orders-db's mock with the contact_lines table beside the
+order book.
+
+  001  the transform, as data: three polled pages in, three keyed lines out
+       (both faces: one [line] per contact, and `rows=` — the JSON array the
+       sink reads); a page with no items and no page at all map to nothing
+  002  one cycle: the flow document under flow:start / flow:advance — the
+       poll `:done` with its recorded pages, the transform `:done` with the
+       lines as its [result], the sink `:done` with its RESOLVED intent (the
+       transform's rows, bound by §4.4's rule) — and the sink's recorded
+       intents, one batch
+  003  the sink's key: the feature's own upsert statement over the same batch
+       twice writes three lines and then changes nothing (the ON CONFLICT
+       key is what makes idempotent=true true); the feature validates clean
+  004  the document's two claims, held by validation: it validates against
+       the resolver its rows project; a transform def whose row carries no
+       `pure=` refuses CXER4952 (§4.4a), and the sink's `attempts=` refuses
+       CXER4952 on a row that does not claim `idempotent=` (§4.8, WF-26)
+#]]
+
+  [case id=poll-transform-sink-001-transform packs=io level=core ring=1 grant='read'
+   [tags poll-transform-sink transform compute pure 1491 WF-42]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib './reference/connectors/poll-transform-sink/poll-transform-sink.cx' as=pts]
+[?let [= $pages ([response status=200 [body '{"next":"c2","items":[{"id":"c-1","email":"ada@example.test","name":"Ada"}]}']],
+                 [response status=200 [body '{"next":"c3","items":[{"id":"c-2","email":"grace@example.test","name":"Grace"}]}']],
+                 [response status=200 [body '{"items":[{"id":"c-3","email":"linus@example.test","name":"Linus"}]}']])]
+  [transform
+    [$pts:contacts-to-lines $pages 'tenant-north']
+    [$pts:contacts-to-lines [response status=200 [body '{"items":[]}']] 'tenant-north']
+    [$pts:contacts-to-lines () 'tenant-north']]]
+#]]
+   [out-text [#
+[transform [lines count=3 rows='[{"email":"ada@example.test","key":"tenant-north/c-1","name":"Ada","tenant":"tenant-north"},{"email":"grace@example.test","key":"tenant-north/c-2","name":"Grace","tenant":"tenant-north"},{"email":"linus@example.test","key":"tenant-north/c-3","name":"Linus","tenant":"tenant-north"}]' [line key='tenant-north/c-1' email='ada@example.test' name=Ada] [line key='tenant-north/c-2' email='grace@example.test' name=Grace] [line key='tenant-north/c-3' email='linus@example.test' name=Linus]] [lines count=0 rows='[]'] [lines count=0 rows='[]']]
+#]]
+  ]
+
+  [case id=poll-transform-sink-002-one-cycle packs=platform level=core grant='read clock'
+   [tags poll-transform-sink flow start advance compute transform sink resolved-intent 1491 WF-42 WF-26]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/poll-transform-sink/poll-transform-sink.cx' as=pts]
+[?const jrn [$journal:open "mem://poll-transform-sink-002" "poll-transform-sink-002"]]
+[?def contacts-act impure [effects] ($updated-since='')
+  ([response status=200 [body '{"next":"c2","items":[{"id":"c-1","email":"ada@example.test","name":"Ada"}]}']],
+   [response status=200 [body '{"next":"c3","items":[{"id":"c-2","email":"grace@example.test","name":"Grace"}]}']],
+   [response status=200 [body '{"items":[{"id":"c-3","email":"linus@example.test","name":"Linus"}]}']])]
+[?def to-lines pure [returns element] ($pages='' $tenant='')
+  [$pts:contacts-to-lines $pages $tenant]]
+[?def upsert-act impure [effects] ($lines='')
+  [recorded verb='contact-lines/upsert-lines' [lines $lines]]]
+[?def drive scope=private impure [effects [read] [write] [clock]] [returns element] ($id::string $o::map $n::int)
+  [?let [= $r [$flow:advance $jrn $id () $o]]
+    [?if [or [< $n 2] [not [= [$string $r@status] 'running']]] [then $r] [else [$drive $id $o [- $n 1]]]]]]
+[?def row-of scope=private pure [returns element] ($s)
+  [?element "row" [?attr "name" [$string $s@name]] [?attr "status" [$string $s@status]]
+    [?splice [?for [in $x $s/do] [yield [do [$string [$first [$cx:select $x "text()"]]]]]]]
+    [?splice [?for [in $x $s/compute] [yield [compute [$string [$first [$cx:select $x "text()"]]]]]]]]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/poll-transform-sink/poll-transform-sink.flow.cx']]//flow] [yield $x]]]]
+      [= $e [resolver
+              [act name='crm-rest/list-contacts' resolved='sha2-256:c2' effect=observe [fn $contacts-act]]
+              [act name='poll-transform-sink/contacts-to-lines' resolved='sha2-256:t1' pure=true [fn $to-lines]]
+              [act name='contact-lines/upsert-lines' resolved='sha2-256:s1' idempotent=true [fn $upsert-act]]]]
+      [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" nonce: "n1" stream: "contacts:north"}]
+      [= $r1 [$flow:start $jrn $doc [args [tenant 'tenant-north'] [since '2026-09-13T00:00:00Z']] $o]]
+      [= $r3 [$drive [$string $r1@id] $o 12]]
+  [one-cycle [$string $r3@status]
+    [?splice [?for [in $s $r3/step] [yield [$row-of $s]]]]
+    [polled pages=[$count [?for [in $s $r3/step] [where [= [$string $s@name] 'pull-contacts']] [in $x $s/result] [yield $x]]]]
+    [?splice [?for [in $s $r3/step] [where [= [$string $s@name] 'to-lines']] [in $x $s/result/lines] [yield $x]]]
+    [?splice [?for [in $s $r3/step] [where [= [$string $s@name] 'sink-lines']] [in $x $s/result/recorded] [yield $x]]]]]
+#]]
+   [out-text [#
+[one-cycle 'done' [row name=pull-contacts status=done [do crm-rest/list-contacts]] [row name=to-lines status=done [compute poll-transform-sink/contacts-to-lines]] [row name=sink-lines status=done [do contact-lines/upsert-lines]] [polled pages=3] [lines count=3 rows='[{"email":"ada@example.test","key":"tenant-north/c-1","name":"Ada","tenant":"tenant-north"},{"email":"grace@example.test","key":"tenant-north/c-2","name":"Grace","tenant":"tenant-north"},{"email":"linus@example.test","key":"tenant-north/c-3","name":"Linus","tenant":"tenant-north"}]' [line key='tenant-north/c-1' email='ada@example.test' name=Ada] [line key='tenant-north/c-2' email='grace@example.test' name=Grace] [line key='tenant-north/c-3' email='linus@example.test' name=Linus]] [recorded verb='contact-lines/upsert-lines' [lines '[{"email":"ada@example.test","key":"tenant-north/c-1","name":"Ada","tenant":"tenant-north"},{"email":"grace@example.test","key":"tenant-north/c-2","name":"Grace","tenant":"tenant-north"},{"email":"linus@example.test","key":"tenant-north/c-3","name":"Linus","tenant":"tenant-north"}]']]]
+#]]
+  ]
+  [case id=poll-transform-sink-003-the-sinks-key packs='io platform' level=core ring=1 grant='read write'
+   [tags poll-transform-sink sink idempotent key sqlite db 1491 CK-4b WF-26]
+   [; The sink's claim made true by its statement: the feature's own
+      upsert-lines SQL, read off the declaration, over the batch case 001
+      maps, against a sqlite file shaped as orders-db's mock (the order book
+      plus the contact_lines table its seed now creates beside it). The
+      first write lands three lines; the same batch again lands none new and
+      leaves every row as it was — the ON CONFLICT(line_key) key. A renamed
+      contact rewrites its own line and no other. The declaration validates
+      with no finding. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path']
+[?lib './reference/connectors/poll-transform-sink/poll-transform-sink.cx' as=pts]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/poll-transform-sink/contact-lines.feature.cxd']]//feature] [yield $x]]]]
+      [= $sql [$string [$first [?for [in $s $f/source/gateway/statement] [where [= [$string $s@name] 'upsert-lines']] [yield $s]]]@sql]]
+      [= $count-sql [$string [$first [?for [in $s $f/source/gateway/statement] [where [= [$string $s@name] 'count-lines']] [yield $s]]]@sql]]
+      [= $rows-l [$pts:contacts-to-lines ([response status=200 [body '{"items":[{"id":"c-1","email":"ada@example.test","name":"Ada"},{"id":"c-2","email":"grace@example.test","name":"Grace"},{"id":"c-3","email":"linus@example.test","name":"Linus"}]}']]) 'tenant-north']]
+      [= $rows [$string $rows-l@rows]]
+      [= $renamed-l [$pts:contacts-to-lines ([response status=200 [body '{"items":[{"id":"c-2","email":"grace@example.test","name":"Grace H."}]}']]) 'tenant-north']]
+      [= $renamed [$string $renamed-l@rows]]
+      [= $d [$io:temp-dir "poll-transform-sink-003"]]
+      [= $db [$sql-open [$concat "sqlite://" [$path:join $d "orders.db"]]]]
+      [= $t1 [$sql-exec $db 'CREATE TABLE orders (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+      [= $t2 [$sql-exec $db 'CREATE TABLE contact_lines (line_key TEXT PRIMARY KEY NOT NULL, tenant TEXT NOT NULL, email TEXT, name TEXT)']]
+      [= $w1 [$sql-exec $db $sql $rows]]
+      [= $q1 [$sql-query $db $count-sql]]
+      [= $n1 [$string [$first $q1/row/n]]]
+      [= $w2 [$sql-exec $db $sql $rows]]
+      [= $q2 [$sql-query $db $count-sql]]
+      [= $n2 [$string [$first $q2/row/n]]]
+      [= $w3 [$sql-exec $db $sql $renamed]]
+      [= $q3 [$sql-query $db $count-sql]]
+      [= $n3 [$string [$first $q3/row/n]]]
+      [= $qn [$sql-query $db 'SELECT name FROM contact_lines ORDER BY line_key']]
+      [= $names [$str-join [?to-sequence [?for [in $r $qn/row/name] [yield [$string $r]]]] ',']]
+      [= $closed [$sql-close $db]]
+      [= $rm [$io:remove-tree $d]]
+      [= $vf [$connector:validate $f]]
+  [the-sinks-key
+    [declared idempotent=[$string [$first $f/verbs/verb]@idempotent] findings=[$count $vf/finding]]
+    [first-write lines=$n1] [same-batch lines=$n2] [renamed lines=$n3 names=$names]]]
+#]]
+   [out-text [#
+[the-sinks-key [declared idempotent='true' findings=0] [first-write lines='3'] [same-batch lines='3'] [renamed lines='3' names='Ada,Grace H.,Linus']]
+#]]
+  ]
+
+  [case id=poll-transform-sink-004-the-documents-claims packs=io level=core ring=1 grant='read'
+   [tags poll-transform-sink flow validate compute pure idempotent attempts CXER4952 1491 WF-42 WF-26]
+   [; The flow document, validated against the rows the two features and the
+      package project: VALID. Teach the resolver less and it refuses, naming
+      the claim it lacks — a transform def whose row carries no `pure=` (an
+      absent claim is NOT purity, §4.4a), and a sink whose row does not claim
+      `idempotent=`, under the step's `attempts=` (§4.8; RULED: WF-26). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/flow']
+[?lib 'cx-stdlib/io' as=io]
+[?def code-of scope=private pure [returns string] ($doc $e)
+  [?let [= $r [$flow:validate $doc $e]]
+    [?match $r [case [err] [$string $r@code]] [else "VALID"]]]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/poll-transform-sink/poll-transform-sink.flow.cx']]//flow] [yield $x]]]]
+      [= $poll [act name='crm-rest/list-contacts' resolved='sha2-256:c2' effect=observe]]
+      [= $pure [act name='poll-transform-sink/contacts-to-lines' resolved='sha2-256:t1' pure=true]]
+      [= $sink [act name='contact-lines/upsert-lines' resolved='sha2-256:s1' idempotent=true]]
+  [the-documents-claims
+    [as-declared [$code-of $doc [resolver $poll $pure $sink]]]
+    [no-pure     [$code-of $doc [resolver $poll [act name='poll-transform-sink/contacts-to-lines' resolved='sha2-256:t1'] $sink]]]
+    [no-idempotent [$code-of $doc [resolver $poll $pure [act name='contact-lines/upsert-lines' resolved='sha2-256:s1']]]]]]
+#]]
+   [out-text [#
+[the-documents-claims [as-declared VALID] [no-pure cx-err:CXER4952] [no-idempotent cx-err:CXER4952]]
+#]]
+  ]
+]

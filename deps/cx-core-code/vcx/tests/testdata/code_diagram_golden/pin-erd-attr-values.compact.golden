@@ -1,0 +1,5 @@
+erDiagram
+  item {
+    int id "e.g. 1"
+    string kind "e.g. a"
+  }

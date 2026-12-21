@@ -1,0 +1,2 @@
+[flow name="wrap"
+  [step name="a" pivot=true [do 'cc/wrap']]]

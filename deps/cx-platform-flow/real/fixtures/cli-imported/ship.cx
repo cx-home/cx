@@ -1,0 +1,4 @@
+[flow name="ship"
+  [args [line::string] [order::string]]
+  [step name="pack" [do 'wh/pack' [line $args/line]]]
+  [step name="place" pivot=true [do 'orders-place' [order $args/order]]]]

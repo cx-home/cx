@@ -1,0 +1,53 @@
+# reference/connectors/orders-db/orders-db.cx — THE WHOLE OF THE CONNECTOR'S
+# CODE (reference/connectors/README.md §2.2; connector.md §3.8, §13.2;
+# RULED: 1430-f, 728-CK-1, CK-5, 1455-a).
+#
+# A CONNECTOR IS A DECLARATION PLUS TWO DEFS (`apply`, `readout`, with the two
+# pure helpers `apply` answers through), for a database exactly as for a
+# REST API. The statement text, the cursor column, the isolation level and the
+# qualified table are the declaration's (orders-db.feature.cxd). The backend
+# handle is the deployment's (deploy/sandbox.cx, deploy/production.cx). The
+# walk, the classification of a deadlock against a constraint violation, the
+# budget and the [db] audit detail are the engine's (cx-platform/connector,
+# the kind=db adapter of §3.8). There is no SQL here, no connection string,
+# no cursor arithmetic and no retry (I-4, I-5).
+
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-platform/journal' as=journal]
+
+# A LIST VERB WALKS (RULED: WALK-1). A program and the XAP host reach this one
+# `apply` (I-11): an OBSERVE verb's act is the kit's walk — every page, under
+# the one stop rule, `[seen]` and `max-pages=` (connector.md §2.2, §3.2) — so
+# both answer the same list; `listed` answers the walk's pages, or the first
+# err it carries and no pages, never a clipped list (I-6). This package has
+# no act verb; one would be one call.
+[?def apply scope=public impure [effects [read] [write] [net] [clock] [env]] [returns any]
+     ($verb::string $intent::element $host::element)
+  [?let [= $c [$connector:open $host 'orders-db']]
+    [?if [$observes [$first [?for [in $f $host/features/feature] [where [= [$string $f@name] 'orders-db']] [yield $f]]] $verb]
+      [then [$listed [$connector:walk $c $verb $intent]]]
+      [else [$connector:run $c $verb $intent]]]]]
+
+# observes — whether `$verb` (qualified or not) is an observe verb of the
+# feature document: the verbs `apply` walks.
+[?def observes scope=public pure [returns bool] ($feature $verb::string)
+  [?let [= $local [$str-replace $verb 'orders-db/' '']]
+    [> [$count [?for [in $v $feature/verbs/verb]
+                 [where [and [= [$string $v@name] $local] [= [$string $v@effect] 'observe']]]
+                 [yield $v]]] 0]]]
+
+# listed — a walk's pages, or the first err it carries (a bound, a cycle, a
+# page that failed), never both.
+[?def listed scope=public pure [returns any] ($walk)
+  [?let [= $errs [?for [in $e $walk] [where [?match $e [case [err] true] [else false]]] [yield $e]]]
+    [?if [> [$count $errs] 0] [then [$first $errs]] [else $walk]]]]
+
+# `readout` folds what was INGESTED — the order entries on the feature's
+# `orders-db/orders` stream as they were valid at `$t` — and never re-asks the
+# database. The built fold is the one KIT-3 rules.
+[?def readout scope=public impure [effects [read] [net]] [returns element]
+     ($host::element $t::datetime)
+  [readout title='Order book' tenant=$host@tenant
+    [kv k='orders'
+        v=[$journal:fold [$first $host/journal] [?fn ($n $e) [+ $n 1]] 0 'orders-db/orders'
+                         {valid-at: $t}]]]]

@@ -1,0 +1,66 @@
+[test-suite name=parquet ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/parquet (spec/03-approved/stdlib/parquet.md; cx pivots,
+cx-core-code#256). The corpus runs on the plain cx, which carries no Parquet writer: there
+[$parquet:write] answers CXER0136 naming the columnar library and writes nothing, after the write
+grant is charged. The round trip itself — each column in the type its cells give, nulls kept —
+is graded where the library is linked: vcx/code/stdlib_parquet_write_test.v under
+-d cx_arrow_files (the front door's test-vcx-columnar step).
+#]]
+
+ [case id=parquet-256-write-names-the-columnar-library level=core grant='read write' packs=io
+  [tags parquet write cx-pivots CXER0136 256]
+  [title [#cx pivots: on a cx built without the columnar library, parquet:write answers CXER0136 naming it and writes no file#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/parquet' as=parquet]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path' as=path]
+[?let [= $d [$io:temp-dir "cxpq"]]
+      [= $p [$path:join $d "out.parquet"]]
+      [= $r [?match [$parquet:write ({id: 1, total: 19.99}, {id: 2, total: null}) $p]
+              [case [err$e] ($e@code, [$contains $e@message 'columnar library'])]
+              [else :written]]]
+      [= $out ($r, [$io:exists $p])]
+      [= $rm [$io:remove-tree $d]]
+  $out]
+#]]
+  [out-text [#
+(('cx-err:CXER0136', true), false)
+#]]
+ ]
+
+ [case id=parquet-256-write-refusals level=core grant='write'
+  [tags parquet write refusal CXER7600 CXER7601 cx-pivots 256]
+  [title [#cx pivots: rows that are not records (CXER7600), a path that is not a string (CXER0100) and an option other than columns (CXER7601) are refused by name#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/parquet' as=parquet]
+([?match [$parquet:write (1, 2) "out.parquet"] [case [err$e] ($e@code, [$contains $e@message '[$parquet:write]'])] [else :accepted]],
+ [?match [$parquet:write ({a: 1}) 3] [case [err$e] $e@code] [else :accepted]],
+ [?match [$parquet:write ({a: 1}) "out.parquet" {cols: ('a')}] [case [err$e] ($e@code, [$contains $e@message 'cols'])] [else :accepted]])
+#]]
+  [out-text [#
+(('cx-err:CXER7600', true), 'cx-err:CXER0100', ('cx-err:CXER7601', true))
+#]]
+ ]
+
+ [case id=parquet-256-write-cap-denied level=core
+  [tags parquet write capability CXER0271 cx-pivots 256]
+  [title [#cx pivots: parquet:write is a write effect — with no write grant it is refused before anything is done (the [fn-doc] example, verbatim)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/parquet' as=parquet]
+[$parquet:write ({id: 1, total: 19.99}) "/var/data/out.parquet"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+]

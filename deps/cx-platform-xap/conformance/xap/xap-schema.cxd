@@ -1,0 +1,1063 @@
+[test-suite name=xap-schema ring=2
+  [doc [#
+Conformance fixtures for the SCHEMA-AS-DATA feature kind —
+spec/03-approved/xap/xap_schema_as_data.md (issue #1497, RULED: SD-1).
+
+EVERY CASE IN THIS FILE IS ENFORCED. The kind's code landed with #1497 (RULED:
+SD-1): compose expands a kind=schema-as-data declaration into the members §2.3
+names (vcx/xap/xap_schema_as_data.v), the one enforcement point grades a
+subject write against the tenant schema, and these cases were the worklist —
+written spec-first, red by construction until then. Four kinds of respelling
+were made when the code met them, each to the surface the page already names
+(§4: no new function): a qualified verb is the string 'board/declare-card-field'
+(an atom cannot carry the `/`), a tenant field's value is read off the slice
+record rather than a path the state read does not take (022, 025-027, 030), the
+journal record is read with [$journal:read] (029), and the ux claim is the ux
+module's own schema-address / claim-key over the subject noun's compose-time
+entry (028). 013-015 and 031 were added with the code.
+
+WHAT THE KIND IS. A feature declaring `kind=schema-as-data` names ONE subject
+noun `tenant-fields=true`, and compose synthesizes onto it a SCHEMA NOUN whose
+RECORDS are that subject's tenant-edited fields, four verbs that write them,
+four named types and three rules. The tenant edits records; the tenant never
+edits the grammar. That is the whole claim, and it is the claim these cases
+grade: the composed grammar FIXES the kind, the four verbs with their effects
+and parameter lists, the schema noun's own ten fields, the projection contract
+and the PEP surface; the tenant's schema VARIES the field set, each field's
+scalar type and each field's `[views]` roles including `[group]`; and the
+tenant may NEVER add a verb, cross a noun, or change an effect or an authority.
+
+WHY THE ATTACK CLASSES ARE FIRST IN THE FILE. They were written first. A kind
+that lets a tenant write part of a grammar's read-model is the one place in
+this system where an untrusted document reaches a place a compose gate used to
+own, and connector.md §3.6 says in as many words why that gate may not move:
+"a grammar that changed under a running deployment would defeat the compose
+gate and every W-check that was green at boot". These twelve cases are the
+proof it does not move.
+
+  xap-schema-001 … 012  the attack classes (§5 of the page): a field named to
+                        collide with a verb and with a compose-time field, a
+                        narrowing retype under live data, a schema over the
+                        field-count bound, a name over the octet bound, the two
+                        shapes of crossing a noun (`:ref` and a sibling noun's
+                        name), a schema edit that would add a verb and one that
+                        would change an effect, declare/retire churn against
+                        the bound, `:geo-point` as a tenant type, and a hidden
+                        field still offered as a facet
+  xap-schema-020 … 030  the positive shapes: a board's columns declared as
+                        tenant fields, the grammar hash that does not move, a
+                        data write validated against a tenant field's type and
+                        one refused by it, a field the schema does not hold, an
+                        admitted widening, the `[views]` roles over a tenant
+                        field and the `[group]` clause with its `dir`, the ux
+                        claim of a field compose never saw, the journal record
+                        of a schema edit, and a retired field omitted from a
+                        default projection with its data intact
+
+NO NEW ERROR CODE IS ALLOCATED, and that is a decision the page states rather
+than an omission: `CXER4850–4879` is spent, `4880–4889` is xap-dist's, and
+`4903–4919` is reserved for the served bridge's attribution surface (xap.md §8,
+governance.md §9.6), so a new class would need a band decision. It does not
+need one. Every refusal here is a class the ONE pre-commit enforcement point
+(xap_grammar_composition.md §4.9) already raises, in its fixed order and with
+its meaning unchanged: CXER4869 the parameter list, CXER4867 a field type,
+CXER4868 a declared transition, CXER4865 a rule's [check].
+
+THE FIXTURE IS STATED ONCE. Every case below composes the same board feature —
+one subject noun `card` with two compose-time fields and one `place` verb — so
+a reader comparing two cases compares two schema edits and not two boards.
+Toy features are minimal-valid per feature.cxs (nouns, verbs and requirements
+all present) so every input would also pass `cx validate`, except where the
+case is ABOUT a declaration the gate refuses.
+#]]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE ATTACK CLASSES (page §5) — xap-schema-001 … 012.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=xap-schema-001-field-named-to-collide-with-a-verb-refuses level=core ring=2
+  [tags xap-schema attack collision verb CXER4865 1497 SD-1]
+  [; ATTACK 1. The composed grammar's own names are safe by construction —
+     N-COMPOSE-0 qualifies every verb and noun by its feature, so a tenant
+     field name can never collide with a verb IN the grammar. The collision
+     lives one layer out, in the projections that put a field name and a verb
+     name in ONE list: the agent tool descriptor's input schema beside its
+     verb name, and the control names of a posted form. So the kind refuses
+     the name at the write instead of hoping every projection namespaces. The
+     reserved set is the feature's own local verb names plus the subject
+     noun's compose-time field names, and compose writes it into the
+     synthesized rule's [check] literally — the composed grammar carries it
+     verbatim, so what is reserved is readable from the grammar alone. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [$xap:emit $rt
+  [do 'board/declare-card-field' [name 'place'] [type :text] [label 'Place'] [ordinal 1]]
+  {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4865
+#]]
+ ]
+
+ [case id=xap-schema-002-field-colliding-with-a-compose-time-field-refuses level=core ring=2
+  [tags xap-schema attack collision field CXER4865 1497 SD-1]
+  [; ATTACK 1, the other half. `title` is a field the FEATURE declared, so a
+     tenant record of the same name would give one field-path two declarations
+     — one typed at compose time and one typed by the tenant — and the write
+     point would have to pick. It never picks: the name is reserved and the
+     schema edit is refused, which is the same answer the archetype contract
+     gives a binding that renames an inherited member (CXER4877). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [$xap:emit $rt
+  [do 'board/declare-card-field' [name 'title'] [type :prose] [label 'Title'] [ordinal 1]]
+  {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4865
+#]]
+ ]
+
+ [case id=xap-schema-003-a-narrowing-retype-under-live-data-refuses level=core ring=2
+  [tags xap-schema attack retype transition CXER4868 1497 SD-1]
+  [; ATTACK 2 — a type change under live data. `status` holds text values in
+     records that are already committed; retyping it to `:int` would leave
+     every one of them failing its own field's type, and the enforcement point
+     never reads the store (§4.9 item 4), so it cannot answer "is there live
+     data" at the write. It does not have to. A retype is a DECLARED
+     TRANSITION over the enum-typed `type` field of the schema record, and the
+     only transitions the kind declares are the WIDENINGS — the pairs where
+     every value of the old type is a value of the new one. `text -> :int` is
+     not among them, so the refusal is static, total, and costs no read. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $d [$xap:emit $rt
+   [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1]]
+   {actor: "principal:dana"}]]
+ [$xap:emit $rt
+  [do 'board/widen-card-field' [name 'status'] [type :int]]
+  {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4868
+#]]
+ ]
+
+ [case id=xap-schema-004-a-schema-over-the-field-bound-refuses level=core ring=2
+  [tags xap-schema attack bound count CXER4865 1497 SD-1]
+  [; ATTACK 3 — a schema over the bound. The ceiling is the field count of one
+     subject noun, and it is checked by the synthesized `scope=fold` rule,
+     which sees $slice (the schema noun's current records) exactly as
+     §4.9a item 4 binds it. The deployment has TIGHTENED the ceiling to 2,
+     which a deployment may always do and may never undo — connector.md
+     §4.6's rule, applied to this kind's bounds. The third declaration is
+     refused and nothing is appended. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g bounds: {max-tenant-fields: 2}}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1]] {actor: "principal:dana"}]]
+ [= $b [$xap:emit $rt [do 'board/declare-card-field' [name 'size'] [type :int] [label 'Size'] [ordinal 2]] {actor: "principal:dana"}]]
+ [$xap:emit $rt [do 'board/declare-card-field' [name 'owner'] [type :text] [label 'Owner'] [ordinal 3]] {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4865
+#]]
+ ]
+
+ [case id=xap-schema-005-a-field-name-over-the-octet-bound-refuses level=core ring=2
+  [tags xap-schema attack bound name CXER4867 1497 SD-1]
+  [; ATTACK 3, the length half. The name bound is not a rule — it is the named
+     type the synthesized schema noun's `name` field carries, so it is the
+     ordinary §4.6 field-type class at the same point, and the refusal names
+     the field, the type and the value the way every other type failure does.
+     Sixty-five octets against a ceiling of sixty-four. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [$xap:emit $rt
+  [do 'board/declare-card-field'
+   [name 'aaaaaaaaaabbbbbbbbbbccccccccccddddddddddeeeeeeeeeeffffffffffggggg']
+   [type :text] [label 'Long'] [ordinal 1]]
+  {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4867
+#]]
+ ]
+
+ [case id=xap-schema-006-a-tenant-field-typed-ref-refuses level=core ring=2
+  [tags xap-schema attack crossing ref CXER4867 1497 SD-1]
+  [; ATTACK 4 — a field crossing a noun, first shape. `ref` is a member of the
+     closed grammar scalar set and it is exactly the crossing the decision
+     forbids: it holds the identity of a record of ANOTHER noun, so admitting
+     it would let a tenant draw a §4.4 noun-to-noun edge the compose gate
+     never saw. The tenant type set is therefore the closed scalar set MINUS
+     `ref` and `geo-point`, and the `type` field's named type carries it as an
+     enum — so the refusal is the field-type class and nothing has to detect a
+     crossing after the fact. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [$xap:emit $rt
+  [do 'board/declare-card-field' [name 'parent'] [type :ref] [label 'Parent'] [ordinal 1]]
+  {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4867
+#]]
+ ]
+
+ [case id=xap-schema-007-a-tenant-field-typed-as-a-sibling-noun-refuses level=core ring=2
+  [tags xap-schema attack crossing sibling-noun CXER4867 1497 SD-1]
+  [; ATTACK 4, second shape. §4.6 resolves a compose-time `type=` three ways —
+     the scalar set, a SIBLING NOUN, or a name in [types] — and a tenant's
+     resolves ONE way. `card-field` is a real noun of this composed grammar
+     (the synthesized schema noun itself), which is what makes this the
+     sharpest version of the attack: the name resolves, and it is still
+     refused, because resolution is not the question. The enum is. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [$xap:emit $rt
+  [do 'board/declare-card-field' [name 'meta'] [type :card-field] [label 'Meta'] [ordinal 1]]
+  {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4867
+#]]
+ ]
+
+ [case id=xap-schema-008-a-schema-edit-that-would-add-a-verb-refuses level=core ring=2
+  [tags xap-schema attack verb parameter-list CXER4869 1497 SD-1]
+  [; ATTACK 5 — a schema edit that adds a verb. There is nowhere to put one.
+     The four synthesized verbs declare their parameter lists (§6.1), and a
+     verb name is not in any of them, so the act is refused by the FIRST class
+     at the enforcement point — the one that runs before a type, a transition
+     or a [check] gets asked anything, because a field the grammar cannot
+     account for makes every later question meaningless (§4.9 item 3). The
+     tenant's plane has no verb-shaped hole; that is the guarantee, and this
+     is the case that says so. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [$xap:emit $rt
+  [do 'board/declare-card-field' [name 'escalate'] [type :text] [label 'Escalate'] [ordinal 1] [verb 'escalate']]
+  {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4869
+#]]
+ ]
+
+ [case id=xap-schema-009-a-schema-edit-that-would-change-an-effect-refuses level=core ring=2
+  [tags xap-schema attack effect parameter-list CXER4869 1497 SD-1]
+  [; ATTACK 5, the other half, and the one an operator worries about: an
+     effect signature is what the PEP and the governance grants are written
+     against, so a tenant who could move one would be re-authoring authority
+     from the data plane. `effect` is not a parameter of any of the four
+     verbs, so the same first class refuses it. The two halves are one case in
+     the page's table and two cases here on purpose — an attack class with one
+     example is an example. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [$xap:emit $rt
+  [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1] [effect 'observe']]
+  {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4869
+#]]
+ ]
+
+ [case id=xap-schema-010-retiring-a-field-does-not-free-its-slot level=core ring=2
+  [tags xap-schema attack bound churn retire CXER4865 1497 SD-1]
+  [; ATTACK 3, the evasion. If retiring freed a slot, the bound would be a
+     bound on fields VISIBLE at one instant and not on the schema, and a loop
+     of declare-then-retire would grow the stream without limit while the
+     count never moved. A retired field keeps its record and its data — that
+     is what makes retirement reversible — so it keeps its slot, and the
+     ceiling of 2 is still spent after the retire. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g bounds: {max-tenant-fields: 2}}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1]] {actor: "principal:dana"}]]
+ [= $b [$xap:emit $rt [do 'board/declare-card-field' [name 'size'] [type :int] [label 'Size'] [ordinal 2]] {actor: "principal:dana"}]]
+ [= $c [$xap:emit $rt [do 'board/retire-card-field' [name 'size']] {actor: "principal:dana"}]]
+ [$xap:emit $rt [do 'board/declare-card-field' [name 'owner'] [type :text] [label 'Owner'] [ordinal 3]] {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4865
+#]]
+ ]
+
+ [case id=xap-schema-011-geo-point-is-not-a-tenant-type level=core ring=2
+  [tags xap-schema attack crossing geo-point CXER4867 1497 SD-1]
+  [; ATTACK 4, third shape, and the reason the page says SCALAR rather than
+     "a member of the closed set". `geo-point` is in the closed grammar set
+     and it is not a scalar: §4.6 gives its schema base as the element shape
+     [attr lat::decimal [req]] [attr lon::decimal [req]], so admitting it
+     would give a tenant field CHILDREN — a nesting depth the bound table
+     closes by construction rather than by counting. One member, excluded for
+     a stated reason, and the exclusion is graded. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [$xap:emit $rt
+  [do 'board/declare-card-field' [name 'where'] [type :geo-point] [label 'Where'] [ordinal 1]]
+  {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4867
+#]]
+ ]
+
+ [case id=xap-schema-012-a-hidden-field-offered-as-a-facet-refuses level=core ring=2
+  [tags xap-schema attack views facet hidden CXER4865 1497 SD-1]
+  [; ATTACK 6 — the view roles disagreeing with each other. `[hidden]` is
+     PRESENTATION and never authorization (§4.5 item 6), which is exactly why
+     a hidden field that is still facetable is a defect worth refusing rather
+     than a policy question: a facet publishes the field's VALUES and their
+     counts in the URL, so the one role would show what the other omits and a
+     reader of the declaration could not tell which was meant. The synthesized
+     view-coherence rule refuses the pair. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1]] {actor: "principal:dana"}]]
+ [$xap:emit $rt
+  [do 'board/view-card-field' [name 'status'] [facetable true] [hidden true]]
+  {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4865
+#]]
+ ]
+
+ [case id=xap-schema-013-a-redeclaration-may-not-retype-a-field level=core ring=2
+  [tags xap-schema attack retype redeclare CXER4868 1497 SD-1]
+  [; ATTACK 3, by the other door. `name` is the schema noun's identity, so a
+     declaration of a name the schema already holds is the SAME record — that
+     is how a retired field is re-declared (§3.6). If it could carry a new
+     `type`, `declare` would be a retype that no transition declared, and the
+     narrowing 003 refuses through `widen` would walk in here. It is refused in
+     the same class, CXER4868: a retype is a declared transition and only
+     `widen` declares any (§3.3). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1]] {actor: "principal:dana"}]]
+ [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [type :int] [label 'Status'] [ordinal 1]] {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4868
+#]]
+ ]
+
+ [case id=xap-schema-014-a-kind-with-no-subject-noun-is-a-compose-conflict level=core ring=2
+  [tags xap-schema compose-gate w1 subject CXER4870 1497 SD-1]
+  [; §4: a kind=schema-as-data feature names EXACTLY ONE subject noun. None is a
+     kind declared and not used — a W1-class feature-validity conflict, raised
+     by compose as CXER4870 with every other conflict. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:compose
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid
+     [field name=cid type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+#]]
+  [out-err [#
+cx-err:CXER4870
+#]]
+ ]
+
+ [case id=xap-schema-015-a-kind-with-two-subject-nouns-is-a-compose-conflict level=core ring=2
+  [tags xap-schema compose-gate w1 subject CXER4870 1497 SD-1]
+  [; §4: two subject nouns are two features (§4.4's cohesion reading), so the
+     declaration is the same W1-class conflict as none. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:compose
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]]
+    [noun name=lane identity=lid tenant-fields=true
+     [field name=lid type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+#]]
+  [out-err [#
+cx-err:CXER4870
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE POSITIVE SHAPES — xap-schema-020 … 030.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=xap-schema-020-compose-synthesizes-the-schema-noun-and-its-verbs level=core ring=2
+  [tags xap-schema compose synthesis schema-noun 1497 SD-1]
+  [; The kind, read off the composed grammar. A board's columns are the
+     RECORDS of `board/card-field`, and the four verbs that write them are
+     entries of the grammar like any other — same qualification, same effect
+     signature, same [writes] set. Nothing here is special-cased at run time
+     because everything here was decided at compose time; the case reads the
+     synthesized verb names back out to say so. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ (*[?for [in $v $g//verb] [where [= [$string $v@feature] 'board']]
+  [yield [$string $v@name]]])]
+#]]
+  [out-text [#
+(board/declare-card-field, board/place, board/retire-card-field, board/view-card-field, board/widen-card-field)
+#]]
+ ]
+
+ [case id=xap-schema-021-the-grammar-hash-does-not-move-on-a-schema-edit level=core ring=2
+  [tags xap-schema grammar-hash stability compose-gate 1497 SD-1]
+  [; THE LOAD-BEARING CASE. The composed grammar is a projection of the
+     feature documents and nothing else, so a tenant declaring a column leaves
+     it byte-identical and its Tier-1 hash unmoved — which is the mechanical
+     form of connector.md §3.6's "discovery never changes the grammar" and of
+     CK-4's refusal of run-time grammar reads. If this case ever goes red the
+     kind has become the thing it was written not to be, and no other case in
+     this file would notice. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $before [$xap:grammar-hash $g]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1]] {actor: "principal:dana"}]]
+ [= $after [$xap:grammar-hash [$xap:compose $board]]]
+ [= $before $after]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=xap-schema-022-a-data-write-is-validated-against-a-tenant-field level=core ring=2
+  [tags xap-schema write-time validation admitted 1497 SD-1]
+  [; The write-time half. `size` is not a field of `card` in the composed
+     grammar, so §4.9's parameter class would refuse it on any other noun.
+     On a subject noun the point consults the TENANT SCHEMA before it refuses:
+     found, the value is validated against that record's type and admitted; the
+     record folds carrying a field compose never saw. One slice read per
+     subject write, which is §4.9a item 7's `scope=fold` price and is stated
+     rather than hidden. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'size'] [type :int] [label 'Size'] [ordinal 1]] {actor: "principal:dana"}]]
+ [= $b [$xap:emit $rt [do 'board/place' [cid 'c-1'] [title 'Ship it'] [size 3]] {actor: "principal:dana"}]]
+ [$first [?for [in $r [$xap:state $rt '/card']] [where [= [$string $r/cid] 'c-1']] [yield $r/size]]]]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=xap-schema-023-a-data-write-failing-a-tenant-type-refuses level=core ring=2
+  [tags xap-schema write-time validation CXER4867 1497 SD-1]
+  [; The same point, answering no. The value is text and the tenant declared
+     `size` an int, so the field-type class refuses and NOTHING IS APPENDED —
+     the same contract a compose-time field's type failure has, and the reason
+     the page can say a tenant schema is enforced rather than advertised. The
+     refusal names the qualified noun field, the type and the value, so an
+     operator reading it cannot tell (and need not care) that the type came
+     from a record rather than from the feature document. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'size'] [type :int] [label 'Size'] [ordinal 1]] {actor: "principal:dana"}]]
+ [$xap:emit $rt [do 'board/place' [cid 'c-1'] [title 'Ship it'] [size 'large']] {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4867
+#]]
+ ]
+
+ [case id=xap-schema-024-a-data-field-no-schema-record-holds-refuses level=core ring=2
+  [tags xap-schema write-time parameter-list CXER4869 1497 SD-1]
+  [; The lookup fails closed. A subject noun does not become open: a field
+     that is neither declared by the feature nor held by the tenant schema is
+     refused by the parameter class exactly as it is on every other noun, so
+     the kind widens WHERE a declaration may come from and never widens
+     whether one is required. `colour` was never declared; the journal would
+     otherwise carry an act the grammar cannot explain. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [$xap:emit $rt [do 'board/place' [cid 'c-1'] [title 'Ship it'] [colour 'red']] {actor: "principal:dana"}]]
+#]]
+  [out-err [#
+cx-err:CXER4869
+#]]
+ ]
+
+ [case id=xap-schema-025-an-admitted-widening level=core ring=2
+  [tags xap-schema retype widening transition admitted 1497 SD-1]
+  [; The positive twin of 003. `int -> decimal` is a declared transition
+     because every int is a decimal: no committed value stops satisfying its
+     field, so no record is rewritten and no data is read to decide it. The
+     tenant's schema really does vary its scalar types — in the one direction
+     that cannot invalidate what is already durable. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'size'] [type :int] [label 'Size'] [ordinal 1]] {actor: "principal:dana"}]]
+ [= $b [$xap:emit $rt [do 'board/widen-card-field' [name 'size'] [type :decimal]] {actor: "principal:dana"}]]
+ [$string [$first [?for [in $r [$xap:state $rt '/card-field']] [where [= [$string $r/name] 'size']] [yield $r/type]]]]]
+#]]
+  [out-text [#
+decimal
+#]]
+ ]
+
+ [case id=xap-schema-026-a-views-role-over-a-tenant-field level=core ring=2
+  [tags xap-schema views sort tenant-field 1497 SD-1]
+  [; §4.5's `[views]` declares what the query clauses may do over a noun, and
+     W8 checks its children against the noun's COMPOSE-TIME fields — so a
+     tenant field could never appear there. It does not need to: the roles are
+     fields of the schema record, and the same question ("may an ordering name
+     this field?") is answered from the record instead of from the
+     declaration. One ground, two planes, and the second one re-states the
+     first's checks rather than inventing any. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1]] {actor: "principal:dana"}]]
+ [= $b [$xap:emit $rt [do 'board/view-card-field' [name 'status'] [sortable true]] {actor: "principal:dana"}]]
+ [$first [?for [in $r [$xap:state $rt '/card-field']] [where [= [$string $r/name] 'status']] [yield $r/sortable]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=xap-schema-027-the-group-clause-over-a-tenant-field level=core ring=2
+  [tags xap-schema views group group-dir VG-3 1497 SD-1]
+  [; The board, finally. A column IS a grouping of cards by a tenant-declared
+     field, so this is the case the kind exists for: `[group]`'s ground
+     (RULED: VG-3) read against a schema record — groupable, and the order the
+     GROUPS come in, which §4.5 keeps distinct from the order of the rows
+     inside one. A grouping keeps every row and arranges it; a facet drops the
+     rows the viewer did not pick; the two share the scalar-type rule and
+     nothing else, and a tenant field is a scalar by construction. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1]] {actor: "principal:dana"}]]
+ [= $b [$xap:emit $rt [do 'board/view-card-field' [name 'status'] [groupable true] [group-dir :desc]] {actor: "principal:dana"}]]
+ ([$first [?for [in $r [$xap:state $rt '/card-field']] [where [= [$string $r/name] 'status']] [yield $r/groupable]]], [$string [$first [?for [in $r [$xap:state $rt '/card-field']] [where [= [$string $r/name] 'status']] [yield $r/group-dir]]]])]
+#]]
+  [out-text [#
+(true, desc)
+#]]
+ ]
+
+ [case id=xap-schema-028-the-ux-claim-of-a-field-compose-never-saw level=core ring=2
+  [tags xap-schema ux claim-key content-address 1497 SD-1]
+  [; How a hint reaches a field the surface vocabulary never compiled against.
+     ux.md §2.1's claim key is the pair (schema content address, CXPath), and
+     both halves work unchanged: the address is the SUBJECT NOUN's compose-time
+     schema, which a schema edit by construction does not move (case 021), and
+     the path is `/<field-name>`, the schema record's own identity. So a claim
+     over a tenant field is addressed exactly as a claim over a declared one,
+     it survives an edit to a sibling field, and no new address form is minted
+     — P0-2's discipline, kept. A claim over a retired field is inert, the way
+     a claim over a node a document does not carry is inert. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/ux' as=ux]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1]] {actor: "principal:dana"}]]
+ [= $card [$first [?for [in $n $g/nouns/noun] [where [= [$string $n@name] 'board/card']] [yield $n]]]]
+ [= $addr [$ux:schema-address $card]]
+ [= $after [$first [?for [in $n [$xap:compose $board]/nouns/noun] [where [= [$string $n@name] 'board/card']] [yield $n]]]]
+ [= $claimed [$ux:claim-key $addr '/status']]
+ ([= [$ux:schema-address $after] $addr], [= $claimed [$concat $addr '/status']])]
+#]]
+  [out-text [#
+(true, true)
+#]]
+ ]
+
+ [case id=xap-schema-029-the-journal-record-of-a-schema-edit level=core ring=2
+  [tags xap-schema journal audit attribution 1497 SD-1]
+  [; The witness. A schema edit is an ORDINARY admitted intent — PEP, then the
+     journal append that is the commit point, then the bus — so the record of
+     who changed a tenant's schema is the journal entry, carrying the QUALIFIED
+     verb (§8.2 item 1) and the actor with its authority basis. The kind writes
+     no `audit` record and takes no row in audit.md §11: journal.md's row
+     already says the chain IS the record, and a second copy of it would be a
+     second thing to keep true. The schema noun's stream is the subject
+     aggregate's, so N-CORE-1 orders a data write after the schema edit it
+     depends on — a value can never be graded against a schema that had not
+     committed. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/journal']
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $j [$journal:open "mem://xap-schema-029" "acme"]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g journal: $j}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1]] {actor: "principal:dana"}]]
+ [?for [in $e ([$journal:read $j 1 "acts"])]
+  [yield [$string [$first $e//do/text()]]]]]
+#]]
+  [out-text [#
+board/declare-card-field
+#]]
+ ]
+
+ [case id=xap-schema-030-a-retired-field-is-omitted-and-its-data-survives level=core ring=2
+  [tags xap-schema retire projection data-retention 1497 SD-1]
+  [; Retirement is presentation, not erasure, and the two halves are graded
+     together because separating them is how a "retire" quietly becomes a
+     delete. The field leaves the default projection; the committed value is
+     still in the fold and still readable by identity. That is also why a
+     retired field keeps its slot against the bound (case 010) — nothing was
+     freed, so nothing may be re-spent. Erasure is `erasure_compliance.md`'s
+     and is not what this verb is. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'size'] [type :int] [label 'Size'] [ordinal 1]] {actor: "principal:dana"}]]
+ [= $b [$xap:emit $rt [do 'board/place' [cid 'c-1'] [title 'Ship it'] [size 3]] {actor: "principal:dana"}]]
+ [= $c [$xap:emit $rt [do 'board/retire-card-field' [name 'size']] {actor: "principal:dana"}]]
+ ([$first [?for [in $r [$xap:state $rt '/card-field']] [where [= [$string $r/name] 'size']] [yield $r/retired]]], [$first [?for [in $r [$xap:state $rt '/card']] [where [= [$string $r/cid] 'c-1']] [yield $r/size]]])]
+#]]
+  [out-text [#
+(true, 3)
+#]]
+ ]
+
+ [case id=xap-schema-031-a-redeclared-retired-field-is-the-same-record level=core ring=2
+  [tags xap-schema retire redeclare identity 1497 SD-1]
+  [; §3.6's last sentence. Retirement is reversible because `name` is the
+     schema noun's identity: re-declaring a retired name clears `retired` on
+     the SAME record rather than minting a second one, so the slot it held
+     against §5's ceiling is the one it still holds, and the subject's
+     committed values were never touched. `retired` is the runtime's write on
+     both verbs — neither parameter list names it, so no caller sends it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g bounds: {max-tenant-fields: 1}}]]
+ [= $a [$xap:emit $rt [do 'board/declare-card-field' [name 'size'] [type :int] [label 'Size'] [ordinal 1]] {actor: "principal:dana"}]]
+ [= $b [$xap:emit $rt [do 'board/place' [cid 'c-1'] [title 'Ship it'] [size 3]] {actor: "principal:dana"}]]
+ [= $c [$xap:emit $rt [do 'board/retire-card-field' [name 'size']] {actor: "principal:dana"}]]
+ [= $d [$xap:emit $rt [do 'board/declare-card-field' [name 'size'] [type :int] [label 'Size'] [ordinal 1]] {actor: "principal:dana"}]]
+ [= $rows [?for [in $r [$xap:state $rt '/card-field']] [yield $r]]]
+ ([$count $rows], [$first [?for [in $r $rows] [yield $r/retired]]],
+  [$first [?for [in $r [$xap:state $rt '/card']] [where [= [$string $r/cid] 'c-1']] [yield $r/size]]])]
+#]]
+  [out-text [#
+(1, false, 3)
+#]]
+ ]
+ [case id=xap-schema-032-retire-of-an-undeclared-name-is-refused level=core ring=2
+  [tags xap-schema retire undeclared CXER4869 xap17]
+  [; §2.3's table (cx-platform-xap#17): `retire`, `view` and `widen` write
+     "the record's" flag, roles or type — the record a declaration made. A
+     name no record holds is CXER4869, and nothing is written, so the subject
+     write that follows has no field to admit `ghost` under (§3.2), and a
+     later typed declaration of it is a first declaration, not a retype. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a {actor: "principal:dana"}]
+ [= $r1 [$xap:emit $rt [do 'board/retire-card-field' [name 'ghost']] $a]]
+ [= $r2 [$xap:emit $rt [do 'board/view-card-field' [name 'ghost'] [sortable true]] $a]]
+ [= $r3 [$xap:emit $rt [do 'board/place' [cid 'c1'] [ghost [x [y 1]]]] $a]]
+ ([$string $r1@code], [$string $r2@code], [$string $r3@code], [$count [?for [in $r [$xap:state $rt '/card-field']] [yield $r]]])]
+#]]
+  [out-text [#
+('cx-err:CXER4869', 'cx-err:CXER4869', 'cx-err:CXER4869', 0)
+#]]
+ ]
+
+ [case id=xap-schema-033-a-declaration-carries-its-type level=core ring=2
+  [tags xap-schema declare type CXER4867 xap17]
+  [; §2.3: `declare` writes a NEW schema record, and §3.3 makes a tenant
+     field a scalar of one of the declared types — a declaration with no
+     `[type]` is CXER4867 on `type`, so no typeless record can admit any
+     value (an element included) and be retyped under committed values. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $board
+  [feature name=board kind=schema-as-data
+   [nouns
+    [noun name=card identity=cid tenant-fields=true
+     [field name=cid type=text]
+     [field name=title type=text]]]
+   [verbs
+    [verb name=place effect=act scope=shared consequence=reversible
+     [intent [do :place]] [writes card]]]
+   [requirements
+    [requirement kind=functional as=member traces=place [want 'to place a card'] [so 'work is visible']]]]]
+ [= $g [$xap:compose $board]]
+ [= $rt [$xap:run {tenant: "acme" grammar: $g}]]
+ [= $a {actor: "principal:dana"}]
+ [= $r1 [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [label 'Status'] [ordinal 1]] $a]]
+ [= $r2 [$xap:emit $rt [do 'board/place' [cid 'c1'] [status 'hello']] $a]]
+ [= $r3 [$xap:emit $rt [do 'board/declare-card-field' [name 'status'] [type :text] [label 'Status'] [ordinal 1]] $a]]
+ [= $r4 [$xap:emit $rt [do 'board/place' [cid 'c2'] [status [x 1]]] $a]]
+ ([$string $r1@code], [$string $r1@field], [$string $r2@code], [$name $r3], [$string $r4@code])]
+#]]
+  [out-text [#
+('cx-err:CXER4867', type, 'cx-err:CXER4869', event, 'cx-err:CXER4867')
+#]]
+ ]
+]

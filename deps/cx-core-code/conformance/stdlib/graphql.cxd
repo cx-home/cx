@@ -1,0 +1,1022 @@
+[test-suite name=graphql ring=1
+  [doc [#
+Conformance fixtures for cx-stdlib/graphql — the Ring 1 PURE GraphQL CLIENT
+codec (spec/03-approved/stdlib/graphql.md; issue #1429, RULED: GQL-1,
+1430-c, 1430-g).
+
+EVERY CASE IN THIS FILE IS gate=enforced. The corpus was written BEFORE the
+implementation on purpose — the audit #1422, connector #1430 and sync #1434
+precedent (RULED: S-2) — and its red list WAS the implementation worklist;
+stdlib/graphql.cx and vcx/code/stdlib_graphql.v land with this flip (#1429),
+and the module row in conformance/gates.cxd is enforced with them. No
+expectation was re-derived from the implementation: the VALUES below are the
+ones the corpus was authored with. Where an expected rendering was corrected
+it was corrected to the LANGUAGE's own convention (a string in an element body
+renders quoted; a [?for] yield renders its items, not a tuple) and the case
+ids are named in the branch's RESULTS.md.
+
+WHAT THIS MODULE IS. A codec: text and values in, text and values out. It
+builds a document, carries its variables, parses a response envelope,
+classifies the errors that envelope carries, validates an operation against a
+schema, measures a document's cost against a bound, and projects a
+connection's page. It is PURE and Ring 1 — no socket, no clock, no capability,
+no handle. The transport is the caller's (`http` through the connector kit's
+kind=graphql adapter, connector.md §3.11); the server half is a recorded
+trigger and is not this module (GQL-1).
+
+HERMETIC. No case carries a grant=, a port, a store URL or --manual-clock, and
+none reaches cx-platform/http: every decision this module makes is a function
+of its arguments. A ring=1 case is graded at EVERY profile, the embed profile
+included, which is the second reason no case here touches a transport.
+
+THE IN-TREE FIXTURE, stated once and never restated. Every expectation below
+is derived from it — one schema, one operation, two pages of one connection
+and one error response. They are real GraphQL documents and real JSON
+response bodies, not sketches.
+
+  THE SCHEMA (SDL). The same schema also appears below as an introspection
+  result; graphql-031 is the case that says the two answer the same schema.
+
+    type Query {
+      node(id: ID!): Node
+      products(first: Int! after: String): ProductConnection!
+    }
+    interface Node { id: ID! }
+    type Product implements Node { id: ID! name: String! price: Int }
+    type ProductConnection { edges: [ProductEdge!]! pageInfo: PageInfo! }
+    type ProductEdge { cursor: String! node: Product! }
+    type PageInfo { hasNextPage: Boolean! endCursor: String }
+
+  THE OPERATION, as an author writes it (commas and all — a comma is
+  insignificant in GraphQL and the canonical form carries none, §3.2):
+
+    query Products($first: Int!, $after: String) {
+      products(first: $first, after: $after) {
+        edges { cursor node { id name price } }
+        pageInfo { hasNextPage endCursor }
+      }
+    }
+
+  ITS CANONICAL FORM, which `emit` answers and every round-trip case
+  compares against — one line, no commas, one space between tokens:
+
+    query Products($first: Int! $after: String) { products(first: $first
+    after: $after) { edges { cursor node { id name price } } pageInfo {
+    hasNextPage endCursor } } }
+
+  (written on one line in the cases; the wrap above is this note's.)
+
+  PAGE 1 — the response body, verbatim JSON:
+
+    {"data":{"products":{"edges":[{"cursor":"c1","node":{"id":"p-1",
+    "name":"Anvil","price":1200}},{"cursor":"c2","node":{"id":"p-2",
+    "name":"Rope","price":450}}],"pageInfo":{"hasNextPage":true,
+    "endCursor":"c2"}}}}
+
+  PAGE 2 — the last page: two more edges and hasNextPage false, endCursor
+  "c4". The walk stops :absent on it (graphql-042).
+
+  THE ERROR RESPONSE — a 200 body carrying errors and a null data, which is
+  what makes a GraphQL failure invisible to a status code:
+
+    {"data":null,"errors":[{"message":"Cannot query field colour on type
+    Product","path":["products","edges","node"],"extensions":
+    {"code":"GRAPHQL_VALIDATION_FAILED"}}]}
+
+  THE PARTIAL RESPONSE — data AND errors together, the shape GraphQL admits
+  and no status code can express (graphql-022).
+
+THE BAND. graphql-001 … 008 the document; 010 … 016 variables and the request
+envelope; 020 … 028 the response envelope and error classification; 030 … 036
+the schema, introspection and validation; 040 … 047 the connection walk;
+050 … 059 the ATTACK family of the spec's §5 — depth, aliases, complexity,
+batching, an introspection bomb, a name injection, the interpolation this
+module exists to make unnecessary, and the two bounds. The attack family is
+last here and FIRST in connector.cxd's kind=graphql section, which is that
+file's own convention and not a disagreement.
+
+CODES. Band CXER6500–CXER6599 (governance.md §9.6), allocated 6500–6511.
+#]]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE DOCUMENT (§2.1, §3.2) — graphql-001 … 008. A document is an ELEMENT
+    TREE. The caller never concatenates query text, which is the whole
+    reason this module exists rather than a string helper.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=graphql-001-parse-answers-an-operation-element level=core gate=enforced ring=1
+  [tags graphql parse document operation pure 1429 GQL-1]
+  [; The author's text, commas and all, parses to one named query operation.
+     `parse` reads the OPERATION's name and kind off the tree rather than off
+     a regular expression over the text.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query Products($first: Int!, $after: String) { products(first: $first, after: $after) { edges { cursor node { id name price } } pageInfo { hasNextPage endCursor } } }']]
+  [probe [operations [$count $d/operation]]
+         [name [$first $d/operation]@name]
+         [kind [$first $d/operation]@kind]]]
+#]]
+  [out-text [#
+[probe [operations 1] [name Products] [kind :query]]
+#]]
+ ]
+
+ [case id=graphql-002-emit-is-the-canonical-form level=core gate=enforced ring=1
+  [tags graphql emit canonical commas pure 1429 GQL-1]
+  [; §3.2: a comma is insignificant in GraphQL, so the canonical form carries
+     NONE and separates every token with one space. Two authors whose
+     documents differ only in whitespace and commas emit the same bytes, which
+     is what makes a document's content address stable. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[$graphql:emit [$graphql:parse 'query Products($first: Int!,   $after: String) {  products(first: $first,  after: $after) {  edges { cursor node { id name price } }  pageInfo { hasNextPage endCursor }  }  }']]
+#]]
+  [out-text [#
+'query Products($first: Int! $after: String) { products(first: $first after: $after) { edges { cursor node { id name price } } pageInfo { hasNextPage endCursor } } }'
+#]]
+ ]
+
+ [case id=graphql-003-the-round-trip-is-idempotent level=core gate=enforced ring=1
+  [tags graphql emit parse idempotence round-trip pure 1429 GQL-1]
+  [; §3.2's second sentence: emit(parse(emit(parse(t)))) = emit(parse(t)) for
+     every t this module parses. A canonical form that moved on the second
+     pass would make a document's address depend on how many times it had been
+     read, which is the defect the formatter's §7 idempotence check exists for
+     in the other direction. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $t 'query Products($first: Int!, $after: String) { products(first: $first, after: $after) { edges { cursor node { id name price } } pageInfo { hasNextPage endCursor } } }']
+      [= $once [$graphql:emit [$graphql:parse $t]]]
+      [= $twice [$graphql:emit [$graphql:parse $once]]]
+  [= $once $twice]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=graphql-004-a-mutation-is-an-operation-kind level=core gate=enforced ring=1
+  [tags graphql parse mutation operation kind pure 1429 GQL-1]
+  [; The three operation kinds are :query, :mutation and :subscription, and
+     the kind is what the connector kit's §3.11 reads to decide a verb's
+     effect= — an author never restates it. A subscription is PARSED here and
+     executed by nobody in this release (§1.3). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'mutation AddProduct($name: String!) { addProduct(name: $name) { id name } }']]
+  [probe [kind [$first $d/operation]@kind] [name [$first $d/operation]@name]]]
+#]]
+  [out-text [#
+[probe [kind :mutation] [name AddProduct]]
+#]]
+ ]
+
+ [case id=graphql-005-an-alias-is-carried-on-the-field level=core gate=enforced ring=1
+  [tags graphql parse alias field pure 1429 GQL-1]
+  [; An alias renames a field in the RESPONSE, so it is a field attribute and
+     never a second field. graphql-051 is the same fact read as an attack:
+     sixty-four aliases of one field are sixty-four resolver calls. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query Two { a: node(id: "p-1") { id } b: node(id: "p-2") { id } }']]
+      [= $c [$graphql:cost $d]]
+  [probe [aliases $c@aliases] [fields $c@fields]]]
+#]]
+  [out-text [#
+[probe [aliases 2] [fields 4]]
+#]]
+ ]
+
+ [case id=graphql-006-a-fragment-definition-is-carried-unexpanded level=core gate=enforced ring=1
+  [tags graphql parse fragment definition expansion pure 1429 GQL-1]
+  [; `parse` carries a fragment as the author wrote it; `cost` is what expands
+     it (graphql-052). Expanding at parse would lose the document the author
+     can read back, and `emit` must answer text the server accepts. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query P { products(first: 2) { edges { node { ...Fields } } } } fragment Fields on Product { id name price }']]
+  [probe [fragments [$count $d/fragment]] [name [$first $d/fragment]@name] [on [$first $d/fragment]@on]]]
+#]]
+  [out-text [#
+[probe [fragments 1] [name Fields] [on Product]]
+#]]
+ ]
+
+ [case id=graphql-007-unparseable-text-refuses level=core gate=enforced ring=1
+  [tags graphql parse refusal CXER6500 pure 1429 GQL-1]
+  [; A document with an unclosed selection set is CXER6500 and never a
+     half-parsed tree: a codec that answered what it could would send the
+     server a document the author did not write. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[$graphql:parse 'query Products { products(first: 2) { edges { cursor ']
+#]]
+  [out-err [#
+cx-err:CXER6500
+#]]
+ ]
+
+ [case id=graphql-008-two-anonymous-operations-refuse level=core gate=enforced ring=1
+  [tags graphql parse document operation anonymous CXER6501 pure 1429 GQL-1]
+  [; GraphQL admits ONE anonymous operation in a document and no more, because
+     nothing can name the second. CXER6501 at parse rather than a server
+     round trip that fails for a reason the author cannot see. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[$graphql:parse '{ node(id: "p-1") { id } } { node(id: "p-2") { id } }']
+#]]
+  [out-err [#
+cx-err:CXER6501
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    VARIABLES AND THE REQUEST ENVELOPE (§2.2, §3.3) — graphql-010 … 016.
+    A variable is the ONLY place a value enters a document. Everything in
+    this family is that sentence made mechanical.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=graphql-010-request-carries-the-query-and-the-operation-name level=core gate=enforced ring=1
+  [tags graphql request envelope operation-name pure 1429 GQL-1]
+  [; The wire envelope is three members — query, operationName, variables —
+     and `request` answers the element a transport serializes. The operation
+     name is carried even for a single-operation document: a server's logs and
+     its persisted-query cache both key on it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query Products($first: Int!, $after: String) { products(first: $first, after: $after) { edges { cursor } pageInfo { hasNextPage endCursor } } }']]
+      [= $r [$graphql:request $d {first: 2}]]
+  [probe [name $r@operation-name] [query [$graphql:emit $d]]]]
+#]]
+  [out-text [#
+[probe [name Products] [query 'query Products($first: Int! $after: String) { products(first: $first after: $after) { edges { cursor } pageInfo { hasNextPage endCursor } } }']]
+#]]
+ ]
+
+ [case id=graphql-011-a-value-is-a-variable-and-never-query-text level=core gate=enforced ring=1
+  [tags graphql request variables injection interpolation pure 1429 GQL-1]
+  [; I-2, the invariant this module is FOR. A value carrying a quote, a brace
+     and a comment marker rides the variables member unchanged and the query
+     text is byte-identical to the document's canonical form — there is no
+     escaping question because there is no interpolation. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query Find($q: String!) { products(first: 1 query: $q) { edges { cursor } } }']]
+      [= $r [$graphql:request $d {q: '") { id } } # '}]]
+  [probe [query $r@query] [value $r/variables/q]]]
+#]]
+  [out-text [#
+[probe [query 'query Find($q: String!) { products(first: 1 query: $q) { edges { cursor } } }'] [value '") { id } } # ']]
+#]]
+ ]
+
+ [case id=graphql-012-an-undeclared-variable-refuses level=core gate=enforced ring=1
+  [tags graphql request variables undeclared CXER6502 pure 1429 GQL-1]
+  [; An argument the operation does not declare is CXER6502 at build time. A
+     server would answer a 200 carrying an error for it; the point of a codec
+     is that the author never pays that round trip. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query Products($first: Int!) { products(first: $first) { edges { cursor } } }']]
+  [$graphql:request $d {first: 2, cursor: 'c2'}]]
+#]]
+  [out-err [#
+cx-err:CXER6502
+#]]
+ ]
+
+ [case id=graphql-013-a-declared-non-null-variable-with-no-value-refuses level=core gate=enforced ring=1
+  [tags graphql request variables non-null CXER6502 pure 1429 GQL-1]
+  [; `Int!` is non-null and carries no default, so an absent value is a
+     document that cannot execute. The refusal names the variable. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query Products($first: Int!, $after: String) { products(first: $first, after: $after) { edges { cursor } } }']]
+  [$graphql:request $d {after: 'c2'}]]
+#]]
+  [out-err [#
+cx-err:CXER6502
+#]]
+ ]
+
+ [case id=graphql-014-a-value-the-declared-type-does-not-carry-refuses level=core gate=enforced ring=1
+  [tags graphql request variables carrier type CXER6502 pure 1429 GQL-1]
+  [; The carrier mapping is §2.2's: Int is an integer, Float a decimal, String
+     a string, Boolean a bool, ID a string or an integer, an input object a
+     map and a list a sequence. A string where Int! is declared is CXER6502
+     and never a coerced 2. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query Products($first: Int!) { products(first: $first) { edges { cursor } } }']]
+  [$graphql:request $d {first: 'two'}]]
+#]]
+  [out-err [#
+cx-err:CXER6502
+#]]
+ ]
+
+ [case id=graphql-015-a-null-for-a-nullable-variable-is-carried level=core gate=enforced ring=1
+  [tags graphql request variables null absence pure 1429 GQL-1]
+  [; NULL AND ABSENCE ARE DIFFERENT ANSWERS and GraphQL is one of the few
+     protocols where the difference is observable: `after: null` asks for the
+     first page and an absent `after` may mean the server's own default. A
+     supplied null is CARRIED; only an omitted member is absent. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query Products($first: Int!, $after: String) { products(first: $first, after: $after) { edges { cursor } } }']]
+      [= $r [$graphql:request $d {first: 2, after: null}]]
+  [probe [members [$count $r/variables/*]] [after [$graphql:emit [$graphql:parse [$graphql:emit $d]]]]]]
+#]]
+  [out-text [#
+[probe [members 2] [after 'query Products($first: Int! $after: String) { products(first: $first after: $after) { edges { cursor } } }']]
+#]]
+ ]
+
+ [case id=graphql-016-a-request-is-one-operation-never-a-list level=core gate=enforced ring=1
+  [tags graphql request batching CXER6507 pure 1429 GQL-1]
+  [; §3.3 and I-4: this module builds ONE request per call. A batched list
+     body is a second walk, a second budget and a second audit record hidden
+     inside one HTTP call, which is exactly the control the connector kit
+     refuses to lose (connector.md §3.11.8). CXER6507, and graphql-054 is the
+     same refusal read from the response side. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $a [$graphql:parse 'query A { node(id: "p-1") { id } }']]
+      [= $b [$graphql:parse 'query B { node(id: "p-2") { id } }']]
+  [$graphql:request [document [$first $a/operation] [$first $b/operation]] {}]]
+#]]
+  [out-err [#
+cx-err:CXER6507
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE RESPONSE ENVELOPE AND ERROR CLASSIFICATION (§2.3, §2.4, §3.4) —
+    graphql-020 … 028. A GraphQL failure arrives inside a 200. Everything
+    here is what a status code cannot tell a caller.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=graphql-020-a-clean-response-is-ok level=core gate=enforced ring=1
+  [tags graphql response envelope outcome ok pure 1429 GQL-1]
+  [; Page 1 of the fixture: data present, no errors member. :ok is the only
+     state in which a caller may read `data` without asking a second
+     question. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":{"products":{"edges":[{"cursor":"c1","node":{"id":"p-1","name":"Anvil","price":1200}},{"cursor":"c2","node":{"id":"p-2","name":"Rope","price":450}}],"pageInfo":{"hasNextPage":true,"endCursor":"c2"}}}}']]
+      [= $r [$graphql:response $b]]
+  [probe [state [$graphql:outcome $r]@state] [errors [$count [$graphql:errors $r]]]]]
+#]]
+  [out-text [#
+[probe [state :ok] [errors 0]]
+#]]
+ ]
+
+ [case id=graphql-021-errors-with-a-null-data-is-failed level=core gate=enforced ring=1
+  [tags graphql response envelope outcome failed pure 1429 GQL-1]
+  [; The error response of the fixture, and the case that makes the point of
+     the whole module: HTTP said 200 and the operation did not run. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":null,"errors":[{"message":"Cannot query field colour on type Product","path":["products","edges","node"],"extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}]}']]
+      [= $r [$graphql:response $b]]
+  [probe [state [$graphql:outcome $r]@state] [errors [$count [$graphql:errors $r]]]]]
+#]]
+  [out-text [#
+[probe [state :failed] [errors 1]]
+#]]
+ ]
+
+ [case id=graphql-022-data-and-errors-together-is-partial level=core gate=enforced ring=1
+  [tags graphql response envelope outcome partial pure 1429 GQL-1]
+  [; The state no status code can express: the server resolved part of the
+     selection and failed the rest. This module REPORTS :partial and decides
+     nothing; connector.md §3.11.3 is where a partial page becomes a refusal
+     (CXER6330), because yielding half a page as if it were whole is how a
+     sync silently loses rows. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":{"products":{"edges":[{"cursor":"c1","node":{"id":"p-1","name":"Anvil","price":null}}],"pageInfo":{"hasNextPage":false,"endCursor":"c1"}}},"errors":[{"message":"price unavailable","path":["products","edges",0,"node","price"],"extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}']]
+      [= $r [$graphql:response $b]]
+  [probe [state [$graphql:outcome $r]@state] [errors [$count [$graphql:errors $r]]]]]
+#]]
+  [out-text [#
+[probe [state :partial] [errors 1]]
+#]]
+ ]
+
+ [case id=graphql-023-errors-answers-the-error-list level=core gate=enforced ring=1
+  [tags graphql response errors message path pure 1429 GQL-1]
+  [; An error carries a message, a path and extensions, and `errors` answers
+     them in the order the server sent: the first error is the one a report
+     names, so the order is not this module's to normalize. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":null,"errors":[{"message":"rate limited","extensions":{"code":"RATE_LIMITED"}},{"message":"Cannot query field colour on type Product","extensions":{"code":"GRAPHQL_VALIDATION_FAILED"}}]}']]
+      [= $e [$graphql:errors [$graphql:response $b]]]
+  [probe [count [$count $e]] [first [$first $e]@message]]]
+#]]
+  [out-text [#
+[probe [count 2] [first rate limited]]
+#]]
+ ]
+
+ [case id=graphql-024-error-code-reads-the-extensions-code level=core gate=enforced ring=1
+  [tags graphql response error extensions code classification pure 1429 GQL-1]
+  [; `extensions.code` is the one member a vendor is expected to carry, and it
+     is what connector.md §3.11.3 maps onto the kit's closed set. This module
+     READS it and classifies nothing: a codec that decided what was retryable
+     would be a second retry loop (I-5). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":null,"errors":[{"message":"rate limited","extensions":{"code":"RATE_LIMITED"}}]}']]
+      [= $e [$first [$graphql:errors [$graphql:response $b]]]]
+  [$graphql:error-code $e]]
+#]]
+  [out-text [#
+RATE_LIMITED
+#]]
+ ]
+
+ [case id=graphql-025-an-error-with-no-extensions-answers-the-empty-string level=core gate=enforced ring=1
+  [tags graphql response error extensions absent pure 1429 GQL-1]
+  [; The spec makes `extensions` optional, so a vendor that sends none is
+     ORDINARY. The empty string is the answer and never an [err]: an absent
+     code is a classification input, and connector.md §3.11.3's table has a
+     row for it (not retryable, never "unknown"). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":null,"errors":[{"message":"boom"}]}']]
+      [= $e [$first [$graphql:errors [$graphql:response $b]]]]
+  [probe [code [$graphql:error-code $e]] [message $e@message]]]
+#]]
+  [out-text [#
+[probe [code ''] [message boom]]
+#]]
+ ]
+
+ [case id=graphql-026-a-body-with-neither-data-nor-errors-refuses level=core gate=enforced ring=1
+  [tags graphql response envelope invalid CXER6503 pure 1429 GQL-1]
+  [; The envelope's one requirement: a response carries `data`, `errors`, or
+     both. A body carrying neither is not a GraphQL response, and answering
+     :ok over it would report success for a gateway's error page. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[$graphql:response [$json:parse '{"message":"service unavailable"}']]
+#]]
+  [out-err [#
+cx-err:CXER6503
+#]]
+ ]
+
+ [case id=graphql-027-an-errors-member-that-is-not-a-list-refuses level=core gate=enforced ring=1
+  [tags graphql response envelope errors shape CXER6503 pure 1429 GQL-1]
+  [; `errors` is a LIST. A vendor that sends an object there is a vendor whose
+     response this module refuses rather than reads one error out of. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[$graphql:response [$json:parse '{"data":null,"errors":{"message":"boom"}}']]
+#]]
+  [out-err [#
+cx-err:CXER6503
+#]]
+ ]
+
+ [case id=graphql-028-an-error-with-no-message-refuses level=core gate=enforced ring=1
+  [tags graphql response error message required CXER6503 pure 1429 GQL-1]
+  [; `message` is the one member every error MUST carry. An error with none is
+     a failure nobody can report, and a codec that invented a message would be
+     writing the vendor's diagnostic for them. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[$graphql:response [$json:parse '{"data":null,"errors":[{"extensions":{"code":"INTERNAL_SERVER_ERROR"}}]}']]
+#]]
+  [out-err [#
+cx-err:CXER6503
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE SCHEMA, INTROSPECTION AND VALIDATION (§2.6, §3.5) —
+    graphql-030 … 036. One schema, two sources, and validation that is
+    TOTAL: every operation is either [ok] or names what is wrong.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=graphql-030-a-schema-from-sdl level=core gate=enforced ring=1
+  [tags graphql schema sdl types pure 1429 GQL-1]
+  [; The fixture's SDL, read into a [schema]. The type count includes the
+     interface: an interface is a type an operation can select through. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $s [$graphql:schema 'type Query { node(id: ID!): Node products(first: Int! after: String): ProductConnection! } interface Node { id: ID! } type Product implements Node { id: ID! name: String! price: Int } type ProductConnection { edges: [ProductEdge!]! pageInfo: PageInfo! } type ProductEdge { cursor: String! node: Product! } type PageInfo { hasNextPage: Boolean! endCursor: String }']]
+  [probe [types [$count $s/type]] [query $s@query]]]
+#]]
+  [out-text [#
+[probe [types 6] [query Query]]
+#]]
+ ]
+
+ [case id=graphql-031-sdl-and-introspection-answer-the-same-schema level=core gate=enforced ring=1
+  [tags graphql schema introspection equivalence pure 1429 GQL-1]
+  [; §2.6: a schema has TWO sources and ONE representation. An estate that
+     ingests SDL at build time and validates against a live introspection
+     result must not get two answers, so the equality is pinned here and not
+     left to the reader. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $a [$graphql:schema 'type Query { node(id: ID!): Node } interface Node { id: ID! }']]
+      [= $i [$graphql:schema [$json:parse '{"__schema":{"queryType":{"name":"Query"},"types":[{"kind":"OBJECT","name":"Query","fields":[{"name":"node","args":[{"name":"id","type":{"kind":"NON_NULL","ofType":{"kind":"SCALAR","name":"ID"}}}],"type":{"kind":"INTERFACE","name":"Node"}}]},{"kind":"INTERFACE","name":"Node","fields":[{"name":"id","args":[],"type":{"kind":"NON_NULL","ofType":{"kind":"SCALAR","name":"ID"}}}]}]}}']]]
+  [probe [types [= [$count $a/type] [$count $i/type]]] [query [= $a@query $i@query]]]]
+#]]
+  [out-text [#
+[probe [types true] [query true]]
+#]]
+ ]
+
+ [case id=graphql-032-a-good-operation-validates level=core gate=enforced ring=1
+  [tags graphql validate ok pure 1429 GQL-1]
+  [; The positive. `validate` answers [ok] — the same outcome shape
+     cx-stdlib/jsonschema and cx-stdlib/validate answer, so a caller that
+     already reads one reads this one. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $s [$graphql:schema 'type Query { node(id: ID!): Node } interface Node { id: ID! }']]
+      [= $d [$graphql:parse 'query One { node(id: "p-1") { id } }']]
+  [$graphql:validate $d $s]]
+#]]
+  [out-text [#
+[ok]
+#]]
+ ]
+
+ [case id=graphql-033-a-field-the-schema-does-not-have-is-a-violation level=core gate=enforced ring=1
+  [tags graphql validate violation field pure 1429 GQL-1]
+  [; The negative, and the fixture's error response read from the other side:
+     the author is told `colour` before the request is sent rather than by a
+     200 carrying GRAPHQL_VALIDATION_FAILED. A violation is an INSPECTABLE
+     value, never a propagating [err] (I-6). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $s [$graphql:schema 'type Query { node(id: ID!): Product } type Product { id: ID! name: String! price: Int }']]
+      [= $d [$graphql:parse 'query One { node(id: "p-1") { id colour } }']]
+      [= $v [$graphql:validate $d $s]]
+  [probe [violations [$count $v//violation]] [field [$first $v/violation]@field] [on [$first $v/violation]@on]]]
+#]]
+  [out-text [#
+[probe [violations 1] [field colour] [on Product]]
+#]]
+ ]
+
+ [case id=graphql-034-an-argument-the-type-does-not-carry-is-a-violation level=core gate=enforced ring=1
+  [tags graphql validate violation argument type pure 1429 GQL-1]
+  [; Validation reaches the ARGUMENTS, not only the fields. `first: "2"` is a
+     String where the schema declares Int!, and the violation names the
+     argument rather than the operation. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $s [$graphql:schema 'type Query { products(first: Int!): ProductConnection! } type ProductConnection { pageInfo: PageInfo! } type PageInfo { hasNextPage: Boolean! endCursor: String }']]
+      [= $d [$graphql:parse 'query P { products(first: "2") { pageInfo { hasNextPage } } }']]
+      [= $v [$graphql:validate $d $s]]
+  [probe [violations [$count $v//violation]] [argument [$first $v/violation]@argument]]]
+#]]
+  [out-text [#
+[probe [violations 1] [argument first]]
+#]]
+ ]
+
+ [case id=graphql-035-nullability-and-list-ness-are-carried level=core gate=enforced ring=1
+  [tags graphql schema nullability list carrier ingest pure 1429 GQL-1]
+  [; connector.md §6.3's ingest rule, from the schema side: what the SDL
+     STATES becomes a declaration. `edges: [ProductEdge!]!` is a non-null list
+     of non-null members and `price: Int` is nullable — three different facts
+     that a mapping which kept only the type name would flatten into one. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $s [$graphql:schema 'type Product { id: ID! price: Int } type ProductConnection { edges: [ProductEdge!]! } type ProductEdge { cursor: String! }']]
+      [= $p [$first [?for [in $t $s/type] [where [= $t@name Product]] [yield $t]]]]
+      [= $c [$first [?for [in $t $s/type] [where [= $t@name ProductConnection]] [yield $t]]]]
+  [probe [id [$first $p/field]@null]
+         [price [$first [?for [in $f $p/field] [where [= $f@name price]] [yield $f]]]@null]
+         [edges [$first $c/field]@list]]]
+#]]
+  [out-text [#
+[probe [id false] [price true] [edges true]]
+#]]
+ ]
+
+ [case id=graphql-036-a-schema-this-transform-does-not-accept-refuses level=core gate=enforced ring=1
+  [tags graphql schema introspection invalid CXER6508 pure 1429 GQL-1]
+  [; An introspection result with no __schema member is not a schema. CXER6508
+     names the source, and connector.md §3.11.5 re-raises it unchanged as the
+     discovery refusal, so an operator sees one code and not two. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[$graphql:schema [$json:parse '{"data":{"types":[]}}']]
+#]]
+  [out-err [#
+cx-err:CXER6508
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE CONNECTION (§2.5, §3.6) — graphql-040 … 047. The Relay connection
+    is the pagination style the connector kit registers for kind=graphql
+    (connector.md §2.2, §3.11.2). This module PROJECTS it; the kit's core
+    applies the stop rule to what is projected.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=graphql-040-connection-projects-page-info level=core gate=enforced ring=1
+  [tags graphql connection page-info cursor pure 1429 GQL-1]
+  [; Page 1 of the fixture. The path names the connection inside `data`,
+     because a document may select more than one and a codec that guessed
+     would walk the wrong one. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":{"products":{"edges":[{"cursor":"c1","node":{"id":"p-1","name":"Anvil","price":1200}},{"cursor":"c2","node":{"id":"p-2","name":"Rope","price":450}}],"pageInfo":{"hasNextPage":true,"endCursor":"c2"}}}}']]
+      [= $c [$graphql:connection [$graphql:response $b] '/products']]
+  [probe [has-next $c@has-next-page] [end-cursor $c@end-cursor] [nodes [$count $c/node]]]]
+#]]
+  [out-text [#
+[probe [has-next true] [end-cursor c2] [nodes 2]]
+#]]
+ ]
+
+ [case id=graphql-041-the-continuation-is-the-end-cursor level=core gate=enforced ring=1
+  [tags graphql connection continuation end-cursor walk pure 1429 GQL-1]
+  [; connector.md §3.11.2: the continuation the adapter hands the kit is
+     `endCursor`, and `after:` on the next call is where it goes. Nothing
+     here is arithmetic — a connection cursor is opaque, which is why the
+     kit's `page` and `offset` styles are not this kind's. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":{"products":{"edges":[{"cursor":"c1","node":{"id":"p-1"}},{"cursor":"c2","node":{"id":"p-2"}}],"pageInfo":{"hasNextPage":true,"endCursor":"c2"}}}}']]
+  [$graphql:connection [$graphql:response $b] '/products']@end-cursor]
+#]]
+  [out-text [#
+c2
+#]]
+ ]
+
+ [case id=graphql-042-has-next-page-false-is-an-absent-continuation level=core gate=enforced ring=1
+  [tags graphql connection absent stop pure 1429 GQL-1]
+  [; Page 2 of the fixture. `hasNextPage` false is the connection's ABSENT
+     continuation whatever `endCursor` still holds — a server that keeps
+     answering a cursor past the end is the ordinary case, not an error, and
+     §2.2's stop reason :absent is the kit's to apply. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":{"products":{"edges":[{"cursor":"c3","node":{"id":"p-3"}},{"cursor":"c4","node":{"id":"p-4"}}],"pageInfo":{"hasNextPage":false,"endCursor":"c4"}}}}']]
+      [= $c [$graphql:connection [$graphql:response $b] '/products']]
+  [probe [has-next $c@has-next-page] [continuation $c@continuation]]]
+#]]
+  [out-text [#
+[probe [has-next false] [continuation '']]
+#]]
+ ]
+
+ [case id=graphql-043-an-empty-edge-list-is-an-empty-page level=core gate=enforced ring=1
+  [tags graphql connection empty page pure 1429 GQL-1]
+  [; This kind's reading of EMPTY (§2.2, §3.9.4): no edge. It is REPORTED and
+     the core decides; a codec that treated an empty page as a failure would
+     make an emptied catalog an incident. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":{"products":{"edges":[],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}']]
+      [= $c [$graphql:connection [$graphql:response $b] '/products']]
+  [probe [nodes [$count $c/node]] [empty $c@empty]]]
+#]]
+  [out-text [#
+[probe [nodes 0] [empty true]]
+#]]
+ ]
+
+ [case id=graphql-044-has-next-page-with-no-end-cursor-refuses level=core gate=enforced ring=1
+  [tags graphql connection invalid CXER6510 pure 1429 GQL-1]
+  [; The connection that cannot advance: the server says there is more and
+     hands back nothing to ask with. Refusing is the only honest answer — a
+     walk that re-sent the previous cursor would loop, and one that stopped
+     would truncate silently (I-6). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":{"products":{"edges":[{"cursor":"c1","node":{"id":"p-1"}}],"pageInfo":{"hasNextPage":true,"endCursor":null}}}}']]
+  [$graphql:connection [$graphql:response $b] '/products']]
+#]]
+  [out-err [#
+cx-err:CXER6510
+#]]
+ ]
+
+ [case id=graphql-045-a-cursor-over-the-length-bound-refuses level=core gate=enforced ring=1
+  [tags graphql connection cursor bound CXER6510 pure 1429 GQL-1]
+  [; §5's cursor-length bound, tightened by the caller to 8 so the case is
+     readable. The kit's own ceiling is 4 KiB (connector.md §8) and a
+     deployment may lower it further, never raise it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":{"products":{"edges":[{"cursor":"c1","node":{"id":"p-1"}}],"pageInfo":{"hasNextPage":true,"endCursor":"aaaaaaaaaaaaaaaa"}}}}']]
+  [$graphql:connection [$graphql:response $b] '/products' {max-cursor: 8}]]
+#]]
+  [out-err [#
+cx-err:CXER6510
+#]]
+ ]
+
+ [case id=graphql-046-the-nodes-are-the-edges-node-members level=core gate=enforced ring=1
+  [tags graphql connection nodes edges projection pure 1429 GQL-1]
+  [; The projection a caller actually wants: the items, in order, with the
+     edge wrapper gone. The cursor stays on the connection because it is the
+     WALK's, not the item's. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":{"products":{"edges":[{"cursor":"c1","node":{"id":"p-1","name":"Anvil","price":1200}},{"cursor":"c2","node":{"id":"p-2","name":"Rope","price":450}}],"pageInfo":{"hasNextPage":true,"endCursor":"c2"}}}}']]
+      [= $c [$graphql:connection [$graphql:response $b] '/products']]
+  [probe [first [$first $c/node]@id] [names [?for [in $n $c/node] [yield $n@name]]]]]
+#]]
+  [out-text [#
+[probe [first p-1] [names 'Anvil' 'Rope']]
+#]]
+ ]
+
+ [case id=graphql-047-a-page-info-that-is-not-an-object-refuses level=core gate=enforced ring=1
+  [tags graphql connection page-info shape CXER6510 pure 1429 GQL-1]
+  [; A connection the path names but whose pageInfo is a scalar is not a
+     connection. CXER6510 rather than a projection with two absent
+     attributes, which a walk would read as "stop" and truncate on. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $b [$json:parse '{"data":{"products":{"edges":[],"pageInfo":"none"}}}']]
+  [$graphql:connection [$graphql:response $b] '/products']]
+#]]
+  [out-err [#
+cx-err:CXER6510
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE ATTACK FAMILY (§5) — graphql-050 … 059. Eight classes in the shape
+    of connector.md §8's eight, plus the two bounds that make them
+    mechanical. A GraphQL endpoint's hostile surface is the DOCUMENT, and
+    a client codec that measured nothing would hand a server whatever an
+    author's loop produced.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=graphql-050-a-depth-bomb-refuses level=core gate=enforced ring=1
+  [tags graphql attack depth bomb bound CXER6504 pure 1429 GQL-1]
+  [; ATTACK 1. A cyclic schema lets a finite document ask for an unbounded
+     traversal. The bound is on the DOCUMENT and is measured before the call,
+     tightened here to 3 so the case is readable. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query Deep { node(id: "p-1") { owner { pet { owner { pet { id } } } } } }']]
+  [$graphql:bound $d {max-depth: 3}]]
+#]]
+  [out-err [#
+cx-err:CXER6504
+#]]
+ ]
+
+ [case id=graphql-051-alias-amplification-refuses level=core gate=enforced ring=1
+  [tags graphql attack alias amplification bound CXER6505 pure 1429 GQL-1]
+  [; ATTACK 2. Aliases turn one expensive field into N resolver calls inside
+     ONE request, which no per-request budget catches — the kit counts calls,
+     not resolutions. The alias bound is where that is caught, tightened to 2
+     here. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query Many { a: node(id: "p-1") { id } b: node(id: "p-1") { id } c: node(id: "p-1") { id } }']]
+  [$graphql:bound $d {max-aliases: 2}]]
+#]]
+  [out-err [#
+cx-err:CXER6505
+#]]
+ ]
+
+ [case id=graphql-052-fragment-expansion-is-counted-in-the-cost level=core gate=enforced ring=1
+  [tags graphql attack complexity fragment expansion cost CXER6506 pure 1429 GQL-1]
+  [; ATTACK 3. A document whose TEXT is small and whose expansion is not: two
+     fragments, each spreading the other's siblings. `cost` expands before it
+     counts, which is the only counting that means anything. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query Fan { products(first: 2) { edges { node { ...A } } } } fragment A on Product { id name price ...B } fragment B on Product { id name price }']]
+  [$graphql:bound $d {max-fields: 5}]]
+#]]
+  [out-err [#
+cx-err:CXER6506
+#]]
+ ]
+
+ [case id=graphql-053-a-fragment-cycle-refuses level=core gate=enforced ring=1
+  [tags graphql attack fragment cycle CXER6506 pure 1429 GQL-1]
+  [; ATTACK 3, the unbounded half. Two fragments that spread each other do not
+     terminate under expansion, so the cycle is detected and refused rather
+     than bounded: an expansion bound would answer "too big" for a document
+     that is not big, it is infinite. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $d [$graphql:parse 'query C { products(first: 1) { edges { node { ...A } } } } fragment A on Product { id ...B } fragment B on Product { name ...A }']]
+  [$graphql:cost $d]]
+#]]
+  [out-err [#
+cx-err:CXER6506
+#]]
+ ]
+
+ [case id=graphql-054-a-batched-response-body-refuses level=core gate=enforced ring=1
+  [tags graphql attack batching CXER6507 pure 1429 GQL-1]
+  [; ATTACK 4, the response side of graphql-016. A list body is N results in
+     one envelope — N budgets, N audit records and N classifications the kit
+     cannot see. Refused here so the adapter never has to decide which of
+     them the call was. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[$graphql:response [$json:parse '[{"data":{"node":{"id":"p-1"}}},{"data":{"node":{"id":"p-2"}}}]']]
+#]]
+  [out-err [#
+cx-err:CXER6507
+#]]
+ ]
+
+ [case id=graphql-055-an-introspection-bomb-refuses level=core gate=enforced ring=1
+  [tags graphql attack introspection bomb schema bound CXER6509 pure 1429 GQL-1]
+  [; ATTACK 5. A discovery document is exactly as untrusted as a response
+     body (connector.md §3.6). The nesting bound is tightened to 3 here; the
+     kit's ceiling is §8's schema depth of 64. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[$graphql:schema [$json:parse '{"__schema":{"queryType":{"name":"Query"},"types":[{"kind":"OBJECT","name":"Query","fields":[{"name":"node","args":[],"type":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"kind":"LIST","ofType":{"kind":"NON_NULL","ofType":{"kind":"SCALAR","name":"ID"}}}}}}}]}]}}'] {max-schema-depth: 3}]
+#]]
+  [out-err [#
+cx-err:CXER6509
+#]]
+ ]
+
+ [case id=graphql-056-a-name-outside-the-grammar-refuses level=core gate=enforced ring=1
+  [tags graphql attack injection name grammar CXER6511 pure 1429 GQL-1]
+  [; ATTACK 6. An operation name reaches a header, a log line and an audit
+     record's detail (connector.md §3.11.4), so a name is held to GraphQL's
+     own production and to nothing looser: a leading digit here, and CR, LF or
+     NUL in a name, an alias or a field by the SAME code — the
+     header-injection class read at this module's layer. CXER6511, and the kit
+     re-raises it unchanged rather than coding it twice. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[$graphql:parse 'query 2Products { node(id: "p-1") { id } }']
+#]]
+  [out-err [#
+cx-err:CXER6511
+#]]
+ ]
+
+ [case id=graphql-057-an-interpolated-value-is-not-what-request-builds level=core gate=enforced ring=1
+  [tags graphql attack injection interpolation variables pure 1429 GQL-1]
+  [; ATTACK 7, and the negative control the whole module rests on. A caller
+     that concatenated the value into the text would produce a DIFFERENT
+     document — this case pins that the two are not equal, so a future
+     "optimization" that inlined a variable fails here rather than in an
+     estate. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?let [= $safe [$graphql:emit [$graphql:parse 'query Find($q: String!) { products(first: 1 query: $q) { edges { cursor } } }']]]
+      [= $spliced [$graphql:emit [$graphql:parse 'query Find { products(first: 1 query: "x") { edges { cursor } } }']]]
+  [= $safe $spliced]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=graphql-058-a-document-over-the-operation-bound-refuses level=core gate=enforced ring=1
+  [tags graphql attack operations bound CXER6501 pure 1429 GQL-1]
+  [; ATTACK 8, first half. A document carrying more named operations than the
+     bound is refused at parse; the bound is tightened to 2 here and is 64 by
+     default (§5). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[$graphql:parse 'query A { node(id: "p-1") { id } } query B { node(id: "p-2") { id } } query C { node(id: "p-3") { id } }' {max-operations: 2}]
+#]]
+  [out-err [#
+cx-err:CXER6501
+#]]
+ ]
+
+ [case id=graphql-059-a-document-over-the-byte-bound-refuses level=core gate=enforced ring=1
+  [tags graphql attack bytes bound CXER6500 pure 1429 GQL-1]
+  [; ATTACK 8, second half, and the bound that costs the least to check: the
+     text's bytes, counted BEFORE the parse, so a hostile document costs one
+     comparison rather than a tree. Tightened to 32 here; 1 MiB by default. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[$graphql:parse 'query Products($first: Int!, $after: String) { products(first: $first, after: $after) { edges { cursor } } }' {max-bytes: 32}]
+#]]
+  [out-err [#
+cx-err:CXER6500
+#]]
+ ]
+
+ [case id=graphql-060-unknown-option-key-refused level=core gate=enforced ring=1
+  [tags graphql options unknown-key 1812 gap-172 pure]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [; README §4.1 (RULED: GAPS-1): §4.3's key set is closed per def — a key
+     the def does not read is refused by name, never ignored. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[$graphql:parse 'query A { node(id: "p-1") { id } }' {max-bytes: 4096, nonsense: 1}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+ [case id=graphql-061-sdl-reads-a-deprecated-field-as-introspection-does level=core gate=enforced ring=1
+  [tags graphql schema sdl directive deprecated introspection equivalence pure cx-core-code-6]
+  [; §2.6 (cx-core-code#6): SDL carrying a directive on a field reads — every
+     real schema that deprecates a field said `@deprecated(reason: …)` and was
+     refused CXER6508. The field carries deprecated=true and its reason, the
+     same two facts an introspection result's isDeprecated/deprecationReason
+     carry; any other applied directive reads and is dropped. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/graphql']
+[?lib 'cx-stdlib/json']
+[?let [= $a [$graphql:schema 'type Query @key(fields: "a") { a: Int @deprecated(reason: "old") b(x: Int @tag): Int @deprecated c: Int }']]
+      [= $i [$graphql:schema [$json:parse '{"__schema":{"queryType":{"name":"Query"},"types":[{"kind":"OBJECT","name":"Query","fields":[{"name":"a","args":[],"type":{"kind":"SCALAR","name":"Int"},"isDeprecated":true,"deprecationReason":"old"}]}]}}']]]
+  [probe [a [$string $a/type/field[= $_@name 'a']@deprecation-reason]] [b [$string $a/type/field[= $_@name 'b']@deprecated]] [c [$count $a/type/field[= $_@name 'c']@deprecated]]
+         [same [= $a/type/field[= $_@name 'a'] $i/type/field[= $_@name 'a']]]]]
+#]]
+  [out-text [#
+[probe [a old] [b 'true'] [c 0] [same true]]
+#]]
+ ]
+]

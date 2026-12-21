@@ -1,0 +1,116 @@
+[; cx-platform/s3 — objects in an S3-compatible store as a file drop
+   (DESIGN-2125 §3.1, piece P4; https://github.com/cx-home/cx-private/issues/2125).
+
+   THE THIRD INSTANTIATION of file_surface.md (spec/03-approved/platform/
+   file_surface.md §7, §8 "an object-storage kind"): the seven verbs over the
+   S3 REST API — list, stat, get, put, rename, delete, mkdir — on a session
+   whose root is `s3://bucket[/prefix]`. Nothing resolves outside the root
+   (§2.1): a path that climbs out of it is refused CXER3422 E_IO_ESCAPE.
+
+   ONE IMPLEMENTATION. The natives (`s3-*`, vcx/cxnet/stdlib_s3_notd_wasm32_emcc.v)
+   run io's s3:// carrier (io_carrier_s3_notd_wasm32_emcc.v): the module and
+   `[$io:read-file "s3://bucket/key"]` are the same code, signed with SigV4
+   (vcx/cxnet/s3_sigv4.v — the signing the store's s3 substrate imports).
+
+   THE CREDENTIAL is said once with io:bind for the root (DESIGN-2125 §3.3:
+   `[$io:bind "s3://bucket/" {user: "<access key id>", auth: [?secret …],
+   region: …, endpoint: …}]`) and read by the carrier at the request; with no
+   binding, the AWS_* environment chain the store reads answers
+   (AWS_ACCESS_KEY_ID, AWS_SECRET_ACCESS_KEY, AWS_REGION, AWS_S3_ENDPOINT /
+   AWS_ENDPOINT_URL_S3 / AWS_ENDPOINT_URL). A session holds no credential.
+
+   THE MAPPING: list = ListObjectsV2 with delimiter '/', every page (a key
+   prefix is a :dir entry); stat = HEAD (a key with members under `key/` is a
+   :dir); get = GET; put = PUT with If-None-Match: * — never an implicit
+   replace (§3.4); rename = copy + delete; delete = HEAD + DELETE (absent is
+   :not-found, never swallowed — §3.6); mkdir is not carried — S3 has no
+   directories — and answers CXER3412 E_IO_UNSUPPORTED. An entry carries
+   `version=`, the object's ETag.
+
+   ERRORS: io's codes of DESIGN-2125 §3.5 (CXER3401 not found, CXER3402 no
+   permission, CXER3403 exists, CXER3412 unsupported, CXER3415 read-only,
+   CXER3416 unreachable, CXER3417 changed, CXER3418 unbound, CXER3419 auth,
+   CXER3422 escape), the peer's own code as cause=. Every verb charges `net`. ]
+
+[; open — a session: the root every path of the verbs resolves under. No
+   dial: S3 is request by request, and each request is signed on its own. ]
+[?def open scope=public pure [returns element] ($root::string)
+  [session root=$root]]
+
+[?def close scope=public pure [returns null] ($session)
+  null]
+
+[; list — the members of one directory (one key prefix), complete (F-2). ]
+[?def list scope=public impure [returns element] ($session $path::string)
+  [$s3-list $session@root $path]]
+
+[; stat — one [entry]: name, kind, size, modified, version. ]
+[?def stat scope=public impure [returns element] ($session $path::string)
+  [$s3-stat $session@root $path]]
+
+[; get — the object's octets: [transfer path= size= <octets>]. ]
+[?def get scope=public impure [returns element] ($session $path::string)
+  [$s3-get $session@root $path]]
+
+[; put — a new object; an existing key is CXER3403 (never replaced implicitly). ]
+[?def put scope=public impure [returns element] ($session $path::string $source)
+  [$s3-put $session@root $path $source]]
+
+[; rename — copy + delete, both paths under the root; answers the target's [entry]. ]
+[?def rename scope=public impure [returns element] ($session $from::string $to::string)
+  [$s3-rename $session@root $from $to]]
+
+[; delete — one object; absent is CXER3401. ]
+[?def delete scope=public impure [returns null] ($session $path::string)
+  [$s3-delete $session@root $path]]
+
+[; mkdir — not carried: S3 has no directories (CXER3412). ]
+[?def mkdir scope=public impure [returns null] ($session $path::string)
+  [$s3-mkdir $session@root $path]]
+
+[; co-located docs (stdlib_colocated_docs.md). The examples need no S3 peer:
+   open and close send nothing, and mkdir is refused before any request. ]
+[module-doc name=s3
+  [scope """Objects in an S3-compatible store, used as a file drop: the seven verbs of file_surface.md (list, stat, get, put, rename, delete, mkdir) over the S3 REST API, on a session whose root is `s3://bucket` or `s3://bucket/prefix`. Every path a verb takes is read under that root. The module runs the same code as the `s3://` addresses of cx-stdlib/io, and every request is signed with SigV4. The credential is never an argument and never held by the session: it is the one bound with io:bind for the root (access key id, secret, region, endpoint), or, with nothing bound, the AWS_ACCESS_KEY_ID / AWS_SECRET_ACCESS_KEY / AWS_REGION / AWS_S3_ENDPOINT environment variables; with neither, a verb that would reach the peer answers CXER3418. A refusal carries the io error code of its situation (CXER3401 not found, CXER3402 no permission, CXER3403 exists, CXER3412 not carried, CXER3422 a path that leaves the root) with the peer's own code as cause=. The seven verbs charge the net capability; open and close do not."""]]
+[fn-doc name=open scope=public purity=pure
+  [sig """($root::string) -> element"""]
+  [summary """A session for one root, as [session root=]. Nothing is sent and no credential is read: S3 has no connection to open, and each later request is signed on its own. A root that does not start with `s3://` is accepted here and refused CXER3412 by the first verb that uses the session."""]
+  [example [code """[?lib 'cx-platform/s3']
+[$s3:open 's3://drop/in']"""] [expect """[session root='s3://drop/in']"""]]
+]
+[fn-doc name=close scope=public purity=pure
+  [sig """($session) -> null"""]
+  [summary """End a session. It answers null and sends nothing: a session holds only its root, so there is nothing to release."""]
+  [example [code """[?lib 'cx-platform/s3']
+[$s3:close [$s3:open 's3://drop/in']]"""] [expect """null"""]]
+]
+[fn-doc name=list scope=public purity=impure
+  [sig """($session $path::string) -> element"""]
+  [summary """The members of one directory, where a directory is a key prefix: [listing path= complete=true] holding one [entry] per member. An object is kind=:file with name, size, modified and version (its ETag); a deeper prefix is kind=:dir with its name only. Every page of the peer's answer is read before the listing is returned. A path with nothing under it is CXER3401, or CXER3404 when it names an object; an empty bucket answers an empty listing."""]
+]
+[fn-doc name=stat scope=public purity=impure
+  [sig """($session $path::string) -> element"""]
+  [summary """One [entry] for a path: name, kind, and for an object its size, modified time and version (the ETag). A path that is no object but has keys under it answers kind=:dir. A path that is neither is CXER3401."""]
+]
+[fn-doc name=get scope=public purity=impure
+  [sig """($session $path::string) -> element"""]
+  [summary """The whole object, as [transfer path= size=] with the octets as its content. An absent key is CXER3401."""]
+]
+[fn-doc name=put scope=public purity=impure
+  [sig """($session $path::string $source) -> element"""]
+  [summary """Store $source (a string or octets) as a new object and answer [transfer path= size= version=]. put never replaces: the request is conditional on the key being absent, and an existing key is CXER3403 with the stored object unchanged."""]
+]
+[fn-doc name=rename scope=public purity=impure
+  [sig """($session $from::string $to::string) -> element"""]
+  [summary """Move one object: a copy to $to, then a delete of $from, both paths read under the root. It answers the [entry] of the target. S3 has no rename of its own, so the move is two requests and not one atomic step, and an object already at $to is replaced by the copy."""]
+]
+[fn-doc name=delete scope=public purity=impure
+  [sig """($session $path::string) -> null"""]
+  [summary """Delete one object and answer null. The key is checked first: an absent key is CXER3401 and is never passed over in silence, and a key prefix is refused CXER3405, so delete never removes more than one object."""]
+]
+[fn-doc name=mkdir scope=public purity=impure
+  [sig """($session $path::string) -> null"""]
+  [summary """Not carried: S3 has no directories, so every call answers CXER3412 and sends nothing. A prefix exists once an object is put under it."""]
+  [example [code """[?lib 'cx-platform/s3']
+[$s3:mkdir [$s3:open 's3://drop'] 'made']"""] [expect """cx-err:CXER3412"""]]
+]

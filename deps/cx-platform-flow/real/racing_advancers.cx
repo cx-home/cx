@@ -1,0 +1,87 @@
+# real/racing_advancers.cx — REAL `cx` processes advancing ONE journaled
+# run (formerly the first family of vcx/tests/flow_umbrella_test.v, #1265 W1
+# packet C; RULED: RS-31, D54c).
+#
+# The claim under test (flow.md §4.5, RULED WF-5: any process holding the
+# `flow` capability is a courier; the store's per-stream commit lock is the
+# only serialization point; a crashed advancer leaves nothing to clean up) is
+# about process boundaries, so no `.cxd` case can hold it. Two cases over a
+# `file://` journal, each eight processes over one run of real/progs/race.cx's
+# three-step flow:
+#
+#   RELAY — eight processes in turn, one `advance` each. The run walks to
+#   `:done` across eight processes with no leader, no queue and no handoff:
+#   the RECORD is the only state. Asserted: `:done`, ONE effect entry per
+#   step, one `:done` transition per step, the home chain verifies.
+#
+#   CONCURRENT — eight processes at once. journal.md §3.3 admits ONE WRITER +
+#   N READ-ONLY READERS on a local root, so a writer that loses the open
+#   refuses CXER1143 as a VALUE naming the holder, and the winner drives the
+#   run. Asserted: at least one advanced, every other one advanced or refused
+#   CXER1143, and the run's integrity is untouched.
+#
+# NOT PROVED, said plainly: N SIMULTANEOUS advancers on one run — that needs
+# a backend admitting concurrent writers (§4.15's sqlite / remote-store rows);
+# the `file://` profile refuses it by design, not by defect.
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/racing_advancers.cx
+[?lib './real/real_kit.cx' as=kit]
+[?lib 'cx-stdlib/process'   as=process]
+
+[?def race impure ($mode $jdir) [$kit:run ([$kit:cx], '--allow-all', 'real/progs/race.cx', $mode, $jdir) '.']]
+
+[?def integrity pure ($v $program)
+  [?let [= $o [$kit:out-of $v]]
+    ([$kit:expect [= [$kit:code-of $v] 0] [$kit:cat ($program, ': verify exited ', $v@code, ': ', $o, ' ', [$kit:err-of $v])]],
+     [$kit:expect [$kit:has $o 'run=:done'] [$kit:cat ($program, ': the run did not reach :done — ', $o)]],
+     [$kit:expect [$kit:has $o 'done-transitions=3'] [$kit:cat ($program, ': expected one :done transition per step — ', $o)]],
+     [$kit:expect [$kit:has $o 'fx-s1=1'] [$kit:cat ($program, ': step s1 did not have exactly ONE journaled effect — ', $o)]],
+     [$kit:expect [$kit:has $o 'fx-s2=1'] [$kit:cat ($program, ': step s2 did not have exactly ONE journaled effect — ', $o)]],
+     [$kit:expect [$kit:has $o 'fx-s3=1'] [$kit:cat ($program, ': step s3 did not have exactly ONE journaled effect — ', $o)]],
+     [$kit:expect [$kit:has $o "chain='true'"] [$kit:cat ($program, ': the home stream chain did not verify — ', $o)]])]]
+
+[?def case-relay impure ()
+  [?let [= $dir [$kit:scratch 'relay']]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $s [$race 'seed' $jdir]]
+        [= $couriers [?to-sequence [?for [in $i (1, 2, 3, 4, 5, 6, 7, 8)] [yield [$race 'advance' $jdir]]]]]
+        [= $v [$race 'verify' $jdir]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'racing advancers: the RELAY — eight processes in turn walk one run to :done'
+      ([$kit:expect [= [$kit:code-of $s] 0] [$kit:cat ('seed exited ', $s@code, ': ', [$kit:out-of $s], ' ', [$kit:err-of $s])]],
+       [$kit:expect [$kit:has [$kit:out-of $s] 'ok=entry'] [$kit:cat ('the run was not seeded: ', [$kit:out-of $s])]],
+       [?splice [?to-sequence [?for [in $c $couriers]
+         [yield [$kit:expect [and [= [$kit:code-of $c] 0] [$kit:has [$kit:out-of $c] '[courier status=']]
+                  [$kit:cat ('a courier exited ', $c@code, ' or answered no record: ', [$kit:out-of $c], ' ', [$kit:err-of $c])]]]]]],
+       [?splice [$integrity $v 'relay']])]]]
+
+[?def case-concurrent impure ()
+  [?let [= $dir [$kit:scratch 'race']]
+        [= $jdir [$kit:path $dir 'j']]
+        [= $cx [$kit:cx]]
+        [= $s [$race 'seed' $jdir]]
+        [= $procs [?to-sequence [?for [in $i (1, 2, 3, 4, 5, 6, 7, 8)]
+                    [yield [$kit:spawn ($cx, '--allow-all', 'real/progs/race.cx', 'advance', $jdir) '.'
+                             [$kit:path $dir [$kit:cat ('c', $i, '.log')]] [$kit:path $dir [$kit:cat ('c', $i, '.err')]]]]]]]
+        [= $_w [?to-sequence [?for [in $p $procs] [yield [$kit:wait $p]]]]]
+        [= $logs [?to-sequence [?for [in $i (1, 2, 3, 4, 5, 6, 7, 8)]
+                   [yield [$kit:cat ([$kit:read-or-empty [$kit:path $dir [$kit:cat ('c', $i, '.log')]]], ' ',
+                                     [$kit:read-or-empty [$kit:path $dir [$kit:cat ('c', $i, '.err')]]])]]]]]
+        [= $advanced [$count [?to-sequence [?for [in $l $logs] [where [$kit:has $l '[courier status=']] [yield $l]]]]]
+        [= $refused [$count [?to-sequence [?for [in $l $logs] [where [and [not [$kit:has $l '[courier status=']] [$kit:has $l 'cx-err:CXER1143']]] [yield $l]]]]]
+        [= $neither [?to-sequence [?for [in $l $logs] [where [and [not [$kit:has $l '[courier status=']] [not [$kit:has $l 'cx-err:CXER1143']]]] [yield $l]]]]
+        [; whatever the interleaving, the run is intact: drive it to terminal
+           with sequential couriers and assert the same invariants. ]
+        [= $_t [?to-sequence [?for [in $i (1, 2, 3, 4, 5, 6, 7, 8)] [yield [$race 'advance' $jdir]]]]]
+        [= $v [$race 'verify' $jdir]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'racing advancers: CONCURRENT — eight at once, one writer wins, the losers refuse CXER1143, the run stays intact'
+      ([$kit:expect [= [$kit:code-of $s] 0] [$kit:cat ('seed exited ', $s@code, ': ', [$kit:out-of $s])]],
+       [?splice [?to-sequence [?for [in $l $neither]
+         [yield [$kit:cat ('a courier neither advanced nor refused with CXER1143: ', $l)]]]]],
+       [$kit:expect [>= $advanced 1] [$kit:cat ('no courier advanced the run: ', $advanced, ' advanced, ', $refused, ' refused')]],
+       [$kit:expect [= [+ $advanced $refused] 8] [$kit:cat ($advanced, ' advanced + ', $refused, ' refused is not 8')]],
+       [?splice [$integrity $v 'concurrent']])]]]
+
+[?let [= $_ [$kit:require-cx 'racing-advancers']]
+  [$kit:report 'racing-advancers' ([$case-relay], [$case-concurrent])]]

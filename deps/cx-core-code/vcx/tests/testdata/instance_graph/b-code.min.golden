@@ -1,0 +1,38 @@
+flowchart TD
+  i0["<span class='cxp-itbl-name'>root</span>"]
+  i1["<span class='cxp-itbl-name'>?def</span>"]
+  i0 --> i1
+  i2["<span class='cxp-itbl-name'>?if</span>"]
+  i1 --> i2
+  i3["<span class='cxp-itbl-op'>&gt;=</span>"]
+  i2 --> i3
+  i4["<span class='cxp-itbl-name'>then</span>"]
+  i2 --> i4
+  i5["<span class='cxp-itbl-name'>else</span>"]
+  i2 --> i5
+  i6["<span class='cxp-itbl-name'>?if</span>"]
+  i5 --> i6
+  i7["<span class='cxp-itbl-op'>and</span>"]
+  i6 --> i7
+  i8["<span class='cxp-itbl-op'>&gt;=</span>"]
+  i7 --> i8
+  i9["<span class='cxp-itbl-op'>&lt;</span>"]
+  i7 --> i9
+  i10["<span class='cxp-itbl-op'>!=</span>"]
+  i7 --> i10
+  i11["<span class='cxp-itbl-op'>=</span>"]
+  i7 --> i11
+  i12["<span class='cxp-itbl-op'>not</span>"]
+  i7 --> i12
+  i13["<span class='cxp-itbl-name'>then</span>"]
+  i6 --> i13
+  i14["<span class='cxp-itbl-name'>else</span>"]
+  i6 --> i14
+  i15["<span class='cxp-itbl-name'>?let</span>"]
+  i0 --> i15
+  i16["<span class='cxp-itbl-op'>=</span>"]
+  i15 --> i16
+  i17["<span class='cxp-itbl-op'>+</span>"]
+  i16 --> i17
+  i18["<span class='cxp-itbl-name'>list</span>"]
+  i15 --> i18

@@ -1,0 +1,432 @@
+[; cx-platform/imap — IMAP4rev2 client and mailbox server core
+   (spec/03-approved/platform/imap.md; RULED: 1085-a, 1085-b, #1085).
+
+   Bodies bottom out in native imap-* primitives: the PURE half in
+   vcx/code/stdlib_imap.v + stdlib_imap_server.v, the impure half in
+   vcx/platform/stdlib_imap_wire.v.
+
+   BOTH HALVES OF IMAP4rev2 — the client an agent or a human client reads
+   a mailbox with, and the server core a CX process serves a mailbox
+   from. RFC 9051, not RFC 3501: rev1 plus extensions is a negotiation
+   matrix, and a client that must ask "does this server have MOVE,
+   UIDPLUS, ESEARCH, LIST-EXTENDED, SPECIAL-USE, LITERAL-…" has twelve
+   code paths and tests three of them. rev2 folds all of those in as
+   MANDATORY, so the vocabulary is fixed and the only variable is the
+   wire dialect — which §5.6's thin ENUMERATED shim speaks, arm by named
+   arm, so Gmail and Microsoft 365 stay in the matrix.
+
+   Everything that decides MEANING is pure (§3.5, §3.6): what a response
+   says, whether a command is well-formed, where a literal ends, what a
+   sequence set contains. Everything that touches a socket is impure and
+   does nothing but move octets. That is what makes
+   conformance/platform/imap.cxd possible — every hostile input in it is a
+   `bytes` argument to server-step or parse-response, with no listener,
+   no port and no capability.
+
+   The client surface is UID-ONLY. A sequence number is positional, it
+   renumbers on every EXPUNGE, and the renumbering race is the oldest bug
+   class in IMAP clients: an agent that computed a set, received an
+   untagged EXPUNGE and then acted has acted on the wrong messages. The
+   SERVER half speaks both, because the protocol requires it.
+
+   This module owns the PROTOCOL and #1413 owns the STATE. The seam is
+   the store-OPERATION contract of §3.6: `[op kind=…]` in, `[op-result]`
+   out, and this module renders every wire byte — so a store
+   implementation never learns IMAP syntax, and #1417's two-process lane
+   measures ONE emitter rather than two. ]
+
+[; §3.1 — connection and authentication. connect is a COMPOSITE because
+   the forgettable steps are the dangerous ones: the greeting, the
+   post-STARTTLS second CAPABILITY, the SASL-IR AUTHENTICATE, and the
+   ENABLE without which a rev2 server gives a client rev1 semantics and
+   the client does not notice. $auth is REQUIRED here, unlike smtp's:
+   IMAP has no unauthenticated path at all, so a connect with no
+   credential would be a session with nothing it may do. ]
+[?def connect      scope=public impure [returns element] ($url::string $auth::element $opts::map {}) [$imap-connect $url $auth $opts]]
+[?def logout       scope=public impure [returns null]    ($session::element)                         [$imap-logout $session]]
+[?def capabilities scope=public pure   [returns element] ($session::element)                         [$imap-capabilities $session]]
+
+[; §3.3 — mailboxes. There is no `close` verb: CLOSE's implicit "and
+   permanently delete everything flagged \Deleted" is the most surprising
+   side effect in IMAP and no verb of ours carries it silently. Expunging
+   is expunge, which says so in its name. ]
+[?def list      scope=public impure [returns [sequence element]] ($session::element $pattern::string $opts::map {}) [$imap-list $session $pattern $opts]]
+[?def select    scope=public impure [returns element]            ($session::element $mailbox::string $opts::map {}) [$imap-select $session $mailbox $opts]]
+[?def unselect  scope=public impure [returns null]               ($session::element)                                [$imap-unselect $session]]
+[?def status    scope=public impure [returns element]            ($session::element $mailbox::string $opts::map {}) [$imap-status $session $mailbox $opts]]
+[?def create    scope=public impure [returns element]            ($session::element $mailbox::string $opts::map {}) [$imap-create $session $mailbox $opts]]
+[?def delete    scope=public impure [returns null]               ($session::element $mailbox::string)               [$imap-delete $session $mailbox]]
+[?def rename    scope=public impure [returns null]               ($session::element $from::string $to::string)      [$imap-rename $session $from $to]]
+[?def subscribe scope=public impure [returns null]               ($session::element $mailbox::string $opts::map {}) [$imap-subscribe $session $mailbox $opts]]
+
+[; §3.4 — messages. fetch returns an ITERATOR because a FETCH 1:* over a
+   large mailbox is unbounded server data and materializing it is how a
+   client is OOM-killed by its own mailbox; sync is the AGENT verb, and
+   it is the single most important one here — without it a triage agent's
+   only options are "re-fetch everything" or "trust a local cache with no
+   invalidation". A first sync establishes a BASELINE and does not
+   materialize the mailbox. ]
+[?def fetch   scope=public impure [returns [iterator element]] ($session::element $uids::element $items::element $opts::map {}) [$imap-fetch $session $uids $items $opts]]
+[?def search  scope=public impure [returns element]            ($session::element $query::element $opts::map {})               [$imap-search $session $query $opts]]
+[?def store   scope=public impure [returns [sequence element]] ($session::element $uids::element $op::element $opts::map {})    [$imap-store $session $uids $op $opts]]
+[?def copy    scope=public impure [returns element]            ($session::element $uids::element $mailbox::string $opts::map {}) [$imap-copy $session $uids $mailbox $opts]]
+[?def move    scope=public impure [returns element]            ($session::element $uids::element $mailbox::string $opts::map {}) [$imap-move $session $uids $mailbox $opts]]
+[?def expunge scope=public impure [returns [sequence int]]     ($session::element $opts::map {})                                [$imap-expunge $session $opts]]
+[?def append  scope=public impure [returns element]            ($session::element $mailbox::string $msg $opts::map {})          [$imap-append $session $mailbox $msg $opts]]
+[?def sync    scope=public impure [returns element]            ($session::element $state::element {} $opts::map {})            [$imap-sync $session $state $opts]]
+[?def idle    scope=public impure [returns [iterator element]] ($session::element $opts::map {})                                [$imap-idle $session $opts]]
+[?def noop    scope=public impure [returns [sequence element]] ($session::element)                                              [$imap-noop $session]]
+
+[; §3.5 — the pure codec. sequence-set and format-sequence-set are an
+   inverse pair and are public for the reason smtp:dot-stuff is: the
+   sequence-set grammar is one of the two places (with literals) where an
+   IMAP implementation is attacked. A STRING search query is not accepted
+   anywhere in this module — a string key composed from user input is
+   IMAP's injection vector, and the cure is scim's: a filter is an
+   element, because it is a tree. ]
+[?def parse-response      scope=public pure [returns element] ($octets::bytes)                                              [$imap-parse-response $octets]]
+[?def format-command      scope=public pure [returns bytes]   ($tag::string $verb::string $args::element $opts::map {})     [$imap-format-command $tag $verb $args $opts]]
+[?def parse-bodystructure scope=public pure [returns element] ($resp::element)                                              [$imap-parse-bodystructure $resp]]
+[?def sequence-set        scope=public pure [returns element] ($spec::string)                                               [$imap-sequence-set $spec]]
+[?def format-sequence-set scope=public pure [returns string]  ($set::element)                                               [$imap-format-sequence-set $set]]
+[?def search-query        scope=public pure [returns element] ($q::map)                                                     [$imap-search-query $q]]
+[?def mailbox-encode      scope=public pure [returns string]  ($name::string $opts::map {})                                 [$imap-mailbox-encode $name $opts]]
+[?def mailbox-decode      scope=public pure [returns string]  ($wire::string $opts::map {})                                 [$imap-mailbox-decode $wire $opts]]
+
+[; §3.6 — the pure state machine, the module's centre of gravity. Every
+   property §5 asserts is a property of these two functions: the command
+   grammar, the tag discipline, the literal bounds, the state ordering
+   and the untagged-data rules. They read no clock, touch no socket and
+   need no capability. ]
+[?def server-init scope=public pure [returns element] ($policy::element $opts::map {}) [$imap-server-init $policy $opts]]
+[?def server-step scope=public pure [returns element] ($state::element $octets::bytes) [$imap-server-step $state $octets]]
+
+[; §3.7 — the serve loop and push, shaped exactly as http.md §3.5's and
+   smtp.md §3.6's, because a CX programmer who has written an HTTP
+   service should not have to learn a third server idiom. notify is the
+   push seam #1414 calls when a delivery writes a mailbox: this module
+   never polls the store, does not subscribe to it, and does not know it
+   is a store at all — an IMAP server that polls is the design that makes
+   IDLE useless and the store hot. ]
+[?def serve       scope=public impure [returns element]            ($url::string $handler $opts::map {}) [$imap-serve $url $handler $opts]]
+[?def listen      scope=public impure [returns element]            ($url::string $opts::map {})          [$imap-listen $url $opts]]
+[?def accept-iter scope=public impure [returns [iterator element]] ($server::element)                    [$imap-accept-iter $server]]
+[?def exchange-op scope=public impure [returns element]            ($exchange::element)                  [$imap-exchange-op $exchange]]
+[?def respond     scope=public impure [returns null]               ($exchange::element $result::element) [$imap-respond $exchange $result]]
+[?def notify      scope=public impure [returns null]               ($server::element $event::element)    [$imap-notify $server $event]]
+[?def stop        scope=public impure [returns null]               ($server::element)                    [$imap-stop $server]]
+
+[; co-located docs. Every example below is a conformance case in
+   conformance/platform/imap.cxd — guide-check enforces that, which is what
+   makes a documented example transitively an example that runs green. ]
+[module-doc name=imap
+  [scope """Both halves of IMAP4rev2 (RFC 9051) on one token grammar: the client an agent or a human client reads a mailbox with, and the server core a CX process serves a mailbox from. The client surface is UID-only, because a sequence number renumbers on every EXPUNGE and an agent that computed a set and then acted on it has acted on the wrong messages; the server half speaks both, because the protocol requires it. connect is one call on purpose — the greeting, the post-upgrade second CAPABILITY, the SASL-IR AUTHENTICATE and the ENABLE without which a rev2 server hands a client rev1 semantics are each a step a caller can forget, and forgetting any of them is a silent downgrade. sync is the agent verb: a [sync-state] in, the changes plus the next state out, with a first run returning a BASELINE rather than the whole mailbox. serve drives a pure state machine per connection and hands a handler a store OPERATION — [op kind=…] in, [op-result] out — while this module renders every wire byte, so a mailbox store never learns IMAP syntax. Everything that decides meaning is pure — parse-response, format-command, parse-bodystructure, sequence-set, format-sequence-set, search-query, mailbox-encode, mailbox-decode, server-init, server-step — so an entire hostile IMAP session replays in a fixture with no listener, no port and no capability. A literal's length is validated before it is honored, so a four-gigabyte announcement costs one refusal; a sequence set is refused by cardinality before expansion, because expanding it is the attack; a search query is an AST and never a string, because a string key composed from user input is IMAP's injection vector; and credentials never cross an unprotected connection under any tls= setting. The message it carries is cx-stdlib/email's [message], unchanged, and the credential is cx-stdlib/sasl's [sasl-auth], unchanged."""]]
+
+[fn-doc name=connect scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Dial, read the greeting, read capabilities, authenticate over SASL and ENABLE IMAP4rev2 in one call, returning an [imap-session …]. There is no starttls verb, no login verb and no enable verb, because each would be a step a caller can forget and forgetting any of the three is a silent downgrade."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:connect "tcp://imap.example:993" [sasl-auth mechanism=:plain authcid="a" secret="b"]]]
+  [?match $r [case [err] [$string $r@code]] [else "CONNECTED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=logout scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Send LOGOUT, read the * BYE, and close. Sending it matters: a session dropped without LOGOUT costs the server a timeout slot, and on a provider that counts them it costs the account."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:logout [imap-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "CLOSED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=capabilities scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read the [imap-caps] a session learned at connect time. Pure: a caller branching on CONDSTORE does not touch the socket to ask, and cannot hold a second capability list for one connection — and a capability list read before a TLS handshake was advertised by whoever was in the middle."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:capabilities [not-a-session]]]
+  [?match $r [case [err] [$string $r@code]] [else "READ"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=list scope=public purity=impure
+  [sig """-> [sequence element]"""]
+  [summary """rev2's LIST with LIST-EXTENDED and LIST-STATUS folded in: opts.subscribed selects subscriptions, opts.special-use requests the \\Drafts / \\Sent / \\Junk / \\Trash / \\Archive attributes, and opts.status names STATUS items returned in the same round trip. Special-use is how an agent finds the Trash folder without guessing its name in the user's language."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:list [imap-session handle="0"] "*" {special-use: true}]]
+  [?match $r [case [err] [$string $r@code]] [else "LISTED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=select scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Select a mailbox and return [mailbox …] with uidvalidity, uidnext, highest-modseq, exists and the permanent flags. opts.read-only issues EXAMINE, so an agent under a "may read, may not modify" grant is held to it by the protocol as well as by the policy engine."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:select [imap-session handle="0"] "INBOX" {read-only: true}]]
+  [?match $r [case [err] [$string $r@code]] [else "SELECTED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=unselect scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Leave the mailbox WITHOUT the implicit expunge CLOSE performs. There is no close verb in this module, because CLOSE's "and permanently delete everything flagged \\Deleted" is the most surprising side effect in IMAP."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:unselect [imap-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "UNSELECTED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=status scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Ask for a mailbox's counters without selecting it, returning the same [mailbox …] value select yields. :unseen is the portable answer to the question \\Recent was misused for."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:status [imap-session handle="0"] "INBOX" {items: (:messages, :unseen)}]]
+  [?match $r [case [err] [$string $r@code]] [else "READ"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=create scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Create a mailbox. The name is validated before it reaches the wire: a CR, an LF, a NUL or a wildcard outside a list pattern is refused rather than escaped."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:create [imap-session handle="0"] "Archive/2026"]]
+  [?match $r [case [err] [$string $r@code]] [else "CREATED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=delete scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Delete a mailbox. Destructive, and named so: under the mail feature's policy ladder an agent granted label is not granted delete, and this module has no notion of authority at all — authority is decided once, in one place."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:delete [imap-session handle="0"] "Archive/2026"]]
+  [?match $r [case [err] [$string $r@code]] [else "DELETED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=rename scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Rename a mailbox. Both names go through the same validation, in both directions."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:rename [imap-session handle="0"] "Archive/2025" "Archive/2026"]]
+  [?match $r [case [err] [$string $r@code]] [else "RENAMED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=subscribe scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Subscribe to a mailbox, or unsubscribe with opts.subscribe false. rev2 removed LSUB; against a rev1 server the wire shim sends it and the value model does not change."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:subscribe [imap-session handle="0"] "Archive/2026"]]
+  [?match $r [case [err] [$string $r@code]] [else "SUBSCRIBED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=fetch scope=public purity=impure
+  [sig """-> [iterator element]"""]
+  [summary """Fetch the named items for a UID set, yielding one [msg] at a time. It is an iterator because a FETCH 1:* over a large mailbox is unbounded server data, and opts.peek is the DEFAULT: a fetch that silently sets \\Seen is the single most-complained-about bug in mail agents, and an agent triaging an inbox must not mark it read as a side effect of looking."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:fetch [imap-session handle="0"] [$imap:sequence-set "1:3"] [items :uid :flags]]]
+  [?match $r [case [err] [$string $r@code]] [else "FETCHING"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=search scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Search with a [search …] AST — never a string — and return rev2's ESEARCH result. opts.save uses SEARCHRES so a result can feed a store or a move without the UIDs making a round trip through the client, which is both faster and race-free."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:search [imap-session handle="0"] [$imap:search-query {unseen: true}]]]
+  [?match $r [case [err] [$string $r@code]] [else "SEARCHED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=store scope=public purity=impure
+  [sig """-> [sequence element]"""]
+  [summary """Add, remove or set flags on a UID set. opts.unchanged-since is CONDSTORE's conditional store, which is how two agents editing one mailbox do not clobber each other: the failed UIDs come back in the result rather than being silently overwritten."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:store [imap-session handle="0"] [$imap:sequence-set "1"] [flags-add [flag "$label-work"]]]]
+  [?match $r [case [err] [$string $r@code]] [else "STORED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=copy scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Copy a UID set into another mailbox, returning UIDPLUS's [copyuid] so the caller knows the new addresses without searching for them."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:copy [imap-session handle="0"] [$imap:sequence-set "1:3"] "Archive"]]
+  [?match $r [case [err] [$string $r@code]] [else "COPIED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=move scope=public purity=impure
+  [sig """-> element"""]
+  [summary """rev2's ATOMIC MOVE. There is no copy-then-delete fallback against a server without it: that sequence is not atomic, it loses messages on a disconnect, and a move that sometimes duplicates and sometimes deletes is worse than a refusal."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:move [imap-session handle="0"] [$imap:sequence-set "1:3"] "Archive"]]
+  [?match $r [case [err] [$string $r@code]] [else "MOVED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=expunge scope=public purity=impure
+  [sig """-> [sequence int]"""]
+  [summary """Permanently remove the messages flagged \\Deleted, or exactly the UID set opts.uids names (UIDPLUS). It is a separate verb precisely so no other verb has to carry the side effect silently."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:expunge [imap-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "EXPUNGED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=append scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Append a message to a mailbox and return UIDPLUS's [appenduid uidvalidity= uid=], so the caller knows what it just created without searching for it. The bytes path exists for the same reason smtp's does: re-emitting a signed message from its parse breaks the signature."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$imap:append [imap-session handle="0"] "Drafts" [$bytes:from-string-utf8 "Subject: hi\r\n\r\nx\r\n"]]]
+  [?match $r [case [err] [$string $r@code]] [else "APPENDED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=sync scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The agent verb: a [sync-state] in, [changes] plus the next [sync-state] out. With no state it returns a BASELINE — the state to persist and zero changes — rather than materializing the mailbox, because a return value whose size depended on a mailbox's size would do it on exactly the call an agent makes first and least defensively. A UIDVALIDITY change refuses rather than returning changes computed against a mailbox that no longer exists."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:sync [imap-session handle="0"] [sync-state mailbox="INBOX" uidvalidity=1 uidnext=9 modseq=42]]]
+  [?match $r [case [err] [$string $r@code]] [else "SYNCED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=idle scope=public purity=impure
+  [sig """-> [iterator element]"""]
+  [summary """RFC 2177 IDLE as an iterator of untagged updates, re-issuing DONE/IDLE before the 29-minute limit the RFC advises. The iterator terminates on unselect, logout, or the caller dropping it."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:idle [imap-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "IDLING"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=noop scope=public purity=impure
+  [sig """-> [sequence element]"""]
+  [summary """The poll for a caller that will not hold a connection idle: it returns the untagged updates that had queued."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:noop [imap-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "POLLED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=parse-response scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read one complete server response — tagged, untagged or a continuation, literals included — and report how many octets it consumed. A partial feed yields the absence channel rather than a guess, because "no complete response has arrived" and "the empty response" are different facts."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "* 4 EXISTS\r\n"]]]
+  [probe [tag [$string $r@tag]] [name [$string $r@name]] [number [$string $r@number]]]]"""] [expect """[probe [tag '*'] [name EXISTS] [number '4']]"""]]
+]
+
+[fn-doc name=format-command scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Build one CRLF-terminated command, choosing atom / quoted-string / literal by a fixed rule — atom when the value is an IMAP atom, quoted when it is 7-bit, at most 1024 octets and free of quote, backslash, CR and LF, literal otherwise — so an equal command yields byte-identical octets. A CR, LF or NUL in the tag or verb is refused rather than escaped."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$imap:format-command "A001" "SELECT" [args [mailbox "INBOX"]]]]"""] [expect """'A001 SELECT INBOX\r\n'"""]]
+]
+
+[fn-doc name=parse-bodystructure scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read a FETCH response's BODYSTRUCTURE into [bodystructure …] with every part's SECTION number computed, including through a message/rfc822 part — the corner every implementation gets wrong. Depth and arity are bounded on the way down, because a parser that built the tree and then measured it has already paid for the attack."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $bs [$imap:parse-bodystructure [$imap:parse-response
+        [$bytes:from-string-utf8 "* 1 FETCH (BODYSTRUCTURE (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 5 1))\r\n"]]]]
+  [probe [type [$string $bs@type]] [subtype [$string $bs@subtype]] [section [$string [$first $bs/part]@section]]]]"""] [expect """[probe [type text] [subtype plain] [section '1']]"""]]
+]
+
+[fn-doc name=sequence-set scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read a sequence set into [uid-set …], sorting and coalescing so a set is a set. It refuses BEFORE expansion: a set whose expanded cardinality or whose textual length exceeds the policy bound, and a number that is not one. 1:4294967295 costs one refusal, because expanding it is the attack."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $set [$imap:sequence-set "3,1,2,9"]]
+  [probe [ranges [$count [?for [in $r $set/range] [yield $r]]]] [card [$string $set@cardinality]]]]"""] [expect """[probe [ranges 2] [card '4']]"""]]
+]
+
+[fn-doc name=format-sequence-set scope=public purity=pure
+  [sig """-> string"""]
+  [summary """The exact inverse: render a [uid-set] back to wire text. Exactness is the point — the sequence-set grammar is one of the two places, with literals, where an IMAP implementation is attacked."""]
+  [example [code """[?lib 'cx-platform/imap']
+[$imap:format-sequence-set [$imap:sequence-set "3,1,2,9"]]"""] [expect """'1:3,9'"""]]
+]
+
+[fn-doc name=search-query scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Build a [search …] AST from a map of keys. A string query is not accepted anywhere in this module: a string search key composed from user input is IMAP's injection vector, and every string that reaches the wire from an AST leaf is quoted or sent as a literal, never concatenated."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$imap:format-command "A001" "SEARCH"
+  [args [$imap:search-query {from: "acme.com", unseen: true}]] {uid: true}]]"""] [expect """'A001 UID SEARCH FROM "acme.com" NOT SEEN\r\n'"""]]
+]
+
+[fn-doc name=mailbox-encode scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Convert a CX mailbox name to its wire form: UTF-8 directly when UTF8=ACCEPT was enabled, modified UTF-7 under opts.utf7 for a rev1 server that did not. It refuses a name carrying CR, LF, NUL, or a wildcard outside a list pattern — the CRLF-injection-in-a-mailbox-name class, which reaches a CREATE, a log line and a LIST response."""]
+  [example [code """[?lib 'cx-platform/imap']
+[probe [utf8 [$imap:mailbox-encode "Archiv/2026"]]
+       [utf7 [$imap:mailbox-encode "台北" {utf7: true}]]]"""] [expect """[probe [utf8 Archiv/2026] [utf7 '&U,BTFw-']]"""]]
+]
+
+[fn-doc name=mailbox-decode scope=public purity=pure
+  [sig """-> string"""]
+  [summary """The inbound direction, and it refuses the same octets: a server is not trusted with the names it reports, because the CR that would have been injection on the way out is injection on the way in, into whatever log, path or interface the name reaches next."""]
+  [example [code """[?lib 'cx-platform/imap']
+[$imap:mailbox-decode "&U,BTFw-" {utf7: true}]"""] [expect """'台北'"""]]
+]
+
+[fn-doc name=server-init scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Open a receive session over an [imap-policy], resolving every bound to its default and rendering them back onto the state so the wall that refuses a peer is readable off the value."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+  [probe [phase [$string $st@phase]] [max-literal-bytes [$string [$first $st/policy]@max-literal-bytes]]]]"""] [expect """[probe [phase greeting] [max-literal-bytes '26214400']]"""]]
+]
+
+[fn-doc name=server-step scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Fold received octets into the session and return [imap-step [state …] [write …] [op …] action=…]: the new state, the responses to write, a store operation when the command needs the mailbox to answer, and the one thing a pure function cannot do — upgrade the socket or close it. Octets may split a line, a literal or a CRLF pair."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 NOOP\r\n"]]]
+  [probe [action [$string $r@action]] [write [$string [$last $r/write]]]]]"""] [expect """[probe [action continue] [write 'A1 OK NOOP completed\r\n']]"""]]
+]
+
+[fn-doc name=serve scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Bind a listener, drive the pure state machine per connection, and call the handler with each [op], taking back an [op-result]. A returned err or a panic becomes a tagged NO stamped with this module's handler code and the operation is NOT performed — never a BAD, because BAD tells the client its command was malformed and invites a different retry, which is a lie when the fault is ours."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:serve "imaps://0.0.0.0:993" [?fn ($op) [op-result]] {block: false}]]
+  [?match $r [case [err] [$string $r@code]] [else "SERVING"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=listen scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Bind a listener and return [imap-server …] for the low-level loop. Bind URLs are net transport URLs — tls://0.0.0.0:993 for implicit TLS, tcp://0.0.0.0:143 for a cleartext listener — because a client URL names a service and a bind URL names a socket."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:listen "imap://0.0.0.0:143"]]
+  [?match $r [case [err] [$string $r@code]] [else "BOUND"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=accept-iter scope=public purity=impure
+  [sig """-> [iterator element]"""]
+  [summary """Yield one [imap-exchange] per store operation — not per connection, because a connection carries a whole dialogue. Consume it with [?for]; it is a server loop, never fully materialised."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:accept-iter [imap-server handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "ITERATOR"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=exchange-op scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Read the [op …] off one exchange — the same value serve hands its handler: a named operation over values, with no IMAP syntax in it at all."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:exchange-op [imap-exchange handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "READ"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=respond scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Write one [op-result] and mark the exchange answered. A second respond on one exchange is refused: two answers to one command desynchronizes the tag discipline, and it is the caller's fault."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:respond [imap-exchange handle="0"] [op-result]]]
+  [?match $r [case [err] [$string $r@code]] [else "ANSWERED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=notify scope=public purity=impure
+  [sig """-> null"""]
+  [summary """The push seam: when a delivery queue or any other writer changes a mailbox it calls notify, and every session holding that mailbox selected receives the untagged data — immediately if it is in IDLE, at its next command otherwise. This module never polls the store, which is the design that would make IDLE useless and the store hot."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:notify [imap-server handle="0"] [mailbox-changed name="INBOX" uidnext=9 highest-modseq=42]]]
+  [?match $r [case [err] [$string $r@code]] [else "NOTIFIED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]
+
+[fn-doc name=stop scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Drain and close: selected sessions are sent * BYE and closed after the grace period, which is the orderly IMAP shutdown and lets a client reconnect rather than treating the drop as an error."""]
+  [example [code """[?lib 'cx-platform/imap']
+[?let [= $r [$imap:stop [imap-server handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "STOPPED"]]]"""] [expect """'cx-err:CXER5815'"""]]
+]

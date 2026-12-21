@@ -1,0 +1,87 @@
+# WHAT THE SERVICE PROVIDER REFUSES.
+#
+# SAML's whole security rests on a signature over a canonical form of the
+# assertion, so the interesting inputs are the ones that are ALMOST the real
+# assertion. Each row below takes the identity provider's own signed
+# response and changes exactly one thing, then reads back the code the
+# refusal carries.
+#
+# `attach-saml` is driven here rather than `saml:verify` alone, because the
+# session is the thing a deployment actually holds: a refusal that stopped
+# at the verifier but still minted a session would be the hole.
+[?lib 'cx-platform/session']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/strings' as=strings]
+
+# `impure`, and the declaration is not a formality: `attach-saml` is an
+# impure builtin (a session outlives the call), so a `pure` wrapper around
+# it is a static purity violation — `cx-err:CXER0233`, at the call, not at
+# run time. Measured while writing this file.
+[?def attempt impure ($label $xml $keys $now $audience)
+  [?let [= $r [$session:attach-saml $xml $keys
+                {tenant-claim: "aud"
+                 saml: {now: $now
+                        issuer: "https://idp.example"
+                        audience: $audience
+                        recipient: "https://rp.example/acs"
+                        in-response-to: "_req-1"
+                        attrs: {groups: "groups"}}}
+                {tls: true}]]
+    [?element 'outcome' change=$label
+      band=[?else $r@code 'ACCEPTED']
+      cause=[?else $r/cause/err/@code 'none']]]]
+
+[?let
+  [= $good [$io:read-file '../mock-idp/saml/idp-response.xml']]
+  [= $keys ([$crypto:jwks-parse [$io:read-file '../mock-idp/saml/idp-jwks.json']])]
+  [= $now [$time:datetime 2026 9 4 12 0 0]]
+
+  # A different key pair entirely: a well-formed JWKS that is simply not the
+  # provider's. This is the substitution a published key set exists to
+  # defeat, and it is refused with every other field untouched.
+  [= $foreign ([$crypto:jwks-parse '{"keys":[{"kty":"RSA","kid":"idp-saml-1","n":"tGpe4rZ8Vd6nS9wJ0hZ1KcQmYvXbN7lP3sT2uA5xR8dF6gH9jK1mB4nC7vE0yU2iO3pQ5rS8tV1wX4zA6bD9eG2hJ5kM8nP1qS4tW7yZ0cF3iL6oR9uX2aD5gJ8mQ1tW4zC7fI0lO3rU6xA9dG2jM5pS8vY1bE4hK7nQ0tX3zC6fJ9mP2sV5yB8eH1kN4qT7wZ0aD3gL6oS9vY2cF5iM8pR1uX4zB7eK0nQ3tW6yA9dG2jL5oS8vX1bE4hN7qT0wZ3cF6iM9pR2uY5zB8eK1nQ4tW7yA0dG3jL6oS9vX2bE5hN8qT1wZ4cF7iM0pR3uY6zB9eK2nQ5tW8yA1dG4jL7oS0vX3bE6hN9qT2wZ5cF8iM1pR4uY7zB0eK3nQ6tW9yA2dG5jL8oS1vX4b","e":"AQAB"}]}'])]
+
+  # A window the assertion is no longer inside. Nothing about the bytes
+  # changed; only the clock the service provider was handed.
+  [= $too-late [$time:datetime 2026 9 4 12 30 0]]
+
+  # One byte of the SUBJECT changed, after signing. The signature still
+  # verifies against nothing — the digest is over the canonical assertion,
+  # and the assertion is no longer the one that was digested.
+  [= $mutated [$strings:replace $good 'barbara@example.com' 'attacker@example.com']]
+
+  # THE ROW THAT IS ACCEPTED, AND WHY THAT IS CORRECT.
+  #
+  # This identity provider signs the ASSERTION, not the Response envelope —
+  # which is what most of them do. So the Response's `Status` is bytes no
+  # signature covers, an attacker can set it to anything in flight, and
+  # `saml.md` §4.4 says outright that an unsigned Response's `Status` is
+  # unsigned data and is not read. Refusing on it would be security
+  # theatre: it would reject the attacker who bothers to flip one field
+  # and accept the one who flips it back.
+  #
+  # The other unsigned envelope fields are not simply ignored, though
+  # (RULED: 1397-a): `InResponseTo` is checked in the SIGNED
+  # `SubjectConfirmationData` instead, which is why the config above names
+  # it; and a `destination` supplied against a document in this shape is
+  # REFUSED `CXER5408` naming why, because a deployment that configured a
+  # Destination check believes it has one.
+  #
+  # An IdP that signs the RESPONSE is the other case, and there the check
+  # is real: the Status must be Success or the login refuses `CXER5409`,
+  # carrying the IdP's own code and StatusMessage verbatim.
+  #
+  # So read the last row as a boundary, not a gap: what a deployment may
+  # rely on is exactly what the signature covers.
+  [= $failed-status [$strings:replace $good
+                      'urn:oasis:names:tc:SAML:2.0:status:Success'
+                      'urn:oasis:names:tc:SAML:2.0:status:Requester']]
+
+  [refusals
+    [$attempt 'a key set that is not the provider'  $good $foreign $now 'https://rp.example']
+    [$attempt 'a clock past the Conditions window'  $good $keys $too-late 'https://rp.example']
+    [$attempt 'an audience that is another service' $good $keys $now 'https://other.example']
+    [$attempt 'the subject changed after signing'   $mutated $keys $now 'https://rp.example']
+    [$attempt 'a Status changed OUTSIDE the signature' $failed-status $keys $now 'https://rp.example']]]

@@ -1,0 +1,77 @@
+[; data/patterns/async-bulk-export.cxd — the body of composition.md §3.3's pattern,
+   `cx xap scaffold async-bulk-export`, shipped as DATA (composition.md §3.9: the
+   bodies are data; RULED: AA-1, COMP-1). The scaffold carries no copy of its
+   own: it reads this document, writes each [file] payload byte for byte and
+   builds the README from the metadata rows. Every payload is raw text, whose
+   bytes the reader never touches. ]
+[pattern slug=async-bulk-export section='§3.3' title='Async bulk export'
+  [need [#An outside system answers a large read by accepting a job, making the caller wait, and serving a file — three verbs and an ordering, with no verb that requires the ordering.#]]
+  [modules [#`connector` (the three verbs), `flow` (the ordering and the bounded wait).#]]
+  [seams [#S-1, S-6, S-10; R-1 (the three verbs stand alone).#]]
+  [graded [#No reference example — composition.md §3.8.#]]
+  [todo [#`acme` is §3.3's example feature name, and `submit-export` / `poll-export` / `download-export` are its example verbs.#]]
+  [todo [#`attempts=20 every=1m` is §3.3's bound, not the vendor's: a bounded re-attempt is admitted only where the verb declares `[idempotent]`, and that claim rests on a person who read the vendor documentation (connector.md §5.4).#]]
+  [todo [#This flow supplies the ordering only. An adopter without `flow` orders the same three verbs from a script or a surface — the verbs must not require it (connector.md §12.3, R-1).#]]
+  [todo [#Every value in the deployment binding.#]]
+  [file name='async-bulk-export.deployment.cxd' [#[; async-bulk-export.deployment.cxd — THE DEPLOYMENT BINDING for composition.md
+   §3.3, emitted by cx xap scaffold async-bulk-export.
+
+   THE SHAPE IS IN THE FEATURE, THE BINDING IS IN THE DEPLOYMENT. Every row
+   below is a fact about THIS deployment and none is a fact about the system
+   it reaches: the base URL or backend, the credential HANDLE, the budgets and
+   the retry envelope. A feature document carrying one of them could not be
+   installed twice.
+
+   A CREDENTIAL VALUE IS IN NEITHER DOCUMENT. credential is a HANDLE: it names
+   WHERE the value lives, and the value is resolved at the effect point for
+   the duration of one request and is never rendered. A value written here
+   refuses CXER6310 at validate and again at open.
+
+   THE SPELLING IS A PROPOSAL, NOT A SPECIFICATION'S. connector.md §4.6 says
+   WHAT a binding carries and no specification says how it is spelled; the
+   shape below is reference/acme/acme.deployment.cxd's, and
+   deployment-topology.md §2.1 writes the same facts in the reference
+   connectors README proposal. When §4.6 fixes a spelling, follow it.
+
+   EVERY VALUE BELOW IS A TODO. The pattern fixes no URL, no backend, no
+   tenant and no handle — and a scaffold guesses none of them
+   (connector.md §6.3, RULED: 1430-g). ]
+[host tenant='TODO: the tenant this deployment serves'
+ [features
+  [feature-ref name=acme source='TODO: the path of the exporting feature package']]
+ [connector
+  [binding feature=acme gateway=acme-api tenant='TODO: the tenant'
+    base-url='TODO: the vendor base URL for this environment'
+    credential='TODO: the credential handle, never a value']]]
+#]]
+  [file name='async-bulk-export.flow.cx' [## async-bulk-export.flow.cx — the flow document of composition.md §3.3,
+# emitted by `cx xap scaffold async-bulk-export`.
+#
+# THE NEED. An outside system answers a large read by accepting a job, making the
+# caller wait, and serving a file — three verbs and an ordering, with no
+# verb that requires the ordering.
+#
+# SEAMS CROSSED. S-1, S-6, S-10; R-1 (the three verbs stand alone).
+#
+# WHAT IS DECLARED BELOW is what §3.3 states. What it does not state is a
+# TODO and never a guess — the ingest discipline of connector.md §6.3
+# (RULED: 1430-g). README.md beside this file lists every one of them.
+#
+# TODO: 'acme' and its three verbs are §3.3's example names.
+# TODO: attempts= and every= are a bound on the WAIT, admitted only where the
+#       polled verb declares [idempotent]. Read the vendor's documentation and
+#       declare it there, or drop the bound.
+#
+# This is the case that LOOKS like a dependency on flow and is not: the flow
+# supplies the ordering and the bounded wait, and an adopter without flow
+# orders the same three verbs from a script or a surface.
+[flow name="async-bulk-export" stall-after=1d
+  [args [tenant::string]]
+  [step name="submit" [do 'acme/submit-export' [tenant $args/tenant]]]
+  [until name="await-export" needs="submit" when="$steps/poll-export/result/@ready"
+         attempts=20 every=1m
+    [step name="poll-export"
+          [do 'acme/poll-export' [job $steps/submit/result/job]]]]
+  [step name="download" needs="await-export"
+        [do 'acme/download-export' [job $steps/submit/result/job]]]]
+#]]]

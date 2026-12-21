@@ -1,0 +1,10 @@
+# The STAY case's one act: a poll that answers ok=true from its SECOND call on,
+# counting its calls in a file beside the fixture — so a run is :done only if
+# an `every=` wait between the two came due inside the process.
+[?lib 'cx-stdlib/io' as=io]
+[?def poll-untick scope=public impure [effects [write]] ($order='') [untick order=$order]]
+[?def poll-tick scope=public impure [effects [read] [write]] [compensates poll-untick] [returns element] ($order='')
+  [?let [= $f '@DIR@/ticks']
+        [= $n [?if [$io:exists $f] [then 2] [else 1]]]
+        [= $_w [$io:write-file $f [$string $n]]]
+    [tick order=$order n=$n ok=[= $n 2]]]]

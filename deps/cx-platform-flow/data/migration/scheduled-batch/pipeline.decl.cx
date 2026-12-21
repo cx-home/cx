@@ -1,0 +1,36 @@
+[; scheduled-batch/pipeline.decl.cx — THE PIPELINE, DECLARED (flow.md §4.27, cx-platform-flow#19):
+   pipeline.flow.cx by its Tier-1 address, and the role each of its steps plays — once per source,
+   because each source's transform is validated against that source's own schema. `cx job.cx
+   check` answers pipeline-check over each; job-readout reports each run's stages by these roles.
+
+     extract    the source's bytes into the store (a [do …] act: the CSV, the sqlite catalog, Ratesly)
+     transform  the records parsed from those bytes, checked against the source's schema — in= and
+                out= are that schema's content address (schemas/<source>.schema.json): the records
+                the transform reads and the records it stages have the one shape. The step is an
+                IDEMPOTENT [do …] act over content addresses, not a [compute …] step: it reads the
+                bytes the extractor put in the store BY ADDRESS and answers the address of the set
+                it wrote, which keeps a million-line export out of the run record
+                (cx-platform-flow#27)
+     load       stage — the valid records staged for the day under their content address
+     park       each reject onto `batch.dlq`, once ]
+[pipeline name="sales" flow=:todo
+  [extract step="extract"]
+  [transform step="transform"
+             in=:todo
+             out=:todo]
+  [load step="stage"]
+  [park step="park"]]
+[pipeline name="catalog" flow=:todo
+  [extract step="extract"]
+  [transform step="transform"
+             in=:todo
+             out=:todo]
+  [load step="stage"]
+  [park step="park"]]
+[pipeline name="rates" flow=:todo
+  [extract step="extract"]
+  [transform step="transform"
+             in=:todo
+             out=:todo]
+  [load step="stage"]
+  [park step="park"]]

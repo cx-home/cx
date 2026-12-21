@@ -1,0 +1,23 @@
+[; db-cdc/mail.cxd — THE MAIL EVENT SINKS (cx-platform/smtp, smtp.md §3.9): events reach
+   operations through declared rows, not through code in the job.
+
+     ops            every job event on `cdc/jobs`: job-started, job-finished, job-failed
+     parked         every record the contract rejected, parked on `cdc.dlq`
+     dead-letters   every change the warehouse could not land, dead-lettered onto `warehouse.dlq`
+                    (its [redriven …] markers are not mailed)
+     drift          every reconciliation that found the warehouse differing from a source, on
+                    `cdc/drift`: the partitions, both counts, the first differing keys
+
+   `cx job.cx mail` pumps them: each sink drains its stream as its own consumer group, so an
+   event is mailed once and a failed submission is mailed again on the next pump. The submission
+   URL is the deployment's ($MAIL_URL); with none, the pump boots cx-platform/smtp's in-process
+   test server and lists what it accepted — which is how the scenario reads its mail. ]
+[mail-sinks
+  [mail-sink name="ops" stream="cdc/jobs"
+             from="db-cdc@acme.example" to="ops@acme.example" subject="[db-cdc]"]
+  [mail-sink name="parked" stream="cdc.dlq" pattern="parked"
+             from="db-cdc@acme.example" to="ops@acme.example" subject="[db-cdc parked]"]
+  [mail-sink name="dead-letters" stream="warehouse.dlq" pattern="dead-letter"
+             from="db-cdc@acme.example" to="ops@acme.example" subject="[db-cdc dead-letter]"]
+  [mail-sink name="drift" stream="cdc/drift" pattern="drift"
+             from="db-cdc@acme.example" to="ops@acme.example" subject="[db-cdc drift]"]]

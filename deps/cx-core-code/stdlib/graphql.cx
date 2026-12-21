@@ -1,0 +1,106 @@
+[; cx-stdlib/graphql — the GraphQL CLIENT codec (spec/03-approved/stdlib/graphql.md).
+
+   Twelve defs, twelve PURE, Ring 1: a document parsed to an element tree and
+   emitted back in canonical form, a request envelope built from declared
+   variables, a response envelope read and its errors classified by
+   extensions.code, an operation validated against a schema read from SDL or
+   from an introspection result, a document costed and bounded, and a Relay
+   connection's page projected.
+
+   No transport, ever (I-3): nothing here opens a socket, reads a clock, holds
+   a handle or requires a capability. A GraphQL call is an HTTP POST and the
+   HTTP is cx-platform/http's, reached through the connector kit's kind=graphql
+   adapter (connector.md §3.11) or by a caller that does it itself.
+
+   A value enters a document as a VARIABLE and never as query text (I-2), which
+   is why there is no `escape` and no `quote` here: the injection class is
+   removed rather than defended against.
+
+   The document grammar, the SDL reader, the introspection reader, the cost
+   walk under fragment expansion and the canonical emitter are not expressible
+   as pure CX bodies; they forward to native primitives in
+   vcx/code/stdlib_graphql.v. Band CXER6500–CXER6599 (governance.md §9.6). ]
+
+[; §3.2 the document — parse, canonical emit ]
+[?def parse scope=public pure [returns element] ($text::string $opts::map {})
+  [$graphql-parse $text $opts]]
+
+[?def emit scope=public pure [returns string] ($document::element)
+  [$graphql-emit $document]]
+
+[; §2.6 the schema — SDL text or a parsed introspection result, one representation ]
+[?def schema scope=public pure [returns element] ($source::any $opts::map {})
+  [$graphql-schema $source $opts]]
+
+[; §3.3 the request envelope — one operation, never a batch ]
+[?def request scope=public pure [returns element] ($document::element $args::map {} $opts::map {})
+  [$graphql-request $document $args $opts]]
+
+[; §2.3 the response envelope — a failure arrives inside a 200 ]
+[?def response scope=public pure [returns element] ($body::any)
+  [$graphql-response $body]]
+
+[?def outcome scope=public pure [returns element] ($response::element)
+  [$graphql-outcome $response]]
+
+[?def errors scope=public pure [returns [sequence element]] ($response::element)
+  [$graphql-errors $response]]
+
+[?def error-code scope=public pure [returns string] ($error::element)
+  [$graphql-error-code $error]]
+
+[; §3.4, §5 cost and the document bounds ]
+[?def cost scope=public pure [returns element] ($document::element $opts::map {})
+  [$graphql-cost $document $opts]]
+
+[?def bound scope=public pure [returns element] ($document::element $bounds::map {})
+  [$graphql-bound $document $bounds]]
+
+[; §3.5 validation is TOTAL — [ok] or [invalid [violation …] …], never silence ]
+[?def validate scope=public pure [returns element] ($document::element $schema::element)
+  [$graphql-validate $document $schema]]
+
+[; §2.5 the Relay connection — projected here, walked by the connector kit ]
+[?def connection scope=public pure [returns element] ($response::element $path::string $opts::map {})
+  [$graphql-connection $response $path $opts]]
+
+[; ── co-located docs ──────────────────────────────────────────────────────── ]
+[module-doc name=graphql
+  [scope """The GraphQL client codec: text and values in, text and values out. It builds a GraphQL document as an element tree, carries that document's variables in a request envelope, reads a response envelope and the errors a 200 can hide, reads a schema from SDL or from an introspection result, validates an operation against it, measures a document's cost against a bound before the call, and projects a Relay connection's page. Every def is pure and Ring 1 — no socket, no clock, no capability, no handle: the transport is the caller's and the GraphQL server half is not this module."""]]
+
+[fn-doc name=parse scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Parse GraphQL executable-document text into a [document] carrying [operation …] and [fragment …] definitions; refuses unparseable text, a document over the byte bound, and a name outside GraphQL's own production."""]]
+[fn-doc name=emit scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Emit a document's canonical form — one line, no commas, one space between tokens — so two documents differing only in whitespace emit the same bytes."""]]
+[fn-doc name=schema scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read a schema from SDL text or from a parsed introspection result into one [schema …] representation, carrying each field's nullability and list-ness as separate facts."""]]
+[fn-doc name=request scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Build the wire request envelope [request query= operation-name= [variables …]] for ONE operation, carrying each supplied value as a variable and refusing an undeclared variable, a missing non-null one, a value the declared type does not carry, and a batch."""]]
+[fn-doc name=response scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read a parsed response body into [response [data] [errors] [extensions]]; refuses a body carrying neither data nor errors, an errors member that is not a list, an error with no message, and a batched list body."""]]
+[fn-doc name=outcome scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Answer [outcome state=:ok|:partial|:failed] for a response — :partial is data and errors together, the state no status code can express."""]]
+[fn-doc name=errors scope=public purity=pure
+  [sig """-> [sequence element]"""]
+  [summary """The [error …] children of a response in the order the server sent them; empty for a clean response."""]]
+[fn-doc name=error-code scope=public purity=pure
+  [sig """-> string"""]
+  [summary """An error's extensions.code verbatim, or the empty string where it carries none — read here and classified by the connector kit."""]]
+[fn-doc name=cost scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Measure a document after fragment expansion: [cost depth= aliases= fields= nodes= operations=]; a fragment cycle is refused rather than bounded."""]]
+[fn-doc name=bound scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Measure a document against the depth, alias and field bounds before the call and answer [ok], or refuse naming the bound — never a truncation and never a clamp."""]]
+[fn-doc name=validate scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Validate an operation against a schema, answering [ok] or [invalid [violation …] …] as an inspectable value; a schema this module cannot read is an err, never an empty verdict."""]]
+[fn-doc name=connection scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Project the Relay connection named by a path inside data: its nodes, its emptiness and its continuation; refuses a connection that says there is more and hands back nothing to ask with."""]]

@@ -1,0 +1,31 @@
+[; db-cdc/mysql — db-cdc's scenario with the shop's ORDER database on MYSQL (cx-home/cx-platform-reference#18):
+   one step that asks the server what it is (`apps.cx engine`), then the same eleven steps and the
+   same programs (each run from db-cdc/, as db-cdc's own run.cx runs them), with mysql where db-cdc
+   has postgres; on the fourth day the mysql order table takes both kinds of drift itself:
+
+     the source     `cx migration scenarios` starts mysql 8.4.11 (mysql/services.cxd: the binary log in
+                    rows, with full metadata) and exports CX_ORDERS_DB_URL as a mysql:// URL; apps.cx
+                    writes it in mysql's SQL (ON DUPLICATE KEY UPDATE; no DELETE … RETURNING), and
+                    job.cx reads it through mysql/sources.feature.cxd
+     the drift      o-1's total changed by a write that stamps no `updated_at`, and o-3 hard-DELETED
+                    (apps.cx drift; sku-2's unstamped change in sqlite as in db-cdc): cycle-4 polls
+                    and sees neither, and reconcile names the partition, first-keys o-1 and o-3
+     the log        `log-start` reads back the server's binary-log settings and takes the baseline from
+                    the table; from the cut-over each cycle reads the BINARY LOG past it (sync.md
+                    §3.4.3): cycle-5 lands the unstamped change and the DELETE, and the drift is zero
+
+   `cx migration scenarios` runs it from db-cdc/mysql/:  cx --allow-clock --allow-env --allow-read --allow-write --allow-subprocess run.cx ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/path' as=path]
+
+[; one step: `cx [grants] ARGS…` with the extra environment EXTRA, run from db-cdc/ ]
+[?def step impure ($title $args $extra $data $log)
+  [todo about=step why="one step: `cx grants ARGS…` with the extra environment EXTRA, run from db-cdc/" like=db-cdc]]
+
+[?def main impure ()
+  [todo about=main why="what `main` answers in the reference app" like=db-cdc]]
+
+[$r:finish $main]

@@ -166,6 +166,23 @@ fn secrets_cli_install_caps(o SecretsCliOpts) {
 	grant_scope_install(o.read_roots, o.write_roots)
 }
 
+// secrets_cli_read_stdin — the whole of stdin, to its end. os.get_raw_stdin
+// reads one line on a POSIX host (getline), so a multi-line value — a service
+// account's JSON key file — was stored as its first line (cx-core-code#207).
+fn secrets_cli_read_stdin() []u8 {
+	mut out := []u8{}
+	mut buf := []u8{len: 65536}
+	mut f := os.stdin()
+	for {
+		n := f.read(mut buf) or { break }
+		if n <= 0 {
+			break
+		}
+		out << buf[..n]
+	}
+	return out
+}
+
 // secrets_cli_stdin_value — the value `put` / `rotate` store when no
 // `--from-env` names a variable: stdin, with ONE trailing newline dropped (a
 // process's own stdin is its own input and gated by nothing, as its argv is
@@ -173,7 +190,7 @@ fn secrets_cli_install_caps(o SecretsCliOpts) {
 // mistake, not a value. `--from-env` is read by the driver program itself,
 // under the invocation's `env` grant.
 fn secrets_cli_stdin_value() string {
-	mut v := os.get_raw_stdin().bytestr()
+	mut v := secrets_cli_read_stdin().bytestr()
 	if v.ends_with("\r\n") {
 		v = v[..v.len - 2]
 	} else if v.ends_with("\n") {

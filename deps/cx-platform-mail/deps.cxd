@@ -1,0 +1,89 @@
+[deps
+  [doc [#
+The repositories cx-platform-mail builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is spec/03-approved/process/repository-dependency-pins.md in cx.
+One [dep] row per pinned REPOSITORY. Until the modules below are extracted
+into their own repositories they all live in cx-private, so this document
+pins ONE repository; a module's row moves to its new repository's pin the
+day that repository releases (consumers pull, RS-7).
+
+Re-derived 2026-09-23 at cx-private's head, after mail's V-module split
+(RS-24, vcx/mail/, module mail) landed. What changed from the skeleton's
+first row (sha 1e58e031d): the wire halves moved out of vcx/platform/ into
+vcx/mail/ (`module mail`, byte-identical content, new paths), and the walker
+`iter_walks_mail.v` moved out of net's walker file into this module (D34a —
+net may not call mail). Both wire files now carry a genuine
+`import cxnet` (cx-platform/net's V module) that the pre-split code did not:
+cx-core-code's http-client net_* helpers are still used for host/port/TLS
+option parsing, but the socket handle itself now comes through cxnet.
+`stdlib/{smtp,imap,sasl}.cx` still have NO top-level [?lib] -- every
+`[?lib …]` in the three files sits inside an [fn-doc [example [code …]]]
+block (flag C-4, unchanged).
+
+Re-derived 2026-09-24 for D71a (the builtin-dispatch registration hook,
+RULED: D71a, RS-19, RS-18) and D76c: the four files that could not leave --
+the declared halves vcx/mail/stdlib_{smtp,imap}{,_server}.v -- are here now,
+in `module mail`, their bodies byte-identical to cx-private's vcx/code/
+copies below the module line and an `import code { … }` block. Until D71a
+each defined a *_stdlib_builtin() that cx-private's vcx/code/stdlib_dispatch.v
+called as a plain intra-module V function; code now exposes
+register_stdlib_builtin, and this module's own init() (vcx/mail/module_init.v)
+registers smtp and imap through vcx/mail/stdlib_{smtp,imap}_register.v.
+sasl's V dispatch does NOT come here (RULED: D76c): sasl is Ring 1 and pure,
+so vcx/code/stdlib_sasl.v stays the core's and the halves import
+sasl_stdlib_builtin and sasl_refusal_reason from `code`; sasl's spec, corpus
+and source stay here. The cx-private pin moves to the first commit whose
+`code` carries the hook, keeps sasl, and exports what the halves import
+(xpath_string_value, arg_items, utf8_validate and the two sasl functions);
+cx-core-data and cx-platform-net, extracted since the last re-derivation, get
+rows of their own at the shas cx-private pins.
+
+  vcx/mail/*.v import `cx`, `cxnet` (the two wire files only), `code`
+  (MatchEnv, StreamCtx, the ring2 registration helpers, the net_* option
+  parsers, mk_err and the arg_* readers, register_stdlib_builtin -- all
+  `pub` in cx-core-code), and V's own encoding.base64 / net / net.mbedtls /
+  sync / time (v-fork).
+
+  vcx/tests/{smtp,imap}_real_socket_test.v import `cx`, `testenv`
+  (vcx/testenv/, cx-core-code), and V's own net / net.mbedtls / os / time
+  (v-fork).
+
+`cx` is cx-core-data's V module (Ring 0); `code` is cx-core-code's. Neither
+carries a cx-stdlib/cx-platform namespace of its own (spec §2's fallback:
+"the repository's own name where it provides no module namespace"), so both
+are cited by repository name. `net` DOES carry one -- ns=cx-platform
+name=net -- so it is cited `cx-platform/net`; its leave step has run, and
+its row pins cx-platform-net itself.
+
+Re-derived 2026-09-24 for cx-private#1657: smtp and imap serve's
+non-blocking accept threads were handed `env` -- a pointer to the caller's
+MatchEnv on the evaluator's stack, dereferenced only when the thread starts
+-- and crashed (SIGSEGV) whenever `$smtp:serve` had returned first. They now
+pass code's `MatchEnv.spawn_env()`, a private env built on the spawning
+thread; the cx-private pin moves to the first commit whose `code` has it.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+Re-pinned 2026-10-04 (cx-private#1768; RULED: RS-7, RS-36): `code` ships from
+cx-core-code's own repository now, so the cx-private row became
+cx-core-code's, at its main; cx-core-data is at its main; cx-platform-net
+moves to the commit that re-pins net the same way. Each v-fork is the one
+cx's own row records for that repository.
+#]]
+
+  [dep repo=cx-core-code
+       sha=b2dea89f8e6d4a5907b67bde6aef3352db07cd0b
+       module='cx-core-code'
+       v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-core-data
+       sha=7b507e9ce4f90b40af36dd27cea9f9a43f308f1d
+       module=cx-core-data
+       v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-net
+       sha=d20611d0fdc7723630ab1f255df0aed0d3d34c6d
+       module='cx-platform/net'
+       v-fork=4660968c34e3609368f309ebd92e1d68c86fef66]
+]

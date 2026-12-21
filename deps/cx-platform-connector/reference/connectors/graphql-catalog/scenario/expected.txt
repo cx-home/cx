@@ -1,0 +1,53 @@
+$ cx ../mock/catalog.cx                         # the fictional catalog, on loopback
+catalog listening
+
+$ cx walk.cx                                    # list-products: the connection, two pages
+[walk pages=2
+  [page state=:ok status=200
+    [product id=p-1]
+    [product id=p-2]
+  ]
+  [page state=:ok status=200
+    [product id=p-3]
+    [product id=p-4]
+  ]
+  [readout products='4']
+]
+exit=0
+
+$ cx colours.cx                                 # list-colours: a 200 carrying the failure
+[colours refused=cx-err:CXER6307 retryable='false' status='200']
+exit=0
+
+$ cx add.cx                                     # add-product: one mutation, the name a variable
+[add state=:ok id=p-9 name=Hammer]
+exit=0
+
+$ cx describe.cx                                # discovery is introspection
+[describe source=:introspection empty=false types=6
+  [type name=Query fields=1]
+  [type name=Mutation fields=1]
+  [type name=Product fields=3]
+  [type name=ProductConnection fields=2]
+  [type name=ProductEdge fields=2]
+  [type name=PageInfo fields=2]
+]
+exit=0
+
+$ cx ingest.cx                                  # the shipped SDL to a package skeleton
+[ingest nouns=4
+  [verb name=products effect=observe operation=products paginate=1 todos=0]
+  [verb name=add-product effect=act operation=addProduct paginate=0 todos=1]
+  [gateway kind=graphql todos='path cost']
+]
+exit=0
+
+$ cx audit.cx                                   # what the calls recorded, read back
+[scenario-audit records=3
+  [record subject=http://127.0.0.1:8831/graphql#Products decision=:announced operation=Products kind=:query outcome=:ok errors=0 codes='' query=0 variables=0]
+  [record subject=http://127.0.0.1:8831/graphql#Colours decision=:announced operation=Colours kind=:query outcome=- errors=- codes='' query=0 variables=0]
+  [record subject=http://127.0.0.1:8831/graphql#AddProduct decision=:announced operation=AddProduct kind=:mutation outcome=:ok errors=0 codes='' query=0 variables=0]
+]
+exit=0
+
+exit=0

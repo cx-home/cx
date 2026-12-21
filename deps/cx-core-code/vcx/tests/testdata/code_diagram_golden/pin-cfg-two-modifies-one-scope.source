@@ -1,0 +1,6 @@
+[?modify //a/b
+  [set-attr s 1]
+]
+[?modify //c/d
+  [set-attr t 2]
+]

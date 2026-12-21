@@ -1,0 +1,11 @@
+# real/progs/stream.cx JDIR STREAM TENANT — every entry of one named stream
+# of the `file://JDIR` journal under TENANT, as `[e seq= actor=]` rows holding
+# the entry's event: what a deployment host appended there, and who it
+# stamped (the tenant's automation stream, RULED: AA-5).
+[?lib 'cx-platform/store'   as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/env'       as=env]
+[?let [= $j [$journal:open [$concat "file://" [$nth [$env:argv] 2]] [$nth [$env:argv] 4]]]
+  [stream name=[$nth [$env:argv] 3]
+    [?splice [?to-sequence [?for [in $e [$journal:since $j 1 [$nth [$env:argv] 3]]]
+      [yield [e seq=$e@seq actor=$e@actor [?splice [?to-sequence [?for [in $x $e/*] [yield $x]]]]]]]]]]]

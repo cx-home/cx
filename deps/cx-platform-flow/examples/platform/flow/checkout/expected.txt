@@ -1,0 +1,22 @@
+$ cx flow validate checkout.flow.cx --env checkout.env.cx --allow-read=.
+[valid flow=sha2-256:e6f13f7c5f1c01042a4a1fa5b3d96c51876915703704d41ebc0a77f0d8dca90d steps=3 words='flow step pivot needs deadline' [act name='orders/check-order' resolved=sha2-256:be68044ec3e3dd63e837ad02c0178ee160610224e42bc04b62e3afc4703e4082] [act name='orders/price-order' resolved='sha2-256:1b6c634efe0a7d5cc524df90a3cc7eef8ed905d27ab81606424f23a5aa4281e0'] [act name='orders/confirm-order' resolved=sha2-256:ca60ac251176fcd40128ae7fbd282695039a0da1396ae257bab05249957a165a]]
+exit=0
+
+$ cx flow diagram checkout.flow.cx --level=min
+'flowchart TD\n    _sflow_ocheckout_c(["flow checkout"])\n    _sflow_ocheckout_c --> _sflow_ocheckout_c_sstep_ocheck_c\n    _sflow_ocheckout_c_sstep_ocheck_c{{"check"}}\n    _sflow_ocheckout_c_sstep_oprice_c["price"]\n    _sflow_ocheckout_c_sstep_ocheck_c --> _sflow_ocheckout_c_sstep_oprice_c\n    _sflow_ocheckout_c_sstep_oconfirm_c["confirm"]\n    _sflow_ocheckout_c_sstep_oprice_c --> _sflow_ocheckout_c_sstep_oconfirm_c'
+exit=0
+
+$ cx flow run checkout.flow.cx --env checkout.env.cx --ephemeral --actor=principal:example --sku=SKU-88 --qty=3 --unit=9.50 --allow-read=.
+[flow-run id=flow:sha2-256:eb3272416fdd533ca70fa8c51bd81b1242c0c697a3ce16b662aadd00f51bc601 flow=sha2-256:e6f13f7c5f1c01042a4a1fa5b3d96c51876915703704d41ebc0a77f0d8dca90d version=1 status=:done actor=principal:example authority=cli stream=flow:sha2-256:eb3272416fdd533ca70fa8c51bd81b1242c0c697a3ce16b662aadd00f51bc601 [args [sku 'SKU-88'] [qty 3] [unit 9.50]] [step name=check status=:done pivot=true ord=3 activated=2 [result [checked sku=SKU-88 qty=3]] [do 'orders/check-order' [sku 'SKU-88'] [qty 3]]] [step name=price status=:done ord=5 activated=4 [result [priced qty=3 unit=9.50 total=28.50]] [do 'orders/price-order' [qty 3] [unit 9.50]]] [step name=confirm status=:done ord=7 activated=6 [result [confirmation sku=SKU-88 total=28.50]] [do 'orders/confirm-order' [sku 'SKU-88'] [total 28.50]]]]
+exit=0
+
+$ cx flow run checkout.flow.cx --env checkout.env.cx --ephemeral --actor=principal:example --sku=SKU-88 --qty=0 --unit=9.50 --allow-read=.
+[flow-run id='flow:sha2-256:5de4311b3aac32764687f72f625ab3d59b309a23c16123268e327e11aad661c7' flow=sha2-256:e6f13f7c5f1c01042a4a1fa5b3d96c51876915703704d41ebc0a77f0d8dca90d version=1 status=:compensated actor=principal:example authority=cli stream='flow:sha2-256:5de4311b3aac32764687f72f625ab3d59b309a23c16123268e327e11aad661c7' [args [sku 'SKU-88'] [qty 0] [unit 9.50]] [step name=check status=:failed pivot=true ord=3 activated=2 [result [err code=cx-err:CXER0100 message='check-order: qty must be positive, got 0']] [do 'orders/check-order' [sku 'SKU-88'] [qty 0]]] [step name=price status=:waiting] [step name=confirm status=:waiting]]
+exit=1
+
+$ cx flow run checkout.flow.cx --env checkout.env.cx --ephemeral --actor=principal:example --sku=SKU-88 --qty=three --unit=9.50 --allow-read=.
+[err code=cx-err:CXER4965 message="E_COORD_ARG_INVALID: the run's [args …] record does not check against the flow's declaration — body of <qty>: type mismatch (declared :int, got :string = 'three') (§3 `start`, CXER4965)"]
+exit=1
+
+$ ls -d .cx 2>/dev/null || echo "no .cx/ — --ephemeral persists nothing"
+no .cx/ — --ephemeral persists nothing

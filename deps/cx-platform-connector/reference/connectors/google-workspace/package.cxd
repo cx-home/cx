@@ -1,0 +1,47 @@
+[; reference/connectors/google-workspace/package.cxd ⊢ spec/03-approved/xap/xap_schemas/package.cxs
+   — the google-workspace manifest DRAFT (cx-platform-connector#34, #35).
+   A connector is a feature package (CK-1): kind=feature, the grammar projected
+   from google-workspace.feature.cxd, google-workspace.cx as its code entry, and
+   `requires` the cx-connector library. `[needs [gateways kind=http]]` is the
+   install-time consent for the network the two gateways open. The ceiling is
+   `irreversible`: delete-file skips the trash. hash= and [signature] are absent
+   by design, filled by seal and sign. ]
+[package name=google-workspace version='1.0.0' kind=feature
+ [summary 'Google Sheets, Drive and Docs as a connector feature: typed cells, files and document structure, a service account signing in by jwt-bearer.']
+ [publisher did=did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j name='cx-home internal']
+ [grammar
+  [verb name=read-range effect=observe consequence=none]
+  [verb name=write-range effect=act consequence=reversible]
+  [verb name=append-rows effect=act consequence=reversible]
+  [verb name=create-spreadsheet effect=act consequence=reversible]
+  [verb name=add-sheet effect=act consequence=reversible]
+  [verb name=list-files effect=observe consequence=none]
+  [verb name=upload-file effect=act consequence=reversible]
+  [verb name=rename-file effect=act consequence=reversible]
+  [verb name=download-file effect=observe consequence=none]
+  [verb name=export-file effect=observe consequence=none]
+  [verb name=create-document effect=act consequence=reversible]
+  [verb name=read-document effect=observe consequence=none]
+  [verb name=write-document effect=act consequence=reversible]
+  [verb name=share effect=act consequence=reversible]
+  [verb name=delete-file effect=act consequence=irreversible]
+  [noun name=spreadsheet]
+  [noun name=row]
+  [noun name=file]
+  [noun name=document]
+  [noun name=permission]]
+ [exports
+  [def name=google-workspace/apply doc='perform one committed act through the connector kit: connector:apply']
+  [def name=google-workspace/readout doc='what the connector did, read off the host journal: connector:readout']
+  [def name=google-workspace/cells-request doc='rows of CX values -> the updateCells request write-range sends']
+  [def name=google-workspace/rows-of doc='a read-range answer -> rows of CX values, xlsx.md §2.1 rows']
+  [def name=google-workspace/workbook-of doc='a read-range answer -> the workbook map cx-stdlib/xlsx parse answers, every sheet by its title']
+  [def name=google-workspace/records-of doc='rows -> xlsx.md §2.6 :records, the header row keying every later row']
+  [def name=google-workspace/docs-requests doc='heading, paragraph and table nodes -> the batchUpdate write-document sends']
+  [def name=google-workspace/nodes-of doc='a read-document answer -> heading, paragraph and table nodes']
+  [def name=google-workspace/table-of doc='records -> a table node: a header row, then a row per record']]
+ [requires
+  [require library=cx-connector]]
+ [needs consequence-ceiling=irreversible
+  [gateways kind=http]]
+ [license-terms ref=internal]]

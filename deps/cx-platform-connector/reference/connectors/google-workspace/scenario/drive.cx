@@ -1,0 +1,91 @@
+# reference/connectors/google-workspace/scenario/drive.cx DEPLOYMENT TENANT —
+# the Drive rung's scenario (cx-platform-connector#36): upload a file, name it,
+# list it (a walk across Drive's pages), download it byte-identical, export a
+# Sheet as xlsx and read it through cx-stdlib/xlsx (cx-core-code#157's codec),
+# share it, and delete both. Same program on the mock and on the CI project.
+#
+# The file: 192 KiB — every byte value 0..255, repeated 768 times — so a
+# transport that touched a byte (a text decoding, a line ending) is a diff.
+[?lib 'cx-platform/audit'   as=audit]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/env'       as=env]
+[?lib 'cx-stdlib/json'      as=json]
+[?lib 'cx-stdlib/time'      as=time]
+[?lib 'cx-stdlib/bytes'     as=bytes]
+[?lib 'cx-stdlib/hash'      as=hash]
+[?lib 'cx-stdlib/xlsx'      as=xlsx]
+[?lib 'cx-stdlib/format'    as=format]
+[?lib '../google-workspace.cx' as=gw]
+
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+[?def refused scope=private pure [returns bool] ($a)
+  [?match $a [case [refused] true] [else false]]]
+
+[?def act scope=private impure [effects [read] [write] [net] [clock] [env]] [returns any] ($host $verb::string $slots)
+  [?let [= $a [$gw:apply [$concat 'google-workspace/' $verb]
+                [?element "do" [$concat 'google-workspace/' $verb] [?splice $slots]] $host]]
+    [?match $a [case [err @code=$c] [refused code=[$string $c]]] [else $a]]]]
+
+# the responses an act answered: one, or a walk's pages
+[?def pages scope=private pure [returns any] ($a)
+  [?if [?match $a [case $q::sequence true] [else false]] [then $a] [else ($a)]]]
+
+[?def body-of scope=private pure [returns any] ($r) [$first $r/body/node()]]
+
+[?def json-of scope=private pure [returns any] ($a)
+  [?if [$refused $a] [then {}]
+    [else [?let [= $t [$body-text [$body-of [$first [$pages $a]]]]]
+      [?if [= $t ""] [then {}] [else [$json:parse $t]]]]]]]
+
+[?def octets-of scope=private pure [returns any] ($a)
+  [?let [= $b [$body-of [$first [$pages $a]]]]
+    [?if [= [$kind-of $b] :bytes] [then $b] [else [$bytes:from-string-utf8 [$string $b]]]]]]
+
+[?def step scope=private pure [returns element] ($name::string $a $show)
+  [?if [$refused $a] [then [step name=$name refused=[$string $a@code]]]
+    [else [?element "step" [?attr "name" $name] [?splice $show]]]]]
+
+[?let [= $argv [$env:argv]]
+      [= $tenant [$nth $argv 3]]
+      [= $d [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//deployment"]]]
+      [= $f [$first [$cx:select [$cx:parse [$io:read-file "../google-workspace.feature.cxd"]] "//feature"]]]
+      [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://google-workspace-drive" $tenant {durability: 'background', flush-interval-ms: '10'}]]
+      [= $b [$audit:bind $j {tenant: $tenant}]]
+      [= $host [?element "host" [?attr "tenant" $tenant] [features $f] $d]]
+      [= $file [$bytes:repeat [$bytes:from-hex "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f202122232425262728292a2b2c2d2e2f303132333435363738393a3b3c3d3e3f404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f606162636465666768696a6b6c6d6e6f707172737475767778797a7b7c7d7e7f808182838485868788898a8b8c8d8e8f909192939495969798999a9b9c9d9e9fa0a1a2a3a4a5a6a7a8a9aaabacadaeafb0b1b2b3b4b5b6b7b8b9babbbcbdbebfc0c1c2c3c4c5c6c7c8c9cacbcccdcecfd0d1d2d3d4d5d6d7d8d9dadbdcdddedfe0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff"] 768]]
+      [= $drive [$env:var-or-default "GW_SHARED_DRIVE_ID" ""]]
+      [= $mk [?if [= $drive ""] [then null] [else [$act $host "create-file" ([request [$gw:file-create-request "cx-drive-upload" "application/octet-stream" $drive]])]]]]
+      [= $up [?if [= $drive ""] [then [$act $host "upload-file" ([content $file])]]
+               [else [?if [$refused $mk] [then $mk]
+                       [else [$act $host "update-content" ([file-id [$string [$map-get [$json-of $mk] "id"]]], [content $file])]]]]]]
+      [= $id [?if [$refused $up] [then ""] [else [$string [$map-get [$json-of $up] "id"]]]]]
+      [= $rn [$act $host "rename-file" ([file-id $id], [request [$gw:rename-request "cx-drive-scenario.bin"]])]]
+      [= $dl [$act $host "download-file" ([file-id $id])]]
+      [= $sh [?if [= $drive ""] [then [$act $host "create-spreadsheet" ([request [$gw:create-request "cx-drive-export"]])]]
+               [else [$act $host "create-file" ([request [$gw:file-create-request "cx-drive-export" "application/vnd.google-apps.spreadsheet" $drive]])]]]]
+      [= $sid [?if [$refused $sh] [then ""] [else [$string [$map-get [$json-of $sh] [?if [= $drive ""] [then "spreadsheetId"] [else "id"]]]]]]]
+      [= $rows ([?to-array ("sku", "qty", "day")], [?to-array ("A-1", 3, [$time:date 2026 10 20])], [?to-array ("A-2", 1.5e0, [$time:date 2026 10 21])])]
+      [= $w [$act $host "write-range" ([spreadsheet-id $sid], [request [$gw:cells-request-in 0 0 0 $rows 1000 26]])]]
+      [= $ls [$act $host "list-files" ([q "name contains 'cx-'"], [pageSize "1"])]]
+      [= $names [?if [$refused $ls] [then ()]
+                  [else [?to-sequence [?for [in $p [$pages $ls]] [in $x [$map-get [$json:parse [$body-text [$body-of $p]]] "files"]] [yield [$string [$map-get $x "name"]]]]]]]]      [= $ex [$act $host "export-file" ([file-id $sid], [mimeType [$gw:xlsx-mime]])]]
+      [= $book [?if [$refused $ex] [then {}] [else [$xlsx:parse [$octets-of $ex]]]]]
+      [= $share [$act $host "share" ([file-id $id], [request [$gw:share-request [$env:var-or-default "GW_SHARE_WITH" "reviewer@example.com"] "reader"]])]]
+      [= $d1 [$act $host "delete-file" ([file-id $id])]]
+      [= $d2 [$act $host "delete-file" ([file-id $sid])]]
+      [= $after [$act $host "list-files" ([q "name contains 'cx-'"], [pageSize "1"])]]
+  [drive deployment=[$string $d@name] tenant=$tenant
+    [$step "upload-file" $up ([bytes [$string [$bytes:length $file]]])]
+    [$step "rename-file" $rn ([name [$string [$map-get [$json-of $rn] "name"]]])]
+    [$step "list-files" $ls ([pages [$count [$pages $ls]]], [names [$str-join $names " "]])]
+    [$step "download-file" $dl ([identical [= [$hash:sha256-hex [$octets-of $dl]] [$hash:sha256-hex $file]]], [bytes [$string [$bytes:length [$octets-of $dl]]]])]
+    [$step "export-file" $ex ([sheet [$string [$map-get [$first [$map-get $book "sheets"]] "name"]]],
+                              [rows [$format:canonical [$map-get [$first [$map-get $book "sheets"]] "rows"]]])]
+    [$step "share" $share ([role [$string [$map-get [$json-of $share] "role"]]])]
+    [$step "delete-file" $d1 ([deleted true])]
+    [$step "delete-spreadsheet" $d2 ([deleted true])]
+    [$step "list-after-delete" $after ([files [$count [?for [in $p [$pages $after]] [in $x [$map-get [$json:parse [$body-text [$body-of $p]]] "files"]] [yield $x]]]])]]]

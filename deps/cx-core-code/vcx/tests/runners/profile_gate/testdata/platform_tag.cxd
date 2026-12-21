@@ -1,0 +1,40 @@
+[; The profile gate's platform-tag table (RULED: PNAT-1; cx-private #1737's
+   remainder). Each case reads a native only the PLATFORM build composes and
+   declares it with the one tag word fixtures.cxs `packs=` declares for that,
+   `platform`. The profile gate grades this file through each profile binary's
+   `cx corpus` and in-process: a cli or embed binary skips every case here BY
+   THAT NAME (`SKIP <id> (declares packs=platform; …)`), never by its failure.
+   The platform build grades them, and each expectation is the platform
+   build's answer — the shape connector-089 and sync-l55-005 carry in the
+   connector corpus. ]
+[test-suite name=profile-gate-platform-tag ring=2
+ [case id=profile-gate-platform-tag-001-a-platform-module-reads-a-native-the-embed-build-lacks level=core ring=2 packs=platform
+  [tags profile embed platform natives pnat-1]
+  [; cx-platform/connector is pure CX and bundled in every profile, but its
+     open reaches the store's capability guard, a native the platform build
+     registers. Without net that is CXER0271 on the platform build; on the
+     embed or cli build it would be E_NO_CALLABLE — the profile working. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[$connector:open [host tenant='acme'] 'acme']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+ [case id=profile-gate-platform-tag-002-a-tag-beside-a-pack-is-still-read-by-name level=core ring=2 packs='time platform'
+  [tags profile embed platform natives pnat-1]
+  [; The tag word sits beside a local-effect pack in one packs= list, as the
+     connector corpus writes `packs='time platform'`; the skip reads either
+     word, so the case is skipped by name on a build that lacks EITHER. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/connector']
+[$connector:run [connector feature='acme' tenant='acme'] 'acme/list-contacts' [do 'acme/list-contacts']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+]

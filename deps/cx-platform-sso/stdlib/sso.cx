@@ -1,0 +1,2313 @@
+[; cx-platform/sso — the enterprise-SSO deployment surface: mountable handler
+   verbs (spec/03-approved/platform/sso.md, band CXER6000-6099; issue #1394,
+   epic S item S7, RULED: 1394-a).
+
+   PURE CX over shipped modules, the cx-stdlib/supervise posture: it adds NO
+   native primitive, NO capability of its own (§5) and NO second parser. It
+   is the half of enterprise SSO that RECEIVES a request — oidc is a relying
+   party with no callback, saml a service provider with no Assertion Consumer
+   Service, scim provisioning semantics with no route, and session holds the
+   result of a login that nothing starts. Three correct deferrals and one
+   unowned remainder; this module is the remainder, written once.
+
+   THE SHAPE (§2.1). Every verb is
+     ($request::element $cfg::map) -> [response …]
+   in the code.md §10.3.3 shapes, so a handler verb mounts unchanged on a
+   [?http-service] [resource] (§10.3.2), on cx-stdlib/http-client's serve/respond
+   loop, or on the XAP host's route surface. That is why the graded in-tree
+   deployment (examples/platform/sso/deployment/) and a customer's
+   deployment are the SAME CODE.
+
+   REFUSALS ARE ANSWERED, NEVER RAISED (§2.2). A mounted handler that raises
+   gets a 500 and an opaque body (code.md §10.3.6 CXER0165), which is the
+   wrong answer for a replayed `state`. So a request-shaped refusal is a
+   [response …] whose body carries the [err …] — and carries `errs=:permit`,
+   the ONE spelling (RULED: CO-2) that lets a refusal cross the effect
+   boundary DELIBERATELY instead of silently. Two exceptions: bearer-ok
+   returns the [err] VALUE, because that is what [auth EXPR] consumes; and a
+   cfg that cannot serve the route is CXER6006 RAISED, because it is the
+   deployment's own defect and an operator must see it at the first request.
+
+   THE PARKED REQUEST (§2.3). oidc.md told the caller to persist the
+   authorization request "in the session", and there is no session before
+   login. It lives in session's store seam instead — pending-put /
+   pending-take (#1395), single-use because the take deletes, TTL-bounded by
+   cfg.pending-ttl. The `return-to` the user asked for is parked WITH it and
+   never rides the wire, which is why the open-redirect surface here is one
+   allow-listed value and not a parameter an attacker supplies.
+
+   NO VERB ATTACHES A CLAIM SET IT DID NOT VERIFY (N-SESSION-1). The OIDC
+   redemption runs inside [$session:attach-oidc] — the sixth attach path,
+   which runs oidc:complete IN-PATH exactly as attach-saml runs the saml
+   pipeline and wraps a CXER53xx as CXER4801 with the original in [cause].
+
+   ERROR BAND (§8): 6000 request-invalid / 6001 state-not-pending (one code
+   for never-issued, already-taken and expired — a code per cause is an
+   oracle for a `state` prober) / 6002 return-to-refused / 6003
+   body-too-large / 6004 unauthorized / 6005 logout-unbound / 6006
+   config-invalid (RAISED) / 6007 route-unknown.
+
+   NOTE: this const and stdlib/sso.cx are the same source — edit both. ]
+
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/saml']
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-platform/session']
+[?lib 'cx-platform/store']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/url']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/fp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/random']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/hash']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/authz']
+[?lib 'cx-platform/journal']
+
+# ── readers ─────────────────────────────────────────────────────────────────
+
+# [$name] is a builtin, so the element-name read is aliased once rather than
+# shadowed by a parameter (the scripts/sso_interop/idp.cx idiom).
+[?def sso--name-of scope=private pure [returns string] ($n) [$name $n]]
+
+# An element knows its OWN name; nothing else here does, and `[$exists]` is
+# not an element-presence test (see the note above §3.1). These two are how
+# every "is it there, and is it the thing I asked for" question is asked.
+[?def sso--is-named scope=private impure [returns bool] ($v $nm::string)
+  [?fallback [= $nm [$sso--name-of $v]] [recover-with false]]]
+
+[?def sso--is-any-element scope=private impure [returns bool] ($v)
+  [?fallback [not [= '' [$sso--name-of $v]]] [recover-with false]]]
+
+[?def sso--is-key scope=private pure [returns bool] ($v)
+  [?match $v
+    [case [ec-private-key] true]
+    [case [rsa-private-key] true]
+    [case [sign-key] true]
+    [else false]]]
+
+[?def sso--text scope=private pure [returns string] ($v $dflt::string)
+  [?if [$exists $v] [then [$string $v]] [else $dflt]]]
+
+# `$el/name` is NOT "the child element called name" — it steps THROUGH it,
+# so `[$first $att/session]` answered the session's first CHILD and
+# `session:set-cookie` then refused a [principal] as CXER4804 (measured over
+# a real socket). The child itself is selected by walking `/*` and comparing
+# the element's own name, which is what scripts/sso_interop/idp.cx does.
+[?def sso--child scope=private pure [returns any] ($el $nm::string)
+  [?for [in $c $el/*] [where [= [$sso--name-of $c] $nm]] [yield $c]]]
+
+[?def sso--is-session scope=private pure [returns bool] ($v)
+  [?match $v [case [session] true] [else false]]]
+
+[?def sso--append scope=private pure [returns any] ($a $b)
+  [$fp:flat-map ($a, $b) [?fn ($x) $x]]]
+
+[?def sso--take scope=private pure [returns any] ($s $n)
+  [?if [< $n 1] [then ()]
+    [else [?if [$empty $s] [then ()]
+      [else [$sso--append [$fp:pure [$first $s]] [$sso--take [$tail $s] [- $n 1]]]]]]]]
+
+# A [?for] that yields ONE item answers the ITEM, not a one-item sequence —
+# the node-set model has no difference between them, but `scim:list-response`
+# and `[?for [in …]]` do: a lone map would be iterated ENTRY BY ENTRY. So
+# anything that must be read as a collection goes through here first.
+[?def sso--seq scope=private pure [returns any] ($v)
+  [?if [= 1 [$count $v]] [then [$fp:pure $v]] [else $v]]]
+
+[?def sso--drop scope=private pure [returns any] ($s $n)
+  [?if [< $n 1] [then $s]
+    [else [?if [$empty $s] [then ()]
+      [else [$sso--drop [$tail $s] [- $n 1]]]]]]]
+
+# The digit guard IS the check: [?fallback] is an impure directive (CXER0233
+# refuses a pure wrapper over one), and a pure verb that needed a recovery
+# arm here would be admitting the guard does not hold.
+[?def sso--num scope=private pure [returns any] ($s::string $dflt)
+  [?if [and [not [= $s '']] [$strings:is-digit $s]]
+    [then [$strings:to-number $s]]
+    [else $dflt]]]
+
+# a query parameter, '' when absent.
+[?def sso--q scope=private pure [returns string] ($req $key::string)
+  [?let [= $hits [?for [in $p $req/query-params/*]
+                   [where [= [$sso--name-of $p] $key]]
+                   [yield $p]]]
+    [?if [$empty $hits] [then ''] [else [$string [$first $hits]]]]]]
+
+# a request header, case-insensitively, '' when absent.
+[?def sso--hdr scope=private pure [returns string] ($req $key::string)
+  [?let [= $want [$strings:lower $key]]
+        [= $hits [?for [in $h $req/headers/*]
+                   [where [= [$strings:lower [$string $h@name]] $want]]
+                   [yield [$string $h@value]]]]
+    [?if [$empty $hits] [then ''] [else [$first $hits]]]]]
+
+[?def sso--method scope=private pure [returns string] ($req)
+  [$strings:upper [$sso--text $req@method 'GET']]]
+
+[?def sso--path scope=private pure [returns string] ($req)
+  [$sso--text $req@path '/']]
+
+# ── configuration ───────────────────────────────────────────────────────────
+
+[?def sso--opt scope=private pure [returns any] ($cfg::map $key::string $dflt)
+  [?if [$map:contains $cfg $key] [then [$map:get $cfg $key]] [else $dflt]]]
+
+[?def sso--opt-str scope=private pure [returns string] ($cfg::map $key::string $dflt::string)
+  [?if [$map:contains $cfg $key] [then [$string [$map:get $cfg $key]]] [else $dflt]]]
+
+[?def sso--opt-int scope=private pure [returns any] ($cfg::map $key::string $dflt)
+  [?if [$map:contains $cfg $key] [then [$sso--num [$string [$map:get $cfg $key]] $dflt]] [else $dflt]]]
+
+[?def sso--opt-bool scope=private pure [returns bool] ($cfg::map $key::string $dflt::bool)
+  [?if [$map:contains $cfg $key] [then [= true [$map:get $cfg $key]]] [else $dflt]]]
+
+# the session config (session.md §3.1) this deployment hands every session
+# verb — `store`, `pending-ttl`, `issuer`, `audience`, `jwks`, `leeway`, the
+# cookie keys and `saml` all live in it, so a deployment configures its login
+# ONCE and each verb reads only what it names.
+# the session configuration for a SOLICITED login: cfg.saml gains the parked
+# request's id as `in-response-to` and drops the deployment's `idp-initiated`
+# default, so the strict validation binds the response to the request this
+# service provider actually made (saml.md §2.3). An unsolicited assertion
+# (no RelayState) keeps the deployment's configuration as written.
+[?def sso--solicited-cfg scope=private pure [returns map] ($sc::map $rid::string)
+  [?let [= $saml [?if [$map:contains $sc 'saml'] [then [$map:get $sc 'saml']] [else {}]]]
+    [$map:put $sc 'saml'
+      [$map:put [$map:put $saml 'in-response-to' $rid] 'idp-initiated' false]]]]
+
+[?def sso--session-cfg scope=private pure [returns map] ($cfg::map)
+  [?if [$map:contains $cfg 'session'] [then [$map:get $cfg 'session']] [else {}]]]
+
+# the store the sid binding and the provisioned resources live in: the SAME
+# one the sessions and the pending table live in (session.md §3.1 `store`),
+# named by a URL string or handed over as an already-open [store] handle
+# (the 1271-b1 url-OR-handle widening).
+#
+# PASS THE HANDLE, not a `mem://` URL, when anything here must survive from
+# one request to the next. `[$store:open "mem://"]` answers a NEW, private
+# store every time it is called — measured, not assumed — so a route that
+# opened one per request would file the (iss, sid) binding into a store the
+# next request cannot see, and provision a SCIM resource nobody can read
+# back. `session` gets away with the URL because its own native half caches
+# the handle per URL inside the process, and CX has no module-level state to
+# do the same with. A durable URL (`file://`, `cx-store://`) does share
+# across opens, so it is the one spelling that works either way; the handle
+# works for all of them and is what examples/platform/sso/deployment/ passes.
+[?def sso--store scope=private impure [returns element] ($cfg::map)
+  [?let [= $s [$sso--opt [$sso--session-cfg $cfg] 'store' 'mem://']]
+    [?match $s [case [store] $s] [else [$store:open [$string $s]]]]]]
+
+# ── responses ───────────────────────────────────────────────────────────────
+
+# A refusal is ANSWERED (§2.2). `errs=:permit` is the CO-2 spelling that lets
+# the [err] cross the effect boundary deliberately: without it the listener
+# refuses the response as a refusal leaving the program as silent data, which
+# is exactly the right rule — and here the refusal IS the answer.
+[?def sso--refuse scope=private pure [returns element] ($status $code::string $message::string)
+  [response status=$status errs=:permit
+    [headers [header name='Content-Type' value='application/cx']]
+    [body [err code=$code message=$message]]]]
+
+# A fault a module BELOW this one raised, answered at `status`.
+#
+# It is COPIED rather than embedded, and that is forced rather than chosen: an
+# [err] VALUE placed inside an element PROPAGATES OUT of it (only a literal
+# `[err …]` written in the source is data — eval.v's is_literal_err), so
+# `[body $e]` answered the fault instead of a response. The copy is lossless
+# for everything a caller reads — the code and message verbatim, and the
+# cause's code and message one level down — and nothing here re-codes
+# anything (§2.4).
+[; $es is the value BOXED in a one-item sequence: the fault this def answers is an [err], and an
+   [err] argument propagates through a $ call (code.md §9.2) where a sequence does not. ]
+[?def sso--answer-fault scope=private pure [returns element] ($status $es)
+  [?let [= $e [$first $es]]
+  [?if [not [?match $e [case [err] true] [else false]]]
+    [; A [?let] BINDING IS EAGER. Every route binds its fault answer beside
+       the value it is the answer FOR — it has to, because a fault handed to
+       a def as an ARGUMENT propagates through the call when the call sits
+       directly in a [?if] arm — so this def is evaluated on the SUCCESS path
+       too, against whatever that value is. When the value is a string (a
+       tenant id) or an element that is not an [err], `@code` is a step on a
+       non-element and CXER0001 is what the route answered instead of its
+       redirect. The arm below is never the value a route RETURNS: the caller
+       only takes it when the inline [err] match already said yes. ]
+    [then [response status=$status errs=:permit
+            [headers [header name='Content-Type' value='application/cx']]
+            [body [err code=cx-err:CXER6000 message='E_SSO_REQUEST_INVALID: no fault to answer']]]]
+    [else
+  [?let [; [$first ()] on a fault with no [cause] is CXER0100, and an
+           unguarded read here turned every flat refusal back into a raise —
+           the arity is checked FIRST and [?if] does not evaluate the arm it
+           does not take. ]
+        [= $n [$count $e/cause/*]]
+        [= $cc [?if [> $n 0] [then [$sso--text [$first $e/cause/*]@code '']] [else '']]]
+        [= $cm [?if [> $n 0] [then [$sso--text [$first $e/cause/*]@message '']] [else '']]]
+    [?if [= $cc '']
+      [then [response status=$status errs=:permit
+              [headers [header name='Content-Type' value='application/cx']]
+              [body [err code=[$sso--text $e@code ''] message=[$sso--text $e@message '']]]]]
+      [else [response status=$status errs=:permit
+              [headers [header name='Content-Type' value='application/cx']]
+              [body [err code=[$sso--text $e@code ''] message=[$sso--text $e@message '']
+                      [cause [err code=$cc message=$cm]]]]]]]]]]]]
+
+[?def sso--flag scope=private pure [returns string] ($v::string $word::string)
+  [?if [= 'true' $v] [then [$concat '; ' $word]] [else '']]]
+
+# one [set-cookie …] directive (session.md §2.8) serialized onto the wire.
+# session CHOOSES the cookie's attributes and says so; serializing them is
+# the transport's job, and this module is the transport.
+[?def sso--cookie-value scope=private pure [returns string] ($c)
+  [$concat
+    [$sso--text $c@name ''] '=' [$sso--text $c@value '']
+    '; Path=' [$sso--text $c@path '/']
+    [?if [$exists $c@max-age] [then [$concat '; Max-Age=' [$string $c@max-age]]] [else '']]
+    [?if [$exists $c@same-site] [then [$concat '; SameSite=' [$string $c@same-site]]] [else '']]
+    [$sso--flag [$sso--text $c@secure ''] 'Secure']
+    [$sso--flag [$sso--text $c@http-only ''] 'HttpOnly']]]
+
+[?def sso--cookie-headers scope=private pure [returns any] ($cookies)
+  [?for [in $c $cookies]
+    [yield [header name='Set-Cookie' value=[$sso--cookie-value $c]]]]]
+
+# a 302 carrying the session's Set-Cookie directives, unmodified.
+[?def sso--redirect scope=private pure [returns element] ($loc::string $cookies)
+  [response status=302
+    [headers
+      [header name='Location' value=$loc]
+      [?splice [$sso--cookie-headers $cookies]]]]]
+
+[?def sso--ok-text scope=private pure [returns element] ($ctype::string $text::string)
+  [response status=200
+    [headers [header name='Content-Type' value=$ctype]]
+    [body $text]]]
+
+[?def sso--ok-json scope=private pure [returns element] ($status $value)
+  [response status=$status
+    [headers [header name='Content-Type' value='application/scim+json']]
+    [body [$json:emit $value]]]]
+
+# ── the return-to allow-list (§4.2) ─────────────────────────────────────────
+
+# An absolute or protocol-relative target is refused OUTRIGHT, before the
+# prefix test: `//evil.example` is a protocol-relative URL a browser treats
+# as absolute and a naive prefix test accepts, a backslash is what a browser
+# normalizes into one, and a CR or LF in a Location is response splitting.
+# Only a value that survives all of that is matched against the configured
+# path prefixes. The colon is refused in the PATH and not in the query:
+# `https:` is the attack and `?at=12:30` is a caller, and a guard a
+# deployment has to work around is a guard a deployment turns off.
+[?def sso--return-to-shape-ok scope=private pure [returns bool] ($v::string)
+  [?let [= $path [$first [$strings:split $v '?']]]
+    [and [$strings:starts-with $v '/']
+      [and [not [$strings:starts-with $v '//']]
+        [and [not [$strings:contains $path ':']]
+          [and [not [$strings:contains $v "\\"]]
+            [and [not [$strings:contains $v "\n"]]
+              [not [$strings:contains $v "\r"]]]]]]]]]
+
+[?def sso--return-to-ok scope=private pure [returns bool] ($cfg::map $v::string)
+  [?if [not [$sso--return-to-shape-ok $v]]
+    [then false]
+    [else
+      [?let [= $allow [$sso--opt $cfg 'return-to-allow' ('/')]]
+            [= $hits [?for [in $p $allow]
+                       [where [$strings:starts-with $v [$string $p]]]
+                       [yield $p]]]
+        [not [$empty $hits]]]]]]
+
+# RULED 1402-b, §6.2 step 4: RelayState is a KEY and carries nothing else.
+# The SHAPE check runs first and touches no store — a value carrying a
+# scheme, an authority, a path, a backslash or a control character is not a
+# key this deployment minted and is the open-redirect attempt §7.2 refuses,
+# so `https://evil.example` never reaches the pending table at all. What
+# survives is opaque, and a value that names no parked row is the same
+# ABSENCE refusal an unknown `state` is (§6.7).
+[?def sso--relay-shape-ok scope=private pure [returns bool] ($v::string)
+  [and [not [$strings:contains $v ':']]
+    [and [not [$strings:contains $v '/']]
+      [and [not [$strings:contains $v "\\"]]
+        [and [not [$strings:contains $v "\n"]]
+          [not [$strings:contains $v "\r"]]]]]]]
+
+[?def sso--default-return-to scope=private pure [returns string] ($cfg::map)
+  [$sso--opt-str $cfg 'return-to' '/']]
+
+# ── the form body, the ONE reader (rider 3, §3.7) ───────────────────────────
+
+[?def sso--max-body scope=private pure [returns any] ($cfg::map)
+  [$sso--opt-int $cfg 'max-body-bytes' 1048576]]
+
+[?def sso--form-or-refusal scope=private pure [returns any] ($request::element $cfg::map)
+  [?let [= $raw [$sso--text $request/body '']]
+    [?if [> [$strings:length-bytes $raw] [$sso--max-body $cfg]]
+      [then [err code=cx-err:CXER6003 message='E_SSO_BODY_TOO_LARGE: the form body is past cfg.max-body-bytes and was not parsed']]
+      [else [$url:query-parse $raw]]]]]
+
+[?def sso--field scope=private pure [returns string] ($form::map $key::string)
+  [?if [$map:contains $form $key] [then [$string [$map:get $form $key]]] [else '']]]
+
+# A field the body carries TWICE. url:query-parse answers both values as a
+# SEQUENCE rather than silently choosing one — which is the right answer for
+# a parser and the wrong thing for a route to paper over: a duplicated
+# `SAMLResponse` is a smuggling attempt betting that this reader and some
+# proxy in front of it disagree about which value wins. So the route refuses
+# it by name instead of reading either one.
+[?def sso--duplicated scope=private pure [returns bool] ($form::map $key::string)
+  [?if [$map:contains $form $key]
+    [then [> [$count [$map:get $form $key]] 1]]
+    [else false]]]
+
+# form — the ONE body reader (rider 3): an application/x-www-form-urlencoded
+# body IS a query string, so url:query-parse reads it. No second parser is
+# written here and none is added to the listener.
+[?def form scope=public pure [returns map] ($request::element $cfg::map {})
+  [$sso--form-or-refusal $request $cfg]]
+
+# ── the sid -> session binding, and the refresh token (§4.4, §4.6) ──────────
+#
+# OpenID Connect's two logout channels name a session by (iss, sid) — the
+# IdP's identifier for it — and the relying party must find its OWN session
+# from that pair. Nothing bound them (#1407 row 4), so neither channel could
+# clear anything. The binding is an alias in the SAME store the sessions live
+# in, written by `callback` and DELETED when the session is cleared, which is
+# what makes a replayed logout_token inert. The refresh token RFC 7009
+# revocation needs is filed the same way, keyed by the session id.
+
+[?def sso--sid-alias scope=private pure [returns string] ($iss::string $sid::string)
+  [$concat 'sso:sid:' $iss '|' $sid]]
+
+[?def sso--rt-alias scope=private pure [returns string] ($session-id::string)
+  [$concat 'sso:rt:' $session-id]]
+
+[?def sso--file scope=private impure [returns null] ($cfg::map $alias::string $value::string)
+  [?if [or [= $alias ''] [= $value '']]
+    [then null]
+    [else
+      [?fallback
+        [?let [= $st [$sso--store $cfg]]
+              [= $h [$store:put-doc-text $st $value {}]]
+              [= $_ [$store:set-alias $st $alias $h]]
+          null]
+        [recover-with null]]]]]
+
+[?def sso--filed scope=private impure [returns string] ($cfg::map $alias::string)
+  [?fallback
+    [?let [= $st [$sso--store $cfg]]
+          [= $h [$store:get-alias $st $alias]]
+      [?if [$exists $h]
+        [then [$string [$store:get-doc-text $st [$string $h]]]]
+        [else '']]]
+    [recover-with '']]]
+
+[?def sso--unfile scope=private impure [returns null] ($cfg::map $alias::string)
+  [?fallback
+    [?let [= $st [$sso--store $cfg]]
+          [= $_ [$store:delete-alias $st $alias]]
+      null]
+    [recover-with null]]]
+
+# clear the session an (iss, sid) pair names, drop the binding and the filed
+# refresh token. Answers true when a session was there to clear.
+[?def sso--clear-by-sid scope=private impure [returns bool] ($cfg::map $iss::string $sid::string)
+  [?let [= $sid-of [$sso--filed $cfg [$sso--sid-alias $iss $sid]]]
+    [?if [= $sid-of '']
+      [then false]
+      [else
+        [?let [= $sc [$sso--session-cfg $cfg]]
+              [= $s [?else [$session:by-id $sid-of $sc] null]]
+              [= $live [$sso--is-session $s]]
+              [= $_d [?if $live [then [$session:detach $s $sc]] [else null]]]
+              [= $_r [$sso--unfile $cfg [$sso--rt-alias $sid-of]]]
+              [= $_u [$sso--unfile $cfg [$sso--sid-alias $iss $sid]]]
+          $live]]]]]
+
+# ── OIDC: login (§3.2) ──────────────────────────────────────────────────────
+
+[?def sso--oidc-config scope=private pure [returns any] ($cfg::map)
+  [?if [$map:contains $cfg 'config']
+    [then [$map:get $cfg 'config']]
+    [else [err code=cx-err:CXER6006 message='E_SSO_CONFIG_INVALID: this route needs cfg.config — the [oidc-config …] value oidc.md section 3.1 builds']]]]
+
+[?def sso--client-auth scope=private pure [returns any] ($cfg::map)
+  [?if [$map:contains $cfg 'client-auth']
+    [then [$map:get $cfg 'client-auth']]
+    [else [client-auth method=:none]]]]
+
+[?def sso--now scope=private pure [returns any] ($cfg::map)
+  [?if [$map:contains $cfg 'now']
+    [then [$map:get $cfg 'now']]
+    [else [err code=cx-err:CXER6006 message='E_SSO_CONFIG_INVALID: this route needs cfg.now — every check runs against a supplied instant, never a read clock (section 4.7)']]]]
+
+# the TLS attestation every attach path takes (session.md §2.4).
+[?def sso--client scope=private pure [returns map] ($req $cfg::map)
+  {channel: 'http', tls: [= 'https' [$strings:lower [$sso--text $req@scheme 'https']]]}]
+
+[; The request-shaped check runs FIRST and the deployment's own config
+   second: a caller-supplied return-to is refused before this route reads
+   anything of its own, so the cheapest refusal is also the earliest and a
+   misconfigured deployment cannot mask an attack in the log. ]
+[?def login scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $want [$sso--q $request 'return-to']]
+        [= $to [?if [= $want ''] [then [$sso--default-return-to $cfg]] [else $want]]]
+    [?if [not [$sso--return-to-ok $cfg $to]]
+      [then [$sso--refuse 400 'cx-err:CXER6002'
+              [$concat 'E_SSO_RETURN_TO_REFUSED: return-to is not inside cfg.return-to-allow: ' $to]]]
+      [else
+        [?let [= $conf [$sso--oidc-config $cfg]]
+          [?if [?match $conf [case [err] true] [else false]]
+            [then $conf]
+            [else
+              [?let [= $req [$oidc:begin $conf {}]]
+                    [; BOUND, not called in the arm. A fault handed to a def
+                       AS AN ARGUMENT propagates through the call when the
+                       call sits directly in a [?if] arm, so the arm's value
+                       becomes the fault instead of the answer — measured.
+                       A [?let] binding is lazy, so the success path still
+                       never builds this. ]
+                    [= $fault [$sso--answer-fault 502 ($req)]]
+                [?if [?match $req [case [err] true] [else false]]
+                  [; the parked row is keyed by the request's OWN state —
+                     the one begin generated and the one on the URL. One
+                     value, generated once, in one place (§3.2). The
+                     return-to rides the wrapper, never the wire. ]
+                  [then $fault]
+                  [else
+                    [?let [= $parked [sso-login state=$req@state return-to=$to $req]]
+                          [= $state [$session:pending-put $parked [$sso--session-cfg $cfg]]]
+                          [= $sfault [$sso--answer-fault 500 ($state)]]
+                      [?if [?match $state [case [err] true] [else false]]
+                        [then $sfault]
+                        [else [$sso--redirect [$string $req@url] ()]]]]]]]]]]]]]]
+
+# ── OIDC: callback (§3.2) ───────────────────────────────────────────────────
+
+# the callback's query parameters as the map oidc:complete reads.
+[?def sso--callback-params scope=private pure [returns map] ($req)
+  [?let [= $entries [?for [in $p $req/query-params/*]
+                      [yield [$map:entry [$sso--name-of $p] [$string $p]]]]]
+    [?if [$empty $entries] [then {}] [else [$map:merge $entries]]]]]
+
+[?def sso--claim-str scope=private impure [returns string] ($claims $key::string)
+  [?fallback [$sso--text [$crypto:claim $claims $key] ''] [recover-with '']]]
+
+[?def callback scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $conf [$sso--oidc-config $cfg]]
+        [= $now [$sso--now $cfg]]
+    [?if [?match $conf [case [err] true] [else false]] [then $conf]
+      [else [?if [?match $now [case [err] true] [else false]] [then $now]
+        [else
+          [?let [= $state [$sso--q $request 'state']]
+            [?if [= $state '']
+              [then [$sso--refuse 400 'cx-err:CXER6000'
+                      'E_SSO_REQUEST_INVALID: the callback carries no state parameter']]
+              [else
+                [?let [= $sc [$sso--session-cfg $cfg]]
+                      [= $parked [?else [$session:pending-take $state $sc] null]]
+                      [= $found [?match $parked [case [sso-login] true] [else false]]]
+                  [?if [not $found]
+                    [then [$sso--refuse 400 'cx-err:CXER6001'
+                            'E_SSO_STATE_NOT_PENDING: the callback state names no takeable pending request — never issued, already taken, or past pending-ttl']]
+                    [else
+                      [?let [= $req [$first $parked/*]]
+                            [= $to [$sso--text $parked@return-to [$sso--default-return-to $cfg]]]
+                        [?if [not [$sso--return-to-ok $cfg $to]]
+                          [then [$sso--refuse 400 'cx-err:CXER6002'
+                                  [$concat 'E_SSO_RETURN_TO_REFUSED: the parked return-to is not inside cfg.return-to-allow: ' $to]]]
+                          [else
+                            [?let [= $att [$session:attach-oidc $conf $req
+                                            [$sso--callback-params $request]
+                                            [$sso--client-auth $cfg] $now $sc
+                                            [$sso--client $request $cfg]]]
+                                  [= $afault [$sso--answer-fault 400 ($att)]]
+                              [?if [?match $att [case [err] true] [else false]]
+                                [then $afault]
+                                [else
+                                  [?let [= $s [$first [$sso--child $att 'session']]]
+                                        [= $tk [$first [$sso--child $att 'tokens']]]
+                                        [= $claims [$session:claims $s $sc]]
+                                        [= $sid [$sso--claim-str $claims 'sid']]
+                                        [= $iss [$sso--claim-str $claims 'iss']]
+                                        [= $id [$string $s@id]]
+                                        [= $_b [$sso--file $cfg [$sso--sid-alias $iss $sid] $id]]
+                                        [= $_r [$sso--file $cfg [$sso--rt-alias $id] [$sso--text $tk@refresh '']]]
+                                        [= $cookies [$session:set-cookie $s $sc]]
+                                    [$sso--redirect $to $cookies]]]]]]]]]]]]]]]]]]]]
+
+# ── SAML: acs + metadata (§3.4) ─────────────────────────────────────────────
+
+[?def acs scope=public impure [returns element] ($request::element $cfg::map)
+  [?if [not [= 'POST' [$sso--method $request]]]
+    [then [$sso--refuse 400 'cx-err:CXER6000'
+            'E_SSO_REQUEST_INVALID: the assertion consumer service takes an application/x-www-form-urlencoded POST']]
+    [else
+      [?let [= $f [$sso--form-or-refusal $request $cfg]]
+            [= $ffault [$sso--answer-fault 413 ($f)]]
+        [?if [?match $f [case [err] true] [else false]]
+          [then $ffault]
+          [else
+            [?let [= $dup [or [$sso--duplicated $f 'SAMLResponse'] [$sso--duplicated $f 'RelayState']]]
+                  [= $b64 [?if $dup [then ''] [else [$sso--field $f 'SAMLResponse']]]]
+                  [= $relay [?if $dup [then ''] [else [$sso--field $f 'RelayState']]]]
+              [?if $dup
+                [then [$sso--refuse 400 'cx-err:CXER6000'
+                        'E_SSO_REQUEST_INVALID: the assertion consumer service body carries SAMLResponse or RelayState more than once — one value per field, or a proxy and this reader can disagree about which one won']]
+              [else
+              [?if [= $b64 '']
+                [then [$sso--refuse 400 'cx-err:CXER6000'
+                        'E_SSO_REQUEST_INVALID: the assertion consumer service body carries no SAMLResponse field']]
+                [else
+                  [?let [= $shape-ok [?if [= $relay ''] [then true] [else [$sso--relay-shape-ok $relay]]]]
+                    [?if [not $shape-ok]
+                      [; the SAML open redirect, refused BEFORE the assertion
+                         is looked at and before the pending table is touched
+                         — a refusal here must not depend on whether the
+                         document verifies, nor cost a store read. ]
+                      [then [$sso--refuse 400 'cx-err:CXER6002'
+                              [$concat 'E_SSO_RETURN_TO_REFUSED: RelayState is a parked key and carries no path, scheme or authority: ' $relay]]]
+                      [else
+                        [?let [= $raw [?fallback [$bytes:from-base64 $b64]
+                                        [recover-with [err code=cx-err:CXER2302 message='E_BYTES_INVALID_BASE64: SAMLResponse is not base64']]]]
+                              [= $rfault [$sso--answer-fault 400 ($raw)]]
+                          [?if [?match $raw [case [err] true] [else false]]
+                            [then $rfault]
+                            [else
+                              [?let [= $sc [$sso--session-cfg $cfg]]
+                                    [= $parked [?if [= $relay ''] [then null] [else [?else [$session:pending-take $relay $sc] null]]]]
+                                    [= $solicited [?match $parked [case [sso-saml] true] [else false]]]
+                                [?if [?if [= $relay ''] [then false] [else [not $solicited]]]
+                                  [then [$sso--refuse 400 'cx-err:CXER6001'
+                                          'E_SSO_STATE_NOT_PENDING: RelayState names no takeable parked request — never issued, already taken, or past pending-ttl']]
+                                  [else
+                                    [?let [= $to [?if $solicited
+                                                   [then [$sso--text $parked@return-to [$sso--default-return-to $cfg]]]
+                                                   [else [$sso--default-return-to $cfg]]]]
+                                      [?if [not [$sso--return-to-ok $cfg $to]]
+                                        [then [$sso--refuse 400 'cx-err:CXER6002'
+                                                [$concat 'E_SSO_RETURN_TO_REFUSED: the parked return-to is not inside cfg.return-to-allow: ' $to]]]
+                                        [else
+                                          [?let [= $xml [$bytes:to-string-utf8 $raw]]
+                                                [; the parked row's tenant, read only when there IS one:
+                                                   an unsolicited assertion carries no RelayState, $parked
+                                                   is null, and `@tenant` on null is CXER0001. ]
+                                                [= $ptenant [?if $solicited [then [$sso--text $parked@tenant '']] [else '']]]
+                                                [= $keys [$sso--idp-keys $cfg $ptenant]]
+                                                [; a solicited response answers the parked AuthnRequest: the
+                                                   session layer validates InResponseTo against the parked id
+                                                   and the deployment's `idp-initiated` word applies only to
+                                                   an unsolicited assertion (saml.md §2.3, §6.2 step 4). ]
+                                                [= $sc2 [?if $solicited
+                                                          [then [$sso--solicited-cfg $sc [$sso--text $parked@id '']]]
+                                                          [else $sc]]]
+                                                [= $s [$session:attach-saml $xml $keys $sc2
+                                                        [$sso--client $request $cfg]]]
+                                                [= $sfault [$sso--answer-fault 400 ($s)]]
+                                            [?if [not [$sso--is-session $s]]
+                                              [then $sfault]
+                                              [else
+                                                [?let [= $_x [$sso--file-slo $cfg $ptenant $xml $keys [$string $s@id]]]
+                                                      [= $_r [$sso--record $cfg [login-completed tenant=$ptenant via='saml' session=[$sso--id-hash [$string $s@id]]]]]
+                                                  [$sso--redirect $to [$session:set-cookie $s $sc]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+[?def metadata scope=public pure [returns element] ($cfg::map)
+  [?if [not [$map:contains $cfg 'sp']]
+    [then [err code=cx-err:CXER6006 message='E_SSO_CONFIG_INVALID: the metadata route needs cfg.sp — the [sp …] element saml:sp-metadata renders']]
+    [else [$sso--ok-text 'application/samlmetadata+xml'
+            [$saml:sp-metadata [$map:get $cfg 'sp'] {}]]]]]
+
+# ── the three logout routes (§3.5) ──────────────────────────────────────────
+
+# RFC 7009. Best-effort by construction (§4.6): the session is already gone
+# when this runs, and a logout that fails because the provider is unreachable
+# is a logout that leaves a live session behind — the opposite of what the
+# user asked for. The outcome rides the response body so a deployment that
+# must audit it can.
+[?def sso--revoke scope=private impure [returns element] ($cfg::map $token::string)
+  [?if [= $token '']
+    [then [revoked done=false reason='no refresh token was filed for this session']]
+    [else [?if [not [$sso--opt-bool $cfg 'revoke' true]]
+      [then [revoked done=false reason='cfg.revoke is false']]
+      [else
+        [?let [= $conf [$sso--oidc-config $cfg]]
+          [?if [?match $conf [case [err] true] [else false]]
+            [then [revoked done=false reason='no cfg.config']]
+            [else
+              [?let [= $ps [$sso--child $conf 'oidc-provider']]
+                    [= $np [$count $ps]]
+                    [= $ep [?if [> $np 0]
+                             [then [$sso--text [$first $ps]@revocation-endpoint '']]
+                             [else '']]]
+                [?if [= $ep '']
+                  [then [revoked done=false reason='the provider advertises no revocation_endpoint']]
+                  [else
+                    [?fallback
+                      [?let [= $body [$url:query-encode {token: $token, token_type_hint: 'refresh_token'}]]
+                            [= $r [$http:post $ep $body {}]]
+                        [revoked done=true status=[$http:status $r]]]
+                      [recover-with [revoked done=false reason='the revocation endpoint did not answer']]]]]]]]]]]]]]
+
+[?def logout scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $sc [$sso--session-cfg $cfg]]
+        [= $s [?else [$session:from-cookie $request $sc] null]]
+        [= $live [$sso--is-session $s]]
+        [= $id [?if $live [then [$string $s@id]] [else '']]]
+        [= $claims [?if $live [then [$session:claims $s $sc]] [else null]]]
+        [= $iss [?if $live [then [$sso--claim-str $claims 'iss']] [else '']]]
+        [= $sid [?if $live [then [$sso--claim-str $claims 'sid']] [else '']]]
+        [= $rt [?if $live [then [$sso--filed $cfg [$sso--rt-alias $id]]] [else '']]]
+        [= $_d [?if $live [then [$session:detach $s $sc]] [else null]]]
+        [= $_u [?if [= $sid ''] [then null] [else [$sso--unfile $cfg [$sso--sid-alias $iss $sid]]]]]
+        [= $_f [?if [= $id ''] [then null] [else [$sso--unfile $cfg [$sso--rt-alias $id]]]]]
+        [= $rev [$sso--revoke $cfg $rt]]
+        [= $conf [$sso--oidc-config $cfg]]
+        [= $end [?if [?match $conf [case [err] true] [else false]]
+                  [then '']
+                  [else [?fallback [$oidc:logout-url $conf
+                                     {post-logout-redirect-uri: [$sso--opt-str $cfg 'post-logout-redirect-uri' '']}]
+                          [recover-with '']]]]]
+        [= $to [?if [= $end ''] [then [$sso--default-return-to $cfg]] [else $end]]]
+    [response status=302
+      [headers
+        [header name='Location' value=$to]
+        [?splice [$sso--cookie-headers [$session:clear-cookie $sc]]]]
+      [body $rev]]]]
+
+# OpenID Connect Front-Channel Logout 1.0 §3: a GET in a hidden iframe,
+# carrying `sid` and `iss`. An unbound pair still answers 200 — an iframe has
+# no way to act on a refusal, and a 4xx there teaches an operator nothing the
+# code in the body does not.
+[?def front-channel-logout scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $sid [$sso--q $request 'sid']]
+        [= $iss [$sso--q $request 'iss']]
+        [= $cleared [?if [= $sid ''] [then false] [else [$sso--clear-by-sid $cfg $iss $sid]]]]
+    [?if $cleared
+      [then [response status=200
+              [headers [header name='Cache-Control' value='no-store']]
+              [body [logged-out sid=$sid iss=$iss]]]]
+      [else [response status=200 errs=:permit
+              [headers [header name='Cache-Control' value='no-store']]
+              [body [err code=cx-err:CXER6005 message='E_SSO_LOGOUT_UNBOUND: no session here is bound to that (iss, sid) pair']]]]]]]
+
+[?def back-channel-logout scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $conf [$sso--oidc-config $cfg]]
+        [= $now [$sso--now $cfg]]
+    [?if [?match $conf [case [err] true] [else false]] [then $conf]
+      [else [?if [?match $now [case [err] true] [else false]] [then $now]
+        [else
+          [?if [not [= 'POST' [$sso--method $request]]]
+            [then [$sso--refuse 400 'cx-err:CXER6000'
+                    'E_SSO_REQUEST_INVALID: back-channel logout takes an application/x-www-form-urlencoded POST']]
+            [else
+              [?let [= $f [$sso--form-or-refusal $request $cfg]]
+                    [= $ffault [$sso--answer-fault 413 ($f)]]
+                [?if [?match $f [case [err] true] [else false]]
+                  [then $ffault]
+                  [else
+                    [?let [= $tok [$sso--field $f 'logout_token']]
+                      [?if [= $tok '']
+                        [then [$sso--refuse 400 'cx-err:CXER6000'
+                                'E_SSO_REQUEST_INVALID: the back-channel body carries no logout_token field']]
+                        [else
+                          [?let [= $claims [$oidc:verify-logout-token $conf $tok $now]]
+                                [= $cfault [$sso--answer-fault 400 ($claims)]]
+                            [?if [?match $claims [case [err] true] [else false]]
+                              [; REPLAY IS INERT: the binding is deleted with the
+                                 session, so a re-posted token finds nothing and
+                                 answers 200 having done nothing — the RFC's own
+                                 idempotence, not a second refusal. ]
+                              [then $cfault]
+                              [else
+                                [?let [= $sid [$sso--claim-str $claims 'sid']]
+                                      [= $iss [$sso--claim-str $claims 'iss']]
+                                      [= $cleared [?if [= $sid ''] [then false] [else [$sso--clear-by-sid $cfg $iss $sid]]]]
+                                  [response status=200
+                                    [headers [header name='Cache-Control' value='no-store']]
+                                    [body [logged-out sid=$sid iss=$iss cleared=$cleared]]]]]]]]]]]]]]]]]]]]]
+
+# ── the SCIM route set, and its guard (§3.6) ────────────────────────────────
+
+# The constant-time bearer compare (§4.5). CX has no constant-time string
+# equality verb and this module adds no native, so the comparison is the
+# standard HMAC construction: both sides are tagged under a key minted FRESH
+# for this call, and the tags — 32 bytes whatever the tokens' lengths — are
+# compared by crypto:hmac-verify, which uses the runtime's own constant-time
+# comparison. Neither the length nor the content of the presented token is
+# observable in the timing, and the tags are not even stable across two
+# probes of the same token. An absent, malformed or non-Bearer header does
+# the SAME work, so "no token" and "wrong token" do not differ either.
+[?def sso--ct-equal scope=private impure [returns bool] ($presented::string $configured::string)
+  [?let [= $k [$random:crypto-bytes 32]]
+        [= $want [$crypto:hmac-sha256 $k [$bytes:from-string-utf8 $configured]]]
+        [; hmac-verify answers the CXER3701 refusal on a mismatch rather than
+           `false` — it is a verifier, and a verifier that returned a boolean
+           would be one a caller could forget to read. Bind it and ask,
+           which is also what keeps the two arms the same amount of work. ]
+        [= $v [$crypto:hmac-verify 'sha256' $k [$bytes:from-string-utf8 $presented] $want]]
+    [not [?match $v [case [err] true] [else false]]]]]
+
+# `and` is a call and evaluates BOTH arms, so the arity test cannot guard the
+# read in the same expression: [$first ()] on an absent header is CXER0100.
+# Nested [?if] is the guard that actually guards.
+[?def sso--presented-bearer scope=private pure [returns string] ($request::element)
+  [?let [= $parts [$strings:split-whitespace [$sso--hdr $request 'Authorization']]]
+    [?if [not [= 2 [$count $parts]]]
+      [then '']
+      [else [?if [= 'bearer' [$strings:lower [$first $parts]]]
+        [then [$nth $parts 2]]
+        [else '']]]]]]
+
+# bearer-ok — the [auth EXPR] expression (code.md §10.3.2). It returns the
+# [err] VALUE rather than a [response], because that is what the service
+# consumes: it turns it into the §10.3.6 401 / CXER0161, and a [response]
+# here would be a second, private 401. An unset cfg.scim-token is NOT open —
+# it refuses every request, the fail-closed default.
+[?def bearer-ok scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $want [$sso--opt-str $cfg 'scim-token' '']]
+        [= $got [$sso--presented-bearer $request]]
+        [= $same [$sso--ct-equal $got $want]]
+    [?if [and $same [not [= $want '']]]
+      [then null]
+      [else [err code=cx-err:CXER6004 message='E_SSO_UNAUTHORIZED: the SCIM route set requires an Authorization: Bearer token equal to cfg.scim-token']]]]]
+
+[?def sso--scim-base scope=private pure [returns string] ($cfg::map)
+  [$sso--opt-str $cfg 'scim-base' '/scim']]
+
+# the path split into segments relative to cfg.scim-base: ('Users') for the
+# collection, ('Users', 'abc') for a member.
+[?def sso--scim-parts scope=private pure [returns any] ($request::element $cfg::map)
+  [?let [= $p [$sso--path $request]]
+        [= $base [$sso--scim-base $cfg]]
+        [= $rest [?if [$strings:starts-with $p $base]
+                   [then [$strings:replace-first $p $base '']]
+                   [else $p]]]
+    [?for [in $s [$strings:split $rest '/']]
+      [where [not [= $s '']]]
+      [yield $s]]]]
+
+[?def sso--scim-alias scope=private pure [returns string] ($kind::string $id::string)
+  [$concat 'sso-scim:' $kind ':' $id]]
+
+# A provisioned resource is stored as its JSON TEXT in a BLOB, not as the
+# parsed value in a document. Two measured reasons, and both are about the
+# round trip rather than about taste: a document round trip is not
+# kind-preserving for a SCIM resource — a JSON array goes in as one node kind
+# and comes back as another, and `json:emit` then refuses the value it had
+# just produced (CXER3103) — and `put-doc-text` parses its argument, so the
+# text that comes back out is CX's rendering and not the JSON that went in.
+# A blob is bytes, in and out, which is what a directory holds anyway.
+# `[$exists null]` is TRUE, so an absent resource cannot be tested by asking
+# whether the read answered something. The alias is asked instead: it is
+# there or it is not, and delete-alias removes it.
+[?def sso--scim-has scope=private impure [returns bool] ($cfg::map $kind::string $id::string)
+  [?fallback
+    [?let [= $st [$sso--store $cfg]]
+          [= $h [?else [$store:get-alias $st [$sso--scim-alias $kind $id]] '']]
+      [not [= [$string $h] '']]]
+    [recover-with false]]]
+
+[?def sso--scim-get scope=private impure [returns any] ($cfg::map $kind::string $id::string)
+  [?fallback
+    [?let [= $st [$sso--store $cfg]]
+          [= $h [$store:get-alias $st [$sso--scim-alias $kind $id]]]
+      [?if [$exists $h]
+        [then [$json:parse [$string [$store:get-blob $st [$string $h]]]]]
+        [else null]]]
+    [recover-with null]]]
+
+[?def sso--scim-put scope=private impure [returns null] ($cfg::map $kind::string $id::string $res)
+  [?let [= $st [$sso--store $cfg]]
+        [= $h [$store:put-blob $st [$json:emit $res]]]
+        [= $_ [$store:set-alias $st [$sso--scim-alias $kind $id] $h]]
+    null]]
+
+[?def sso--scim-del scope=private impure [returns bool] ($cfg::map $kind::string $id::string)
+  [?fallback
+    [?let [= $st [$sso--store $cfg]]
+      [$store:delete-alias $st [$sso--scim-alias $kind $id]]]
+    [recover-with false]]]
+
+[?def sso--scim-all scope=private impure [returns any] ($cfg::map $kind::string)
+  [?fallback
+    [?let [= $st [$sso--store $cfg]]
+          [= $pfx [$concat 'sso-scim:' $kind ':']]
+      [$sso--seq [?for [in $a [$store:list-aliases $st]]
+        [where [$strings:starts-with [$string $a@name] $pfx]]
+        [yield [$json:parse [$string [$store:get-blob $st [$string $a@hash]]]]]]]]
+    [recover-with ()]]]
+
+# RFC 7644 §3.4.2.2 filter + §3.4.2.4 pagination — the query parameters #1394
+# measured as readable and consumed by nothing.
+[?def sso--scim-list scope=private impure [returns element] ($request::element $cfg::map $kind::string)
+  [?let [= $all [$sso--scim-all $cfg $kind]]
+        [= $fq [$sso--q $request 'filter']]
+        [= $f [?if [= $fq ''] [then null] [else [$scim:parse-filter $fq]]]]
+        [= $ffault [$sso--scim-fault $f]]
+    [?if [?match $f [case [err] true] [else false]]
+      [then $ffault]
+      [else
+        [?let [= $hits [?if [= $fq '']
+                         [then $all]
+                         [else [$sso--seq [?for [in $r $all] [where [$scim:match-filter $r $f {}]] [yield $r]]]]]]
+              [= $total [$count $hits]]
+              [= $start [$sso--num [$sso--q $request 'startIndex'] 1]]
+              [= $per [$sso--num [$sso--q $request 'count'] $total]]
+              [= $page [$sso--take [$sso--drop $hits [- $start 1]] $per]]
+              [= $projected [$sso--seq [$fp:map $page [?fn ($r) [$scim:project $r {}]]]]]
+          [$sso--ok-json 200 [$scim:list-response $projected {'total-results': $total, 'start-index': $start}]]]]]]]
+
+[?def sso--scim-body scope=private impure [returns any] ($request::element $cfg::map)
+  [?let [= $raw [$sso--text $request/body '']]
+    [?if [> [$strings:length-bytes $raw] [$sso--max-body $cfg]]
+      [then [err code=cx-err:CXER6003 message='E_SSO_BODY_TOO_LARGE: the SCIM body is past cfg.max-body-bytes and was not parsed']]
+      [else [?fallback [$json:parse $raw]
+              [recover-with [err code=cx-err:CXER6000 message='E_SSO_REQUEST_INVALID: the SCIM body is not JSON']]]]]]]
+
+# RFC 7644 §3.12's Error envelope, at the RFC's own status. A resource that
+# is not there is not a fault of any module — it is the answer — so it is
+# built here rather than borrowed from a code that means something else.
+[?def sso--scim-not-found scope=private pure [returns element] ($id::string)
+  [$sso--ok-json 404
+    {schemas: ('urn:ietf:params:scim:api:messages:2.0:Error'),
+     status: '404',
+     detail: [$concat 'no such resource: ' $id]}]]
+
+# a fault a scim verb raised, rendered as the wire SCIM error object
+# [$scim:error] builds from its own CXER56xx — the object is what the IdP's
+# provisioning engine reads, and its status is the RFC's, not one invented
+# here (RULED: C-8).
+[?def sso--scim-fault scope=private pure [returns element] ($e)
+  [?if [not [?match $e [case [err] true] [else false]]]
+    [; The SAME eager-binding hazard sso--answer-fault above is guarded
+       against, and this def was not (#1555): every scim route binds its
+       fault answer BESIDE the value it answers FOR, so this def is
+       evaluated on the SUCCESS path too, against the validated resource
+       map, the parsed filter or the patched resource. `@code` on a map is
+       CXER0001 ("attribute path step on a map value"), and until 1537-a
+       that err sat unread in a binding nobody looked at; now the unread
+       binding is the [?let]'s answer, so sso-028/029/030 answered the
+       CXER0001 in place of their response. The arm below is never the
+       value a route RETURNS: the caller only takes it when the inline [err] match
+       already said yes. ]
+    [then [$sso--ok-json 400
+            {schemas: ('urn:ietf:params:scim:api:messages:2.0:Error'),
+             status: '400',
+             detail: 'no fault to answer'}]]
+    [else
+      [?let [= $obj [$scim:error [$string $e@code] [$string $e@message]]]
+            [= $st [$sso--num [$sso--text [$map:get $obj 'status'] '400'] 400]]
+        [$sso--ok-json $st $obj]]]]]
+
+[?def sso--scim-id-of scope=private pure [returns string] ($res $dflt::string)
+  [?if [$map:contains $res 'id'] [then [$string [$map:get $res 'id']]] [else $dflt]]]
+
+[?def sso--scim-create scope=private impure [returns element] ($request::element $cfg::map $kind::string)
+  [?let [= $body [$sso--scim-body $request $cfg]]
+        [= $bfault [$sso--answer-fault 400 ($body)]]
+    [?if [?match $body [case [err] true] [else false]]
+      [then $bfault]
+      [else
+        [?let [= $v [$scim:validate $body {}]]
+              [= $vfault [$sso--scim-fault $v]]
+          [?if [?match $v [case [err] true] [else false]]
+            [then $vfault]
+            [else
+              [?let [= $n [$count [$sso--scim-all $cfg $kind]]]
+                    [= $id [$sso--scim-id-of $v [$concat $kind '-' [$string [+ $n 1]]]]]
+                    [= $stored [$map:put $v 'id' $id]]
+                    [= $_ [$sso--scim-put $cfg $kind $id $stored]]
+                [$sso--ok-json 201 [$scim:project $stored {}]]]]]]]]]]
+
+[?def sso--scim-replace scope=private impure [returns element] ($request::element $cfg::map $kind::string $id::string)
+  [?let [= $body [$sso--scim-body $request $cfg]]
+        [= $bfault [$sso--answer-fault 400 ($body)]]
+    [?if [?match $body [case [err] true] [else false]]
+      [then $bfault]
+      [else
+        [?let [= $v [$scim:validate $body {}]]
+              [= $vfault [$sso--scim-fault $v]]
+          [?if [?match $v [case [err] true] [else false]]
+            [then $vfault]
+            [else
+              [?let [= $stored [$map:put $v 'id' $id]]
+                    [= $_ [$sso--scim-put $cfg $kind $id $stored]]
+                [$sso--ok-json 200 [$scim:project $stored {}]]]]]]]]]]
+
+[?def sso--scim-patch scope=private impure [returns element] ($request::element $cfg::map $kind::string $id::string)
+  [?let [= $cur [$sso--scim-get $cfg $kind $id]]
+    [?if [not [$sso--scim-has $cfg $kind $id]]
+      [then [$sso--scim-not-found $id]]
+      [else
+        [?let [= $body [$sso--scim-body $request $cfg]]
+              [= $bfault [$sso--answer-fault 400 ($body)]]
+          [?if [?match $body [case [err] true] [else false]]
+            [then $bfault]
+            [else
+              [?let [= $next [$scim:apply-patch $cur $body {}]]
+                    [= $nfault [$sso--scim-fault $next]]
+                [?if [?match $next [case [err] true] [else false]]
+                  [then $nfault]
+                  [else
+                    [?let [= $_ [$sso--scim-put $cfg $kind $id $next]]
+                      [$sso--ok-json 200 [$scim:project $next {}]]]]]]]]]]]]]
+
+[?def sso--scim-read scope=private impure [returns element] ($cfg::map $kind::string $id::string)
+  [?let [= $cur [$sso--scim-get $cfg $kind $id]]
+    [?if [$sso--scim-has $cfg $kind $id]
+      [then [$sso--ok-json 200 [$scim:project $cur {}]]]
+      [else [$sso--scim-not-found $id]]]]]
+
+[?def sso--scim-delete scope=private impure [returns element] ($cfg::map $kind::string $id::string)
+  [?if [$sso--scim-del $cfg $kind $id]
+    [then [response status=204]]
+    [else [$sso--scim-not-found $id]]]]
+
+[?def sso--scim-collection scope=private impure [returns element] ($request::element $cfg::map $kind::string)
+  [?let [= $m [$sso--method $request]]
+    [?if [= $m 'GET'] [then [$sso--scim-list $request $cfg $kind]]
+      [else [?if [= $m 'POST'] [then [$sso--scim-create $request $cfg $kind]]
+        [else [$sso--refuse 404 'cx-err:CXER6007'
+                [$concat 'E_SSO_ROUTE_UNKNOWN: the SCIM route set does not serve ' $m ' on a collection']]]]]]]]
+
+[?def sso--scim-member scope=private impure [returns element] ($request::element $cfg::map $kind::string $id::string)
+  [?let [= $m [$sso--method $request]]
+    [?if [= $m 'GET'] [then [$sso--scim-read $cfg $kind $id]]
+      [else [?if [= $m 'PUT'] [then [$sso--scim-replace $request $cfg $kind $id]]
+        [else [?if [= $m 'PATCH'] [then [$sso--scim-patch $request $cfg $kind $id]]
+          [else [?if [= $m 'DELETE'] [then [$sso--scim-delete $cfg $kind $id]]
+            [else [$sso--refuse 404 'cx-err:CXER6007'
+                    [$concat 'E_SSO_ROUTE_UNKNOWN: the SCIM route set does not serve ' $m ' on a member']]]]]]]]]]]]
+
+[?def sso--scim-discovery scope=private pure [returns element] ($request::element $kind::string)
+  [?if [not [= 'GET' [$sso--method $request]]]
+    [then [$sso--refuse 404 'cx-err:CXER6007'
+            [$concat 'E_SSO_ROUTE_UNKNOWN: /' $kind ' is read-only']]]
+    [else
+      [?if [= $kind 'ServiceProviderConfig']
+        [then [$sso--ok-json 200 [$scim:service-provider-config {}]]]
+        [else [?if [= $kind 'Schemas']
+          [then [$sso--ok-json 200 [$scim:schemas {}]]]
+          [else [$sso--ok-json 200 [$scim:resource-types {}]]]]]]]]]
+
+[?def scim-route scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $segs [$sso--scim-parts $request $cfg]]
+        [= $n [$count $segs]]
+        [= $kind [?if [$empty $segs] [then ''] [else [$string [$first $segs]]]]]
+    [?if [or [= $kind 'ServiceProviderConfig'] [or [= $kind 'Schemas'] [= $kind 'ResourceTypes']]]
+      [then [$sso--scim-discovery $request $kind]]
+      [else
+        [?if [not [or [= $kind 'Users'] [= $kind 'Groups']]]
+          [then [$sso--refuse 404 'cx-err:CXER6007'
+                  [$concat 'E_SSO_ROUTE_UNKNOWN: the SCIM route set serves Users, Groups, ServiceProviderConfig, Schemas and ResourceTypes, not ' $kind]]]
+          [else
+            [?if [= $n 1]
+              [then [$sso--scim-collection $request $cfg $kind]]
+              [else [?if [= $n 2]
+                [then [$sso--scim-member $request $cfg $kind [$string [$nth $segs 2]]]]
+                [; a path deeper than /Users/:id is not a SCIM resource — RFC
+                   7644 has no sub-resources, and reading the first two
+                   segments and ignoring the rest is how a route set comes to
+                   serve a path nobody wrote. ]
+                [else [$sso--refuse 404 'cx-err:CXER6007'
+                        [$concat 'E_SSO_ROUTE_UNKNOWN: the SCIM route set has no sub-resources under /' $kind]]]]]]]]]]]]
+
+
+# ════════════════════════════════════════════════════════════════════════════
+# PHASE 2 — the enterprise surface (RULED: 1394-b)
+#
+# Eleven routes join the ten above: saml-login and slo (SP-initiated SAML and
+# Single Logout in both directions), token and the device pair (agents and
+# CLIs are principals, and they log in), health and ready (the deployment's
+# own liveness, capability-free), and the four operator verbs (list-sessions,
+# revoke, refresh-metadata, rotate) behind the policy enforcement point.
+#
+# Everything they rest on is here too and nowhere else: tenant selection in
+# ONE normative order, the Entra templated issuer, the external base URL and
+# the trusted-proxy list, the identity-link table with its provisioning
+# policy, the rotation window, and the audit record every decision writes.
+# ════════════════════════════════════════════════════════════════════════════
+
+# ── small sequence + string readers the phase-2 code needs ──────────────────
+
+[?def sso--last scope=private pure [returns any] ($s)
+  [?if [$empty $s] [then null] [else [$nth [$sso--seq $s] [$count $s]]]]]
+
+[?def sso--one scope=private pure [returns any] ($s)
+  [?if [= 0 [$count $s]] [then null] [else [$first [$sso--seq $s]]]]]
+
+# the named child element itself, or null. sso--child walks /* and compares
+# the element's OWN name (a `$el/name` step goes THROUGH the child), and a
+# [?for] that yields one item answers the item — so the sequence is
+# normalized before [$first] is asked for anything.
+[?def sso--kid scope=private pure [returns any] ($el $nm::string)
+  [$sso--one [$sso--child $el $nm]]]
+
+# the named child's own children, always as a collection.
+[?def sso--kids scope=private impure [returns any] ($el $nm::string)
+  [?let [= $c [$sso--kid $el $nm]]
+    [?if [$sso--is-any-element $c] [then [$sso--seq $c/*]] [else ()]]]]
+
+[?def sso--has scope=private pure [returns bool] ($s $v::string)
+  [?let [= $hits [?for [in $x [$sso--seq $s]] [where [= [$string $x] $v]] [yield $x]]]
+    [not [$empty $hits]]]]
+
+# the authority of a URL: what follows `://` up to the first `/`.
+[?def sso--authority-of scope=private pure [returns string] ($url::string)
+  [?let [= $after [?if [$strings:contains $url '://']
+                    [then [$nth [$strings:split $url '://'] 2]]
+                    [else $url]]]
+    [$first [$strings:split $after '/']]]]
+
+# a fresh opaque 128-bit token: the AuthnRequest id, the device-code
+# reference, and every other value that must be unguessable and is never
+# compared across calls (§6.9).
+[?def sso--fresh scope=private impure [returns string] ()
+  [$bytes:to-hex [$random:crypto-bytes 16]]]
+
+# an XML NCName cannot begin with a digit, so the AuthnRequest id carries the
+# underscore SAML deployments conventionally use.
+[?def sso--fresh-id scope=private impure [returns string] ()
+  [$concat '_' [$sso--fresh]]]
+
+# ── §3.5 the external base URL, and X-Forwarded-* from a trusted peer ───────
+#
+# Every generated URL is built from ONE value the deployment published, never
+# from a header a client sets. X-Forwarded-* is read only when the immediate
+# peer is in cfg.trusted-proxies, and only its LAST hop — every hop before
+# the trusted one was written by somebody this deployment does not trust.
+
+[?def sso--trusted-peer scope=private pure [returns bool] ($req $cfg::map)
+  [?let [= $peer [$sso--text $req@peer '']]
+    [?if [= $peer '']
+      [then false]
+      [else [$sso--has [$sso--opt $cfg 'trusted-proxies' ()] $peer]]]]]
+
+[?def sso--forwarded scope=private pure [returns string] ($req $cfg::map $header::string)
+  [?if [not [$sso--trusted-peer $req $cfg]]
+    [then '']
+    [else
+      [?let [= $v [$sso--hdr $req $header]]
+        [?if [= $v '']
+          [then '']
+          [else [$strings:trim [$string [$sso--last [$strings:split $v ',']]]]]]]]]]
+
+[?def sso--external-authority scope=private pure [returns string] ($req $cfg::map)
+  [?let [= $base [$sso--opt-str $cfg 'external-base-url' '']]
+    [?if [not [= $base '']]
+      [then [$sso--authority-of $base]]
+      [else
+        [?let [= $fwd [$sso--forwarded $req $cfg 'X-Forwarded-Host']]
+          [?if [not [= $fwd '']] [then $fwd] [else [$sso--hdr $req 'Host']]]]]]]]
+
+# cfg.external-base-url must be https: a base URL over http publishes a
+# redirect_uri and an ACS URL that carry a credential in the clear, and a
+# deployment behind a terminating proxy states the EXTERNAL scheme here.
+[?def sso--base-url-ok scope=private pure [returns bool] ($cfg::map)
+  [?let [= $base [$sso--opt-str $cfg 'external-base-url' '']]
+    [?if [= $base ''] [then true] [else [$strings:starts-with $base 'https://']]]]]
+
+# ── §3.1 tenant selection, in one normative order ───────────────────────────
+#
+# Host, then path prefix, then — only on the two routes that START a login —
+# the login_hint domain. Two rules choosing DIFFERENT tenants is a refusal
+# and never a precedence silently applied: a host and a path prefix that
+# disagree is a misconfiguration and reads as one. login_hint is
+# user-supplied, so it may choose which IdP a user is SENT to and may never
+# choose which tenant's configuration a RETURNING credential is checked
+# against (§7.6 rule 3).
+
+# ── reading an OPTIONAL child, and why these are impure ────────────────────
+#
+# `[$exists null]` is TRUE (line 771 already had to say so for the SCIM
+# resource read): it is not an element-presence test, so `[?if [$exists $x]
+# [then $x@attr] …]` takes the PRESENT arm on an absent child and `@attr` on
+# null is CXER0001 — which is what these routes answered instead of their
+# refusals, measured, on every configuration that omits a tenant. Two rules
+# replace it here. A read that only wants an ATTRIBUTE wraps the whole read
+# in `[?fallback … [recover-with <default>]]`, so an absent parent IS the
+# default; that makes these defs impure, because `[?fallback]` is an impure
+# directive and a `pure` wrapper over one is CXER0233. A test of WHICH
+# element something is asks by NAME with `[?match]`, the idiom the inline [err] tests
+# and sso--is-session already use, because an element knows its own name and
+# nothing else here does.
+
+[?def sso--tenants scope=private pure [returns any] ($cfg::map)
+  [$sso--opt $cfg 'tenants' {}]]
+
+[?def sso--multi-tenant scope=private pure [returns bool] ($cfg::map)
+  [> [$map:size [$sso--tenants $cfg]] 0]]
+
+[?def sso--tenant-of scope=private pure [returns any] ($cfg::map $id::string)
+  [?let [= $ts [$sso--tenants $cfg]]
+    [?if [$map:contains $ts $id] [then [$map:get $ts $id]] [else null]]]]
+
+[?def sso--tenant-ids scope=private pure [returns any] ($cfg::map)
+  [$map:keys [$sso--tenants $cfg]]]
+
+[?def sso--by-host scope=private impure [returns string] ($cfg::map $authority::string)
+  [?if [= $authority '']
+    [then '']
+    [else
+      [?let [= $hits [?for [in $k [$sso--tenant-ids $cfg]]
+                       [where [$sso--has [$sso--kids [$sso--tenant-of $cfg [$string $k]] 'hosts'] $authority]]
+                       [yield [$string $k]]]]
+        [?if [$empty $hits] [then ''] [else [$string [$sso--one $hits]]]]]]]]
+
+[?def sso--prefix-of scope=private pure [returns string] ($t)
+  [?let [= $p [$sso--kid $t 'path-prefix']]
+    [?if [$exists $p] [then [$string $p]] [else '']]]]
+
+[?def sso--by-path scope=private pure [returns string] ($cfg::map $path::string)
+  [?let [= $hits [?for [in $k [$sso--tenant-ids $cfg]]
+                   [where [?let [= $p [$sso--prefix-of [$sso--tenant-of $cfg [$string $k]]]]
+                            [?if [= $p '']
+                              [then false]
+                              [else [$strings:starts-with $path $p]]]]]
+                   [yield [$string $k]]]]
+    [?if [$empty $hits] [then ''] [else [$string [$sso--one $hits]]]]]]
+
+[?def sso--hint-domain scope=private pure [returns string] ($req)
+  [?let [= $h [$sso--q $req 'login_hint']]
+    [?if [$strings:contains $h '@']
+      [then [$strings:lower [$string [$sso--last [$strings:split $h '@']]]]]
+      [else [$strings:lower $h]]]]]
+
+[?def sso--by-hint scope=private impure [returns string] ($cfg::map $domain::string)
+  [?if [= $domain '']
+    [then '']
+    [else
+      [?let [= $hits [?for [in $k [$sso--tenant-ids $cfg]]
+                       [where [$sso--has [$sso--kids [$sso--tenant-of $cfg [$string $k]] 'domains'] $domain]]
+                       [yield [$string $k]]]]
+        [?if [$empty $hits] [then ''] [else [$string [$sso--one $hits]]]]]]]]
+
+# the tenant id this request selects, '' when the deployment is single-tenant
+# (no cfg.tenants at all), or the [err] a disagreement or a miss earns.
+# $hint-ok is true ONLY on login and saml-login.
+[?def sso--select-tenant scope=private impure [returns any] ($request::element $cfg::map $hint-ok::bool)
+  [?if [not [$sso--multi-tenant $cfg]]
+    [then '']
+    [else
+      [?let [= $by-host [$sso--by-host $cfg [$sso--external-authority $request $cfg]]]
+            [= $by-path [$sso--by-path $cfg [$sso--path $request]]]
+            [= $by-hint [?if $hint-ok [then [$sso--by-hint $cfg [$sso--hint-domain $request]]] [else '']]]
+            [= $named [?for [in $v ($by-host, $by-path, $by-hint)] [where [not [= [$string $v] '']]] [yield [$string $v]]]]
+        [?if [$empty $named]
+          [then
+            [?let [= $dflt [$sso--opt-str $cfg 'default-tenant' '']]
+              [?if [= $dflt '']
+                [then [err code=cx-err:CXER6008 message='E_SSO_TENANT_UNRESOLVED: no selection rule matched this request and cfg.default-tenant is unset — a single-tenant deployment names one tenant and makes it the default']]
+                [else $dflt]]]]
+          [else
+            [?let [= $first-id [$string [$sso--one $named]]]
+                  [= $others [?for [in $v [$sso--seq $named]] [where [not [= [$string $v] $first-id]]] [yield $v]]]
+              [?if [not [$empty $others]]
+                [then [err code=cx-err:CXER6008 message='E_SSO_TENANT_UNRESOLVED: two selection rules chose different tenants — a host and a path prefix that disagree is a misconfiguration, not a precedence to apply silently']]
+                [else $first-id]]]]]]]]]
+
+# the tenant a RETURNING credential belongs to: the parked request's, which
+# is authoritative — the tenant that started a login is the tenant that
+# finishes it. A disagreement with the request's own selection is the
+# tenant-confusion refusal (§7.6 rule 2).
+[?def sso--confirm-tenant scope=private pure [returns any] ($selected::string $parked::string)
+  [?if [= $parked '']
+    [then $selected]
+    [else
+      [?if [?if [= $selected ''] [then true] [else [= $selected $parked]]]
+        [then $parked]
+        [else [err code=cx-err:CXER6008 message='E_SSO_TENANT_UNRESOLVED: this request selects a different tenant than the parked request that started the login']]]]]]
+
+# ── §3.2 the tenant's own IdP configuration, and Entra's templated issuer ───
+
+# the tenant's [oidc-config], falling back to cfg.config for a deployment
+# that configured one IdP flat.
+[?def sso--tenant-oidc scope=private impure [returns any] ($cfg::map $tid::string)
+  [?let [= $c [?fallback [$sso--kid [$sso--kid [$sso--tenant-of $cfg $tid] 'oidc'] 'oidc-config']
+                [recover-with null]]]
+    [?if [$sso--is-named $c 'oidc-config'] [then $c] [else [$sso--oidc-config $cfg]]]]]
+
+[?def sso--tenant-client-auth scope=private impure [returns any] ($cfg::map $tid::string)
+  [?let [= $a [?fallback [$sso--kid [$sso--kid [$sso--tenant-of $cfg $tid] 'oidc'] 'client-auth']
+                [recover-with null]]]
+    [?if [$sso--is-named $a 'client-auth'] [then $a] [else [$sso--client-auth $cfg]]]]]
+
+[?def sso--allowed-tids scope=private impure [returns any] ($cfg::map $tid::string)
+  [?let [= $t [$sso--tenant-of $cfg $tid]]
+        [= $direct [?fallback [$sso--kids $t 'allowed-tids'] [recover-with ()]]]
+        [= $under-oidc [?fallback [$sso--kids [$sso--kid $t 'oidc'] 'allowed-tids'] [recover-with ()]]]
+    [?if [not [$empty $direct]] [then $direct] [else $under-oidc]]]]
+
+[?def sso--issuer-of scope=private impure [returns string] ($conf)
+  [?fallback
+    [?let [= $p [$sso--kid $conf 'oidc-provider']]
+      [?if [$sso--is-named $p 'oidc-provider']
+        [then [$sso--text $p@issuer '']]
+        [else [$sso--text $conf@issuer '']]]]
+    [recover-with '']]]
+
+[?def sso--templated scope=private pure [returns bool] ($issuer::string)
+  [$strings:contains $issuer '{tenantid}']]
+
+# Entra's multi-tenant discovery document publishes a TEMPLATE, not an
+# issuer. A relying party that compares an ID token's `iss` against that
+# literal rejects every real token; one that skips the comparison because the
+# literal never matches accepts a token minted for any Entra directory in the
+# world, which is the breach. The `tid` is substituted in and the result must
+# equal the token's `iss` byte for byte, AND the `tid` must be on this
+# tenant's list — a tenant whose issuer carries the placeholder and whose
+# list is EMPTY is the deployment's own defect and is raised, because there
+# is no "allow any directory" spelling.
+[?def sso--tid-ok scope=private impure [returns any] ($cfg::map $tid::string $token-tid::string $token-iss::string)
+  [?let [= $conf [$sso--tenant-oidc $cfg $tid]]
+        [= $issuer [?if [?match $conf [case [err] true] [else false]] [then ''] [else [$sso--issuer-of $conf]]]]
+    [?if [not [$sso--templated $issuer]]
+      [then true]
+      [else
+        [?let [= $allowed [$sso--allowed-tids $cfg $tid]]
+          [?if [$empty $allowed]
+            [then [err code=cx-err:CXER6006 message='E_SSO_CONFIG_INVALID: this tenant OIDC issuer carries the {tenantid} placeholder and its allowed-tids list is empty — there is no allow-any-directory spelling']]
+            [else
+              [?if [not [$sso--has $allowed $token-tid]]
+                [then [err code=cx-err:CXER6008 message='E_SSO_TENANT_UNRESOLVED: the token tid is not one this tenant admits']]
+                [else
+                  [?if [= [$strings:replace $issuer '{tenantid}' $token-tid] $token-iss]
+                    [then true]
+                    [else [err code=cx-err:CXER6008 message='E_SSO_TENANT_UNRESOLVED: the tid substituted into the templated issuer does not equal the token iss']]]]]]]]]]]]
+
+# ── §3.13 the audit record ──────────────────────────────────────────────────
+#
+# Every decision is one journal:append on the `sso` stream, tenant-scoped.
+# NEVER recorded (invariant 8): the bearer, the authorization code, the
+# assertion XML, the ID token, the logout token, the client secret, the CSRF
+# token, the session cookie. A session id appears only as a HASH, so an
+# operator correlates two records without holding a credential. A deployment
+# with no journal still serves — the records are then its loss, and `ready`
+# reports it, so "we had no audit trail" is visible rather than discovered.
+
+[?def sso--id-hash scope=private pure [returns string] ($id::string)
+  [?if [= $id '']
+    [then '']
+    [else [$strings:slice [$hash:sha256-hex [$bytes:from-string-utf8 $id]] 1 16]]]]
+
+# The attribution map §3.13 requires (session.md §4.4, RULED: 1292-a): the
+# actor is the principal the decision is about — the event's actor= (an
+# operator verb) or principal= (a completed login) — and the module acting for
+# the tenant, `sso:<tenant>`, when it names neither (a login begun, a
+# refusal); the authority is the module's own audit basis. journal:append
+# refuses an anonymous append (CXER4609), so before this every record was
+# refused — swallowed by the fallback below — even once the call was a call
+# (cx-home/cx-private#1729, sso-230; RULED: STREAM-1).
+[?def sso--record-actor scope=private pure [returns string] ($event)
+  [?let [= $a [$sso--text $event@actor '']]
+        [= $p [$sso--text $event@principal '']]
+        [= $t [$sso--text $event@tenant '']]
+    [?if [not [= $a '']] [then $a]
+      [else [?if [not [= $p '']] [then $p]
+        [else [?if [= $t ''] [then 'sso'] [else [$concat 'sso:' $t]]]]]]]]]
+
+[?def sso--record scope=private impure [returns null] ($cfg::map $event)
+  [?if [not [$map:contains $cfg 'journal']]
+    [then null]
+    [else
+      [?fallback
+        [?let [= $j [$map:get $cfg 'journal']]
+              [= $_ [$journal:append $j $event {stream: 'sso' actor: [$sso--record-actor $event] authority: 'cx-platform/sso:audit'}]]
+          null]
+        [recover-with null]]]]]
+
+# ── §3.8/§3.9 the identity link table, and the provisioning policy ──────────
+#
+# ONE principal across an OIDC (iss, sub), a SAML persistent NameID and a
+# SCIM externalId. A LOGIN NEVER WRITES A LINK: linking is a provisioning
+# act, and a login that creates one lets whoever controls the IdP decide who
+# exists here. `:scim-only` is the default and refuses an unlinked identity
+# rather than creating it silently; `:jit` creates one, and only with the
+# explicit grants the tenant named.
+
+[?def sso--link-value scope=private pure [returns string] ($iss::string $sub::string)
+  [$concat $iss '|' $sub]]
+
+[?def sso--linked scope=private impure [returns string] ($kind::string $value::string $sc::map)
+  [?if [= $value '']
+    [then '']
+    [else
+      [?fallback
+        [?let [= $p [$session:linked-principal $kind $value $sc]]
+          [?if [?match $p [case [err] true] [else false]] [then ''] [else [$sso--text $p@id '']]]]
+        [recover-with '']]]]]
+
+[?def sso--provisioning scope=private impure [returns string] ($cfg::map $tid::string)
+  [?if [not [sso--has-tenant $cfg $tid]]
+    [then '']
+    [else
+      [?fallback
+        [?let [= $p [$sso--kid [$sso--tenant-of $cfg $tid] 'provisioning']]
+          [?if [$sso--is-named $p 'provisioning']
+            [then [$strings:lower [$string $p]]]
+            [else ':scim-only']]]
+        [recover-with ':scim-only']]]]]
+
+# the provisioning decision for a verified identity. '' when no tenant record
+# governs this deployment (a flat single-IdP cfg has no per-tenant policy),
+# the linked principal when there is one, and the refusal when the tenant is
+# SCIM-only and nothing links it.
+[?def sso--provision-check scope=private impure [returns any] ($cfg::map $tid::string $kind::string $value::string)
+  [?let [= $policy [$sso--provisioning $cfg $tid]]
+    [?if [= $policy '']
+      [then '']
+      [else
+        [?let [= $who [$sso--linked $kind $value [$sso--session-cfg $cfg]]]
+          [?if [not [= $who '']]
+            [then $who]
+            [else
+              [?if [or [= $policy ':jit'] [= $policy 'jit']]
+                [then '']
+                [else
+                  [?let [= $_ [$sso--record $cfg [provisioning-refused tenant=$tid kind=$kind policy=$policy]]]
+                    [err code=cx-err:CXER6012 message='E_SSO_IDENTITY_UNPROVISIONED: this identity is in no link row at a tenant whose provisioning policy is scim-only — a refusal, never a silent create']]]]]]]]]]]
+
+# ── §6.2 SP-initiated SAML: the request is parked, RelayState is the key ────
+#
+# RelayState CARRIES THE PARKED KEY AND NOTHING ELSE (RULED: 1402-b). It is
+# at most 80 bytes by the binding spec's own limit, it is opaque, and the
+# return-to the user asked for never rides the wire — which is why the
+# open-redirect surface of the whole SAML leg is one allow-listed value
+# parked on this side of it.
+
+[?def sso--saml-of scope=private impure [returns any] ($cfg::map $tid::string)
+  [?fallback [$sso--kid [$sso--tenant-of $cfg $tid] 'saml'] [recover-with null]]]
+
+# the [sp …] this deployment publishes: the tenant's, else cfg.sp. ONE URL
+# configured once — sp-metadata and authn-request read the same element.
+[?def sso--sp-of scope=private impure [returns any] ($cfg::map $tid::string)
+  [?let [= $tsp [?fallback [$sso--kid [$sso--saml-of $cfg $tid] 'sp'] [recover-with null]]]
+    [?if [$sso--is-named $tsp 'sp']
+      [then $tsp]
+      [else [?if [$map:contains $cfg 'sp'] [then [$map:get $cfg 'sp']] [else null]]]]]]
+
+# the IdP endpoint an outbound message is addressed to: `sso-url` for an
+# AuthnRequest, `slo-url` for a LogoutRequest.
+[?def sso--idp-url scope=private impure [returns string] ($cfg::map $tid::string $which::string)
+  [?let [= $from-tenant [?fallback
+                          [?let [= $idp [$sso--kid [$sso--saml-of $cfg $tid] 'idp']]
+                            [?if [= $which 'sso-url']
+                              [then [$sso--text $idp@sso-url '']]
+                              [else [$sso--text $idp@slo-url '']]]]
+                          [recover-with '']]]
+    [?if [not [= $from-tenant '']]
+      [then $from-tenant]
+      [else [$sso--opt-str $cfg [$concat 'saml-' $which] '']]]]]
+
+[?def sso--idp-keys scope=private impure [returns any] ($cfg::map $tid::string)
+  [?let [= $tk [?fallback [$sso--kids [$sso--kid [$sso--saml-of $cfg $tid] 'idp'] 'keys']
+                 [recover-with ()]]]
+    [?if [not [$empty $tk]] [then $tk] [else [$sso--opt $cfg 'saml-keys' ()]]]]]
+
+# §3.6.1 step-up: the resource the user is going to decides whether this
+# login must re-authenticate. cfg.step-up (or the tenant's) is a list of path
+# prefixes; a return-to under one carries ForceAuthn and the required class.
+[?def sso--step-up-for scope=private impure [returns bool] ($cfg::map $tid::string $to::string)
+  [?let [= $tp [?fallback [$sso--kids [$sso--tenant-of $cfg $tid] 'step-up'] [recover-with ()]]]
+        [= $rows [?if [not [$empty $tp]] [then $tp] [else [$sso--seq [$sso--opt $cfg 'step-up' ()]]]]]
+        [= $hits [?for [in $p [$sso--seq $rows]]
+                   [where [$strings:starts-with $to [$string $p]]]
+                   [yield $p]]]
+    [not [$empty $hits]]]]
+
+[?def sso--authn-context scope=private pure [returns string] ($cfg::map)
+  [$sso--opt-str $cfg 'step-up-authn-context'
+    'urn:oasis:names:tc:SAML:2.0:ac:classes:MultiFactor']]
+
+# the SP's own signing key, when the deployment signs its requests. A tenant
+# configured `authn-requests-signed=true` with no key is its own defect: SP
+# metadata that says AuthnRequestsSigned="true" and then sends an unsigned
+# request is a lie the IdP catches at the worst moment.
+[?def sso--sign-requests scope=private impure [returns bool] ($cfg::map $tid::string)
+  [?let [= $from-tenant [?fallback
+                          [$strings:lower [$sso--text [$sso--saml-of $cfg $tid]@authn-requests-signed '']]
+                          [recover-with '']]]
+    [?if [= 'true' $from-tenant]
+      [then true]
+      [else [$sso--opt-bool $cfg 'authn-requests-signed' false]]]]]
+
+[?def sso--sign-key scope=private impure [returns any] ($cfg::map $tid::string)
+  [?let [= $tk [?fallback [$sso--kid [$sso--saml-of $cfg $tid] 'sign-key'] [recover-with null]]]
+    [?if [$sso--is-named $tk 'sign-key']
+      [then $tk]
+      [else [?if [$map:contains $cfg 'saml-sign-key'] [then [$map:get $cfg 'saml-sign-key']] [else null]]]]]]
+
+[?def sso--sign-or-refusal scope=private impure [returns any] ($cfg::map $tid::string $xml::string $id::string)
+  [?if [not [$sso--sign-requests $cfg $tid]]
+    [then $xml]
+    [else
+      [?let [= $k [$sso--sign-key $cfg $tid]]
+        [?if [not [$sso--is-key $k]]
+          [then [err code=cx-err:CXER6006 message='E_SSO_CONFIG_INVALID: this deployment is configured authn-requests-signed and carries no SAML signing key — metadata saying AuthnRequestsSigned is true and an unsigned request on the wire is a lie the identity provider catches at the worst moment']]
+          [else [$crypto:xml-sign $xml $k
+                  {id: $id, key-info: [$sso--opt $cfg 'saml-key-info' :none]}]]]]]]]
+
+[?def saml-login scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $want [$sso--q $request 'return-to']]
+        [= $to [?if [= $want ''] [then [$sso--default-return-to $cfg]] [else $want]]]
+    [?if [not [$sso--return-to-ok $cfg $to]]
+      [then [$sso--refuse 400 'cx-err:CXER6002'
+              [$concat 'E_SSO_RETURN_TO_REFUSED: return-to is not inside cfg.return-to-allow: ' $to]]]
+      [else
+        [?let [= $tid [$sso--select-tenant $request $cfg true]]
+              [= $tfault [$sso--answer-fault 400 ($tid)]]
+          [?if [?match $tid [case [err] true] [else false]]
+            [then $tfault]
+            [else
+              [?let [= $sp [$sso--sp-of $cfg [$string $tid]]]
+                    [= $dest [$sso--idp-url $cfg [$string $tid] 'sso-url']]
+                    [= $now [$sso--now $cfg]]
+                [?if [?match $now [case [err] true] [else false]] [then $now]
+                  [else
+                  [?if [not [$sso--is-named $sp 'sp']]
+                    [then [err code=cx-err:CXER6006 message='E_SSO_CONFIG_INVALID: the SP-initiated SAML route needs an [sp …] element — cfg.sp, or the tenant own saml sp child']]
+                    [else
+                      [?if [= $dest '']
+                        [then [err code=cx-err:CXER6006 message='E_SSO_CONFIG_INVALID: the SP-initiated SAML route needs the identity provider single-sign-on URL — cfg.saml-sso-url, or the tenant own saml idp sso-url']]
+                        [else
+                          [?let [= $id [$sso--fresh-id]]
+                                [= $force [$sso--step-up-for $cfg [$string $tid] $to]]
+                                [= $opts [?if $force
+                                           [then {id: $id, issue-instant: $now, destination: $dest,
+                                                  force-authn: true,
+                                                  requested-authn-context: [$sso--authn-context $cfg]}]
+                                           [else {id: $id, issue-instant: $now, destination: $dest}]]]
+                                [= $xml [$saml:authn-request $sp $opts]]
+                                [= $xfault [$sso--answer-fault 500 ($xml)]]
+                            [?if [?match $xml [case [err] true] [else false]]
+                              [then $xfault]
+                              [else
+                                [?let [= $signed [$sso--sign-or-refusal $cfg [$string $tid] $xml $id]]
+                                  [?if [?match $signed [case [err] true] [else false]]
+                                    [then $signed]
+                                    [else
+                                      [?let [= $parked [sso-saml id=$id tenant=[$string $tid] return-to=$to]]
+                                            [= $key [$session:pending-put $parked [$sso--session-cfg $cfg]]]
+                                            [= $kfault [$sso--answer-fault 500 ($key)]]
+                                        [?if [?match $key [case [err] true] [else false]]
+                                          [then $kfault]
+                                          [else
+                                            [?let [= $q [$saml:redirect-encode [$string $signed] {relay-state: [$string $key]}]]
+                                                  [= $qfault [$sso--answer-fault 500 ($q)]]
+                                              [?if [?match $q [case [err] true] [else false]]
+                                                [then $qfault]
+                                                [else
+                                                  [?let [= $_ [$sso--record $cfg [login-begun tenant=[$string $tid] route='saml-login' protocol='saml' request-id=[$sso--id-hash $id]]]]
+                                                    [$sso--redirect [$concat $dest '?' [$string $q]] ()]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+# ── §6.3 Single Logout, both directions ────────────────────────────────────
+#
+# The SessionIndex is what makes an incoming LogoutRequest a logout of THAT
+# session rather than of every session the subject ever had, so `acs` files
+# it and `slo` reads it back. An UNSIGNED LogoutRequest is refused by
+# saml:logout-parse with its own code: anyone who learns a NameID — an email
+# address at most deployments — could otherwise log that user out at will,
+# with no credential and no trace at the identity provider.
+
+# the SessionIndex binding §6.3 step 2 reads back. The identity provider's
+# identifier for THIS login is in the AuthnStatement, not in the claim set —
+# saml:claims projects the JWT-shaped claims and correctly stops there — so
+# the assertion is read through saml's OWN reader for that one attribute.
+# Without it a LogoutRequest could only be matched by NameID, which logs out
+# every session that subject ever had rather than the one the identity
+# provider named.
+[?def sso--session-index-of scope=private impure [returns string] ($xml::string $keys)
+  [?fallback
+    [?let [= $v [$saml:verify $xml $keys {}]]
+          [= $a [$saml:assertion $v {}]]
+          [= $st [$sso--one [?for [in $c $a/*] [where [$strings:contains [$sso--name-of $c] 'AuthnStatement']] [yield $c]]]]
+      [$sso--text $st@SessionIndex '']]
+    [recover-with '']]]
+
+[?def sso--file-slo scope=private impure [returns null] ($cfg::map $tenant::string $xml::string $keys $session-id::string)
+  [?let [= $idx [$sso--session-index-of $xml $keys]]
+    [?if [= $idx '']
+      [then null]
+      [else [$sso--file $cfg [$sso--slo-alias $tenant $idx] $session-id]]]]]
+
+[?def sso--slo-alias scope=private pure [returns string] ($tenant::string $index::string)
+  [$concat 'sso:slo:' $tenant '|' $index]]
+
+# the SAML message a request carries, on either binding: the Redirect query
+# string, or the POST form body.
+[?def sso--slo-message scope=private impure [returns any] ($request::element $cfg::map)
+  [?if [= 'GET' [$sso--method $request]]
+    [then
+      [?let [= $rq [$sso--q $request 'SAMLRequest']]
+            [= $rs [$sso--q $request 'SAMLResponse']]
+        [?if [?if [= $rq ''] [then [= $rs ''] ] [else false]]
+          [then [err code=cx-err:CXER6000 message='E_SSO_REQUEST_INVALID: the single-logout route on the Redirect binding carries neither SAMLRequest nor SAMLResponse']]
+          [else
+            [?let [= $param [?if [= $rq ''] [then 'SAMLResponse'] [else 'SAMLRequest']]]
+                  [= $raw [?if [= $rq ''] [then $rs] [else $rq]]]
+                  [= $d [$saml:redirect-decode [$concat $param '=' [$url:encode $raw]] {}]]
+              [?if [?match $d [case [err] true] [else false]] [then $d] [else [$string [$map:get $d 'message']]]]]]]]]
+    [else
+      [?let [= $f [$sso--form-or-refusal $request $cfg]]
+        [?if [?match $f [case [err] true] [else false]]
+          [then $f]
+          [else
+            [?let [= $rq [$sso--field $f 'SAMLRequest']]
+                  [= $rs [$sso--field $f 'SAMLResponse']]
+              [?if [?if [= $rq ''] [then [= $rs ''] ] [else false]]
+                [then [err code=cx-err:CXER6000 message='E_SSO_REQUEST_INVALID: the single-logout route body carries neither SAMLRequest nor SAMLResponse']]
+                [else
+                  [?let [= $b64 [?if [= $rq ''] [then $rs] [else $rq]]]
+                        [= $bytes [?fallback [$bytes:from-base64 $b64]
+                                    [recover-with [err code=cx-err:CXER2302 message='E_BYTES_INVALID_BASE64: the single-logout message is not base64']]]]
+                    [?if [?match $bytes [case [err] true] [else false]]
+                      [then $bytes]
+                      [else [$bytes:to-string-utf8 $bytes]]]]]]]]]]]]]
+
+[?def sso--clear-by-alias scope=private impure [returns bool] ($cfg::map $alias::string)
+  [?let [= $sid [$sso--filed $cfg $alias]]
+    [?if [= $sid '']
+      [then false]
+      [else
+        [?let [= $sc [$sso--session-cfg $cfg]]
+              [= $s [?else [$session:by-id $sid $sc] null]]
+              [= $live [$sso--is-session $s]]
+              [= $_d [?if $live [then [$session:detach $s $sc]] [else null]]]
+              [= $_u [$sso--unfile $cfg $alias]]
+          $live]]]]]
+
+# detach every session an incoming LogoutRequest names: by SessionIndex
+# first — that is the one that makes it THIS session — and by NameID second.
+[?def sso--slo-detach scope=private impure [returns int] ($cfg::map $tid::string $m::map)
+  [?let [= $sc [$sso--session-cfg $cfg]]
+        [= $idx [$sso--seq [?else [$map:get $m 'session-index'] ()]]]
+        [= $by-index [?for [in $i [$sso--seq $idx]]
+                       [yield [$sso--clear-by-alias $cfg [$sso--slo-alias $tid [$string $i]]]]]]
+        [= $cleared [?for [in $b [$sso--seq $by-index]] [where [= true $b]] [yield $b]]]
+        [= $n [$count $cleared]]
+        [; the NameID is the SECOND match and never the first: it names every
+           session that subject ever had, and an identity provider that sent
+           a SessionIndex named ONE. It is reached only when no index matched
+           — an identity provider that sends none leaves nothing else. ]
+        [= $name-id [$string [?else [$map:get $m 'name-id'] '']]]
+        [= $by-name [?if [?if [> $n 0] [then false] [else [not [= $name-id '']]]]
+                      [then
+                        [?let [= $ss [?else [$session:list $name-id $tid $sc] null]]
+                              [= $live [?if [$sso--is-named $ss 'sessions'] [then [$sso--seq $ss/*]] [else ()]]]
+                              [= $_ [?for [in $s [$sso--seq $live]] [yield [?else [$session:detach $s $sc] null]]]]
+                          [$count [$sso--seq $live]]]]
+                      [else 0]]]
+    [+ $n $by-name]]]
+
+
+[?def slo scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $now [$sso--now $cfg]]
+    [?if [?match $now [case [err] true] [else false]] [then $now]
+      [else
+        [?let [= $tid [$sso--select-tenant $request $cfg false]]
+              [= $tfault [$sso--answer-fault 400 ($tid)]]
+          [?if [?match $tid [case [err] true] [else false]] [then $tfault]
+            [else
+              [?let [= $xml [$sso--slo-message $request $cfg]]
+                    [= $mfault [$sso--answer-fault
+                                 [?if [?match $xml [case [err] true] [else false]] [then [?if [= 'cx-err:CXER6003' [$sso--text $xml@code '']] [then 413] [else 400]]] [else 400]] ($xml)]]
+                [?if [?match $xml [case [err] true] [else false]] [then $mfault]
+                  [else
+                    [?let [= $keys [$sso--idp-keys $cfg [$string $tid]]]
+                          [= $m [$saml:logout-parse [$string $xml] $keys {}]]
+                          [= $pfault [$sso--answer-fault 400 ($m)]]
+                      [?if [?match $m [case [err] true] [else false]] [then $pfault]
+                        [else
+                          [?let [= $kind [$string [$map:get $m 'kind']]]
+                            [?if [= $kind 'LogoutResponse']
+                              [; the SP-initiated leg coming back. The local session is
+                                 already gone, so a non-Success Status is INFORMATION —
+                                 the identity provider reporting a partial logout of other
+                                 service providers — recorded and never a reason to leave
+                                 this deployment signed in. ]
+                              [then
+                                [?let [= $_ [$sso--record $cfg [slo-received tenant=[$string $tid] direction='response'
+                                                                status=[$string [?else [$map:get $m 'status'] '']]]]]
+                                  [$sso--redirect [$sso--default-return-to $cfg] [$session:clear-cookie [$sso--session-cfg $cfg]]]]]
+                              [else
+                                [?let [= $n [$sso--slo-detach $cfg [$string $tid] $m]]
+                                      [= $sp [$sso--sp-of $cfg [$string $tid]]]
+                                      [= $dest [$sso--idp-url $cfg [$string $tid] 'slo-url']]
+                                      [= $_ [$sso--record $cfg [slo-received tenant=[$string $tid] direction='request' cleared=$n]]]
+                                  [?if [not [$sso--is-named $sp 'sp']]
+                                    [then [err code=cx-err:CXER6006 message='E_SSO_CONFIG_INVALID: the single-logout route needs an [sp …] element to answer a LogoutResponse with']]
+                                    [else
+                                      [?let [= $resp [$saml:logout-response $sp
+                                                       {id: [$sso--fresh-id], issue-instant: $now,
+                                                        in-response-to: [$string [?else [$map:get $m 'id'] '']],
+                                                        destination: $dest}]]
+                                            [= $signed [$sso--sign-or-refusal $cfg [$string $tid] [$string $resp] '']]
+                                            [= $q [$saml:redirect-encode [$string [?if [?match $signed [case [err] true] [else false]] [then $resp] [else $signed]]] {}]]
+                                            [= $qfault [$sso--answer-fault 500 ($q)]]
+                                        [?if [?match $q [case [err] true] [else false]] [then $qfault]
+                                          [else
+                                            [?if [= $n 0]
+                                              [; still ANSWERED: a service provider that
+                                                 stops answering tells the identity
+                                                 provider nothing and leaves the user
+                                                 signed in at every other one. ]
+                                              [then [response status=302 errs=:permit
+                                                      [headers
+                                                        [header name='Location' value=[$concat $dest '?' [$string $q]]]
+                                                        [?splice [$sso--cookie-headers [$session:clear-cookie [$sso--session-cfg $cfg]]]]]
+                                                      [body [err code=cx-err:CXER6005 message='E_SSO_LOGOUT_UNBOUND: the LogoutRequest SessionIndex and NameID bind no session here — answered anyway, so the identity provider own state stays correct']]]]
+                                              [else [$sso--redirect [$concat $dest '?' [$string $q]]
+                                                      [$session:clear-cookie [$sso--session-cfg $cfg]]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+# ── §6.5 token — client credentials become a service-identity session ──────
+#
+# An agent is not a machine MODE: it is a principal with a session, minted
+# from the machine credential it holds. The answer is a BEARER and never a
+# cookie — a machine client has no browser and must not be handed one.
+
+[?def sso--session-issued scope=private pure [returns element] ($s $expires-in)
+  [response status=200
+    [headers [header name='Content-Type' value='application/cx']]
+    [body [session-issued $s [expires-in $expires-in]]]]]
+
+[?def token scope=public impure [returns element] ($request::element $cfg::map)
+  [?if [not [= 'POST' [$sso--method $request]]]
+    [then [$sso--refuse 400 'cx-err:CXER6000'
+            'E_SSO_REQUEST_INVALID: the token route takes an application/x-www-form-urlencoded POST']]
+    [else
+      [?let [= $f [$sso--form-or-refusal $request $cfg]]
+            [= $ffault [$sso--answer-fault 413 ($f)]]
+        [?if [?match $f [case [err] true] [else false]] [then $ffault]
+          [else
+            [?let [= $grant [$sso--field $f 'grant_type']]
+              [?if [not [= $grant 'client_credentials']]
+                [then [$sso--refuse 400 'cx-err:CXER6000'
+                        'E_SSO_REQUEST_INVALID: the token route serves the client_credentials grant and no other — an authorization code is redeemed by the callback route, in path']]
+                [else
+                  [?let [= $now [$sso--now $cfg]]
+                    [?if [?match $now [case [err] true] [else false]] [then $now]
+                      [else
+                        [?let [= $tid [$sso--select-tenant $request $cfg false]]
+                              [= $tfault [$sso--answer-fault 400 ($tid)]]
+                          [?if [?match $tid [case [err] true] [else false]] [then $tfault]
+                            [else
+                              [?let [= $conf [$sso--tenant-oidc $cfg [$string $tid]]]
+                                [?if [?match $conf [case [err] true] [else false]] [then $conf]
+                                  [else
+                                    [?let [= $tok [$oidc:client-credentials $conf
+                                                    [$sso--tenant-client-auth $cfg [$string $tid]] $now
+                                                    {scope: [$sso--field $f 'scope']}]]
+                                          [= $kfault [$sso--answer-fault 400 ($tok)]]
+                                      [?if [?match $tok [case [err] true] [else false]] [then $kfault]
+                                        [else
+                                          [?let [= $client-id [$sso--text $conf@client-id '']]
+                                                [= $iss [$sso--issuer-of $conf]]
+                                                [= $who [$sso--provision-check $cfg [$string $tid] 'oidc'
+                                                          [$sso--link-value $iss $client-id]]]
+                                                [= $wfault [$sso--answer-fault 403 ($who)]]
+                                            [?if [?match $who [case [err] true] [else false]] [then $wfault]
+                                              [else
+                                                [?let [= $sc [$sso--session-cfg $cfg]]
+                                                      [= $s [$session:attach-service [$sso--text $tok@access '']
+                                                              $sc [$sso--client $request $cfg]]]
+                                                      [= $sfault [$sso--answer-fault 400 ($s)]]
+                                                  [?if [not [$sso--is-session $s]] [then $sfault]
+                                                    [else
+                                                      [?let [= $_ [$sso--record $cfg [login-completed tenant=[$string $tid] via='service'
+                                                                    session=[$sso--id-hash [$string $s@id]]]]]
+                                                        [$sso--session-issued $s
+                                                          [$sso--num [$sso--text $tok@expires-in ''] 3600]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+# ── §6.6 device — RFC 8628, in two routes ─────────────────────────────────
+#
+# THE DEVICE CODE NEVER LEAVES THIS DEPLOYMENT. `begin` parks the provider's
+# device_code and answers an opaque reference; `poll` takes it BY that
+# reference. A command-line client holding the provider's own device code
+# could poll the provider directly and bypass every policy this module
+# applies — the tenant check, the link table, the rate limit and the record.
+
+[?def sso--device-endpoint scope=private impure [returns string] ($conf)
+  [?fallback [$sso--text [$sso--kid $conf 'oidc-provider']@device-authorization-endpoint '']
+    [recover-with '']]]
+
+# THE DEVICE ROW IS FILED, NOT PARKED. A poll is repeated by design, and
+# session:pending-take DELETES the row it answers — the single-use rule that
+# is exactly right for a `state` and exactly wrong for a device code a
+# command-line client polls every five seconds. So the row lives under an
+# alias this module owns, is rewritten with each poll's instant, and is
+# deleted on success, denial or expiry. The provider's own device_code is
+# inside it and never reaches the client (§5.4).
+[?def sso--dev-alias scope=private pure [returns string] ($ref::string)
+  [$concat 'sso:dev:' $ref]]
+
+[?def sso--dev-row scope=private pure [returns string] ($tenant::string $last-poll $d)
+  [$strings:join
+    ($tenant, [$string $last-poll],
+     [$sso--text $d@device-code ''], [$sso--text $d@user-code ''],
+     [$sso--text $d@verification-uri ''], [$string [$sso--num [$sso--text $d@interval ''] 5]],
+     [$string [$sso--num [$sso--text $d@expires-at ''] 0]])
+    '|']]
+
+[?def sso--dev-field scope=private pure [returns string] ($row::string $n)
+  [?let [= $parts [$strings:split $row '|']]
+    [?if [< [$count $parts] 7] [then ''] [else [$string [$nth $parts $n]]]]]]
+
+[?def sso--dev-auth scope=private pure [returns element] ($row::string)
+  [device-authorization
+    device-code=[$sso--dev-field $row 3]
+    user-code=[$sso--dev-field $row 4]
+    verification-uri=[$sso--dev-field $row 5]
+    interval=[$sso--num [$sso--dev-field $row 6] 5]
+    expires-at=[$sso--num [$sso--dev-field $row 7] 0]]]
+
+[?def device-begin scope=public impure [returns element] ($request::element $cfg::map)
+  [?if [not [= 'POST' [$sso--method $request]]]
+    [then [$sso--refuse 400 'cx-err:CXER6000'
+            'E_SSO_REQUEST_INVALID: the device authorization route takes a POST']]
+    [else
+      [?let [= $now [$sso--now $cfg]]
+        [?if [?match $now [case [err] true] [else false]] [then $now]
+          [else
+            [?let [= $tid [$sso--select-tenant $request $cfg false]]
+                  [= $tfault [$sso--answer-fault 400 ($tid)]]
+              [?if [?match $tid [case [err] true] [else false]] [then $tfault]
+                [else
+                  [?let [= $conf [$sso--tenant-oidc $cfg [$string $tid]]]
+                    [?if [?match $conf [case [err] true] [else false]] [then $conf]
+                      [else
+                        [?if [= '' [$sso--device-endpoint $conf]]
+                          [; the deployment CONFIGURED a device route at a
+                             provider that runs no device flow. That is the
+                             deployment own defect, not the request shape,
+                             so it is raised and an operator sees it at the
+                             first call instead of as a tenant report. ]
+                          [then [err code=cx-err:CXER6006 message='E_SSO_CONFIG_INVALID: this tenant identity provider advertises no device_authorization_endpoint and a device route is configured against it']]
+                          [else
+                            [?let [= $d [$oidc:device-begin $conf
+                                          [$sso--tenant-client-auth $cfg [$string $tid]] $now {}]]
+                                  [= $dfault [$sso--answer-fault 400 ($d)]]
+                              [?if [?match $d [case [err] true] [else false]] [then $dfault]
+                                [else
+                                  [?let [= $ref [$sso--fresh]]
+                                        [= $_f [$sso--file $cfg [$sso--dev-alias $ref]
+                                                 [$sso--dev-row [$string $tid] 0 $d]]]
+                                        [= $_r [$sso--record $cfg [login-begun tenant=[$string $tid] route='device-begin' protocol='oidc' request-id=[$sso--id-hash $ref]]]]
+                                    [response status=200
+                                      [headers [header name='Content-Type' value='application/cx']]
+                                      [body [device-authorization
+                                              user-code=[$sso--text $d@user-code '']
+                                              verification-uri=[$sso--text $d@verification-uri '']
+                                              verification-uri-complete=[$sso--text $d@verification-uri-complete '']
+                                              interval=[$sso--num [$sso--text $d@interval ''] 5]
+                                              expires-in=[$sso--num [$sso--text $d@expires-in ''] 600]
+                                              device-code-ref=$ref]]]]]]]]]]]]]]]]]]]]]
+
+[?def device-poll scope=public impure [returns element] ($request::element $cfg::map)
+  [?if [not [= 'POST' [$sso--method $request]]]
+    [then [$sso--refuse 400 'cx-err:CXER6000'
+            'E_SSO_REQUEST_INVALID: the device poll route takes a POST']]
+    [else
+      [?let [= $f [$sso--form-or-refusal $request $cfg]]
+            [= $ffault [$sso--answer-fault 413 ($f)]]
+        [?if [?match $f [case [err] true] [else false]] [then $ffault]
+          [else
+            [?let [= $ref [$sso--field $f 'device_code_ref']]
+              [?if [= $ref '']
+                [then [$sso--refuse 400 'cx-err:CXER6000'
+                        'E_SSO_REQUEST_INVALID: the device poll route body carries no device_code_ref field']]
+                [else
+                  [?let [= $now [$sso--now $cfg]]
+                    [?if [?match $now [case [err] true] [else false]] [then $now]
+                      [else
+                        [?let [= $row [$sso--filed $cfg [$sso--dev-alias $ref]]]
+                          [?if [= $row '']
+                            [then [$sso--refuse 400 'cx-err:CXER6001'
+                                    'E_SSO_STATE_NOT_PENDING: the device-code reference names no filed row — never issued, already completed, denied, or past its expiry']]
+                            [else
+                              [?let [= $tid [$sso--dev-field $row 1]]
+                                    [= $last [$sso--num [$sso--dev-field $row 2] 0]]
+                                    [= $d [$sso--dev-auth $row]]
+                                    [= $wait [$sso--num [$sso--dev-field $row 6] 5]]
+                                    [= $secs [$time:to-unix $now]]
+                                [?if [?if [> $last 0] [then [< [- $secs $last] $wait]] [else false]]
+                                  [then
+                                    [response status=400 errs=:permit
+                                      [headers [header name='Content-Type' value='application/cx']]
+                                      [body [err code=cx-err:CXER6011 retry-after=$wait
+                                              message='E_SSO_DEVICE_POLL_TOO_FAST: this device poll is inside the advertised interval — RFC 8628 slow_down, enforced at the route so the provider is not the one that has to']]]]
+                                  [else
+                                    [?let [= $conf [$sso--tenant-oidc $cfg $tid]]
+                                      [?if [?match $conf [case [err] true] [else false]] [then $conf]
+                                        [else
+                                          [?let [= $_s [$sso--file $cfg [$sso--dev-alias $ref]
+                                                         [$sso--dev-row $tid $secs $d]]]
+                                                [= $r [$oidc:device-poll $conf $d
+                                                        [$sso--tenant-client-auth $cfg $tid] $now {}]]
+                                            [?if [?match $r [case [err] true] [else false]]
+                                              [; denial and expiry SPEND the reference —
+                                                 the row is deleted and a client that keeps
+                                                 polling it gets the absence refusal. ]
+                                              [then
+                                                [?let [= $_d [$sso--unfile $cfg [$sso--dev-alias $ref]]]
+                                                  [$sso--answer-fault 400 ($r)]]]
+                                              [else
+                                                [?match $r
+                                                  [case [device-pending]
+                                                    [response status=202
+                                                      [headers [header name='Content-Type' value='application/cx']]
+                                                      [body [device-pending interval=[$sso--num [$sso--text $r@interval ''] $wait]]]]]
+                                                  [else
+                                                    [?let [= $sc [$sso--session-cfg $cfg]]
+                                                          [= $_d [$sso--unfile $cfg [$sso--dev-alias $ref]]]
+                                                          [= $s [$session:attach-service [$sso--text $r@access ''] $sc
+                                                                  [$sso--client $request $cfg]]]
+                                                          [= $sfault [$sso--answer-fault 400 ($s)]]
+                                                      [?if [not [$sso--is-session $s]] [then $sfault]
+                                                        [else
+                                                          [?let [= $_l [$sso--record $cfg [login-completed tenant=$tid via='device'
+                                                                          session=[$sso--id-hash [$string $s@id]]]]]
+                                                            [$sso--session-issued $s
+                                                              [$sso--num [$sso--text $r@expires-in ''] 3600]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+# ── §5.5 health and ready ──────────────────────────────────────────────────
+#
+# Both are CAPABILITY-FREE and neither reads a credential. `health` reads no
+# store, dials nothing and depends on no tenant, so a load balancer removing
+# a node never depends on an identity provider being reachable. Neither ever
+# carries a tenant secret, a key, or a count that would let an
+# unauthenticated caller size the deployment.
+
+[?def health scope=public pure [returns element] ($request::element $cfg::map)
+  [response status=200
+    [headers [header name='Content-Type' value='application/cx']]
+    [body [health ok=true]]]]
+
+[?def sso--store-reachable scope=private impure [returns bool] ($cfg::map)
+  [?fallback
+    [?let [= $st [$sso--store $cfg]] [?match $st [case [store] true] [else false]]]
+    [recover-with false]]]
+
+# a tenant is CONFIGURED when it has a usable identity-provider
+# configuration on either protocol: an [oidc-config] this deployment can
+# begin a login with, or at least one SAML signing key it can verify an
+# assertion against. A tenant with neither cannot serve a login, and `ready`
+# owes an operator that fact under its own name.
+[?def sso--tenant-configured scope=private impure [returns bool] ($cfg::map $tid::string)
+  [?let [= $conf [$sso--tenant-oidc $cfg $tid]]
+        [= $keys [$sso--idp-keys $cfg $tid]]
+    [?if [not [?match $conf [case [err] true] [else false]]] [then true] [else [not [$empty $keys]]]]]]
+
+[?def ready scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $ids [$sso--tenant-ids $cfg]]
+        [= $per-tenant [?for [in $k $ids]
+                         [where [not [$sso--tenant-configured $cfg [$string $k]]]]
+                         [yield [reason tenant=[$string $k] kind='no-metadata']]]]
+        [; the three deployment-wide shortfalls, filtered by name rather than
+           appended one conditional sequence at a time — a [?for] that yields
+           one item answers the ITEM, so each arm would have needed its own
+           normalization and the concatenation would have been three nested
+           calls to read. ]
+        [= $flags {store-unreachable: [not [$sso--store-reachable $cfg]],
+                   no-journal: [not [$map:contains $cfg 'journal']],
+                   base-url-not-https: [not [$sso--base-url-ok $cfg]]}]
+        [= $deployment [?for [in $r ([reason kind='store-unreachable'],
+                                     [reason kind='no-journal'],
+                                     [reason kind='base-url-not-https'])]
+                         [where [= true [$map:get $flags [$string $r@kind]]]]
+                         [yield $r]]]
+        [= $reasons [$sso--append $per-tenant $deployment]]
+        [= $tenants [?for [in $k $ids] [yield [tenant id=[$string $k]]]]]
+    [; sso--seq must not run on either half above, and this is why. Measured
+       against the built binary rather than reasoned about: a [?for] whose
+       [where] keeps exactly one row answers a ONE-MEMBER SEQUENCE, its
+       [$count] is 1, so sso--seq took its [$fp:pure] arm and wrapped that
+       sequence in a one-tuple. [?splice] adopts the members of what it is
+       given, so it adopted the tuple's single member — the sequence — and
+       the body read `[ready ok=false ([reason kind=no-journal])]` with
+       `$r/body/ready/reason` naming nothing. That is sso-213, sso-215 and
+       sso-216: each of them a deployment with exactly ONE shortfall, which
+       is why a deployment with two always looked correct.
+       [?splice] needs no normalization here. It adopts a bare element, a
+       one-member sequence and a many-member sequence alike, so sso--append
+       takes the two [?for] results AS THEY ARE. sso--seq stays what its own
+       comment says it is: the guard in front of [?for [in …]], where a lone
+       map would otherwise be iterated entry by entry. ]
+    [?if [$empty $reasons]
+      [then [response status=200
+              [headers [header name='Content-Type' value='application/cx']]
+              [body [ready ok=true [?splice $tenants]]]]]
+      [else [response status=503
+              [headers [header name='Content-Type' value='application/cx']]
+              [body [ready ok=false [?splice $reasons]]]]]]]]
+
+# ── §5.6 the operator verbs ────────────────────────────────────────────────
+#
+# All four sit behind the policy enforcement point against cfg.operator-grant
+# and write a record. A denial is authz own [deny] rendered 403 and NOT an
+# sso code, because the decision was not this module.
+
+[?def sso--operator-grant scope=private pure [returns string] ($cfg::map)
+  [$sso--opt-str $cfg 'operator-grant' 'sso.operate']]
+
+[?def sso--deny scope=private pure [returns element] ($why::string)
+  [response status=403 errs=:permit
+    [headers [header name='Content-Type' value='application/cx']]
+    [body [deny reason=$why]]]]
+
+# the operator this request is: the session its cookie or bearer resolves to.
+[?def sso--operator-of scope=private impure [returns string] ($request::element $cfg::map)
+  [?let [= $sc [$sso--session-cfg $cfg]]
+        [= $s [?else [$session:of $request $sc] null]]
+    [?if [$sso--is-session $s] [then [$string [$first [$sso--seq [$sso--child $s 'principal']]]@id]] [else '']]]]
+
+# the PEP decision. An operator route with no authz store configured is
+# CLOSED: the four verbs revoke sessions and rotate keys, and a deployment
+# that forgot to configure the authority is not one that meant to leave them
+# open.
+[?def sso--operator-ok scope=private impure [returns any] ($request::element $cfg::map)
+  [?let [= $who [$sso--operator-of $request $cfg]]
+    [?if [= $who '']
+      [then [$sso--deny 'the operator routes need a session — no principal resolved from this request']]
+      [else
+        [?if [not [$map:contains $cfg 'authz']]
+          [then [$sso--deny 'the operator routes need cfg.authz — an authority store this deployment checks the operator grant against']]
+          [else
+            [?let [= $d [$authz:check [$map:get $cfg 'authz']
+                          [authz-request [actor [agent $who]]
+                            [capability [$sso--operator-grant $cfg]]
+                            [tenant [$sso--opt-str $cfg 'default-tenant' '']]] {}]]
+              [?match $d
+                [case [deny] [$sso--deny [$sso--text $d@reason 'the operator grant was not held']]]
+                [else [?if [?match $d [case [err] true] [else false]] [then [$sso--deny 'the policy enforcement point refused this operator']] [else $who]]]]]]]]]]]
+
+[?def sso--session-record scope=private impure [returns element] ($s)
+  [session-record
+    session=[$sso--id-hash [$sso--text $s@id '']]
+    principal=[$sso--text [$sso--one [$sso--child $s 'principal']]@id '']
+    tenant=[$sso--text [$sso--one [$sso--child $s 'tenant']]@id '']
+    via=[$sso--text $s@via '']
+    created=[$sso--text $s@created '']
+    last-seen=[$sso--text $s@last-seen '']
+    expires=[$sso--text $s@expires '']
+    acr=[$sso--text $s@acr '']
+    clients=[$count [$sso--kids $s 'clients']]]]
+
+[?def list-sessions scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $who [$sso--operator-ok $request $cfg]]
+    [?if [?match $who [case [response] true] [else false]]
+      [then $who]
+      [else
+        [?let [= $principal [$sso--q $request 'principal']]
+              [= $tenant [$sso--q $request 'tenant']]
+              [= $via [$sso--q $request 'via']]
+              [= $ss [?else [$session:list $principal $tenant [$sso--session-cfg $cfg]] null]]
+              [= $rows [?if [$sso--is-named $ss 'sessions']
+                         [then [?for [in $s [$sso--seq $ss/*]]
+                                 [where [?if [= $via ''] [then true] [else [= $via [$sso--text $s@via '']]]]]
+                                 [yield [$sso--session-record $s]]]]
+                         [else ()]]]
+              [= $_ [$sso--record $cfg [operator-read actor=[$string $who] route='list-sessions' count=[$count [$sso--seq $rows]]]]]
+          [response status=200
+            [headers [header name='Content-Type' value='application/cx']]
+            [; spliced BARE — see `ready`: sso--seq over a single row is a
+               one-tuple, and a spliced tuple is a tuple-shaped child. ]
+            [body [sessions [?splice $rows]]]]]]]]]
+
+[?def revoke scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $who [$sso--operator-ok $request $cfg]]
+    [?if [?match $who [case [response] true] [else false]]
+      [then $who]
+      [else
+        [?let [= $f [$sso--form-or-refusal $request $cfg]]
+              [= $ffault [$sso--answer-fault 413 ($f)]]
+          [?if [?match $f [case [err] true] [else false]] [then $ffault]
+            [else
+              [?let [= $sc [$sso--session-cfg $cfg]]
+                    [= $sid [$sso--field $f 'session']]
+                    [= $principal [$sso--field $f 'principal']]
+                    [= $tenant [$sso--field $f 'tenant']]
+                    [= $why [$sso--field $f 'reason']]
+                    [= $named [?if [not [= $sid '']]
+                                [then [?let [= $s [?else [$session:by-id $sid $sc] null]]
+                                        [?if [$sso--is-session $s] [then [$fp:pure $s]] [else ()]]]]
+                                [else
+                                  [?let [= $ss [?else [$session:list $principal $tenant $sc] null]]
+                                    [?if [$sso--is-named $ss 'sessions'] [then [$sso--seq $ss/*]] [else ()]]]]]]
+                    [= $gone [?for [in $s [$sso--seq $named]]
+                               [yield [?else [$session:detach $s $sc] null]]]]
+                    [= $n [$count [$sso--seq $named]]]
+                    [= $_ [$sso--record $cfg [session-revoked actor=[$string $who] count=$n reason=$why
+                                              principal=$principal tenant=$tenant]]]
+                [response status=200
+                  [headers [header name='Content-Type' value='application/cx']]
+                  [body [revoked count=$n]]]]]]]]]]]
+
+# §3.3 / §3.14. With dry-run: true this READS the configuration — the
+# question "which tenants and identity providers are configured, with which
+# keys and windows" — and fetches nothing. Without it, it refreshes from the
+# source the tenant named, and a tenant that named none cannot be refreshed.
+[?def sso--metadata-source scope=private impure [returns string] ($cfg::map $tid::string)
+  [?let [= $u [?fallback [$sso--text [$sso--kid [$sso--tenant-of $cfg $tid] 'metadata']@url '']
+                [recover-with '']]]
+    [?if [not [= $u '']] [then $u] [else [$sso--opt-str $cfg 'metadata-url' '']]]]]
+
+[?def sso--idp-record scope=private impure [returns element] ($cfg::map $tid::string)
+  [?let [= $keys [$sso--idp-keys $cfg $tid]]
+        [= $conf [$sso--tenant-oidc $cfg $tid]]
+    [idp-record tenant=$tid
+      source=[$sso--metadata-source $cfg $tid]
+      issuer=[?if [?match $conf [case [err] true] [else false]] [then ''] [else [$sso--issuer-of $conf]]]
+      keys=[$count [$sso--seq $keys]]]]]
+
+[?def refresh-metadata scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $who [$sso--operator-ok $request $cfg]]
+    [?if [?match $who [case [response] true] [else false]]
+      [then $who]
+      [else
+        [?let [= $f [$sso--form-or-refusal $request $cfg]]
+              [= $ffault [$sso--answer-fault 413 ($f)]]
+          [?if [?match $f [case [err] true] [else false]] [then $ffault]
+            [else
+              [?let [= $dry [= 'true' [$strings:lower [$sso--field $f 'dry-run']]]]
+                    [= $named [$sso--field $f 'tenant']]
+                    [= $ids [?if [= $named '']
+                              [then [$sso--tenant-ids $cfg]]
+                              [else [$fp:pure $named]]]]
+                    [= $missing [?for [in $k [$sso--seq $ids]]
+                                  [where [= '' [$sso--metadata-source $cfg [$string $k]]]]
+                                  [yield $k]]]
+                [?if [?if $dry [then false] [else [not [$empty $missing]]]]
+                  [then [$sso--refuse 409 'cx-err:CXER6009'
+                          'E_SSO_METADATA_REFUSED: a tenant named in this refresh configured no metadata source — a fetch this deployment did not configure is not one it will make, and the previous configuration stands']]
+                  [else
+                    [?let [= $rows [?for [in $k [$sso--seq $ids]] [yield [$sso--idp-record $cfg [$string $k]]]]]
+                          [= $_ [$sso--record $cfg [metadata-refreshed actor=[$string $who]
+                                                    dry-run=$dry count=[$count [$sso--seq $rows]]]]]
+                      [response status=200
+                        [headers [header name='Content-Type' value='application/cx']]
+                        [; spliced BARE — see `ready`. ]
+                        [body [idp-records dry-run=$dry [?splice $rows]]]]]]]]]]]]]]]
+
+# §3.4. A rotation window is two valid values and a deadline. Rotation of a
+# value this deployment VERIFIES against (the SCIM bearer, the identity
+# provider signing keys) must carry an overlap, because a message captured
+# under the old value is still in flight; rotation of a value it only
+# PRESENTS (the client secret) may name zero, because the identity provider —
+# not this deployment — is the side holding both.
+[?def sso--verified-value scope=private pure [returns bool] ($what::string)
+  [$sso--has ('scim-token', 'idp-keys') $what]]
+
+[?def rotate scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $who [$sso--operator-ok $request $cfg]]
+    [?if [?match $who [case [response] true] [else false]]
+      [then $who]
+      [else
+        [?let [= $f [$sso--form-or-refusal $request $cfg]]
+              [= $ffault [$sso--answer-fault 413 ($f)]]
+          [?if [?match $f [case [err] true] [else false]] [then $ffault]
+            [else
+              [?let [= $what [$sso--field $f 'value']]
+                    [= $next [$sso--field $f 'next']]
+                    [= $overlap [$sso--num [$sso--field $f 'overlap'] 172800]]
+                    [= $dry [= 'true' [$strings:lower [$sso--field $f 'dry-run']]]]
+                [?if [= $what '']
+                  [then [$sso--refuse 400 'cx-err:CXER6000'
+                          'E_SSO_REQUEST_INVALID: the rotate route body names no value to rotate']]
+                  [else
+                    [?if [= $next '']
+                      [then [$sso--refuse 409 'cx-err:CXER6010'
+                              'E_SSO_ROTATION_REFUSED: a rotation with no successor would retire the last valid value, which is an outage rather than a rotation']]
+                      [else
+                        [?if [?if [$sso--verified-value $what] [then [< $overlap 1]] [else false]]
+                          [then [$sso--refuse 409 'cx-err:CXER6010'
+                                  'E_SSO_ROTATION_REFUSED: a value this deployment verifies against cannot rotate with a zero overlap — a message captured under the retiring value is still in flight']]
+                          [else
+                            [?let [= $rec [rotation-record value=$what overlap=$overlap dry-run=$dry
+                                            operator=[$string $who]]]
+                                  [= $_ [$sso--record $cfg [?if $dry
+                                                            [then [rotation-begun value=$what overlap=$overlap dry-run=true]]
+                                                            [else [rotation-begun value=$what overlap=$overlap]]]]]
+                              [response status=200
+                                [headers [header name='Content-Type' value='application/cx']]
+                                [body $rec]]]]]]]]]]]]]]]]]
+
+[; ── co-located docs ────────────────────────────────────────────────────────
+   Every example below is a conformance case in conformance/platform/sso.cxd —
+   guide-check enforces that verbatim. The two legs that dial (callback's
+   token exchange, logout's RFC 7009 revocation) can only honestly show an
+   offline refusal here, so that is what they show; make test-sso-interop-lane
+   drives them over real sockets, in two processes. ]
+[module-doc name=sso
+  [scope """The enterprise-SSO deployment surface: the half of enterprise single sign-on that RECEIVES a request. oidc is a relying party with no callback, saml a service provider with no assertion consumer service, scim provisioning semantics with no route, and session holds the result of a login that nothing starts; this module is that remainder, written once, as MOUNTABLE handler verbs. Every verb takes the code.md section 10.3.3 request and answers a response, so it mounts unchanged on an http-service resource, on http's serve loop, or on the XAP host's route surface — which is what makes the graded in-tree deployment and a customer's deployment the same code. login begins an OpenID Connect authorization and parks the request in session's store seam, single-use and TTL-bounded, with the return-to the user asked for parked beside it so it never rides the wire; callback takes it back once and runs session attach-oidc, which redeems the code in-path so no verb anywhere attaches a claim set it did not verify; acs reads an application/x-www-form-urlencoded body with url query-parse — the body IS a query string, so there is no second parser — base64-decodes the SAMLResponse and hands it to attach-saml; metadata emits this service provider's own descriptor. Three logout routes: the relying party's own, which detaches and then revokes under RFC 7009 best-effort, the front channel a hidden iframe drives, and the back channel whose logout token names a session through the issuer-and-sid binding callback wrote — deleted with the session, which is what makes a replayed token inert. The SCIM route set serves RFC 7644 over the same store behind bearer-ok, a constant-time guard built out of HMAC because CX has no constant-time string equality and this module adds no native. Every request-shaped refusal is ANSWERED as a response carrying its code and never raised, and nothing here re-codes a fault from a module below it."""]]
+
+[fn-doc name=login scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Begin an OpenID Connect login: check the requested return-to against the allow-list, generate state, nonce and the PKCE verifier together, park them, and answer a 302 to the provider. A return-to outside cfg.return-to-allow is refused before anything is parked."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?let [= $r [$sso:login [request method=GET path='/login' [query-params [return-to 'https://evil.example']]] {}]]
+  [$string $r/body/err@code]]"""] [expect """cx-err:CXER6002"""]]
+]
+[fn-doc name=callback scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The return leg: take the parked authorization request back ONCE by state, redeem the code through session attach-oidc, and answer a 302 to the parked return-to. A state naming no takeable pending row — never issued, already taken, or expired — is one refusal, deliberately."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [$sso:callback [request method=GET path='/cb' [query-params [code 'abc'] [state 'NEVER-ISSUED']]] {config: $c, now: [$time:datetime 2023 11 14 22 13 20]}]]
+  [$string $r/body/err@code]]"""] [expect """cx-err:CXER6001"""]]
+]
+[fn-doc name=acs scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The SAML assertion consumer service: parse the form body with url query-parse, refuse a RelayState outside the allow-list BEFORE the document is looked at, base64-decode SAMLResponse, and hand it to session attach-saml."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?let [= $r [$sso:acs [request method=POST path='/acs' [body 'SAMLResponse=PHNhbWw%2B&RelayState=https%3A%2F%2Fevil.example']] {}]]
+  [$string $r/body/err@code]]"""] [expect """cx-err:CXER6002"""]]
+]
+[fn-doc name=metadata scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Answer this service provider's own md:EntityDescriptor, byte-deterministically, so an identity provider that re-imports it sees no diff unless the deployment changed."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?let [= $r [$sso:metadata {sp: [sp entity-id="https://rp.example" [acs binding=HTTP-POST location="https://rp.example/saml/acs" index=0 default=true]]}]]
+  $r@status]"""] [expect """200"""]]
+]
+[fn-doc name=logout scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Relying-party-initiated logout: detach the session, revoke the filed refresh token under RFC 7009 when the provider advertises a revocation endpoint, clear the cookie, and redirect. The revocation is best-effort and never fails the logout."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$sso:logout [request method=GET path='/logout'] {}]]
+      [= $sc [$string [$first [$http:headers-named $r 'Set-Cookie']]@value]]
+  ([$http:status $r], [$strings:contains $sc 'Max-Age=0'])]"""] [expect """(302, true)"""]]
+]
+[fn-doc name=front-channel-logout scope=public purity=impure
+  [sig """-> element"""]
+  [summary """OpenID Connect Front-Channel Logout: a GET in a hidden iframe naming a session by sid and iss. An unbound pair still answers 200 — an iframe cannot act on a refusal — and says so in the body."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:front-channel-logout [request method=GET path='/fc' [query-params [sid 'S1'] [iss 'https://idp.example']]] {}]]
+  ([$http:status $r], [$string $r/body/err@code])]"""] [expect """(200, 'cx-err:CXER6005')"""]]
+]
+[fn-doc name=back-channel-logout scope=public purity=impure
+  [sig """-> element"""]
+  [summary """OpenID Connect Back-Channel Logout: a POST whose logout_token is verified before its sid names a session, and whose replay is inert because the binding went with the session. A body carrying no logout_token is refused as the wrong request shape."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [$sso:back-channel-logout [request method=POST path='/bc' [body 'nothing=here']] {config: $c, now: [$time:datetime 2023 11 14 22 13 20]}]]
+  [$string $r/body/err@code]]"""] [expect """cx-err:CXER6000"""]]
+]
+[fn-doc name=scim-route scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The RFC 7644 route set over the deployment's store: Users and Groups with create, read, replace, patch, delete and a filtered, paginated list, plus the three discovery documents. A method and path pair it does not serve is refused by name."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?let [= $r [$sso:scim-route [request method=DELETE path='/scim/Schemas'] {}]]
+  [$string $r/body/err@code]]"""] [expect """cx-err:CXER6007"""]]
+]
+[fn-doc name=bearer-ok scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The auth guard the SCIM routes mount: a constant-time comparison of the presented bearer against cfg.scim-token, built out of HMAC. An unset cfg.scim-token is not open — it refuses every request."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?let [= $e [$sso:bearer-ok [request method=GET path='/scim/Users' [headers [header name='Authorization' value='Bearer wrong']]] {scim-token: 'right'}]]
+  [$string $e@code]]"""] [expect """cx-err:CXER6004"""]]
+]
+[fn-doc name=form scope=public purity=pure
+  [sig """-> map"""]
+  [summary """The one body reader: an application/x-www-form-urlencoded body IS a query string, so url query-parse reads it and no second parser exists here. A body past cfg.max-body-bytes is refused before it is parsed."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/map']
+[?let [= $f [$sso:form [request method=POST path='/acs' [body 'RelayState=%2Finvoices&SAMLResponse=PHg%2B']] {}]]
+  [$string [$map:get $f 'RelayState']]]"""] [expect """'/invoices'"""]]
+]
+[fn-doc name=saml-login scope=public purity=impure
+  [sig """-> element"""]
+  [summary """SP-initiated SAML: mint an AuthnRequest, sign it when the tenant publishes AuthnRequestsSigned, park its id with the return-to beside it, and answer a 302 on the Redirect binding whose RelayState is the parked key and nothing else. A return-to outside the allow-list is refused before anything is parked."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?let [= $r [$sso:saml-login [request method=GET path='/saml/login' [query-params [return-to 'https://evil.example']]] {}]]
+  [$string $r/body/err@code]]"""] [expect """'cx-err:CXER6002'"""]]
+]
+[fn-doc name=slo scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Single Logout in both directions and on both bindings: a signed LogoutRequest detaches the sessions its SessionIndex names and is answered with a LogoutResponse even when it matched nothing, and a returning LogoutResponse is accepted whatever its Status. A request carrying neither parameter is not this route's shape."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/time']
+[?let [= $r [$sso:slo [request method=GET path='/saml/slo'] {now: [$time:datetime 2026 9 12 12 0 0]}]]
+  [$string $r/body/err@code]]"""] [expect """'cx-err:CXER6000'"""]]
+]
+[fn-doc name=token scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The machine grant: client credentials become a session for a SERVICE IDENTITY, resolved through the link table and answered as a BEARER rather than a cookie, because a machine client has no browser and must not be handed one. An authorization code is redeemed by the callback route and never here."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?let [= $r [$sso:token [request method=POST path='/auth/token' [body 'grant_type=authorization_code&code=abc']] {}]]
+  [$string $r/body/err@code]]"""] [expect """'cx-err:CXER6000'"""]]
+]
+[fn-doc name=device-begin scope=public purity=impure
+  [sig """-> element"""]
+  [summary """RFC 8628 device authorization: ask the provider for a user code, file the provider's OWN device code here, and answer an opaque reference in its place — a command-line client that held the real device code could poll the provider directly and bypass every policy this deployment applies."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?let [= $r [$sso:device-begin [request method=GET path='/auth/device'] {}]]
+  [$string $r/body/err@code]]"""] [expect """'cx-err:CXER6000'"""]]
+]
+[fn-doc name=device-poll scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The other half: take the filed row by its reference WITHOUT spending it, refuse a poll inside the advertised interval, and mint the session when the person has authorized. Waiting answers a 202 value and not a refusal, because waiting is the normal state of a device flow."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/time']
+[?let [= $r [$sso:device-poll [request method=POST path='/auth/device/poll' [body 'device_code_ref=NEVER-ISSUED']] {now: [$time:datetime 2026 9 12 12 0 0]}]]
+  [$string $r/body/err@code]]"""] [expect """'cx-err:CXER6001'"""]]
+]
+[fn-doc name=health scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The deployment is serving. Pure and capability-free: it reads no store, dials nothing and depends on no tenant, so a load balancer removing a node never depends on an identity provider being reachable."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?let [= $r [$sso:health [request method=GET path='/health'] {}]]
+  ($r@status, [$string $r/body/health@ok])]"""] [expect """(200, 'true')"""]]
+]
+[fn-doc name=ready scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The deployment is CONFIGURED: every tenant has a usable identity-provider configuration, the store is reachable, the published base URL is https, and an audit journal exists. Each shortfall is a named reason, so "we had no audit trail" is a condition a deployment can see rather than discover."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:ready [request method=GET path='/ready'] {}]]
+  ([$http:status $r], [$string $r/body/ready@ok], [$string $r/body/ready/reason@kind])]"""] [expect """(503, 'false', no-journal)"""]]
+]
+[fn-doc name=list-sessions scope=public purity=impure
+  [sig """-> element"""]
+  [summary """The operator view of who is signed in: one session-record per live session, carrying the session id as a HASH so an operator can correlate two records without holding a credential. Behind the policy enforcement point, and a denial is authz's own deny value rather than an sso code."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:list-sessions [request method=GET path='/operator/sessions'] {}]]
+  ([$http:status $r], [$name [$first $r/body/*]])]"""] [expect """(403, deny)"""]]
+]
+[fn-doc name=revoke scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Retire a session, a principal's sessions or a tenant's, and record who did it and why. SCIM setting active:false on a directory resource calls this with that principal, so a directory action and an operator action retire sessions through ONE path."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:revoke [request method=POST path='/operator/revoke' [body 'principal=dana']] {}]]
+  [$http:status $r]]"""] [expect """403"""]]
+]
+[fn-doc name=refresh-metadata scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Read or refresh the identity-provider configuration. With dry-run it answers the idp-record per tenant — which providers are configured, with which keys — and fetches nothing; without it, a tenant that named no metadata source cannot be refreshed and the previous configuration stands."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:refresh-metadata [request method=POST path='/operator/refresh-metadata' [body 'dry-run=true']] {}]]
+  [$http:status $r]]"""] [expect """403"""]]
+]
+[fn-doc name=rotate scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Open a rotation window: two valid values and a deadline. A value this deployment VERIFIES against cannot rotate with a zero overlap, because a message captured under the retiring value is still in flight; one it only presents may, because the identity provider is the side holding both."""]
+  [example [code """[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/http-client' as=http]
+[?let [= $r [$sso:rotate [request method=POST path='/operator/rotate' [body 'value=scim-token&next=n2']] {}]]
+  [$http:status $r]]"""] [expect """403"""]]
+]

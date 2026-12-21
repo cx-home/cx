@@ -1,0 +1,20 @@
+[; data/skeletons/on-schedule-act.cxd — the automation skeleton
+   `on-schedule-act` (composition.md §3.10; RULED: AA-1, AA-2, AA-3).
+   Shipped as DATA, read by the scaffold, the studio and `fill` alike.
+
+   THE SHAPE. A `schedule` row (flow.md §4.24: `every=`, `at=`) starts a run
+   of two `:runner` steps: the act, then notify. A schedule's event carries no
+   payload, so the flow declares no `[args …]` and each act's one field is a
+   fixed value the answers name.
+
+   Slots, raw text, what `fill` adds and the `[paths …]` table: as
+   on-change-act.cxd. No pivot, no
+   `by=:agent`, no `by=:peer`, no `flow=`, no `[compute …]` (RULED: AA-4;
+   flow-185). Reference answers: on-schedule-act.answers.cxd (flow-183). ]
+[skeleton name=on-schedule-act trigger=schedule shape='act, then notify'
+  [flow """[flow name="on-schedule-act"
+  [step name="act" [do [slot name=act kind=act] [[slot name=field kind=field] [slot name=field-value kind=value]]]]
+  [step name="notify" [do [slot name=notify-act kind=act] [[slot name=field kind=field] [slot name=field-value kind=value]]]]]"""]
+  [on """[on kind=schedule every=[slot name=every kind=duration] at=[slot name=at kind=value]]"""]
+  [paths """[paths [path name="done"
+  [results [step name="act" status=:done [result [acted]]] [step name="notify" status=:done [result [notified]]]]]]"""]]

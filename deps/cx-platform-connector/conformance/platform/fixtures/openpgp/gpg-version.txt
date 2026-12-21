@@ -1,0 +1,2 @@
+gpg (GnuPG) 2.4.9
+libgcrypt 1.12.4

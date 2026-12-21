@@ -40,10 +40,11 @@
          file is the default action**: `cx program.cx` parses and
          evaluates it (a pure-data document evaluates to itself).
          A program runs one of two ways: **interpreted**, `cx PROG.cx`,
-         where the evaluator reads and runs it; or **compiled**,
-         `cx build PROG.cx -o OUT`, which writes one native executable
-         ([[cli-build]]), with `--native` compiling its hot pure defs
-         to machine code.
+         where the evaluator reads and runs it; or **built**,
+         `cx build PROG.cx -o OUT`, which writes one executable that
+         runs it with no `cx` installed ([[cli-build]]), with `--native`
+         compiling its hot pure defs to machine code. The answers are the same either way;
+         [[interpreted-native]] says when to use which.
          Input comes from a file path or stdin; output goes to
          stdout. Exit code 0 means success, 1 means a user-visible
          diagnostic (lint finding, diff delta, validation failure,
@@ -121,7 +122,8 @@
            `cx demo` runs a self-contained showcase (typed
            round-trip, `[table[…]]` → CSV, a CX program) with no
            file I/O and no network. `cx lock` generates or
-           verifies `cx.lock` from a project's `[?lib]` directives —
+           verifies `cx.lock` from a project's `[?lib]` directives,
+           fetching each https library to write its hash —
            `--check`, `--update NAME`, `--output PATH`."""]
       [example lang=sh
         """$ cx scaffold config > app.cx
@@ -142,11 +144,19 @@
         """`cx build` runs a program **compiled**; `cx PROG.cx` runs it
            **interpreted**. `cx build [RUN-FLAGS] PROG.cx -o OUT` writes OUT, one
            executable that runs PROG the way
-           `cx [RUN-FLAGS] PROG.cx ARGS…` does. OUT is this cx binary
-           with the program source and the run flags appended to it,
-           so the machine it runs on needs no cx, no V and no C
-           compiler — only the same operating system and architecture
-           as the cx that built it. The run flags (capability grants,
+           `cx [RUN-FLAGS] PROG.cx ARGS…` does. OUT is linked from cx's
+           link kit (`native-kit/` beside cx) with a C compiler, and
+           carries the program source, the libraries it loads by file
+           path (`[?lib './x.cx']`, and the ones those load), the
+           `cx-stdlib/` and `cx-platform/` modules it imports and the
+           run flags, so the machine it runs on needs no cx, no V and no
+           C compiler — only the same operating system and architecture
+           as the cx that built it. A library loaded from an https
+           address or as a `pkg:` package is not built in: OUT fetches
+           it when it runs, with `cx.lock` or `CX_REGISTRY` in place
+           there ([[write-a-library]]). Without `--native` nothing runs at
+           build time and OUT runs the program on the evaluator, at the
+           speed of `cx PROG.cx`. The run flags (capability grants,
            `--data`, `--from` / `--to`, …) are recorded at build time.
            OUT also takes capability grants when it runs, ahead of its
            own arguments, as `cx` does (`OUT --allow-read notes.txt`;
@@ -169,7 +179,8 @@
            `CX_NATIVE_KIT` names another). The C compiler is needed
            where OUT is built, not where it runs. A call whose argument
            shapes the training run did not see runs as it does under
-           `cx`."""]
+           `cx`. Interpreted while you write, native for what you
+           deploy, the same answers in both: [[interpreted-native]]."""]
       [example lang=sh
         """$ cx build --allow-read wc.cx -o wc
            $ ./wc notes.txt

@@ -75,9 +75,13 @@ deps/cx-core-code/conformance/code
 ../deps/cx-core-data/conformance/identity
 ../deps/cx-core-data/conformance/atoms
 llm/antipatterns
+llm/pivots
 llm/cli
+llm/forms
 ../deps/cx-core-data/conformance/table
 deps/cx-core-code/conformance/stdlib/json
+deps/cx-core-code/conformance/stdlib/csv
+deps/cx-core-code/conformance/stdlib/table
 deps/cx-core-code/conformance/stdlib/io
 deps/cx-core-code/conformance/stdlib/re
 deps/cx-core-code/conformance/stdlib/cx
@@ -97,7 +101,7 @@ deps/cx-platform-secrets/conformance/platform/secrets
 deps/cx-platform-sso/conformance/platform/sso
 deps/cx-platform-ux/conformance/xap/ux
 deps/cx-platform-ux/conformance/xap/ux-web
-deps/cx-platform-workbench/conformance/workbench
+deps/cx-platform-shell/conformance/workbench
 deps/cx-platform-xap/conformance/xap/xap-dist
 deps/cx-platform-xap/conformance/xap/xap-serve
 deps/cx-platform-agent/conformance/x/tools
@@ -113,6 +117,14 @@ deps/cx-core-code/conformance/stdlib/validate
 
   [files from=landing [#
 index.html
+#]]
+
+  [; the report card (cx-private#2030): every head-to-head match as data,
+     docs-src/site/report-card.cxd, rendered by scripts/gen_site/report_card.cx
+     to the tracked docs/report-card.html (`make report-card`; the drift and
+     the data checks are `make report-card-check`, run by `make docs-check`) ]
+  [files from=report-card [#
+report-card.html
 #]]
 
   [files from=guide-home [#
@@ -153,7 +165,7 @@ repo-cx-platform-xsp.html
 repo-cx-platform-secrets.html
 repo-cx-platform-sso.html
 repo-cx-platform-ux.html
-repo-cx-platform-workbench.html
+repo-cx-platform-shell.html
 repo-cx-platform-agent.html
 repo-cx-binding-python.html
 repo-cx-binding-go.html
@@ -185,6 +197,7 @@ repo-cx-tooling.html
      for this list to have to either reject or bless. ]
   [files from=guide [#
 about.html
+addresses.html
 analytics.html
 assets/cx-logo.png
 assets/cx-mark-blue.png
@@ -217,8 +230,10 @@ enterprise.html
 event-evolution.html
 faq.html
 glossary.html
+held-to-its-word.html
 highlight/highlight.js
 identity.html
+interpreted-native.html
 intro.html
 lib-a2a-xap.html
 lib-a2a.html
@@ -239,12 +254,14 @@ lib-did.html
 lib-email.html
 lib-env.html
 lib-fabric.html
+lib-ffi.html
 lib-flow.html
 lib-format.html
 lib-fp.html
 lib-ft.html
 lib-ftp.html
 lib-geo.html
+lib-graph.html
 lib-graphql.html
 lib-hash.html
 lib-heap.html
@@ -267,16 +284,21 @@ lib-map.html
 lib-math.html
 lib-mcp-server.html
 lib-mcp.html
+lib-migration.html
 lib-mime.html
 lib-net.html
 lib-oidc.html
+lib-openpgp.html
+lib-parquet.html
 lib-path.html
 lib-pdf.html
+lib-perf.html
 lib-process.html
 lib-prof.html
 lib-random.html
 lib-re.html
 lib-run.html
+lib-s3.html
 lib-saml.html
 lib-sasl.html
 lib-sched.html
@@ -285,6 +307,7 @@ lib-scim.html
 lib-session.html
 lib-set.html
 lib-sftp.html
+lib-shell.html
 lib-similar.html
 lib-smtp.html
 lib-soap.html
@@ -293,6 +316,7 @@ lib-store.html
 lib-strings.html
 lib-supervise.html
 lib-sync.html
+lib-table.html
 lib-tar.html
 lib-term.html
 lib-test.html
@@ -308,6 +332,7 @@ lib-vc-revocation.html
 lib-vc.html
 lib-ws.html
 lib-xap.html
+lib-xlsx.html
 lib-xsp-auth.html
 lib-xsp.html
 lib-zip.html
@@ -316,6 +341,7 @@ operations.html
 playground.html
 playground/jspi_probe.html
 playground/playground.css
+playground/playground.datasets.js
 playground/playground.examples.js
 playground/playground.js
 playground/playground.primer.js
@@ -324,9 +350,12 @@ playground/vendor/mermaid.min.js
 quickstart.html
 rings.html
 runtime-representation.html
+saas-platform.html
 schema.html
 search-index.js
 search/search.js
+sql-tools.html
+store-tier.html
 store.html
 style.css
 surfaces.html
@@ -374,6 +403,7 @@ llm/contributor-test.md
 llm/contributor.md
 llm/llms-full.txt
 llm/llms.txt
+llm/migration-primer.md
 llm/model-customization.md
 llm/playbook-xap.md
 llm/primer.md

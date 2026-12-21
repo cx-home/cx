@@ -854,15 +854,19 @@
 # PROBE-PRELUDE: the child program's values a well-formed call needs -- a
 # provider configuration, a clock reading, a client authentication, a mem://
 # store and a planar comprehension over it -- every one built with no grant.
-[?const PROBE-PRELUDE "[?lib 'cx-stdlib/oidc' as=oidc] [?lib 'cx-stdlib/time' as=time] [?lib 'cx-platform/store' as=store] [?let [= $oc [$oidc:config [oidc-provider issuer='https://idp.example' authorization-endpoint='https://idp.example/authorize' token-endpoint='https://idp.example/token' jwks-uri='https://idp.example/jwks' userinfo-endpoint='https://idp.example/userinfo' device-authorization-endpoint='https://idp.example/device'] {client-id: 'c', redirect-uri: 'https://rp.example/cb'}]] [= $now [$time:datetime 2023 11 14 22 13 20]] [= $ca [client-auth method=:secret-basic secret='s']] [= $st [$store-open 'mem://']] [= $lq [?quote [?for [in $o [$store:source $orders '//order']] [yield $o]]]] CALLS]"]
+[?const PROBE-PRELUDE "[?lib 'cx-stdlib/oidc' as=oidc] [?lib 'cx-stdlib/time' as=time] [?lib 'cx-stdlib/bytes' as=bytes] [?lib 'cx-platform/store' as=store] [?let [= $oc [$oidc:config [oidc-provider issuer='https://idp.example' authorization-endpoint='https://idp.example/authorize' token-endpoint='https://idp.example/token' jwks-uri='https://idp.example/jwks' userinfo-endpoint='https://idp.example/userinfo' device-authorization-endpoint='https://idp.example/device'] {client-id: 'c', redirect-uri: 'https://rp.example/cb'}]] [= $now [$time:datetime 2023 11 14 22 13 20]] [= $ca [client-auth method=:secret-basic secret='s']] [= $st [$store-open 'mem://']] [= $lq [?quote [?for [in $o [$store:source $orders '//order']] [yield $o]]]] CALLS]"]
 
 # TEMPLATES: a well-formed call for each primitive whose argument contract is
 # checked before its capability -- the shapes of the corpus's own cap-denied
 # cases (cx-core-code conformance/stdlib/oidc.cxd, cx-platform-store live.cxd).
+# crypto-aead-encrypt reads four arguments (key, plaintext, aad, nonce), more
+# than the generated arities 0-3, and a call below a native's argument floor
+# answers CXER0100 before its capability check (cx-core-code#415).
 [?const TEMPLATES ([tpl p='oidc-begin' t="[$oidc:begin $oc {}]"],
                    [tpl p='oidc-complete' t="[$oidc:complete $oc [auth-request url='https://idp.example/authorize' state='s' nonce='n' code-verifier='v'] {code: 'x', state: 's'} $ca $now {}]"],
                    [tpl p='oidc-refresh' t="[$oidc:refresh $oc 'rt' $ca $now {}]"],
                    [tpl p='oidc-client-credentials' t="[$oidc:client-credentials $oc $ca $now {}]"],
+                   [tpl p='oidc-jwt-bearer' t="[$oidc:jwt-bearer $oc [ec-private-key crv='P-256' [d [$bytes:from-hex 'e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be']]] $now {}]"],
                    [tpl p='oidc-device-begin' t="[$oidc:device-begin $oc $ca $now {}]"],
                    [tpl p='oidc-device-poll' t="[$oidc:device-poll $oc [device-authorization device-code='d' interval=5] $ca $now {}]"],
                    [tpl p='oidc-discover' t="[$oidc:discover 'https://idp.example' {}]"],
@@ -883,7 +887,8 @@
                    [tpl p='live-observe' t="[$live-observe $lq {orders: $st} [head-set]]"],
                    [tpl p='live-changes-since' t="[$live-changes-since $lq {orders: $st} [head-set]]"],
                    [tpl p='live-materialize' t="[$live-materialize $st $lq {orders: $st} 'm']"],
-                   [tpl p='live-adapt-watch' t="[$live-adapt-watch 'mem://' 't' 's' '/nonexistent-cx-property-step/x' 'w']"])]
+                   [tpl p='live-adapt-watch' t="[$live-adapt-watch 'mem://' 't' 's' '/nonexistent-cx-property-step/x' 'w']"],
+                   [tpl p='crypto-aead-encrypt' t="[$crypto-aead-encrypt 'k' 'p' 'a' null]"])]
 
 # REACH-THROUGH-GRANT: a primitive whose every well-formed call takes a value
 # only a GRANTED call can produce -- it cannot be reached without a grant at
@@ -922,7 +927,24 @@
 [?const READ-MODES ("", "'r'")]
 [?const WRITE-MODES ("'w'", "'a'", "'x'")]
 
+# an io call whose first argument is an ADDRESS of a remote scheme charges net
+# for the address's host instead of read / write (security.md §2, cx-private
+# #2125): its want is the table's capability or net -- either names it. A
+# primitive charging read or write that reads its path through io (i18n
+# load-catalog, mime load-mime-types, test fixture-load: 'read-file <address>')
+# charges the same way.
+[?const REMOTE-SCHEMES ("'http://", "'https://", "'ftp://", "'ftps://", "'sftp://", "'s3://")]
+
+[?def remote-address scope=private pure [returns bool] ($args)
+  [?let [= $u [$string [?else [?for [in $x $args] [take 1] [yield $x]] ""]]]
+    [> [$count [?for [in $s $REMOTE-SCHEMES] [where [$strings:starts-with $u $s]] [yield 1]]] 0]]]
+
 [?def want-for scope=private pure [returns string] ($p::string $cap::string $args)
+  [?if [and [or [$strings:starts-with $p "io-"] [$member $cap ("read", "write")]] [$remote-address $args]]
+    [then [$concat [$want-for-local $p $cap $args] " net"]]
+    [else [$want-for-local $p $cap $args]]]]
+
+[?def want-for-local scope=private pure [returns string] ($p::string $cap::string $args)
   [?if [not [$member $p $DERIVED]] [then $cap]
     [else [?if [= $p "io-open"]
             [then [?let [= $mode [$string [?else [?for [in $m [?drop 1 $args]] [take 1] [yield $m]] ""]]]
@@ -1313,6 +1335,12 @@
         [= $io-row ([r n='io-open' a=2 w=$wx code='cx-err:CXER0271' msg='E_CAP_DENIED: (grant via --allow-read)'],)]
         [= $store-row ([r n='store-open' a=2 w=$ws code='cx-err:CXER0271' msg='E_CAP_DENIED: (grant via --allow-net)'],)]
         [= $derived-row ([r n='store-open' a=1 w='read write' code='cx-err:CXER0271' msg='E_CAP_DENIED: (grant via --allow-net)'],)]
+        [= $raddr ("'http://127.0.0.1:9/'",)] [= $wr [$want-for 'io-read-file' 'read' $raddr]]
+        [= $laddr ("'/p'",)] [= $wl [$want-for 'io-read-file' 'read' $laddr]]
+        [= $remote-row ([r n='io-read-file' a=1 w=$wr code='cx-err:CXER0271' msg='E_CAP_DENIED: net capability required for read-file http://127.0.0.1; none granted (grant via --allow-net)'],)]
+        [= $wm [$want-for 'mime-load-mime-types' 'read' $raddr]]
+        [= $remote-read-row ([r n='mime-load-mime-types' a=1 w=$wm code='cx-err:CXER0271' msg='E_CAP_DENIED: net capability required for read-file http://127.0.0.1; none granted (grant via --allow-net)'],)]
+        [= $local-net-row ([r n='io-read-file' a=1 w=$wl code='cx-err:CXER0271' msg='E_CAP_DENIED: (grant via --allow-net)'],)]
         [= $mebin [$env:executable-path]] [= $me [px bin=$mebin cwd='.']]
         [= $_a [$random:seed 7]] [= $g1 [$g-elem 3]] [= $_b [$random:seed 7]] [= $g2 [$g-elem 3]]
         [= $rows (
@@ -1333,6 +1361,9 @@
           [$st 'effects: io-open write mode named read' 'effect-point-names-another-flag effect-point-not-reached' [$judge-rows 'io-open' 'read' $io-row]],
           [$st 'effects: a file store named net' 'effect-point-names-another-flag effect-point-not-reached' [$judge-rows 'store-open' 'read' $store-row]],
           [$st 'effects: a derived capability misnamed' 'effect-point-names-another-flag effect-point-not-reached' [$judge-rows 'store-open' 'read' $derived-row]],
+          [$st 'effects: an io call on a remote address named net' '' [$judge-rows 'io-read-file' 'read' $remote-row]],
+          [$st 'effects: a read point on a remote address named net' '' [$judge-rows 'mime-load-mime-types' 'read' $remote-read-row]],
+          [$st 'effects: an io call on a path named net' 'effect-point-names-another-flag effect-point-not-reached' [$judge-rows 'io-read-file' 'read' $local-net-row]],
           [$st 'directives: a value not refused' 'directive-not-refused-with-flag' [$judge-directive $me [d name='st' cap='eval' kind='value' t='1']]],
           [$st 'directives: a load not refused' 'directive-not-refused-with-flag' [$judge-directive $me [d name='st' cap='read' kind='load' t='1']]],
           [$st 'directives: an answer without a grant' 'directive-answered-without-grant' [$judge-directive $me [d name='st' cap='net' kind='refused' t='1']]],

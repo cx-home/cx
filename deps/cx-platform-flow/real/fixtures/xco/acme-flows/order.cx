@@ -1,0 +1,4 @@
+[flow name="order-to-ship"
+  [args [order::string]]
+  [step name="reserve" [do 'shop/reserve' [order $args/order]]]
+  [step name="ship" by=:peer to=peer:did:web:127.0.0.1%3A@DPORT@ pivot=true [do 'ship/confirm' [order $args/order]]]]

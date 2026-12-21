@@ -1,0 +1,35 @@
+[; db-cdc/reconcile.cxd — RECONCILIATION: the warehouse compared with each SOURCE database, not with
+   itself. Lineage proves every landed row agrees with the change that recorded it; it cannot see a
+   change that was never captured. This compares the two copies, every cycle after `apply` (the
+   job's `reconcile` step) and on the operator's word (`cx job.cx reconcile`).
+
+   PER TABLE AND PARTITION. A partition is a RANGE OF THE PRIMARY KEY: the key's numeric part
+   (`sku-17` is 17; the source schemas pin every key to `^sku-[0-9]+$` and `^o-[0-9]+$`) divided by
+   `width=`, so partition 0 is `sku-0..sku-999`, partition 1 `sku-1000..sku-1999`, and so on.
+
+   PER PARTITION, ON EACH SIDE: the ROW COUNT and an ORDER-INDEPENDENT CHECKSUM — the sum, modulo
+   2^60, of every row's hash, a row's hash the first 60 bits of the SHA-256 of its captured
+   `columns=` (as the source serves them: text), in the order named here, joined by U+001F. A sum
+   does not depend on the order the rows are read in, and unlike a xor two equal rows do not
+   cancel.
+
+     the SOURCE   through the connector kit's kind=db gateway (sources.feature.cxd) `via=` names:
+                  `scan=` walks the table's LIVE rows (`deleted = 0`) by key, ten thousand a call,
+                  and `part=` reads one partition's live rows, every call of one table on ONE
+                  connection (a connector `session`, cx-platform-connector#39)
+     the STORE    the warehouse rows (the `<source>/<id>` aliases), TOMBSTONES EXCLUDED (`op=delete`)
+                  as the source excludes its deleted rows: a soft-deleted row is a tombstone on one
+                  side and `deleted = 1` on the other, and a hard-deleted one is a tombstone or
+                  still live here and absent there — neither is a live row on both sides
+
+   A partition DIFFERS when its counts or its checksums differ. For each one the DRIFT names both
+   counts and the first `first-keys=` keys whose rows differ (missing on a side, or another hash),
+   in key order — read by `part=` and from the partition's warehouse rows. The cycle's drift is
+   published on the fabric stream `cdc/drift`, once per result, where the `drift` mail sink
+   (mail.cxd) carries it; a cycle with none publishes nothing. Drift fails nothing: it is a
+   report, and the cycle ends as its other steps say. ]
+[reconcile width="1000" first-keys="3"
+  [table source="inventory" via="inventory" prefix="sku-" scan="reconcile-stock" part="reconcile-stock-part"
+         columns="id name qty updated_at deleted"]
+  [table source="orders" via="orders" prefix="o-" scan="reconcile-orders" part="reconcile-orders-part"
+         columns="id customer total status updated_at deleted"]]

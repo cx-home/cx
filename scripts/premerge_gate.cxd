@@ -1,0 +1,43 @@
+# scripts/premerge_gate.cxd — the pinned repositories make premerge-gate reads (cx-private#2154 S3).
+#
+# One row per deps/<repo> whose Makefile has a `check:` target: its own `make deps` + `make check`
+# under this tree's cx is what scripts/premerge_record.cx runs (PREMERGE_REFUSE=1: a red one exits 1,
+# named). A pinned repository with a check: target and no row here, or a row with no such repository,
+# is refused by scripts/check_premerge_gate_manifest.cx (make check-premerge-gate-manifest).
+#
+#   tier=gate   read beside the merge's gate (PREMERGE_TIER=gate: a red one stops the train)
+#   tier=after  too long for beside the gate on box-2 (over 600 s there on 2026-10-20); read on the
+#               landed build, and a red one reopens (DESIGN-2154 S2b), until a pre-lock wall says less
+#   seconds     the last premerge-<repo> wall box-2 recorded (vcx/target/verification_timings.cxd,
+#               2026-10-20), 0 = never recorded on box-2
+#   needs       what the box must carry beyond a built door (cut-checks-a's 458 read, 12-06)
+#   graded-by   what its check reads (the repository's own check: line)
+#
+# cx-platform-xsp read 712 s on 2026-10-20 and stays tier=gate here as DESIGN-2154 names it; the
+# pre-lock walls of S2b decide it.
+[premerge-gate doc='cx-private#2154'
+  [row repo=cx-binding-go         tier=gate  seconds=6   needs='go'                       graded-by='abi vectors']
+  [row repo=cx-binding-python     tier=gate  seconds=9   needs='python3'                  graded-by='abi vectors']
+  [row repo=cx-binding-rust       tier=gate  seconds=8   needs='cargo'                    graded-by='abi vectors']
+  [row repo=cx-binding-v          tier=after seconds=757 needs='fork V, libcx'            graded-by='lanes + examples']
+  [row repo=cx-core-code          tier=gate  seconds=45  needs=''                         graded-by='corpus (prof-042 per-item bound: cx-core-code#361)']
+  [row repo=cx-core-data          tier=gate  seconds=91  needs='ARROW_DIR'                graded-by='build, test-arrow, corpus']
+  [row repo=cx-decisions          tier=gate  seconds=36  needs=''                         graded-by='ledger index + tree']
+  [row repo=cx-platform-agent     tier=gate  seconds=9   needs=''                         graded-by='corpus + real']
+  [row repo=cx-platform-connector tier=gate  seconds=97  needs=''                         graded-by='corpus']
+  [row repo=cx-platform-db        tier=gate  seconds=39  needs='docker for the real tier'  graded-by='lint, corpus, real']
+  [row repo=cx-platform-fabric    tier=gate  seconds=9   needs=''                         graded-by='corpus']
+  [row repo=cx-platform-flow      tier=gate  seconds=242 needs=''                         graded-by='corpus (conformance/platform/flow.cxd, 230 cases)']
+  [row repo=cx-platform-identity  tier=gate  seconds=9   needs=''                         graded-by='corpus']
+  [row repo=cx-platform-mail      tier=gate  seconds=9   needs=''                         graded-by='corpus']
+  [row repo=cx-platform-net       tier=gate  seconds=6   needs=''                         graded-by='corpus']
+  [row repo=cx-platform-secrets   tier=gate  seconds=8   needs=''                         graded-by='corpus']
+  [row repo=cx-platform-shell     tier=gate  seconds=0   needs=''                         graded-by='corpus + real']
+  [row repo=cx-platform-sso       tier=gate  seconds=9   needs=''                         graded-by='corpus']
+  [row repo=cx-platform-store     tier=after seconds=768 needs='fork V for test-v'        graded-by='corpus, inspect, test-v']
+  [row repo=cx-platform-ux        tier=gate  seconds=28  needs=''                         graded-by='corpus']
+  [row repo=cx-platform-xap       tier=gate  seconds=29  needs=''                         graded-by='corpus + contract-revision']
+  [row repo=cx-platform-xsp       tier=gate  seconds=712 needs='fork V, sqlite3.h'        graded-by='corpus + build']
+  [row repo=cx-registry           tier=gate  seconds=8   needs=''                         graded-by='publish-replay, resign-read']
+  [row repo=cx-tooling            tier=gate  seconds=9   needs=''                         graded-by='syntax sync + hygiene']
+]

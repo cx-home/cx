@@ -1,0 +1,597 @@
+[test-suite name=pdf ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/pdf (spec/03-approved/stdlib/pdf.md;
+cx-private#1833, split from #1813 §10, gap-042, cx-home/cx-examples#42 — RULED: STREAM-1).
+
+   Text extraction from a PDF byte string, pure: the reader scans the file's
+   indirect objects (a later definition wins), reads object streams, walks the
+   page tree, decodes Flate / LZW / ASCIIHex / ASCII85 / RunLength content and
+   reads the text-showing operators through each font's /ToUnicode CMap or its
+   encoding. An input that is not a PDF refuses CXER7200, an encrypted one
+   CXER7201, a filter the reader does not decode CXER7202, an operand that is
+   not bytes or a string CXER0100. Each program imports the bundled module via
+   [?lib 'cx-stdlib/pdf']; the fn-doc examples of stdlib/pdf.cx are rows here
+   verbatim (guide-check's example backing).
+#]]
+
+ [case id=pdf-001-gap-042-pdf-text level=core
+  [tags pdf text gap-042 issue-1813 issue-1833]
+  [title [#letter #1813 §10 (gap-042-pdf-text): the text of a one-page PDF is extracted#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf' as=pdf]
+[$pdf:text """%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 200 50] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >> endobj
+4 0 obj << /Length 39 >> stream
+BT /F1 12 Tf 10 20 Td (Hello PDF) Tj ET
+endstream endobj
+5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj
+xref
+0 6
+0000000000 65535 f 
+0000000009 00000 n 
+0000000058 00000 n 
+0000000115 00000 n 
+0000000240 00000 n 
+0000000329 00000 n 
+trailer << /Size 6 /Root 1 0 R >>
+startxref
+399
+%%EOF"""]
+#]]
+  [out-text [#
+'Hello PDF'
+#]]
+ ]
+ [case id=pdf-002-pages-in-tree-order level=core
+  [tags pdf pages page-count issue-1833]
+  [title [#pages answers each page's text in page-tree order; page-count the leaves#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[?let [= $d '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >> endobj 3 0 obj << /Type /Page /Contents 4 0 R >> endobj 4 0 obj << >> stream BT (first page) Tj ET endstream endobj 5 0 obj << /Type /Pages /Kids [6 0 R] /Count 1 >> endobj 6 0 obj << /Type /Page /Contents 7 0 R >> endobj 7 0 obj << >> stream BT (second page) Tj ET endstream endobj  trailer << /Root 1 0 R  >>']
+  ([$pdf:page-count $d], [$pdf:pages $d], [$pdf:text $d])]
+#]]
+  [out-text [#
+(2, ('first page', 'second page'), 'first page\nsecond page')
+#]]
+ ]
+ [case id=pdf-003-flate-content level=core
+  [tags pdf flate filter issue-1833]
+  [title [#a /FlateDecode content stream inflates (a raw deflate body and a zlib-wrapped one)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[?lib 'cx-stdlib/bytes' as=b]
+[?let [= $z [$b:deflate-raw [$b:from-string-utf8 'BT (packed text) Tj ET']]]
+      [= $d [$b:concat ([$b:from-string-utf8 '%PDF-1.5 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Contents 4 0 R >> endobj 4 0 obj << /Filter /FlateDecode >> stream\n'], $z, [$b:from-string-utf8 '\nendstream endobj trailer << /Root 1 0 R >>'])]]
+  [$pdf:text $d]]
+#]]
+  [out-text [#
+'packed text'
+#]]
+ ]
+ [case id=pdf-004-ascii-filters level=core
+  [tags pdf asciihex ascii85 filter issue-1833]
+  [title [#an /ASCIIHexDecode and an /ASCII85Decode content stream decode#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+([$pdf:text '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Contents 4 0 R >> endobj 4 0 obj << /Filter /ASCIIHexDecode >> stream 425420286865782920546a204554> endstream endobj  trailer << /Root 1 0 R  >>'],
+ [$pdf:text '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Contents 4 0 R >> endobj 4 0 obj << /Filter /ASCII85Decode >> stream E?ISI+=Lf8B4uC4+D,>2ALSa$C*5rE~> endstream endobj  trailer << /Root 1 0 R  >>'])
+#]]
+  [out-text [#
+(hex, 'eighty five')
+#]]
+ ]
+ [case id=pdf-005-tounicode-two-byte level=core
+  [tags pdf tounicode cmap type0 issue-1833]
+  [title [#a composite font's two-byte codes read through its /ToUnicode CMap (bfchar and bfrange)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:text '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj 4 0 obj << >> stream BT /F1 10 Tf <000100020003> Tj ET endstream endobj 5 0 obj << /Type /Font /Subtype /Type0 /BaseFont /X /Encoding /Identity-H /ToUnicode 6 0 R >> endobj 6 0 obj << >> stream begincmap 1 begincodespacerange <0000> <FFFF> endcodespacerange 1 beginbfchar <0001> <00E9> endbfchar 1 beginbfrange <0002> <0003> <0061> endbfrange endcmap endstream endobj  trailer << /Root 1 0 R  >>']
+#]]
+  [out-text [#
+'éab'
+#]]
+ ]
+ [case id=pdf-006-differences-and-winansi level=core
+  [tags pdf encoding differences winansi issue-1833]
+  [title [#a simple font's /Differences glyph names and its /WinAnsiEncoding base#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:text '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Resources << /Font << /F1 5 0 R >> >> /Contents 4 0 R >> endobj 4 0 obj << >> stream BT /F1 10 Tf (\\001caf\\351 \\226 x) Tj ET endstream endobj 5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Times-Roman /Encoding << /BaseEncoding /WinAnsiEncoding /Differences [1 /fi] >> >> endobj  trailer << /Root 1 0 R  >>']
+#]]
+  [out-text [#
+'ficafé – x'
+#]]
+ ]
+ [case id=pdf-007-lines-and-gaps level=core
+  [tags pdf layout td tj newline space issue-1833]
+  [title [#a move to a new line breaks the line; a wide TJ gap and a horizontal move are one space#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:text '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Contents 4 0 R >> endobj 4 0 obj << >> stream BT 10 700 Td [(two) -300 (words)] TJ 0 -14 Td (next) Tj 40 0 Td (line) Tj T* (third) Tj ET endstream endobj  trailer << /Root 1 0 R  >>']
+#]]
+  [out-text [#
+'two words\nnext line\nthird'
+#]]
+ ]
+ [case id=pdf-008-encrypted-refused level=core
+  [tags pdf encrypt refusal CXER7201 issue-1833]
+  [title [#an encrypted document is refused CXER7201, never read as plaintext#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:text '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page >> endobj  trailer << /Root 1 0 R /Encrypt 9 0 R >>']
+#]]
+  [out-err [#
+cx-err:CXER7201
+#]]
+ ]
+ [case id=pdf-009-not-a-pdf-refused level=core
+  [tags pdf malformed refusal CXER7200 issue-1833]
+  [title [#an input with no %PDF- header, and one with no page, are refused CXER7200#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+([$pdf:text 'hello']@code, [$pdf:page-count '%PDF-1.4 1 0 obj << /Type /Catalog >> endobj trailer << /Root 1 0 R >>']@code)
+#]]
+  [out-text [#
+('cx-err:CXER7200', 'cx-err:CXER7200')
+#]]
+ ]
+ [case id=pdf-010-unsupported-filter-refused level=core
+  [tags pdf filter refusal CXER7202 issue-1833]
+  [title [#a content stream under a filter the reader does not decode is refused CXER7202, naming the filter#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[?let [= $e [$pdf:text '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Contents 4 0 R >> endobj 4 0 obj << /Filter /JBIG2Decode >> stream xx endstream endobj  trailer << /Root 1 0 R  >>']]
+  ($e@code, [$contains $e@message 'JBIG2Decode'])]
+#]]
+  [out-text [#
+('cx-err:CXER7202', true)
+#]]
+ ]
+ [case id=pdf-011-info-text-strings level=core
+  [tags pdf info utf16 issue-1833]
+  [title [#info reads the information dictionary: a UTF-16BE text string behind its mark, a PDFDocEncoding one#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:info '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page >> endobj 7 0 obj << /Title <FEFF0043006100660065> /Author (Ann) >> endobj  trailer << /Root 1 0 R /Info 7 0 R >>']
+#]]
+  [out-text [#
+{Title: Cafe, Author: Ann}
+#]]
+ ]
+ [case id=pdf-012-operand-kind level=core
+  [tags pdf operand refusal CXER0100 issue-1833]
+  [title [#an operand that is not bytes or a string is the operand-kind fault#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:text 5]@code
+#]]
+  [out-text [#
+'cx-err:CXER0100'
+#]]
+ ]
+ [case id=pdf-013-a-later-definition-wins level=core
+  [tags pdf incremental update issue-1833]
+  [title [#an object defined twice reads as its later definition (an incremental update), whatever the stale xref says#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:text '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Contents 4 0 R >> endobj 4 0 obj << >> stream BT (old) Tj ET endstream endobj 4 0 obj << >> stream BT (new) Tj ET endstream endobj  trailer << /Root 1 0 R  >>']
+#]]
+  [out-text [#
+new
+#]]
+ ]
+ [case id=pdf-014-object-stream level=core
+  [tags pdf objstm issue-1833]
+  [title [#objects held in an object stream (/Type /ObjStm) are read#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:text '%PDF-1.5 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 9 0 obj << /Type /ObjStm /N 2 /First 9 >> stream 2 0 3 42 << /Type /Pages /Kids [3 0 R] /Count 1 >> << /Type /Page /Contents 4 0 R >> endstream endobj 4 0 obj << >> stream BT (from a stream) Tj ET endstream endobj trailer << /Root 1 0 R >>']
+#]]
+  [out-text [#
+'from a stream'
+#]]
+ ]
+ [case id=pdf-doc-text level=core
+  [tags pdf fn-doc issue-1833]
+  [title [#the fn-doc example of pdf:text#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:text '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj 4 0 obj << >> stream BT (Hi) Tj ET endstream endobj trailer << /Root 1 0 R >>']
+#]]
+  [out-text [#
+Hi
+#]]
+ ]
+ [case id=pdf-doc-pages level=core
+  [tags pdf fn-doc issue-1833]
+  [title [#the fn-doc example of pdf:pages#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$count [$pdf:pages '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >> endobj 3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj 4 0 obj << >> stream BT (one) Tj ET endstream endobj 5 0 obj << /Type /Page /Parent 2 0 R /Contents 6 0 R >> endobj 6 0 obj << >> stream BT (two) Tj ET endstream endobj trailer << /Root 1 0 R >>']]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+ [case id=pdf-doc-page-count level=core
+  [tags pdf fn-doc issue-1833]
+  [title [#the fn-doc example of pdf:page-count#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:page-count '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Parent 2 0 R >> endobj trailer << /Root 1 0 R >>']
+#]]
+  [out-text [#
+1
+#]]
+ ]
+ [case id=pdf-doc-info level=core
+  [tags pdf fn-doc issue-1833]
+  [title [#the fn-doc example of pdf:info#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:info '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Parent 2 0 R >> endobj 7 0 obj << /Title (Report) >> endobj trailer << /Root 1 0 R /Info 7 0 R >>']/Title
+#]]
+  [out-text [#
+Report
+#]]
+ ]
+ [case id=pdf-core84-dropped-content-refuses level=core
+  [tags pdf layout write refusal cx-core-code-84 STREAM-1]
+  [title [#cx-core-code#84: content a layout cannot place refuses CXER7203, never dropped — loose values in [doc], text in [hr] / [page-break], an element inside [text], stray text beside [page]#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf' as=pdf]
+([$pdf:layout [doc [p "a"] 42 :atom "lost words"]]@code, [$pdf:layout [doc [hr "text in rule"]]]@code, [$pdf:layout [doc [page-break "x"]]]@code, [$pdf:write [pdf-layout [page [text x=72 y=700 [b "x"]]]]]@code, [$pdf:write [pdf-layout "stray" [page [text x=72 y=700 "x"]]]]@code, [$pdf:text [$pdf:write [$pdf:layout [doc [p "kept"] [hr] [page-break]]]]])
+#]]
+  [out-text [#
+('cx-err:CXER7203', 'cx-err:CXER7203', 'cx-err:CXER7203', 'cx-err:CXER7203', 'cx-err:CXER7203', kept)
+#]]
+ ]
+
+ [case id=pdf-write-001-round-trip level=core
+  [tags pdf write layout issue-748]
+  [title [#pdf.md 7.2: write renders a layout as a PDF the reader reads back — the text run, escapes included#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:text [$pdf:write [pdf-layout [page width=200 height=100 [text x=10 y=50 font=helvetica size=12 "Hi (there)"] [line x1=10 y1=40 x2=190 y2=40 width=0.5] [rect x=10 y=10 w=50 h=20 fill=true gray=0.9]]]]]
+#]]
+  [out-text [#
+'Hi (there)'
+#]]
+ ]
+ [case id=pdf-write-002-deterministic level=core
+  [tags pdf write layout issue-748]
+  [title [#pdf.md 7.3: the same layout yields the same bytes — no dates, no random /ID — pinned by its sha256#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[?lib 'cx-stdlib/hash']
+[?let [= $a [$pdf:write [pdf-layout [page width=200 height=100 [text x=10 y=50 font=helvetica size=12 "Hi (there)"] [line x1=10 y1=40 x2=190 y2=40 width=0.5] [rect x=10 y=10 w=50 h=20 fill=true gray=0.9]]]]] [= $b [$pdf:write [pdf-layout [page width=200 height=100 [text x=10 y=50 font=helvetica size=12 "Hi (there)"] [line x1=10 y1=40 x2=190 y2=40 width=0.5] [rect x=10 y=10 w=50 h=20 fill=true gray=0.9]]]]] ([= $a $b], [$hash:sha256 $a])]
+#]]
+  [out-text [#
+(true, 0x926dcba559897250139999bad4c0201b2172cdb4f304454adb64e0827ca2385c::bytes)
+#]]
+ ]
+ [case id=pdf-write-003-info level=core
+  [tags pdf write layout issue-748]
+  [title [#pdf.md 7.2: an [info] becomes the document information dictionary (Title, Author, Producer)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:info [$pdf:write [pdf-layout [info title="Q3 report" author=Acme] [page [text x=72 y=770 "x"]]]]]
+#]]
+  [out-text [#
+{Title: 'Q3 report', Author: Acme, Producer: cx-stdlib/pdf}
+#]]
+ ]
+ [case id=pdf-layout-001-wraps-and-paginates level=core
+  [tags pdf write layout issue-748]
+  [title [#pdf.md 7.1: layout wraps a paragraph by the font metrics, breaks pages, and answers a CX value#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[?let [= $l [$pdf:layout [doc [h1 "Title"] [p "This paragraph is long enough that it has to wrap across more than one line on an A4 page with the default margins."] [page-break] [p "Two."]]]]
+  ([$count $l/page], [$count $l/page[1]/text], [$string $l/page[1]/text[1]@font])]
+#]]
+  [out-text [#
+(2, 3, helvetica-bold)
+#]]
+ ]
+ [case id=pdf-layout-002-round-trip level=core
+  [tags pdf write layout issue-748]
+  [title [#pdf.md 7.1-7.2: layout then write reads back as the document text, line by line#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:text [$pdf:write [$pdf:layout [doc [h2 "Lines"] [p "2 x widget = 20"] [hr] [p "Total 20"]]]]]
+#]]
+  [out-text [#
+'Lines\n2 x widget = 20\nTotal 20'
+#]]
+ ]
+ [case id=pdf-text-width-001 level=core
+  [tags pdf write layout issue-748]
+  [title [#pdf.md 7.4: a run width by the standard metrics (Helvetica: H722 e556 l222 l222 o556)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:text-width "Hello" "helvetica" 12]
+#]]
+  [out-text [#
+27.34
+#]]
+ ]
+ [case id=pdf-write-refuse-font level=core
+  [tags pdf write layout issue-748]
+  [title [#pdf.md 7.5: a font outside the standard twelve refuses CXER7203#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:write [pdf-layout [page [text x=1 y=1 font=comic-sans "x"]]]]
+#]]
+  [out-err [#
+cx-err:CXER7203
+#]]
+ ]
+ [case id=pdf-write-refuse-unencodable level=core
+  [tags pdf write layout issue-748]
+  [title [#pdf.md 7.5: a character outside printable ASCII refuses CXER7204, never a wrong glyph#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:write [pdf-layout [page [text x=1 y=1 "caf\u00e9"]]]]
+#]]
+  [out-err [#
+cx-err:CXER7204
+#]]
+ ]
+ [case id=pdf-layout-refuse-inline level=core
+  [tags pdf write layout issue-748]
+  [title [#pdf.md 7.5: inline markup inside a paragraph is not laid out — refused, never flattened#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:layout [doc [p "a " [b "bold"]]]]
+#]]
+  [out-err [#
+cx-err:CXER7203
+#]]
+ ]
+ [case id=pdf-layout-refuse-element level=core
+  [tags pdf write layout issue-748]
+  [title [#pdf.md 7.5: an element layout does not know refuses by name#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[$pdf:layout [doc [table]]]
+#]]
+  [out-err [#
+cx-err:CXER7203
+#]]
+ ]
+ [case id=pdf-page-tree-too-deep-refuses level=core
+  [tags pdf pages depth issue-1851]
+  [title [#cx-private#1851 (pdf.md 2 Pages, 5): a page tree nesting deeper than 64 levels refuses CXER7200 — never a partial page list that drops the leaves below the bound#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[?let [= $d """%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R 10 0 R] /Count 2 >> endobj
+3 0 obj << /Type /Page /Contents 4 0 R >> endobj
+4 0 obj << >> stream
+BT (shallow) Tj ET
+endstream endobj
+10 0 obj << /Type /Pages /Kids [11 0 R] /Count 1 >> endobj
+11 0 obj << /Type /Pages /Kids [12 0 R] /Count 1 >> endobj
+12 0 obj << /Type /Pages /Kids [13 0 R] /Count 1 >> endobj
+13 0 obj << /Type /Pages /Kids [14 0 R] /Count 1 >> endobj
+14 0 obj << /Type /Pages /Kids [15 0 R] /Count 1 >> endobj
+15 0 obj << /Type /Pages /Kids [16 0 R] /Count 1 >> endobj
+16 0 obj << /Type /Pages /Kids [17 0 R] /Count 1 >> endobj
+17 0 obj << /Type /Pages /Kids [18 0 R] /Count 1 >> endobj
+18 0 obj << /Type /Pages /Kids [19 0 R] /Count 1 >> endobj
+19 0 obj << /Type /Pages /Kids [20 0 R] /Count 1 >> endobj
+20 0 obj << /Type /Pages /Kids [21 0 R] /Count 1 >> endobj
+21 0 obj << /Type /Pages /Kids [22 0 R] /Count 1 >> endobj
+22 0 obj << /Type /Pages /Kids [23 0 R] /Count 1 >> endobj
+23 0 obj << /Type /Pages /Kids [24 0 R] /Count 1 >> endobj
+24 0 obj << /Type /Pages /Kids [25 0 R] /Count 1 >> endobj
+25 0 obj << /Type /Pages /Kids [26 0 R] /Count 1 >> endobj
+26 0 obj << /Type /Pages /Kids [27 0 R] /Count 1 >> endobj
+27 0 obj << /Type /Pages /Kids [28 0 R] /Count 1 >> endobj
+28 0 obj << /Type /Pages /Kids [29 0 R] /Count 1 >> endobj
+29 0 obj << /Type /Pages /Kids [30 0 R] /Count 1 >> endobj
+30 0 obj << /Type /Pages /Kids [31 0 R] /Count 1 >> endobj
+31 0 obj << /Type /Pages /Kids [32 0 R] /Count 1 >> endobj
+32 0 obj << /Type /Pages /Kids [33 0 R] /Count 1 >> endobj
+33 0 obj << /Type /Pages /Kids [34 0 R] /Count 1 >> endobj
+34 0 obj << /Type /Pages /Kids [35 0 R] /Count 1 >> endobj
+35 0 obj << /Type /Pages /Kids [36 0 R] /Count 1 >> endobj
+36 0 obj << /Type /Pages /Kids [37 0 R] /Count 1 >> endobj
+37 0 obj << /Type /Pages /Kids [38 0 R] /Count 1 >> endobj
+38 0 obj << /Type /Pages /Kids [39 0 R] /Count 1 >> endobj
+39 0 obj << /Type /Pages /Kids [40 0 R] /Count 1 >> endobj
+40 0 obj << /Type /Pages /Kids [41 0 R] /Count 1 >> endobj
+41 0 obj << /Type /Pages /Kids [42 0 R] /Count 1 >> endobj
+42 0 obj << /Type /Pages /Kids [43 0 R] /Count 1 >> endobj
+43 0 obj << /Type /Pages /Kids [44 0 R] /Count 1 >> endobj
+44 0 obj << /Type /Pages /Kids [45 0 R] /Count 1 >> endobj
+45 0 obj << /Type /Pages /Kids [46 0 R] /Count 1 >> endobj
+46 0 obj << /Type /Pages /Kids [47 0 R] /Count 1 >> endobj
+47 0 obj << /Type /Pages /Kids [48 0 R] /Count 1 >> endobj
+48 0 obj << /Type /Pages /Kids [49 0 R] /Count 1 >> endobj
+49 0 obj << /Type /Pages /Kids [50 0 R] /Count 1 >> endobj
+50 0 obj << /Type /Pages /Kids [51 0 R] /Count 1 >> endobj
+51 0 obj << /Type /Pages /Kids [52 0 R] /Count 1 >> endobj
+52 0 obj << /Type /Pages /Kids [53 0 R] /Count 1 >> endobj
+53 0 obj << /Type /Pages /Kids [54 0 R] /Count 1 >> endobj
+54 0 obj << /Type /Pages /Kids [55 0 R] /Count 1 >> endobj
+55 0 obj << /Type /Pages /Kids [56 0 R] /Count 1 >> endobj
+56 0 obj << /Type /Pages /Kids [57 0 R] /Count 1 >> endobj
+57 0 obj << /Type /Pages /Kids [58 0 R] /Count 1 >> endobj
+58 0 obj << /Type /Pages /Kids [59 0 R] /Count 1 >> endobj
+59 0 obj << /Type /Pages /Kids [60 0 R] /Count 1 >> endobj
+60 0 obj << /Type /Pages /Kids [61 0 R] /Count 1 >> endobj
+61 0 obj << /Type /Pages /Kids [62 0 R] /Count 1 >> endobj
+62 0 obj << /Type /Pages /Kids [63 0 R] /Count 1 >> endobj
+63 0 obj << /Type /Pages /Kids [64 0 R] /Count 1 >> endobj
+64 0 obj << /Type /Pages /Kids [65 0 R] /Count 1 >> endobj
+65 0 obj << /Type /Pages /Kids [66 0 R] /Count 1 >> endobj
+66 0 obj << /Type /Pages /Kids [67 0 R] /Count 1 >> endobj
+67 0 obj << /Type /Pages /Kids [68 0 R] /Count 1 >> endobj
+68 0 obj << /Type /Pages /Kids [69 0 R] /Count 1 >> endobj
+69 0 obj << /Type /Pages /Kids [70 0 R] /Count 1 >> endobj
+70 0 obj << /Type /Pages /Kids [71 0 R] /Count 1 >> endobj
+71 0 obj << /Type /Pages /Kids [72 0 R] /Count 1 >> endobj
+72 0 obj << /Type /Pages /Kids [73 0 R] /Count 1 >> endobj
+73 0 obj << /Type /Pages /Kids [74 0 R] /Count 1 >> endobj
+74 0 obj << /Type /Pages /Kids [75 0 R] /Count 1 >> endobj
+75 0 obj << /Type /Pages /Kids [76 0 R] /Count 1 >> endobj
+76 0 obj << /Type /Pages /Kids [77 0 R] /Count 1 >> endobj
+77 0 obj << /Type /Pages /Kids [78 0 R] /Count 1 >> endobj
+78 0 obj << /Type /Pages /Kids [79 0 R] /Count 1 >> endobj
+79 0 obj << /Type /Pages /Kids [80 0 R] /Count 1 >> endobj
+80 0 obj << /Type /Page /Contents 81 0 R >> endobj
+81 0 obj << >> stream
+BT (deep) Tj ET
+endstream endobj
+trailer << /Root 1 0 R >>
+%%EOF"""]
+ [$pdf:page-count $d]]
+#]]
+  [out-err [#
+cx-err:CXER7200
+#]]
+ ]
+ [case id=pdf-page-tree-deep-within-bound level=core
+  [tags pdf pages depth issue-1851]
+  [title [#cx-private#1851: a page tree within the 64-level bound answers every leaf in tree order — two pages, one 40 levels down#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[?let [= $d """%PDF-1.4
+1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+2 0 obj << /Type /Pages /Kids [3 0 R 10 0 R] /Count 2 >> endobj
+3 0 obj << /Type /Page /Contents 4 0 R >> endobj
+4 0 obj << >> stream
+BT (shallow) Tj ET
+endstream endobj
+10 0 obj << /Type /Pages /Kids [11 0 R] /Count 1 >> endobj
+11 0 obj << /Type /Pages /Kids [12 0 R] /Count 1 >> endobj
+12 0 obj << /Type /Pages /Kids [13 0 R] /Count 1 >> endobj
+13 0 obj << /Type /Pages /Kids [14 0 R] /Count 1 >> endobj
+14 0 obj << /Type /Pages /Kids [15 0 R] /Count 1 >> endobj
+15 0 obj << /Type /Pages /Kids [16 0 R] /Count 1 >> endobj
+16 0 obj << /Type /Pages /Kids [17 0 R] /Count 1 >> endobj
+17 0 obj << /Type /Pages /Kids [18 0 R] /Count 1 >> endobj
+18 0 obj << /Type /Pages /Kids [19 0 R] /Count 1 >> endobj
+19 0 obj << /Type /Pages /Kids [20 0 R] /Count 1 >> endobj
+20 0 obj << /Type /Pages /Kids [21 0 R] /Count 1 >> endobj
+21 0 obj << /Type /Pages /Kids [22 0 R] /Count 1 >> endobj
+22 0 obj << /Type /Pages /Kids [23 0 R] /Count 1 >> endobj
+23 0 obj << /Type /Pages /Kids [24 0 R] /Count 1 >> endobj
+24 0 obj << /Type /Pages /Kids [25 0 R] /Count 1 >> endobj
+25 0 obj << /Type /Pages /Kids [26 0 R] /Count 1 >> endobj
+26 0 obj << /Type /Pages /Kids [27 0 R] /Count 1 >> endobj
+27 0 obj << /Type /Pages /Kids [28 0 R] /Count 1 >> endobj
+28 0 obj << /Type /Pages /Kids [29 0 R] /Count 1 >> endobj
+29 0 obj << /Type /Pages /Kids [30 0 R] /Count 1 >> endobj
+30 0 obj << /Type /Pages /Kids [31 0 R] /Count 1 >> endobj
+31 0 obj << /Type /Pages /Kids [32 0 R] /Count 1 >> endobj
+32 0 obj << /Type /Pages /Kids [33 0 R] /Count 1 >> endobj
+33 0 obj << /Type /Pages /Kids [34 0 R] /Count 1 >> endobj
+34 0 obj << /Type /Pages /Kids [35 0 R] /Count 1 >> endobj
+35 0 obj << /Type /Pages /Kids [36 0 R] /Count 1 >> endobj
+36 0 obj << /Type /Pages /Kids [37 0 R] /Count 1 >> endobj
+37 0 obj << /Type /Pages /Kids [38 0 R] /Count 1 >> endobj
+38 0 obj << /Type /Pages /Kids [39 0 R] /Count 1 >> endobj
+39 0 obj << /Type /Pages /Kids [40 0 R] /Count 1 >> endobj
+40 0 obj << /Type /Pages /Kids [41 0 R] /Count 1 >> endobj
+41 0 obj << /Type /Pages /Kids [42 0 R] /Count 1 >> endobj
+42 0 obj << /Type /Pages /Kids [43 0 R] /Count 1 >> endobj
+43 0 obj << /Type /Pages /Kids [44 0 R] /Count 1 >> endobj
+44 0 obj << /Type /Pages /Kids [45 0 R] /Count 1 >> endobj
+45 0 obj << /Type /Pages /Kids [46 0 R] /Count 1 >> endobj
+46 0 obj << /Type /Pages /Kids [47 0 R] /Count 1 >> endobj
+47 0 obj << /Type /Pages /Kids [48 0 R] /Count 1 >> endobj
+48 0 obj << /Type /Pages /Kids [49 0 R] /Count 1 >> endobj
+49 0 obj << /Type /Pages /Kids [50 0 R] /Count 1 >> endobj
+50 0 obj << /Type /Page /Contents 51 0 R >> endobj
+51 0 obj << >> stream
+BT (deep) Tj ET
+endstream endobj
+trailer << /Root 1 0 R >>
+%%EOF"""]
+ ([$pdf:page-count $d], [$pdf:pages $d])]
+#]]
+  [out-text [#
+(2, (shallow, deep))
+#]]
+ ]
+ [case id=pdf-objstm-unsupported-filter-refuses level=core
+  [tags pdf objstm filter issue-1850]
+  [title [#cx-private#1850 (pdf.md 2 Streams, 5): an object stream holding the catalog and pages under a filter the reader does not decode refuses CXER7202 — not the generic no-page-tree CXER7200#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[?let [= $d """%PDF-1.5
+9 0 obj << /Type /ObjStm /N 3 /First 14 /Filter /JBIG2Decode >> stream
+1 0 2 34 3 76 << /Type /Catalog /Pages 2 0 R >> << /Type /Pages /Kids [3 0 R] /Count 1 >> << /Type /Page /Contents 4 0 R >> 
+endstream endobj
+4 0 obj << >> stream
+BT (in objstm) Tj ET
+endstream endobj
+trailer << /Root 1 0 R >>
+%%EOF"""]
+ [$pdf:text $d]]
+#]]
+  [out-err [#
+cx-err:CXER7202
+#]]
+ ]
+ [case id=pdf-objstm-unfiltered-reads level=core
+  [tags pdf objstm issue-1850]
+  [title [#cx-private#1850: the same object stream with no /Filter is read — the pages are there#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/pdf']
+[?let [= $d """%PDF-1.5
+9 0 obj << /Type /ObjStm /N 3 /First 14 >> stream
+1 0 2 34 3 76 << /Type /Catalog /Pages 2 0 R >> << /Type /Pages /Kids [3 0 R] /Count 1 >> << /Type /Page /Contents 4 0 R >> 
+endstream endobj
+4 0 obj << >> stream
+BT (in objstm) Tj ET
+endstream endobj
+trailer << /Root 1 0 R >>
+%%EOF"""]
+ [$pdf:text $d]]
+#]]
+  [out-text [#
+'in objstm'
+#]]
+ ]
+]

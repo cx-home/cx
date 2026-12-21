@@ -1,0 +1,8 @@
+Usage: cx store-operator
+
+Runs the cx store operator inside a Kubernetes cluster: every
+CX_OPERATOR_INTERVAL_MS it reads the CxStoreCluster named by CX_STORE_RELEASE
+(in POD_NAMESPACE), its StatefulSet and Pods and each node's store status, and
+takes the next step (join, drain, restart, decommission, rereplicate,
+rotate-cert), one node out of service at a time. The Helm chart's operator
+Deployment runs it (tooling/cxstore/chart).

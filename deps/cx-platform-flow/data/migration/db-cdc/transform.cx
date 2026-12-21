@@ -1,0 +1,84 @@
+[; db-cdc/transform.cx — THE TRANSFORM: the deltas one capture appended, to change events, pure.
+
+   A delta is a row the source served, as the capture recorded it: its fields (every value text),
+   its version address, and the JOURNAL ENTRY that recorded it (`change=`, the entry's hash on the
+   source's delta stream). `to-events` types the row (integers and amounts as numbers), checks it
+   with cx:validate against the source's schema (IN: schemas/<source>.cxs, the row as [stock …] or
+   [order …]), makes each valid one a change event STAMPED with the change schema's address, and
+   checks the event against that schema (OUT: schemas/change.cxs, the event as the [change …] entry
+   the stream carries):
+
+     {schema, source, id, op, version, change, record}
+
+   The two schemas are the ones etl.cxd's [transform in= out=] name by content address; `schema`
+   is out='s, so every event the load step publishes carries the stamp the declared stream checks
+   (fabric.md §9.3). `op` is `delete` for a tombstoned row (`deleted = 1`), else the capture's own
+   `create` or `change`. `change` is carried through untouched: it is the LINEAGE every landed
+   row keeps.
+
+   A HARD delete is seen only by a log-based capture (`[capture mode=log]`): its delta is
+   `op=delete` and carries no record (sync.md §3.1.1 — the row is gone), only its identity. It
+   becomes `{op: delete, id: <identity>, record: {}}` with no IN check (there is no row to check),
+   its `version` the instant the capture observed it (a deleted row has no stamp of its own),
+   and is checked OUT like every event. ]
+
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+
+[?def numeric-fields ()
+  [todo about=numeric-fields why="what `numeric-fields` answers in the reference app" like=db-cdc]]
+
+[?def number-or-text ($k $s)
+  [todo about=number-or-text why="what `number-or-text` answers in the reference app" like=db-cdc]]
+
+[?def typed ($record)
+  [todo about=typed why="what `typed` answers in the reference app" like=db-cdc]]
+
+[; a .cxs schema's address: its schema.md §13.1 content address, the one cx:schema-compat reports
+   and the one fabric stamps and checks ]
+[?def schema-address scope=public pure [returns string] ($text)
+  [todo about=schema-address why="a .cxs schema's address: its schema.md §13.1 content address, the one cx:schema-compat reports and the one fabric stamps and checks" like=db-cdc]]
+
+[; the element type a source's rows are: inventory -> stock, orders -> order ]
+[?def kind-of ($source)
+  [todo about=kind-of why="the element type a source's rows are: inventory -> stock, orders -> order" like=db-cdc]]
+
+[; a map as the element the schemas declare: [KIND field=value …], fields in key order, each value
+   written as its own literal and read back ]
+[?def as-element ($kind $record)
+  [todo about=as-element why="a map as the element the schemas declare: KIND field=value …, fields in key order, each value written as its own literal and read back" like=db-cdc]]
+
+[; an event as the stream's entry: the record as its JSON text ]
+[?def event-element ($ev)
+  [todo about=event-element why="an event as the stream's entry: the record as its JSON text" like=db-cdc]]
+
+[?def reasons-of ($violations)
+  [todo about=reasons-of why="what `reasons-of` answers in the reference app" like=db-cdc]]
+
+[; the event carries the row AS THE SOURCE SERVED IT (text): the typed one is what was checked ]
+[?def event-of ($stamp $source $d $rec)
+  [todo about=event-of why="the event carries the row AS THE SOURCE SERVED IT (text): the typed one is what was checked" like=db-cdc]]
+
+[?def reject-of ($source $d $rec $reasons)
+  [todo about=reject-of why="what `reject-of` answers in the reference app" like=db-cdc]]
+
+[; a hard delete: a delete delta with no record (only a log-based capture sees one) ]
+[?def hard-delete ($d)
+  [todo about=hard-delete why="a hard delete: a delete delta with no record (only a log-based capture sees one)" like=db-cdc]]
+
+[?def hard-delete-event ($stamp $source $d)
+  [todo about=hard-delete-event why="what `hard-delete-event` answers in the reference app" like=db-cdc]]
+
+[; the violations of an event against OUT ]
+[?def out-violations ($ev $out)
+  [todo about=out-violations why="the violations of an event against OUT" like=db-cdc]]
+
+[; one delta: [ok event] when the row passes IN and its event passes OUT, else [bad reject] ]
+[?def checked ($src $d $in $out $stamp)
+  [todo about=checked why="one delta: ok event when the row passes IN and its event passes OUT, else bad reject" like=db-cdc]]
+
+[; THE TRANSFORM. `$deltas` the JSON the extractor recorded: [{op, change, identity, at, record}];
+   `$schema` the source's .cxs text (IN), `$out-schema` the change schema's (OUT). ]
+[?def to-events scope=public pure [returns element] ($source='' $deltas='' $schema='' $out-schema='')
+  [todo about=to-events why="THE TRANSFORM." like=db-cdc]]

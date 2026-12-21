@@ -1,0 +1,10 @@
+[answers
+  [stream "acts"]
+  [act 'shop/set-status']
+  [subject order]
+  [changed status]
+  [to-value "done"]
+  [assign-act 'shop/assign']
+  [assignee-field assignee]
+  [assignee 'principal:@CLIENT@']
+  [notify-act 'shop/notify']]

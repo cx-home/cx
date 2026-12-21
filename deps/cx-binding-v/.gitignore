@@ -1,0 +1,15 @@
+# What `cx deps sync` fetches. Never tracked: a pin is a sha in deps.cxd, and a
+# checked-in copy of a dependency is the stale-copy class #1589's Risks names.
+deps/
+
+# Build output and scratch.
+*.log
+*.o
+*.dSYM/
+.DS_Store
+
+# the lanes target's V search root (cx-binding-v#2)
+.vpath/
+
+# make examples: the built example programs and their output (cx-binding-v#4).
+.build/

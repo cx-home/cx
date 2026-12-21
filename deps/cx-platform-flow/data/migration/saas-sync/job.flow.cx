@@ -1,0 +1,27 @@
+[; saas-sync/job.flow.cx — THE JOB: one sync of the tenant's Ledgerly account into the warehouse,
+   and the revenue view refreshed from it. Declared by __name__.job.cxd (flow.md §4.27). What the
+   operator (or a schedule) starts and what the operator restarts: the run id is the content
+   address over (this document, the actor, the nonce = the run's name), so starting a run again
+   resumes it.
+
+     resources    the resources this job syncs: customers, invoices
+     per-resource FAN-OUT: the pipeline (pipeline.flow.cx, pinned by its content address) once
+                  per resource, two at a time, neither waiting for the other; a failed pipeline
+                  fails the job (`tolerate=0`), so a revenue view is never built on half a sync.
+                  The job composes ONE pipeline, so the run tree holds one pivot, its load
+                  (flow.md §4.7 counts a map body once)
+     revenue      JOIN: needs both; revenue per customer (customers × invoices, from the
+                  warehouse) published as XAP acts — the view `cx job.cx serve` answers — and
+                  the run's summary announced on `billing.events`
+
+   No mail step: finance's summary and every parked record are mailed by the deployment's mail
+   event sinks (smtp.md §3.9), never by the flow. ]
+[flow name="ledgerly-sync-job"
+  [args [run::string]]
+  [step name="resources"
+        [do 'ledgerly/resources' [run $args/run]]]
+  [map name="per-resource" over="$steps/resources/result/resources/resource" max-parallel=2 tolerate=0
+    [step name="pipeline" flow=:todo
+          [args [resource $item] [run $args/run]]]]
+  [step name="revenue" needs="per-resource"
+        [do 'revenue/publish' [run $args/run]]]]

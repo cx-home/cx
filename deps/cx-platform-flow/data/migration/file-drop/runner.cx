@@ -1,0 +1,21 @@
+[; file-drop/runner.cx — THE SCHEDULE, bound: the standalone runner (`cx flow serve runner.cx`,
+   flow.md §4.23) that starts the night's job at every cron occurrence — 02:00 UTC, every day. The
+   row is §4.24's one binding shape: kind=schedule with cron= (cx-platform-flow#19); start= is
+   job.flow.cx's Tier-1 address, fetched from [docs …] and verified against it at boot.
+
+   The PAYLOAD is the occurrence (cx-platform-flow#25): job.flow.cx declares
+   [args [occurrence::string]], so the run starts with [args [occurrence "<the instant, RFC 3339
+   UTC>"]] and its first step reads which night it works on from $args/occurrence. The nonce is
+   the same occurrence instant (§4.25): every tick inside one occurrence re-issues the same start —
+   a live run RESUMES, a finished one answers deduped — and a runner that was down starts the
+   latest missed occurrence when it boots, carrying THAT occurrence, never the clock's.
+
+   The journal holds the runs; the scenario keeps it beside the warehouse's store
+   (../.work/file-drop/). The acts are drop.cx's, through acts.cx. ]
+[runner name="file-drop"
+  [journal url="file://../.work/file-drop/flow"]
+  [docs url="file://."]
+  [env 'acts.cx']
+  [ingress bind="127.0.0.1:18650"]
+  [on kind=schedule cron=:todo start=:todo as=service:file-drop]
+  [courier every=200ms]]

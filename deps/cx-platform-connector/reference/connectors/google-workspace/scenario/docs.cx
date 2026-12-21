@@ -1,0 +1,81 @@
+# reference/connectors/google-workspace/scenario/docs.cx DEPLOYMENT TENANT — the
+# Docs rung's scenario (cx-platform-connector#37): create a document, write a
+# heading, a paragraph and a table built from 100 records, read it back as CX
+# nodes equal to what was written, and delete it. Same program on the mock and
+# on the CI project.
+[?lib 'cx-platform/audit'   as=audit]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/env'       as=env]
+[?lib 'cx-stdlib/json'      as=json]
+[?lib 'cx-stdlib/bytes'     as=bytes]
+[?lib 'cx-stdlib/format'    as=format]
+[?lib '../google-workspace.cx' as=gw]
+
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+[?def refused scope=private pure [returns bool] ($a)
+  [?match $a [case [refused] true] [else false]]]
+
+[?def act scope=private impure [effects [read] [write] [net] [clock] [env]] [returns any] ($host $verb::string $slots)
+  [?let [= $a [$gw:apply [$concat 'google-workspace/' $verb]
+                [?element "do" [$concat 'google-workspace/' $verb] [?splice $slots]] $host]]
+    [?match $a [case [err @code=$c] [refused code=[$string $c]]] [else $a]]]]
+
+# the responses an act answered: one, or a walk's pages
+[?def pages scope=private pure [returns any] ($a)
+  [?if [?match $a [case $q::sequence true] [else false]] [then $a] [else ($a)]]]
+
+[?def body-of scope=private pure [returns any] ($r) [$first $r/body/node()]]
+
+[?def json-of scope=private pure [returns any] ($a)
+  [?if [$refused $a] [then {}]
+    [else [?let [= $t [$body-text [$body-of [$first [$pages $a]]]]]
+      [?if [= $t ""] [then {}] [else [$json:parse $t]]]]]]]
+
+[?def octets-of scope=private pure [returns any] ($a)
+  [?let [= $b [$body-of [$first [$pages $a]]]]
+    [?if [= [$kind-of $b] :bytes] [then $b] [else [$bytes:from-string-utf8 [$string $b]]]]]]
+
+# a read after a delete, repeated until it is refused (at most 30 reads): Drive's delete is
+# seen by the Sheets and Docs APIs a moment later, not on the next call
+[?def gone-read scope=private impure [effects [read] [write] [net] [clock] [env]] [returns any] ($host $verb::string $slots)
+  [?loop [= $i 0]
+    [?let [= $r [$act $host $verb $slots]]
+      [?if [or [$refused $r] [>= $i 29]] [then [break $r]] [else [continue [+ $i 1]]]]]]]
+
+[?def step scope=private pure [returns element] ($name::string $a $show)
+  [?if [$refused $a] [then [step name=$name refused=[$string $a@code]]]
+    [else [?element "step" [?attr "name" $name] [?splice $show]]]]]
+
+[?let [= $argv [$env:argv]]
+      [= $tenant [$nth $argv 3]]
+      [= $d [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//deployment"]]]
+      [= $f [$first [$cx:select [$cx:parse [$io:read-file "../google-workspace.feature.cxd"]] "//feature"]]]
+      [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://google-workspace-docs" $tenant {durability: 'background', flush-interval-ms: '10'}]]
+      [= $b [$audit:bind $j {tenant: $tenant}]]
+      [= $host [?element "host" [?attr "tenant" $tenant] [features $f] $d]]
+      [= $records [?to-sequence [?for [in $i [?to-sequence [$range 1 100]]]
+                    [yield {sku: [$concat "S-" [$string $i]], qty: [* $i 3], region: [$nth ("north", "south", "east", "west") [+ 1 [% $i 4]]]}]]]]
+      [= $nodes ([heading level=1 "Load report"],
+                 [paragraph "Rows moved from the warehouse, one per stock-keeping unit."],
+                 [$gw:table-of ("sku", "qty", "region") $records])]
+      [= $drive [$env:var-or-default "GW_SHARED_DRIVE_ID" ""]]
+      [= $c [?if [= $drive ""] [then [$act $host "create-document" ([request [$gw:docs-create-request "cx-docs-scenario"]])]]
+              [else [$act $host "create-file" ([request [$gw:file-create-request "cx-docs-scenario" "application/vnd.google-apps.document" $drive]])]]]]
+      [= $id [?if [$refused $c] [then ""] [else [$string [$map-get [$json-of $c] [?if [= $drive ""] [then "documentId"] [else "id"]]]]]]]
+      [= $w [$act $host "write-document" ([document-id $id], [request [$gw:docs-requests $nodes]])]]
+      [= $r [$act $host "read-document" ([document-id $id])]]
+      [= $back [?if [$refused $r] [then ()] [else [$gw:nodes-of [$json-of $r]]]]]
+      [= $del [$act $host "delete-file" ([file-id $id])]]
+      [= $gone [$gone-read $host "read-document" ([document-id $id])]]
+  [docs deployment=[$string $d@name] tenant=$tenant
+    [$step "create-document" $c ([created [not [= $id ""]]])]
+    [$step "write-document" $w ([requests [$count [$map-get [$json:parse [$gw:docs-requests $nodes]] "requests"]]])]
+    [$step "read-document" $r ([nodes [$count $back]], [identical [= [$format:canonical $back] [$format:canonical $nodes]]],
+                               [table-rows [$count [?for [in $x [$nth $back 3]/row] [yield $x]]]],
+                               [first [$format:canonical [$first $back]]], [last-row [$format:canonical [$last [?to-sequence [?for [in $x [$nth $back 3]/row] [yield $x]]]]]])]
+    [$step "delete-file" $del ([deleted true])]
+    [$step "read-after-delete" $gone ([read true])]]]

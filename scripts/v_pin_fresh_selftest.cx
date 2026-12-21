@@ -1,0 +1,144 @@
+# scripts/v_pin_fresh_selftest.cx [<v_pin_fresh.cx>] — the pinned V compiler's freshness
+# guard decides by CONTENT, not by file times (https://github.com/cx-home/cx-private/issues/2175).
+#
+# A door made by copying stamped an 11-25 compiler binary 12 s newer than the K1 compiler
+# sources beside it; the mtime rule read it fresh, and cx built by that compiler emitted the
+# pre-K1 store gate against the K1 runtime and lost live data (cx-home/v#120). This test builds
+# a FAKE V tree (cmd/v + vlib/v sources, a `v` that is a shell script whose `v self -o vnew`
+# writes a new `v` naming the hash of the sources it was "built" from, and whose `version`
+# prints that hash), so every case runs in well under a second and touches no real compiler.
+#
+# Cases (each a fresh tree under a private temp dir):
+#   A  first run with no stamp rebuilds, and the binary then names the sources beside it;
+#   B  a second run reads fresh (no rebuild);
+#   C  THE COPY: the sources move on (rebuilt), then an OLD binary is copied over the new one
+#      and touched newer than every source — the guard rebuilds it;
+#   D  a door copied with NO stamp, old binary newer in mtime than new sources — rebuilt;
+#   E  a source touched newer with the same content — no rebuild (content decides);
+#   F  the rebuild leaves the V tree's `git status --porcelain` empty (stamp, vnew, v_old
+#      all ignored);
+#   G  a rebuild that fails keeps the old binary, writes no stamp and exits 1.
+#
+# Run from the repo root (any cx: a released one serves, as for v_pin_fresh.cx itself):
+#   cx --allow-all scripts/v_pin_fresh_selftest.cx
+# Exit 0 all held; 1 with the failures named on stderr.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def cat scope=public ($parts) [$strings:join $parts '']]
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+
+[?def sh scope=public impure ($cmd $cwd)
+  [?let [= $r [$process:run ('/bin/sh', '-c', $cmd) cwd=$cwd]]
+    [?match $r [case [err$e] [$cat ('ERR ', [$string $e])]]
+      [else [$cat ([$string $r@exit-code], '|', [$strings:trim [$string $r@stdout]], '|', [$strings:trim [$string $r@stderr]])]]]]]
+
+# The fake compiler: `v self -o <out>` writes a copy of this script into <out> with GEN set
+# to the hash of the compiler sources NOW; `v version` prints 'V 0.0.0 gen=<GEN>'.
+[?def fake-v scope=public ($gen)
+  [$cat ('#!/bin/sh\n',
+         'GEN=', $gen, '\n',
+         'if [ "$1" = version ]; then echo "V 0.0.0 gen=$GEN"; exit 0; fi\n',
+         'if [ "$1" = self ]; then\n',
+         '  echo "$*" >> "$(pwd).args"\n',
+         '  out=v; while [ $# -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\n',
+         '  g=$(find cmd/v vlib/v -name "*.v" | LC_ALL=C sort | xargs cat | shasum -a 256 | cut -c1-12)\n',
+         '  sed "s/^GEN=.*/GEN=$g/" "$0" > "$out" && chmod +x "$out" && exit 0\n',
+         'fi\n',
+         'exit 2\n')]]
+
+# The generation the sources in $vd name today (what a correct rebuild prints).
+[?def src-gen scope=public impure ($vd)
+  [$nth [$strings:split [$sh 'find cmd/v vlib/v -name "*.v" | LC_ALL=C sort | xargs cat | shasum -a 256 | cut -c1-12' $vd] '|'] 2]]
+[?def bin-gen scope=public impure ($vd)
+  [$strings:replace-first [$nth [$strings:split [$sh './v version' $vd] '|'] 2] 'V 0.0.0 gen=' '']]
+
+# mk-tree — a fresh fake V tree with sources of generation $tag and a binary claiming 'none'.
+[?def mk-tree scope=public impure ($root $name $tag)
+  [?let [= $vd [$cat ($root, '/', $name)]]
+        [= $_d [$sh [$cat ('mkdir -p "', $name, '"')] $root]]
+        [= $_m [$sh [$cat ('mkdir -p cmd/v vlib/v/gen && printf "*/**/*\\n!*/\\n!*.*\\n/v\\n/v_old\\n/vnew\\n" > .gitignore',
+                           ' && echo "// ', $tag, '" > cmd/v/v.v && echo "// gate ', $tag, '" > vlib/v/gen/cgen.v',
+                           ' && git init -q && git add -A && git -c user.email=t@t -c user.name=t commit -qm a')] $vd]]
+        [= $_w [$io:write-file [$cat ($vd, '/v')] [$fake-v 'none']]]
+        [= $_x [$sh 'chmod +x v' $vd]]
+    $vd]]
+
+[?def run-fresh scope=public impure ($prog $vd)
+  [$sh [$cat ('"', [$env:executable-path], '" --allow-all "', $prog, '" "', $vd, '"')] $vd]]
+
+[?def check scope=public impure ($name $ok $detail)
+  [?if $ok [then [?let [= $_s [$say [$cat ('ok   ', $name)]]] 0]]
+    [else [?let [= $_s [$cry [$cat ('FAIL ', $name, ' — ', $detail)]]] 1]]]]
+
+[?let
+  [= $argv [$env:argv]]
+  [= $prog [?if [> [$count $argv] 1] [then [$nth $argv 2]]
+             [else [$cat ([$strings:trim [$string [$process:run ('git', 'rev-parse', '--show-toplevel')]@stdout]], '/scripts/v_pin_fresh.cx')]]]]
+  [= $root [$strings:trim [$string [$process:run ('mktemp', '-d', '/tmp/v-pin-fresh-selftest.XXXXXX')]@stdout]]]
+
+  # A + B: no stamp -> rebuild; then fresh.
+  [= $a [$mk-tree $root 'a' 's1']]
+  [= $ra [$run-fresh $prog $a]]
+  [= $fa [$check 'A first run, no stamp: rebuilt to the sources' [= [$bin-gen $a] [$src-gen $a]] [$cat ('binary ', [$bin-gen $a], ' sources ', [$src-gen $a], ' run ', $ra)]]]
+  [= $rb [$run-fresh $prog $a]]
+  [= $fb [$check 'B second run: fresh, no rebuild' [and [$strings:starts-with $rb '0|'] [not [$strings:contains $rb 'rebuilding']]] $rb]]
+
+  # C: a tree rebuilt for new sources (s2: sources touched newer, so the mtime rule rebuilds
+  # it too), then an OLD binary (gen old-s1) copied over it and touched newer than everything.
+  [= $c [$mk-tree $root 'c' 's1']]
+  [= $_c0 [$sh 'echo "// s2" > cmd/v/v.v && echo "// gate s2" > vlib/v/gen/cgen.v && git -c user.email=t@t -c user.name=t commit -qam s2 && touch -t 202901010000 v && touch -t 203001010000 cmd/v/v.v vlib/v/gen/cgen.v' $c]]
+  [= $rc1 [$run-fresh $prog $c]]
+  [= $g2 [$bin-gen $c]]
+  [= $_c1 [$io:write-file [$cat ($c, '/v')] [$fake-v 'old-s1']]]
+  [= $_c2 [$sh 'chmod +x v && touch -t 203101010000 v' $c]]
+  [= $rc [$run-fresh $prog $c]]
+  [= $fc [$check 'C old binary copied over a fresh one, touched newer: rebuilt'
+                [and [= $g2 [$src-gen $c]] [= [$bin-gen $c] [$src-gen $c]]]
+                [$cat ('built ', $g2, ', after the copy and a run ', [$bin-gen $c], ', sources ', [$src-gen $c], ' run ', $rc)]]]
+
+  # D: a door copied with NO stamp — new sources, an old binary newer than all of them.
+  [= $d [$mk-tree $root 'd' 's3']]
+  [= $_d0 [$sh 'echo "// s4" > cmd/v/v.v && echo "// gate s4" > vlib/v/gen/cgen.v && git -c user.email=t@t -c user.name=t commit -qam s4 && touch -t 202001010000 cmd/v/v.v vlib/v/gen/cgen.v' $d]]
+  [= $_d1 [$io:write-file [$cat ($d, '/v')] [$fake-v 'old-s3']]]
+  [= $_d2 [$sh 'chmod +x v && touch -t 203001010000 v' $d]]
+  [= $rd [$run-fresh $prog $d]]
+  [= $fd [$check 'D copied door, no stamp, binary newer in mtime: rebuilt'
+                [= [$bin-gen $d] [$src-gen $d]] [$cat ('binary ', [$bin-gen $d], ' sources ', [$src-gen $d], ' run ', $rd)]]]
+
+  # E: same content, newer mtime — content decides, no rebuild.
+  [= $_e0 [$sh 'touch -t 203501010000 cmd/v/v.v' $d]]
+  [= $re [$run-fresh $prog $d]]
+  [= $fe [$check 'E source touched, same content: no rebuild'
+                [and [$strings:starts-with $re '0|'] [not [$strings:contains $re 'rebuilding']]] $re]]
+
+  # F: the V tree's status stays clean after the rebuilds.
+  [= $st [$sh 'git status --porcelain' $d]]
+  [= $ff [$check 'F rebuild leaves git status clean' [= $st '0||'] $st]]
+
+  # G: a rebuild that fails keeps the old binary, writes no stamp and exits 1.
+  [= $g [$mk-tree $root 'g' 's5']]
+  [= $_g0 [$io:write-file [$cat ($g, '/v')] '#!/bin/sh\nif [ "$1" = version ]; then echo "V 0.0.0 gen=broken"; exit 0; fi\necho "cgen: boom" >&2\nexit 3\n']]
+  [= $_g1 [$sh 'chmod +x v' $g]]
+  [= $rg [$run-fresh $prog $g]]
+  [= $fg [$check 'G failed rebuild: exit 1, old binary kept, no stamp'
+                [and [$strings:starts-with $rg '1|'] [= [$bin-gen $g] 'broken']
+                     [not [$io:is-file [$cat ($g, '/vstamp')]]] [not [$io:is-file [$cat ($g, '/vnew')]]]]
+                $rg]]
+
+  # H: the rebuild passes '-cc cc' to `v self` (never the bundled tcc's default).
+  [= $h [$mk-tree $root 'h' 's6']]
+  [= $rh [$run-fresh $prog $h]]
+  [= $ha [?if [$io:is-file [$cat ($h, '.args')]] [then [$strings:trim [$io:read-file [$cat ($h, '.args')]]]] [else '(no v self call)']]]
+  [= $fh [$check 'H the rebuild names its C compiler (v self -cc cc)'
+                [and [$strings:contains [$cat (' ', $ha, ' ')] ' -cc cc '] [= [$bin-gen $h] [$src-gen $h]]]
+                [$cat ('v self args: ', $ha, ' run ', $rh)]]]
+
+  [= $fails [$sum ($fa, $fb, $fc, $fd, $fe, $ff, $fg, $fh)]]
+  [= $_r [$sh [$cat ('rm -rf "', $root, '"')] '/tmp']]
+  [?if [= $fails 0] [then [?do [$say 'v-pin-fresh selftest: OK (8 cases)'] [$env:exit 0]]]
+    [else [?do [$cry [$cat ('v-pin-fresh selftest: ', [$string $fails], ' of 8 FAILED')]] [$env:exit 1]]]]]

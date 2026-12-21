@@ -1,0 +1,9 @@
+# cx-private#2018 (cx-private#1923 §2 row 4): the functions test-vcx-sanitize's AddressSanitizer build leaves
+# uninstrumented. The collector is conservative: its root and heap scans read stack words, register spills
+# and heap words it does not own, by design — instrumented, the first scan stops the program
+# (stack-buffer-underflow in vgc_safe_cache_quarantine under vgc_safe_region_enter). Every other cx
+# and V function is instrumented; UndefinedBehaviorSanitizer covers the collector too.
+[address]
+fun:builtin__vgc_*
+fun:vgc_*
+fun:GC_*

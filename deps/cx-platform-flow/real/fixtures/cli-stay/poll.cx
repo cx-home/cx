@@ -1,0 +1,4 @@
+[flow name="poll"
+  [args [order::string]]
+  [until name="u" attempts=3 every=1s when="$steps/s/result/tick/@ok"
+    [step name="s" [do 't/poll-tick' [order $args/order]]]]]

@@ -93,8 +93,53 @@ else
   fails=$((fails + 1))
 fi
 
+# ── D/E/F (https://github.com/cx-home/cx-private/issues/2086): the gate's probe groups run side
+# by side under a work root outside TMPDIR. D: the root is not under TMPDIR and is removed after
+# the run. E: a group that ends before its verdict makes the gate exit 2 naming it, and the other
+# group's verdict still prints. F: --prove-red still catches the forged manifest when POISON runs
+# as a group (its RED reaches the gather). Three small runs, side by side.
+echo "  D/E/F work root outside TMPDIR; a lost group is FATAL; --prove-red through the gather"
+LOG_D=$(mktemp "${TMPDIR:-/tmp}/vcache-selftest-d.XXXXXX")
+LOG_E=$(mktemp "${TMPDIR:-/tmp}/vcache-selftest-e.XXXXXX")
+LOG_F=$(mktemp "${TMPDIR:-/tmp}/vcache-selftest-f.XXXXXX")
+trap 'rm -f "$LOG_A" "$LOG_B" "$LOG_C" "$LOG_D" "$LOG_E" "$LOG_F"; rm -rf "$FAKE_DIR"' EXIT
+VCACHE_GATE_GROUPS="kc" bash scripts/vcache_soundness_gate.sh >"$LOG_D" 2>&1 &
+PID_D=$!
+VCACHE_GATE_GROUPS="h2 h6" VCACHE_GATE_DIE=h2 bash scripts/vcache_soundness_gate.sh >"$LOG_E" 2>&1 &
+PID_E=$!
+VCACHE_GATE_GROUPS="po" bash scripts/vcache_soundness_gate.sh --prove-red >"$LOG_F" 2>&1 &
+PID_F=$!
+wait "$PID_D"; RC_D=$?
+wait "$PID_E"; RC_E=$?
+wait "$PID_F"; RC_F=$?
+root_d=$(sed -n 's/^── work root: //p' "$LOG_D")
+tmp_d=${TMPDIR:-/tmp}; tmp_d=${tmp_d%/}
+if [ "$RC_D" -eq 0 ] && grep -q '^PROBE KEY-CANON-builtin: SOUND' "$LOG_D" && [ -n "$root_d" ] \
+   && case "$root_d" in "$tmp_d"/*) false;; *) true;; esac && [ ! -e "$root_d" ]; then
+  echo "  ok   D: work root $root_d (not under TMPDIR), removed after the run, KEY-CANON SOUND"
+else
+  echo "  FAIL D: exit $RC_D, work root '$root_d' (TMPDIR $tmp_d)"
+  tail -8 "$LOG_D" | sed 's/^/        /'
+  fails=$((fails + 1))
+fi
+if [ "$RC_E" -eq 2 ] && grep -q 'FATAL - probe group(s) h2 ended without their verdicts' "$LOG_E" \
+   && grep -q '^PROBE H6-env: SOUND' "$LOG_E" && ! grep -q '^PROBE H2-' "$LOG_E"; then
+  echo "  ok   E: the lost group h2 is FATAL (exit 2, named); h6's verdict printed"
+else
+  echo "  FAIL E: exit $RC_E — a group that ended without its verdict was not FATAL"
+  tail -8 "$LOG_E" | sed 's/^/        /'
+  fails=$((fails + 1))
+fi
+if [ "$RC_F" -eq 0 ] && grep -q '^PROBE POISON: RED' "$LOG_F" && grep -q 'red side PROVEN' "$LOG_F"; then
+  echo "  ok   F: --prove-red: POISON RED through the gather, red side PROVEN"
+else
+  echo "  FAIL F: exit $RC_F — the forged manifest's RED did not reach the verdict"
+  tail -8 "$LOG_F" | sed 's/^/        /'
+  fails=$((fails + 1))
+fi
+
 if [ "$fails" -gt 0 ]; then
   echo "vcache-soundness self-test: $fails failure(s)"
   exit 1
 fi
-echo "vcache-soundness self-test OK — two concurrent runs, both SOUND, neither collided; a failed probe build keeps its compiler output (#1660)"
+echo "vcache-soundness self-test OK — two concurrent runs, both SOUND, neither collided; a failed probe build keeps its compiler output (#1660); work root outside TMPDIR, a lost probe group is FATAL, --prove-red holds through the gather (#2086)"

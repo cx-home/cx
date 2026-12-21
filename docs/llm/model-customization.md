@@ -1,8 +1,8 @@
-# The customization model: what one tenant may change — v0.18.0-pre.1
+# The customization model: what one tenant may change — v0.18.0
 
 > **GENERATED.** Source: `docs-src/llm/model-customization.md.tmpl` + the
 > conformance corpus. Every code block is a fixture and every output was
-> re-recorded from the `cx` v0.18.0-pre.1 binary at generation time. Where a
+> re-recorded from the `cx` v0.18.0 binary at generation time. Where a
 > claim rests on a file in the repository rather than on a fixture, the file
 > and line are cited and **the citation is the evidence**. Where a mechanism
 > does not exist yet, this document says so in the same voice — §6 is a list
@@ -28,7 +28,7 @@ natural response is to route around them. Read as one model, they are the
 reason a fleet upgrade is a replay instead of a merge.
 
 The comparison an adopter will reach for is the metadata-driven platform that
-held this same line **by policy** and eventually opened a side door under
+held this same line **by policy** and then opened a side door under
 customer pressure. CX holds it in the toolchain, which is stronger — but only
 if you know it is the line before your first client asks for a custom verb.
 
@@ -308,9 +308,8 @@ $ cx prog.cx
 [err code=cx-err:CXER4877 message='E_XAP_ARCHETYPE_REPURPOSE: verb "press" is inherited — an [add] may not repurpose it (§4.3)' at='10:2']
 ```
 
-Widening what was inherited. `xap_grammar_composition.md:358` is blunt about
-the absence of an escape hatch: *"There is no escape hatch; the honest release
-valve is authoring your own feature."*
+Widening what was inherited. `xap_grammar_composition.md:358` gives no escape
+hatch: author your own feature.
 
 `prog.cx`
 ```cx
@@ -456,7 +455,7 @@ The ruling record is explicit that this was chosen as a *refusal* rather than
 as a new capability — `ledger/rulings_2026_09_01_adoption_campaign.md:446`:
 *"a DECLARATION THAT BINDS NOTHING becomes a refusal, not a new capability."*
 
-So when a tenant genuinely needs new behaviour, the answer is §4 below: author
+So when a tenant needs new behaviour, the answer is §4 below: author
 your own feature and compose it beside the shared one. That is a supported
 path with a checked seam — not a workaround.
 
@@ -812,7 +811,7 @@ Before you publish a feature as an archetype for others to instantiate,
 `xap_grammar_composition.md:383`:
 
 > **Graduation (R8.10).** Archetype status is EARNED: the cohesion gate passing,
-> plus TWO genuinely different instantiations named and recorded as evidence —
+> plus TWO different instantiations named and recorded as evidence —
 > different composing surface/tenant, non-overlapping `uses` neighborhoods,
 > **not two skins of one deployment**.
 

@@ -1,0 +1,14 @@
+[flow name="release" stall-after=1d
+  [args [build::string] [env::string]]
+  [step name="stage" [do 'deploy/stage' [build $args/build] [env $args/env]]]
+  [step name="smoke" needs="stage" attempts=3 every=2m
+        [do 'deploy/smoke' [env $args/env]]]
+  [step name="scan" needs="stage" [do 'deploy/scan' [build $args/build]]]
+  [step name="promote" needs="smoke scan"
+        by=:principal to=role:release quorum=2 deadline=4h
+        [do 'deploy/promote' [build $args/build] [env $args/env]]
+        [escalate [notify to=role:eng-lead within=1h]
+                  [to role:release-lead within=2h]]]
+  [until name="canary" needs="promote" when="$steps/health/result/health/@ok"
+         attempts=10 every=1m
+    [step name="health" [do 'deploy/health' [env $args/env]]]]]

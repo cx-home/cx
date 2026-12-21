@@ -1,0 +1,13 @@
+[; cx-private#2047 family A, strings by name: a concat over a string and an int (box-2's note on #1354, family C's
+   par test) answers as the walker's — `cx concat-mixed.cx` writes i1 … i200, a line each ]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?def tag ($i) [$concat 'i' $i]]
+
+[?def show impure ($n)
+  [?loop [= $i 1]
+    [?if [> $i $n] [then [break $n]]
+      [else [?let [= $w [$env:write-line [$tag $i]]] [continue [+ $i 1]]]]]]]
+
+[?do [$show 200] [$env:exit 0]]

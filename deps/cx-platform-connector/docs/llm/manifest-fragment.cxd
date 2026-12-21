@@ -1,0 +1,9 @@
+[llm-docs-fragment repo=cx-platform-connector version=35efb9771542d202898f2e909d10ccf7f1f9587c
+  [doc [# Reference documents for this repository's two modules, rendered from its own approved spec at release (RULED: RS-9). #]]
+  [output id=connector out='connector-reference.md' section=reference title='cx-platform/connector'
+    [summary [# The connector engine every connector feature runs on: the capability check at the effect point, the open handle registry, the token cache, the spend ledger and handle resolution. A pure-CX package (RULED: RS-25, no V code of its own) -- source stdlib/connector.cx, corpus conformance/platform/connector.cxd. #]]]
+  [output id=sync out='sync-reference.md' section=reference title='cx-platform/sync'
+    [summary [# Incremental sync: the cursor/watermark contract and the three ways a source is captured, reaching store, journal, sched and the connector engine -- source stdlib/sync.cx, corpus conformance/platform/sync.cxd. #]]]
+  [suites [# conformance/platform/connector.cxd
+conformance/platform/sync.cxd #]]
+]

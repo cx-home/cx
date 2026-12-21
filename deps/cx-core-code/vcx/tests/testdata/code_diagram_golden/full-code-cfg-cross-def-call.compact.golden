@@ -1,0 +1,15 @@
+flowchart TD
+  subgraph greet
+    d1_greets[/"def greet"/]
+    d1_greete([exit])
+    d1_greetb1["[concat 'hi ' $name]"]
+  d1_greets --> d1_greetb1
+  d1_greetb1 --> d1_greete
+  end
+  subgraph main
+    d2_mains[/"def main"/]
+    d2_maine([exit])
+    d2_mainb1["[greet 'world']"]
+  d2_mains --> d2_mainb1
+  d2_mainb1 --> d2_maine
+  end

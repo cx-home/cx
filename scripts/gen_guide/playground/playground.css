@@ -1001,3 +1001,19 @@ body:not(.cxp-more-open) .cxp-output-pane { border-left: 1px solid var(--border)
   .cxp-detail-select { min-height: 44px; font-size: 16px; }
   .cxp-brand { padding-right: 10px; margin-right: 0; }
 }
+
+/* The dataset box (cx pivots, cx-private#2026): one row under the program — the picker and what is bound;
+   a pasted CSV opens a short editor under it. */
+.cxp-ds-block { flex: 0 0 auto; }
+.cxp-ds-head { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
+.cxp-ds-select { font: inherit; max-width: 100%; }
+.cxp-ds-info { opacity: 0.75; font-size: 0.85em; }
+.cxp-ds-info.is-error { opacity: 1; color: var(--cxp-error, #b42318); }
+.cxp-ds-paste { display: block; width: 100%; min-height: 6rem; max-height: 14rem; resize: vertical;
+  box-sizing: border-box; margin: 4px 0 0; padding: 6px 10px; font-family: var(--code-font); font-size: 12px;
+  line-height: 1.45; white-space: pre; color: var(--text-strong); background: transparent;
+  border: 1px solid var(--border, rgba(127,127,127,0.35)); border-radius: 4px; }
+.cxp-out-table pre { margin: 0; white-space: pre; overflow: auto; }
+/* The output head's four format tabs fill its first row; Pretty keeps the right edge on a row of its own
+   (no row of more than four controls, test-site-phone-width; cx-private#2026). */
+.cxp-output-pane > .cxp-pane-head #cxp-format { margin-left: auto; }

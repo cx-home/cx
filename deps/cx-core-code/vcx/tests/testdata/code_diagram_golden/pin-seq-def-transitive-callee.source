@@ -1,0 +1,3 @@
+[?def inner () [?worker name="w2" [body [?send 2 to=$ch]]]]
+[?def outer () [?let [= $ch [?channel name="jobs"]] [?worker name="producer" [body [?send 1 to=$ch]]] [$inner]]]
+[$outer]

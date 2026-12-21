@@ -1,0 +1,57 @@
+# scripts/gate_record.cx — a whole test run's gate record, kept as a git note on the commit it read
+# (https://github.com/cx-home/cx-private/issues/2152).
+#
+#   cx --allow-all scripts/gate_record.cx --sha=<full sha> --steps=<file> [--steps=<file> …] [--push]
+#   cx --allow-all scripts/gate_record.cx --show [--sha=<rev>]
+#
+# A release cut --from-bump runs no gate of its own (the gate and the bump already happened in cx-private), so the
+# release flow's preflight asks for proof that one did, on the commit it tags: this record. Each --steps file holds
+# one '<step> <rc>' line per target the run made (the whole run's steps.rc; the quiet window's perf-ratchet line too);
+# blank lines and '#' lines are skipped. The record is written to refs/notes/cx-gate on --sha, REPLACING an earlier
+# record of that sha (a re-run is the newer truth), with a header naming the sha, the time and the steps' count;
+# --push sends refs/notes/cx-gate to origin, so the clone that cuts can fetch it. flows/ci-acts.cx
+# rel-gate-record-defects reads it against the tagged tree's own TEST_TARGETS, verify-doc-links and perf-ratchet.
+# Exit 0 written, 1 refused (a malformed line, no step), 2 usage.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/re'      as=re]
+
+[?def j scope=private pure [returns string] ($ps) [$strings:join $ps '']]
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=private impure ($s) [$io:write-line [$env:stderr] $s]]
+[?def die scope=private impure ($code $s) [?let [= $_ [$cry [$j ('gate_record: ', $s)]]] [$env:exit $code]]]
+[?def git scope=private impure ($args) [$process:run [?to-sequence [?concat ('git',) $args]] timeout-ms=120000]]
+# opt: every '--<k>=<v>' word's <v> ($strings:slice is 1-based: '--' + k + '=' is len(k) + 3 characters)
+[?def opt scope=private pure [returns any] ($argv $k)
+  [?to-sequence [?for [in $a $argv] [where [$strings:starts-with [$string $a] [$j ('--', $k, '=')]]]
+    [yield [$strings:slice [$string $a] [+ [$strings:length $k] 4] [$strings:length [$string $a]]]]]]]
+[?const NOTES 'refs/notes/cx-gate']
+
+[?let [= $argv [?to-sequence [?for [in $a [$env:argv]] [where [not [$strings:ends-with [$string $a] '.cx']]] [yield [$string $a]]]]]
+      [= $show [> [$count [?to-sequence [?for [in $a $argv] [where [= $a '--show']] [yield 1]]]] 0]]
+      [= $push [> [$count [?to-sequence [?for [in $a $argv] [where [= $a '--push']] [yield 1]]]] 0]]
+      [= $sha0 [?let [= $s [$opt $argv 'sha']] [?if [= [$count $s] 0] [then [?if $show [then 'HEAD'] [else '']]] [else [$first $s]]]]]
+      [= $_u [?if [= $sha0 ''] [then [$die 2 'usage: --sha=<sha> --steps=<file> [--steps=<file> …] [--push] | --show [--sha=<rev>]']] [else null]]]
+      [= $rv [$git ('rev-parse', '-q', '--verify', [$j ($sha0, '^{commit}')])]]
+      [= $sha [?if [= [$string $rv@exit-code] '0'] [then [$strings:trim [$string $rv@stdout]]] [else [$die 2 [$j ('no commit ', $sha0, ' here')]]]]]
+  [?if $show
+    [then [?let [= $r [$git ('notes', [$j ('--ref=', NOTES)], 'show', $sha)]]
+            [?if [= [$string $r@exit-code] '0'] [then [?let [= $_ [$say [$strings:trim [$string $r@stdout]]]] [$env:exit 0]]]
+              [else [$die 1 [$j ('no gate record on ', $sha)]]]]]]
+    [else [?let [= $files [$opt $argv 'steps']]
+                [= $_f [?if [= [$count $files] 0] [then [$die 2 'name at least one --steps=<file>']] [else null]]]
+                [= $lines [?to-sequence [?for [in $f $files] [in $l [$strings:split [?else [$io:read-file $f] [$die 2 [$j ('cannot read ', $f)]]] "\n"]]
+                            [= $t [$strings:trim [$string $l]]] [where [and [not [= $t '']] [not [$strings:starts-with $t '#']]]] [yield $t]]]]
+                [= $rx [$re:compile '^[A-Za-z0-9_.:/+-]+ -?[0-9]+$']]
+                [= $bad [?to-sequence [?for [in $l $lines] [where [not [$re:matches $rx $l]]] [yield $l]]]]
+                [= $_b [?if [> [$count $bad] 0] [then [$die 1 [$j ('not a \'<step> <rc>\' line: ', [$first $bad])]]] [else null]]]
+                [= $_n [?if [= [$count $lines] 0] [then [$die 1 'the steps files hold no step']] [else null]]]
+                [= $at [$strings:trim [$string [$process:run ('date', '-u', '+%Y-%m-%dT%H:%M:%SZ') timeout-ms=10000]@stdout]]]
+                [= $body [$j ('gate-record sha ', $sha, ' at ', $at, ' steps ', [$string [$count $lines]], "\n", [$strings:join $lines "\n"], "\n")]]
+                [= $w [$process:run ('git', 'notes', [$j ('--ref=', NOTES)], 'add', '-f', '-F', '-', $sha) stdin=$body timeout-ms=120000]]
+                [= $_w [?if [= [$string $w@exit-code] '0'] [then null] [else [$die 1 [$j ('git notes add: ', [$strings:trim [$string $w@stderr]])]]]]]
+                [= $p [?if $push [then [$git ('push', 'origin', [$j (NOTES, ':', NOTES)])]] [else null]]]
+                [= $_p [?if [and $push [not [= [$string $p@exit-code] '0']]] [then [$die 1 [$j ('push of ', NOTES, ': ', [$strings:trim [$string $p@stderr]])]]] [else null]]]
+            [$say [$j ('gate record on ', $sha, ': ', [$string [$count $lines]], ' steps', [?if $push [then ', pushed'] [else '']])]]]]]]

@@ -1,0 +1,13 @@
+[xap name=shop-host
+  [roles [role name=clerk rank=1]]
+  [features [feature name=shop package='shop']]
+  [host-auth
+    [identity did="@HOSTDID@" seed-env="CX_XAP_HOST_SEED"]
+    [policy mode="mutual"]
+    [principals [principal did="@CLIENT@" role="clerk"]]
+    [public [route "/features"]]]
+  [claims-map issuer="local:shop-host"
+    [rule [when [role "clerk"]] [grant cap="ux:automate"]]]
+  [runtime [journal url='file://@DIR@/j-auto' stream=acts]]
+  [docs url='file://@DIR@/flows-auto']
+  [courier every=150ms]]

@@ -1,0 +1,6 @@
+Usage: cx store-rotate-kek --url STORE_URL --encrypt-key-id OLD --new-key-id NEW
+
+Re-wraps every at-rest envelope's data key under the new tenant KEK
+(payloads and content addresses untouched; atomic per object, resumable,
+fail-closed) and prints the [rotation-report ...].
+Requires env CX_STORE_KEK_<OLD> and CX_STORE_KEK_<NEW> (64 hex chars each).

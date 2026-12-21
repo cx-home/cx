@@ -3,7 +3,10 @@
 docs-src/site/voice.cxd — the docs-voice rules as data (RULED: DOCS-43,
 DOCS-47, RS-30).
 
-Two ratchets, each read by a step:
+Five ratchets, each read by a step ([python] and [fixtures] below; [hedge],
+[claims] and [tight] at their blocks, cx-private 2127, read by the same
+docs_voice_check.cx — `make docs-voice-list` prints every finding with its
+page, line and sentence, `make docs-tight-report` the guide's word counts):
 
   [python]    scripts/gen_site/docs_voice_check.cx (`make docs-voice-check`,
               TEST_TARGETS). The docs speak for CX on its own identity, and
@@ -36,8 +39,18 @@ Two ratchets, each read by a step:
     [; the bridge pages — kept for good (DOCS-43): the migration page, the
        comparison's one section, the quickstart's host-language step ]
     [page path='docs-src/canonical/sections/10-migration.cxd' allow=5 why='the migration page is the bridge for a reader arriving from Python']
-    [page path='docs-src/canonical/sections/13-comparison.cxd' allow=13 why='the comparison states the case beside Python in one section (cx-vs-python) and three tooling rows; wave 5 narrows it to the one section']
+    [page path='docs-src/canonical/sections/13-comparison.cxd' allow=11 why='the comparison sets CX beside Python in one section (cx-vs-python), with the report card rows it was measured against, and names pyproject once']
     [page path='docs-src/canonical/sections/00-quickstart.cxd' allow=7 why='the host-language step (first-binding) shows the four bindings; wave 5 narrows the rest to that step']
+    [; the page that says when to run interpreted and when to build native
+       (cx-private 2117): the word is the link text of the two report card
+       rows it points at and the card's own anchor for one of them, and
+       nowhere else on the page ]
+    [page path='docs-src/canonical/sections/16b-interpreted-native.cxd' allow=8 why='the performance table and its lead: interpreted and native cx measured against Python (OPERATOR 20:55 12-04: how cx performs compared to Python)']
+    [; the why page states the measured results a reader repeats, each
+       against the reference the report card names (cx-private 2127,
+       OPERATOR 00:40 12-06: something to cheer, with its report card
+       number) ]
+    [page path='docs-src/canonical/sections/00a-why.cxd' allow=2 why='the speed claim names the multiprocessing pool the report card row was measured against, and the card headline is linked by its anchor']
     [; the hand-authored about page: the owner writes it, nobody regenerates it ]
     [page path='docs-src/canonical/about.html' allow=3 why='hand-authored by the owner; the page names what CX was measured against']
     [; the primer's §0a, the coming-from-Python bridge (GAPS-1, cx-private#1813
@@ -55,6 +68,118 @@ Two ratchets, each read by a step:
      with no row reads zero) ]
     [page path='docs-src/canonical/sections/07-bindings.cxd' allow=62 why='FIXED (RULED: HOSTL-1, L109 = (a)): the subject of the page is the bindings, and a page whose subject is a binding names its host language beside its fixtures; the count is the measured one and never rises']]
 
+  [; ── hedge (cx-private 2127): the words that hedge about speed, maturity or
+       parallel work (class=hedge) and the words that sell or ask to be
+       believed (class=sell). rx is matched whole-text, any case, over the
+       prose (code, examples, links and paths removed). ── ]
+  [hedge
+    [word id=slow class=hedge rx='\bslow(?:er|est|ly|ness)?\b']
+    [word id=experimental class=hedge rx='\bexperimental\b']
+    [word id=pre-1.0 class=hedge rx='\bpre-?1\.0\b']
+    [word id=not-production class=hedge rx='\bnot (?:yet )?production\b|\bproduction-ready\b|\bnot (?:yet )?ready\b']
+    [word id=single-thread class=hedge rx='\bsingle[- ]thread(?:ed)?\b|\bsingle[- ]core\b']
+    [word id=not-yet class=hedge rx='\bnot yet\b']
+    [word id=planned class=hedge rx='\bplanned\b']
+    [word id=roadmap class=hedge rx='\broadmap\b']
+    [word id=in-progress class=hedge rx='\b(?:work )?in progress\b|\bstill (?:ahead|early|being|to come)\b']
+    [word id=early class=hedge rx='\bearly(?:-| )(?:stage|days|version|release)\b|\bimmature\b|\bunproven\b|\bprototype\b']
+    [word id=frontier class=hedge rx='\bfrontier\b|\bcatch(?:ing|es)? up\b|\blag(?:s|ging)?\b|\bbehind (?:its|our|their|the) (?:own )?(?:targets?|bars?|goals?)\b']
+    [word id=later class=hedge rx='\bfor now\b|\beventually\b|\bsomeday\b|\bcoming soon\b|\bfuture work\b|\bin the future\b']
+    [word id=we-prove class=sell rx='\bwe prove\b']
+    [word id=honest class=sell rx='\bhonest(?:ly|y)?\b']
+    [word id=genuinely class=sell rx='\bgenuine(?:ly)?\b|\btruly\b|\bfrankly\b|\badmittedly\b|\bto be fair\b']
+    [word id=world-class class=sell rx='\bworld-class\b|\bbest-in-class\b|\bstate-of-the-art\b|\bcutting-edge\b|\bunmatched\b|\bunparalleled\b|\brevolutionary\b|\bgame-chang\w+']
+    [word id=blazing class=sell rx='\bblazing(?:ly)?\b|\blightning\b|\binsanely\b|\bincredibl[ey]\b|\bamazing(?:ly)?\b']
+    [word id=simply class=sell rx='\bsimply\b']
+    [word id=of-course class=sell rx='\bof course\b']
+    [word id=the-only class=sell rx='\bthe only\b']
+    [word id=believe class=sell rx='\bwe believe\b|\btrust us\b|\bbelieve (?:us|me)\b|\brest assured\b|\bmake no mistake\b']
+
+    [; scope facts (not shipped, planned, not yet verified): a row names the
+       file, the word id and why the word stays. Its allow= is the measured
+       count: over or under, the step refuses. ]
+    [allow
+      [page path='ROADMAP.md' word=roadmap allow=1 why="the file's own title: it is the roadmap"]]
+
+    [; REPORT MODE: each file at its count on release/0.18 1757074e50. The
+       writer of a file lowers its row in the change that rewrites the page
+       and removes the row at zero. One block a slice of the design, so two
+       writers never touch neighbouring lines. ]
+    [today
+      [; S1 front: every row read zero and went (ROADMAP.md's one word is its [allow] row) ]
+
+      [; S2 guide, data ring ]
+      [page path='docs-src/canonical/sections/00-quickstart.cxd' n=1]
+      [page path='docs-src/canonical/sections/01-intro.cxd' n=3]
+      [page path='docs-src/canonical/sections/01b-choosing.cxd' n=1]
+      [page path='docs-src/canonical/sections/02-data-language.cxd' n=7]
+      [page path='docs-src/canonical/sections/02a-value-model.cxd' n=1]
+      [page path='docs-src/canonical/sections/03-surfaces.cxd' n=1]
+      [page path='docs-src/canonical/sections/04-identity.cxd' n=2]
+      [page path='docs-src/canonical/sections/04a-schema.cxd' n=3]
+      [page path='docs-src/canonical/sections/05-analytics.cxd' n=11]
+      [page path='docs-src/canonical/sections/05a-data-tooling.cxd' n=1]
+
+      [; S3 guide, code ring ]
+      [page path='docs-src/canonical/sections/06-code.cxd' n=6]
+      [page path='docs-src/canonical/sections/06b-commands-effects.cxd' n=1]
+      [page path='docs-src/canonical/sections/07-bindings.cxd' n=10]
+      [page path='docs-src/canonical/sections/08-tooling.cxd' n=5]
+
+      [; S4 guide, applications ]
+      [page path='docs-src/canonical/sections/09-enterprise.cxd' n=2]
+      [page path='docs-src/canonical/sections/16-capabilities.cxd' n=3]
+      [page path='docs-src/canonical/sections/16a-code-tooling.cxd' n=6]
+      [page path='docs-src/canonical/sections/17-operations.cxd' n=20]
+
+      [; S5 guide, store and distribution ]
+      [page path='docs-src/canonical/sections/18a-time.cxd' n=2]
+      [page path='docs-src/canonical/sections/18b-consistency.cxd' n=3]
+      [page path='docs-src/canonical/sections/18c-event-evolution.cxd' n=2]
+      [page path='docs-src/canonical/sections/18d-store-tier.cxd' n=2]
+      [page path='docs-src/canonical/sections/19-xap-distribution.cxd' n=7]
+      [page path='docs-src/canonical/sections/19a-ux-capability.cxd' n=1]
+
+      [; S6 notes, READMEs, LLM door ]
+
+      [; no slice (reference pages, the owner's about page) ]
+      [page path='docs-src/canonical/reference/directives.cx' n=3]]]
+
+  [; ── claims (cx-private 2127): a speed, memory or parallel number in prose
+       sits in a sentence that links a report card row and equals a number of
+       that row. [allow]: a number that is a setting, not a result (a timeout,
+       a buffer size), per file, with why. [today]: report mode, as above. ── ]
+  [claims
+    [allow]
+    [today
+
+      [; S2 guide, data ring ]
+      [page path='docs-src/canonical/sections/00-quickstart.cxd' n=1]
+      [page path='docs-src/canonical/sections/03-surfaces.cxd' n=2]
+      [page path='docs-src/canonical/sections/05-analytics.cxd' n=5]
+
+      [; S3 guide, code ring ]
+      [page path='docs-src/canonical/sections/06-code.cxd' n=6]
+      [page path='docs-src/canonical/sections/08-tooling.cxd' n=7]
+
+      [; S4 guide, applications ]
+      [page path='docs-src/canonical/sections/10-migration.cxd' n=1]
+      [page path='docs-src/canonical/sections/16a-code-tooling.cxd' n=5]
+      [page path='docs-src/canonical/sections/17-operations.cxd' n=2]
+
+      [; S5 guide, store and distribution ]
+      [page path='docs-src/canonical/sections/18d-store-tier.cxd' n=39]
+      [page path='docs-src/canonical/sections/18e-sql-tools.cxd' n=2]
+
+      [; S6 notes, READMEs, LLM door ]]]
+
+  [; ── tight (cx-private 2127): a paragraph of 40 words or more that shares
+       60 % of its 5-word runs with a paragraph on another page. [today]:
+       report mode, the paragraphs each file repeats now. ── ]
+  [tight
+    [today
+    ]]
+
   [; ── the fixture-citation floor over docs-src/canonical/sections/*.cxd and docs-src/repos/*.cxd ── ]
-  [fixtures floor=279]
+  [fixtures floor=298]
 ]

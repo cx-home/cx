@@ -1,0 +1,69 @@
+[; cx-stdlib/pdf — text extraction from a PDF byte string, and (cx-private#748)
+   deterministic PDF generation: layout (a document onto pages) and write
+   (a layout as PDF bytes), pdf.md §7 (cx-private#1833,
+   split from #1813 §10, gap-042, cx-home/cx-examples#42; RULED: STREAM-1).
+
+   Full surface per spec/03-approved/stdlib/pdf.md. Pure: the operand is the
+   document's bytes (a string is read as its UTF-8 bytes); a file is read
+   with [$io:read-file-bytes] first. text answers every page's text joined by a
+   newline, pages the text of each page in page-tree order, page-count the
+   number of pages, info the document information dictionary as a map of
+   strings. A document that does not read as a PDF refuses CXER7200, an
+   encrypted one CXER7201, a content stream under a filter the reader does
+   not decode CXER7202; an operand that is not bytes or a string CXER0100.
+
+   Bodies bottom out in native pdf- primitives (vcx/code/stdlib_pdf.v). ]
+
+[; §3 public surface ]
+[?def text       scope=public pure [returns string]            ($document::any) [$pdf-text $document]]
+[?def pages      scope=public pure [returns [sequence string]] ($document::any) [$pdf-pages $document]]
+[?def page-count scope=public pure [returns int]               ($document::any) [$pdf-page-count $document]]
+[?def info       scope=public pure [returns map]               ($document::any) [$pdf-info $document]]
+[?def layout     scope=public pure [returns element]           ($document::element) [$pdf-layout $document]]
+[?def write      scope=public pure [returns bytes]             ($layout::element) [$pdf-write $layout]]
+[?def text-width scope=public pure [returns decimal]           ($text::string $font::string $size::any) [$pdf-text-width $text $font $size]]
+
+[module-doc name=pdf
+  [scope """Text extraction from a PDF byte string, pure and with no I/O. The reader scans the file for its indirect objects (a later definition replacing an earlier one), reads object streams, walks the page tree from the catalog, decodes content streams through Flate, LZW, ASCIIHex, ASCII85 and RunLength, and decodes the text-showing operators through each font's ToUnicode CMap or its encoding (WinAnsi, MacRoman, Standard, a Differences array). text, pages, page-count and info; an encrypted document is refused, never decrypted (CXER7200-7202). And deterministic PDF generation in two pure stages (pdf.md 7): layout flows a [doc …] onto pages by the standard fonts' metrics, write renders the [pdf-layout …] as PDF 1.4 bytes — the same input, the same bytes (CXER7203-7204)."""]]
+[fn-doc name=layout scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Lay a document ([doc [h1 …] [p …] [hr] [page-break]]) onto pages: word wrapping by the standard fonts' metrics, pagination, resolved positions — answering a [pdf-layout [page [text …]…]…] value, an ordinary CX document (pdf.md 7.1)."""]
+  [example [code """[?lib 'cx-stdlib/pdf']
+[$pdf:text [$pdf:write [$pdf:layout [doc [h2 "Lines"] [p "2 x widget = 20"] [hr] [p "Total 20"]]]]]"""] [expect """'Lines\n2 x widget = 20\nTotal 20'"""]]
+]
+[fn-doc name=write scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """The bytes of a PDF 1.4 file for a [pdf-layout …] value — deterministic (no dates, no /ID: the same layout yields the same bytes), the twelve standard Latin fonts, printable ASCII text (pdf.md 7.2–7.4)."""]
+  [example [code """[?lib 'cx-stdlib/pdf']
+[$pdf:text [$pdf:write [pdf-layout [page width=200 height=100 [text x=10 y=50 font=helvetica size=12 "Hi (there)"] [line x1=10 y1=40 x2=190 y2=40 width=0.5] [rect x=10 y=10 w=50 h=20 fill=true gray=0.9]]]]]"""] [expect """'Hi (there)'"""]]
+]
+[fn-doc name=text-width scope=public purity=pure
+  [sig """-> decimal"""]
+  [summary """A text run's width in points in one of the standard fonts at a size — the metrics layout wraps with (pdf.md 7.4)."""]
+  [example [code """[?lib 'cx-stdlib/pdf']
+[$pdf:text-width "Hello" "helvetica" 12]"""] [expect """27.34"""]]
+]
+[fn-doc name=text scope=public purity=pure
+  [sig """-> string"""]
+  [summary """The text of every page of a PDF, in page-tree order, the pages joined by a newline."""]
+  [example [code """[?lib 'cx-stdlib/pdf']
+[$pdf:text '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj 4 0 obj << >> stream BT (Hi) Tj ET endstream endobj trailer << /Root 1 0 R >>']"""] [expect """Hi"""]]
+]
+[fn-doc name=pages scope=public purity=pure
+  [sig """-> [sequence string]"""]
+  [summary """The text of each page of a PDF, one string per page, in page-tree order."""]
+  [example [code """[?lib 'cx-stdlib/pdf']
+[$count [$pdf:pages '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >> endobj 3 0 obj << /Type /Page /Parent 2 0 R /Contents 4 0 R >> endobj 4 0 obj << >> stream BT (one) Tj ET endstream endobj 5 0 obj << /Type /Page /Parent 2 0 R /Contents 6 0 R >> endobj 6 0 obj << >> stream BT (two) Tj ET endstream endobj trailer << /Root 1 0 R >>']]"""] [expect """2"""]]
+]
+[fn-doc name=page-count scope=public purity=pure
+  [sig """-> int"""]
+  [summary """The number of pages of a PDF: the leaves of its page tree."""]
+  [example [code """[?lib 'cx-stdlib/pdf']
+[$pdf:page-count '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Parent 2 0 R >> endobj trailer << /Root 1 0 R >>']"""] [expect """1"""]]
+]
+[fn-doc name=info scope=public purity=pure
+  [sig """-> map"""]
+  [summary """The document information dictionary (Title, Author, Producer, …) as a map of strings; an empty map when the document carries none."""]
+  [example [code """[?lib 'cx-stdlib/pdf']
+[$pdf:info '%PDF-1.4 1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj 2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj 3 0 obj << /Type /Page /Parent 2 0 R >> endobj 7 0 obj << /Title (Report) >> endobj trailer << /Root 1 0 R /Info 7 0 R >>']/Title"""] [expect """Report"""]]
+]

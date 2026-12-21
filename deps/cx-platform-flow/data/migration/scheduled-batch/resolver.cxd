@@ -1,0 +1,24 @@
+[; scheduled-batch/resolver.cxd — THE RESOLVER'S ROWS, declared once: every row as `cx flow serve`
+   builds it from acts.cx's module tree (batch.cx's defs, `batch/<def>`, with the compensates= and
+   idempotent= each declares), read by job.cx (its runs and its own check) and by `cx integration
+   check` (`make integration-check`). rows=true: the act's result carries rows= (the records it
+   extracted, the records it staged), the volume `cx integration runs` / `drift` read. ]
+[resolver
+  [act name='batch/day' resolved='sha2-256:5b01' compensates='batch/unread' idempotent=true]
+  [act name='batch/open' resolved='sha2-256:5b02' compensates='batch/fail-day' idempotent=true]
+  [act name='batch/fail-day' resolved='sha2-256:5b03']
+  [act name='batch/unread' resolved='sha2-256:5b04']
+  [act name='batch/extract' resolved='sha2-256:5b05' compensates='batch/unextract' idempotent=true rows=true]
+  [act name='batch/unextract' resolved='sha2-256:5b06']
+  [act name='batch/contract' resolved='sha2-256:5b07' compensates='batch/unread' idempotent=true]
+  [act name='batch/transform' resolved='sha2-256:5b08' compensates='batch/unread' idempotent=true]
+  [act name='batch/stage' resolved='sha2-256:5b09' compensates='batch/unstage' idempotent=true rows=true]
+  [act name='batch/unstage' resolved='sha2-256:5b10']
+  [act name='batch/park' resolved='sha2-256:5b11' compensates='batch/unpark' idempotent=true]
+  [act name='batch/unpark' resolved='sha2-256:5b12']
+  [act name='batch/join' resolved='sha2-256:5b13' compensates='batch/unjoin' idempotent=true]
+  [act name='batch/unjoin' resolved='sha2-256:5b14']
+  [act name='batch/report' resolved='sha2-256:5b15' compensates='batch/unreport' idempotent=true]
+  [act name='batch/unreport' resolved='sha2-256:5b16']
+  [act name='batch/mail' resolved='sha2-256:5b17']
+  [act name='batch/provenance' resolved='sha2-256:5b18' idempotent=true]]

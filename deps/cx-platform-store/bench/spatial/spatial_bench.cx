@@ -1,0 +1,86 @@
+[; bench/spatial/spatial_bench.cx — cx-platform-store#40 (store.md §6.8): N points in a store with
+   spatial-index="//place/point"; Q queries of each predicate (a bounding box, a point-in-polygon
+   triangle, a radius), each timed alone; p50 and p99 per predicate. The first VERIFY queries of each
+   predicate are also answered by the scan (the same predicate inside an [or … false], a shape the index
+   leaves to the scan) and must give the identical rows; their candidates come from explain-query.
+
+     N=1000000 Q=200 VERIFY=3 BOX=1.0 RADIUS_KM=50 cx --allow-all spatial_bench.cx
+
+   It prints one row per predicate:
+   [spatial predicate= n= q= p50-ms= p99-ms= hits-mean= verified= identical= candidates= hits=]
+   and a [load n= wall-ms=] row; peak RSS is the caller's (time -l). ]
+
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/io' as=io]
+
+[; a deterministic spread: two multiplicative hashes of i, uniform in latitude and longitude ]
+[?def lat-of pure ($i) [- [/ [$mod [* [+ $i 1] 2654435761] 1800000] 1.0e4] 9.0e1]]
+[?def lon-of pure ($i) [- [/ [$mod [* [+ $i 7] 2246822519] 3600000] 1.0e4] 1.8e2]]
+
+[?def doc-of pure ($i) [place id=$i [point [lat [$lat-of $i]] [lon [$lon-of $i]]]]]
+
+[?def box-text pure ($la $lo $w)
+  [?str "[bbox [min-lat {$la}] [max-lat {[+ $la $w]}] [min-lon {$lo}] [max-lon {[+ $lo $w]}]]"]]
+
+[?def query-text pure ($kind $k $w $r)
+  [?let [= $la [- [/ [$mod [* [+ $k 3] 40503] 1600000] 1.0e4] 8.0e1]]
+        [= $lo [- [/ [$mod [* [+ $k 5] 69069] 3400000] 1.0e4] 1.7e2]]
+    [?if [= $kind "bbox"] [then [?str "//place/point[$geo:within-bbox $_ {[$box-text $la $lo $w]}]"]]
+      [else [?if [= $kind "polygon"] [then [?str "//place/point[$geo:point-in-polygon $_ [polygon [ring [point [lat {$la}] [lon {$lo}]] [point [lat {$la}] [lon {[+ $lo $w]}]] [point [lat {[+ $la $w]}] [lon {[+ $lo [/ $w 2.0e0]]}]] [point [lat {$la}] [lon {$lo}]]]]]"]]
+        [else [?str "//place/point[<= [$geo:distance $_ [point [lat {$la}] [lon {$lo}]] \"km\"] {$r}]"]]]]]]]
+
+[; the scan's answer to the same predicate: an [or P false] is a shape §6.8 leaves to the scan ]
+[?def scan-text pure ($q)
+  [?let [= $head "//place/point["]
+        [= $pred [$str:strip-suffix [$str:strip-prefix $q $head] "]"]]
+    [?str "//place/point[or [{$pred}] false]"]]]
+
+[; the rows without the source= provenance (it names the query text, which differs) ]
+[?def rows-of pure ($rel) [$string [?to-array [?for [in $x $rel] [yield [r doc=$x@doc v=[$string $x/*]]]]]]]
+
+[?def pct pure ($xs $p)
+  [?let [= $s [$sort $xs]] [= $n [$count $s]]
+    [$nth $s [+ [$min [- $n 1] [$idiv [* $n $p] 100]] 1]]]]
+
+[?def run-kind impure ($s $kind $q $verify $w $r)
+  [?let [= $times [?to-array [?for [in $k [$range 1 $q]]
+                    [yield [?let [= $t [$query-text $kind $k $w $r]]
+                                 [= $t0 [$time:monotonic-now]]
+                                 [= $rows [$store:query $s $t]]
+                                 [= $t1 [$time:monotonic-now]]
+                             [ms v=[/ [- $t1 $t0] 1.0e6] hits=[$count $rows]]]]]]]
+        [= $checks [?to-array [?for [in $k [$range 1 $verify]]
+                     [yield [?let [= $t [$query-text $kind $k $w $r]]
+                                  [= $a [$store:query $s $t]]
+                                  [= $b [$store:query $s [$scan-text $t]]]
+                                  [= $plan [$store:explain-query $s $t]]
+                              [chk same=[= [$rows-of $a] [$rows-of $b]] hits=[$count $a] cand=[?str "{$plan/seek@candidates}"]]]]]]]
+    [spatial predicate=$kind n=[$env:var-required "N"] q=$q
+             p50-ms=[$pct [?to-array [?for [in $m $times] [yield $m@v]]] 50]
+             p99-ms=[$pct [?to-array [?for [in $m $times] [yield $m@v]]] 99]
+             hits-mean=[/ [$sum [?for [in $m $times] [yield $m@hits]]] [* 1.0e0 $q]]
+             verified=$verify
+             identical=[= 0 [$count [?for [in $c $checks] [where [!= $c@same true]] [yield 1]]]]
+             candidates=[$str:join [?to-sequence [?for [in $c $checks] [yield $c@cand]]] ","]
+             hits=[$str:join [?to-sequence [?for [in $c $checks] [yield [$string $c@hits]]]] ","]]]]
+
+[?let [= $n [$str:to-int [$env:var-required "N"]]]
+      [= $q [$str:to-int [$env:var-or-default "Q" "200"]]]
+      [= $verify [$str:to-int [$env:var-or-default "VERIFY" "3"]]]
+      [= $w [$str:to-float [$env:var-or-default "BOX" "1.0"]]]
+      [= $r [$str:to-float [$env:var-or-default "RADIUS_KM" "50"]]]
+      [= $s [$store:open-opts "mem://spatial-bench" {spatial-index: "//place/point"}]]
+      [= $t0 [$time:monotonic-now]]
+      [= $loaded [$count [?for [in $k [$range 0 [- [$idiv [+ $n 9999] 10000] 1]]]
+                    [yield [$store:put-docs $s [?to-sequence [?for [in $i [$range [* $k 10000] [- [$min $n [* [+ $k 1] 10000]] 1]]]
+                                                  [yield [$doc-of $i]]]]]]]]]
+      [= $t1 [$time:monotonic-now]]
+      [= $warm [$store:query $s [$query-text "bbox" 0 $w $r]]]
+      [= $t2 [$time:monotonic-now]]
+  ([load n=$n wall-ms=[$idiv [- $t1 $t0] 1000000] first-seek-ms=[$idiv [- $t2 $t1] 1000000]],
+   [$run-kind $s "bbox" $q $verify $w $r],
+   [$run-kind $s "polygon" $q $verify $w $r],
+   [$run-kind $s "radius" $q $verify $w $r])]

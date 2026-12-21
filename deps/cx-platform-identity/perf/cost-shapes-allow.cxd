@@ -1,0 +1,5 @@
+# cost-shapes allow-list: the instances of cx-private 2167-2170 in this repository,
+# keyed by rule, file and def. It may only shrink: a fix lowers or removes its row
+# in the same merge (tooling/cost_shapes.cx of cx-tooling, cx-private#2126 check C).
+[cost-shapes-allow
+]

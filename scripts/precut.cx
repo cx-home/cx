@@ -1,0 +1,269 @@
+# scripts/precut.cx — make precut PIN=<sha>: PRECUT-1's three checks on a pin's assembly, before
+# any .req is written or mc cell queued (dispatcher ruling 00:03 ET 11-17, STREAMS
+# state/launch/PRECUT-1.txt; the merge run runs it again before TRAIN N START, DRIVER-1.txt).
+#
+#   make precut PIN=<cx-private sha>          (run in the pin's worktree; PIN defaults to HEAD)
+#   cx --allow-all scripts/precut.cx <sha> [--stopped <file>] [--base <ref>]
+#   cx --allow-all scripts/precut.cx --self-test
+#
+# 1. BASES. Every deps.cxd row the pin moves (its sha differs from the row at the pin's merge-base
+#    with --base, default origin/release/0.18) is checked in deps/<repo> against that repo's main
+#    (fetched by URL, https://github.com/cx-home/<repo> main — door clones carry no origin):
+#    a. the row is ON main's history: equal to main's tip or an ancestor of it ('identical' /
+#       'behind', PIN-ON-MAIN's words). Behind is fine — the next batch catches up — so no repo
+#       main freezes while a train runs (tower round 17, 18:2x ET 11-23: the MAIN FREEZE rule of
+#       14:31 ET 11-23 is retired). Refused: a row that diverges from main (neither is an
+#       ancestor of the other), a row ahead of main (not on main yet), a row not in the repo;
+#    b. no sha a train STOPPED on is in main..row, unless a 'superseded-by <sha>' line for it in
+#       STOPPED-SHAS.txt names a sha that is also in the row (ruling 00:2x ET 11-17 (b)). A stopped
+#       sha that is not a commit of that repo is skipped (the file does not name repos).
+#    STOPPED-SHAS.txt is $STREAMS/state/land-queue/STOPPED-SHAS.txt (--stopped overrides; a
+#    missing file is a fault, never an empty list): '<sha> train N STOPPED …' and
+#    '<sha> superseded-by <sha> …' lines.
+# 2. make repos-allocation-gate  (every tracked file allocated)
+# 3. make check-selection-manifest  (every TEST_TARGET has a step_globs row)
+#
+# Output: one line per row checked, then 'precut: <pin> OK' and exit 0; each refusal named and
+# exit 2; exit 3 on an environment fault (no deps clone, a fetch failed, no STOPPED-SHAS.txt).
+#
+# --self-test builds a scratch repository: main, a piece carrying a stopped commit, and a
+# STOPPED file naming it — the row refuses (red); the same row plus the superseding commit
+# passes; a row behind main's tip or equal to it passes; a row that diverges from main or is
+# ahead of it refuses.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?const STOPPED_DEFAULT "/home/build/git-repos/cx/STREAMS/state/land-queue/STOPPED-SHAS.txt"]
+
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=private impure ($s) [$io:write-line [$env:stderr] $s]]
+[?def cat scope=private pure ($parts) [$strings:join $parts '']]
+[?def fault scope=private impure ($msg::string) [?do [$cry [$cat ("precut: ", $msg)]] [$env:exit 3]]]
+
+[?def arg-after scope=private impure ($flag::string $dflt::string)
+  [?let [= $a [$env:argv]]
+        [= $hits [?to-array [?for [in $i [$range 1 [- [$count $a] 1]]] [where [= [$nth $a $i] $flag]] [yield [$nth $a [+ $i 1]]]]]]
+    [?if [> [$count $hits] 0] [then [$nth $hits 1]] [else $dflt]]]]
+
+[?def has-flag scope=private impure ($flag::string)
+  [> [$count [?to-array [?for [in $x [$env:argv]] [where [= $x $flag]] [yield 1]]]] 0]]
+
+[?def pin-arg scope=private impure ()
+  [?let [= $a [$env:argv]]
+        [= $flags ("--stopped", "--base")]
+        [= $hits [?to-array [?for [in $i [$range 2 [$count $a]]]
+                   [= $x [$nth $a $i]]
+                   [where [and [not [$strings:starts-with $x "--"]]
+                               [not [> [$count [?to-array [?for [in $f $flags] [where [= [$nth $a [- $i 1]] $f]] [yield 1]]]] 0]]]]
+                   [yield $x]]]]
+    [?if [> [$count $hits] 0] [then [$nth $hits 1]] [else "HEAD"]]]]
+
+[?def git scope=private impure ($dir::string $argv)
+  [$process:run ("git", "-C", $dir, [?splice $argv]) timeout-ms=300000]]
+
+[?def git-ok scope=private impure ($dir::string $argv)
+  [= [$string [$git $dir $argv]@exit-code] "0"]]
+
+[?def git-out scope=private impure ($dir::string $argv $what::string)
+  [?let [= $r [$git $dir $argv]]
+    [?if [= [$string $r@exit-code] "0"] [then [$strings:trim [$string $r@stdout]]]
+      [else [$fault [$cat ("git ", $what, " failed in ", $dir, ": ", [$strings:trim [$string $r@stderr]])]]]]]]
+
+# stopped: [{sha, sup: [sha…]}] from the STOPPED-SHAS text
+[?def stopped-of scope=private pure ($text::string)
+  [?let [= $ls [?to-array [?for [in $l [$strings:split-lines $text]] [= $w [$strings:split-whitespace $l]] [where [> [$count $w] 1]] [yield $w]]]]
+        [= $shas [?to-array [?for [in $w $ls] [yield [$nth $w 1]]]]]
+        [= $uniq [?to-array [?for [in $i [$range 1 [$count $shas]]]
+                   [where [= 0 [$count [?to-array [?for [in $j [$range 1 [- $i 1]]] [where [= [$nth $shas $j] [$nth $shas $i]]] [yield 1]]]]]]
+                   [yield [$nth $shas $i]]]]]
+    [?to-array [?for [in $s $uniq]
+      [yield {sha: $s,
+              sup: [?to-array [?for [in $w $ls] [where [and [= [$nth $w 1] $s] [> [$count $w] 2] [= [$nth $w 2] "superseded-by"]]] [yield [$nth $w 3]]]]}]]]]]
+
+[?def in-repo scope=private impure ($dir::string $sha::string)
+  [$git-ok $dir ("cat-file", "-e", [$cat ($sha, "^{commit}")])]]
+
+[?def is-anc scope=private impure ($dir::string $a::string $b::string)
+  [$git-ok $dir ("merge-base", "--is-ancestor", $a, $b)]]
+
+# row-state: where ROW stands against MAIN's tip in DIR, in PIN-ON-MAIN's words —
+#   identical (row = tip), behind (row is an ancestor of the tip: on main's history),
+#   ahead (the tip is an ancestor of the row: main has not reached it), diverged (neither),
+#   absent (the row is not a commit of this repository)
+[?def row-state scope=private impure ($dir::string $row::string $main::string)
+  [?if [not [$in-repo $dir $row]] [then "absent"]
+    [else [?let [= $r [$git-out $dir ("rev-parse", [$cat ($row, "^{commit}")]) "rev-parse row"]]
+                [= $m [$git-out $dir ("rev-parse", [$cat ($main, "^{commit}")]) "rev-parse main"]]
+            [?if [= $r $m] [then "identical"]
+              [else [?if [$is-anc $dir $r $m] [then "behind"]
+                [else [?if [$is-anc $dir $m $r] [then "ahead"] [else "diverged"]]]]]]]]]]
+
+# on-main-refusals: NO MAIN FREEZE (tower round 17, 18:2x ET 11-23) — a row ON main's history
+# (identical or behind) is admitted: behind is fine, the next batch catches up, so a repo seat
+# keeps moving its main while a train runs. Refused: a row that diverges from main, a row ahead
+# of main (not on main yet — CLOSE-IN-REPO step 3 fast-forwards main first), a row not in the repo.
+[?def on-main-refusals scope=private impure ($label::string $dir::string $row::string $main::string)
+  [?let [= $st [$row-state $dir $row $main]]
+        [= $tip [?if [= $st "absent"] [then $main] [else [$git-out $dir ("rev-parse", "--short=8", $main) "rev-parse"]]]]
+    [?if [or [= $st "identical"] [= $st "behind"]] [then ()]
+      [else ([$cat ($label, ": row ", $row, " is not on main's history (", $st, " vs main's tip ", $tip, ")",
+                    [?match $st
+                      [case "ahead" " — fast-forward that repo's main to the row with its own checks rc 0 first (CLOSE-IN-REPO step 3), then cut the pin"]
+                      [case "diverged" " — the row and main's tip each carry commits the other lacks: re-cut the pin on main"]
+                      [else " — the row is not a commit of this repository"]])])]]]]
+
+# stopped-refusals: a sha a train STOPPED on in main..row (none can be once the row is on main's
+# history; kept as the second guard on the row)
+[?def stopped-refusals scope=private impure ($label::string $dir::string $row::string $main::string $stopped)
+  [?to-array [?for [in $s $stopped]
+                  [where [and [$in-repo $dir $s.sha] [$is-anc $dir $s.sha $row] [not [$is-anc $dir $s.sha $main]]]]
+                  [= $cleared [> [$count [?to-array [?for [in $u $s.sup] [where [and [$in-repo $dir $u] [$is-anc $dir $u $row]]] [yield 1]]]] 0]]
+                  [where [not $cleared]]
+                  [yield [$cat ($label, ": row ", $row, " carries ", $s.sha, ", a sha a train STOPPED on (STOPPED-SHAS.txt)",
+                                [?if [$empty $s.sup] [then ", with no superseding sha"] [else [$cat (", and not its superseding ", [$strings:join $s.sup " / "])]]])]]]]]
+
+# row-refusals: the BASES check for one row (DIR's ROW against MAIN), as refusal lines
+[?def row-refusals scope=private impure ($label::string $dir::string $row::string $main::string $stopped)
+  [?to-array [?for [in $l ([$on-main-refusals $label $dir $row $main], [$stopped-refusals $label $dir $row $main $stopped])] [in $y $l] [yield $y]]]]
+
+# row-against-main: deepen a shallow clone first (deps-sync clones at depth 1, and a depth-1
+# clone cannot see main below the row — cx-private#2058), fetch URL's main into
+# refs/precut/main (and the row if the clone lacks it), then the BASES refusals for ROW in DIR
+[?def row-against-main scope=private impure ($label::string $dir::string $url::string $row::string $stopped)
+  [?let [= $_u [?if [= [$git-out $dir ("rev-parse", "--is-shallow-repository") "rev-parse --is-shallow-repository"] "true"]
+                 [then [$git-out $dir ("fetch", "-q", "--unshallow", $url) [$cat ("fetch --unshallow ", $url)]]]
+                 [else ""]]]
+        [= $_m [$git-out $dir ("fetch", "-q", $url, "+main:refs/precut/main") [$cat ("fetch ", $url, " main")]]]
+        [= $_r [?if [$in-repo $dir $row] [then true]
+                 [else [$git-out $dir ("fetch", "-q", $url, $row) [$cat ("fetch ", $label, " ", $row)]]]]]
+    [$row-refusals $label $dir $row "refs/precut/main" $stopped]]]
+
+# rows: [{repo, sha}] from a deps.cxd text
+[?def rows-of scope=private pure ($text::string)
+  [?to-array [?for [in $l [$strings:split-lines $text]]
+    [= $t [$strings:trim $l]]
+    [where [$strings:starts-with $t "[dep repo="]]
+    [= $repo [$nth [$strings:split [$nth [$strings:split $t "repo="] 2] " "] 1]]
+    [= $sha [$nth [$strings:split [$nth [$strings:split $t "sha="] 2] " "] 1]]
+    [yield {repo: $repo, sha: [$strings:trim-end-chars $sha "]"]}]]]]
+
+[?def run-make scope=private impure ($target::string)
+  [?let [= $r [$process:run ("make", $target) timeout-ms=1800000]]
+        [= $ok [= [$string $r@exit-code] "0"]]
+        [= $_s [$say [$cat ("precut: make ", $target, " rc ", [$string $r@exit-code])]]]
+    [?if $ok [then ()]
+      [else ([$cat ("make ", $target, " rc ", [$string $r@exit-code], ": ",
+                    [$strings:trim [$string $r@stderr]])])]]]]
+
+[?def check scope=private impure ($pin::string)
+  [?let [= $root [$env:cwd]]
+        [= $pinsha [$git-out $root ("rev-parse", "--short=9", $pin) "rev-parse PIN"]]
+        [= $base-ref [$arg-after "--base" "origin/release/0.18"]]
+        [= $mb [$git-out $root ("merge-base", $pin, $base-ref) "merge-base PIN base"]]
+        [= $sp [$arg-after "--stopped" STOPPED_DEFAULT]]
+        [= $_f [?if [$io:is-file $sp] [then true] [else [$fault [$cat ("no STOPPED-SHAS file at ", $sp, " — never an empty list")]]]]]
+        [= $stopped [$stopped-of [$io:read-file $sp]]]
+        [= $now [$rows-of [$git-out $root ("show", [$cat ($pin, ":deps.cxd")]) "show PIN:deps.cxd"]]]
+        [= $was [$rows-of [$git-out $root ("show", [$cat ($mb, ":deps.cxd")]) "show base:deps.cxd"]]]
+        [= $moved [?to-array [?for [in $r $now]
+                    [where [= 0 [$count [?to-array [?for [in $w $was] [where [and [= $w.repo $r.repo] [= $w.sha $r.sha]]] [yield 1]]]]]]
+                    [yield $r]]]]
+        [= $bases [?to-array [?for [in $r $moved]
+                    [= $dir [$cat ($root, "/deps/", $r.repo)]]
+                    [= $_d [?if [$io:is-directory $dir] [then true] [else [$fault [$cat ("no deps clone at ", $dir, " (make deps-sync)")]]]]]
+                    [= $url [$cat ("https://github.com/cx-home/", $r.repo)]]
+                    [= $refs [$row-against-main $r.repo $dir $url $r.sha $stopped]]
+                    [= $_s [$say [$cat ("precut: ", $r.repo, " row ", [$strings:slice $r.sha 1 8], " vs main ",
+                                        [$git-out $dir ("rev-parse", "--short=8", "refs/precut/main") "rev-parse"], ": ",
+                                        [$row-state $dir $r.sha "refs/precut/main"], ", ",
+                                        [?if [$empty $refs] [then "bases OK"] [else "REFUSED"]])]]]
+                    [in $y $refs] [yield $y]]]]
+        [= $_n [?if [$empty $moved] [then [$say "precut: the pin moves no deps row"]] [else true]]]
+        [= $gates [?to-array [?for [in $t ("repos-allocation-gate", "check-selection-manifest")] [in $y [$run-make $t]] [yield $y]]]]
+        [= $all [?to-array [?for [in $l ($bases, $gates)] [in $y $l] [yield $y]]]]
+    [?if [$empty $all]
+      [then [?do [$say [$cat ("precut: ", $pinsha, " OK")]] [$env:exit 0]]]
+      [else [?do [?to-array [?for [in $y $all] [yield [$say [$cat ("precut: ", $pinsha, " REFUSED — ", $y)]]]]]
+                 [$env:exit 2]]]]]]
+
+# ── self-test ────────────────────────────────────────────────────────────────
+[?def commit scope=private impure ($d::string $msg::string)
+  [?let [= $f [$cat ([$strings:replace [$strings:replace $msg " " "-"] "'" ""], ".txt")]]
+        [= $_w [$io:write-file [$cat ($d, "/", $f)] $msg]]
+        [= $_a [$git-out $d ("add", $f) "add"]]
+        [= $_c [$git-out $d ("-c", "user.name=precut", "-c", "user.email=precut@localhost", "commit", "-q", "-m", $msg) "commit"]]
+    [$git-out $d ("rev-parse", "HEAD") "rev-parse"]]]
+
+[?def self-test scope=private impure ()
+  [?let [= $d [$io:temp-dir "cx-precut-selftest-"]]
+        [= $_i [$git-out $d ("init", "-q", "-b", "main") "init"]]
+        [= $c0 [$commit $d "base"]]
+        [= $_b [$git-out $d ("checkout", "-q", "-b", "piece") "checkout"]]
+        [= $bad [$commit $d "a stopped commit"]]
+        [= $row1 [$commit $d "the piece after it"]]
+        [= $good [$commit $d "the superseding commit"]]
+        [= $_m [$git-out $d ("checkout", "-q", "main") "checkout main"]]
+        [= $m1 [$commit $d "main moves on"]]
+        [= $_x [$git-out $d ("checkout", "-q", "-b", "cut", $m1) "checkout cut"]]
+        [= $_y [$git-out $d ("-c", "user.name=precut", "-c", "user.email=precut@localhost", "merge", "-q", "--no-ff", "-m", "pin", $row1) "merge"]]
+        [= $pinrow [$git-out $d ("rev-parse", "HEAD") "rev-parse"]]
+        [= $_z [$git-out $d ("-c", "user.name=precut", "-c", "user.email=precut@localhost", "merge", "-q", "--no-ff", "-m", "pin2", $good) "merge2"]]
+        [= $pinrow2 [$git-out $d ("rev-parse", "HEAD") "rev-parse"]]
+        [= $st [$stopped-of [$cat ([$strings:slice $bad 1 8], " train 1 STOPPED (fixture)\n")]]]
+        [= $st2 [$stopped-of [$cat ([$strings:slice $bad 1 8], " train 1 STOPPED (fixture)\n", [$strings:slice $bad 1 8], " superseded-by ", [$strings:slice $good 1 8], " (fixture)\n")]]]
+        [= $r1 [$stopped-refusals "fixture" $d $pinrow "main" $st]]
+        [= $r2 [$stopped-refusals "fixture" $d $pinrow2 "main" $st2]]
+        [= $r3 [$stopped-refusals "fixture" $d $pinrow "main" $st2]]
+        [= $r4 [$row-refusals "fixture" $d $row1 "main" ()]]
+        # NO MAIN FREEZE (tower round 17, 18:2x ET 11-23): a row ON main's history is admitted —
+        # behind main's tip or equal to it; a row that diverges from main, or is ahead of it (not
+        # on main yet), refuses
+        [= $r7 [$row-refusals "fixture" $d $c0 "main" ()]]
+        [= $r8 [$row-refusals "fixture" $d $m1 "main" ()]]
+        [= $r9 [$row-refusals "fixture" $d $pinrow "main" ()]]
+        [= $k7 [$row-state $d $c0 "main"]]
+        [= $k8 [$row-state $d $m1 "main"]]
+        [= $k9 [$row-state $d $pinrow "main"]]
+        [= $k4 [$row-state $d $row1 "main"]]
+        # cx-private#2058: deps-sync clones at depth 1 — the clone holds the row alone, so the
+        # ancestry read must fetch the history it needs itself
+        [= $url [$cat ("file://", $d)]]
+        [= $s1 [$cat ($d, "-shallow-main")]]
+        [= $_c1 [$git-out $d ("clone", "-q", "--depth", "1", "--branch", "main", $url, $s1) "clone --depth 1 main"]]
+        [= $sh1 [$git-out $s1 ("rev-parse", "--is-shallow-repository") "rev-parse --is-shallow-repository"]]
+        [= $r5 [$row-against-main "fixture" $s1 $url $c0 $st2]]
+        [= $s2 [$cat ($d, "-shallow-piece")]]
+        [= $_c2 [$git-out $d ("clone", "-q", "--depth", "1", "--branch", "piece", $url, $s2) "clone --depth 1 piece"]]
+        [= $r6 [$row-against-main "fixture" $s2 $url $good ()]]
+        [= $_rm1 [$io:remove-tree $s1]]
+        [= $_rm2 [$io:remove-tree $s2]]
+        [= $_rm [$io:remove-tree $d]]
+        [= $cases ([case want=1 got=[$count $r1] what="a row carrying a stopped sha refuses"],
+                   [case want=0 got=[$count $r2] what="the same row plus its superseding sha passes"],
+                   [case want=1 got=[$count $r3] what="a superseded-by line does not clear a row without the superseding sha"],
+                   [case want=1 got=[$count $r4] what="a row that diverges from main refuses"],
+                   [case want=0 got=[$count $r7] what="a row behind main's tip (on main's history) is admitted"],
+                   [case want=0 got=[$count $r8] what="a row equal to main's tip is admitted"],
+                   [case want=1 got=[$count $r9] what="a row ahead of main's tip (not on main yet) refuses"],
+                   [case want=behind got=$k7 what="row-state names a row behind main 'behind'"],
+                   [case want=identical got=$k8 what="row-state names main's tip 'identical'"],
+                   [case want=ahead got=$k9 what="row-state names a row main has not reached 'ahead'"],
+                   [case want=diverged got=$k4 what="row-state names a row off main 'diverged'"],
+                   [case want=true got=$sh1 what="the fixture clone is depth-1 (shallow)"],
+                   [case want=0 got=[$count $r5] what="a depth-1 clone of a row on main's history passes (cx-private#2058)"],
+                   [case want=1 got=[$count $r6] what="a depth-1 clone of a row off main still refuses"])]
+        [= $wrong [?to-array [?for [in $c $cases] [where [not [= [$string $c@want] [$string $c@got]]]] [yield $c]]]]
+        [= $_p [?to-array [?for [in $c $cases]
+                 [yield [$say [$cat ("  ", [?if [= [$string $c@want] [$string $c@got]] [then "ok "] [else "BAD"]], "  ", [$string $c@what],
+                                     " (refusals ", [$string $c@got], ", want ", [$string $c@want], ")")]]]]]]
+    [?if [$empty $wrong]
+      [then [?do [$say [$cat ("precut --self-test OK — ", [$string [$count $cases]], "/", [$string [$count $cases]], " cases")]] [$env:exit 0]]]
+      [else [?do [$cry [$cat ("precut --self-test: ", [$string [$count $wrong]], " of ", [$string [$count $cases]], " cases wrong")]] [$env:exit 1]]]]]]
+
+[?def main impure ()
+  [?if [$has-flag "--self-test"] [then [$self-test]] [else [$check [$pin-arg]]]]]
+
+[$main]

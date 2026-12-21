@@ -1,0 +1,53 @@
+[; Compose this XAP's features through the W1-W6 gate and show what it
+   produced. Run it before editing anything:
+
+     cx --allow-read compose.cx
+
+   NOTE the `//feature` DESCENDANT step. Each spec file opens with a
+   `[; … ]` block comment, so the CHILD step `/feature` selects NOTHING.
+   Composing zero features is now refused outright (CXER4874) rather than
+   reported green, so this mistake fails loudly instead of quietly — but
+   the selector is still the thing to get right.
+
+   NOTE the postfix `!` on each read. Navigating an err yields the EMPTY
+   node-set, not the err (code.md §6.2, normative) — so without the `!` a
+   missing or misnamed file reads as a document with no features. The
+   spec's own remedy is `guard the BINDING, not the query`: `!` names the
+   failing FILE at the point it fails, where the compose refusal below can
+   only tell you the composition ended up empty. Two guards, and they
+   report different things on purpose. ]
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/cx' as=cx]
+
+[?let
+  [= $ad [$cx:parse [$io:read-file 'thing.feature.cxd']!]]
+  [= $bd [$cx:parse [$io:read-file 'owner.feature.cxd']!]]
+  [= $cd [$cx:parse [$io:read-file 'thing-of-owner.feature.cxd']!]]
+  [= $a  [$first [?for [in $n $ad//feature] [yield $n]]]]
+  [= $b  [$first [?for [in $n $bd//feature] [yield $n]]]]
+  [= $c  [$first [?for [in $n $cd//feature] [yield $n]]]]
+  [= $g  [$xap:compose $a $b $c]]
+  [= $g1 [$xap:compose $a]]
+  [; #853 — a computed [err] in element CHILD position PROPAGATES (code.md
+     §6.4.1), so an ambiguity/unknown VALUE cannot be embedded as a child.
+     Bind it and read its parts: path navigation does not propagate. ]
+  [= $amb [$xap:resolve $g 'list']]
+  [= $unk [$xap:resolve $g 'nosuchverb']]
+
+  [storefront
+    [gate [$xap:compose-report $a $b $c]]
+    [grammar verbs=[$count $g//verb] nouns=[$count $g//noun]
+             hash=[$xap:grammar-hash $g]]
+    [resolution
+      [unique-owner    [$xap:resolve $g 'create']]
+      [qualified-wins  [$xap:resolve $g 'thing/list']]
+      [; both bases define a bare `list`, so this is an ambiguity VALUE
+         listing both candidates — a prompt, never a guess ]
+      [ambiguous       code=$amb@code candidates=$amb@candidates]
+      [unknown         code=$unk@code]]
+    [; enabling a feature may only ever turn a resolution into a prompt
+       that STILL LISTS the old answer — never into a different verb ]
+    [no-silent-rebinding
+      [with-thing-alone [$xap:resolve $g1 'list']]
+      [with-owner-too   code=$amb@code candidates=$amb@candidates]]]]

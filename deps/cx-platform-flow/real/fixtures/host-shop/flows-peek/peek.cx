@@ -1,0 +1,4 @@
+[flow name="peek"
+  [args [order::string]]
+  [step name="look" [do 'peek/look' [order $args/order]]]
+  [step name="commit" pivot=true [do 'peek/commit' [order $args/order]]]]

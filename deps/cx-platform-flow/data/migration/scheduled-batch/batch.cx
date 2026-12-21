@@ -1,0 +1,204 @@
+[; scheduled-batch/batch.cx — THE ACTS of the daily sales report and the deployment they run under.
+   `cx flow serve runner.cx` resolves every [do 'batch/…'] of job.flow.cx and pipeline.flow.cx
+   through acts.cx, which imports this module as `batch`; job.cx imports it to read the record back.
+
+   THE DEPLOYMENT. Three sources: the sales export ($BATCH_DATA/sales.csv), the product catalog
+   (sqlite, $BATCH_DATA/catalog.db, through the connector kit) and Ratesly's FX rates (REST on
+   127.0.0.1:$FX_PORT, through the kit); one sink, the finance mailbox (SMTP over TLS on
+   127.0.0.1:$MAIL_PORT, through the kit). EVERY credential is a sealed secrets HANDLE: the catalog's
+   database URL, Ratesly's API key, the SMTP login. The batch's store (file://$BATCH_DATA/store)
+   holds the inputs and the staged sets by content address, the PDF, the DLQ (`batch.dlq`), the
+   job's events (`batch.events`) and the provenance record; the runs themselves are on the
+   runner's journal (runner.cx).
+
+   THE DAY. A cron-started run carries its occurrence as its one argument ([args [occurrence …]],
+   flow.md §4.24, cx-platform-flow#25), and the first step works out the business day from it and
+   records both: $BATCH_DAY when the deployment names one, else the UTC day before the occurrence.
+   CRASH_AT=join makes the join exit the process (exit 3) after it has computed and stored its
+   result, before the step is recorded.
+
+   EVERY ACT BEFORE THE PIVOT IS COMPENSABLE (flow.md §4.7, §4.27): a read's compensation is a
+   no-op, a loader's removes what it landed. The pivot is the mail. ]
+
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/audit' as=audit]
+[?lib 'cx-platform/secrets' as=secrets]
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-stdlib/pdf' as=pdf]
+[?lib 'cx-stdlib/email' as=email]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/time' as=time]
+[?lib './transform.cx' as=t]
+
+[?const tenant 'acme']
+[?const actor 'service:daily-sales-report']
+[?const authority 'cap:finance-reporting']
+[?const data [$env:var-required "BATCH_DATA"]]
+
+[?def doc-at scope=public impure ($path $name)
+  [todo about=doc-at why="what `doc-at` answers in the reference app" like=scheduled-batch]]
+
+[?def address-of scope=public ($text)
+  [todo about=address-of why="what `address-of` answers in the reference app" like=scheduled-batch]]
+[?def bytes-address scope=public ($b)
+  [todo about=bytes-address why="what `bytes-address` answers in the reference app" like=scheduled-batch]]
+
+[; ---- the deployment: every credential a handle -------------------------------------------------- ]
+
+[?def deployment scope=public impure ()
+  [todo about=deployment why="---- the deployment: every credential a handle --------------------------------------------------" like=scheduled-batch]]
+
+[; the values behind the handles: TEST values of this scenario's own systems, sealed at boot and
+   read by nothing but the kit's resolve seam ]
+[?def seal impure ($ks)
+  [todo about=seal why="the values behind the handles: TEST values of this scenario's own systems, sealed at boot and read by nothing but the kit's resolve seam" like=scheduled-batch]]
+
+[?def boot impure ()
+  [todo about=boot why="what `boot` answers in the reference app" like=scheduled-batch]]
+
+[?const ctx [$boot]]
+[?def the scope=public ($k)
+  [todo about=the why="what `the` answers in the reference app" like=scheduled-batch]]
+[; the mail sink dials the catcher's throwaway loopback certificate: the deployment's transport
+   allowance for a loopback test peer, nothing a feature document can say ]
+[?const tls {transport: {tls-verify: 'false'}}]
+
+[?def alias-doc scope=public impure ($name)
+  [todo about=alias-doc why="what `alias-doc` answers in the reference app" like=scheduled-batch]]
+
+[?def remember impure ($name $doc)
+  [todo about=remember why="what `remember` answers in the reference app" like=scheduled-batch]]
+[?def forget impure ($name)
+  [todo about=forget why="what `forget` answers in the reference app" like=scheduled-batch]]
+
+[?def blob impure ($text)
+  [todo about=blob why="what `blob` answers in the reference app" like=scheduled-batch]]
+[?def blob-text scope=public impure ($address)
+  [todo about=blob-text why="what `blob-text` answers in the reference app" like=scheduled-batch]]
+[?def blob-bytes scope=public impure ($address)
+  [todo about=blob-bytes why="what `blob-bytes` answers in the reference app" like=scheduled-batch]]
+
+[; THE JOB'S EVENTS, on the `batch.events` fabric stream, each published ONCE per day (the alias is
+   the dedup a restarted step needs). The mail event sink (job.cx notify) mails them. ]
+[?def announce impure ($key $event)
+  [todo about=announce why="THE JOB'S EVENTS, on the `batch.events` fabric stream, each published ONCE per day (the alias is the dedup a restarted step needs)." like=scheduled-batch]]
+
+[; ---- the day: worked out once, recorded, announced -------------------------------------------------- ]
+
+[; the business day a run reports on: the UTC day before the occurrence the cron binding delivers
+   ([args [occurrence …]], cx-platform-flow#25) — never the clock, so a runner that was down and
+   starts a missed occurrence later still reports on that occurrence's day. $BATCH_DAY names the
+   day instead (the scenario fixes it so its transcript is the same any day). ]
+[?def business-day impure ($occurrence)
+  [todo about=business-day why="the business day a run reports on: the UTC day before the occurrence the cron binding delivers (args occurrence …, cx-platform-flow#25) — never the clock, so a runner that was down and starts a missed occurrence later still reports o..." like=scheduled-batch]]
+
+[; a read of the deployment and the clock: nothing to undo ]
+[?def unread scope=public impure [effects] ($occurrence='' $source='' $run='' $input='' $contract='')
+  [todo about=unread why="a read of the deployment and the clock: nothing to undo" like=scheduled-batch]]
+
+[?def day scope=public impure [effects [env] [clock]] [compensates unread] [idempotent] ($occurrence='')
+  [todo about=day why="what `day` answers in the reference app" like=scheduled-batch]]
+
+[; the day opened: [job-started] announced. Its compensation is the day FAILED: a run wound back
+   announces [job-failed] for the day it opened ]
+[?def fail-day scope=public impure [effects [read] [write] [clock]] ($run='')
+  [todo about=fail-day why="the day opened: job-started announced." like=scheduled-batch]]
+
+[?def open scope=public impure [effects [read] [write] [clock]] [compensates fail-day] [idempotent] ($run='')
+  [todo about=open why="what `open` answers in the reference app" like=scheduled-batch]]
+
+[; ---- E: the three extractors ------------------------------------------------------------------ ]
+
+[?def opened impure ($feature)
+  [todo about=opened why="---- E: the three extractors ------------------------------------------------------------------" like=scheduled-batch]]
+
+[; the catalog: the kit's walk over the products table, every row a record ]
+[?def catalog-json impure ()
+  [todo about=catalog-json why="the catalog: the kit's walk over the products table, every row a record" like=scheduled-batch]]
+
+[; the rates: one call to Ratesly, its items ]
+[?def rates-json impure ()
+  [todo about=rates-json why="the rates: one call to Ratesly, its items" like=scheduled-batch]]
+
+[; the extractor's compensation: the read's bytes stay in the content-addressed store, the day's
+   name for them goes ]
+[?def unextract scope=public impure [effects [read] [write]] ($source='' $run='')
+  [todo about=unextract why="the extractor's compensation: the read's bytes stay in the content-addressed store, the day's name for them goes" like=scheduled-batch]]
+
+[?def extract scope=public impure [effects [read] [write] [net] [clock] [env] [random] [subprocess]] [compensates unextract] [idempotent] ($source='' $run='')
+  [todo about=extract why="what `extract` answers in the reference app" like=scheduled-batch]]
+
+[?def contract scope=public impure [effects [read] [write]] [compensates unread] [idempotent] ($source='')
+  [todo about=contract why="what `contract` answers in the reference app" like=scheduled-batch]]
+
+[; ---- T: the transform over the stored bytes, and the loaders ------------------------------------- ]
+
+[?def transform scope=public impure [effects [read] [write]] [compensates unread] [idempotent] ($source='' $input='' $contract='')
+  [todo about=transform why="---- T: the transform over the stored bytes, and the loaders -------------------------------------" like=scheduled-batch]]
+
+[; the loader's compensation removes what it landed ]
+[?def unstage scope=public impure [effects [read] [write]] ($source='' $run='' $valid='')
+  [todo about=unstage why="the loader's compensation removes what it landed" like=scheduled-batch]]
+
+[?def stage scope=public impure [effects [read] [write]] [compensates unstage] [idempotent] ($source='' $run='' $valid='')
+  [todo about=stage why="what `stage` answers in the reference app" like=scheduled-batch]]
+
+[; the park's compensation: a reject stays a reject whether the day finishes or winds back, and the
+   park is keyed by the record's address, so a day run again parks nothing twice — there is
+   nothing to take back ]
+[?def unpark scope=public impure [effects] ($source='' $run='' $rejects='')
+  [todo about=unpark why="the park's compensation: a reject stays a reject whether the day finishes or winds back, and the park is keyed by the record's address, so a day run again parks nothing twice — there is nothing to take back" like=scheduled-batch]]
+
+[?def park scope=public impure [effects [read] [write] [clock]] [compensates unpark] [idempotent] ($source='' $run='' $rejects='')
+  [todo about=park why="what `park` answers in the reference app" like=scheduled-batch]]
+
+[; ---- the join, the report, the mail ---------------------------------------------------------------- ]
+
+[?def staged-records impure ($run $source)
+  [todo about=staged-records why="---- the join, the report, the mail ----------------------------------------------------------------" like=scheduled-batch]]
+
+[?def unjoin scope=public impure [effects [read] [write]] ($run='')
+  [todo about=unjoin why="what `unjoin` answers in the reference app" like=scheduled-batch]]
+
+[?def join scope=public impure [effects [read] [write] [env]] [compensates unjoin] [idempotent] ($run='')
+  [todo about=join why="what `join` answers in the reference app" like=scheduled-batch]]
+
+[?def report-layout ($run $j)
+  [todo about=report-layout why="what `report-layout` answers in the reference app" like=scheduled-batch]]
+
+[?def unreport scope=public impure [effects [read] [write]] ($run='' $joined='')
+  [todo about=unreport why="what `unreport` answers in the reference app" like=scheduled-batch]]
+
+[; the PDF's octets go into the store (put-blob stores a bytes value's octets) and to disk; its
+   content address is the sha2-256 of those octets either way ]
+[?def report scope=public impure [effects [read] [write]] [compensates unreport] [idempotent] ($run='' $joined='')
+  [todo about=report why="the PDF's octets go into the store (put-blob stores a bytes value's octets) and to disk; its content address is the sha2-256 of those octets either way" like=scheduled-batch]]
+
+[?def mail-body impure ($run $pdf $file)
+  [todo about=mail-body why="what `mail-body` answers in the reference app" like=scheduled-batch]]
+
+[; THE PIVOT: the report mailed through the report-mail SINK — TLS, the login a handle, the PDF
+   ATTACHED (application/pdf, base64 under multipart/mixed) ]
+[?def mail scope=public impure [effects [read] [write] [net] [clock] [env] [random] [subprocess]] ($run='' $pdf='')
+  [todo about=mail why="THE PIVOT: the report mailed through the report-mail SINK — TLS, the login a handle, the PDF ATTACHED (application/pdf, base64 under multipart/mixed)" like=scheduled-batch]]
+
+[; ---- provenance: what went in, what came out, who and under what authority ------------------------ ]
+
+[?def pipeline-doc scope=public impure ()
+  [todo about=pipeline-doc why="---- provenance: what went in, what came out, who and under what authority ------------------------" like=scheduled-batch]]
+[?def job-doc scope=public impure ()
+  [todo about=job-doc why="what `job-doc` answers in the reference app" like=scheduled-batch]]
+[?def runner-doc scope=public impure ()
+  [todo about=runner-doc why="what `runner-doc` answers in the reference app" like=scheduled-batch]]
+
+[?def provenance scope=public impure [effects [read] [write] [clock]] [idempotent] ($run='')
+  [todo about=provenance why="what `provenance` answers in the reference app" like=scheduled-batch]]

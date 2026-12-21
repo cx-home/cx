@@ -1,0 +1,43 @@
+[; file-drop — the partner's nightly order drop through the ETL job, end to end, STARTED by its cron
+   binding, in this order: the record shaping compiled from orders.field_map.cxd held against the
+   hand-written def it replaced, every CSV and XML drop, byte for byte; the schedule read back; `cx flow serve runner.cx` starts the latest
+   occurrence's night and the loader crashes inside orders-4.csv; served again, the same run
+   resumes from its last journaled step; served a third time, the night is done and nothing is
+   landed twice; the dead-letters read back, their cause fixed (the warehouse opens a GBP ledger),
+   one put back with fabric's redrive and landed once, the same one refused a second time; the
+   next night started by hand with the FTPS drop down, which fails; then the report (the
+   declarations, the warehouse, the per-record log, the DLQ, the lifecycle streams, both journals'
+   hash chains, the mail record, the warehouse rebuilt from the journal alone).
+
+   Everything is on loopback and in ../.work/file-drop (runner.cx's [journal url=] is there): a
+   throwaway certificate for the FTPS server (openssl), the runner's journal, the warehouse's
+   store. The SFTP and FTPS servers are in-process test servers (drop.cx boots them in each
+   process that loads it, seeded the same); every `cx job.cx` command pumps the mail sinks into
+   its own in-process relay before it exits and prints what the relay accepted.
+
+   The grants (run_lib's): --allow-net=127.0.0.1 is the exact loopback grant; read/write the data
+   directory and the documents; env and clock for the kit's binding and budget reads; random and
+   subprocess for the sealed credential store.
+   `cx migration scenarios` runs it from file-drop/:  cx --allow-clock --allow-env --allow-read --allow-write --allow-subprocess run.cx ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path' as=path]
+[?lib 'cx-stdlib/map' as=map]
+
+[?const work '../.work/file-drop']
+
+[; a command and its answer, always formatted, its seconds in the log ]
+[?def step impure ($title $args $data $log)
+  [todo about=step why="a command and its answer, always formatted, its seconds in the log" like=file-drop]]
+
+[; a command whose answer carries the run's own timing and ids (the runner's ticks= and
+   elapsed-ms=, a CLI run's id): only its exit is the transcript's, the answer goes to the log;
+   what it did is read back by the next step ]
+[?def logged impure ($title $argv $extra $data $log)
+  [todo about=logged why="a command whose answer carries the run's own timing and ids (the runner's ticks= and elapsed-ms=, a CLI run's id): only its exit is the transcript's, the answer goes to the log; what it did is read back by the next step" like=file-drop]]
+
+[?def main impure ()
+  [todo about=main why="what `main` answers in the reference app" like=file-drop]]
+
+[$r:finish $main]

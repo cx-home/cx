@@ -1,0 +1,13 @@
+# `--build=no` — make's `-o`, said to the ACT rather than as a `when=` guard
+# on the step (the document's header says why a pivot is never conditional).
+# The toolchain step still runs; its act does no build and says so in the
+# result, which is the honest record: the step happened, the build did not.
+#
+#   cx flow simulate flows/repo-gate.flow.cx flows/sim/repo-gate-no-build.cx \
+#     --env flows/repo-gate.env.cx --allow-read=. --rev=r-1 --jobs=4 --targets=none --build=no
+[results
+  [step name="toolchain" status=:done
+        [result [built target='build-vcx' ran=false reason='--build=no']]]
+  [step name="discover"  status=:done [result [targets count='0']]]
+  [step name="targets"     status=:done]
+  [step name="verdict"   status=:done [result [verdict rev='r-1' cx='cx v0.18.0']]]]

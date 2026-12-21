@@ -1,0 +1,540 @@
+[test-suite name=set ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/set (spec/03-approved/stdlib/set.md;
+#1173, #1174 — RULED: 1173-b, 1174-a, 1174-b, SETB-1, SETM-1).
+
+   A set IS a map whose values are ignored: its members are the map's keys
+   under the (kind, image) identity of cxdm §2.6, so an int 1 and a string
+   '1' are two members, every map:* verb works on a set and every set:*
+   verb takes any map. Each set a verb answers binds its members to true.
+   Members are admissible key scalars; an element, a map or an atom refuses
+   CXER0100 as map:entry refuses a non-scalar key. The closure's one refusal
+   is CXER7100, naming the bound in force and its value. Each program
+   imports the bundled module via [?lib 'cx-stdlib/set'] and calls
+   [$set:fn args]; the fn-doc examples of stdlib/set.cx are rows here
+   verbatim (guide-check's example backing).
+#]]
+
+ # ── construct and read (§3) ──
+ [case id=set-001-of-order-dedup-identity level=core
+  [tags set of order dedup identity]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:of (b, a, b, 1, '1')]
+#]]
+  [out-text [# {b: true, a: true, 1: true, '1': true} #]]
+ ]
+ [case id=set-002-of-one-member-and-empty level=core
+  [tags set of scalar empty]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+([$set:of 5], [$set:of ()])
+#]]
+  [out-text [# ({5: true}, {}) #]]
+ ]
+ [case id=set-003-contains level=core
+  [tags set contains]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:contains [$set:of (1, 2)] 2]
+#]]
+  [out-text [# true #]]
+ ]
+ [case id=set-004-contains-kind-strict level=core
+  [tags set contains identity kind]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?let [= $s [$set:of (1)]] ([$set:contains $s 1], [$set:contains $s '1'])]
+#]]
+  [out-text [# (true, false) #]]
+ ]
+ [case id=set-005-members-order level=core
+  [tags set members order]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:members [$set:of (c, a, b)]]
+#]]
+  [out-text [# (c, a, b) #]]
+ ]
+ [case id=set-006-members-keep-kind level=core
+  [tags set members identity kind]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:members [$set:of (1, '1')]]
+#]]
+  [out-text [# (1, '1') #]]
+ ]
+ [case id=set-007-members-of-a-grown-set level=core
+  [tags set members identity kind grown]
+  [doc [# cx-core-code#133: set:members reads a grown set's int members off their entries (no image round trip); every other kind keeps its normalized image, -0 is 0, 0x10 is 16. #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?let [= $s [?reduce [$range 0 99] [using [?fn ($s $x) [$set:add $s $x]]] [init [$set:of ('1', -0)]]]]
+      [= $m [$set:members [$set:add $s 0x10]]]
+  ([$count $m], [$nth $m 1], [$nth $m 2], [$nth $m 3], [$nth $m 100], [$set:members {1.10::decimal: true, 0x2a: true, 2: true}])]
+#]]
+  [out-text [# (101, '1', 0, 1, 98, (1.10, 42, 2)) #]]
+ ]
+
+ # ── combine (§3) ──
+ [case id=set-010-union-order level=core
+  [tags set union order]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:union [$set:of (a, b)] [$set:of (b, c)]]
+#]]
+  [out-text [# {a: true, b: true, c: true} #]]
+ ]
+ [case id=set-011-intersection-order level=core
+  [tags set intersection order]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:intersection [$set:of (a, b, c)] [$set:of (c, a)]]
+#]]
+  [out-text [# {a: true, c: true} #]]
+ ]
+ [case id=set-012-difference level=core
+  [tags set difference]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:difference [$set:of (a, b, c)] [$set:of (b)]]
+#]]
+  [out-text [# {a: true, c: true} #]]
+ ]
+ [case id=set-013-subset level=core
+  [tags set subset]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:subset [$set:of (a)] [$set:of (a, b)]]
+#]]
+  [out-text [# true #]]
+ ]
+ [case id=set-014-subset-edges level=core
+  [tags set subset empty reflexive]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+([$set:subset [$set:of (a, c)] [$set:of (a, b)]], [$set:subset {} [$set:of (a)]], [$set:subset [$set:of (a)] [$set:of (a)]])
+#]]
+  [out-text [# (false, true, true) #]]
+ ]
+ [case id=set-015-combine-kind-strict level=core
+  [tags set union intersection difference identity kind]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?let [= $a [$set:of (1, 2)]] [= $b [$set:of ('1', 2)]]
+  ([$set:union $a $b], [$set:intersection $a $b], [$set:difference $a $b])]
+#]]
+  [out-text [# ({1: true, 2: true, '1': true}, {2: true}, {1: true}) #]]
+ ]
+
+ # ── a set is a map (§2) ──
+ [case id=set-020-map-verbs-on-a-set level=core
+  [tags set map property]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?lib 'cx-stdlib/map']
+[?let [= $s [$set:of (a, b)]] ([$map:size $s], [$map:keys $s], [$map:get $s 'a'])]
+#]]
+  [out-text [# (2, (a, b), true) #]]
+ ]
+ [case id=set-021-any-map-is-a-set level=core
+  [tags set map property values-ignored]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+([$set:union {a: 1} {b: 2}], [$set:contains {k: null} 'k'], [$set:members {x: 9, y: 8}])
+#]]
+  [out-text [# ({a: true, b: true}, true, (x, y)) #]]
+ ]
+ [case id=set-022-equal-sets-equal level=core
+  [tags set equality order-independent]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[= [$set:of (a, b)] [$set:union [$set:of (b)] [$set:of (a)]]]
+#]]
+  [out-text [# true #]]
+ ]
+
+ # ── members are admissible key scalars (§2; RULED: SETB-1) ──
+ [case id=set-030-of-element-member-refuses level=core
+  [tags set of non-scalar CXER0100 refusal]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:of ([node id=1], 1)]
+#]]
+  [out-err [# cx-err:CXER0100 #]]
+ ]
+ [case id=set-031-non-scalar-refuses-as-map-entry level=core
+  [tags set of contains non-scalar atom map CXER0100 refusal]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?lib 'cx-stdlib/map']
+([$set:of [node]]@code, [$set:of (:x)]@code, [$set:of ({a: 1})]@code, [$set:contains [$set:of (1)] [node]]@code, [$map:entry [node] true]@code)
+#]]
+  [out-text [# ('cx-err:CXER0100', 'cx-err:CXER0100', 'cx-err:CXER0100', 'cx-err:CXER0100', 'cx-err:CXER0100') #]]
+ ]
+ [case id=set-032-non-set-operand-refuses level=core
+  [tags set union members operand CXER0100 refusal]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+([$set:union (a, b) {}]@code, [$set:members 5]@code)
+#]]
+  [out-text [# ('cx-err:CXER0100', 'cx-err:CXER0100') #]]
+ ]
+
+ # ── the fixed-point closure (§4) ──
+ [case id=set-040-closure-cyclic-graph level=core
+  [tags set closure fixed-point cycle]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?lib 'cx-stdlib/map']
+[?let [= $edges {a: (b), b: (c, a), c: ()}]
+  [$set:closure [$set:of (a)]
+    [?fn ($frontier $seen)
+      [$set:of [?for [in $m [$set:members $frontier]] [in $n [$map:get $edges $m]] [yield $n]]]]]]
+#]]
+  [out-text [# {a: true, b: true, c: true} #]]
+ ]
+ [case id=set-041-closure-insertion-order level=core
+  [tags set closure order determinism frontier]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?lib 'cx-stdlib/map']
+[?let [= $edges {a: (c, b), b: (d), c: (d, a)}]
+  [$set:members [$set:closure [$set:of (a)]
+    [?fn ($frontier $seen)
+      [$set:of [?for [in $m [$set:members $frontier]] [in $n [$map:get $edges $m]] [yield $n]]]]]]]
+#]]
+  [out-text [# (a, c, b, d) #]]
+ ]
+ [case id=set-042-closure-empty-seed-runs-no-round level=core
+  [tags set closure empty seed]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:closure {} [?fn ($frontier $seen) 5]]
+#]]
+  [out-text [# {} #]]
+ ]
+ [case id=set-043-closure-step-sees-frontier-and-seen level=core
+  [tags set closure frontier seen contract]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?lib 'cx-stdlib/map']
+[$set:members [$set:closure [$set:of (10, 20)]
+  [?fn ($frontier $seen)
+    [?if [>= [$map:size $seen] 5]
+      [then {}]
+      [else [$set:of ([* 100 [$map:size $frontier]], [+ 1 [$map:size $seen]])]]]]]]
+#]]
+  [out-text [# (10, 20, 200, 3, 5) #]]
+ ]
+ [case id=set-044-closure-seed-values-ignored level=core
+  [tags set closure values-ignored]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:closure {a: 1} [?fn ($frontier $seen) $seen]]
+#]]
+  [out-text [# {a: true} #]]
+ ]
+ [; max-rounds N admits N rounds: the graph of set-041 needs three (the
+    third adds nothing), so 3 answers and 2 refuses, naming the bound. ]
+ [case id=set-045-closure-max-rounds-exact level=core
+  [tags set closure max-rounds bound]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?lib 'cx-stdlib/map']
+[?let [= $edges {a: (c, b), b: (d), c: (d, a)}]
+      [= $step [?fn ($frontier $seen) [$set:of [?for [in $m [$set:members $frontier]] [in $n [$map:get $edges $m]] [yield $n]]]]]
+  [$map:size [$set:closure [$set:of (a)] $step {max-rounds: 3}]]]
+#]]
+  [out-text [# 4 #]]
+ ]
+ [case id=set-046-closure-max-rounds-breach-names-bound level=core
+  [tags set closure max-rounds bound CXER7100 SETM-1]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?lib 'cx-stdlib/map']
+[?let [= $edges {a: (c, b), b: (d), c: (d, a)}]
+      [= $step [?fn ($frontier $seen) [$set:of [?for [in $m [$set:members $frontier]] [in $n [$map:get $edges $m]] [yield $n]]]]]
+      [= $r [$set:closure [$set:of (a)] $step {max-rounds: 2}]]
+  ($r@code, $r@message)]
+#]]
+  [out-text [# ('cx-err:CXER7100', 'E_SET_BOUND_REACHED: [$set:closure] reached max-rounds 2 before a fixed point — the bound in force; pass {max-rounds: N} to raise it') #]]
+ ]
+ [; 1174-b: max-rounds is optional with a documented default of 10,000. A
+    step that mints a member every round never reaches a fixed point, and
+    the default bound is the one in force. ]
+ [case id=set-047-closure-default-max-rounds level=core
+  [tags set closure max-rounds default bound CXER7100 1174-b]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?let [= $r [$set:closure [$set:of (0)] [?fn ($frontier $seen) [$set:of [+ 1 [$first [$set:members $frontier]]]]]]]
+  ($r@code, $r@message)]
+#]]
+  [out-text [# ('cx-err:CXER7100', 'E_SET_BOUND_REACHED: [$set:closure] reached max-rounds 10000 before a fixed point — the bound in force; pass {max-rounds: N} to raise it') #]]
+ ]
+ [case id=set-048-closure-max-size-breach-names-bound level=core
+  [tags set closure max-size bound CXER7100 SETM-1]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?let [= $r [$set:closure [$set:of (0)] [?fn ($frontier $seen) [$set:of [+ 1 [$first [$set:members $frontier]]]]] {max-size: 3}]]
+  ($r@code, $r@message)]
+#]]
+  [out-text [# ('cx-err:CXER7100', 'E_SET_BOUND_REACHED: [$set:closure] reached max-size 3 before a fixed point — the bound in force; pass {max-size: N} to raise it') #]]
+ ]
+ [case id=set-049-closure-max-size-holds-seed level=core
+  [tags set closure max-size seed bound CXER7100]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+([$set:closure [$set:of (a, b)] [?fn ($frontier $seen) {}] {max-size: 1}]@code, [$set:closure [$set:of (a, b)] [?fn ($frontier $seen) {}] {max-size: 2}])
+#]]
+  [out-text [# ('cx-err:CXER7100', {a: true, b: true}) #]]
+ ]
+ [case id=set-050-closure-invalid-options-refuse level=core
+  [tags set closure options max-rounds max-size CXER0100 refusal]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?let [= $step [?fn ($frontier $seen) {}]] [= $s [$set:of (a)]]
+  ([$set:closure $s $step {max-rounds: 0}]@code, [$set:closure $s $step {max-rounds: 'ten'}]@code, [$set:closure $s $step {max-size: 1.5}]@code, [$set:closure $s $step {max-round: 5}]@message)]
+#]]
+  [out-text [# ('cx-err:CXER0100', 'cx-err:CXER0100', 'cx-err:CXER0100', '[$set:closure] unknown option `max-round` — the options are max-rounds and max-size (set.md §4)') #]]
+ ]
+ [; cx-core-data#87: a wide set of ints carries the int-keyed index, and the
+    closure hands its seen set's index over to the grown set each round
+    (set-closure-grow). Every member a round adds must be found by the
+    next round's probe: the step walks 0..99 one member a round and steps
+    back onto the member before, so a member the handed-over index lost is
+    added again and the closure never reaches its fixed point. ]
+ [case id=set-057-closure-wide-int-set-finds-every-member level=core
+  [tags set closure wide int index handover cx-core-data#87]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?lib 'cx-stdlib/map']
+[?let [= $r [$set:closure [$set:of (0)]
+              [?fn ($frontier $seen)
+                [$set:of [?for [in $n [$set:members $frontier]] [in $m ([- $n 1], [+ $n 1])] [where [>= $m 0]] [where [< $m 100]] [yield $m]]]]]]
+  ([$map:size $r], [$set:contains $r 64], [$set:contains $r 99], [$set:contains $r 100])]
+#]]
+  [out-text [# (100, true, true, false) #]]
+ ]
+ [case id=set-051-closure-step-must-answer-a-set level=core
+  [tags set closure step contract CXER0100 refusal]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[$set:closure [$set:of (a)] [?fn ($frontier $seen) (b, c)]]
+#]]
+  [out-err [# cx-err:CXER0100 #]]
+ ]
+ [case id=set-052-closure-step-err-propagates level=core
+  [tags set closure step err propagation]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+[?lib 'cx-stdlib/map']
+[$set:closure [$set:of (a)] [?fn ($frontier $seen) [$map:entry [node] true]]]@code
+#]]
+  [out-text [# 'cx-err:CXER0100' #]]
+ ]
+ [case id=set-053-gap-179-member-refusal-names-the-member level=core
+  [tags set of refusal absent member 1812]
+  [title "'cx-private#1812 gap-179: set:of refusing an absent member says the member was an empty sequence and names its position, not atom/null advice'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set' as=set]
+[?lib 'cx-stdlib/strings' as=str]
+[?match [$set:of [[$first ()], 1]] [case [err message=$m] ([$present [$str:find $m 'empty']], [$present [$str:find $m 'member 1']])] [else 'no refusal']]
+#]]
+  [out-text [#
+(true, true)
+#]]
+ ]
+ [case id=set-053-a-pair-is-a-member level=core
+  [tags set compound member pair issue-1809 gap-110 CKEY-1]
+  [title [#gap-110 (cx-private#1809 §10): a set holds pairs and answers membership for a pair — RULED: CKEY-1 (owner Letter 198 = (a)): a sequence or an array of key scalars is a set member and a map key, compared by its canonical bytes (cxdm §2.6)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set' as=set]
+[$set:contains [$set:of ([1, 2], [2, 1])] [2, 1]]
+#]]
+  [out-text [# true #]]
+ ]
+
+ # ── cx-private#1818 section 44 (RULED: GAPS-1) — cx-home/cx-examples#201 ──
+ [case id=set-054-add-gaps level=core
+  [tags set add GAPS-1 issue-1818 gap-263]
+  [title [#gap-263 (cx-private#1818 section 44) — set:add answers the set with one more member#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set' as=set]
+[$set:contains [$set:add [$set:of (1)] 2] 2]
+#]]
+  [out-text [# true #]]
+ ]
+ [case id=set-055-add-remove-identity-order-gaps level=core
+  [tags set add remove identity order fold GAPS-1 issue-1818 gap-263]
+  [title [#gap-263 (cx-private#1818 section 44) — set:add appends a new member and leaves a present one in place, under (kind, image) identity; set:remove drops a member and answers the set unchanged for an absent one; both fold as a [?reduce] step#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+([$set:add [$set:of (a, b)] c], [$set:add [$set:of (a, b)] a], [$set:add [$set:of (1)] '1'], [$set:remove [$set:of (a, b, c)] b], [$set:remove [$set:of (a)] z], [?reduce (3, 1, 3, 2) [using [?fn ($s $x) [$set:add $s $x]]] [init [$set:of ()]]])
+#]]
+  [out-text [# ({a: true, b: true, c: true}, {a: true, b: true}, {1: true, '1': true}, {a: true, c: true}, {a: true}, {3: true, 1: true, 2: true}) #]]
+ ]
+ [case id=set-056-add-refuses-a-non-key-member-gaps level=core
+  [tags set add remove refuse member GAPS-1 issue-1818 gap-263]
+  [title [#gap-263 (cx-private#1818 section 44) — set:add and set:remove refuse a member that is not an admissible key scalar, as set:of does#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set']
+([?else [$set:add [$set:of (1)] {a: 1}] :refused], [?else [$set:remove [$set:of (1)] :atom] :refused])
+#]]
+  [out-text [# (:refused, :refused) #]]
+ ]
+
+ # ── cx-private#1820 section 4 (RULED: GAPS-2) ──
+ [case id=set-contains-gap269-builtin-call-cost level=core grant='clock subprocess read' packs='process io env'
+  [tags set contains performance GAPS-2 issue-1820 gap-269 issue-1969]
+  [title [#gap-269 (#1820): a set:contains filter costs at most 1.5x an = filter over 200,000 items (pin: about 3x); each time is the least of three runs (#1874); judged only in an optimized cx (its `cx version` reads build optimized: the shipped -O2 -DNDEBUG binary) at load1 < 12; in a dev or profile composition (an unoptimized cx, or an in-process harness that is not cx) and above load1 12 the ratio is read and not judged (cx-private#1969: the owner's ruling FIX1969 (a) and the integrator's ruling (b) of 2026-10-19, measurement conditions, the 1.5x bound unchanged)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/set' as=set]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/env' as=env]
+[?def ns impure ($f) [?let [= $t0 [$prof:now-cpu-ns]] [= $_r [$f]] [= $t1 [$prof:now-cpu-ns]] [- $t1 $t0]]]
+[?def least impure ($f) [$min ([$ns $f], [$ns $f], [$ns $f])]]
+[; load1: the box's one-minute load — sysctl's vm.loadavg (darwin), else /proc/loadavg; 0 when neither reads (judged) ]
+[?def load1 impure ()
+  [?let [= $r [?else [$process:run ('sysctl', '-n', 'vm.loadavg')] null]]
+        [= $t [?if [and [not [= $r null]] [= $r@exit-code 0]] [then [$str:trim [$str:replace [$str:replace [$string $r@stdout] '{' ''] '}' '']]]
+                [else [$str:trim [?else [$io:read-file '/proc/loadavg'] '']]]]]
+        [= $w [$str:split-whitespace $t]]
+    [?if [$empty $w] [then 0.0e0] [else [?else [cast [$first $w] :float] 0.0e0]]]]]
+[; optimized: the grading engine is a cx binary whose `cx version` reads build optimized (FIX1969 (a)); an in-process harness is not cx and is never asked ]
+[?def optimized impure ()
+  [?let [= $x [?else [$env:executable-path] '']]
+    [?if [not [$str:ends-with $x '/cx']] [then false]
+      [else [?let [= $r [?else [$process:run ($x, 'version')] null]]
+              [?if [= $r null] [then false]
+                [else [and [= $r@exit-code 0] [$str:contains [$string $r@stdout] 'build    optimized']]]]]]]]]
+[?let [= $s [$set:of (1, 2, 3)]]
+      [= $a [$count [?for [in $n [$range 1 200000]] [where [not [$set:contains $s $n]]] [yield $n]]]]
+      [= $b [$count [?for [in $n [$range 1 200000]] [where [not [= $n 7]]] [yield $n]]]]
+      [= $ta [$least [?fn () [$count [?for [in $n [$range 1 200000]] [where [not [$set:contains $s $n]]] [yield $n]]]]]]
+      [= $tb [$least [?fn () [$count [?for [in $n [$range 1 200000]] [where [not [= $n 7]]] [yield $n]]]]]]
+  ($a, $b, [or [not [$optimized]] [>= [$load1] 12.0e0] [<= [* 2 $ta] [* 3 $tb]]])]
+#]]
+  [out-text [#
+(199997, 199999, true)
+#]]
+ ]
+ [case id=set-054-ckey-sequence-members-dedup-read-back level=core
+  [tags set compound member sequence array dedup members union intersection CKEY-1]
+  [title [#CKEY-1 (cxdm §2.6): set:of over pairs keeps one member per canonical key, (3, 4) is not [3, 4], set:members hands each pair back, union and intersection compare pairs#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set' as=set]
+[?let [= $s [$set:of ((1, 2), (3, 4), (1, 2))]]
+  ($s, [$set:contains $s (3, 4)], [$set:contains $s [3, 4]], [= [$set:members $s] ((1, 2), (3, 4))], [$set:union $s [$set:of [[1, 2]]]], [$set:intersection $s [$set:of ((3, 4), (9, 9))]])]
+#]]
+  [out-text [#
+({(1, 2): true, (3, 4): true}, true, false, true, {(1, 2): true, (3, 4): true, [1, 2]: true}, {(3, 4): true})
+#]]
+ ]
+ [case id=set-055-ckey-compound-member-names-its-bad-member level=core
+  [tags set compound member refusal atom CKEY-1]
+  [title [#CKEY-1: a compound member holding a non-key member (an atom) refuses CXER0100, naming the set member and the key's member#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/set' as=set]
+[?lib 'cx-stdlib/strings' as=str]
+[?match [$set:of ((1, :a), 2)] [case [err code=$c message=$m] ($c, [$present [$str:find $m 'member 1']], [$present [$str:find $m 'atom']])] [else 'no refusal']]
+#]]
+  [out-text [#
+('cx-err:CXER0100', true, true)
+#]]
+ ]
+
+ [case id=set-gap-312-set-add-amortized level=core grant='clock'
+  [tags set add union performance gap-312 STREAM-1 issue-1843]
+  [title [#gap-312 (cx-private#1843 section 12) - set:add and a singleton set:union onto a grown set append in amortized O(1): 20,000 adds cost at most 5x what 4,000 do#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/set' as=set]
+[?lib 'cx-stdlib/prof' as=prof]
+[?let [= $t0 [$prof:now-cpu-ns]] [= $a [$count [?reduce [$range 1 4000] [using $set:add] [init [$set:of ()]]]]]
+      [= $t1 [$prof:now-cpu-ns]] [= $b [$count [?reduce [$range 1 20000] [using $set:add] [init [$set:of ()]]]]]
+      [= $t2 [$prof:now-cpu-ns]] [= $c [$count [?reduce [$range 1 20000] [using [?fn ($s $i) [$set:union $s [$set:of ($i)]]]] [init [$set:of ()]]]]]
+  ($a, $b, $c, [<= [- $t2 $t1] [+ [* 25 [- $t1 $t0]] 200000000]], [$set:add [$set:of ('x', 'y')] 'x'])]
+#]]
+  [out-text [#
+(4000, 20000, 20000, true, {x: true, y: true})
+#]]
+ ]
+
+ [case id=set-gap-312b-set-add-amortized-through-a-step level=core grant='clock'
+  [tags set add union performance gap-312 STREAM-1 issue-1857]
+  [title [#gap-312 (cx-private#1857) - the amortized append holds where the set is threaded through a [?fn] or [?def] step: 20,000 such adds cost at most 10x what 4,000 do (linear is 5x; it was 21x, a scan of the whole set per call). Each time is the least of three runs, so one run slowed by a loaded box does not read as a scan; the union step is measured against 4,000 union steps, not 4,000 adds (a singleton union costs 2-3x an add, so against the add it read 12-20x while linear and went red under load 30-45, #1874)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/set' as=set]
+[?lib 'cx-stdlib/prof' as=prof]
+[?def step ($s $i) [$set:add $s $i]]
+[?def ns impure ($f) [?let [= $t0 [$prof:now-cpu-ns]] [= $_r [$f]] [= $t1 [$prof:now-cpu-ns]] [- $t1 $t0]]]
+[?def least impure ($f) [$min ([$ns $f], [$ns $f], [$ns $f])]]
+[?let [= $a [$count [?reduce [$range 1 4000] [using [?fn ($s $i) [$set:add $s $i]]] [init [$set:of ()]]]]]
+      [= $b [$count [?reduce [$range 1 20000] [using [?fn ($s $i) [$set:add $s $i]]] [init [$set:of ()]]]]]
+      [= $c [$count [?reduce [$range 1 4000] [using $step] [init [$set:of ()]]]]]
+      [= $d [$count [?reduce [$range 1 20000] [using $step] [init [$set:of ()]]]]]
+      [= $e [$count [?reduce [$range 1 20000] [using [?fn ($s $i) [$set:union $s [$set:of ($i)]]]] [init [$set:of ()]]]]]
+      [= $ta [$least [?fn () [?reduce [$range 1 4000] [using [?fn ($s $i) [$set:add $s $i]]] [init [$set:of ()]]]]]]
+      [= $tb [$least [?fn () [?reduce [$range 1 20000] [using [?fn ($s $i) [$set:add $s $i]]] [init [$set:of ()]]]]]]
+      [= $tc [$least [?fn () [?reduce [$range 1 4000] [using $step] [init [$set:of ()]]]]]]
+      [= $td [$least [?fn () [?reduce [$range 1 20000] [using $step] [init [$set:of ()]]]]]]
+      [= $te [$least [?fn () [?reduce [$range 1 20000] [using [?fn ($s $i) [$set:union $s [$set:of ($i)]]]] [init [$set:of ()]]]]]]
+      [= $tf [$least [?fn () [?reduce [$range 1 4000] [using [?fn ($s $i) [$set:union $s [$set:of ($i)]]]] [init [$set:of ()]]]]]]
+  ($a, $b, $c, $d, $e, [<= $tb [+ [* 10 $ta] 100000000]], [<= $td [+ [* 10 $tc] 100000000]],
+   [<= $te [+ [* 10 $tf] 100000000]])]
+#]]
+  [out-text [#
+(4000, 20000, 4000, 20000, 20000, true, true, true)
+#]]
+ ]
+]

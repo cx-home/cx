@@ -1,0 +1,5 @@
+[xap name=refusals
+  [runtime [journal url='file://@DIR@/j' stream=acts]]
+  [docs url='file://@DIR@']
+  [courier every=150ms]
+  [on kind=file glob="inbox/*.args" start="sha2-256:00" as=principal:did:key:z6MkRefusals]]

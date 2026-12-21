@@ -1,0 +1,121 @@
+[; cx-stdlib/html — HTML parse / sanitize / serialize.
+
+   Full public surface per spec/03-approved/stdlib/html.md §3. Bodies forward
+   to native primitives (vcx/code/stdlib_html.v): lenient WHATWG-style
+   parse into a CXDM element tree, HTML5 / XHTML serialization, the
+   safe-default + policy-driven sanitizer, and tag-stripping text
+   extraction are not expressible in pure CX.
+
+   parse returns an [html-document …] element tree (queryable via CXPath,
+   transformable via [?modify]); parse-fragment a [sequence element] with
+   no document wrapper; serialize / serialize-xhtml / sanitize / sanitize-
+   with-policy / extract-text a string; sanitize-tree / sanitize-tree-with-
+   policy an element tree. Errors are values (CXER3900 / 3901 / 3902, §5).
+
+   NOTE: this const and stdlib/html.cx are the same source — edit both. ]
+
+[; §3.1 parse ]
+[?def parse          scope=public pure [returns element]            ($html::string) [$html-parse $html]]
+[?def parse-fragment scope=public pure [returns [sequence element]] ($html::string) [$html-parse-fragment $html]]
+
+[; §3.2 sanitize ]
+[?def sanitize                  scope=public pure [returns string]  ($html::string)                   [$html-sanitize $html]]
+[?def sanitize-with-policy      scope=public pure [returns string]  ($html::string $policy::element)  [$html-sanitize-with-policy $html $policy]]
+[?def sanitize-tree             scope=public pure [returns element] ($tree::element)                  [$html-sanitize-tree $tree]]
+[?def sanitize-tree-with-policy scope=public pure [returns element] ($tree::element $policy::element) [$html-sanitize-tree-with-policy $tree $policy]]
+
+[; §3.3 serialize ]
+[?def serialize       scope=public pure [returns string] ($tree::element) [$html-serialize $tree]]
+[?def serialize-xhtml scope=public pure [returns string] ($tree::element) [$html-serialize-xhtml $tree]]
+
+[; The codec contract's mandatory four (core/codec.md §3). `emit` is the
+   canonical writer name for EVERY codec, and where a codec historically used
+   another name that name is retained as an ALIAS — §3 names this one
+   explicitly: "html:serialize … alias html:emit". codec.md §4 has listed html
+   as a full-contract codec all along; only the verbs were missing, so a caller
+   who read the contract and reached for [$html:emit] got "no callable"
+   (#1115). The -bytes halves are the auto-derived UTF-8 pair. ]
+[?def emit         scope=public pure [returns string] ($tree::element) [$html-serialize $tree]]
+[?def emit-bytes   scope=public pure [returns bytes]  ($tree::element) [$html-emit-bytes $tree]]
+[?def parse-bytes  scope=public pure [returns element] ($b::bytes)     [$html-parse-bytes $b]]
+
+[; §3.4 extract text ]
+[?def extract-text scope=public pure [returns string] ($html::string) [$html-extract-text $html]]
+
+[; co-located docs (seeded — refine in place). ]
+[module-doc name=html
+  [scope """HTML as a first-class document format: parse, sanitize, serialize, and extract text. Lenient WHATWG HTML5 parsing turns real-world tag soup into an ordinary CXDM element tree, queryable with CXPath and transformable with `[?modify]` — there are no HTML-specific selectors. The sanitizer strips dangerous markup from attacker-controlled HTML via a conservative built-in policy or a customizable allowlist, the primary use being XSS-safe rendering of inbound email."""]]
+[fn-doc name=parse scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Leniently parse an HTML document into a CXDM element tree, recovering from malformed markup."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[?let [= $doc [$html:parse "<a href=\"https://e.com\">x</a>"]] $doc/a@href]"""] [expect """'https://e.com'"""]]
+]
+[fn-doc name=parse-fragment scope=public purity=pure
+  [sig """-> [sequence element]"""]
+  [summary """Parse an HTML fragment into its top-level nodes, with no implied document wrapper."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[$count [$html:parse-fragment "<li>a</li><li>b</li>"]]"""] [expect """2"""]]
+]
+[fn-doc name=sanitize scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Strip dangerous markup from HTML using the built-in safe-default policy, returning clean HTML."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[$html:sanitize "<script>alert(1)</script><p>hi</p>"]"""] [expect """'<p>hi</p>'"""]]
+]
+[fn-doc name=sanitize-with-policy scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Sanitize HTML against a custom `[html-policy …]` allowlist layered over the safe default."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[$html:sanitize-with-policy "<script>x</script><p>hi</p>" [html-policy]]"""] [expect """'<p>hi</p>'"""]]
+]
+[fn-doc name=sanitize-tree scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Sanitize an already-parsed element tree with the safe-default policy, returning a tree."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[$html:serialize [$html:sanitize-tree [$html:parse "<script>x</script><p>hi</p>"]]]"""] [expect """'<p>hi</p>'"""]]
+]
+[fn-doc name=sanitize-tree-with-policy scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Sanitize an already-parsed element tree against a custom `[html-policy …]`."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[$html:serialize [$html:sanitize-tree-with-policy [$html:parse "<p><img src=\"x\">hi</p>"] [html-policy [deny-tags img]]]]"""] [expect """'<p>hi</p>'"""]]
+]
+[fn-doc name=serialize scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Serialize a CXDM element tree back to HTML5."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[$html:serialize [$html:sanitize-tree [$html:parse "<script>x</script><p>hi</p>"]]]"""] [expect """'<p>hi</p>'"""]]
+]
+[fn-doc name=serialize-xhtml scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Serialize a CXDM element tree to XML-well-formed XHTML (void elements self-close)."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[$html:extract-text [$html:parse [$html:serialize-xhtml [$html:parse "<p>hi</p>"]]]]"""] [expect """hi"""]]
+]
+[fn-doc name=emit scope=public purity=pure
+  [sig """-> string"""]
+  [summary """The codec contract's canonical writer name (core/codec.md §3) — an alias of `serialize`, so `[$<codec>:emit]` reaches every format including this one."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[$html:emit [$html:parse "<p>hi</p>"]]"""] [expect """'<p>hi</p>'"""]]
+]
+[fn-doc name=emit-bytes scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """The codec contract's bytes writer — `emit`, encoded UTF-8."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$html:emit-bytes [$html:parse "<p>hi</p>"]]]"""] [expect """9"""]]
+]
+[fn-doc name=parse-bytes scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The codec contract's bytes reader — UTF-8 decoded at the one text-codec encoding boundary (invalid UTF-8 refuses, a leading BOM is dropped), then `parse`."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[?lib 'cx-stdlib/bytes']
+[$html:extract-text [$html:parse-bytes [$bytes:from-hex "3c703e68693c2f703e"]]]"""] [expect """hi"""]]
+]
+[fn-doc name=extract-text scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Strip all tags and decode entities to plain text, skipping script and style content."""]
+  [example [code """[?lib 'cx-stdlib/html']
+[$html:extract-text [$html:parse "<p>a<p>b<li>c"]]"""] [expect """'a b c'"""]]
+]

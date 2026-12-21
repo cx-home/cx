@@ -1,0 +1,85 @@
+[; file-drop/transform.cx — THE TRANSFORM: pure cx over the bytes an extractor fetched.
+
+   One def the pipeline's `[compute …]` step names (flow.md §4.4a): a dropped file's text, its
+   name and two schemas in; the file's records, each checked against the order contract, out. It
+   performs no act, reads no clock and holds no capability, so the pipeline's record of the step
+   IS its whole input and output, and a replay recomputes it bit for bit.
+
+   VALIDATED IN AND OUT, against the two schemas the pipeline's declaration names
+   (__name__.pipeline.cxd, `in=` and `out=`):
+     in    schemas/drop-file.schema.json — the file as fetched: a name ending .csv, .json or .xml
+           and at most the gateway's 1 MiB of text. A file that breaks it is ONE reject.
+     out   schemas/order.schema.json — every record. A record that breaks it is a reject with
+           every violation as its reasons.
+
+     csv   cx-stdlib/csv, RFC 4180 rows keyed by the header; `total` read as a number
+     json  cx-stdlib/json, an array of order objects (or one object)
+     xml   cx-stdlib/xml, <orders><order id=…><customer/><total/><currency/></order></orders>
+
+   The answer carries the valid records as one JSON array (`rows=`, what the loader lands) and the
+   invalid ones with their violations (`rejects=`, what the park step dead-letters). A file that
+   does not parse at all is ONE reject naming the parser's reason.
+
+   `check` is the same contract check for ONE record: what the reprocess consumer applies to a
+   redriven record (drop.cx), so a record put back goes through this transform again. ]
+
+[?lib 'cx-stdlib/csv' as=csv]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/xml' as=xml]
+[?lib 'cx-stdlib/jsonschema' as=jsonschema]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-platform/flow' as=flow]
+
+[?def kind-of scope=public pure [returns string] ($name::string)
+  [todo about=kind-of why="what `kind-of` answers in the reference app" like=file-drop]]
+
+[; a number when the text is one, else the text unchanged (the schema then names it) — the field
+   map's code row for `total` (orders.field_map.cxd) ]
+[?def number-or-text scope=public pure ($s)
+  [todo about=number-or-text why="a number when the text is one, else the text unchanged (the schema then names it) — the field map's code row for `total` (orders.field_map.cxd)" like=file-drop]]
+
+[; ---- THE RECORD SHAPING, COMPILED from orders.field_map.cxd (cx-platform-flow §4.31) ----------------
+   to-rows below is GENERATED: `make integration` compiles the map (`cx integration compile`) and
+   writes the def between the two markers; edit the map, never the def. A parsed record goes in as
+   a [drop id= customer= total= currency=] source record and comes out an [order [field name= V]*]
+   row, read back as the map the contract checks — what the hand-written order-of answered. ]
+[; >>> to-rows: generated from orders.field_map.cxd ]
+[?def to-rows scope=public pure [returns element] ($records)
+  [todo about=to-rows why=">>> to-rows: generated from orders.field_map.cxd" like=file-drop]]
+[; <<< to-rows ]
+
+[?def field-of scope=private pure ($o $n)
+  [todo about=field-of why="<<< to-rows" like=file-drop]]
+
+[; the parsed records of one file, shaped by the compiled map, in their order ]
+[?def shaped scope=private pure [returns any] ($raws)
+  [todo about=shaped why="the parsed records of one file, shaped by the compiled map, in their order" like=file-drop]]
+
+[?def drop-of scope=private pure [returns element] ($id $customer $total $currency)
+  [todo about=drop-of why="what `drop-of` answers in the reference app" like=file-drop]]
+
+[; the parsed source records of one file, or {failed: reason} when it does not parse: a CSV row or an
+   XML <order> as a [drop …] source record for the field map; a JSON drop's objects as they are ]
+[?def raws-of scope=public pure [returns any] ($name::string $text::string)
+  [todo about=raws-of why="the parsed source records of one file, or {failed: reason} when it does not parse: a CSV row or an XML <order> as a drop … source record for the field map; a JSON drop's objects as they are" like=file-drop]]
+
+[; the records of one file, or {failed: reason} when it does not parse: the source records shaped by
+   the compiled map (JSON objects pass as they are) ]
+[?def records-of scope=public pure [returns any] ($name::string $text::string)
+  [todo about=records-of why="the records of one file, or {failed: reason} when it does not parse: the source records shaped by the compiled map (JSON objects pass as they are)" like=file-drop]]
+
+[?def reasons-of scope=public pure [returns string] ($result)
+  [todo about=reasons-of why="what `reasons-of` answers in the reference app" like=file-drop]]
+
+[; one record against the contract (the schema's JSON text): [checked valid= reasons=] ]
+[?def check scope=public pure [returns element] ($record $schema::string)
+  [todo about=check why="one record against the contract (the schema's JSON text): checked valid= reasons=" like=file-drop]]
+
+[?def one-reject scope=private pure [returns element] ($n::string $kind::string $reasons::string)
+  [todo about=one-reject why="what `one-reject` answers in the reference app" like=file-drop]]
+
+[; THE TRANSFORM. `$file` the text, `$name` the file name, `$input` the drop-file schema's JSON
+   text (in), `$schema` the order contract's JSON text (out). ]
+[?def validate scope=public pure [returns element] ($name='' $file='' $input='' $schema='')
+  [todo about=validate why="THE TRANSFORM." like=file-drop]]

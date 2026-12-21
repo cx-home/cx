@@ -1,0 +1,10 @@
+[; file-drop/schemas/rejected.cxs — ONE ENTRY OF THE `orders/rejected` STREAM: a record the load
+   could not land, published by the park step (drop.cx) with the file it came from, the file's
+   content address and the reasons; the record travels as its JSON text. The reprocess group
+   consumes it. Declared on the stream in resolver.cxd. ]
+[schema of=rejected mode=strict]
+[rejected
+ [attr file::string [req] [min-length 1]]
+ [attr source::string [req] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [attr record::string [req]]
+ [attr reasons::string [req]]]

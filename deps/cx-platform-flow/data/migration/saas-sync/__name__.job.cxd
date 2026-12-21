@@ -1,0 +1,10 @@
+[; saas-sync/__name__.job.cxd — THE JOB DECLARED (cx-platform/flow, flow.md §4.27;
+   cx-home/cx-platform-flow#19): job.flow.cx, named by its content address, and the step that
+   runs a pipeline — its `pipeline` step, the body of the `per-resource` map, runs the pipeline
+   __name__.pipeline.cxd declares (named here by that declaration's content address). The
+   fan-out and the join are the flow's own `[map]` and `needs=`: a job adds no composition word.
+   `cx job.cx run` checks it (`job-check`) before it starts a run, and reads the run back
+   through `job-readout`: one row per resource, read in each map item's child run
+   (cx-home/cx-platform-flow#24). ]
+[job name="ledgerly-sync" flow=:todo
+  [run step="pipeline" pipeline=:todo]]

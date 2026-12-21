@@ -1,0 +1,1501 @@
+[test-suite name=bytes ring=1
+  [doc [#
+conformance/stdlib/bytes.cxd — cx-stdlib/bytes (spec/03-approved/stdlib/bytes.md §6).
+
+   Auto-run by vcx/tests/code_eval_fixtures_test.v :: test_stdlib_module_fixtures
+   (every conformance/stdlib/*.cxd, no whitelist). Each program imports the
+   bundled module then calls [$bytes:<fn> args]; the last expression is the
+   result. Inputs are strings (bytes round-trips render non-deterministically
+   as raw byte strings, so outputs are composed back to string / int / bool).
+#]]
+
+ [case id=bytes-001-hex-roundtrip level=core
+  [tags bytes hex roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:from-hex "deadbeef"]]
+#]]
+  [out-text [#
+deadbeef
+#]]
+ ]
+
+ [case id=bytes-002-hex-upper level=core
+  [tags bytes hex]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex-upper [$bytes:from-hex "deadbeef"]]
+#]]
+  [out-text [#
+DEADBEEF
+#]]
+ ]
+
+ [case id=bytes-003-hex-of-utf8 level=core
+  [tags bytes hex utf8]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:from-string-utf8 "abc"]]
+#]]
+  [out-text [#
+'616263'
+#]]
+ ]
+
+ [case id=bytes-004-from-hex-invalid level=core
+  [tags bytes hex error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:from-hex "zz"]
+#]]
+  [out-err [#
+cx-err:CXER2301
+#]]
+ ]
+
+ [case id=bytes-005-length level=core
+  [tags bytes length]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$bytes:from-hex "deadbeef"]]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+
+ [case id=bytes-006-at level=core
+  [tags bytes at inspection]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:at [$bytes:from-string-utf8 "ABC"] 0]
+#]]
+  [out-text [#
+65
+#]]
+ ]
+
+ [case id=bytes-007-at-out-of-range level=core
+  [tags bytes at error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:at [$bytes:from-string-utf8 "ABC"] 9]
+#]]
+  [out-err [#
+cx-err:CXER2300
+#]]
+ ]
+
+ [case id=bytes-008-is-empty-true level=core
+  [tags bytes is-empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:is-empty [$bytes:from-hex ""]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=bytes-009-is-empty-false level=core
+  [tags bytes is-empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:is-empty [$bytes:from-string-utf8 "x"]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=bytes-010-equals level=core
+  [tags bytes equals]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:equals [$bytes:from-hex "00ff"] [$bytes:from-hex "00ff"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=bytes-011-ct-equals-true level=core
+  [tags bytes constant-time-equals]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:constant-time-equals [$bytes:from-hex "abcd"] [$bytes:from-hex "abcd"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=bytes-012-ct-equals-diff-length level=core
+  [tags bytes constant-time-equals]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:constant-time-equals [$bytes:from-hex "ab"] [$bytes:from-hex "abcd"]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=bytes-013-slice level=core
+  [tags bytes slice]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:slice [$bytes:from-hex "00112233"] 1 3]]
+#]]
+  [out-text [#
+'1122'
+#]]
+ ]
+
+ [case id=bytes-014-slice-clamp level=core
+  [tags bytes slice clamp]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:slice [$bytes:from-hex "0011"] 0 1000000]]
+#]]
+  [out-text [#
+'0011'
+#]]
+ ]
+
+ [case id=bytes-015-slice-negative level=core
+  [tags bytes slice negative]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:slice [$bytes:from-hex "00112233"] -2 -1]]
+#]]
+  [out-text [#
+'22'
+#]]
+ ]
+
+ [case id=bytes-016-head level=core
+  [tags bytes head]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:head [$bytes:from-hex "00112233"] 2]]
+#]]
+  [out-text [#
+'0011'
+#]]
+ ]
+
+ [case id=bytes-017-tail level=core
+  [tags bytes tail]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:tail [$bytes:from-hex "00112233"] 2]]
+#]]
+  [out-text [#
+'2233'
+#]]
+ ]
+
+ [case id=bytes-018-concat level=core
+  [tags bytes concat]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:concat ([$bytes:from-hex "0011"], [$bytes:from-hex "2233"])]]
+#]]
+  [out-text [#
+'00112233'
+#]]
+ ]
+
+ [case id=bytes-019-repeat level=core
+  [tags bytes repeat]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:repeat [$bytes:from-hex "ab"] 3]]
+#]]
+  [out-text [#
+ababab
+#]]
+ ]
+
+ [case id=bytes-020-repeat-length-exceeded level=core
+  [tags bytes repeat length-ceiling error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:repeat [$bytes:from-string-utf8 "xx"] 3000000000]
+#]]
+  [out-err [#
+cx-err:CXER2307
+#]]
+ ]
+
+ [case id=bytes-021-find-start level=core
+  [tags bytes find search]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:find [$bytes:from-string-utf8 "hello world"] [$bytes:from-string-utf8 "hello"]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=bytes-022-find-middle level=core
+  [tags bytes find search]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:find [$bytes:from-string-utf8 "hello world"] [$bytes:from-string-utf8 "world"]]
+#]]
+  [out-text [#
+6
+#]]
+ ]
+
+ [case id=bytes-023-find-absent level=core
+  [tags bytes find search]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:find [$bytes:from-string-utf8 "hello"] [$bytes:from-string-utf8 "zzz"]]
+#]]
+  [out-text [#
+-1
+#]]
+ ]
+
+ [case id=bytes-024-find-empty-needle level=core
+  [tags bytes find empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:find [$bytes:from-hex ""] [$bytes:from-hex ""]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=bytes-025-contains level=core
+  [tags bytes contains search]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:contains [$bytes:from-string-utf8 "hello world"] [$bytes:from-string-utf8 "o w"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=bytes-026-starts-with level=core
+  [tags bytes starts-with]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:starts-with [$bytes:from-string-utf8 "hello"] [$bytes:from-string-utf8 "he"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=bytes-027-ends-with level=core
+  [tags bytes ends-with]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:ends-with [$bytes:from-string-utf8 "hello"] [$bytes:from-string-utf8 "lo"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=bytes-028-split-third-segment level=core
+  [tags bytes split]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$nth [$bytes:split [$bytes:from-string-utf8 "a,b,c"] [$bytes:from-string-utf8 ","]] 3]]
+#]]
+  [out-text [#
+c
+#]]
+ ]
+
+ [case id=bytes-029-split-segment level=core
+  [tags bytes split]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$nth [$bytes:split [$bytes:from-string-utf8 "a,bb,c"] [$bytes:from-string-utf8 ","]] 2]]
+#]]
+  [out-text [#
+bb
+#]]
+ ]
+
+ [case id=bytes-030-base64-roundtrip level=core
+  [tags bytes base64 roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$bytes:from-base64 [$bytes:to-base64 [$bytes:from-string-utf8 "hello"]]]]
+#]]
+  [out-text [#
+hello
+#]]
+ ]
+
+ [case id=bytes-031-base64-known level=core
+  [tags bytes base64]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-base64 [$bytes:from-string-utf8 "hi"]]
+#]]
+  [out-text [#
+'aGk='
+#]]
+ ]
+
+ [case id=bytes-032-base64-url-unpadded level=core
+  [tags bytes base64 url]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-base64-url [$bytes:from-string-utf8 "hi"]]
+#]]
+  [out-text [#
+aGk
+#]]
+ ]
+
+ [case id=bytes-033-base64-url-roundtrip level=core
+  [tags bytes base64 url roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$bytes:from-base64-url [$bytes:to-base64-url [$bytes:from-string-utf8 "hello"]]]]
+#]]
+  [out-text [#
+hello
+#]]
+ ]
+
+ [case id=bytes-034-base64-padding-tolerance level=core
+  [tags bytes base64 padding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:equals [$bytes:from-base64 "aGk="] [$bytes:from-base64 "aGk"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=bytes-035-base64-invalid level=core
+  [tags bytes base64 error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:from-base64 "a"]
+#]]
+  [out-err [#
+cx-err:CXER2302
+#]]
+ ]
+
+ [case id=bytes-036-base32-roundtrip level=core
+  [tags bytes base32 roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$bytes:from-base32 [$bytes:to-base32 [$bytes:from-string-utf8 "hello"]]]]
+#]]
+  [out-text [#
+hello
+#]]
+ ]
+
+ [case id=bytes-037-base32-known level=core
+  [tags bytes base32]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-base32 [$bytes:from-string-utf8 "foo"]]
+#]]
+  [out-text [#
+'MZXW6==='
+#]]
+ ]
+
+ [case id=bytes-038-gzip-roundtrip-empty level=core
+  [tags bytes gzip compression roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$bytes:gzip-decompress [$bytes:gzip-compress [$bytes:from-hex ""]]]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=bytes-039-gzip-roundtrip level=core
+  [tags bytes gzip compression roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$bytes:gzip-decompress [$bytes:gzip-compress [$bytes:from-string-utf8 "hello world"]]]]
+#]]
+  [out-text [#
+'hello world'
+#]]
+ ]
+
+ [case id=bytes-040-gzip-decompress-empty-fails level=core
+  [tags bytes gzip decompress error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:gzip-decompress [$bytes:from-hex ""]]
+#]]
+  [out-err [#
+cx-err:CXER2304
+#]]
+ ]
+
+ [case id=bytes-041-zstd-roundtrip level=core
+  [tags bytes zstd compression roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$bytes:zstd-decompress [$bytes:zstd-compress [$bytes:from-string-utf8 "hello world"]]]]
+#]]
+  [out-text [#
+'hello world'
+#]]
+ ]
+
+ [case id=bytes-042-zstd-level-roundtrip level=core
+  [tags bytes zstd level compression roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$bytes:zstd-decompress [$bytes:zstd-compress-with-level [$bytes:from-string-utf8 "hello world"] 22]]]
+#]]
+  [out-text [#
+'hello world'
+#]]
+ ]
+
+ [case id=bytes-043-zstd-decompress-invalid level=core
+  [tags bytes zstd decompress error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:zstd-decompress [$bytes:from-hex "00112233"]]
+#]]
+  [out-err [#
+cx-err:CXER2304
+#]]
+ ]
+
+ [case id=bytes-044-pack-unpack-int32 level=core
+  [tags bytes pack unpack]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$nth [$bytes:unpack "<I" [$bytes:pack "<I" (1234)]] 1]
+#]]
+  [out-text [#
+1234
+#]]
+ ]
+
+ [case id=bytes-045-pack-width level=core
+  [tags bytes pack]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$bytes:pack "<IIs" (1, 2, "h")]]
+#]]
+  [out-text [#
+9
+#]]
+ ]
+
+ [case id=bytes-046-pack-bool level=core
+  [tags bytes pack bool]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$nth [$bytes:unpack ">?" [$bytes:pack ">?" (true)]] 1]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=bytes-047-pack-big-endian-int16 level=core
+  [tags bytes pack endian]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:pack ">H" (258)]]
+#]]
+  [out-text [#
+'0102'
+#]]
+ ]
+
+ [case id=bytes-048-pack-little-endian-int16 level=core
+  [tags bytes pack endian]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:pack "<H" (258)]]
+#]]
+  [out-text [#
+'0201'
+#]]
+ ]
+
+ [case id=bytes-049-pack-signed-roundtrip level=core
+  [tags bytes pack signed]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$nth [$bytes:unpack "<b" [$bytes:pack "<b" (-5)]] 1]
+#]]
+  [out-text [#
+-5
+#]]
+ ]
+
+ [case id=bytes-050-pack-format-rejected level=core
+  [tags bytes pack format error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:pack "<p" ("x")]
+#]]
+  [out-err [#
+cx-err:CXER2305
+#]]
+ ]
+
+ [case id=bytes-051-pack-length-mismatch level=core
+  [tags bytes pack length error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:pack "<II" (1)]
+#]]
+  [out-err [#
+cx-err:CXER2306
+#]]
+ ]
+
+ [case id=bytes-052-utf8-roundtrip level=core
+  [tags bytes utf8 roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$bytes:from-string-utf8 "héllo"]]
+#]]
+  [out-text [#
+'héllo'
+#]]
+ ]
+
+ [case id=bytes-053-utf8-invalid-rejected level=core
+  [tags bytes utf8 error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$bytes:from-hex "ff"]]
+#]]
+  [out-err [#
+cx-err:CXER2303
+#]]
+ ]
+
+ [case id=bytes-054-utf8-lossy level=core
+  [tags bytes utf8 lossy]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$bytes:from-string-utf8 [$bytes:to-string-utf8-lossy [$bytes:from-hex "ff"]]]]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=bytes-055-latin1-roundtrip level=core
+  [tags bytes latin1 roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:from-string-latin1 [$bytes:to-string-latin1 [$bytes:from-hex "00ff80"]]]]
+#]]
+  [out-text [#
+'00ff80'
+#]]
+ ]
+
+ [case id=bytes-056-deflate-raw-round-trips level=core
+  [tags bytes compression deflate raw issue-1402 fn-doc]
+  [meta [#
+note: RAW DEFLATE (RFC 1951) — no zlib header, no gzip frame, no checksum.
+note: It exists in this module because the SAML HTTP-Redirect binding is
+note: defined over it (saml.md §3.2) and hand-rolling an inflater is the
+note: one thing nobody should do twice.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$bytes:inflate-raw [$bytes:deflate-raw [$bytes:from-string-utf8 "hello world"]] {}]]
+#]]
+  [out-text [#
+'hello world'
+#]]
+ ]
+
+ [case id=bytes-057-inflate-raw-reads-an-independent-deflate-stream level=core
+  [tags bytes compression deflate raw oracle issue-1402]
+  [meta [#
+note: ORACLE: the stream below came out of python zlib at level 9, raw
+note: (wbits -15). An inflater graded only against its own deflater has
+note: been graded against nothing.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$bytes:inflate-raw [$bytes:from-base64 "sylOzM0psHIsLcnIC0otLE0tLtG3AwA="] {}]]
+#]]
+  [out-text [#
+'<samlp:AuthnRequest/>'
+#]]
+ ]
+
+ [case id=bytes-058-inflate-raw-past-opts-max-bytes-is-refused level=core
+  [tags bytes compression deflate bound CXER2307 issue-1402]
+  [meta [#
+note: THE ZIP BOMB. 64 KiB of one byte fits in 79 compressed bytes; a bound
+note: the CALLER set — never the sender — is the only thing between an
+note: unauthenticated endpoint and that ratio.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:inflate-raw [$bytes:from-base64 "7cGBAAAAAIAgtv2lFqkKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAag=="] {max-bytes: 1024}]
+#]]
+  [out-err [#
+cx-err:CXER2307
+#]]
+ ]
+
+ [case id=bytes-059-inflate-raw-inside-a-raised-bound-passes level=core
+  [tags bytes compression deflate bound issue-1402]
+  [meta [#
+note: The same stream under a bound that admits it: the refusal is about
+note: the BOUND, not about the stream.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$bytes:inflate-raw [$bytes:from-base64 "7cGBAAAAAIAgtv2lFqkKAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAag=="] {max-bytes: 65536}]]
+#]]
+  [out-text [#
+65536
+#]]
+ ]
+
+ [case id=bytes-060-inflate-raw-default-bound-is-one-mebibyte level=core
+  [tags bytes compression deflate bound CXER2307 issue-1402]
+  [meta [#
+note: 2 MiB of output out of a 2 KiB stream, with no opts at all: the
+note: default bound has to be a real one, because the caller who forgets to
+note: set it is exactly the caller this defends.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:inflate-raw [$bytes:from-base64 "7cExAQAAAMKgbOtfyhg+QAEAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB8DQ=="] {}]
+#]]
+  [out-err [#
+cx-err:CXER2307
+#]]
+ ]
+
+ [case id=bytes-061-inflate-raw-on-a-malformed-stream-is-2304 level=core
+  [tags bytes compression deflate CXER2304 issue-1402]
+  [meta [#
+note: Malformed is 2304 and over-the-bound is 2307: a stream that is not
+note: DEFLATE at all and a stream that is too big are different sentences
+note: to an operator.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:inflate-raw [$bytes:from-hex "ffffffffffff"] {}]
+#]]
+  [out-err [#
+cx-err:CXER2304
+#]]
+ ]
+
+ [case id=bytes-062-a-raw-deflate-stream-is-not-a-gzip-frame level=core
+  [tags bytes compression deflate raw CXER2304 issue-1402]
+  [meta [#
+note: RAW means raw: the output carries neither the gzip magic nor a zlib
+note: header, so gzip-decompress cannot read it. That is why the Redirect
+note: binding needed its own pair of verbs rather than the gzip ones, and
+note: the refusal here is what a caller who reached for the wrong one sees.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:gzip-decompress [$bytes:deflate-raw [$bytes:from-string-utf8 "hello world"]]]
+#]]
+  [out-err [#
+cx-err:CXER2304
+#]]
+ ]
+
+ [case id=bytes-063-base64-refuses-a-url-alphabet-character level=core
+  [tags bytes base64 rfc4648 CXER2302 issue-1419]
+  [; RFC 4648 §4 is the alphabet here and `-` is not in it. Accepting it
+     makes a URL-safe encoder's output decode silently against the standard
+     one, which is the corruption §3.4's sentence exists to refuse. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:from-base64 "aGVsbG8-"]
+#]]
+  [out-err [#
+cx-err:CXER2302
+#]]
+ ]
+
+ [case id=bytes-064-base64-refuses-an-underscore level=core
+  [tags bytes base64 rfc4648 CXER2302 issue-1419]
+  [; the second half of the §5 alphabet, refused under §4 for the same
+     reason as bytes-063. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:from-base64 "aGVsbG8_"]
+#]]
+  [out-err [#
+cx-err:CXER2302
+#]]
+ ]
+
+ [case id=bytes-065-base64-refuses-a-non-alphabet-byte level=core
+  [tags bytes base64 rfc4648 CXER2302 issue-1419]
+  [; a byte in NEITHER alphabet. Without the check it decodes to a garbage
+     sextet, and garbage that still parses downstream is worse than a
+     refusal: it reaches the caller as the peer's own value (#1419). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:from-base64 "aGVsbG8!"]
+#]]
+  [out-err [#
+cx-err:CXER2302
+#]]
+ ]
+
+ [case id=bytes-066-base64-refuses-padding-in-a-non-trailing-position level=core
+  [tags bytes base64 rfc4648 padding CXER2302 issue-1419]
+  [; `=` is padding, not an alphabet character: it terminates the encoding,
+     so one in the middle is malformed however well the length class reads.
+     The length here is 4n, so the length check answers nothing. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:from-base64 "aGV=bG8h"]
+#]]
+  [out-err [#
+cx-err:CXER2302
+#]]
+ ]
+
+ [case id=bytes-067-base64-url-refuses-a-plus level=core
+  [tags bytes base64 rfc4648 CXER2302 issue-1419]
+  [; the mirror of bytes-063: `+` belongs to §4, not to §5, and the url
+     decoder refuses it for the same reason. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:from-base64-url "aGVsbG8+"]
+#]]
+  [out-err [#
+cx-err:CXER2302
+#]]
+ ]
+
+ [case id=bytes-068-base64-url-refuses-a-slash level=core
+  [tags bytes base64 rfc4648 CXER2302 issue-1419]
+  [; §4's other substitution, refused under §5. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:from-base64-url "aGVsbG8/"]
+#]]
+  [out-err [#
+cx-err:CXER2302
+#]]
+ ]
+
+ [case id=bytes-069-base64-decodes-its-own-alphabet level=core
+  [tags bytes base64 rfc4648 issue-1419]
+  [; the other side of the refusal: `+` and `/` ARE §4, and an alphabet
+     check that cost the standard decoder its own two characters would be
+     the worse defect. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:from-base64 "+++/"]]
+#]]
+  [out-text [#
+fbefbf
+#]]
+ ]
+
+ [case id=bytes-070-base64-url-decodes-its-own-alphabet level=core
+  [tags bytes base64 rfc4648 issue-1419]
+  [; the same three octets under §5, where the two characters ARE `-` and
+     `_` — the pair bytes-063 and bytes-064 refuse under §4. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$bytes:from-base64-url "---_"]]
+#]]
+  [out-text [#
+fbefbf
+#]]
+ ]
+
+ [case id=bytes-071-base64-keeps-decoding-padded-and-unpadded level=core
+  [tags bytes base64 padding issue-1419]
+  [; §3.4's auto-detection survives the alphabet check: padding is trimmed
+     before the alphabet is read, so both forms still decode. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+([$bytes:to-string-utf8 [$bytes:from-base64 "aGk="]], [$bytes:to-string-utf8 [$bytes:from-base64 "aGk"]])
+#]]
+  [out-text [#
+(hi, hi)
+#]]
+ ]
+
+ [; §3.6.2 bzip2 — DECOMPRESS ONLY (#1088, RULED: 1088-a). The streams below
+    were produced by the reference `bzip2` tool, not by this tree, which is
+    the point: the value of this verb is reading what OTHER systems wrote,
+    and a fixture round-tripped through our own emitter would prove only that
+    we agree with ourselves. ]
+
+ [case id=bytes-072-bzip2-decompress-reads-a-reference-stream level=core
+  [tags bytes bzip2 decompress pure 1088]
+  [; `printf 'hello world' | bzip2 -9`, 48 bytes, verbatim. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$bytes:bzip2-decompress [$bytes:from-hex "425a683931415926535944f7137800000191804000064490802000220334843021b68154278bb9229c2848227b89bc00"] {}]]
+#]]
+  [out-text [#
+'hello world'
+#]]
+ ]
+
+ [case id=bytes-073-bzip2-decompress-refuses-a-truncated-stream level=core
+  [tags bytes bzip2 decompress refusal CXER2304 pure 1088]
+  [; The first 20 bytes of the same stream. A decoder that answered what it
+     had decoded so far would hand back a PREFIX of the data and no
+     indication that the rest is missing — the failure mode a CRC exists to
+     prevent. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:bzip2-decompress [$bytes:from-hex "425a683931415926535944f71378000001918040"] {}]
+#]]
+  [out-err [#
+cx-err:CXER2304
+#]]
+ ]
+
+ [case id=bytes-074-bzip2-decompress-refuses-a-bad-magic level=core
+  [tags bytes bzip2 decompress magic refusal CXER2304 pure 1088]
+  [; `BZh` replaced by `XZh`. The magic is checked before any bit of the
+     stream is read, so a gzip frame handed to this verb by mistake is named
+     as the wrong format rather than as corrupt data. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:bzip2-decompress [$bytes:from-hex "585a683931415926535944f7137800000191804000064490802000220334843021b68154278bb9229c2848227b89bc00"] {}]
+#]]
+  [out-err [#
+cx-err:CXER2304
+#]]
+ ]
+
+ [case id=bytes-075-bzip2-decompress-refuses-past-opts-max-bytes level=core
+  [tags bytes bzip2 decompress bound refusal CXER2307 pure 1088]
+  [; The SIZE BOUND, with the caller's own ceiling: eleven bytes of output
+     against a max-bytes of 4. A different code from a malformed stream on
+     purpose — "this is not bzip2" and "this is more than you asked for" are
+     different sentences to an operator (bytes.md §3.6.1's reasoning, applied
+     to the format that needs it most). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:bzip2-decompress [$bytes:from-hex "425a683931415926535944f7137800000191804000064490802000220334843021b68154278bb9229c2848227b89bc00"] {max-bytes: 4}]
+#]]
+  [out-err [#
+cx-err:CXER2307
+#]]
+ ]
+
+ [case id=bytes-076-bzip2-decompress-under-a-generous-bound level=core
+  [tags bytes bzip2 decompress bound pure 1088]
+  [; The other side of the bound: a ceiling the stream fits under changes
+     nothing. Without this case the bound row above would pass just as well
+     against a verb that refused everything. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$bytes:bzip2-decompress [$bytes:from-hex "425a683931415926535944f7137800000191804000064490802000220334843021b68154278bb9229c2848227b89bc00"] {max-bytes: 65536}]]
+#]]
+  [out-text [#
+11
+#]]
+ ]
+ # ── cx-private#1818 section 32 (RULED: GAPS-1) — cx-home/cx-examples#189 ──
+ [case id=bytes-unsigned-64-field-gaps level=core
+  [tags bytes pack unpack unsigned 64 GAPS-1 issue-1818 gap-251]
+  [title [#gap-251 (cx-private#1818 section 32) — an unsigned 64-bit field reads past 2^63#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=b]
+[= [$first [$b:unpack ">Q" [$b:from-hex "FFFFFFFFFFFFFFFF"]]] [cast '18446744073709551615' :bigint]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=bytes-unsigned-64-swap-and-range-gaps level=core
+  [tags bytes pack unpack unsigned 64 bigint GAPS-1 issue-1818 gap-251]
+  [title [#gap-251 (cx-private#1818 section 32) — Q packs the whole range 0 … 2^64 − 1 (a bigint past 2^63) and unpacks a value past 2^63 as the bigint it is, below it as an int; a byte swap round-trips; a negative or wider value refuses#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=b]
+([$b:unpack ">Q" [$b:pack "<Q" (81985529216486895)]], [$b:to-hex [$b:pack "<Q" ([cast 18446744073709551615 :bigint])]], [$b:unpack "<Q" [$b:pack "<Q" (5)]], [?else [$b:pack "<Q" (-1)] :refused], [?else [$b:pack "<Q" ([cast 18446744073709551616 :bigint])] :refused])
+#]]
+  [out-text [#
+((17279655951921914625), ffffffffffffffff, (5), :refused, :refused)
+#]]
+ ]
+
+ # ── cx-private#1818 section 33 (RULED: GAPS-1) — cx-home/cx-examples#190 ──
+ [case id=bytes-unpack-repeat-to-end-gaps level=core
+  [tags bytes unpack octets GAPS-1 issue-1818 gap-252]
+  [title [#gap-252 (cx-private#1818 section 33) — bytes:unpack takes a repeat-to-end count#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$bytes:unpack 'B*' [$bytes:from-string-utf8 'abc']]
+#]]
+  [out-text [#
+(97, 98, 99)
+#]]
+ ]
+
+ [case id=bytes-octets-and-star-count-gaps level=core
+  [tags bytes octets unpack star GAPS-1 issue-1818 gap-252]
+  [title [#gap-252 (cx-private#1818 section 33) — bytes:octets answers the octets as ints; a star count repeats its field to the end after the fixed fields, a remainder or a second star refuses naming bytes/unpack#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+([$bytes:octets [$bytes:from-string-utf8 'abc']], [$count [$bytes:octets [$bytes:from-hex '']]], [$bytes:unpack '>BH*' [$bytes:from-hex '0100020003']], [$bytes:unpack '<H*' [$bytes:from-hex '']], [?else [$bytes:unpack 'H*' [$bytes:from-hex '010203']] :refused], [?else [$bytes:unpack 'B*B*' [$bytes:from-hex '01']] :refused], [?else [$bytes:pack 'B*' (1, 2)] :refused])
+#]]
+  [out-text [#
+((97, 98, 99), 0, (1, 2, 3), :refused, :refused, :refused)
+#]]
+ ]
+
+ [case id=bytes-doc-octets-gaps level=core
+  [tags bytes fn-doc example GAPS-1 issue-1818 gap-252]
+  [title [#gap-252 (cx-private#1818) — the fn-doc example in stdlib/bytes.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:octets [$bytes:from-string-utf8 'abc']]
+#]]
+  [out-text [#
+(97, 98, 99)
+#]]
+ ]
+
+ # ── cx-private#1812 gap-172: the options key set is closed ──
+ [case id=bytes-077-unknown-option-key-refused level=core
+  [tags bytes inflate-raw options unknown-key 1812 gap-172]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[$bytes:inflate-raw [$bytes:deflate-raw [$bytes:from-string-utf8 "hi"]] {max-bytes: 64, nonsense: 1}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §7): bytes:pack refuses a value outside its
+    field's range — every integer field, signed and unsigned, at every width —
+    naming the field and the value, never reducing it modulo the width (Python's
+    struct.pack raises). CXER2306 is the module's refusal of a value its field
+    cannot take (bytes.md §3.7, §5). ]
+ [case id=bytes-078-pack-range-refused level=core gate=enforced
+  [tags bytes pack range refusal CXER2306 issue-1818]
+  [title [#gap-226-pack-range-refused (cx-private#1818 §7): bytes:pack refuses a value its field cannot hold#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$bytes:pack "B" (256)]
+#]]
+  [out-err [#
+cx-err:CXER2306
+#]]
+ ]
+
+ [case id=bytes-079-pack-range-every-field level=core gate=enforced
+  [tags bytes pack range refusal signed unsigned bigint float CXER2306 issue-1818]
+  [title [#gap-226-pack-range-refused (cx-private#1818 §7): one past either edge of every integer field is refused, and the refusal names the field and the value#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+([$is-err [$bytes:pack "b" (-129)]], [$is-err [$bytes:pack "b" (128)]],
+ [$is-err [$bytes:pack "B" (-1)]], [$is-err [$bytes:pack "B" (256)]],
+ [$is-err [$bytes:pack "<h" (-32769)]], [$is-err [$bytes:pack "<h" (32768)]],
+ [$is-err [$bytes:pack "<H" (-1)]], [$is-err [$bytes:pack "<H" (65536)]],
+ [$is-err [$bytes:pack "<i" (-2147483649)]], [$is-err [$bytes:pack "<i" (2147483648)]],
+ [$is-err [$bytes:pack "<I" (-1)]], [$is-err [$bytes:pack "<I" (4294967296)]],
+ [$is-err [$bytes:pack "<q" (9223372036854775808)]],
+ [$is-err [$bytes:pack "<Q" (-1)]], [$is-err [$bytes:pack "<Q" (18446744073709551616)]],
+ [$is-err [$bytes:pack "B" (256.0e0)]], [$is-err [$bytes:pack "B" (2.5e0)]],
+ [?match [$bytes:pack ">HI" (7, 4294967296)]
+   [case [err$e] ($e@code, [$contains $e@message '4294967296'], [$contains $e@message 'field 2'], [$contains $e@message 'unsigned 32-bit'])]
+   [else :no-err]])
+#]]
+  [out-text [#
+(true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, true, ('cx-err:CXER2306', true, true, true))
+#]]
+ ]
+
+ [case id=bytes-080-pack-range-edges-accepted level=core gate=enforced
+  [tags bytes pack range signed unsigned bigint float issue-1818]
+  [title [#gap-226-pack-range-refused (cx-private#1818 §7): the edges themselves pack, at every width, and an integral float packs its value#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+([$bytes:to-hex [$bytes:pack ">BbHhIi" (255, -128, 65535, -32768, 4294967295, -2147483648)]],
+ [$bytes:to-hex [$bytes:pack ">Qqq" (18446744073709551615, 9223372036854775807, -1)]],
+ [$bytes:to-hex [$bytes:pack "B" (2.0e0)]])
+#]]
+  [out-text [#
+(ff80ffff8000ffffffff80000000, ffffffffffffffff7fffffffffffffffffffffffffffffff, '02')
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §8): an odd number of hex digits is not a byte
+    string — bytes:from-hex refuses it as invalid hex input (CXER2301), as
+    Python's bytes.fromhex raises, rather than prefixing a zero nibble. ]
+ [case id=bytes-081-from-hex-odd-refused level=core gate=enforced
+  [tags bytes hex from-hex odd refusal CXER2301 issue-1818]
+  [title [#gap-227-from-hex-odd-refused (cx-private#1818 §8): bytes:from-hex refuses an odd number of hex digits#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$bytes:from-hex "123"]
+#]]
+  [out-err [#
+cx-err:CXER2301
+#]]
+ ]
+
+ [case id=bytes-082-from-hex-odd-edges level=core gate=enforced
+  [tags bytes hex from-hex odd refusal CXER2301 issue-1818]
+  [title [#gap-227-from-hex-odd-refused (cx-private#1818 §8): one digit and three are refused naming the odd count, while an even count and the empty string still decode#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+([$is-err [$bytes:from-hex "1"]], [$is-err [$bytes:from-hex "abc"]],
+ [$bytes:to-hex [$bytes:from-hex "0123"]], [$bytes:length [$bytes:from-hex ""]],
+ [?match [$bytes:from-hex "abcde"]
+   [case [err$e] ($e@code, [$contains $e@message 'odd'], [$contains $e@message '5'])]
+   [else :no-err]])
+#]]
+  [out-text [#
+(true, true, '0123', 0, ('cx-err:CXER2301', true, true))
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §9): Latin-1 encodes U+0000 … U+00FF and nothing
+    else — bytes:from-string-latin1 refuses a character past U+00FF, naming it
+    (CXER2303, the module's text-encoding refusal), as Python's
+    '€'.encode('latin-1') raises, rather than keeping its code point's low byte. ]
+ [case id=bytes-083-latin1-refuses-beyond-ff level=core gate=enforced
+  [tags bytes latin1 encode refusal CXER2303 issue-1818]
+  [title [#gap-228-latin1-refuses-beyond-ff (cx-private#1818 §9): bytes:from-string-latin1 refuses a character past U+00FF#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$bytes:from-string-latin1 '€']
+#]]
+  [out-err [#
+cx-err:CXER2303
+#]]
+ ]
+
+ [case id=bytes-084-latin1-edges level=core gate=enforced
+  [tags bytes latin1 encode refusal CXER2303 issue-1818]
+  [title [#gap-228-latin1-refuses-beyond-ff (cx-private#1818 §9): U+00FF encodes, U+0100 and an astral character are refused, and the refusal names the character and where it stands#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+([$bytes:to-hex [$bytes:from-string-latin1 'ÿéa']], [$bytes:length [$bytes:from-string-latin1 '']],
+ [$is-err [$bytes:from-string-latin1 'Ā']], [$is-err [$bytes:from-string-latin1 'a😀']],
+ [?match [$bytes:from-string-latin1 'é€a']
+   [case [err$e] ($e@code, [$contains $e@message 'U+20AC'], [$contains $e@message 'character 2'])]
+   [else :no-err]])
+#]]
+  [out-text [#
+(ffe961, 0, true, true, ('cx-err:CXER2303', true, true))
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §10): bytes:unpack answers the plain sequence its
+    signature names ([returns [sequence any]]) — the same value a `(…)` literal
+    builds — so $count, `=`, a sequence pattern and strings:format read it as the
+    sequence it prints as; bytes:split's [sequence bytes] likewise. ]
+ [case id=bytes-085-unpack-is-a-sequence level=core gate=enforced
+  [tags bytes unpack sequence count equality issue-1818]
+  [title [#gap-229-unpack-is-a-sequence (cx-private#1818 §10): bytes:unpack answers a sequence that counts and compares as one#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $x [$bytes:unpack "BBB" [$bytes:from-hex "0088FF"]]] ([$count $x], [= $x (0, 136, 255)])]
+#]]
+  [out-text [#
+(3, true)
+#]]
+ ]
+
+ [case id=bytes-086-unpack-sequence-readers level=core gate=enforced
+  [tags bytes unpack split sequence pattern format count issue-1818]
+  [title [#gap-229-unpack-is-a-sequence (cx-private#1818 §10): a sequence pattern and strings:format read the unpacked values, and bytes:split's parts count as parts#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/strings' as=str]
+[?let [= $x [$bytes:unpack "BBB" [$bytes:from-hex "0088FF"]]]
+  ([?match $x ($a, $b, $c) [yield $b]], [$str:format "{} {} {}" $x],
+   [$count [$bytes:unpack "<I" [$bytes:pack "<I" (1234)]]],
+   [$count [$bytes:split [$bytes:from-hex "00ff00"] [$bytes:from-hex "ff"]]])]
+#]]
+  [out-text [#
+(136, '0 136 255', 1, 2)
+#]]
+ ]
+
+ [case id=bytes-pack-takes-comprehension-gap285 level=core
+  [tags bytes pack sequence comprehension GAPS-2 issue-1821 gap-285]
+  [title "'gap-285 (#1821 §9): bytes:pack takes a comprehension’s sequence as it takes a literal one'"]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$bytes:to-hex [$bytes:pack "BB" [?for [in $o (1, 2)] [yield $o]]]]
+#]]
+  [out-text [#
+'0102'
+#]]
+ ]
+
+ [case id=bytes-pack-takes-a-lazy-sequence-gap285b level=core
+  [tags bytes pack sequence iterator GAPS-2 issue-1821 gap-285]
+  [title "'gap-285 (#1821 §9): bytes:pack takes a lazy [?map] sequence too'"]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$bytes:to-hex [$bytes:pack "BB" [?map (1, 2) [using [+ _ 1]]]]]
+#]]
+  [out-text [#
+'0203'
+#]]
+ ]
+
+ [case id=bytes-pack-err-member-propagates-gap286c level=core
+  [tags bytes pack err propagation GAPS-2 issue-1821 gap-286]
+  [title "'gap-286 (#1821 §10): an err among bytes:pack’s values is answered as itself'"]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=b]
+[?let [= $v [err code=x message='the real cause']] [$b:pack '>i' ($v)]]
+#]]
+  [out-err [#
+the real cause
+#]]
+ ]
+
+ [case id=bytes-pack-float-field-refusal-gap288 level=core
+  [tags bytes pack float decimal refusal GAPS-2 issue-1821 gap-288]
+  [title "'gap-288 (#1821 §12): bytes:pack’s float field refusal names the decimal it got and the bridge'"]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=b]
+[$b:pack '>f' (4.1)]
+#]]
+  [out-err [#
+got the decimal 4.1
+#]]
+ ]
+
+ [case id=bytes-pack-float-field-takes-int-gap288b level=core
+  [tags bytes pack float int GAPS-2 issue-1821 gap-288]
+  [title "'gap-288 (#1821 §12): the float field still takes an int, and a bigint is named as one'"]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes' as=b]
+([$b:to-hex [$b:pack '>f' (10)]], [?match [$b:pack '>f' ([cast 7 :bigint])] [case [err message=$m] [$contains $m 'got the bigint 7']] [else :ran]])
+#]]
+  [out-text [#
+('41200000', true)
+#]]
+ ]
+ [case id=bytes-078-pack-reads-a-comprehension-as-its-sequence level=core
+  [tags bytes pack sequence comprehension cx-core-code-18]
+  [title [#cx-core-code#18: bytes:pack reads a [?for] comprehension's value as the Sequence it is (code.md §7) — it packs as its literal twin#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/bytes']
+[= [$bytes:pack '>BB' (1, 2)] [$bytes:pack '>BB' [?for [in $x (1, 2)] [yield $x]]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+]

@@ -1,0 +1,59 @@
+[test-suite name=llm-pivots ring=1
+  [doc [#
+# cx pivots over the playground's dataset box (cx-private#2026)
+
+The primer's cx pivots examples over `$data`, the table the playground's dataset box binds. Each
+program opens with the two lines the page itself puts before a program when a sample table is
+chosen (scripts/gen_guide/playground/playground.js `datasetPrelude`) —
+
+    [?lib 'cx-stdlib/csv' as=cxds]
+    [?const data [$cxds:parse-with-schema "<the sample's CSV>" {"col": :int, …}]]
+
+— so the case runs natively exactly as the page runs it: the CSV text is the sample's
+(playground.datasets.js), its integer columns :int and its decimal columns :decimal. The
+playground shows the program after those two lines, with the sample chosen in the box;
+primer_examples.cx strips them into the entry's `prelude`, and test_playground_primer.mjs holds the
+page's prelude for that sample to it.
+
+Format and runner as conformance/llm/antipatterns.cxd: `[out-text]` is the byte-exact stdout of
+`cx prog.cx`, replayed by scripts/gen_docs/primer_build.cx (`make docs-check`).
+#]]
+
+ [case id=pivots-data-people-by-dept level=core
+  [title [#cx pivots over $data: people by department — a count, a decimal payroll and the oldest#]]
+  [tags cx-pivots playground dataset group-by 2026]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv' as=cxds]
+[?const data [$cxds:parse-with-schema "name,city,dept,age,salary\nAda,London,engineering,36,7250.00\nGrace,New York,engineering,45,8100.50\nAlan,Manchester,research,41,6900.00\nEdsger,Austin,research,52,7400.25\nBarbara,Boston,engineering,39,7600.00\nDonald,Stanford,research,60,9050.75\nFrances,New York,operations,48,6200.00\nKen,Berkeley,engineering,44,7800.00\nMargaret,Boston,operations,33,5900.50\nDennis,New York,engineering,50,8300.00\nRadia,Boston,operations,29,5400.00\nJohn,London,research,57,8800.00\n" {"age": :int, "salary": :decimal}]]
+[?for [in $p $data] [= $s $p.salary] [= $a $p.age] [group-by $p.dept] [order-by $key]
+  [yield {dept: $key, people: $count, payroll: [$sum $group/s], oldest: [$max $group/a]}]]
+#]]
+  [out-text [#
+{dept: engineering, people: 5, payroll: 39050.50, oldest: 50}
+{dept: operations, people: 3, payroll: 17500.50, oldest: 48}
+{dept: research, people: 4, payroll: 32151.00, oldest: 60}
+#]]
+ ]
+
+ [case id=pivots-data-people-filter-order level=core
+  [title [#cx pivots over $data: one city's people, highest salary first#]]
+  [tags cx-pivots playground dataset where order-by 2026]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/csv' as=cxds]
+[?const data [$cxds:parse-with-schema "name,city,dept,age,salary\nAda,London,engineering,36,7250.00\nGrace,New York,engineering,45,8100.50\nAlan,Manchester,research,41,6900.00\nEdsger,Austin,research,52,7400.25\nBarbara,Boston,engineering,39,7600.00\nDonald,Stanford,research,60,9050.75\nFrances,New York,operations,48,6200.00\nKen,Berkeley,engineering,44,7800.00\nMargaret,Boston,operations,33,5900.50\nDennis,New York,engineering,50,8300.00\nRadia,Boston,operations,29,5400.00\nJohn,London,research,57,8800.00\n" {"age": :int, "salary": :decimal}]]
+[?for [in $p $data] [where [= $p.city "Boston"]] [order-by $p.salary desc]
+  [yield {name: $p.name, dept: $p.dept, salary: $p.salary}]]
+#]]
+  [out-text [#
+{name: Barbara, dept: engineering, salary: 7600.00}
+{name: Margaret, dept: operations, salary: 5900.50}
+{name: Radia, dept: operations, salary: 5400.00}
+#]]
+ ]
+]

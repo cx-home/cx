@@ -1,0 +1,37 @@
+# archetypes/features/subscriptions.cx — the `subscriptions/…` acts the flow archetypes bind (flow.md §4.29).
+# A STAND-IN for the standard feature set's subscriptions verbs: the set is authored and
+# published elsewhere (xap_feature_distribution_market.md §9 item 10), so the
+# archetypes are graded here against this act surface — the same names, fields
+# and [compensates]/[idempotent] declarations a tenant's composed grammar
+# carries. Each act answers its record; nothing here reaches a real system.
+
+[?def quote-renewal scope=public impure [effects [write]] [compensates void-renewal] [returns element]
+  ($subscription::string $term::string)
+  [renewal-quoted subscription=$subscription term=$term]]
+
+[?def void-renewal scope=public impure [effects [write]] [returns element]
+  ($subscription::string $term::string)
+  [renewal-voided subscription=$subscription]]
+
+[?def confirm-renewal scope=public impure [effects [write]] [compensates unconfirm-renewal] [returns element]
+  ($subscription::string $decision::any=null)
+  [renewal-confirmed subscription=$subscription decision=$decision]]
+
+[?def unconfirm-renewal scope=public impure [effects [write]] [returns element]
+  ($subscription::string $decision::any=null)
+  [renewal-unconfirmed subscription=$subscription]]
+
+[?def renew scope=public impure [effects [write]] [returns element]
+  ($subscription::string $term::string)
+  [renewed subscription=$subscription term=$term]]
+
+[?def suspend scope=public impure [effects [write]] [idempotent] [returns element]
+  ($subscription::string)
+  [suspended subscription=$subscription]]
+
+[fn-doc name=quote-renewal scope=public purity=impure [summary """Price the renewal of a subscription for a term; compensated by void-renewal."""]]
+[fn-doc name=void-renewal scope=public purity=impure [summary """Void a renewal quote (the compensator of subscriptions/quote-renewal)."""]]
+[fn-doc name=confirm-renewal scope=public purity=impure [summary """Record the account owner decision on a renewal; the performer supplies decision. Compensated by unconfirm-renewal."""]]
+[fn-doc name=unconfirm-renewal scope=public purity=impure [summary """Withdraw a renewal confirmation (the compensator of subscriptions/confirm-renewal)."""]]
+[fn-doc name=renew scope=public purity=impure [summary """Extend the subscription by the term — the irreversible commitment of a renewal."""]]
+[fn-doc name=suspend scope=public purity=impure [summary """Suspend a subscription whose invoice went unpaid; idempotent."""]]

@@ -1,0 +1,7 @@
+[; regex-redux as the game runs it (cx-examples benchmarks/regex-redux/run.cx): `cx regex-redux.run.cx 0 < input` prints
+   regex-redux's output for the fasta output on stdin ]
+[?lib './regex-redux.cx' as=s]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?do [$io:write-file "/dev/stdout" [$s:main [$io:read-file "/dev/stdin"]]]
+     [$env:exit 0]]

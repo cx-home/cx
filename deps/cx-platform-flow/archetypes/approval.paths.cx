@@ -1,0 +1,12 @@
+[paths
+  [path name="done"
+    [args [subject "change-42"] [requester "principal:ana"] [amount 1200.00]]
+    [results [step name="request" status=:done [result [requested subject=change-42]]]
+             [step name="decide" status=:done [result [decided subject=change-42 decision=approve]]]
+             [step name="apply" status=:done [result [applied subject=change-42]]]
+             [step name="notify" status=:done [result [told to=principal:ana about=change-42]]]]]
+  [path name="rejected"
+    [args [subject "change-43"] [requester "principal:ana"] [amount 99000.00]]
+    [results [step name="request" status=:done [result [requested subject=change-43]]]
+             [step name="decide" status=:done [result [decided subject=change-43 decision=reject]]]
+             [step name="notify" status=:done [result [told to=principal:ana about=change-43]]]]]]

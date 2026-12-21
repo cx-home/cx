@@ -1,6 +1,6 @@
 # The x/ graduation — the eleven experimental-tier rows join the platform namespace (owner, 2026-09-23, D45a)
 
-**Status: RULED (owner, 2026-09-23 ~09:5xZ, in session on dev2; recorded on
+**Status: RULED (owner, 2026-09-23 ~09:5xZ, in session on box-2; recorded on
 [#1591](https://github.com/cx-home/cx-private/issues/1591), comment of 2026-09-23 11:14Z).**
 This page records the owner's answer to LETTER D45 and nothing else. It applies RS-4 and RS-1 of
 [the repo-split page](rulings_2026_09_21_repo_split_1589.md) to eleven rows neither decision named;

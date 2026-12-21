@@ -1,0 +1,19 @@
+[test-suite name=corpus-verb-program-duplicate-section ring=1
+
+ [# #1636 refutation r04 (RULED: REFUTE-1): a section declared twice keeps only one body in the loader, so the other expectation is never compared. REFUSED by name (exit 2). #]
+
+ [case id=corpus-verb-dup-001 level=core
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+999
+#]]
+  [out-text [#
+3
+#]]
+ ]
+]

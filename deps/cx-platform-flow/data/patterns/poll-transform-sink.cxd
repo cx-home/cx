@@ -1,0 +1,80 @@
+[; data/patterns/poll-transform-sink.cxd — the body of composition.md §3.1's pattern,
+   `cx xap scaffold poll-transform-sink`, shipped as DATA (composition.md §3.9: the
+   bodies are data; RULED: AA-1, COMP-1). The scaffold carries no copy of its
+   own: it reads this document, writes each [file] payload byte for byte and
+   builds the README from the metadata rows. Every payload is raw text, whose
+   bytes the reader never touches. ]
+[pattern slug=poll-transform-sink section='§3.1' title='Poll–transform–sink'
+  [need [#An outside system is read on a cadence, its records are mapped into another system's nouns, and the result is written to a sink — without either system's declaration learning that the other exists.#]]
+  [modules [#`connector` (the walk), `flow` (the ordering and the transform step), `journal` or a second connector (the sink).#]]
+  [seams [#S-1 (the verbs), S-6 (the transitions), R-8 and R-9 (the transform reaches no module's state and is where the mapping lives), R-1 (neither feature names `flow`).#]]
+  [graded [#No reference example — composition.md §3.8.#]]
+  [todo [#`crm-rest` and `orders-db` are §3.1's example feature names, not part of the pattern: rename them to your own features.#]]
+  [todo [#The CADENCE is in neither document. A flow declares no schedule and a capture refuses one (R-6); the deployment or the runner schedules the start.#]]
+  [todo [#`mapping/contacts-to-lines` is a pure transform def resolved through the runner's `[env …]` module tree — write it there. A transform step performs no act, opens no connection, reads no store and holds no capability (R-8).#]]
+  [todo [#Every value in the deployment binding: the pattern fixes no URL, no backend and no credential handle.#]]
+  [file name='poll-transform-sink.deployment.cxd' [#[; poll-transform-sink.deployment.cxd — THE DEPLOYMENT BINDING for composition.md
+   §3.1, emitted by cx xap scaffold poll-transform-sink.
+
+   THE SHAPE IS IN THE FEATURE, THE BINDING IS IN THE DEPLOYMENT. Every row
+   below is a fact about THIS deployment and none is a fact about the system
+   it reaches: the base URL or backend, the credential HANDLE, the budgets and
+   the retry envelope. A feature document carrying one of them could not be
+   installed twice.
+
+   A CREDENTIAL VALUE IS IN NEITHER DOCUMENT. credential is a HANDLE: it names
+   WHERE the value lives, and the value is resolved at the effect point for
+   the duration of one request and is never rendered. A value written here
+   refuses CXER6310 at validate and again at open.
+
+   THE SPELLING IS A PROPOSAL, NOT A SPECIFICATION'S. connector.md §4.6 says
+   WHAT a binding carries and no specification says how it is spelled; the
+   shape below is reference/acme/acme.deployment.cxd's, and
+   deployment-topology.md §2.1 writes the same facts in the reference
+   connectors README proposal. When §4.6 fixes a spelling, follow it.
+
+   EVERY VALUE BELOW IS A TODO. The pattern fixes no URL, no backend, no
+   tenant and no handle — and a scaffold guesses none of them
+   (connector.md §6.3, RULED: 1430-g). ]
+[host tenant='TODO: the tenant this deployment serves'
+ [features
+  [feature-ref name=crm-rest source='TODO: the path of the source feature package']
+  [feature-ref name=orders-db source='TODO: the path of the sink feature package']]
+ [connector
+  [binding feature=crm-rest gateway=crm-api tenant='TODO: the tenant'
+    base-url='TODO: the source base URL for this environment'
+    credential='TODO: the credential handle, never a value']
+  [binding feature=orders-db gateway=order-store tenant='TODO: the tenant'
+    backend='TODO: the sink backend handle for this environment'
+    credential='TODO: the credential handle, never a value']]]
+#]]
+  [file name='poll-transform-sink.flow.cx' [## poll-transform-sink.flow.cx — the flow document of composition.md §3.1,
+# emitted by `cx xap scaffold poll-transform-sink`.
+#
+# THE NEED. An outside system is read on a cadence, its records are mapped into
+# another system's nouns, and the result is written to a sink — without
+# either system's declaration learning that the other exists.
+#
+# SEAMS CROSSED. S-1 (the verbs), S-6 (the transitions), R-8 and R-9 (the transform
+# reaches no module's state and is where the mapping lives), R-1 (neither
+# feature names `flow`).
+#
+# WHAT IS DECLARED BELOW is what §3.1 states. What it does not state is a
+# TODO and never a guess — the ingest discipline of connector.md §6.3
+# (RULED: 1430-g). README.md beside this file lists every one of them.
+#
+# TODO: rename 'crm-rest' and 'orders-db' to your own features.
+# TODO: write 'mapping/contacts-to-lines' as a pure def in the runner's
+#       [env …] module tree; a transform step holds no capability.
+# TODO: the cadence is the deployment's, not this document's.
+[flow name="poll-transform-sink" stall-after=1d
+  [args [since::string] [region::string]]
+  [step name="pull-contacts"
+        [do 'crm-rest/list-contacts' [updated-since $args/since]]]
+  [step name="to-order-lines" needs="pull-contacts"
+        [compute 'mapping/contacts-to-lines'
+          [contacts $steps/pull-contacts/result/contact]
+          [region $args/region]]]
+  [step name="sink-lines" needs="to-order-lines"
+        [do 'orders-db/insert-lines' [lines $steps/to-order-lines/result/line]]]]
+#]]]

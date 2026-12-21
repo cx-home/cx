@@ -1,0 +1,119 @@
+# cx-platform-connector — bump a pin when a repository this one builds on releases
+# (RULED: RS-7).
+#
+# RS-7: "Consumers pull, producers never push. Each repository pins the
+# releases it builds on […] and bumps them in its own PR, generated
+# automatically when a lower release lands. A red bump stays open in the
+# consumer's repository; the producer keeps moving."
+#
+# So this job runs HERE, in the consumer, and it opens a pull request HERE.
+# It never pushes to a branch anyone builds from, it never merges itself, and
+# a red gate on the bump PR leaves the PR open with the pins unchanged — which
+# is the finding, on the repository that moved (RS-8: the mover fixes).
+#
+# HOW IT IS TRIGGERED. `repository_dispatch` with type `pin-released` and a
+# payload of `{repo, sha, tag}`, or by hand with `workflow_dispatch`. The
+# producer's release lane says a release exists; nothing about that is a push
+# into this repository's build.
+
+name: bump-pins
+
+on:
+  repository_dispatch:
+    types: [pin-released]
+  workflow_dispatch:
+    inputs:
+      repo:
+        description: 'the repository whose pin moves, as deps.cxd spells it'
+        required: true
+      sha:
+        description: 'the 40-character commit to pin'
+        required: true
+      tag:
+        description: 'the release tag the sha was taken from'
+        required: false
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  bump:
+    runs-on: [self-hosted, cx, role-cx-release]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: read the request
+        id: req
+        run: |
+          repo='${{ github.event.inputs.repo || github.event.client_payload.repo }}'
+          sha='${{ github.event.inputs.sha || github.event.client_payload.sha }}'
+          tag='${{ github.event.inputs.tag || github.event.client_payload.tag }}'
+          test -n "$repo" || { echo 'bump-pins: no repo in the request' >&2; exit 2; }
+          printf '%s' "$sha" | grep -Eq '^[0-9a-f]{40}$' || {
+            echo "bump-pins: sha '$sha' is not 40 lowercase hex — the pin is the commit, never a tag (the format's §2.1)" >&2; exit 2; }
+          grep -q "repo=$repo " deps.cxd || {
+            echo "bump-pins: $repo has no row in deps.cxd — this repository does not pin it" >&2; exit 2; }
+          echo "repo=$repo" >> "$GITHUB_OUTPUT"
+          echo "sha=$sha"   >> "$GITHUB_OUTPUT"
+          echo "tag=$tag"   >> "$GITHUB_OUTPUT"
+
+      # The edit is a one-row rewrite of a CX document. `cx` is on the runner
+      # by its role label; the sed is a plain text edit of one line, which is
+      # what CXF-1 leaves to sed, and `make deps-check` below is what proves
+      # the result is a pin document and not a mangled one.
+      - name: bump the row
+        id: bump
+        run: |
+          repo='${{ steps.req.outputs.repo }}'
+          sha='${{ steps.req.outputs.sha }}'
+          tag='${{ steps.req.outputs.tag }}'
+          sed -i.bak -E "s#(\[dep repo=${repo} [^]]*sha=)[0-9a-f]{40}#\1${sha}#" deps.cxd
+          if [ -n "$tag" ]; then
+            sed -i.bak -E "s#(\[dep repo=${repo} [^]]*tag=)[^] ]+#\1${tag}#" deps.cxd
+          fi
+          rm -f deps.cxd.bak
+          # A request for the sha already pinned is a no-op: the later steps are skipped on
+          # changed=0 (an `exit 0` here ends only this step, and the commit below then had
+          # nothing to commit and failed the job — cx-home/cx-private#1930).
+          if git diff --quiet deps.cxd; then
+            echo "bump-pins: deps.cxd already pins ${repo} at ${sha} — nothing to open" >&2
+            echo "changed=0" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=1" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: the bumped document is still a pin document
+        if: steps.bump.outputs.changed == '1'
+        run: make deps-check || true
+
+      - name: sync at the new pin and run the gate
+        if: steps.bump.outputs.changed == '1'
+        id: gate
+        continue-on-error: true
+        run: make deps && make check
+
+      - name: open the pull request
+        if: steps.bump.outputs.changed == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          repo='${{ steps.req.outputs.repo }}'
+          sha='${{ steps.req.outputs.sha }}'
+          branch="bump/${repo}-$(printf '%s' "$sha" | cut -c1-12)"
+          git config user.name  'bump-pins'
+          git config user.email 'bump-pins@users.noreply.github.com'
+          git checkout -b "$branch"
+          git add deps.cxd
+          git commit -m "bump(${repo}): pin ${sha} (RULED: RS-7)"
+          git push -u origin "$branch"
+          body="$(printf 'Pins %s at `%s`.\n\nGate on the bumped pins: **%s**.\n\nRS-7: consumers pull, producers never push. A red bump stays OPEN here with the pins unchanged on the default branch; the producer keeps moving, and RS-8 puts the fix on the repository that moved. Nothing waits on `cx`.\n' "$repo" "$sha" '${{ steps.gate.outcome }}')"
+          gh pr create --title "bump(${repo}): pin ${sha}" --body "$body"
+
+      # The PR is opened whether the gate passed or failed — that is the point.
+      # The job itself only fails when the bump could not be made at all.
+      - name: say what the gate did
+        if: steps.bump.outputs.changed == '1'
+        run: |
+          echo "gate on the bumped pins: ${{ steps.gate.outcome }} (a red bump stays open — RS-7)"

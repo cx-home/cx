@@ -1,0 +1,23 @@
+[; file-drop/measure.cx [N] — the README's load figure: `cx job.cx measure N`, N generated CSV
+   records through one pipeline run (extract, contract, transform, load, park) on a file:// store.
+   Not part of the scenario. It prints one cx document: records a second (the program's own clock
+   around the run), the process's wall time and its peak resident set (/usr/bin/time -l).
+   make measure-check runs it (`cx migration measure-check`).
+   Run from file-drop/:  CX=../.pin/bin/cx cx --allow-env --allow-read --allow-write --allow-subprocess measure.cx 10000 ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/map' as=map]
+
+[?def or-minus-one ($s)
+  [todo about=or-minus-one why="what `or-minus-one` answers in the reference app" like=file-drop]]
+
+[?def main impure ($n)
+  [todo about=main why="what `main` answers in the reference app" like=file-drop]]
+
+[; the size this project is measured at: cx migration measure-check passes it and records it
+   (flow.md §4.32.7); the program's default when it is run by hand ]
+[?const measure-size '10000']
+
+[$r:finish [?fn () [$main [?else [$nth [?to-sequence [$env:argv]] 2] $measure-size]]]]

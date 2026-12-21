@@ -1,0 +1,34 @@
+[; reference/connectors/orders-db/deploy/production.cx — THE PRODUCTION
+   DEPLOYMENT of the same orders-db package (connector.md §4.6, §3.8.6;
+   RULED: 1466-a, 1430-f, SEC-1).
+
+   It differs from deploy/sandbox.cx in exactly the facts §4.6 says are
+   deployment facts: a different credential handle — whose sealed value is a
+   `postgres://` URL in the production store — a longer retry envelope, a
+   larger budget and a TIGHTENED bound (`[bounds max-pages=50]` lowers the
+   feature's 200). The feature document is byte-identical under both (I-2).
+
+   DECLARED, NEVER BOOTED (README §5.6): the pipeline has no database
+   service. The gateway still declares `backend=sqlite`: `backend=` names the
+   dialect the statements are written in (§3.8.1), so a production that moved
+   the order book onto postgres re-declares the gateway, and §3.8.1 refuses a
+   bound handle of another scheme CXER6320. ]
+[deployment name=orders-db-production
+ [runtime
+  [journal url='file://./var/production/acts' stream=acts]
+  [secrets
+   [provider name=orders kind=sealed path='./var/orders-production.sealed' key-from='env:CX_PRODUCTION_MASTER_KEY']]
+  [authz tenant=orders-db-production
+   [delegation d-orders-production [tenant orders-db-production] [from [principal orders-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:orders/production'] [assurance :t1] [signature s]]]
+  [connectors
+   [connector feature=orders-db
+     [gateway name=order-store schema=main
+       [retry max=6 delay=500ms backoff=exponential jitter=decorrelated]
+       [timeout per-attempt=20s]
+       [budget max=6000 per=1m]
+       [bounds max-pages=50]]
+     [tenant name=tenant-books
+       [credential gateway=order-store handle='handle:orders/production/store']
+       [budget gateway=order-store max=1200 per=1m]]]]]]

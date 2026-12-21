@@ -1,0 +1,14 @@
+# growth rows: check A of https://github.com/cx-home/cx-private/issues/2126 (cx-tooling
+# tooling/growth_census.cx). A row runs [$perf:growth BODY N] in a child cx: the verb at n, 2n
+# and 4n items, each warmed, then counted; steps, bytes and flushes must each grow 2.2x or less a
+# doubling, or the row names the issue its growth is filed on. Piece 13 (the client's path, db):
+# $sql-exec is a builtin of vcx/cxdb/sql.v, not a [?def] of a .cx file, so growth_census (which
+# runs a row whose def it finds in a .cx it read) does not run this row; it is read in the
+# census's own child form, cx -e "[?lib 'cx-stdlib/perf' as=perf] PRELUDE [$perf:growth BODY N]",
+# until the census reads builtin rows (piece 11). The body opens the fixture once
+# (bench/growth_fixtures.cx), outside the count; each counted call writes a fresh table of n rows,
+# one parameterised INSERT a $sql-exec call.
+[growth-rows
+  [row file='vcx/cxdb/sql.v' def='sql-exec' n=1000 allow='--allow-read --allow-write --allow-random --allow-env'
+       prelude="[?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $db [$gf:db-fixture 'g-exec']] [?fn ($n) [$gf:exec-n $db $n]]]"]]

@@ -1,0 +1,3 @@
+[flow name="sla" calendar="@CAL@"
+  [args [order::string]]
+  [step name="reserve" deadline=4h [do 'shop/reserve' [order $args/order]]]]

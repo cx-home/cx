@@ -197,7 +197,13 @@
                     [else [?if [= $at ""] [then "none"] [else $at]]]]]]]
       [= $st [$git-in $co ("status", "--porcelain", "--untracked-files=no")]]
       [= $dirt [?if [= [$strings:trim [$string $st@stdout]] ""] [then "clean"] [else "dirty"]]]
-      [$concat "checkout at " $where " " $dirt]]]]]
+      [; the dispatcher's 00:33 ET 11-20 NOTE: deps-sync left the main checkout's
+         deps/cx-core-code with NO origin, so it could not be deepened or merged
+         in — a checkout the sync wrote names its fetch URL as origin. ]
+      [= $og [$git-in $co ("remote", "get-url", "origin")]]
+      [= $orig [?if [= [$strings:trim [$string $og@stdout]] [$string $remote@url]] [then ""]
+                 [else [$concat " NO ORIGIN (origin: " [$strings:trim [$string $og@stdout]] ")"]]]]
+      [$concat "checkout at " $where " " $dirt $orig]]]]]
 
 # render-run: one run of deps_sync as lines -- the mode, the exit status, the
 # census, each refusal line with its reason cut at the reason's own first

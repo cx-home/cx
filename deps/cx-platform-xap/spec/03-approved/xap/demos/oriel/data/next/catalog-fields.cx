@@ -1,0 +1,46 @@
+[; data/next/catalog-fields.cx — THE CANDIDATE BUNDLE'S FIELD REGISTRY
+   (VC-8, #907).
+
+   The registry is VENDOR-SHIPPED — it is the vendor's statement of what a
+   merchant may change and of what kind — so a tenant's registry edits are
+   customizations OF a vendor document and REPLAY onto this one, exactly as
+   layout commands replay onto `next/home-layout.cx`. That is the half of the
+   catalog story that is not tenant-owned content, and it is why the preflight
+   carries two arms rather than one.
+
+   What changed from the shipped registry, deliberately covering one case per
+   compatibility class — the same discipline `next/home-layout.cx` follows:
+
+     colourway    WITHDRAWN. Colour is a variant axis, not a fact about the
+                  product, so the vendor stops offering it as an editable
+                  field. A tenant's colourway edit is ORPHANED, and a registry
+                  command addressing it is REFUSED — by the write wire's own
+                  name for the fact, `catalog-unknown-field`.
+
+     promise      text → count. The free-prose delivery promise becomes a
+                  number of days, so the shipping estimate can be computed
+                  rather than typed. A tenant's sentence is not of the new
+                  kind, so their edit is orphaned as `catalog-bad-value`.
+
+     subscribable flag → text. A subscription is no longer yes-or-no but a
+                  named cadence ("monthly", "quarterly"). A tenant's "true" is
+                  still text, so the edit SURVIVES while meaning something
+                  else — which is precisely what DRIFTED reports.
+
+     price,       unchanged, same kind. A tenant's edit lands clean, and a
+     stock,       registry command addressing one replays clean.
+     name,
+     blurb,
+     brand
+
+   `kind` is checked before a write commits, and the kinds themselves are
+   unchanged in meaning — see data/catalog-fields.cx for what each one admits. ]
+
+[catalog:fields
+  [field name=price       kind=money label="Price"]
+  [field name=stock       kind=count label="Units in stock"]
+  [field name=name        kind=text  label="Name"]
+  [field name=blurb       kind=text  label="Description"]
+  [field name=promise     kind=count label="Delivery promise, in days"]
+  [field name=brand       kind=text  label="Brand"]
+  [field name=subscribable kind=text label="Subscription cadence"]]

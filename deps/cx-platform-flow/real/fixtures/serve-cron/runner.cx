@@ -1,0 +1,7 @@
+[runner name="cron"
+  [journal url="file://@DIR@/j"]
+  [docs url="file://@DIR@/flows"]
+  [env 'env.cx']
+  [ingress bind="127.0.0.1:@PORT@"]
+  [on kind=schedule cron="0 * * * *" start="@NADDR@" as=principal:did:key:z6MkSched]
+  [courier every=150ms]]

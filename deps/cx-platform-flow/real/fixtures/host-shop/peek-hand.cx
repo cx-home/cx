@@ -1,0 +1,9 @@
+# The SAME two acts as the peek package's projection, written by hand: no
+# feature behind them, so no verb's `effect=` reaches their resolver rows and
+# `look` is a write — before the pivot it owes a compensator (flow.md §4.7,
+# RULED: PIVOT-2 — the safe default). `env-peek-hand.cx` imports this `as=peek`.
+[?def look scope=public impure [effects] [returns element] ($order='')
+  [applied verb='peek/look' [order $order]]]
+
+[?def commit scope=public impure [effects] [returns element] ($order='')
+  [applied verb='peek/commit' [order $order]]]

@@ -5,46 +5,35 @@
 
 [repo name=cx-platform-net
   [intro
-    """Every socket in CX is opened here, and none opens without
-       your say-so. `cx-platform-net` is the wire: stream and datagram
-       transports, TLS on either side, name resolution, and the HTTP/1.1
-       server that everything served on this site listens with. Every verb
-       that touches the network is behind the `net` grant, and a denial is a
-       value naming the flag that would allow it."""]
+    """The wire. Every socket in CX opens in `cx-platform-net`:
+       stream and datagram transports, TLS on either side, name resolution,
+       and the HTTP/1.1 server this site is served with. Every network verb
+       needs the `net` grant, and a denial is a value that names the
+       flag."""]
   [body
     """An address is a value before it is a socket. `parse-addr` reads a
-       restricted transport URL or a bare `host:port` into an `[addr]`
-       element — host, port, family, scheme — and refuses what a URL parser
-       would happily carry into a dial: user information, a query, a path on
-       a stream scheme, an unbracketed IPv6 literal. The corpus grades each
-       refusal by name beside the round trips, so an address that reaches
-       `dial` or `listen` is one the program could have inspected first."""]
+       transport URL or a bare `host:port` into an `[addr]` element (host,
+       port, family, scheme). It refuses user information, a query, a path
+       on a stream scheme and an unbracketed IPv6 literal. A program can
+       inspect an address before it dials."""]
   [body
-    """The `net` grant gates the effects, not the arithmetic: resolve, dial,
-       listen, accept, every read and write, and the datagram pair are each
-       refused without it — one case per verb — and `http` adds no
-       capability of its own. The server is an accept loop over a handler
-       that maps a request to a response, with Server-Sent Events for
-       held-open push and the WebSocket handshake graded frame by frame;
-       what it serves and how a deployment runs it is the [[operations]]
-       page. Two file-transfer modules share one file surface over it: `ftp`,
-       FTP and FTPS over net's sockets and TLS, and `sftp`, an SSH session
-       whose host key is checked against the rows a deployment pinned before
-       any credential is used. The seven verbs, the bound root and the
-       resumable transfer are one contract for both, every decision a pure
-       function the corpus grades with no peer."""]
+    """Resolve, dial, listen, accept, every read and write, and the datagram
+       pair each refuse without `net`. `http` adds no grant of its own. The
+       server is an accept loop over a handler that maps a request to a
+       response, with Server-Sent Events and WebSocket; [[operations]] covers
+       running it. `ftp` (FTP and FTPS) and `sftp` share one file surface:
+       seven verbs, a bound root and resumable transfer. `sftp` checks the
+       host key against the rows a deployment pinned before it uses a
+       credential."""]
   [gives
-    """Four modules of the platform group: the transport layer, the HTTP
-       server built over it, and file transfer over FTP and over SSH. Each
-       links to the reference page the guide projects from the module's own
-       documentation; the transports the
-       store, the fabric and the application host speak over are these."""]
+    """Four platform modules: the transports, the HTTP server, and file
+       transfer over FTP and over SSH. The store, the fabric and the
+       application host speak over them."""]
   [try
-    """A transport URL parsed into an address value — the host, the port and
-       the family, as an element a program can pattern-match before anything
-       is dialed. Nothing here needs a grant."""]
+    """A transport URL parsed into an address: host, port and family, as an
+       element to match on. No grant needed."""]
   [fixture id=net-001-parse-addr-tcp]
   [status
-    """The wire builds on the language and is built on by mail, identity,
-       the store, the fabric and the application host; the front door
-       compiles its V module from the pin."""]]
+    """The wire builds on the language. Mail, identity, the store, the fabric
+       and the application host build on it. The front door compiles its V
+       module from the pin."""]]

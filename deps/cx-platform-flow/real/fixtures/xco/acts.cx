@@ -1,0 +1,8 @@
+# real/fixtures/xco/acts.cx JDIR TENANT — the carrier's `acts` stream, one row per
+# committed act: who committed it and where it sits in the chain — the locator a
+# step-ack names.
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $j [$journal:open [$concat "file://" [$nth [$env:argv] 2]] [$nth [$env:argv] 3]]]
+  [acts [?splice [?for [in $en [$journal:since $j 1 "acts"]]
+    [yield [act seq=$en@seq hash=[$string $en@hash] actor=[$string $en@actor] [?splice [$cx:select $en "//do"]]]]]]]]

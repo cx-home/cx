@@ -1,0 +1,12 @@
+# scenario/add.cx — add-product, the one ACT verb: ONE run of the AddProduct
+# mutation with the name carried as a VARIABLE and never as query text
+# (graphql.md I-2); the answer is the kit's digest of the envelope.
+[?lib '../graphql-catalog.cx' as=gc]
+[?lib '../mock/catalog-host.cx' as=ch]
+[?lib 'cx-stdlib/json' as=json]
+[?let [= $h [$ch:host '..' './var' 'http://127.0.0.1:8831']]
+      [= $r [$gc:apply 'graphql-catalog/add-product' [do 'graphql-catalog/add-product' [name 'Hammer']] $h]]
+  [?match $r
+    [case [err @code=$c] [add refused=[$string $c]]]
+    [else [?let [= $p [$map-get [$map-get [$json:parse [$string $r@json]] 'data'] 'addProduct']]
+            [add state=$r@state id=[$string [$map-get $p 'id']] name=[$string [$map-get $p 'name']]]]]]]

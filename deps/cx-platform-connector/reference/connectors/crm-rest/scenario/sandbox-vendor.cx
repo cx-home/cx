@@ -1,0 +1,43 @@
+[; reference/connectors/crm-rest/scenario/sandbox-vendor.cx — A COPY of
+   ../deploy/sandbox.cx whose VENDOR window is small, for the scenario to boot
+   one host per tenant against it (connector.md §4.3; RULED: BUDGET-1, KIT4-2).
+
+   It is the sandbox binding with three facts changed: its name, its journal,
+   and the crm-api gateway's `[budget max=6 per=1m]` — the vendor's window,
+   below both tenants' own (120 and 60), so it is the window that refuses.
+   One host per tenant makes that window the host PROCESS's: tenant-north's
+   host spends its six calls, and tenant-south's host, booted after it in the
+   same minute against the same mock, spends six of its own. A window shared
+   across hosts would refuse tenant-south's first call; that budget needs a
+   store the hosts share and is a later design. It lives beside the scenario
+   that boots it. ]
+[deployment name=crm-rest-sandbox-vendor
+ [runtime
+  [journal url='file://./var/vendor/acts' stream=acts]
+  [secrets
+   [provider name=crm kind=sealed path='./var/crm-sandbox.sealed' key-from='env:CX_SANDBOX_MASTER_KEY']]
+  [authz tenant=crm-rest-sandbox
+   [delegation d-crm-sandbox [tenant crm-rest-sandbox] [from [principal crm-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:crm/sandbox'] [assurance :t1] [signature s]]]
+  [connectors
+   [auth-provider name=crm-oauth scheme=client-credentials token-url='http://127.0.0.1:8801/oauth/token'
+     doc='the CRM machine grant: client-credentials at the vendor token endpoint (connector.md §2.5a)']
+   [connector feature=crm-rest
+     [gateway name=crm-api base-url='http://127.0.0.1:8801'
+       schema-path='/v3/schema'
+       allow-insecure=true
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]
+       [circuit-breaker failures=5 reset=30s]
+       [token skew=60s]
+       [budget max=6 per=1m]]
+     [gateway name=crm-events base-url='http://127.0.0.1:8801' allow-insecure=true]
+     [tenant name=tenant-north
+       [credential gateway=crm-api handle='handle:crm/sandbox/north-client' client-id='crm-north']
+       [credential gateway=crm-events handle='handle:crm/sandbox/north-bearer']
+       [budget gateway=crm-api max=120 per=1m]]
+     [tenant name=tenant-south
+       [credential gateway=crm-api handle='handle:crm/sandbox/south-client' client-id='crm-south']
+       [credential gateway=crm-events handle='handle:crm/sandbox/south-bearer']
+       [budget gateway=crm-api max=60 per=1m]]]]]]

@@ -1,0 +1,453 @@
+[; db-cdc/job.cx — the deployment and the acts of the change-capture job, and its commands.
+
+     cx job.cx run                     start the capture cycle named $RUN, or resume it
+     cx job.cx retry                   the operator's `retry-now` on cycle $RUN: its failed tail
+                                       re-attempted
+     cx job.cx conform <source> <field> <from> <to>
+                                       the operator maps a source value the warehouse could not
+                                       conform (warehouse.cxd), as a journaled entry
+     cx job.cx redrive                 the operator puts back every dead-letter still parked on
+                                       `warehouse.dlq` (fabric's `redrive`)
+     cx job.cx mail                    the mail sinks (mail.cxd) pumped once
+     cx job.cx report                  the warehouse, the lineage, the per-row log, the DLQs, each
+                                       cycle's reconciliation and the drift published, the
+                                       journal's hash chains, the mail sent
+     cx job.cx why <source>/<id>       one warehouse row and the source change it names
+     cx job.cx reconcile [source|store]
+                                       the warehouse reconciled with the sources now (nothing
+                                       recorded or published), or one side's partitions alone
+     cx job.cx log-start               the operator starts log-based capture: reconciled first,
+                                       then each source's change log made and its baseline read
+     cx job.cx cutover                 the operator's cut-over: from the next cycle, each source
+                                       is captured from its log
+     cx job.cx adopt SCHEMA [CLAIM]    a new version of the change schema: declared on
+                                       `cdc/changes` (fabric.md §9.3), then the pipelines' out=
+                                       moved to it — refused, naming each missing rule, unless
+                                       CLAIM (a file holding an authored [schema-lineage]) covers it
+     cx job.cx stream                  `cdc/changes` as declared: its versions and their claims
+
+   THE DEPLOYMENT. Two kind=db gateways (sources.feature.cxd): `inventory`, the sqlite file
+   $CDC_DATA/inventory.db, and `orders`, the postgres $CX_ORDERS_DB_URL names (services.cxd starts
+   it) — or, when that URL is a mysql:// one, the mysql server mysql/services.cxd starts, read
+   through mysql/sources.feature.cxd: the same verbs in mysql's SQL, its log the binary log
+   (cx-home/cx-platform-reference#18). Each URL is sealed behind its gateway's credential HANDLE at boot; the deployment carries
+   handles, never a URL. ONE store (file://$CDC_DATA/store) holds the journal: the two delta
+   streams and their watermarks, the fabric streams `cdc/changes`, `cdc/jobs`, `cdc.dlq` and
+   `warehouse.dlq` and their groups' offsets, the flow runs, the warehouse rows and their per-row
+   log, the operator's conformed values, each cycle's reconciliation (`warehouse/reconciled`) and
+   its drift (the fabric stream `cdc/drift`), the operator's capture decisions (`capture/mode`),
+   and each mail sink's record of what it sent.
+
+   THE DECLARATIONS. etl.cxd declares the pipeline (once per source) and the job (flow.md §4.27);
+   `run` checks them — `pipeline-check`, `job-check`, and that each [transform in= out=] names
+   the schemas the contract step actually reads — before it starts anything, and reads the run
+   back through `job-readout`, by the roles the declarations give each step. etl.cxd and schemas/
+   are read from $CDC_DECL (this directory when unset): `adopt` writes there, so run.cx points it
+   at a copy and the scenario leaves the tree as it found it.
+
+   THE STREAM'S SCHEMA (fabric.md §9.3, cx-home/cx-platform-reference#19). `cdc/changes` is
+   declared with schemas/change.cxs before a cycle's first publish (`run` and `retry`; idempotent
+   while the file is unchanged), and every change event carries that schema's address as its
+   `schema=` stamp, which fabric checks on each publish. Each pipeline's [load step="publish"
+   stream="cdc/changes"] is checked against the stream's recorded versions (the resolver carries
+   the [stream] row `$fabric:declared` answers, flow.md §4.27). The warehouse group subscribes
+   with the stream's chain: `lineage-path` over the versions' claims, from version 1 to the head,
+   so an entry published under any recorded version is delivered at the head's address.
+
+   CRASH_AT=apply makes the apply step exit the process (exit 3) right after the FIRST change it
+   lands, before that change is acked — the window at-least-once delivery must survive. ]
+
+[?lib 'cx-platform/flow' as=flow]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/audit' as=audit]
+[?lib 'cx-platform/secrets' as=secrets]
+[?lib 'cx-platform/sync' as=sync]
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-platform/smtp' as=smtp]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/process' as=process]
+[?lib './transform.cx' as=t]
+[?lib './reconcile.cx' as=rc]
+
+[?const tenant 'acme']
+[?const actor 'service:cdc-job']
+[?const authority 'cap:db-cdc']
+[?const operator {actor: 'principal:cdc-operator', authority: 'cap:db-cdc-ops'}]
+[?const data [$env:var-required "CDC_DATA"]]
+
+[; the warehouse group: a change it cannot land is redelivered once more, then dead-lettered ]
+[?const max-deliveries 2]
+
+[; the feature the gateways are read from: the orders database's engine is its URL's ]
+[?def features-file impure ()
+  [todo about=features-file why="the feature the gateways are read from: the orders database's engine is its URL's" like=db-cdc]]
+
+[?def docs-named impure ($path $nm)
+  [todo about=docs-named why="what `docs-named` answers in the reference app" like=db-cdc]]
+
+[?def doc-at impure ($path $nm)
+  [todo about=doc-at why="what `doc-at` answers in the reference app" like=db-cdc]]
+
+[?def address-of ($text)
+  [todo about=address-of why="what `address-of` answers in the reference app" like=db-cdc]]
+
+[; THE DECLARATIONS' DIRECTORY: etl.cxd and schemas/ ($CDC_DECL, this directory when unset) ]
+[?const decl-dir [$env:var-or-default "CDC_DECL" "."]]
+[?def decl-path ($p)
+  [todo about=decl-path why="what `decl-path` answers in the reference app" like=db-cdc]]
+
+[; ---- the deployment ------------------------------------------------------------------------------ ]
+
+[; the schema the orders gateway reads: postgres's `public`, or the mysql database (the feature's) ]
+[?def orders-schema impure ()
+  [todo about=orders-schema why="the schema the orders gateway reads: postgres's `public`, or the mysql database (the feature's)" like=db-cdc]]
+
+[?def deployment impure ()
+  [todo about=deployment why="what `deployment` answers in the reference app" like=db-cdc]]
+
+[?def boot impure ()
+  [todo about=boot why="what `boot` answers in the reference app" like=db-cdc]]
+
+[?const ctx [$boot]]
+[?def the ($k)
+  [todo about=the why="what `the` answers in the reference app" like=db-cdc]]
+
+[?def append impure ($stream $event)
+  [todo about=append why="what `append` answers in the reference app" like=db-cdc]]
+
+[?def alias-doc impure ($name)
+  [todo about=alias-doc why="what `alias-doc` answers in the reference app" like=db-cdc]]
+
+[?def has-alias impure ($name)
+  [todo about=has-alias why="what `has-alias` answers in the reference app" like=db-cdc]]
+
+[?def aliases-under impure ($prefix)
+  [todo about=aliases-under why="what `aliases-under` answers in the reference app" like=db-cdc]]
+
+[?def entries impure ($stream $nm)
+  [todo about=entries why="what `entries` answers in the reference app" like=db-cdc]]
+
+[; publish once: an event keyed by $key lands on $stream the first time only ]
+[?def publish-once impure ($key $stream $event)
+  [todo about=publish-once why="publish once: an event keyed by $key lands on $stream the first time only" like=db-cdc]]
+
+[; ---- the cycle's events ------------------------------------------------------------------------ ]
+
+[?def open-act impure [effects [read] [write] [clock]] ($run='')
+  [todo about=open-act why="---- the cycle's events ------------------------------------------------------------------------" like=db-cdc]]
+
+[?def warehouse-rows impure ()
+  [todo about=warehouse-rows why="what `warehouse-rows` answers in the reference app" like=db-cdc]]
+
+[?def close-act impure [effects [read] [write] [clock]] ($run='')
+  [todo about=close-act why="what `close-act` answers in the reference app" like=db-cdc]]
+
+[; ---- E: one capture of a source ------------------------------------------------------------------- ]
+
+[; WHICH CAPTURE a cycle reads: the polled verb until the operator's cut-over (`cx job.cx cutover`,
+   a journaled entry on `capture/mode`), the log-based verb after it (sources.feature.cxd) ]
+[?def capture-mode impure ()
+  [todo about=capture-mode why="WHICH CAPTURE a cycle reads: the polled verb until the operator's cut-over (`cx job.cx cutover`, a journaled entry on `capture/mode`), the log-based verb after it (sources.feature.cxd)" like=db-cdc]]
+
+[?def polled-verb ($source)
+  [todo about=polled-verb why="what `polled-verb` answers in the reference app" like=db-cdc]]
+[?def log-verb ($source)
+  [todo about=log-verb why="what `log-verb` answers in the reference app" like=db-cdc]]
+[?def verb-of impure ($source)
+  [todo about=verb-of why="what `verb-of` answers in the reference app" like=db-cdc]]
+
+[?def record-map ($delta)
+  [todo about=record-map why="what `record-map` answers in the reference app" like=db-cdc]]
+
+[; one capture run of SOURCE through VERB, onto its delta stream `cdc/<source>`: the run's answer
+   and the entries it appended ]
+[?def captured-by impure ($src $verb)
+  [todo about=captured-by why="one capture run of SOURCE through VERB, onto its delta stream `cdc/<source>`: the run's answer and the entries it appended" like=db-cdc]]
+
+[?def capture-act impure [effects [read] [write] [net] [clock] [env] [random] [subprocess]] ($source='' $run='')
+  [todo about=capture-act why="what `capture-act` answers in the reference app" like=db-cdc]]
+
+[?def schema-text impure ($name)
+  [todo about=schema-text why="what `schema-text` answers in the reference app" like=db-cdc]]
+
+[; the contract: the source's row schema (IN) and the change-event schema (OUT), each by address ]
+[?def contract-act impure [effects [read]] ($source='')
+  [todo about=contract-act why="the contract: the source's row schema (IN) and the change-event schema (OUT), each by address" like=db-cdc]]
+
+[; ---- L: onto the fabric, and the DLQ ------------------------------------------------------------- ]
+
+[; The two loaders are COMPENSABLE, as a pipeline a job composes must be (flow.md §4.27): the pipeline
+   carries no pivot, so run on its own a failure winds it back. A publish is undone by a RETRACTION
+   (`op=retract`, naming the change) the warehouse applies by restoring the row the change replaced;
+   a park by an [unparked …] marker on the DLQ. Under the job they never run: the job's pivot is
+   before both pipelines, so a failure there is retried forward, never unwound. ]
+
+[?def retract-act impure [effects [read] [write] [clock]] ($source='' $events='')
+  [todo about=retract-act why="The two loaders are COMPENSABLE, as a pipeline a job composes must be (flow.md §4.27): the pipeline carries no pivot, so run on its own a failure winds it back." like=db-cdc]]
+
+[?def publish-act impure [effects [read] [write] [clock]] [compensates retract-act] ($source='' $events='')
+  [todo about=publish-act why="what `publish-act` answers in the reference app" like=db-cdc]]
+
+[?def unpark-act impure [effects [read] [write] [clock]] ($source='' $rejects='')
+  [todo about=unpark-act why="what `unpark-act` answers in the reference app" like=db-cdc]]
+
+[?def park-act impure [effects [read] [write] [clock]] [compensates unpark-act] ($source='' $rejects='')
+  [todo about=park-act why="what `park-act` answers in the reference app" like=db-cdc]]
+
+[; what is still parked on `cdc.dlq`: every [parked …] no [unparked …] names ]
+[?def still-parked impure ()
+  [todo about=still-parked why="what is still parked on `cdc.dlq`: every parked … no unparked … names" like=db-cdc]]
+
+[; ---- the warehouse: the fabric drained into the store ----------------------------------------- ]
+
+[; the conformed vocabulary, read once per apply: one row per conformed source and field — warehouse.cxd's
+   values, then every value an operator added on `warehouse/conform` (a later one wins) ]
+[?def conform-table impure ()
+  [todo about=conform-table why="the conformed vocabulary, read once per apply: one row per conformed source and field — warehouse.cxd's values, then every value an operator added on `warehouse/conform` (a later one wins)" like=db-cdc]]
+
+[; a record's conformed attribute: () when its source conforms nothing or the record has no such
+   field (a hard delete carries no record), [ok as value] or [no reason] ]
+[?def conformed ($table $source $rec)
+  [todo about=conformed why="a record's conformed attribute: () when its source conforms nothing or the record has no such field (a hard delete carries no record), ok as value or no reason" like=db-cdc]]
+
+[; the row hash an alias names, '' when none ]
+[?def alias-hash impure ($name)
+  [todo about=alias-hash why="the row hash an alias names, '' when none" like=db-cdc]]
+
+[; a retraction (a publish compensated, see retract-act): the row that names the retracted change
+   goes back to the row that change replaced — the per-row log's `prior=` — or away, when it made
+   the row; a row that no longer names it keeps what replaced it ]
+[?def unland impure ($c $key)
+  [todo about=unland why="a retraction (a publish compensated, see retract-act): the row that names the retracted change goes back to the row that change replaced — the per-row log's `prior=` — or away, when it made the row; a row that no longer names it keeps wh..." like=db-cdc]]
+
+[; the fields a change lands: its record's, or — a HARD delete, which carries no record — the fields
+   of the row it deletes, so the tombstone still says what was deleted ]
+[?def fields-of ($rec $have)
+  [todo about=fields-of why="the fields a change lands: its record's, or — a HARD delete, which carries no record — the fields of the row it deletes, so the tombstone still says what was deleted" like=db-cdc]]
+
+[; one change applied: the row keyed by (source, id) takes the change's record and NAMES THE CHANGE;
+   a change the row already names lands nothing; a change the warehouse cannot conform is refused ]
+[?def land impure ($table $c)
+  [todo about=land why="one change applied: the row keyed by (source, id) takes the change's record and NAMES THE CHANGE; a change the row already names lands nothing; a change the warehouse cannot conform is refused" like=db-cdc]]
+
+[; the stream's chain (fabric.md §9.3): `lineage-path` over the declared versions' claims, from
+   version 1 to the head — every recorded version's entries reach the warehouse at the head's
+   address; () while the stream has one version ]
+[; a [declared …] answer's version rows, in order (a child walk: a path with one match would read
+   that row's content) ]
+[?def versions-of ($d)
+  [todo about=versions-of why="a declared … answer's version rows, in order (a child walk: a path with one match would read that row's content)" like=db-cdc]]
+
+[?def chain impure ()
+  [todo about=chain why="what `chain` answers in the reference app" like=db-cdc]]
+
+[; the warehouse group: at-least-once, a change redelivered up to max-deliveries, then dead-lettered
+   onto `warehouse.dlq` (fabric.md §9.1) so it never blocks the changes behind it; it reads through
+   the stream's chain ]
+[?def warehouse-sub impure ()
+  [todo about=warehouse-sub why="the warehouse group: at-least-once, a change redelivered up to max-deliveries, then dead-lettered onto `warehouse.dlq` (fabric.md §9.1) so it never blocks the changes behind it; it reads through the stream's chain" like=db-cdc]]
+
+[?def refused-in ($os)
+  [todo about=refused-in why="what `refused-in` answers in the reference app" like=db-cdc]]
+
+[; one delivery: each change landed then acked, in order; the first refused change is NOT acked and
+   ends the delivery — the group redelivers it on the next subscription ]
+[?def apply-batch impure ($table $sub $evs $first-batch)
+  [todo about=apply-batch why="one delivery: each change landed then acked, in order; the first refused change is NOT acked and ends the delivery — the group redelivers it on the next subscription" like=db-cdc]]
+
+[; drain the group, 500 changes a delivery, one subscription each, until a delivery is empty ]
+[?def drain impure ($table $acc $first-batch)
+  [todo about=drain why="drain the group, 500 changes a delivery, one subscription each, until a delivery is empty" like=db-cdc]]
+
+[?def apply-act impure [effects [read] [write] [clock] [env]] ($run='')
+  [todo about=apply-act why="what `apply-act` answers in the reference app" like=db-cdc]]
+
+[; ---- lineage: every row's change, resolved -------------------------------------------------------- ]
+
+[; the journal entry a change hash names, on the source's delta stream ]
+[?def entry-of impure ($source $change)
+  [todo about=entry-of why="the journal entry a change hash names, on the source's delta stream" like=db-cdc]]
+
+[; a row agrees with its change when every field of the recorded delta reads the same in the row ]
+[?def agrees ($row $entry)
+  [todo about=agrees why="a row agrees with its change when every field of the recorded delta reads the same in the row" like=db-cdc]]
+
+[; every source's delta stream indexed once, by entry hash ]
+[?def entries-by-hash impure ($source)
+  [todo about=entries-by-hash why="every source's delta stream indexed once, by entry hash" like=db-cdc]]
+
+[?def lineage-rows impure ()
+  [todo about=lineage-rows why="what `lineage-rows` answers in the reference app" like=db-cdc]]
+
+[?def lineage-of ($ls)
+  [todo about=lineage-of why="what `lineage-of` answers in the reference app" like=db-cdc]]
+
+[?def lineage-act impure [effects [read] [write] [clock]] ($run='')
+  [todo about=lineage-act why="what `lineage-act` answers in the reference app" like=db-cdc]]
+
+[; ---- reconcile: the warehouse against each SOURCE database (reconcile.cxd, reconcile.cx) ------------- ]
+
+[?def rctx impure ()
+  [todo about=rctx why="---- reconcile: the warehouse against each SOURCE database (reconcile.cxd, reconcile.cx) -------------" like=db-cdc]]
+
+[?def reconciled impure ($run)
+  [todo about=reconciled why="what `reconciled` answers in the reference app" like=db-cdc]]
+[?def side-cmd impure ($side)
+  [todo about=side-cmd why="what `side-cmd` answers in the reference app" like=db-cdc]]
+
+[; THE STEP, every cycle after `apply`: the cycle's reconciliation, recorded on `warehouse/reconciled`
+   once per result, and its drift — when there is any — published on `cdc/drift` once per result,
+   where the `drift` mail sink carries it. Drift fails nothing; a source that cannot be read does. ]
+[?def reconcile-act impure [effects [read] [write] [net] [clock] [env] [random] [subprocess]] ($run='')
+  [todo about=reconcile-act why="THE STEP, every cycle after `apply`: the cycle's reconciliation, recorded on `warehouse/reconciled` once per result, and its drift — when there is any — published on `cdc/drift` once per result, where the `drift` mail sink carries it." like=db-cdc]]
+
+[; ---- the resolver, the declarations --------------------------------------------------------------- ]
+
+[?def pipeline impure ()
+  [todo about=pipeline why="---- the resolver, the declarations ---------------------------------------------------------------" like=db-cdc]]
+[?def job impure ()
+  [todo about=job why="what `job` answers in the reference app" like=db-cdc]]
+[?def pipeline-decls impure ()
+  [todo about=pipeline-decls why="what `pipeline-decls` answers in the reference app" like=db-cdc]]
+[?def job-decl impure ()
+  [todo about=job-decl why="what `job-decl` answers in the reference app" like=db-cdc]]
+
+[; the resolver: resolver.cxd's rows, declared once, each with its callable attached by name — the
+   rows `cx integration check` reads are the rows the job runs under ]
+[?def act-row ($a $f)
+  [todo about=act-row why="the resolver: resolver.cxd's rows, declared once, each with its callable attached by name — the rows `cx integration check` reads are the rows the job runs under" like=db-cdc]]
+
+[?def resolver impure ()
+  [todo about=resolver why="what `resolver` answers in the reference app" like=db-cdc]]
+
+[; the stream the loads name, as declared (flow.md §4.27: [stream name= schema= [version n= schema=]*]);
+   none while it is undeclared ]
+[?def stream-rows impure ()
+  [todo about=stream-rows why="the stream the loads name, as declared (flow.md §4.27: stream name= schema= version n= schema=*); none while it is undeclared" like=db-cdc]]
+
+[; `cdc/changes` declared with schemas/change.cxs (fabric.md §9.3): version 1 the first time, nothing
+   while the file is the head; a new address is a new version only when it is derivable — `adopt`
+   is how a change the verdict refuses lands, under its authored claim ]
+[?def declare-stream impure ()
+  [todo about=declare-stream why="`cdc/changes` declared with schemas/change.cxs (fabric.md §9.3): version 1 the first time, nothing while the file is the head; a new address is a new version only when it is derivable — `adopt` is how a change the verdict refuses lands, ..." like=db-cdc]]
+
+[; every defect in the declarations: flow's own checks (flow.md §4.27), then the bindings flow cannot
+   see — each pipeline's [transform in= out=] the schemas its contract step reads, and each job
+   [run step= pipeline=] the declaration named for that step's source ]
+
+[?def declaration-defects impure ()
+  [todo about=declaration-defects why="every defect in the declarations: flow's own checks (flow.md §4.27), then the bindings flow cannot see — each pipeline's transform in= out= the schemas its contract step reads, and each job run step= pipeline= the declaration named f..." like=db-cdc]]
+
+[?def opts impure ($run)
+  [todo about=opts why="what `opts` answers in the reference app" like=db-cdc]]
+
+[; a :done step's result (a failed step's is its error: failure-of reads that) ]
+[?def result-of ($run $step)
+  [todo about=result-of why="a :done step's result (a failed step's is its error: failure-of reads that)" like=db-cdc]]
+
+[; ---- the readout -------------------------------------------------------------------------------- ]
+
+[; one stage of a pipeline run, by the role its declaration gives the step ]
+[?def stage-row ($role $r $status)
+  [todo about=stage-row why="one stage of a pipeline run, by the role its declaration gives the step" like=db-cdc]]
+
+[?def pipeline-row impure ($p)
+  [todo about=pipeline-row why="what `pipeline-row` answers in the reference app" like=db-cdc]]
+
+[; the first failed step of a run, and why ]
+[?def failure-of ($run)
+  [todo about=failure-of why="the first failed step of a run, and why" like=db-cdc]]
+
+[?def readout impure ($name $run)
+  [todo about=readout why="what `readout` answers in the reference app" like=db-cdc]]
+
+[; a cycle that ends failed is a job event too, published once per failure the record shows ]
+[?def report-failure impure ($name $run)
+  [todo about=report-failure why="a cycle that ends failed is a job event too, published once per failure the record shows" like=db-cdc]]
+
+[?def started impure ($name)
+  [todo about=started why="what `started` answers in the reference app" like=db-cdc]]
+
+[; ---- the commands --------------------------------------------------------------------------------- ]
+
+[?def run-cmd impure ($name)
+  [todo about=run-cmd why="---- the commands ---------------------------------------------------------------------------------" like=db-cdc]]
+
+[; the operator's retry-now (flow.md §4.21): the failed tail of cycle $name re-attempted at once ]
+[?def retry-cmd impure ($name)
+  [todo about=retry-cmd why="the operator's retry-now (flow.md §4.21): the failed tail of cycle $name re-attempted at once" like=db-cdc]]
+
+[?def conform-cmd impure ($source $field $from $to)
+  [todo about=conform-cmd why="what `conform-cmd` answers in the reference app" like=db-cdc]]
+
+[; the operator's reconciliation, now: both sides compared (nothing recorded, nothing published), or
+   one side alone (`source`, `store`) ]
+[?def reconcile-cmd impure ($side)
+  [todo about=reconcile-cmd why="the operator's reconciliation, now: both sides compared (nothing recorded, nothing published), or one side alone (`source`, `store`)" like=db-cdc]]
+
+[; THE LOG STARTED (the operator, before the cut-over): reconcile first — the log's baseline is not
+   published, so it may only be taken while the warehouse equals the source — then each source's
+   log-based verb opened (the kit installs sqlite's change table and its triggers, postgres's
+   publication and replication slot; on mysql it reads back the server's binary-log settings) and read once: its BASELINE, every row the table holds,
+   recorded on the source's delta stream as the log's starting position. Every write after it is
+   in the log, whichever capture the cycles still read. ]
+[?def log-start-cmd impure ()
+  [todo about=log-start-cmd why="THE LOG STARTED (the operator, before the cut-over): reconcile first — the log's baseline is not published, so it may only be taken while the warehouse equals the source — then each source's log-based verb opened (the kit installs sqlite..." like=db-cdc]]
+
+[; THE CUT-OVER (the operator): from the next cycle on, each source is captured from its log, past the
+   position its baseline took — so every write since `log-start` reaches the warehouse, the ones
+   the polled capture missed included. Refused before the log is started. ]
+[?def cutover-cmd impure ()
+  [todo about=cutover-cmd why="THE CUT-OVER (the operator): from the next cycle on, each source is captured from its log, past the position its baseline took — so every write since `log-start` reaches the warehouse, the ones the polled capture missed included." like=db-cdc]]
+
+[; the operator puts back every dead-letter still waiting (fabric.md §9.2) ]
+[?def redrive-cmd impure ()
+  [todo about=redrive-cmd why="the operator puts back every dead-letter still waiting (fabric.md §9.2)" like=db-cdc]]
+
+[; the sinks pumped once, into $MAIL_URL or, with none, the in-process SMTP test server ]
+[?def sink-at ($s $url)
+  [todo about=sink-at why="the sinks pumped once, into $MAIL_URL or, with none, the in-process SMTP test server" like=db-cdc]]
+
+[?def mail-cmd impure ()
+  [todo about=mail-cmd why="what `mail-cmd` answers in the reference app" like=db-cdc]]
+
+[?def report-cmd impure ()
+  [todo about=report-cmd why="what `report-cmd` answers in the reference app" like=db-cdc]]
+
+[; one warehouse row, with the source change it names: what an auditor asks of a number ]
+[?def why-cmd impure ($key)
+  [todo about=why-cmd why="one warehouse row, with the source change it names: what an auditor asks of a number" like=db-cdc]]
+
+[; ---- the stream's schema (fabric.md §9.3, cx-home/cx-platform-reference#19) -------------------------- ]
+
+[; ADOPT a new version of the change schema: NEW declared on `cdc/changes` — derivable from the head,
+   it lands as the next version with its derived claim; refused, it lands only under CLAIM (a file
+   holding an authored [schema-lineage] of exactly this pair), else the answer names each missing
+   rule and nothing is written. Landed: NEW becomes schemas/change.cxs, both pipelines' out= move to
+   its address and nothing else in them does, and the job's pins follow the pipelines' new
+   addresses (flow.md §4.27). ]
+[; the authored claim a file holds: its one [schema-lineage] (a file of one element parses to that
+   element itself) ]
+[?def claim-of impure ($path)
+  [todo about=claim-of why="the authored claim a file holds: its one schema-lineage (a file of one element parses to that element itself)" like=db-cdc]]
+
+[?def adopt-cmd impure ($new-path $claim-path)
+  [todo about=adopt-cmd why="what `adopt-cmd` answers in the reference app" like=db-cdc]]
+
+[; THE STREAM as declared: each version, its relation and its claim's rules; then every entry read
+   back twice — raw (by the version it was published under) and through the chain (at the head) ]
+[?def stream-cmd impure ()
+  [todo about=stream-cmd why="THE STREAM as declared: each version, its relation and its claim's rules; then every entry read back twice — raw (by the version it was published under) and through the chain (at the head)" like=db-cdc]]
+
+[?def main impure ()
+  [todo about=main why="what `main` answers in the reference app" like=db-cdc]]
+
+[$main]

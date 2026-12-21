@@ -1,0 +1,1345 @@
+# scripts/gen_site/report_card.cx — the report card: every head-to-head match cx
+# is measured in, as data, and the site page generated from it (cx-private#2030).
+#
+# The data is ONE file, docs-src/site/report-card.cxd: one [match] per bar under
+# its [category] (language-interpreted, language-native, platform, own-bound),
+# one [measure] per measurement under its match. Its own [doc] block states the
+# fields and the word rules; the file is the authority for every performance
+# and memory bar, the issue named in each evidence= holds the numbers. This
+# generator renders it to docs/report-card.html (tracked, as the landing page
+# is), which the site assembly serves at the root as report-card.html: the
+# summary first — per category the matches and the rows by word (ahead,
+# parity, behind, error, not measured; each counted separately), the whole-card
+# totals, the rows furthest behind — then every category's rows, each match
+# with its measures.
+#
+# Run (from the repository root):
+#   cx --allow-read --allow-write scripts/gen_site/report_card.cx
+#        write docs/report-card.html from the data (`make report-card`)
+#   cx --allow-read --allow-write scripts/gen_site/report_card.cx --check
+#        the data parses whole; every category is one of the four; every match
+#        has an id (unique), a word from the five (WORDS, operator decision
+#        CARD-WORDS-1), lfl yes/no/n/a, and an evidence pointer (an issue
+#        reference or a measurement cell); every measure has a row and a word
+#        from the five; an error row names its failed run; a row reading ahead,
+#        parity or behind under a TOL-1 margin agrees with its ratio; a match
+#        reads the word its rows read; and the committed page is byte-identical
+#        to a fresh render (`make report-card-check`, which `make docs-check`
+#        runs). Exit 0 when all hold, 1 naming each refusal.
+#        The page's as-of stamp and the measures' number form are the
+#        generator's (cx-private#2064): write mode stamps the page with the
+#        time it last changed and writes every measure number grouped into the
+#        data; --check refuses an as-of typed into the data and an ungrouped
+#        number. Write mode needs --allow-subprocess (the clock's ET reading).
+#   cx --allow-read --allow-write scripts/gen_site/report_card.cx scores
+#        print the scores (CARD-SCORE-1) as plain text — the same def the
+#        page's top table renders (`make report-card-scores`); writes nothing.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/math'    as=math]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib './scripts/gen_site/theme_chrome.cx' as=theme]
+
+[?const SRC "docs-src/site/report-card.cxd"]
+[?const OUT "docs/report-card.html"]
+[?const CATS ("language-interpreted", "language-native", "platform", "own-bound")]
+# WORDS (operator decision CARD-WORDS-1, 11-20): every match and every row
+# reads one of five words. ahead: better than the reference beyond the
+# tolerance; parity: within it (TOL-1: time 2 %, memory 5 %; for an own bound,
+# at its bound); behind: measured, the bar not yet reached; an ahead and a
+# behind chip give the multiplier only, always above 1 (CARD-WORDS-3 (a)); error: ONLY a run that did not finish or gave a
+# wrong answer (the row names it in failed-run=); not-measured: no reading the
+# card can count yet. A superseded reading carries superseded=yes beside its
+# word (a structural mark, not a word): it collapses under 'earlier readings'
+# and enters no count.
+[?const WORDS ("ahead", "parity", "behind", "error", "not-measured")]
+[?const STATUSES WORDS]
+[?const VERDICTS WORDS]
+# GRADED: the words the card counts as a reading (everything but not-measured);
+# MEASURED: the three that compare a number with the bar. A MEASURED row
+# carries its provenance (PROV, on the row or inherited from its match) or the
+# build is refused naming the row (cx-private#2056): anyone can re-run it.
+[?const GRADED ("ahead", "parity", "behind", "error")]
+[?const MEASURED ("ahead", "parity", "behind")]
+[?const UNGRADED ("not-measured")]
+[?const PROV ("cx-sha", "kit", "box", "command", "ref-version", "runs")]
+# any odd count's middle, 3 to 99 (RULED: RUNS-2033; cx-private#2114: cx-platform-store#107 reads the middle of 49 runs)
+[?const RUNS ("3 middle", "5 middle", "7 middle", "9 middle", "11 middle", "13 middle", "15 middle", "17 middle", "19 middle", "21 middle", "23 middle", "25 middle", "27 middle", "29 middle", "31 middle", "33 middle", "35 middle", "37 middle", "39 middle", "41 middle", "43 middle", "45 middle", "47 middle", "49 middle", "51 middle", "53 middle", "55 middle", "57 middle", "59 middle", "61 middle", "63 middle", "65 middle", "67 middle", "69 middle", "71 middle", "73 middle", "75 middle", "77 middle", "79 middle", "81 middle", "83 middle", "85 middle", "87 middle", "89 middle", "91 middle", "93 middle", "95 middle", "97 middle", "99 middle")]
+# one-run (RULED: RUNS-2033, operator 14:33 ET 11-21): a row whose single run takes more
+# than 10 hours, stated as run-hours= on the row or its match, is accepted with runs="1"
+# and the card prints '1 run' beside its value; every other row keeps an odd count's middle.
+[?const ONE-RUN-HOURS 10.0e0]
+[?def one-run scope=public ($m $x)
+  [?let [= $h [$pfield $m $x "run-hours"]]
+    [?if [and [= [$pfield $m $x "runs"] "1"] [!= $h ""]] [then [> [cast $h :float] ONE-RUN-HOURS]] [else false]]]]
+[?const DEBT "cx-private#2056"]
+# PENDING: the old grace marker (11-17). A row graded before the provenance
+# rule whose record was never filled keeps provenance=pending and its numbers,
+# and shows the word its recorded ratio reads (ahead, parity or behind, TOL-1),
+# marked "provenance pending"; with no reading to take a word from it stays
+# not-measured (operator CARD-PENDING (b), 11-20).
+[?const PENDING "pending"]
+# FAILED-RUN: an error row names the run that did not finish or gave a wrong
+# answer in failed-run=, and the text says which (one of these phrases).
+[?const FAILED-RUN ("killed", "did not finish", "wrong answer", "crash", "signal", "exit code", "timed out", "mismatch")]
+[?const LFL ("yes", "no", "n/a")]
+
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+
+[?def esc scope=public ($s)
+  [$strings:replace [$strings:replace [$strings:replace [$strings:replace [$string $s] "&" "&amp;"] "<" "&lt;"] ">" "&gt;"] "\"" "&quot;"]]
+
+[?def field scope=public ($e $k $d)
+  [?let [= $hits [?for [in $a [$attrs $e]] [where [= [$string $a@name] $k]] [yield [$string $a]]]]
+    [?if [$empty $hits] [then $d] [else [$first $hits]]]]]
+
+[?def kids scope=public ($e $tag)
+  [?to-array [?for [in $k $e/*] [where [= [?else [$name $k] ""] $tag]] [yield $k]]]]
+
+[?def member scope=public ($x $xs) [not [$empty [?for [in $y $xs] [where [= $y $x]] [yield $y]]]]]
+
+[?def tally scope=public ($xs $v) [$count [?for [in $x $xs] [where [= $x $v]] [yield $x]]]]
+
+# ── the data ────────────────────────────────────────────────────────────────
+[?def card scope=public impure ($src) [$cx:parse [$io:read-file $src]]]
+
+# arg: the value after flag $k in argv, else $d (the selftest renders
+# synthetic data with --data FILE --out FILE).
+[?def arg scope=public ($argv $k $d)
+  [?let [= $is [?to-array [?for [in $i [$range 1 [- [$count $argv] 1]]] [where [= [$nth $argv $i] $k]] [yield [+ $i 1]]]]]
+    [?if [$empty $is] [then $d] [else [$nth $argv [$first $is]]]]]]
+
+# categories: the four graded categories (CATS). The tracked-history category
+# (owner D4, 11-17) sits outside them: its matches stay on the card for the
+# record, render after the graded categories and enter no count — no summary
+# box, no furthest or shines row, no provenance refusal. Its matches read
+# not-measured.
+[?const HISTORY "tracked-history"]
+[?def categories scope=public ($doc) [?to-array [?for [in $c $doc//category] [where [!= [$field $c "id" ""] HISTORY]] [yield $c]]]]
+[?def history-cats scope=public ($doc) [?to-array [?for [in $c $doc//category] [where [= [$field $c "id" ""] HISTORY]] [yield $c]]]]
+
+# retired (RULED: CDM-91, operator 17:18 ET 11-21): a match whose bar a ruling ruled out carries
+# retired=<ruling id> (the ledger's shape: 2-6 capital letters, a dash, digits) and retired-note=
+# (why). It is out of the graded set: matches-of leaves it out, so it enters no summary box,
+# score, furthest, shines or levers list and no grading check; it prints in 'Retired comparisons'
+# with its ruling and note. close-check cites it for no issue.
+[?def is-retired scope=public ($m) [!= [$strings:trim [$field $m "retired" ""]] ""]]
+[?def all-matches-of scope=public ($c) [$kids $c "match"]]
+[?def matches-of scope=public ($c) [?to-array [?for [in $m [$all-matches-of $c]] [where [not [$is-retired $m]]] [yield $m]]]]
+[?def retired-of scope=public ($doc) [?to-array [?for [in $c $doc//category] [in $m [$all-matches-of $c]] [where [$is-retired $m]] [yield {cat: [$field $c "id" ""], m: $m}]]]]
+# strip-all: $s with every one of $cs removed (a string made only of $cs strips to "").
+[?def strip-all scope=public ($s $cs) [?reduce $cs [using [?fn ($a $c) [$strings:replace $a $c ""]]] [init $s]]]
+[?const UPPER ("A", "B", "C", "D", "E", "F", "G", "H", "I", "J", "K", "L", "M", "N", "O", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z")]
+[?const DIGITS ("0", "1", "2", "3", "4", "5", "6", "7", "8", "9")]
+[?def ruling-id-ok scope=public ($s)
+  [?let [= $p [$strings:split $s "-"]]
+    [and [= [$count $p] 2]
+         [>= [$strings:length [$nth $p 1]] 2] [<= [$strings:length [$nth $p 1]] 6] [= [$strip-all [$nth $p 1] UPPER] ""]
+         [>= [$strings:length [$nth $p 2]] 1] [= [$strip-all [$nth $p 2] DIGITS] ""]]]]
+[?def retired-refusals scope=public ($doc)
+  [?to-array [?for [in $r [$retired-of $doc]] [= $id [$field $r.m "id" ""]] [= $rid [$strings:trim [$field $r.m "retired" ""]]]
+    [in $why ([?if [$ruling-id-ok $rid] [then ""]
+                [else [$concat "match '" $id "' has retired='" $rid "', not a ruling id (2-6 capital letters, a dash, digits; RULED: CDM-91)"]]],
+              [?if [= [$strings:trim [$field $r.m "retired-note" ""]] ""]
+                [then [$concat "match '" $id "' is retired with no retired-note= (why the comparison is retired; RULED: CDM-91)"]] [else ""]])]
+    [where [!= $why ""]] [yield $why]]]]
+
+# own-bound roles (cx-private#2056 class B/C, dispatcher CARD-NATIVE-GATE-1
+# 11-21): every own-bound match names role=guard (a standing bound cx is held
+# to, graded on a current read: parity at the bound, ahead inside it, behind
+# past it) or role=diagnostic (one change read once — a before/after, a
+# re-pin, a harness's own time); a diagnostic stays on the card, in its own
+# block, and enters no count (no summary box, no furthest or shines row).
+[?const ROLES ("guard", "diagnostic")]
+[?def is-diag scope=public ($m) [= [$field $m "role" ""] "diagnostic"]]
+[?def counted-of scope=public ($c) [?to-array [?for [in $m [$matches-of $c]] [where [not [$is-diag $m]]] [yield $m]]]]
+
+[?def measures-of scope=public ($m) [$kids $m "measure"]]
+
+# superseded=yes: a reading (or a match) a later one replaced.
+[?def is-sup scope=public ($e) [= [$field $e "superseded" ""] "yes"]]
+
+# live: every measure not superseded; graded: the live measures with a reading
+# the card counts; ungraded: the live measures that read not-measured.
+[?def live-of scope=public ($m) [?to-array [?for [in $x [$measures-of $m]] [where [not [$is-sup $x]]] [yield $x]]]]
+
+[?def graded-of scope=public ($m) [?to-array [?for [in $x [$live-of $m]] [where [$member [$field $x "verdict" ""] GRADED]] [yield $x]]]]
+
+[?def ungraded-of scope=public ($m) [?to-array [?for [in $x [$live-of $m]] [where [$member [$field $x "verdict" ""] UNGRADED]] [yield $x]]]]
+
+[?def superseded-of scope=public ($m) [?to-array [?for [in $x [$measures-of $m]] [where [$is-sup $x]] [yield $x]]]]
+
+[?def is-pending scope=public ($x) [= [$field $x "provenance" ""] PENDING]]
+
+# pfield: a provenance field of a measure, the row's own or else its match's.
+[?def pfield scope=public ($m $x $k)
+  [?let [= $v [$strings:trim [$field $x $k ""]]] [?if [= $v ""] [then [$strings:trim [$field $m $k ""]]] [else $v]]]]
+
+# the three blocks of a category: graded (a match with a graded row), ungraded
+# (a match with none, not superseded), earlier (a superseded match).
+[?def is-superseded scope=public ($m) [$is-sup $m]]
+
+[?def graded-matches scope=public ($ms)
+  [?to-array [?for [in $m $ms] [where [not [$is-superseded $m]]] [where [not [$empty [$graded-of $m]]]] [yield $m]]]]
+
+[?def ungraded-matches scope=public ($ms)
+  [?to-array [?for [in $m $ms] [where [not [$is-superseded $m]]] [where [$empty [$graded-of $m]]] [yield $m]]]]
+
+[?def earlier-matches scope=public ($ms) [?to-array [?for [in $m $ms] [where [$is-superseded $m]] [yield $m]]]]
+
+# derived: the word a match reads from its rows (a superseded match: all its
+# rows; else its live rows) — error over behind over parity over ahead; a
+# match with none of the four reads not-measured.
+[?def derived scope=public ($m)
+  [?let [= $ws [?to-array [?for [in $x [?if [$is-superseded $m] [then [$measures-of $m]] [else [$live-of $m]]]] [yield [$field $x "verdict" ""]]]]]
+    [?if [$member "error" $ws] [then "error"]
+      [else [?if [$member "behind" $ws] [then "behind"]
+        [else [?if [$member "parity" $ws] [then "parity"]
+          [else [?if [$member "ahead" $ws] [then "ahead"] [else "not-measured"]]]]]]]]]]
+
+# prov-refusals: (a) a measured row (ahead, parity, behind) with a provenance
+# field missing (a provenance=pending row is exempt: it shows the word its
+# ratio reads, marked provenance pending), or runs not an odd count's middle;
+# (b) in language-interpreted, a row whose command does not set CX_NATIVE=0
+# (the compiler on), whatever its word.
+[?def prov-refusals scope=public ($cats)
+  [?to-array [?for [in $c $cats] [= $cid [$field $c "id" ""]] [in $m [$matches-of $c]] [in $x [$measures-of $m]]
+               [= $v [$field $x "verdict" ""]] [= $g [and [$member $v MEASURED] [not [$is-pending $x]]]]
+               [= $who [$concat "measure '" [$field $x "row" ""] "' of '" [$field $m "id" ""] "'"]]
+               [= $need [?to-array [?for [in $k PROV] [where [not [and [= $k "ref-version"] [= $cid "own-bound"]]]]
+                                     [where [= [$pfield $m $x $k] ""]] [yield $k]]]]
+               [= $runs [$pfield $m $x "runs"]]
+               [= $cmd [$pfield $m $x "command"]]
+               [= $pv [$field $x "provenance" ""]]
+               [in $why ([?if [and $g [not [$empty $need]]]
+                           [then [$concat $who " reads " $v " with no provenance: missing " [$strings:join $need ", "]
+                                          " — add the fields or mark it verdict=not-measured why=\"no provenance\" (" DEBT ")"]] [else ""]],
+                         [?if [and $g [!= $runs ""] [not [$member $runs RUNS]] [not [$one-run $m $x]]]
+                           [then [$concat $who " has runs='" $runs "', not '3 middle' (an odd count of rounds, the middle one)"]] [else ""]],
+                         [?if [and [!= $pv ""] [!= $pv PENDING]]
+                           [then [$concat $who " has provenance='" $pv "'; the field takes 'pending' only (" DEBT ")"]] [else ""]],
+                         [?if [and [= $cid "language-interpreted"] [!= $cmd ""] [not [$strings:contains $cmd "CX_NATIVE=0"]]]
+                           [then [$concat $who " ran with the compiler on (its command does not set CX_NATIVE=0); a language-interpreted match takes compiler-off rows only"]] [else ""]])]
+               [where [!= $why ""]] [yield $why]]]]
+
+# apples-refusals (DIRECTIVE ONE-INSTRUMENT, dispatcher 10:38 ET 11-26, cx-private#2056):
+# a measured row (ahead, parity, behind; provenance pending exempt) names its arm
+# (arm=native | interpreted) and whether its comparison is like for like
+# (apples=yes | no:<what differs> | unknown), on the row or inherited from its
+# match; a value outside those is refused wherever it is written.
+[?const ARMS ("native", "interpreted")]
+[?def apples-ok scope=public ($a) [or [= $a "yes"] [= $a "unknown"] [and [$strings:starts-with $a "no:"] [> [$strings:length [$strings:trim [$strings:replace $a "no:" ""]]] 0]]]]
+[?def apples-refusals scope=public ($cats)
+  [?to-array [?for [in $c $cats] [in $m [$matches-of $c]] [in $x [$measures-of $m]]
+               [= $g [and [$member [$field $x "verdict" ""] MEASURED] [not [$is-pending $x]]]]
+               [= $who [$concat "measure '" [$field $x "row" ""] "' of '" [$field $m "id" ""] "'"]]
+               [= $arm [$pfield $m $x "arm"]] [= $ap [$pfield $m $x "apples"]]
+               [= $need [?to-array [?for [in $k ("arm", "apples")] [where [= [$pfield $m $x $k] ""]] [yield [$concat $k "="]]]]]
+               [in $why ([?if [and $g [not [$empty $need]]]
+                           [then [$concat $who " is a graded reading with no " [$strings:join $need " and "]
+                                          " (arm=native|interpreted; apples=yes|no:<what differs>|unknown), on the row or its match (ONE-INSTRUMENT)"]] [else ""]],
+                         [?if [and [!= $arm ""] [not [$member $arm ARMS]]]
+                           [then [$concat $who " has arm='" $arm "', not native or interpreted"]] [else ""]],
+                         [?if [and [!= $ap ""] [not [$apples-ok $ap]]]
+                           [then [$concat $who " has apples='" $ap "', not yes, unknown or no:<what differs>"]] [else ""]])]
+               [where [!= $why ""]] [yield $why]]]]
+
+# status-refusals: a match whose word is not the word its rows read.
+[?def status-refusals scope=public ($cats)
+  [?to-array [?for [in $c $cats] [in $m [$matches-of $c]] [= $st [$field $m "status" ""]] [= $id [$field $m "id" ""]]
+               [= $d [$derived $m]] [where [$member $st STATUSES]] [where [!= $st $d]]
+               [yield [$concat "match '" $id "' reads " $st " but its rows read " $d " (error, then behind, then parity, then ahead; none of them: not-measured)"]]]]]
+
+# bar-rule (operator decision 11-19, cx-private#2056): a match marked
+# bar-rule=parity holds every row to parity or better within its tolerance —
+# word-refusals checks every row under TOL-1 already; a bar-rule other than
+# parity is refused.
+[?const BAR-RULES ("parity")]
+[?def parity-refusals scope=public ($cats)
+  [?to-array [?for [in $c $cats] [in $m [$matches-of $c]] [= $br [$field $m "bar-rule" ""]] [where [!= $br ""]]
+               [where [not [$member $br BAR-RULES]]]
+               [yield [$concat "match '" [$field $m "id" ""] "' has bar-rule '" $br "', not one of " [$strings:join BAR-RULES ", "]]]]]]
+
+# tol-word: the word a row's ratio reads under TOL-1 (its margin 2 % or 5 %):
+# ahead beyond the tolerance, parity within it, behind short of it; '' when
+# the row has no ratio or no TOL-1 margin.
+[?def tol-word scope=public ($x)
+  [?let [= $a [$adv $x]] [= $mg [$margin-of $x]]
+    [?if [or [<= $a 0] [<= $mg 0]] [then ""]
+      [else [?if [> $a [+ 1.0e0 $mg]] [then "ahead"]
+              [else [?if [>= $a [/ 1.0e0 [+ 1.0e0 $mg]]] [then "parity"] [else "behind"]]]]]]]]
+
+# word-refusals (CARD-WORDS-1): (c) a row reading ahead, parity or behind
+# under a TOL-1 margin (2 %, 5 %) whose recorded ratio reads another word, or
+# that records no ratio; a behind row with no ratio (its chip prints it);
+# (b) an error row that names no run that did not finish or gave a wrong
+# answer (failed-run= with one of FAILED-RUN).
+[?def word-refusals scope=public ($cats)
+  [?to-array [?for [in $c $cats] [in $m [$matches-of $c]] [in $x [$measures-of $m]]
+               [= $v [$field $x "verdict" ""]] [= $tw [$tol-word $x]] [= $mg [$margin-of $x]]
+               [= $who [$concat "measure '" [$field $x "row" ""] "' of '" [$field $m "id" ""] "'"]]
+               [= $fr [$field $x "failed-run" ""]]
+               [in $why ([?if [and [$member $v MEASURED] [> $mg 0] [= $tw ""]]
+                           [then [$concat $who " reads " $v " under a " [$field $x "margin" ""] " tolerance with no ratio to read it from"]] [else ""]],
+                         [?if [and [$member $v MEASURED] [!= $tw ""] [!= $tw $v]]
+                           [then [$concat $who " reads " $v " but its ratio " [$field $x "ratio" ""] " under the " [$field $x "margin" ""] " tolerance (TOL-1) reads " $tw]] [else ""]],
+                         [?if [and [= $v "behind"] [<= [$adv $x] 0]]
+                           [then [$concat $who " reads behind with no ratio (the chip gives the measured ratio against the bar)"]] [else ""]],
+                         [?if [and [= $v "error"] [$empty [?for [in $p FAILED-RUN] [where [$strings:contains $fr $p]] [yield $p]]]]
+                           [then [$concat $who " reads error but names no run that did not finish or gave a wrong answer (failed-run= with one of: " [$strings:join FAILED-RUN ", "] ")"]] [else ""]],
+                         [?if [and [$is-pending $x] [!= $tw ""] [!= $v "error"] [!= $tw $v]]
+                           [then [$concat $who " has provenance=pending and its recorded ratio " [$field $x "ratio" ""] " reads " $tw " under the " [$field $x "margin" ""] " tolerance (TOL-1), but the row reads " $v "; a pending row shows the word its ratio reads, marked provenance pending"]] [else ""]],
+                         [?if [and [!= $fr ""] [!= $v "error"]]
+                           [then [$concat $who " names a failed run but reads " $v "; a run that did not finish or gave a wrong answer reads error"]] [else ""]])]
+               [where [!= $why ""]] [yield $why]]]]
+
+# role-refusals: an own-bound match with no role, or a role outside ROLES; a
+# role on a match outside own-bound.
+[?def role-refusals scope=public ($cats)
+  [?to-array [?for [in $c $cats] [= $cid [$field $c "id" ""]] [in $m [$matches-of $c]] [= $r [$field $m "role" ""]]
+               [= $who [$concat "match '" [$field $m "id" ""] "'"]]
+               [in $why ([?if [and [= $cid "own-bound"] [not [$member $r ROLES]]]
+                           [then [$concat $who " in own-bound has role '" $r "'; an own-bound match is role=guard or diagnostic (a guard grades on a current read, a diagnostic enters no count)"]] [else ""]],
+                         [?if [and [!= $cid "own-bound"] [!= $r ""]]
+                           [then [$concat $who " in " $cid " has role '" $r "'; only an own-bound match takes a role"]] [else ""]])]
+               [where [!= $why ""]] [yield $why]]]]
+
+# gate-refusals (CARD-NATIVE-GATE-1, dispatcher 11-21: the native path is
+# complete, cx-private#2046 closed 11-20): a live row in any category that
+# carries its full provenance and a TOL-1 ratio reads the word its ratio
+# gives; reading not-measured needs a why= saying what keeps it out.
+[?def gate-refusals scope=public ($cats)
+  [?to-array [?for [in $c $cats] [= $cid [$field $c "id" ""]] [in $m [$matches-of $c]] [in $x [$live-of $m]]
+               [where [= [$field $x "verdict" ""] "not-measured"]] [where [= [$field $x "why" ""] ""]] [where [not [$is-pending $x]]]
+               [= $tw [$tol-word $x]] [where [!= $tw ""]]
+               [where [$empty [?for [in $k PROV] [where [not [and [= $k "ref-version"] [= $cid "own-bound"]]]] [where [= [$pfield $m $x $k] ""]] [yield $k]]]]
+               [yield [$concat "measure '" [$field $x "row" ""] "' of '" [$field $m "id" ""] "' reads not-measured with its full provenance and a ratio "
+                               [$field $x "ratio" ""] " that reads " $tw " under the " [$field $x "margin" ""] " tolerance (TOL-1): it reads behind/parity/ahead as its ratio gives, or names why= (CARD-NATIVE-GATE-1: the native path is complete)"]]]]]
+
+# ── grades (DIRECTIVE ONE-INSTRUMENT, dispatcher 10:38 ET 11-26; operator GRADE-B-1/2/3, 11-26) ──
+# Computed here from each live row, never typed into the data (a typed grade= is refused):
+#   A               the bar as written: the row reads ahead or parity;
+#   B               behind by at most 1.15x (GRADE-B-1 B1; a match's b-ratio= states another allowance,
+#                   GRADE-B-1 B3: #2040's own scaling) AND a backlog= issue carrying the A bar, on the row or match;
+#   open            behind, not B (no backlog= yet, or past the allowance and under 1.3x);
+#   soundness-class behind by 1.3x or more (GRADE-B-2: an apples line and a fix before more optimisation);
+#   not-measured    no reading the card can count yet;
+#   defect          an error row: a run that did not finish or gave a wrong answer (never at any grade).
+# A row whose arm or box is not the match's bar-arm= / bar-box= reads 'not a bar reading' and is never graded.
+# A match's grade is its worst live row's (defect, soundness-class, open, not-measured, B, A).
+[?const GRADES ("A", "B", "open", "soundness-class", "not-measured", "defect")]
+[?const GRADE-SEV ("defect", "soundness-class", "open", "not-measured", "B", "A")]
+[?const NOBAR "not a bar reading"]
+[?const B1-RATIO 1.15e0]
+[?const SOUND-RATIO 1.3e0]
+[?const GRADE-RULE "The grades (operator GRADE-B-1/2/3, 11-26), computed from each current row: A = the bar as written (ahead or parity); B = behind by at most 1.15× on that row (a match may state another allowance) with a Backlog issue that carries the A bar; open = behind, not B; soundness-class = behind by 1.3× or more (an apples-to-apples check and a fix come before more optimisation); not measured = no reading yet; defect = a run that did not finish or gave a wrong answer. A row read on another arm or box than its bar's is shown as not a bar reading and never graded. A match takes its worst row's grade. Diagnostics and superseded readings enter no grade."]
+
+[?def off-bar scope=public ($m $x)
+  [?let [= $ba [$strings:trim [$field $m "bar-arm" ""]]] [= $bb [$strings:trim [$field $m "bar-box" ""]]]
+    [or [and [!= $ba ""] [!= [$pfield $m $x "arm"] $ba]]
+        [and [!= $bb ""] [not [$strings:contains [$pfield $m $x "box"] $bb]]]]]]
+
+[?def behind-by scope=public ($x) [?let [= $a [$adv $x]] [?if [<= $a 0] [then 0.0e0] [else [/ 1.0e0 $a]]]]]
+
+[?def b-bound scope=public ($m $x)
+  [?let [= $b [$pfield $m $x "b-ratio"]] [?if [= $b ""] [then B1-RATIO] [else [cast $b :float]]]]]
+
+[?def row-grade scope=public ($m $x)
+  [?let [= $v [$field $x "verdict" ""]]
+    [?if [= $v "not-measured"] [then "not-measured"]
+      [else [?if [$off-bar $m $x] [then NOBAR]
+        [else [?if [= $v "error"] [then "defect"]
+          [else [?if [or [= $v "ahead"] [= $v "parity"]] [then "A"]
+            [else [?let [= $k [$behind-by $x]]
+                    [?if [>= $k SOUND-RATIO] [then "soundness-class"]
+                      [else [?if [and [> $k 0] [<= $k [$b-bound $m $x]] [!= [$pfield $m $x "backlog"] ""]] [then "B"] [else "open"]]]]]]]]]]]]]]]
+
+# gradable: a live row of a counted, current match.
+[?def gradable scope=public ($m $x) [and [not [$is-sup $x]] [not [$is-superseded $m]] [not [$is-diag $m]]]]
+
+[?def match-grade scope=public ($m)
+  [?let [= $gs [?to-array [?for [in $x [$live-of $m]] [yield [$row-grade $m $x]]]]]
+        [= $hit [?to-array [?for [in $g GRADE-SEV] [where [$member $g $gs]] [yield $g]]]]
+    [?if [$empty $gs] [then "not-measured"] [else [?if [$empty $hit] [then NOBAR] [else [$first $hit]]]]]]]
+
+# graded-set: the counted current matches of every category, as {m, g}.
+[?def graded-set scope=public ($doc)
+  [?to-array [?for [in $c [$categories $doc]] [in $m [$counted-of $c]] [where [not [$is-superseded $m]]] [yield {m: $m, g: [$match-grade $m]}]]]]
+
+[?def grade-counts scope=public ($doc)
+  [?let [= $set [$graded-set $doc]]
+        [= $mgs [?to-array [?for [in $e $set] [yield $e@g]]]]
+        [= $rgs [?to-array [?for [in $e $set] [in $x [$live-of $e@m]] [yield [$row-grade $e@m $x]]]]]
+    [?to-array [?for [in $g [?to-array [?for [in $l (GRADES, (NOBAR))] [in $y $l] [yield $y]]]] [yield ($g, [$tally $mgs $g], [$tally $rgs $g])]]]]]
+
+[?def grade-lines scope=public ($doc)
+  ([$concat "grades: " [$strings:join [?to-array [?for [in $k [$grade-counts $doc]]
+                                        [yield [$concat [$first $k] " " [$string [$nth $k 2]] " matches " [$string [$nth $k 3]] " rows"]]]] "; "]],
+   [?splice [?to-array [?for [in $e [$graded-set $doc]] [yield [$concat "match " [$field $e@m "id" ""] " " $e@g]]]]])]
+
+[?def grade-class scope=public ($g) [?if [= $g NOBAR] [then "none"] [else $g]]]
+[?def grade-chip scope=public ($g) [$concat "<span class=\"rc-grade rc-g-" [$grade-class $g] "\">" [$esc $g] "</span>"]]
+
+# backlog-url: 'repo#N' -> the issue link (cx-home); a link stays as written.
+[?def backlog-url scope=public ($b)
+  [?if [$strings:starts-with $b "http"] [then $b]
+    [else [?let [= $p [$strings:split $b "#"]] [$concat "https://github.com/cx-home/" [$first $p] "/issues/" [$last $p]]]]]]
+
+[?def row-key scope=public ($x)
+  [?let [= $r [$field $x "row" ""]] [= $i [?else [$strings:find $r " ("] -1]]
+    [?if [< $i 0] [then $r] [else [$strings:slice $r 1 [- $i 1]]]]]]
+
+# vector: a measured live row against the previous valid reading of the same row (its superseded
+# rows with the same label before any parenthesis and a ratio): better | worse | flat (within the
+# row's margin, else 2 %) | first.
+[?def vector scope=public ($m $x)
+  [?let [= $ps [?to-array [?for [in $y [$superseded-of $m]] [where [= [$row-key $y] [$row-key $x]]] [where [> [$adv $y] 0]] [yield $y]]]]
+    [?if [$empty $ps] [then "first reading"]
+      [else [?let [= $p [$last $ps]] [= $a1 [$adv $x]] [= $a0 [$adv $p]]
+                  [= $mg [$margin-of $x]] [= $tl [+ 1.0e0 [?if [> $mg 0] [then $mg] [else 0.02e0]]]]
+                  [= $w [?if [> $a1 [* $a0 $tl]] [then "better than"] [else [?if [< $a1 [/ $a0 $tl]] [then "worse than"] [else "flat against"]]]]]
+                  [= $pv [$field $p "verdict" ""]]
+                  [= $pt [?if [or [= $pv "ahead"] [= $pv "behind"]] [then [$concat $pv " " [$mult-text $p]]] [else [$word-text $pv]]]]
+              [$concat $w " the previous reading (" $pt ")"]]]]]]
+
+[?def grade-cell scope=public ($m $x)
+  [?if [not [$gradable $m $x]] [then ""]
+    [else [?let [= $g [$row-grade $m $x]] [= $b [$pfield $m $x "backlog"]]
+            [$concat " " [$grade-chip $g]
+                     [?if [and [= $g "B"] [!= $b ""]] [then [$concat " <a href=\"" [$esc [$backlog-url $b]] "\">backlog</a>"]] [else ""]]
+                     [?if [and [$member [$field $x "verdict" ""] MEASURED] [> [$adv $x] 0]]
+                       [then [$concat " <span class=\"rc-vec\">" [$esc [$vector $m $x]] "</span>"]] [else ""]]]]]]]
+
+[?def grade-block scope=public ($doc)
+  [$concat "<h2>The grades</h2><div class=\"rc-tw\"><table class=\"rc-worst rc-grades\"><thead><tr><th>grade</th><th>matches</th><th>rows</th></tr></thead><tbody>"
+           [$strings:join [?to-array [?for [in $k [$grade-counts $doc]]
+                            [yield [$concat "<tr><td>" [$grade-chip [$first $k]] "</td><td>" [$string [$nth $k 2]] "</td><td>" [$string [$nth $k 3]] "</td></tr>"]]]] "\n"]
+           "</tbody></table></div><p class=\"rc-note\">" [$esc GRADE-RULE] "</p>"]]
+
+# grade-refusals: a grade= typed into the data; a backlog= that names no issue.
+[?def backlog-ok scope=public ($b) [or [= $b ""] [$strings:contains $b "#"] [$strings:contains $b "/issues/"]]]
+[?def grade-refusals scope=public ($cats)
+  [?to-array [?for [in $c $cats] [in $m [$matches-of $c]]
+               [in $p (([$concat "match '" [$field $m "id" ""] "'"], $m),
+                      [?splice [?to-array [?for [in $x [$measures-of $m]] [yield ([$concat "measure '" [$field $x "row" ""] "' of '" [$field $m "id" ""] "'"], $x)]]]])]
+               [= $who [$first $p]] [= $e [$last $p]]
+               [in $why ([?if [!= [$field $e "grade" ""] ""]
+                           [then [$concat $who " has grade='" [$field $e "grade" ""] "' typed; the grade is computed by report_card.cx from the row (ONE-INSTRUMENT), never typed"]] [else ""]],
+                         [?if [$backlog-ok [$strings:trim [$field $e "backlog" ""]]] [then ""]
+                           [else [$concat $who " has backlog='" [$field $e "backlog" ""] "', which names no issue (repo#N or an issue link)"]]])]
+               [where [!= $why ""]] [yield $why]]]]
+
+# ── the headline (cx-private#2115) ──────────────────────────────────────────
+# Operator 23:4x ET 12-03: "there's no native to python compare. Don't need a lot
+# just a couple that shows how much native smokes python." A [headline] block
+# (outside every [category]) holds two or three [pair] rows: one program built
+# with cx build --native and run as CPython, same box, same run, arms
+# interleaved, at least five pairs; median time and peak for both, both sides'
+# answers checked equal. It is NOT a bar reading: it renders first on the page
+# under that label, enters no grade, score, summary or count, and changes no
+# issue's bar. Each row names (on the row or its headline) its run, box, build
+# sha, Python version and log; the multipliers are computed here, never typed.
+[?const HL-PROV ("run", "box", "cx-sha", "ref-version", "log")]
+[?const HL-OWN ("row", "kind", "cx-time", "py-time", "cx-peak", "py-peak", "pairs", "answers")]
+[?const HL-NOGRADE ("status", "verdict", "grade", "ratio", "bar", "margin", "superseded")]
+[?const HL-KINDS ("compute", "data")]
+[?const HL-RULE "A headline comparison, not a bar reading: each row is one program built with cx build --native and the same program run by CPython, on the same machine in the same run, the two arms interleaved, at least five pairs. Times are the medians of the pairs; peaks are the medians of the maximum resident set size of the same processes; both sides gave the same answer (their output checked equal). It enters no grade, score or count and changes no issue's bar; the graded comparisons follow (cx interpreted against Python, cx native against compiled peers)."]
+[?def headlines scope=public ($doc) [?to-array $doc//headline]]
+[?def hl-pairs scope=public ($h) [$kids $h "pair"]]
+[?def hl-num scope=public ($s) [?else [cast [$strings:replace [$first [$strings:split [$strings:trim $s] " "]] "," ""] :float] 0.0e0]]
+[?def hl-unit scope=public ($s) [$last [$strings:split [$strings:trim $s] " "]]]
+
+[?def headline-refusals scope=public ($doc)
+  [?let [= $hs [$headlines $doc]]
+        [= $per [?to-array [?for [in $h $hs] [in $x [$hl-pairs $h]]
+                  [= $who [$concat "headline row '" [$field $x "row" "?"] "'"]]
+                  [= $n [$strings:trim [$field $x "pairs" ""]]] [= $a [$strings:trim [$field $x "answers" ""]]]
+                  [= $k [$strings:trim [$field $x "kind" ""]]]
+                  [in $why ([?splice [?to-array [?for [in $f HL-PROV] [where [= [$pfield $h $x $f] ""]]
+                                                  [yield [$concat $who " has no " $f "= (on the row or its headline): each headline row names its run, box, build sha (cx-sha), Python version (ref-version) and log"]]]]],
+                            [?splice [?to-array [?for [in $f HL-OWN] [where [= [$strings:trim [$field $x $f ""]] ""]] [yield [$concat $who " has no " $f "="]]]]],
+                            [?splice [?to-array [?for [in $f HL-NOGRADE] [where [!= [$field $x $f ""] ""]]
+                                                  [yield [$concat $who " carries " $f "=; a headline comparison is not a bar reading and enters no grade"]]]]],
+                            [?if [and [!= $n ""] [< [?else [cast $n :int] 0] 5]] [then [$concat $who " has pairs=" $n "; a headline row is at least five interleaved pairs"]] [else ""]],
+                            [?if [and [!= $a ""] [!= $a "equal"]] [then [$concat $who " has answers='" $a "'; both sides give the same answer, checked (answers=equal)"]] [else ""]],
+                            [?if [and [!= $k ""] [not [$member $k HL-KINDS]]] [then [$concat $who " has kind='" $k "', not compute or data"]] [else ""]],
+                            [?if [!= [$hl-unit [$field $x "cx-time" ""]] [$hl-unit [$field $x "py-time" ""]]] [then [$concat $who ": cx-time and py-time are not in one unit"]] [else ""]],
+                            [?if [!= [$hl-unit [$field $x "cx-peak" ""]] [$hl-unit [$field $x "py-peak" ""]]] [then [$concat $who ": cx-peak and py-peak are not in one unit"]] [else ""]],
+                            [?if [$empty [?for [in $f ("cx-time", "py-time", "cx-peak", "py-peak")] [where [!= [$field $x $f ""] ""]] [where [<= [$hl-num [$field $x $f ""]] 0.0e0]] [yield $f]]] [then ""]
+                              [else [$concat $who ": a time or peak is not a positive number"]]])]
+                  [where [!= $why ""]] [yield $why]]]]
+        [= $whole [?to-array [?for [in $h $hs]
+                    [= $who [$concat "headline '" [$field $h "id" "?"] "'"]] [= $ps [$hl-pairs $h]]
+                    [= $ks [?to-array [?for [in $x $ps] [yield [$strings:trim [$field $x "kind" ""]]]]]]
+                    [in $why ([?if [or [< [$count $ps] 2] [> [$count $ps] 3]] [then [$concat $who " has " [$string [$count $ps]] " rows; it carries two or three"]] [else ""]],
+                              [?if [and [$member "compute" $ks] [$member "data" $ks]] [then ""] [else [$concat $who " needs one compute row and one data row (kind=compute, kind=data)"]]],
+                              [?splice [?to-array [?for [in $f HL-NOGRADE] [where [!= [$field $h $f ""] ""]]
+                                                    [yield [$concat $who " carries " $f "=; a headline comparison is not a bar reading and enters no grade"]]]]])]
+                    [where [!= $why ""]] [yield $why]]]]
+    [?to-array [?for [in $l ($per, $whole)] [in $y $l] [yield $y]]]]]
+
+# hl-x: py / cx as the page prints it — 'N× faster' (or 'lighter'), else 'N× slower' ('heavier').
+[?def hl-x scope=public ($cx $py $up $down)
+  [?let [= $r [/ [$hl-num $py] [$hl-num $cx]]]
+    [?if [>= $r 1.0e0] [then [$concat [$strings:replace [$mult $r] "x" "×"] " " $up]]
+      [else [$concat [$strings:replace [$mult [/ 1.0e0 $r]] "x" "×"] " " $down]]]]]
+
+[?def hl-row scope=public ($h $x)
+  [?let [= $cl [$pfield $h $x "command"]]
+    [$concat "<tr><td>" [$esc [$field $x "row" ""]] "</td><td>" [$esc [$field $x "kind" ""]] "</td>"
+             "<td class=\"rc-num\">" [$esc [$field $x "cx-time" ""]] "</td><td class=\"rc-num\">" [$esc [$field $x "py-time" ""]] "</td>"
+             "<td class=\"rc-num\"><b>" [$esc [$hl-x [$field $x "cx-time" ""] [$field $x "py-time" ""] "faster" "slower"]] "</b></td>"
+             "<td class=\"rc-num\">" [$esc [$field $x "cx-peak" ""]] "</td><td class=\"rc-num\">" [$esc [$field $x "py-peak" ""]] "</td>"
+             "<td class=\"rc-num\">" [$esc [$hl-x [$field $x "cx-peak" ""] [$field $x "py-peak" ""] "lighter" "heavier"]] "</td>"
+             "<td>" [$esc [$field $x "pairs" ""]] " pairs, answers " [$esc [$field $x "answers" ""]] "</td></tr>"
+             "<tr><td colspan=\"9\" class=\"rc-prov\">run " [$esc [$pfield $h $x "run"]] " · box " [$esc [$pfield $h $x "box"]]
+             " · build cx-private " [$esc [$pfield $h $x "cx-sha"]] [?if [= [$pfield $h $x "kit"] ""] [then ""] [else [$concat " (kit " [$esc [$pfield $h $x "kit"]] ")"]]]
+             " · " [$esc [$pfield $h $x "ref-version"]] " · log " [$esc [$pfield $h $x "log"]]
+             [?if [= $cl ""] [then ""] [else [$concat " · " [$esc $cl]]]] "</td></tr>"]]]
+
+# hl-gm: the geometric mean of cx / CPython over a headline's pairs for one
+# measure (cx-time / py-time, or cx-peak / py-peak); 0.0 with no readable pair.
+[?def hl-gm scope=public ($h $cf $pf)
+  [?let [= $qs [?to-array [?for [in $x [$hl-pairs $h]] [= $c [$hl-num [$field $x $cf ""]]] [= $p [$hl-num [$field $x $pf ""]]]
+                             [where [and [> $c 0.0e0] [> $p 0.0e0]]] [yield [/ $c $p]]]]]
+    [?if [$empty $qs] [then 0.0e0]
+      [else [$math:exp [/ [$math:sum [?to-array [?for [in $q $qs] [yield [$math:log $q]]]]] [* [$count $qs] 1.0e0]]]]]]]
+
+[?def hl-gx scope=public ($gm $up $down)
+  [?if [<= $gm 0.0e0] [then "not measured"]
+    [else [?if [<= $gm 1.0e0] [then [$concat [$strings:replace [$mult [/ 1.0e0 $gm]] "x" "×"] " " $up]]
+            [else [$concat [$strings:replace [$mult $gm] "x" "×"] " " $down]]]]]]
+
+# hl-means: the headline's two means, computed here from its pairs, never
+# typed (cx-private 2127 P9X), each with its own id — mean-native-py-time /
+# -memory (the second headline mean-native-py-2-time, and so on) — and
+# data-ratio, the mean of cx / CPython.
+[?def hl-mean-span scope=public ($id $gm $up $down)
+  [$concat "<b id=\"" [$esc $id] "\"" [$ratio-attr $gm] ">"
+           [$esc [$hl-gx $gm $up $down]] "</b>"]]
+
+[?def hl-means scope=public ($h $i)
+  [?let [= $hid [?if [= $i 1] [then "native-py"] [else [$concat "native-py-" [$string $i]]]]] [= $n [$count [$hl-pairs $h]]]
+    [$concat "<p class=\"rc-note\">The geometric mean over these " [$plural $n "program" "programs"] ": time "
+             [$hl-mean-span [$concat "mean-" $hid "-time"] [$hl-gm $h "cx-time" "py-time"] "faster" "slower"]
+             ", peak memory " [$hl-mean-span [$concat "mean-" $hid "-memory"] [$hl-gm $h "cx-peak" "py-peak"] "lighter" "heavier"]
+             ".</p>"]]]
+
+[?def headline-block scope=public ($doc)
+  [$strings:join [?to-array [?for [in $i [$range 1 [$count [$headlines $doc]]]] [= $h [$nth [$headlines $doc] $i]]
+    [yield [$concat "<section class=\"rc-headline\" id=\"" [$esc [$field $h "id" ""]] "\"><h2>Headline: cx native against Python — not a bar reading</h2>"
+                    "<p class=\"rc-note\">" [$esc HL-RULE] "</p>"
+                    "<div class=\"rc-tw\"><table class=\"rc-worst rc-hl\"><thead><tr><th>program</th><th>kind</th><th>cx native time</th><th>CPython time</th><th>cx native is</th><th>cx native peak</th><th>CPython peak</th><th>cx native is</th><th>pairs</th></tr></thead><tbody>"
+                    [$strings:join [?to-array [?for [in $x [$hl-pairs $h]] [yield [$hl-row $h $x]]]] "\n"]
+                    "</tbody></table></div>"
+                    [$hl-means $h $i]
+                    [?if [= [$field $h "note" ""] ""] [then ""] [else [$concat "<p class=\"rc-note\">" [$esc [$field $h "note" ""]] "</p>"]]]
+                    "</section>"]]]] "\n"]]
+
+# ── the check ───────────────────────────────────────────────────────────────
+[?def refusals scope=public ($doc)
+  [?let [= $cats [$categories $doc]]
+        [= $hist [$history-cats $doc]]
+        [= $ms [?to-array [?for [in $c $doc//category] [in $m [$matches-of $c]] [yield $m]]]]
+        [= $all-ids [?to-array [?for [in $c $doc//category] [in $m [$all-matches-of $c]] [yield [$field $m "id" ""]]]]]
+        [= $ids [?to-array [?for [in $m $ms] [yield [$field $m "id" ""]]]]]
+        [= $c-bad [?to-array [?for [in $c $cats] [where [not [$member [$field $c "id" ""] CATS]]]
+                    [yield [$concat "category id='" [$field $c "id" ""] "' is not one of " [$strings:join CATS ", "] " (or " HISTORY ")"]]]]]
+        [= $h-bad [?to-array [?for [in $c $hist] [in $m [$matches-of $c]] [where [!= [$field $m "status" ""] "not-measured"]]
+                    [yield [$concat "match '" [$field $m "id" ""] "' in " HISTORY " reads '" [$field $m "status" ""] "', not not-measured (history enters no count)"]]]]]
+        [= $g-bad [?to-array [?for [in $c $cats] [in $m [$matches-of $c]] [where [!= [$field $m "beside" ""] ""]]
+                    [where [$empty [?for [in $k $cats] [in $b [$matches-of $k]] [where [= [$field $b "id" ""] [$field $m "beside" ""]]] [yield $b]]]]
+                    [yield [$concat "match '" [$field $m "id" ""] "' is shown beside '" [$field $m "beside" ""] "', which is no graded match"]]]]]
+        [= $c-missing [?to-array [?for [in $k CATS] [where [$empty [?for [in $c $cats] [where [= [$field $c "id" ""] $k]] [yield $c]]]]
+                        [yield [$concat "category '" $k "' is missing"]]]]]
+        [= $m-bad [?to-array [?for [in $m $ms]
+                    [= $id [$field $m "id" ""]] [= $st [$field $m "status" ""]] [= $ev [$strings:trim [$field $m "evidence" ""]]]
+                    [= $sp [$field $m "superseded" ""]]
+                    [in $why ([?if [= $id ""] [then "a match has no id"] [else ""]],
+                              [?if [> [$tally $all-ids $id] 1] [then [$concat "match '" $id "' appears more than once"]] [else ""]],
+                              [?if [or [$member $id [?to-array [?for [in $e ([?splice [?to-array $doc//category]], [?splice [?to-array $doc//headline]])] [yield [$field $e "id" ""]]]]]
+                                       [$member $id ("retired", "rc-q")] [$strings:starts-with $id "mean-"]]
+                                [then [$concat "match '" $id "' has the id of another anchor on the page (a category, a headline, 'retired', 'rc-q' or a mean-*): each match id is its row's anchor"]] [else ""]],
+                              [?if [$member $st STATUSES] [then ""] [else [$concat "match '" $id "' has status '" $st "', not one of " [$strings:join STATUSES ", "]]]],
+                              [?if [or [= $sp ""] [= $sp "yes"]] [then ""] [else [$concat "match '" $id "' has superseded='" $sp "'; the mark takes 'yes' only"]]],
+                              [?if [$member [$field $m "lfl" ""] LFL] [then ""] [else [$concat "match '" $id "' has lfl '" [$field $m "lfl" ""] "', not yes, no or n/a"]]],
+                              [?if [= $ev ""] [then [$concat "match '" $id "' has no evidence (an issue reference or a measurement cell)"]] [else ""]],
+                              [?if [or [$strings:contains $ev "#"] [$strings:contains $ev "box-p-"] [$strings:contains $ev "issuecomment"]] [then ""]
+                                [else [?if [= $ev ""] [then ""] [else [$concat "match '" $id "' evidence '" $ev "' names no issue or cell"]]]]])]
+                    [where [!= $why ""]] [yield $why]]]]
+        [= $x-bad [?to-array [?for [in $m $ms] [in $x [$measures-of $m]]
+                    [= $v [$field $x "verdict" ""]] [= $sp [$field $x "superseded" ""]]
+                    [in $why ([?if [= [$field $x "row" ""] ""] [then [$concat "a measure of '" [$field $m "id" ""] "' has no row"]] [else ""]],
+                              [?if [$member $v VERDICTS] [then ""]
+                                [else [$concat "measure '" [$field $x "row" ""] "' of '" [$field $m "id" ""] "' has verdict '" $v "', not one of " [$strings:join VERDICTS ", "]]]],
+                              [?if [or [= $sp ""] [= $sp "yes"]] [then ""]
+                                [else [$concat "measure '" [$field $x "row" ""] "' of '" [$field $m "id" ""] "' has superseded='" $sp "'; the mark takes 'yes' only"]]],
+                              [?if [and [$is-superseded $m] [not [$is-sup $x]]]
+                                [then [$concat "measure '" [$field $x "row" ""] "' of '" [$field $m "id" ""] "' is live under a superseded match"]] [else ""]])]
+                    [where [!= $why ""]] [yield $why]]]]
+    [?to-array [?for [in $l ($c-bad, $c-missing, $h-bad, $g-bad, $m-bad, $x-bad, [$prov-refusals $cats], [$apples-refusals $cats], [$grade-refusals $cats], [$status-refusals $cats], [$parity-refusals $cats], [$word-refusals $cats], [$role-refusals $cats], [$gate-refusals $cats], [$lever-refusals $cats], [$retired-refusals $doc], [$headline-refusals $doc])] [in $y $l] [yield $y]]]]]
+
+# ── the page ────────────────────────────────────────────────────────────────
+# word-text: a word as the page prints it (not-measured -> 'not measured').
+[?def word-text scope=public ($w) [?if [= $w "not-measured"] [then "not measured"] [else $w]]]
+
+# chips: one chip per word, every word with its count (a zero shows).
+[?def chips scope=public ($xs $kinds)
+  [$strings:join [?to-array [?for [in $k $kinds]
+                   [yield [$concat "<span class=\"rc-chip rc-" $k "\">" [$word-text $k] " <b>" [$string [$tally $xs $k]] "</b></span>"]]]] ""]]
+
+[?def statuses-of scope=public ($ms) [?to-array [?for [in $m $ms] [yield [$field $m "status" ""]]]]]
+
+[?def verdicts-of scope=public ($ms) [?to-array [?for [in $m $ms] [in $x [$live-of $m]] [yield [$field $x "verdict" ""]]]]]
+
+[?def measure-count scope=public ($ms) [$count [?to-array [?for [in $m $ms] [in $x [$measures-of $m]] [yield $x]]]]]
+
+# plural: "1 row", "2 rows".
+[?def plural scope=public ($n $one $many) [$concat [$string $n] " " [?if [= $n 1] [then $one] [else $many]]]]
+
+# box: a category's summary — its matches by word and its rows by word, each
+# word counted separately; superseded matches and rows enter no count.
+[?def box scope=public ($label $ms)
+  [?let [= $lm [?to-array [?for [in $m $ms] [where [not [$is-superseded $m]]] [yield $m]]]]
+        [= $vs [$verdicts-of $lm]]
+    [$concat "<div class=\"rc-box\"><h3>" [$esc $label] "</h3><p><b>" [$esc [$plural [$count $lm] "match" "matches"]] ", "
+             [$esc [$plural [$count $vs] "row" "rows"]] "</b></p>"
+             "<p class=\"rc-lbl\">matches</p><p>" [$chips [$statuses-of $lm] WORDS]
+             "</p><p class=\"rc-lbl\">rows</p><p>" [$chips $vs WORDS] "</p></div>"]]]
+
+# cx ahead / cx behind (cx-private#2032): the page shows no raw ratio. Each
+# measure with a ratio fills exactly one of two columns with a positive
+# multiplier: 'cx ahead' = how many times better cx is than the reference,
+# 'cx behind' = how many times better the reference is than cx. For a
+# lower-is-better row (time, memory, a bound) ahead = reference / cx = 1 / ratio;
+# for a rate (a reference or cx value per second: higher is better) ahead =
+# cx / reference = ratio. A row whose multiplier is inside its margin (time
+# 2 %, memory 5 %) reads 'parity' in the ahead column. The data file keeps
+# the raw ratio (the check reads it); only this rendering changes.
+[?const AB-RULE "cx ahead: how many times better cx is than the reference (reference / cx for time and memory, cx / reference for a rate per second). cx behind: how many times better the reference is than cx (the inverse). Every row with a number fills exactly one of the two; a row within its margin (time 2 %, memory 5 %) reads parity. A row with no number on either side, or a cx of zero against a bound (allocates nothing), leaves both blank."]
+
+[?def is-rate scope=public ($x)
+  [or [$strings:contains [$field $x "ref" ""] "/s"] [$strings:contains [$field $x "cx" ""] "/s"]]]
+
+# adv: the ahead multiplier as a float (above 1 = cx ahead, below 1 = cx
+# behind by 1 / adv); 0.0 when the row has no usable ratio.
+[?def adv scope=public ($x)
+  [?let [= $rs [$field $x "ratio" ""]]
+    [?if [= $rs ""] [then 0.0e0]
+      [else [?let [= $r [cast $rs :float]]
+              [?if [<= $r 0] [then 0.0e0] [else [?if [$is-rate $x] [then $r] [else [/ 1.0e0 $r]]]]]]]]]]
+
+[?def margin-of scope=public ($x)
+  [?let [= $mg [$field $x "margin" ""]]
+    [?if [$strings:starts-with $mg "2 %"] [then 0.02e0] [else [?if [$strings:starts-with $mg "5 %"] [then 0.05e0] [else 0.0e0]]]]]]
+
+# fixed-point text of a positive multiplier with d decimals, then 'x'.
+[?def fixed scope=public ($v $d)
+  [?let [= $p [?if [= $d 2] [then 100] [else [?if [= $d 1] [then 10] [else 1]]]]]
+        [= $n [$math:round-half-even [* $v [* $p 1.0e0]]]]
+        [= $fr [$string [$mod $n $p]]]
+        [= $pad [?if [and [= $d 2] [< [$mod $n $p] 10]] [then [$concat "0" $fr]] [else $fr]]]
+    [?if [= $d 0] [then [$concat [$string $n] "x"]] [else [$concat [$string [$div $n $p]] "." $pad "x"]]]]]
+
+[?def mult scope=public ($v)
+  [?if [< $v 1.995e0] [then [$fixed $v 2]] [else [?if [< $v 99.95e0] [then [$fixed $v 1]] [else [$fixed $v 0]]]]]]
+
+# the two cells, as (ahead, behind) text.
+[?def ab-cells scope=public ($x)
+  [?let [= $a [$adv $x]] [= $m [$margin-of $x]]
+    [?if [<= $a 0] [then ("", "")]
+      [else [?if [and [<= $a [+ 1.0e0 $m]] [>= $a [/ 1.0e0 [+ 1.0e0 $m]]]] [then ("parity", "")]
+              [else [?if [> $a 1] [then ([$mult $a], "")] [else ("", [$mult [/ 1.0e0 $a]])]]]]]]]]
+
+[?def ab-tds scope=public ($x)
+  [?let [= $c [$ab-cells $x]]
+    [$concat "<td class=\"rc-num\">" [$esc [$first $c]] "</td><td class=\"rc-num\">" [$esc [$last $c]] "</td>"]]]
+
+# worst: the measures that read behind, with a ratio, furthest first.
+[?def worst scope=public ($cats $n)
+  [?to-array [?for [in $c $cats] [in $m [$counted-of $c]] [in $x [$measures-of $m]]
+               [where [not [$is-sup $x]]] [where [= [$field $x "verdict" ""] "behind"]] [where [!= [$field $x "ratio" ""] ""]]
+               [= $a [$adv $x]] [where [> $a 0]]
+               [= $d [/ 1.0e0 $a]]
+               [order-by $d desc] [take $n]
+               [yield [$concat "<tr><td>" [$esc [$field $m "id" ""]] "</td><td>" [$esc [$field $x "row" ""]] "</td><td class=\"rc-num\">"
+                               [$esc [$field $x "cx" ""]] "</td><td class=\"rc-num\">" [$esc [$field $x "ref" ""]] "</td>"
+                               [$ab-tds $x] "<td>" [$word-chip $m $x] "</td></tr>"]]]]]
+
+# shines (cx-private#2031): the like-for-like measures (the match's lfl=yes) whose
+# word is ahead and where cx is MATERIALLY ahead, smallest ratio cx / reference
+# first. The natural break is the rule SHINE-RULE states and the page prints
+# under each list: ratio at or below SHINE-MAX, at most TIME-CAP time rows and
+# MEM-CAP memory rows. A time measure is one held to the time margin (2 %:
+# wall and CPU), a memory measure one held to the memory margin (5 %). Every
+# lower-is-better row qualifies; a rate (higher is better) would read ahead at a
+# ratio above 1 and has no row on the card that is ahead and like-for-like, so the
+# rule names it and leaves it out.
+[?const SHINE-MAX 0.5e0]
+[?const TIME-CAP 20]
+[?const MEM-CAP 10]
+[?const SHINE-RULE "The rule: like-for-like measures (lfl=yes) that read ahead with cx ahead 2.0x or more, largest cx ahead first, at most 20 time rows (held to the 2 % time margin: wall and CPU) and 10 memory rows (held to the 5 % memory margin). A rate, where higher is better, is left out."]
+
+[?def shines scope=public ($cats $margin $n)
+  [?to-array [?for [in $c $cats] [in $m [$counted-of $c]] [where [= [$field $m "lfl" ""] "yes"]] [in $x [$measures-of $m]]
+               [where [not [$is-sup $x]]] [where [= [$field $x "verdict" ""] "ahead"]] [where [!= [$field $x "ratio" ""] ""]]
+               [where [$strings:starts-with [$field $x "margin" ""] $margin]]
+               [where [not [$strings:contains [$field $x "ref" ""] "/s"]]]
+               [= $r [cast [$field $x "ratio" ""] :float]]
+               [where [and [> $r 0] [<= $r SHINE-MAX]]]
+               [= $a [/ 1.0e0 $r]]
+               [order-by $a desc] [take $n]
+               [yield [$concat "<tr><td>" [$esc [$field $x "row" ""]] "</td><td class=\"rc-num\">" [$esc [$field $x "cx" ""]]
+                               "</td><td class=\"rc-num\">" [$esc [$field $x "ref" ""]] "</td>" [$ab-tds $x]
+                               "<td class=\"rc-opt\">" [$esc [$field $c "id" ""]] "</td><td>" [$esc [$field $m "id" ""]]
+                               " <span class=\"rc-muted\">" [$esc [$first [$strings:split [$field $m "evidence" ""] " "]]] "</span></td></tr>"]]]]]
+
+[?def shine-table scope=public ($label $rows)
+  [?if [$empty $rows] [then [$concat "<h3>" [$esc $label] "</h3><p class=\"rc-muted\">No measure meets the rule.</p>"]]
+    [else [$concat "<h3>" [$esc $label] "</h3><div class=\"rc-tw\"><table class=\"rc-worst\"><thead><tr><th>row</th><th>cx</th><th>reference</th><th>cx ahead</th><th>cx behind</th><th class=\"rc-opt\">category</th><th>match · issue</th></tr></thead><tbody>"
+                   [$strings:join $rows "\n"] "</tbody></table></div>"]]]]
+
+# prov-text: the provenance a reader re-runs from, as one line ('' when none).
+[?def prov-text scope=public ($e)
+  [?let [= $ps [?to-array [?for [in $k PROV] [= $v [$strings:trim [$field $e $k ""]]] [where [!= $v ""]] [yield [$concat $k " " $v]]]]]
+    [?if [$empty $ps] [then ""] [else [$strings:join $ps " · "]]]]]
+
+# ref-name: what a behind chip names as the reference — Python for a match
+# against Python and its libraries, the bound for an own bound, else the
+# reference.
+[?def ref-name scope=public ($m)
+  [?let [= $vs [$field $m "vs" ""]]
+    [?if [$strings:contains $vs "Python"] [then "Python"]
+      [else [?if [or [$strings:starts-with $vs "Go "] [$strings:starts-with $vs "Go("] [$strings:contains $vs "the Go twin"]] [then "Go"]
+        [else [?if [= [$strings:trim $vs] ""] [then "the bound"] [else "the reference"]]]]]]]]
+
+# mult-text: the multiplier a chip prints — adv when cx is ahead, 1 / adv when
+# behind (so always above 1; for a rate, adv is cx / reference), two decimals.
+[?def mult-text scope=public ($x)
+  [?let [= $a [$adv $x]] [= $k [?if [>= $a 1.0e0] [then $a] [else [/ 1.0e0 $a]]]]
+    [$strings:replace [$fixed $k 2] "x" "×"]]]
+
+# word-chip: the chip a row reads — its word; a behind or an ahead row adds
+# its multiplier only, always above 1, the word giving the direction
+# (CARD-WORDS-2 + CARD-WORDS-3 (a), operator 11-20): 'ahead: 1.41× Python' =
+# cx 1.41 times faster / lighter, 'behind: 1.32× Python' = 1.32 times slower /
+# heavier; no bar clause, never a fraction.
+[?def word-chip scope=public ($m $x)
+  [?let [= $v [$field $x "verdict" ""]]
+        [= $t [?if [and [or [= $v "behind"] [= $v "ahead"]] [> [$adv $x] 0]]
+                [then [$concat $v ": " [$mult-text $x] " " [$ref-name $m]]]
+                [else [$word-text $v]]]]
+    [$concat "<span class=\"rc-chip rc-" $v "\">" [$esc $t] "</span>"]]]
+
+# match-chip: the chip a match reads (CARD-WORDS-4, operator 11-20); an ahead
+# match carries its LEAST-ahead row's multiplier (the margin the reader can
+# rely on), a behind match its furthest-behind row's, each as that row's chip
+# words with the row's reference ('ahead: 1.36× Python', 'behind: 1.43× Go');
+# parity, error and not-measured print the bare word. Both pick the row with
+# the largest 1 / adv: the least-ahead of the ahead rows, the worst behind.
+[?def match-chip scope=public ($m)
+  [?let [= $st [$field $m "status" ""]]
+        [= $rows [?if [$is-superseded $m] [then [$measures-of $m]] [else [$live-of $m]]]]
+        [= $bs [?to-array [?for [in $x $rows]
+                 [where [= [$field $x "verdict" ""] $st]] [where [> [$adv $x] 0]]
+                 [= $d [/ 1.0e0 [$adv $x]]] [order-by $d desc] [take 1] [yield $x]]]]
+    [?if [and [or [= $st "behind"] [= $st "ahead"]] [not [$empty $bs]]] [then [$word-chip $m [$first $bs]]]
+      [else [$concat "<span class=\"rc-chip rc-" $st "\">" [$esc [$word-text $st]] "</span>"]]]]]
+
+# ── the scores (CARD-SCORE-1, operator 11-21) ──────────────────────────────
+# One number per reference pair and kind, at the top of the card and printed
+# by `report_card.cx scores` (the dispatcher's tick reads the same def): the
+# GEOMETRIC MEAN of cx / reference over every counted row of the pair that
+# reads ahead, parity or behind (not-measured, error and superseded rows stay
+# out; a provenance-pending row counts with the word its ratio reads). A row's
+# cx / reference is 1 / adv: its ratio for time and memory, the inverse for a
+# rate (higher is better), so under 1 is always cx ahead. time = the rows held
+# to the 2 % time margin, memory = the 5 % memory margin, all = every such row.
+# A mean under 1 prints 'ahead N×' (N = 1 / mean), else 'behind N×' (N = mean),
+# N above 1 with two decimals, then 'ahead on a of b rows'; no row: 'not
+# measured'. The pair: the category, and the reference its match names
+# (ref-name): interpreted vs Python, native vs Go, native vs Python. The
+# fourth field names the pair in each score cell's id, mean-<pair>-<kind>
+# (cx-private 2127 P9X): a docs sentence links that id, and docs-voice-check
+# reads the cell's data-ratio (the mean of cx / reference) to grade its number.
+# 'py', not the word: an id is in every link to it, and the python rule counts
+# the word on the page that links.
+[?const SCORE-PAIRS (("cx interpreted vs Python", "language-interpreted", "Python", "interpreted-py"),
+                     ("cx native vs Go", "language-native", "Go", "native-go"),
+                     ("cx native vs Python", "language-native", "Python", "native-py-derived"))]
+[?const SCORE-KINDS (("time", "2 %"), ("memory", "5 %"), ("all", ""))]
+[?const SCORE-RULE "The scores: for each pair, the geometric mean of cx / reference over every row of that pair that reads ahead, parity or behind (time: the rows held to the 2 % time margin; memory: the 5 % memory margin; all: every such row; for a rate, reference / cx). Under 1, cx is ahead by 1 / mean; above 1, behind by the mean. Not-measured, error and superseded rows enter no score; a pair with no such row reads not measured."]
+
+# score-rows: (cx / reference, word) of each scored row of category $cid
+# against $ref whose margin starts with $mg ("" = every margin).
+[?def score-rows scope=public ($cats $cid $ref $mg)
+  [?to-array [?for [in $c $cats] [where [= [$field $c "id" ""] $cid]] [in $m [$counted-of $c]]
+               [where [not [$is-superseded $m]]] [where [= [$ref-name $m] $ref]] [in $x [$live-of $m]]
+               [= $v [$field $x "verdict" ""]] [where [$member $v MEASURED]]
+               [where [$strings:starts-with [$field $x "margin" ""] $mg]]
+               [= $a [$adv $x]] [where [> $a 0]]
+               [yield ([/ 1.0e0 $a], $v)]]]]
+
+# score: (word, text, mean) of a set of scored rows — word ahead / behind /
+# not-measured; text 'ahead 2.10× (ahead on 640 of 697 rows)' or 'not
+# measured'; mean the geometric mean of cx / reference (0.0 with no row).
+[?def score scope=public ($rs)
+  [?if [$empty $rs] [then ("not-measured", "not measured", 0.0e0)]
+    [else [?let [= $n [$count $rs]]
+                [= $gm [$math:exp [/ [$math:sum [?to-array [?for [in $r $rs] [yield [$math:log [$first $r]]]]]] [* $n 1.0e0]]]]
+                [= $up [< $gm 1.0e0]]
+                [= $k [?if $up [then [/ 1.0e0 $gm]] [else $gm]]]
+                [= $w [?if $up [then "ahead"] [else "behind"]]]
+                [= $a [$count [?for [in $r $rs] [where [= [$last $r] "ahead"]] [yield 1]]]]
+            ($w, [$concat $w " " [$strings:replace [$fixed $k 2] "x" "×"]
+                          " (ahead on " [$string $a] " of " [$plural $n "row" "rows"] ")"], $gm)]]]]
+
+# ── cx native vs Python, derived (NATIVE-PY-DERIVED, operator 11-21) ──────
+# No row runs cx native against Python directly, so the pair is derived per
+# program from rows the card holds: (cx native OUT / Go: the box-p-ten176b
+# official-size row under programs-10-native) x (Go / Python: Go from the
+# 'cx run with the native tier on (official size, box-1 ledger)' row's
+# reference, Python from programs-10's row at the same size). Time and peak
+# RSS each where all three exist; a program missing one is left out and
+# counted. The scores mark it 'derived'.
+[?const DERIVED-PAIR "cx native vs Python"]
+[?const DERIVED-KINDS (("time", " time", " OUT time vs Go, official size (box-p-ten176b)", " time, cx run with the native tier on (official size, box-1 ledger)"),
+                       ("memory", " peak RSS", " OUT peak RSS vs Go, official size (box-p-ten176b)", " peak RSS, cx run with the native tier on (official size, box-1 ledger)"))]
+[?const DERIVED-NOTE "cx native vs Python is derived, per program: (cx native OUT / Go, the official-size box-p-ten176b rows under programs-10-native) × (Go / Python, Go from the reference column of the 'cx run with the native tier on (official size, box-1 ledger)' rows and Python from programs-10's rows at the same size), for time and peak RSS where all three exist; the geometric mean is over those programs, and a program missing a factor is left out and counted."]
+
+# qty: a measured value in one base unit per kind (seconds; MB), 0.0 if unread.
+[?def qty scope=public ($t)
+  [?let [= $ps [$strings:split [$strings:trim [$strings:replace $t "," ""]] " "]]
+        [= $n [$num-or-0 [$first $ps]]]
+        [= $u [?if [> [$count $ps] 1] [then [$nth $ps 2]] [else ""]]]
+        [= $f [?if [= $u "ms"] [then 0.001e0] [else [?if [= $u "s"] [then 1.0e0] [else [?if [= $u "MB"] [then 1.0e0]
+                [else [?if [= $u "KB"] [then 0.001e0] [else [?if [= $u "GB"] [then 1000.0e0] [else [?if [= $u "B"] [then 0.000001e0] [else 0.0e0]]]]]]]]]]]]]
+    [* $n $f]]]
+
+[?def match-rows scope=public ($cats $id)
+  [?to-array [?for [in $c $cats] [in $m [$matches-of $c]] [where [= [$field $m "id" ""] $id]] [where [not [$is-superseded $m]]] [in $x [$live-of $m]] [yield $x]]]]
+
+# derived-of: (rows, left-out) for one kind — rows as score-rows yields them
+# ((cx / Python, word)), left-out the programs with a box-p row and no other factor.
+[?def derived-of scope=public ($cats $dk)
+  [?let [= $nat [$match-rows $cats "programs-10-native"]] [= $py [$match-rows $cats "programs-10"]]
+        [= $mg [?if [= [$first $dk] "time"] [then 0.02e0] [else 0.05e0]]]
+        [= $outs [?to-array [?for [in $x $nat] [where [$strings:ends-with [$field $x "row" ""] [$nth $dk 3]]] [yield $x]]]]
+        [= $got [?to-array [?for [in $o $outs]
+                  [= $r [$field $o "row" ""]]
+                  # the program and its size: the row's head before its suffix and any note in parentheses
+                  [= $k0 [$strings:slice $r 1 [- [$strings:length $r] [$strings:length [$nth $dk 3]]]]]
+                  [= $ip [?else [$strings:find $k0 " ("] -1]]
+                  [= $key [?if [> $ip 0] [then [$strings:slice $k0 1 [- $ip 1]]] [else $k0]]]
+                  [= $go [?to-array [?for [in $x $nat] [where [= [$field $x "row" ""] [$concat $key [$nth $dk 4]]]] [yield [$qty [$field $x "ref" ""]]]]]]
+                  [= $pv [?to-array [?for [in $x $py] [where [$strings:starts-with [$field $x "row" ""] [$concat $key [$nth $dk 2]]]] [yield [$qty [$field $x "ref" ""]]]]]]
+                  [= $c1 [$num-or-0 [$field $o "ratio" ""]]]
+                  [where [and [> $c1 0] [not [$empty $go]] [not [$empty $pv]] [> [$first $go] 0] [> [$first $pv] 0]]]
+                  [= $d [* $c1 [/ [$first $go] [$first $pv]]]]
+                  [yield ($d, [?if [> [/ 1.0e0 $d] [+ 1.0e0 $mg]] [then "ahead"] [else "other"]])]]]]
+    ($got, [- [$count $outs] [$count $got]])]]
+
+[?def lack-text scope=public ($k)
+  [$concat [$string $k] [?if [= $k 1] [then " program lacks a factor"] [else " programs lack a factor"]]]]
+
+# derived-score: (word, text, mean) like score, marked derived.
+[?def derived-score scope=public ($cats $kind)
+  [?let [= $ds [?to-array [?for [in $dk DERIVED-KINDS] [where [or [= $kind "all"] [= [$first $dk] $kind]]] [yield [$derived-of $cats $dk]]]]]
+        [= $rs [?to-array [?for [in $d $ds] [in $r [$first $d]] [yield $r]]]]
+        [= $lo [$math:sum [?to-array [?for [in $d $ds] [yield [$last $d]]]]]]
+        [= $s [$score $rs]]
+    [?if [$empty $rs]
+      [then ("not-measured", [?if [= $lo 0] [then "not measured"] [else [$concat "not measured (derived: " [$lack-text $lo] ")"]]], 0.0e0)]
+      [else ([$first $s],
+             [?let [= $b [$strings:replace [$strings:replace [$strings:replace [$nth $s 2] " (ahead on " " (derived: ahead on "] " rows)" " programs)"] " row)" " program)"]]
+               [?if [= $lo 0] [then $b]
+                 [else [$concat [$strings:slice $b 1 [- [$strings:length $b] 1]] "; " [$lack-text $lo] ")"]]]],
+             [$last $s])]]]]
+
+# scores: THE def (CARD-SCORE-1) — per pair (label, pair id, ((kind, word, text, mean) x3)); no stretch target (STRETCH-4).
+[?def scores scope=public ($doc)
+  [?let [= $cats [$categories $doc]]
+    [?to-array [?for [in $p SCORE-PAIRS]
+                 [yield ([$first $p], [$nth $p 4],
+                         [?to-array [?for [in $k SCORE-KINDS]
+                                      [= $s [?if [= [$first $p] DERIVED-PAIR] [then [$derived-score $cats [$first $k]]]
+                                              [else [$score [$score-rows $cats [$nth $p 2] [$nth $p 3] [$last $k]]]]]]
+                                      [yield ([$first $k], [$first $s], [$nth $s 2], [$last $s])]]])]]]]]
+
+# score-lines: the scores as plain text, as `report_card.cx scores` prints them.
+[?def score-lines scope=public ($doc)
+  [?to-array [?for [in $p [$scores $doc]] [in $l ([$first $p],
+                                                 [?splice [?to-array [?for [in $k [$last $p]]
+                                                   [yield [$concat "  " [$first $k] [$strings:repeat " " [- 8 [$strings:length [$first $k]]]] [$nth $k 3]]]]]])]
+               [yield $l]]]]
+
+# mean-td: a cell's opening tag carrying its mean (cx-private 2127 P9X) —
+# id=mean-<pair>-<kind> always, data-ratio (the geometric mean of cx /
+# reference) only when the cell has one; docs-voice-check reads both.
+[?def dec6 scope=public ($v)
+  [?let [= $n [$math:round-half-even [* $v 1000000.0e0]]] [= $f [$string [$mod $n 1000000]]]
+    [$concat [$string [$div $n 1000000]] "." [$strings:repeat "0" [- 6 [$strings:length $f]]] $f]]]
+[?def ratio-attr scope=public ($gm)
+  [?if [> $gm 0.0e0] [then [$concat " data-ratio=\"" [$dec6 $gm] "\""]] [else ""]]]
+[?def mean-td scope=public ($id $gm)
+  [$concat "<td id=\"" [$esc $id] "\"" [$ratio-attr $gm] ">"]]
+
+# score-block: the scores as the page's first table.
+[?def score-cell scope=public ($pid $k)
+  [?let [= $t [$nth $k 3]] [= $i [?else [$strings:find $t " ("] -1]]
+        [= $td [$mean-td [$concat "mean-" $pid "-" [$first $k]] [$nth $k 4]]]
+    [?if [< $i 0] [then [$concat $td "<span class=\"rc-chip rc-" [$nth $k 2] "\">" [$esc $t] "</span></td>"]]
+      [else [$concat $td "<span class=\"rc-chip rc-" [$nth $k 2] "\">" [$esc [$strings:slice $t 1 [- $i 1]]] "</span> <span class=\"rc-muted\">"
+                     [$esc [$strings:slice $t [+ $i 1] [$strings:length $t]]] "</span></td>"]]]]]
+
+[?def score-block scope=public ($doc)
+  [$concat "<h2>The scores</h2><div class=\"rc-tw\"><table class=\"rc-worst rc-scores\"><thead><tr><th>pair</th><th>time</th><th>memory</th><th>all</th></tr></thead><tbody>"
+           [$strings:join [?to-array [?for [in $p [$scores $doc]]
+                            [yield [$concat "<tr><td>" [$esc [$first $p]] "</td>"
+                                            [$strings:join [?to-array [?for [in $k [$last $p]] [yield [$score-cell [$nth $p 2] $k]]]] ""] "</tr>"]]]] "\n"]
+           "</tbody></table></div><p class=\"rc-note\">" [$esc SCORE-RULE] "</p><p class=\"rc-note\">" [$esc DERIVED-NOTE] "</p>"]]
+
+# ── levers (LEVERS-1 + STRETCH-4, operator 11-21) ──────────────────────────
+# A row may carry lever="<what>; gain <N>×; cost <hours>h": the next change
+# that would move it, its expected gain and rough cost. 'Levers — what to come
+# back for after the milestone', beside the furthest list, lists every live
+# row with one, at any status (the list is about future gains, not the bar),
+# largest gain per hour (N / hours) first; none: 'no levers recorded yet'. A
+# lever not in that form is refused, naming the row.
+[?const LEVER-FORM "lever=\"<what>; gain <N>×; cost <hours>h\""]
+[?const LEVER-RULE "Levers: every row, at any status, that carries a recorded lever (the next change that would move it, its expected gain and rough cost), largest gain per hour first; the list is about gains to come back for after the milestone, not the bar. Gain is the expected multiplier on that row; cost is the estimate in working hours."]
+
+[?def num-or-0 scope=public ($t)
+  [?if [$re:matches [$re:compile "^[0-9]+(\\.[0-9]+)?$"] $t] [then [cast $t :float]] [else 0.0e0]]]
+
+# lever-parse: (what, gain, hours) of a lever's text, or () when not in the form.
+[?def lever-parse scope=public ($s)
+  [?let [= $ps [?to-array [?for [in $q [$strings:split $s ";"]] [yield [$strings:trim $q]]]]]
+        [= $n [$count $ps]]
+    [?if [< $n 3] [then ()]
+      [else [?let [= $gp [$nth $ps [- $n 1]]] [= $cp [$nth $ps $n]]
+                  [= $what [$strings:trim [$strings:join [?to-array [?for [in $i [$range 1 [- $n 2]]] [yield [$nth $ps $i]]]] "; "]]]
+                  [= $gt [?if [and [$strings:starts-with $gp "gain "] [or [$strings:ends-with $gp "×"] [$strings:ends-with $gp "x"]]]
+                           [then [$strings:trim [$strings:trim-end-chars [$strings:replace $gp "gain " ""] "×x"]]] [else ""]]]
+                  [= $ct [?if [and [$strings:starts-with $cp "cost "] [$strings:ends-with $cp "h"]]
+                           [then [$strings:trim [$strings:trim-end-chars [$strings:replace $cp "cost " ""] "h"]]] [else ""]]]
+                  [= $g [$num-or-0 $gt]] [= $h [$num-or-0 $ct]]
+              [?if [or [= $what ""] [<= $g 0] [<= $h 0]] [then ()] [else ($what, $g, $h)]]]]]]]
+
+# INFIX-RE: the retired infix range (scripts/check_no_infix_range.cx's pattern:
+# 'to' between two values); a lever writes a span as 'X, then Y'.
+[?const INFIX-RE "(?:[0-9)\\]\\*]|\\$[A-Za-z][\\w-]*)\\s+to\\s+(?:[0-9$]|\\*[^*]|\\*$)"]
+
+[?def lever-refusals scope=public ($cats)
+  [?to-array [?for [in $l ([$match-lever-refusals $cats], [$row-lever-refusals $cats])] [in $y $l] [yield $y]]]]
+
+# match-lever-refusals: a lever sits on the row it moves (dispatcher 09:45
+# 11-21); the levers list reads a row's lever only, so a match's own lever= is
+# refused naming the match.
+[?def match-lever-refusals scope=public ($cats)
+  [?to-array [?for [in $c $cats] [in $m [$matches-of $c]] [= $l [$field $m "lever" ""]] [where [!= $l ""]]
+               [yield [$concat "match '" [$field $m "id" ""] "' has lever=\"" $l "\"; the levers list reads a row's lever only — put it on the row it moves, in the form " LEVER-FORM]]]]]
+
+[?def row-lever-refusals scope=public ($cats)
+  [?to-array [?for [in $c $cats] [in $m [$matches-of $c]] [in $x [$measures-of $m]]
+               [= $l [$field $x "lever" ""]] [where [!= $l ""]]
+               [= $who [$concat "measure '" [$field $x "row" ""] "' of '" [$field $m "id" ""] "' has lever=\"" $l "\""]]
+               [in $why ([?if [$empty [$lever-parse $l]] [then [$concat $who ", not in the form " LEVER-FORM]] [else ""]],
+                         [?if [$re:matches [$re:compile [$concat ".*" INFIX-RE ".*"]] $l]
+                           [then [$concat $who " with the retired infix range 'X to Y' (check-no-infix-range); write 'X, then Y'"]] [else ""]])]
+               [where [!= $why ""]] [yield $why]]]]
+
+[?def hours-text scope=public ($h)
+  [?let [= $r [$math:round-half-even [* $h 10.0e0]]]
+    [?if [= [$mod $r 10] 0] [then [$concat [$string [$div $r 10]] " h"]] [else [$concat [$string [$div $r 10]] "." [$string [$mod $r 10]] " h"]]]]]
+
+[?def cheapest scope=public ($cats)
+  [?to-array [?for [in $c $cats] [in $m [$counted-of $c]] [where [not [$is-superseded $m]]] [in $x [$live-of $m]]
+               [= $lp [$lever-parse [$field $x "lever" ""]]] [where [not [$empty $lp]]]
+               [= $gh [/ [$nth $lp 2] [$nth $lp 3]]]
+               [order-by $gh desc]
+               [yield [$concat "<tr><td>" [$esc [$field $m "id" ""]] "</td><td>" [$esc [$field $x "row" ""]] "</td><td>" [$word-chip $m $x]
+                               "</td><td>" [$esc [$first $lp]] "</td><td class=\"rc-num\">" [$strings:replace [$fixed [$nth $lp 2] 2] "x" "×"]
+                               "</td><td class=\"rc-num\">" [$hours-text [$nth $lp 3]]
+                               "</td><td class=\"rc-num\">" [$strings:replace [$fixed $gh 2] "x" "×/h"] "</td></tr>"]]]]]
+
+[?def cheapest-block scope=public ($cats)
+  [?let [= $rs [$cheapest $cats]]
+    [$concat "<h2>Levers — what to come back for after the milestone</h2>"
+             [?if [$empty $rs] [then "<p class=\"rc-muted\">no levers recorded yet</p>"]
+               [else [$concat "<div class=\"rc-tw\"><table class=\"rc-worst rc-levers\"><thead><tr><th>match</th><th>row</th><th>now</th><th>lever</th><th>gain</th><th>cost</th><th>gain/h</th></tr></thead><tbody>"
+                              [$strings:join $rs "\n"] "</tbody></table></div><p class=\"rc-note\">" [$esc LEVER-RULE] "</p>"]]]]]]
+
+[?def measure-row scope=public ($m $x)
+  [?let [= $nts [?to-array [?for [in $l ([?to-array [?for [in $k ("note", "why", "failed-run")] [= $t [$field $x $k ""]] [where [!= $t ""]] [yield $t]]],
+                                       [?if [$is-pending $x] [then ("provenance pending")] [else ()]])]
+                                 [in $y $l] [yield $y]]]]
+        [= $nt [$strings:join $nts "; "]]
+        [= $pv [$prov-text $x]]
+    [$concat "<tr class=\"rc-mr\"><td>" [$esc [$field $x "row" ""]] [?if [= $nt ""] [then ""] [else [$concat " <span class=\"rc-muted\">(" [$esc $nt] ")</span>"]]]
+             [?if [= $pv ""] [then ""] [else [$concat "<br><span class=\"rc-prov\">" [$esc $pv] "</span>"]]]
+             "</td><td class=\"rc-num\">" [$esc [$field $x "cx" ""]] [?if [$one-run $m $x] [then " <span class=\"rc-muted\">1 run</span>"] [else ""]] "</td><td class=\"rc-num\">" [$esc [$field $x "ref" ""]]
+             "</td>" [$ab-tds $x] "<td class=\"rc-num\">" [$esc [$field $x "margin" ""]]
+             "</td><td>" [$word-chip $m $x] [$grade-cell $m $x] "</td></tr>"]]]
+
+[?const MS-HEAD "<table class=\"rc-ms\"><thead><tr><th>row</th><th>cx</th><th>reference</th><th>cx ahead</th><th>cx behind</th><th>margin</th><th>reads</th></tr></thead><tbody>"]
+
+[?def ms-table scope=public ($m $xs)
+  [$concat MS-HEAD [$strings:join [?to-array [?for [in $x $xs] [yield [$measure-row $m $x]]]] ""] "</tbody></table>"]]
+
+# match-row: the live measures, then its superseded measures collapsed under
+# 'earlier readings (N)'; a superseded match shows all its rows (it sits in the
+# category's own earlier-readings block).
+# $a: the row carries its match id as its anchor (report-card.html#<match id>,
+# cx-private 2127 P9X), false where a match is shown a second time (the
+# vs-Python row beside its regression guards), so each id is on the page once.
+[?def match-row scope=public ($m $a)
+  [?let [= $st [$field $m "status" ""]]
+        [= $xs [?if [$is-superseded $m] [then [$measures-of $m]] [else [$live-of $m]]]]
+        [= $old [?if [$is-superseded $m] [then ()] [else [$superseded-of $m]]]]
+        [= $pv [$prov-text $m]]
+        [= $mt [?if [and [$empty $xs] [$empty $old]] [then "<p class=\"rc-muted\">no measures yet</p>"]
+                 [else [$concat [?if [$empty $xs] [then ""] [else [$ms-table $m $xs]]]
+                                [?if [$empty $old] [then ""]
+                                  [else [$concat "<details><summary class=\"rc-earlier\">earlier readings (" [$string [$count $old]] ")</summary>"
+                                                 [$ms-table $m $old] "</details>"]]]]]]]
+    [$concat "<tr class=\"rc-m\"" [?if $a [then [$concat " id=\"" [$esc [$field $m "id" ""]] "\""]] [else ""]] "><td><details><summary>" [$esc [$field $m "id" ""]] " <span class=\"rc-muted\">(" [$string [$count $xs]] ")</span></summary>"
+             "<p class=\"rc-note\">" [$esc [$field $m "note" ""]] "</p><p class=\"rc-note\">evidence: " [$esc [$field $m "evidence" ""]]
+             " · like-for-like: " [$esc [$field $m "lfl" ""]] "</p>"
+             [?if [= $pv ""] [then ""] [else [$concat "<p class=\"rc-prov\">" [$esc $pv] "</p>"]]]
+             $mt "</details></td><td class=\"rc-opt\">" [$esc [$field $m "cx" ""]]
+             "</td><td class=\"rc-opt\">" [$esc [$field $m "vs" ""]] "</td><td class=\"rc-opt\">" [$esc [$field $m "workload" ""]]
+             "</td><td>" [$esc [$field $m "bar" ""]] "</td><td>" [$match-chip $m] "</td></tr>"]]]
+
+[?const M-HEAD "<div class=\"rc-tw\"><table><thead><tr><th>match</th><th class=\"rc-opt\">cx side</th><th class=\"rc-opt\">opponent</th><th class=\"rc-opt\">workload</th><th>bar</th><th>reads</th></tr></thead><tbody>"]
+
+[?def m-table-a scope=public ($ms $a)
+  [$concat M-HEAD [$strings:join [?to-array [?for [in $m $ms] [yield [$match-row $m $a]]]] "\n"] "</tbody></table></div>"]]
+[?def m-table scope=public ($ms) [$m-table-a $ms true]]
+
+# section: the graded matches; then the regression guards (guard-block); then
+# 'not measured' (no row with a reading the card counts); then the
+# superseded matches collapsed under 'earlier readings' (in no count).
+# A match with guard=regression (owner D5, 11-17: an own-bound row that holds
+# cx to its own last passing record) renders in its own block, labelled
+# 'own-bound regression guards', with the match its beside= names (the
+# vs-Python row) shown beside it; it is counted in its category as written.
+[?def is-guard scope=public ($m) [= [$field $m "guard" ""] "regression"]]
+
+[?def guard-block scope=public ($gs $cats)
+  [?let [= $bs [?to-array [?for [in $k $cats] [in $b [$matches-of $k]]
+                 [where [not [$empty [?for [in $m $gs] [where [= [$field $m "beside" ""] [$field $b "id" ""]]] [yield $m]]]]] [yield $b]]]]
+    [?if [$empty $gs] [then ""]
+      [else [$concat "<h3 class=\"rc-guard\">own-bound regression guards: " [$plural [$count $gs] "match" "matches"]
+                     " holding cx to its own last passing record (not a comparison with Python)</h3>" [$m-table $gs]
+                     [?if [$empty $bs] [then ""]
+                       [else [$concat "<p class=\"rc-note\">Beside them, the vs-Python row they guard (graded in its own category, shown here for reference):</p>" [$m-table-a $bs false]]]]]]]]]
+
+[?def section scope=public ($c $cats)
+  [?let [= $all [$counted-of $c]] [= $gs [?to-array [?for [in $m $all] [where [$is-guard $m]] [yield $m]]]]
+        [= $ds [?to-array [?for [in $m [$matches-of $c]] [where [$is-diag $m]] [yield $m]]]]
+        [= $ms [?to-array [?for [in $m $all] [where [not [$is-guard $m]]] [yield $m]]]]
+        [= $g [$graded-matches $ms]] [= $u [$ungraded-matches $ms]] [= $e [$earlier-matches $ms]]
+    [$concat "<section class=\"rc-cat\" id=\"" [$esc [$field $c "id" ""]] "\"><h2>" [$esc [$field $c "title" ""]] "</h2>"
+             [?if [$empty $g] [then "<p class=\"rc-muted\">No graded match yet.</p>"] [else [$m-table $g]]]
+             [$guard-block $gs $cats]
+             [?if [$empty $u] [then ""]
+               [else [$concat "<h3 class=\"rc-ungraded\">not measured: " [$plural [$count $u] "match" "matches"]
+                              " with no reading the card can count yet (no number, no provenance, or not like-for-like; " DEBT ")</h3>" [$m-table $u]]]]
+             [?if [$empty $ds] [then ""]
+               [else [$concat "<h3 class=\"rc-diag\">own-bound diagnostics: " [$plural [$count $ds] "match" "matches"]
+                              " that read one change once (a before/after, a re-pin, a harness's own time); kept for the record, out of the graded count</h3>" [$m-table $ds]]]]
+             [?if [$empty $e] [then ""]
+               [else [$concat "<details class=\"rc-earlier-block\"><summary class=\"rc-earlier-m\">earlier readings: " [$plural [$count $e] "superseded match" "superseded matches"]
+                              ", kept for the record, in no count</summary>" [$m-table $e] "</details>"]]]
+             "</section>"]]]
+
+# history-section: the tracked-history category (owner D4) — its matches as
+# rows, outside the graded set: no summary box, in no count.
+[?def history-section scope=public ($c)
+  [$concat "<section class=\"rc-cat rc-history\" id=\"" [$esc [$field $c "id" ""]] "\"><h2>" [$esc [$field $c "title" ""]] "</h2>"
+           "<p class=\"rc-note\">Kept on the card as history: these rows are out of the graded set and enter no count.</p>"
+           [$m-table [$matches-of $c]] "</section>"]]
+
+# retired-section (RULED: CDM-91): every retired match, its category, ruling and note, then its
+# rows for the record; none: no section.
+[?def retired-section scope=public ($doc)
+  [?let [= $rs [$retired-of $doc]]
+    [?if [$empty $rs] [then ""]
+      [else [$concat "<section class=\"rc-cat rc-history\" id=\"retired\"><h2>Retired comparisons</h2>"
+                     "<p class=\"rc-note\">A comparison whose bar a decision ruled out: kept for the record with the decision that retired it; it enters no count, no score and no close.</p><ul>"
+                     [$strings:join [?to-array [?for [in $r $rs]
+                       [yield [$concat "<li><b>" [$esc [$field $r.m "id" ""]] "</b> (" [$esc $r.cat] "): retired by decision "
+                                       [$esc [$strings:trim [$field $r.m "retired" ""]]] " — " [$esc [$field $r.m "retired-note" ""]] "</li>"]]]] "\n"]
+                     "</ul>" [$m-table [?to-array [?for [in $r $rs] [yield $r.m]]]] "</section>"]]]]]
+
+[?const STYLE (
+  "body.site-home { grid-template-columns: 1fr; }",
+  "body.site-home header.sheet-bar, body.site-home main, body.site-home footer.title-block { grid-column: 1; }",
+  "body.site-home main { max-width: 1200px; margin: 0 auto; }",
+  ".rc-muted { color: var(--muted); }",
+  ".rc-summary { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 0.8rem; margin: 1rem 0; }",
+  ".rc-box { border: 1px solid var(--hairline); background: var(--paper-panel); padding: 0.6rem 0.9rem; }",
+  ".rc-box h3 { margin: 0 0 0.3rem; font-size: 1rem; }",
+  ".rc-box p { margin: 0.2rem 0; }",
+  ".rc-lbl { font-size: 0.8rem; color: var(--muted); }",
+  ".rc-chip { display: inline-block; border: 1px solid var(--rule); padding: 0 0.5rem; margin: 0.1rem 0.3rem 0.1rem 0; font-size: 0.85rem; white-space: nowrap; }",
+  ":root { --rc-ahead: #2f6b3a; --rc-amber: #8a5a00; --rc-error: #b3201a; }",
+  "@media (prefers-color-scheme: dark) { :root:not([data-theme=\"light\"]) { --rc-ahead: #8fc79a; --rc-amber: #e8b04a; --rc-error: #ff7b6e; } }",
+  ":root[data-theme=\"dark\"] { --rc-ahead: #8fc79a; --rc-amber: #e8b04a; --rc-error: #ff7b6e; }",
+  ".rc-ahead { color: var(--rc-ahead); border-color: var(--rc-ahead); }",
+  ".rc-parity { color: var(--ink); border-color: var(--ink); }",
+  ".rc-behind { color: var(--rc-amber); border-color: var(--rc-amber); }",
+  ".rc-error { color: var(--rc-error); border-color: var(--rc-error); font-weight: 600; }",
+  ".rc-not-measured { color: var(--faint); border-style: dotted; }",
+  ".rc-grade { display: inline-block; border: 1px solid var(--rule); padding: 0 0.4rem; margin: 0.1rem 0.3rem 0.1rem 0; font-size: 0.8rem; font-weight: 600; white-space: nowrap; }",
+  ".rc-g-A { color: var(--rc-ahead); border-color: var(--rc-ahead); }",
+  ".rc-g-B { color: var(--ink); border-color: var(--ink); }",
+  ".rc-g-open { color: var(--rc-amber); border-color: var(--rc-amber); }",
+  ".rc-g-soundness-class, .rc-g-defect { color: var(--rc-error); border-color: var(--rc-error); }",
+  ".rc-g-not-measured, .rc-g-none { color: var(--faint); border-style: dotted; font-weight: 400; }",
+  ".rc-vec { font-size: 0.75rem; color: var(--muted); }",
+  "#rc-q { width: 100%; font: inherit; padding: 0.5rem 0.7rem; border: 1px solid var(--rule); background: var(--paper); color: var(--ink); margin: 0.8rem 0; }",
+  ".rc-tw { overflow-x: auto; }",
+  ".rc-tw table, table.rc-worst { border-collapse: collapse; width: 100%; }",
+  ".rc-tw th, .rc-tw td, table.rc-worst th, table.rc-worst td { text-align: left; vertical-align: top; padding: 0.35rem 0.5rem; border-bottom: 1px solid var(--hairline); font-size: 0.9rem; }",
+  "table.rc-ms { margin-top: 0.4rem; width: 100%; }",
+  "table.rc-ms td, table.rc-ms th { font-size: 0.85rem; padding: 0.2rem 0.4rem; }",
+  "td.rc-num { white-space: nowrap; font-variant-numeric: tabular-nums; }",
+  "details summary { cursor: pointer; font-weight: 600; }",
+  ".rc-note { font-size: 0.85rem; color: var(--ink-soft); margin: 0.3rem 0; }",
+  ".rc-hide { display: none; }",
+  ".rc-prov { font-size: 0.75rem; color: var(--muted); font-family: 'IBM Plex Mono', monospace; }",
+  "h3.rc-ungraded { font-size: 1rem; margin: 1.2rem 0 0.4rem; color: var(--muted); }",
+  "h3.rc-guard { font-size: 1rem; margin: 1.2rem 0 0.4rem; }",
+  "h3.rc-diag { font-size: 1rem; margin: 1.2rem 0 0.4rem; }",
+  "section.rc-headline { border: 1px solid var(--rule); padding: 0.4rem 0.9rem 0.6rem; margin: 1rem 0 1.4rem; }",
+  "summary.rc-earlier, summary.rc-earlier-m { font-weight: 500; color: var(--muted); }",
+  ".rc-superseded { color: var(--faint); text-decoration: line-through; }",
+  "@media (max-width: 700px) { th.rc-opt, td.rc-opt { display: none; } }")]
+
+[?const FILTER "<script>(function(){var q=document.getElementById('rc-q');if(!q){return;}q.addEventListener('input',function(){var t=q.value.trim().toLowerCase();document.querySelectorAll('tr.rc-m').forEach(function(tr){var hit=!t||tr.textContent.toLowerCase().indexOf(t)>=0;tr.classList.toggle('rc-hide',!hit);var d=tr.querySelector('details');var head=(tr.querySelector('summary').textContent+' '+Array.prototype.map.call(tr.children,function(c,i){return i?c.textContent:''}).join(' ')).toLowerCase();var headHit=!t||head.indexOf(t)>=0;tr.querySelectorAll('tr.rc-mr').forEach(function(r){r.classList.toggle('rc-hide',!(headHit||r.textContent.toLowerCase().indexOf(t)>=0));});if(t&&hit&&!headHit){d.open=true;}});document.querySelectorAll('section.rc-cat').forEach(function(s){s.classList.toggle('rc-hide',!s.querySelector('tr.rc-m:not(.rc-hide)'));});});})();</script>"]
+
+[?def page scope=public impure ($doc $asof)
+  [?let [= $ver [$strings:trim [$io:read-file "VERSION"]]]
+        [= $cats [$categories $doc]]
+        [= $all [?to-array [?for [in $c $cats] [in $m [$counted-of $c]] [yield $m]]]]
+        [= $w [$worst $cats 12]]
+        [= $st [$shines $cats "2 %" TIME-CAP]]
+        [= $sm [$shines $cats "5 %" MEM-CAP]]
+    [$strings:join (
+      "<!DOCTYPE html>",
+      "<html lang=\"en\">",
+      "<head>",
+      "<meta charset=\"utf-8\">",
+      "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">",
+      "<title>The report card — CX</title>",
+      "<meta name=\"description\" content=\"Every head-to-head match cx is measured in: the bar, the opponent, the numbers and where cx stands, one row per match.\">",
+      "<link rel=\"icon\" type=\"image/png\" sizes=\"32x32\" href=\"assets/favicon-32.png\">",
+      "<link rel=\"icon\" type=\"image/png\" sizes=\"16x16\" href=\"assets/favicon-16.png\">",
+      "<link rel=\"icon\" type=\"image/png\" sizes=\"192x192\" href=\"assets/favicon-192.png\">",
+      "<link rel=\"apple-touch-icon\" sizes=\"180x180\" href=\"assets/favicon-180.png\">",
+      "<link rel=\"preconnect\" href=\"https://fonts.googleapis.com\">",
+      "<link rel=\"preconnect\" href=\"https://fonts.gstatic.com\" crossorigin>",
+      "<link href=\"https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;0,6..72,600;0,6..72,700;1,6..72,400;1,6..72,500&display=swap\" rel=\"stylesheet\">",
+      [$concat "<link rel=\"stylesheet\" href=\"style.css?v=" $ver "\">"],
+      "<style>",
+      [$strings:join STYLE "\n"],
+      "</style>",
+      [$strings:trim-end-chars [$theme:head] "\n"],
+      "</head>",
+      "<body class=\"site-home\">",
+      "<header class=\"sheet-bar\">",
+      "  <div class=\"sb-left\"><span class=\"sb-brand\">CX · cxhome.org</span><span class=\"sb-title\">The report card</span></div>",
+      [$concat "  <div class=\"sb-right\"><a href=\"index.html\">Home</a><a href=\"guide.html\">Guide</a><a href=\"https://github.com/cx-home/cx\">GitHub</a><span class=\"sb-rev\">v" $ver "</span></div>"],
+      [$concat "  " [$theme:toggle]],
+      "</header>",
+      "<main>",
+      "<h1>The report card</h1>",
+      [$headline-block $doc],
+      [$grade-block $doc],
+      [$score-block $doc],
+      [$concat "<p class=\"lede\">Every bar cx is held to against another tool, one row per match, with every measurement under it. As of " [$esc $asof] " (" STAMP-WHAT ")"
+               ". The rule is apples to apples: the cx interpreter, with its in-process compiler off, is matched against Python and its usual libraries on the same program, data, machine and statistic; cx native is matched against Go, DuckDB and polars (graded since the native path completed, cx-private#2046); the platform pieces (the store, the sharding tier, fabric) run native only against their market peers. The issue named under each match holds its numbers.</p>"],
+      "<p class=\"rc-note\">Each match and each row reads one word. <b>ahead</b>: cx is better than the reference beyond the tolerance (time 2 %, memory 5 %; for an own bound, inside it); the word carries the multiplier, so the reader sees how far (ahead: 1.41× Python = cx 1.41 times faster or lighter). <b>parity</b>: within the tolerance, materially equal (for an own bound, at it). <b>behind</b>: measured, the bar not yet reached; the word carries the multiplier (behind: 1.32× Python = 1.32 times slower or heavier). The multiplier is always above 1; ahead = cx is that many times faster / lighter, behind = that many times slower / heavier. A match's own word carries one row's multiplier: the match's own multiplier is its least-ahead row when it reads ahead (the margin every row clears) and its furthest-behind row when it reads behind. An own-bound match is a guard or a diagnostic: a guard holds cx to a standing bound and grades on a current read (parity at the bound, ahead inside it, behind past it). A diagnostic leaves the graded count: it read one change once (a before/after, a re-pin), and is listed under its category for the record. <b>error</b>: only a run that did not finish or gave a wrong answer; the row names the run. <b>not measured</b>: no reading the card can count yet — no number, a number with no provenance, or one that was not like-for-like; its numbers stay on the row. A superseded reading sits under earlier readings and enters no count.</p>",
+      "<p class=\"rc-note\">A row with its provenance can be re-run by anyone (the cx commit, the kit, the machine, the exact command, the reference and its version, three rounds with the middle one taken). A row read before that rule whose record was never filled keeps its numbers and reads the word its recorded ratio gives, marked provenance pending, until it is re-run with its record (cx-private#2056); a pending row with no ratio to read stays not measured. The summary counts every word separately.</p>",
+      [$concat "<p class=\"rc-note\">" [$esc AB-RULE] "</p>"],
+      "<div class=\"rc-summary\">",
+      [$strings:join [?to-array [?for [in $c $cats] [yield [$box [$field $c "id" ""] [$counted-of $c]]]]] "\n"],
+      [$box "all categories" $all],
+      "</div>",
+      "<h2>The furthest from the bar</h2>",
+      [?if [$empty $w] [then "<p class=\"rc-muted\">No row reads behind.</p>"]
+        [else [$concat "<div class=\"rc-tw\"><table class=\"rc-worst\"><thead><tr><th>match</th><th>row</th><th>cx</th><th>reference</th><th>cx ahead</th><th>cx behind</th><th>reads</th></tr></thead><tbody>"
+                       [$strings:join $w "\n"] "</tbody></table></div>"]]],
+      [$cheapest-block $cats],
+      "<h2>Where cx shines</h2>",
+      [$shine-table "Time" $st],
+      [$shine-table "Memory" $sm],
+      [$concat "<p class=\"rc-note\">" [$esc SHINE-RULE] "</p>"],
+      "<input id=\"rc-q\" type=\"search\" placeholder=\"Filter: type a word (a program, a query, a status, an issue) to show only the rows that carry it\" aria-label=\"Filter the rows\">",
+      [$strings:join [?to-array [?for [in $c $cats] [yield [$section $c $cats]]]] "\n"],
+      [$strings:join [?to-array [?for [in $c [$history-cats $doc]] [yield [$history-section $c]]]] "\n"],
+      [$retired-section $doc],
+      "</main>",
+      "<footer class=\"title-block\">",
+      "  <div class=\"tb-cell tb-project\"><span>Project</span><b>CX — one language, data format to platform</b></div>",
+      "  <div class=\"tb-cell\"><span>Drawing</span><b>The report card</b></div>",
+      [$concat "  <div class=\"tb-cell\"><span>Rev</span><b>" $ver "</b></div>"],
+      [$concat "  <div class=\"tb-cell\"><span>Data</span><b class=\"tb-accent\">" SRC "</b></div>"],
+      "  <div class=\"tb-cell\"><span>Issued</span><b>cxhome.org</b></div>",
+      "</footer>",
+      FILTER,
+      [$strings:trim-end-chars [$theme:script] "\n"],
+      "</body>",
+      "</html>",
+      "") "\n"]]]
+
+# ── the as-of stamp and the number form (cx-private#2064) ───────────────────
+# The as-of is the generator's, never typed: the time, in ET, at which the page
+# last changed. `make report-card` renders with the committed page's stamp; when
+# that render equals the committed page nothing moved and the stamp stays, else
+# the page is written with the time of this run. `--check` renders with the
+# committed page's stamp (so a page that is not the render of its data is still
+# refused byte for byte) and refuses an as-of= typed into the data, the stamp a
+# hand edit once reproduced for two days.
+[?const STAMP-WHAT "the time this page last changed, written by its generator"]
+[?const STAMP-RE "As of ([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} ET) \\("]
+
+# page-stamp: the stamp a committed page carries, or "".
+[?def page-stamp scope=public ($html)
+  [?let [= $ms [?to-array [$re:find-all [$re:compile STAMP-RE] $html]]]
+    [?if [$empty $ms] [then ""] [else [$string [$re:group [$first $ms] 1]]]]]]
+
+[?def now-stamp scope=public impure ()
+  [?let [= $argv ("env", "TZ=America/New_York", "date", "+%Y-%m-%d %H:%M")]
+        [= $r [$process:run $argv capture=:both]]
+    [$concat [$strings:trim [$string $r@stdout]] " ET"]]]
+
+[?def group3 scope=public ($d)
+  [?let [= $n [$strings:length $d]]
+    [?if [<= $n 3] [then $d]
+      [else [$concat [$group3 [$strings:slice $d 1 [- $n 3]]] "," [$strings:slice $d [- $n 2] $n]]]]]]
+
+# NUM: a number in a measure's text. A digit run glued to a word, a dotted
+# version, a date or a time (a letter, digit, '_', '.', '-' or ':' beside it) is
+# not one and is left as written.
+[?const NUM-RE "[0-9]+(,[0-9]+)*(\\.[0-9]+)?"]
+[?const GLUE-RE "^[A-Za-z0-9_.:-]$"]
+
+[?def glued scope=public ($s $i)
+  [and [>= $i 1] [<= $i [$strings:length $s]] [$re:matches [$re:compile GLUE-RE] [$strings:slice $s $i $i]]]]
+
+[?def canon-token scope=public ($tok $ms)
+  [?let [= $parts [$strings:split $tok "."]]
+        [= $whole [$strings:replace [$first $parts] "," ""]]
+        [= $frac [?if [> [$count $parts] 1] [then [$concat "." [$nth $parts 2]]] [else ""]]]
+    [?if [not $ms] [then [$concat [$group3 $whole] $frac]]
+      # a time in ms: one decimal, rounded from the parsed value (cx-private#2064)
+      [else [?let [= $n [$math:round-half-even [* [cast [$concat $whole $frac] :float] 10.0e0]]]
+              [$concat [$group3 [$string [$div $n 10]]] "." [$string [$mod $n 10]]]]]]]]
+
+# in-ms: the number ending at $e is a time in ms (' ms' follows, then no letter).
+[?def in-ms scope=public ($s $e)
+  [?let [= $len [$strings:length $s]]
+    [and [<= [+ $e 3] $len] [= [$strings:slice $s [+ $e 1] [+ $e 3]] " ms"]
+         [or [= [+ $e 3] $len] [not [$re:matches [$re:compile "^[A-Za-z]$"] [$strings:slice $s [+ $e 4] [+ $e 4]]]]]]]]
+
+# canon-num: the text with every number in the card's one form — thousands
+# grouped by commas, a time in ms with one decimal, any other number's decimals
+# as measured ('2397.1 ms' -> '2,397.1 ms', '662 ms' -> '662.0 ms', '1358 MB' -> '1,358 MB').
+[?def canon-num scope=public ($s)
+  [?let [= $ms [?to-array [$re:find-all [$re:compile NUM-RE] $s]]]
+        [= $n [$count $ms]]
+    [?if [= $n 0] [then $s]
+      [else [$strings:join
+              ([?splice [?to-array [?for [in $i [$range 1 $n]]
+                          [= $m [$nth $ms $i]]
+                          [= $from [?if [= $i 1] [then 1] [else [+ [$nth $ms [- $i 1]]@end 1]]]]
+                          [= $gap [?if [< $m@start [+ $from 1]] [then ""] [else [$strings:slice $s $from [- $m@start 1]]]]]
+                          [= $tok [$strings:slice $s $m@start $m@end]]
+                          [= $keep [or [$glued $s [- $m@start 1]] [$glued $s [+ $m@end 1]]]]
+                          [yield [$concat $gap [?if $keep [then $tok] [else [$canon-token $tok [$in-ms $s $m@end]]]]]]]]],
+               [?if [< [$nth $ms $n]@end [$strings:length $s]] [then [$strings:slice $s [+ [$nth $ms $n]@end 1] [$strings:length $s]]] [else ""]])
+              ""]]]]]
+
+# number-refusals: every measure whose cx= or ref= is not in the one form, by name.
+[?def number-refusals scope=public ($doc)
+  [?to-array [?for [in $m $doc//match] [in $x [$measures-of $m]] [in $k ("cx", "ref")]
+    [= $v [$field $x $k ""]] [where [!= $v [$canon-num $v]]]
+    [yield [$concat "measure '" [$field $x "row" "?"] "' of '" [$field $m "id" "?"] "': " $k "=\"" $v "\" is not in the card's number form \""
+                    [$canon-num $v] "\" — run `make report-card`"]]]]]
+
+# fixed-text: the data's text with the root's as-of set to the stamp and every
+# measure's cx= / ref= numbers in the one form; nothing else moves.
+[?def fix-measure-line scope=public ($l)
+  [?if [not [$strings:starts-with [$strings:trim $l] "[measure "]] [then $l]
+    [else [?let [= $ms [?to-array [$re:find-all [$re:compile " (cx|ref)=\"[^\"]*\""] $l]]]
+            [?if [$empty $ms] [then $l]
+              [else [$strings:join
+                      ([?splice [?to-array [?for [in $i [$range 1 [$count $ms]]]
+                                  [= $m [$nth $ms $i]]
+                                  [= $from [?if [= $i 1] [then 1] [else [+ [$nth $ms [- $i 1]]@end 1]]]]
+                                  [= $gap [?if [< $m@start [+ $from 1]] [then ""] [else [$strings:slice $l $from [- $m@start 1]]]]]
+                                  [= $attr [$strings:slice $l $m@start $m@end]]
+                                  [= $eq [$strings:find $attr "=\""]]
+                                  [yield [$concat $gap [$strings:slice $attr 1 [+ $eq 1]]
+                                                  [$canon-num [$strings:slice $attr [+ $eq 2] [- [$strings:length $attr] 1]]] "\""]]]]],
+                       [?if [< [$nth $ms [$count $ms]]@end [$strings:length $l]]
+                         [then [$strings:slice $l [+ [$nth $ms [$count $ms]]@end 1] [$strings:length $l]]] [else ""]])
+                      ""]]]]]]]
+
+# fixed-text: the data's text with every measure's cx= / ref= numbers in the one
+# form and no as-of= on the root (the stamp is the page's); nothing else moves.
+[?def fixed-text scope=public ($text)
+  [$strings:join [?to-array [?for [in $l [$strings:split $text "\n"]]
+                   [yield [?if [$strings:starts-with $l "[report-card "]
+                            [then [$re:replace-first [$re:compile " as-of=\"[^\"]*\""] $l ""]]
+                            [else [$fix-measure-line $l]]]]]] "\n"]]
+
+# ── main ────────────────────────────────────────────────────────────────────
+[?let [= $argv [$env:argv]]
+      [= $check [not [$empty [?for [in $a $argv] [where [= $a "--check"]] [yield $a]]]]]
+      [= $src [$arg $argv "--data" SRC]]
+      [= $out [$arg $argv "--out" OUT]]
+      [= $text [$io:read-file $src]]
+      # `scores` (CARD-SCORE-1): print the scores as plain text and stop; reads only.
+      [= $_s [?if [$member "scores" $argv]
+               [then [?do [?to-array [?for [in $l [$score-lines [$cx:parse $text]]] [yield [$say $l]]]] [$env:exit 0]]]
+               [else null]]]
+      # `grades` (ONE-INSTRUMENT): the grade counts and one line a match, plain text; reads only.
+      [= $_g [?if [$member "grades" $argv]
+               [then [?do [?to-array [?for [in $l [$grade-lines [$cx:parse $text]]] [yield [$say $l]]]] [$env:exit 0]]]
+               [else null]]]
+      # write mode writes the number form into the data first (cx-private#2064);
+      # --check reads the data as committed and refuses what is not in it.
+      [= $fixed [?if $check [then $text] [else [$fixed-text $text]]]]
+      [= $_w [?if [= $fixed $text] [then null] [else [$io:write-file $src $fixed]]]]
+      [= $doc [$cx:parse $fixed]]
+      [= $have [?if [$io:is-file $out] [then [$io:read-file $out]] [else ""]]]
+      [= $kept [$page-stamp $have]]
+      [= $typed [$field [$first [?to-array $doc//report-card]] "as-of" ""]]
+      [= $hand-msg [$concat "as-of=\"" $typed "\" is typed into the data, and the stamp is the generator one: " STAMP-WHAT "; run `make report-card`, which drops it"]]
+      [= $hand [?if [or [not $check] [= $typed ""]] [then ()] [else ($hand-msg)]]]
+      [= $bad [?to-array [?for [in $l ([$refusals $doc], $hand, [?if $check [then [$number-refusals $doc]] [else ()]])] [in $y $l] [yield $y]]]]
+      [= $same [and [!= $kept ""] [= [$page $doc $kept] $have]]]
+  [?if $check
+    [then [?let [= $drift [?if $same [then ()]
+                            [else ([$concat $out " is not the render of " $src [?if [= $kept ""] [then " (it carries no as-of stamp)"] [else ""]]
+                                            " — run `make report-card` and commit it"])]]]
+                [= $all [?to-array [?for [in $l ($bad, $drift)] [in $y $l] [yield $y]]]]
+            [?if [$empty $all]
+              [then [?do [$say [$concat "report-card-check: " SRC " — " [$string [$count [$categories $doc]]] " categories, "
+                                   [$string [$count [?to-array [?for [in $c [$categories $doc]] [in $m [$matches-of $c]] [yield $m]]]]] " matches, each with a status and evidence; "
+                                   OUT " is its render (as of " $kept ")"]] [$env:exit 0]]]
+              [else [?do [?to-array [?for [in $x $all] [yield [$cry [$concat "report-card-check: " $x]]]]] [$env:exit 1]]]]]]
+    [else [?if [$empty $bad]
+            [then [?if $same
+                    [then [?do [$say [$concat "report_card: " $out " unchanged (as of " $kept ")"]] [$env:exit 0]]]
+                    [else [?let [= $now [$now-stamp]]
+                            [?do [$io:write-file $out [$page $doc $now]] [$say [$concat "report_card: " $out " written from " $src " (as of " $now ")"]] [$env:exit 0]]]]]]
+            [else [?do [?to-array [?for [in $x $bad] [yield [$cry [$concat "report_card: " $x]]]]] [$env:exit 1]]]]]]]

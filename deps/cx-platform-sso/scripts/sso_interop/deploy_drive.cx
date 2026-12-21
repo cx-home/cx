@@ -1,0 +1,514 @@
+# scripts/sso_interop/deploy_drive.cx — the rows that drive THE DEPLOYMENT
+# (#1394, epic S item S7, RULED: 1394-a).
+#
+# rp_drive.cx drives the cx-stdlib/oidc and cx-stdlib/saml LIBRARY against
+# the in-tree identity provider. This file drives the DEPLOYMENT that mounts
+# them — examples/platform/sso/deployment/deployment.cx — over real sockets,
+# in a third process, as an ordinary HTTP client with no knowledge of CX at
+# all. A row that passes here is a statement about the SERVER a customer
+# would run, not about a verb called in-process.
+#
+# Every row prints `ROW <name> OK` or `ROW <name> FAIL <detail>`, and the run
+# prints `all steps passed` only when every row is OK — rp_drive.cx's
+# contract, so one lane script reads both.
+#
+# WHAT IS AND IS NOT REACHABLE HERE, said plainly:
+#
+#   * The OIDC login IS reachable end to end. The identity provider mints its
+#     ID token at request time against a live clock, so the whole dance runs:
+#     the deployment's 302 out, the provider's authorization response, the
+#     deployment's callback redeeming the code over a real socket, the
+#     cookie, the session that cookie resolves to, and the logout that
+#     retires it.
+#   * The SAML ACS's ACCEPT path IS reachable here now (sso.md §9.4 step 4).
+#     It was not while `cx-stdlib/saml` had no signer: nothing in the tree
+#     could mint a freshly-dated, correctly-addressed assertion, so the
+#     accept path was graded offline by conformance/platform/sso.cxd's
+#     sso-016 alone. `crypto:xml-sign` landed and the in-tree provider now
+#     MINTS, so `deploy-acs` runs the whole SP-initiated login over sockets:
+#     `/saml/login` parks a request, the provider mints an assertion
+#     addressed to THIS deployment answering THAT request id, and the
+#     document comes back as a real application/x-www-form-urlencoded POST
+#     carrying the RelayState the deployment issued — and the answer owed is
+#     a 302 to the parked return-to with a session cookie on it.
+#     `deploy-acs-foreign` keeps the other half on the same route: the
+#     recording, whose window closed and whose Audience is another service,
+#     must still be refused by the session layer. sso-016 stays as the
+#     offline pin of one known-good document.
+
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/url']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-stdlib/env']
+
+[?def idp-base impure [returns string] ()
+  [$env:var-or-default 'CX_SSO_IDP_BASE' 'http://127.0.0.1:8793']]
+
+[?def rp-base impure [returns string] ()
+  [$env:var-or-default 'CX_SSO_RP_BASE' 'http://127.0.0.1:8795']]
+
+[?def scim-token impure [returns string] ()
+  [$env:var-or-default 'CX_SSO_SCIM_TOKEN' 'provisioning-s3cret']]
+
+[?def ok-if [returns string] ($cond::bool $detail::string)
+  [?if $cond [then 'OK'] [else [$concat 'FAIL ' $detail]]]]
+
+[?def report impure [returns string] ($name::string $res::string)
+  [?let [= $_ [$env:write-line [$concat 'ROW ' $name ' ' $res]]] $res]]
+
+# A browser follows a 302; a lane READS it. Every request below therefore
+# turns following off — following the deployment's redirect to the identity
+# provider, or the provider's redirect back, would collapse the two halves
+# this file exists to tell apart.
+[?def get-raw impure [returns element] ($target::string $headers::map)
+  [$http:get $target {follow-redirects: false, headers: $headers}]]
+
+# [$exists] answers FALSE on a present [header …] ELEMENT — it is not an
+# element-presence test — so the read is a [?match] on the element's own
+# name. Measured against a live 302 whose Location was demonstrably on the
+# wire and demonstrably "absent" to [$exists].
+[?def header-of [returns string] ($resp::element $name::string)
+  [?let [= $h [$http:header $resp $name]]
+    [?match $h [case [header] [$string $h@value]] [else '']]]]
+
+# EVERY Set-Cookie's name=value pair, joined the way a user agent echoes
+# them. A completed login sets TWO — the HttpOnly session cookie and the
+# readable CSRF companion — and [$http:header] answers only one of them, so
+# a driver that read a single header got the CSRF cookie and no session.
+[?def cookie-of [returns string] ($resp::element)
+  [?let [= $pairs [?for [in $h [$http:headers-named $resp 'Set-Cookie']]
+                    [yield [$first [$strings:split [$string $h@value] ';']]]]]
+        [= $n [$count $pairs]]
+    [?if [= $n 0] [then '']
+      [else [?if [= $n 1] [then [$first $pairs]] [else [$strings:join $pairs '; ']]]]]]]
+
+[?def with-cookie [returns map] ($cookie::string)
+  [?if [= $cookie ''] [then {}] [else {Cookie: $cookie}]]]
+
+# ── the rows ───────────────────────────────────────────────────────────
+
+[?def row-health impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/health'] {}]]
+      [$ok-if [= 200 [$http:status $r]]
+        [$concat '/health answered ' [$string [$http:status $r]]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-metadata impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/saml/metadata'] {}]]
+          [= $b [$http:body-text $r]]
+      [?if [not [= 200 [$http:status $r]]]
+        [then [$concat 'FAIL /saml/metadata answered ' [$string [$http:status $r]]]]
+        [else [$ok-if [$strings:starts-with $b '<md:EntityDescriptor']
+                [$concat 'the descriptor does not start with md:EntityDescriptor: '
+                         [$strings:slice $b 1 40]]]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# THE LOGIN LEG. The deployment answers a 302 whose Location is the
+# provider's authorize endpoint, carrying the state it parked.
+[?def authorize-url impure [returns string] ()
+  [?let [= $r [$get-raw [$concat [$rp-base] '/auth/login?return-to=%2F'] {}]]
+    [$header-of $r 'Location']]]
+
+[?def row-login impure [returns string] ()
+  [?fallback
+    [?let [= $loc [$authorize-url]]
+          [= $u [$url:parse $loc]]
+          [= $q [$url:query-parse [$string $u/query]]]
+      [?if [not [$strings:starts-with $loc [$concat [$idp-base] '/authorize?']]]
+        [then [$concat 'FAIL the Location is not the provider authorize endpoint: ' $loc]]
+        [else [$ok-if [and [$map:contains $q 'state'] [$map:contains $q 'code_challenge']]
+                'the authorization URL carries no state or no PKCE challenge']]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-open-redirect impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/auth/login?return-to=https%3A%2F%2Fevil.example'] {}]]
+      [$ok-if [= 400 [$http:status $r]]
+        [$concat 'an absolute return-to answered ' [$string [$http:status $r]]
+                 ' where 400 was owed']]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-unknown-state impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/auth/callback?code=abc&state=NEVER-ISSUED'] {}]]
+      [$ok-if [= 400 [$http:status $r]]
+        [$concat 'a state this deployment never minted answered '
+                 [$string [$http:status $r]] ' where 400 was owed']]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# THE WHOLE DANCE. Login, follow the provider's authorization response by
+# hand, hand it back to the deployment's callback — which redeems the code
+# over a real socket — and read the cookie out of the 302.
+[?def do-login impure [returns element] ()
+  [?let [= $auth [$authorize-url]]
+        [= $ar   [$get-raw $auth {}]]
+        [= $cb   [$header-of $ar 'Location']]
+    [$get-raw $cb {}]]]
+
+[?def row-callback impure [returns string] ()
+  [?fallback
+    [?let [= $r [$do-login]]
+          [= $c [$cookie-of $r]]
+      [?if [not [= 302 [$http:status $r]]]
+        [then [$concat 'FAIL the callback answered ' [$string [$http:status $r]]
+                       ' where 302 was owed — body: ' [$http:body-text $r]]]
+        [else [$ok-if [$strings:contains $c 'cxsid=']
+                [$concat 'the callback set no session cookie: "' $c '"']]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-session impure [returns string] ()
+  [?fallback
+    [?let [= $r [$do-login]]
+          [= $c [$cookie-of $r]]
+          [= $me [$get-raw [$concat [$rp-base] '/'] [$with-cookie $c]]]
+          [= $b [$http:body-text $me]]
+      [$ok-if [$strings:contains $b 'signed-in']
+        [$concat 'the cookie from the callback did not resolve to a session: ' $b]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# SINGLE-USE, over a real socket: the authorization response is handed back
+# TWICE and the second one is refused, because the take deleted the row.
+[?def row-replay impure [returns string] ()
+  [?fallback
+    [?let [= $auth [$authorize-url]]
+          [= $ar   [$get-raw $auth {}]]
+          [= $cb   [$header-of $ar 'Location']]
+          [= $one  [$get-raw $cb {}]]
+          [= $two  [$get-raw $cb {}]]
+      [?if [not [= 302 [$http:status $one]]]
+        [then [$concat 'FAIL the first callback answered ' [$string [$http:status $one]]]]
+        [else [$ok-if [= 400 [$http:status $two]]
+                [$concat 'the REPLAYED callback answered ' [$string [$http:status $two]]
+                         ' where 400 was owed — a replayed authorization response is not inert']]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-logout impure [returns string] ()
+  [?fallback
+    [?let [= $r [$do-login]]
+          [= $c [$cookie-of $r]]
+          [= $out [$get-raw [$concat [$rp-base] '/auth/logout'] [$with-cookie $c]]]
+          [= $me [$get-raw [$concat [$rp-base] '/'] [$with-cookie $c]]]
+          [= $b [$http:body-text $me]]
+      [?if [not [= 302 [$http:status $out]]]
+        [then [$concat 'FAIL logout answered ' [$string [$http:status $out]]]]
+        [else [$ok-if [$strings:contains $b 'signed-out']
+                [$concat 'the session survived the logout: ' $b]]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-front-channel impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/auth/frontchannel-logout?sid=S1&iss='
+                                   [$url:encode [$idp-base]]] {}]]
+      [$ok-if [= 200 [$http:status $r]]
+        [$concat 'the front channel answered ' [$string [$http:status $r]]
+                 ' — an identity provider iframe cannot act on anything else']]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# THE WHOLE SP-INITIATED SAML LOGIN, over real sockets — sso.md §9.4 step 4.
+#
+# `/saml/login` parks a request and answers the Redirect binding; the
+# identity provider mints an assertion ADDRESSED TO THIS DEPLOYMENT and
+# answering THAT request id; the assertion comes back as a real
+# application/x-www-form-urlencoded POST with the RelayState the deployment
+# itself issued; and the answer owed is a 302 to the parked return-to with a
+# session cookie on it. That last cookie is the statement: a document that
+# verified, validated and BOUND, rather than one that merely reached a route.
+#
+# The SAMLRequest is inflated here with the generic byte verbs — base64,
+# raw DEFLATE — and the request id is read out of the XML with a substring
+# search, because this file drives the deployment as an ordinary HTTP client
+# and every SAML peer on the wire does exactly that much.
+[?def attr-value [returns string] ($xml::string $attr::string)
+  [?let [= $i [?else [$strings:find $xml $attr] 0]]
+    [?if [= $i 0] [then '']
+      [else [?let [= $from [+ $i [$strings:length $attr]]]
+                  [= $rest [$strings:slice $xml $from [$strings:length $xml]]]
+                  [= $j [?else [$strings:find $rest '"'] 0]]
+              [?if [= $j 0] [then ''] [else [$strings:slice $rest 1 [- $j 1]]]]]]]]]
+
+[; the parked request, as the deployment's own 302 hands it over. ]
+[?def saml-login-leg impure [returns map] ($return-to::string)
+  [?let [= $r [$get-raw [$concat [$rp-base] '/saml/login?return-to=' $return-to] {}]]
+        [= $loc [$header-of $r 'Location']]
+        [= $u [$url:parse $loc]]
+        [= $q [$url:query-parse [$string $u/query]]]
+        [= $relay [?if [$map:contains $q 'RelayState'] [then [$string [$map:get $q 'RelayState']]] [else '']]]
+        [= $enc [?if [$map:contains $q 'SAMLRequest'] [then [$string [$map:get $q 'SAMLRequest']]] [else '']]]
+        [= $xml [?if [= $enc ''] [then '']
+                  [else [$bytes:to-string-utf8
+                          [$bytes:inflate-raw [$bytes:from-base64 $enc]]]]]]
+    {status: [$http:status $r], relay-state: $relay,
+     request-id: [$attr-value $xml 'ID="']}]]
+
+[?def row-acs impure [returns string] ()
+  [?fallback
+    [?let [= $leg [$saml-login-leg '%2F']]
+          [= $rs  [$string [$map:get $leg 'relay-state']]]
+          [= $rid [$string [$map:get $leg 'request-id']]]
+          [= $xml [$http:body-text
+                    [$http:get [$concat [$idp-base] '/saml/sso?profile=local&in-response-to='
+                                        [$url:encode $rid] '&sp=' [$url:encode [$rp-base]]] {}]]]
+          [= $body [$concat 'SAMLResponse='
+                            [$url:encode [$bytes:to-base64 [$bytes:from-string-utf8 $xml]]]
+                            '&RelayState=' [$url:encode $rs]]]
+          [= $r [$http:post [$concat [$rp-base] '/saml/acs'] $body
+                  {follow-redirects: false,
+                   content-type: 'application/x-www-form-urlencoded'}]]
+          [= $ck [$cookie-of $r]]
+          [= $b [$http:body-text $r]]
+      [?if [= 404 [$http:status $r]]
+        [then 'FAIL the assertion consumer service is not mounted']
+        [else [?if [or [= $rs ''] [= $rid '']]
+          [then [$concat 'FAIL /saml/login handed over no parked request:'
+                         ' RelayState="' $rs '" ID="' $rid '"']]
+          [else [$ok-if [and [= 302 [$http:status $r]]
+                          [and [= '/' [$header-of $r 'Location']]
+                               [not [= $ck '']]]]
+                  [$concat 'the ACS answered ' [$string [$http:status $r]]
+                           ' -> "' [$header-of $r 'Location'] '" cookie="' $ck '" ' $b
+                           ' — a live assertion addressed to this deployment,'
+                           ' answering its own parked request, must bind a session']]]]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# The SAME route, and the document that must NOT be taken: the recording,
+# whose Conditions window closed and whose Audience is another service. It
+# is unsolicited (no RelayState — §6.2 step 4 makes RelayState a parked key
+# rather than a path), so it reaches the session layer and is refused there
+# — one band, with the saml fault one level down. The accept row above and
+# this one are the same route answering the two documents differently, which
+# is the only way either result means anything.
+[?def row-acs-foreign impure [returns string] ()
+  [?fallback
+    [?let [= $doc [$http:get [$concat [$idp-base] '/saml/response'] {}]]
+          [= $xml [$http:body-text $doc]]
+          [= $body [$concat 'SAMLResponse='
+                            [$url:encode [$bytes:to-base64 [$bytes:from-string-utf8 $xml]]]]]
+          [= $r [$http:post [$concat [$rp-base] '/saml/acs'] $body
+                  {follow-redirects: false,
+                   content-type: 'application/x-www-form-urlencoded'}]]
+          [= $b [$http:body-text $r]]
+      [?if [= 404 [$http:status $r]]
+        [then 'FAIL the assertion consumer service is not mounted']
+        [else [$ok-if [$strings:contains $b 'CXER4801']
+                [$concat 'the ACS answered ' [$string [$http:status $r]]
+                         ' with ' $b ' — a stale, foreign assertion must reach the'
+                         ' session layer and be refused there, not be dropped earlier']]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-acs-open-redirect impure [returns string] ()
+  [?fallback
+    [?let [= $r [$http:post [$concat [$rp-base] '/saml/acs']
+                  'SAMLResponse=PHNhbWw%2B&RelayState=https%3A%2F%2Fevil.example'
+                  {follow-redirects: false,
+                   content-type: 'application/x-www-form-urlencoded'}]]
+      [$ok-if [= 400 [$http:status $r]]
+        [$concat 'an absolute RelayState answered ' [$string [$http:status $r]]
+                 ' where 400 was owed']]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-scim-unauthorized impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/scim/Users'] {}]]
+      [$ok-if [= 401 [$http:status $r]]
+        [$concat 'an unauthenticated SCIM request answered '
+                 [$string [$http:status $r]] ' where 401 was owed']]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-scim-wrong-bearer impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/scim/Users'] {Authorization: 'Bearer wrong'}]]
+      [$ok-if [= 401 [$http:status $r]]
+        [$concat 'a wrong bearer answered ' [$string [$http:status $r]]
+                 ' where 401 was owed']]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-scim-authorized impure [returns string] ()
+  [?fallback
+    [?let [= $auth [$concat 'Bearer ' [$scim-token]]]
+          [= $c [$http:post [$concat [$rp-base] '/scim/Users']
+                  '{"schemas":["urn:ietf:params:scim:schemas:core:2.0:User"],"id":"lane-alice","userName":"alice","active":true}'
+                  {follow-redirects: false, content-type: 'application/scim+json',
+                   headers: {Authorization: $auth}}]]
+          [= $g [$get-raw [$concat [$rp-base] '/scim/Users/lane-alice'] {Authorization: $auth}]]
+      [?if [not [= 201 [$http:status $c]]]
+        [then [$concat 'FAIL the SCIM create answered ' [$string [$http:status $c]]
+                       ' where 201 was owed — ' [$http:body-text $c]]]
+        [else [$ok-if [and [= 200 [$http:status $g]]
+                           [$strings:contains [$http:body-text $g] 'alice']]
+                [$concat 'the provisioned resource did not read back: '
+                         [$string [$http:status $g]] ' ' [$http:body-text $g]]]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-scim-discovery impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/scim/ServiceProviderConfig']
+                  {Authorization: [$concat 'Bearer ' [$scim-token]]}]]
+      [$ok-if [and [= 200 [$http:status $r]]
+                   [$strings:contains [$http:body-text $r] 'urn:ietf:params:scim:schemas:core:2.0:ServiceProviderConfig']]
+        [$concat '/scim/ServiceProviderConfig answered ' [$string [$http:status $r]]
+                 ' ' [$http:body-text $r]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+
+# ── PHASE 2 (RULED: 1394-b) ─────────────────────────────────────────────────
+
+[?def row-ready impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/ready'] {}]]
+          [= $b [$http:body-text $r]]
+      [?if [= 404 [$http:status $r]]
+        [then 'FAIL /ready is not mounted']
+        [else [$ok-if [and [= 200 [$http:status $r]] [$strings:contains $b 'ok=true']]
+                [$concat '/ready answered ' [$string [$http:status $r]] ' ' $b
+                         ' — a deployment with a store, a journal and a usable'
+                         ' provider configuration owes 200 and a named reason for'
+                         ' anything it is missing']]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# SP-initiated SAML over the socket. No identity provider has to be reachable
+# for this row: authn-request and redirect-encode are PURE, and the park is
+# local — which is exactly why the deployment can answer it while the
+# provider is down.
+[?def row-saml-login impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/saml/login?return-to=%2Finvoices'] {}]]
+          [= $loc [$header-of $r 'Location']]
+      [?if [= 404 [$http:status $r]]
+        [then 'FAIL /saml/login is not mounted']
+        [else [$ok-if [and [= 302 [$http:status $r]]
+                        [and [$strings:contains $loc 'SAMLRequest=']
+                          [and [$strings:contains $loc 'RelayState=']
+                               [not [$strings:contains $loc 'invoices']]]]]
+                [$concat '/saml/login answered ' [$string [$http:status $r]] ' -> ' $loc
+                         ' — a 302 carrying SAMLRequest and an OPAQUE RelayState was'
+                         ' owed, and the return-to must not be on the wire at all']]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-saml-login-open-redirect impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/saml/login?return-to=https%3A%2F%2Fevil.example'] {}]]
+      [$ok-if [= 400 [$http:status $r]]
+        [$concat 'an absolute return-to at /saml/login answered '
+                 [$string [$http:status $r]] ' where 400 was owed']]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# §6.2 step 4: a RelayState that names no parked row is the same ABSENCE
+# refusal an unknown `state` is. Over the wire, not only in a fixture.
+[?def row-acs-unknown-relay-state impure [returns string] ()
+  [?fallback
+    [?let [= $r [$http:post [$concat [$rp-base] '/saml/acs']
+                  'SAMLResponse=PHNhbWw%2B&RelayState=NEVERISSUED'
+                  {follow-redirects: false,
+                   content-type: 'application/x-www-form-urlencoded'}]]
+          [= $b [$http:body-text $r]]
+      [$ok-if [and [= 400 [$http:status $r]] [$strings:contains $b 'CXER6001']]
+        [$concat 'an unknown RelayState answered ' [$string [$http:status $r]]
+                 ' ' $b ' where the absence refusal was owed']]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-slo-empty impure [returns string] ()
+  [?fallback
+    [?let [= $r [$get-raw [$concat [$rp-base] '/saml/slo'] {}]]
+      [?if [= 404 [$http:status $r]]
+        [then 'FAIL /saml/slo is not mounted on the Redirect binding']
+        [else [$ok-if [= 400 [$http:status $r]]
+                [$concat '/saml/slo with neither parameter answered '
+                         [$string [$http:status $r]] ' where 400 was owed']]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# §7.10 the forced-logout attack, over the socket: an UNSIGNED LogoutRequest
+# is what anyone who learns a NameID could send, and saml:logout-parse
+# refuses every unsigned logout message with no lenient mode.
+[?def row-slo-unsigned impure [returns string] ()
+  [?fallback
+    [?let [= $x '<samlp:LogoutRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_lo1" Version="2.0" IssueInstant="2026-09-04T12:00:00Z"><saml:Issuer>https://idp.example</saml:Issuer><saml:NameID>alice@example.com</saml:NameID></samlp:LogoutRequest>']
+          [= $body [$concat 'SAMLRequest='
+                            [$url:encode [$bytes:to-base64 [$bytes:from-string-utf8 $x]]]]]
+          [= $r [$http:post [$concat [$rp-base] '/saml/slo'] $body
+                  {follow-redirects: false,
+                   content-type: 'application/x-www-form-urlencoded'}]]
+          [= $b [$http:body-text $r]]
+      [?if [= 404 [$http:status $r]]
+        [then 'FAIL /saml/slo is not mounted on the POST binding']
+        [else [$ok-if [and [= 400 [$http:status $r]] [$strings:contains $b 'CXER5416']]
+                [$concat 'an unsigned LogoutRequest answered '
+                         [$string [$http:status $r]] ' ' $b
+                         ' — anyone who learns a NameID could send it, so it owes'
+                         ' the signature refusal and nothing else']]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?def row-token-wrong-grant impure [returns string] ()
+  [?fallback
+    [?let [= $r [$http:post [$concat [$rp-base] '/auth/token']
+                  'grant_type=authorization_code&code=abc'
+                  {follow-redirects: false,
+                   content-type: 'application/x-www-form-urlencoded'}]]
+          [= $b [$http:body-text $r]]
+      [?if [= 404 [$http:status $r]]
+        [then 'FAIL /auth/token is not mounted']
+        [else [$ok-if [and [= 400 [$http:status $r]] [$strings:contains $b 'CXER6000']]
+                [$concat '/auth/token served a grant it does not serve: '
+                         [$string [$http:status $r]] ' ' $b
+                         ' — an authorization code is redeemed by the callback'
+                         ' route, in path, and never by a second redemption path']]]]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+# The four operator verbs are CLOSED in this template: nobody has been
+# delegated `sso.operate`. The row measures that the deployment is closed by
+# DEFAULT — four routes that revoke sessions and rotate keys must not be open
+# because an operator forgot to configure the authority.
+[?def row-operator-closed impure [returns string] ()
+  [?fallback
+    [?let [= $a [$get-raw [$concat [$rp-base] '/operator/sessions'] {}]]
+          [= $b [$http:post [$concat [$rp-base] '/operator/revoke'] 'principal=dana'
+                  {follow-redirects: false, content-type: 'application/x-www-form-urlencoded'}]]
+          [= $c [$http:post [$concat [$rp-base] '/operator/refresh-metadata'] 'dry-run=true'
+                  {follow-redirects: false, content-type: 'application/x-www-form-urlencoded'}]]
+          [= $d [$http:post [$concat [$rp-base] '/operator/rotate'] 'value=scim-token&next=n2'
+                  {follow-redirects: false, content-type: 'application/x-www-form-urlencoded'}]]
+          [= $codes ([$http:status $a], [$http:status $b], [$http:status $c], [$http:status $d])]
+          [= $open [?for [in $s $codes] [where [not [= 403 $s]]] [yield $s]]]
+      [$ok-if [$empty $open]
+        [$concat 'an operator verb answered '
+                 [$strings:join [?for [in $s $codes] [yield [$string $s]]] ' '] ' — all four owe 403'
+                 ' until a principal is delegated the operator grant']]]
+    [recover-with [$concat 'FAIL ' [$string $err/@code] ' ' [$string $err/@message]]]]]
+
+[?let
+  [= $r1  [$report 'deploy-health'            [$row-health]]]
+  [= $r2  [$report 'deploy-metadata'          [$row-metadata]]]
+  [= $r3  [$report 'deploy-login'             [$row-login]]]
+  [= $r4  [$report 'deploy-open-redirect'     [$row-open-redirect]]]
+  [= $r5  [$report 'deploy-unknown-state'     [$row-unknown-state]]]
+  [= $r6  [$report 'deploy-callback'          [$row-callback]]]
+  [= $r7  [$report 'deploy-session'           [$row-session]]]
+  [= $r8  [$report 'deploy-replay'            [$row-replay]]]
+  [= $r9  [$report 'deploy-logout'            [$row-logout]]]
+  [= $r10 [$report 'deploy-front-channel'     [$row-front-channel]]]
+  [= $r11 [$report 'deploy-acs'               [$row-acs]]]
+  [= $r25 [$report 'deploy-acs-foreign'       [$row-acs-foreign]]]
+  [= $r12 [$report 'deploy-acs-open-redirect' [$row-acs-open-redirect]]]
+  [= $r13 [$report 'deploy-scim-unauthorized' [$row-scim-unauthorized]]]
+  [= $r14 [$report 'deploy-scim-wrong-bearer' [$row-scim-wrong-bearer]]]
+  [= $r15 [$report 'deploy-scim-authorized'   [$row-scim-authorized]]]
+  [= $r16 [$report 'deploy-scim-discovery'    [$row-scim-discovery]]]
+  [= $r17 [$report 'deploy-ready'             [$row-ready]]]
+  [= $r18 [$report 'deploy-saml-login'        [$row-saml-login]]]
+  [= $r19 [$report 'deploy-saml-login-open-redirect' [$row-saml-login-open-redirect]]]
+  [= $r20 [$report 'deploy-acs-unknown-relay-state'  [$row-acs-unknown-relay-state]]]
+  [= $r21 [$report 'deploy-slo-empty'         [$row-slo-empty]]]
+  [= $r22 [$report 'deploy-slo-unsigned'      [$row-slo-unsigned]]]
+  [= $r23 [$report 'deploy-token-wrong-grant' [$row-token-wrong-grant]]]
+  [= $r24 [$report 'deploy-operator-closed'   [$row-operator-closed]]]
+  [= $all ($r1, $r2, $r3, $r4, $r5, $r6, $r7, $r8, $r9, $r10, $r11, $r12,
+           $r13, $r14, $r15, $r16, $r17, $r18, $r19, $r20, $r21, $r22, $r23,
+           $r24, $r25)]
+  [= $n [$count [?for [in $x $all] [where [not [= $x 'OK']]] [yield $x]]]]
+  [= $_z [?if [= $n 0]
+           [then [$env:write-line 'all steps passed']]
+           [else [$env:write-line [$concat [$string $n] ' row(s) FAILED']]]]]
+  [$env:exit [?if [= $n 0] [then 0] [else 1]]]]

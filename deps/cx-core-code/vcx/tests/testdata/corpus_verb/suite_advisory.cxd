@@ -1,0 +1,39 @@
+[test-suite name=corpus-verb-suite-advisory ring=1 gate=advisory issue='example/fixture#1' reason='the corpus-verb fixture for an ADVISORY suite (D49a): the status is on this element, not in a register beside the file, so a repository that carries only this file grades it the same way'
+
+ [# `cx corpus` over a suite whose [test-suite] element carries gate=advisory
+    (D49a, #1633). Case 001 passes; case 002 fails and is reported
+    ADVISORY-RED without setting the exit status; case 003 carries its own
+    gate=enforced and passes — the per-case toggle still outranks the suite's.
+    No gates.cxd sits beside this file or above it: the verdict comes from the
+    element alone. #]
+
+ [case id=corpus-verb-adv-001-passes level=core
+  [tags corpus-verb suite-gate]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=corpus-verb-adv-002-fails-advisory level=core
+  [tags corpus-verb suite-gate]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+
+ [case id=corpus-verb-adv-003-case-enforced level=core gate=enforced
+  [tags corpus-verb suite-gate]
+  [in-code [#
+[+ 2 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+]

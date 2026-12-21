@@ -1,0 +1,1540 @@
+[test-suite name=yaml ring=0
+  [doc [#
+# CX Conformance — YAML import (YAML → CX) tests
+# Version: 1.0 — 2026-07-14
+# Covers: spec/03-approved/core/conversions.md §5.1 (YAML → CX) block-structure import.
+#
+# Filed from #412: a block sequence of mappings (`- k: v` items with
+# continuation lines) must import each item as a complete Map — not collapse
+# the first line to a scalar and hoist the continuation keys onto the parent.
+#
+# Sections:
+#   in_yaml + out_cx   : parse YAML, emit canonical CX (lossless value model)
+#   in_yaml + out_json : parse YAML, emit semantic JSON (typing assertions)
+#   in_yaml + out_yaml : parse YAML, re-emit YAML (yaml_to_yaml normalization)
+#]]
+
+ [case id=yaml-001-books-seq-of-maps level=core
+  [tags yaml import sequence mapping]
+  [title examples/books.yaml verbatim — block seq of 3 four-key mappings (#412 repro)]
+  [in-yaml [#
+library:
+  book:
+  - author: J.R.R. Tolkien
+    available: true
+    title: The Hobbit
+    year: 1937
+  - author: Frank Herbert
+    available: false
+    title: Dune
+    year: 1965
+  - author: William Gibson
+    available: true
+    title: Neuromancer
+    year: 1984
+#]]
+  [out-cx [#
+{library: {book: [{author: 'J.R.R. Tolkien', available: true, title: 'The Hobbit', year: 1937}, {author: 'Frank Herbert', available: false, title: Dune, year: 1965}, {author: 'William Gibson', available: true, title: Neuromancer, year: 1984}]}}
+#]]
+ ]
+
+ [case id=yaml-002-root-seq-of-maps level=core
+  [tags yaml import sequence mapping]
+  [title document root is a block seq of multi-key mappings]
+  [in-yaml [#
+- a: 1
+  b: 2
+- a: 3
+  b: 4
+#]]
+  [out-cx [#
+[{a: 1, b: 2}, {a: 3, b: 4}]
+#]]
+ ]
+
+ [case id=yaml-003-seq-consumption-boundary level=core
+  [tags yaml import sequence mapping]
+  [title seq items at key indent; following sibling key must not be swallowed]
+  [in-yaml [#
+items:
+- name: x
+  n: 1
+- name: y
+  n: 2
+count: 2
+#]]
+  [out-cx [#
+{items: [{name: x, n: 1}, {name: y, n: 2}], count: 2}
+#]]
+ ]
+
+ [case id=yaml-004-nested-seq-of-maps level=core
+  [tags yaml import sequence mapping nested]
+  [title mapping items containing their own block sequences]
+  [in-yaml [#
+teams:
+  - name: red
+    members:
+      - ann
+      - bob
+  - name: blue
+    members:
+      - cid
+#]]
+  [out-cx [#
+{teams: [{name: red, members: ['ann', 'bob']}, {name: blue, members: ['cid']}]}
+#]]
+ ]
+
+ [case id=yaml-005-mixed-seq level=core
+  [tags yaml import sequence mixed]
+  [title seq mixing scalars, a compact mapping, and a nested seq]
+  [in-yaml [#
+- plain
+- 42
+- k: v
+- - 1
+  - 2
+#]]
+  [out-cx [#
+['plain', 42, {k: v}, [1, 2]]
+#]]
+ ]
+
+ [case id=yaml-006-seq-of-seqs level=core
+  [tags yaml import sequence nested]
+  [title block seq whose items are block seqs (`- - x`)]
+  [in-yaml [#
+- - a
+  - b
+- - c
+#]]
+  [out-cx [#
+[['a', 'b'], ['c']]
+#]]
+ ]
+
+ [case id=yaml-007-map-of-seqs level=core
+  [tags yaml import mapping sequence]
+  [title mapping of block seqs (regression guard — worked before the fix)]
+  [in-yaml [#
+a:
+  - 1
+  - 2
+b:
+  - 3
+#]]
+  [out-cx [#
+{a: [1, 2], b: [3]}
+#]]
+ ]
+
+ [case id=yaml-008-deep-nesting level=core
+  [tags yaml import sequence mapping nested]
+  [title seq of maps of seqs of maps]
+  [in-yaml [#
+envs:
+  - name: dev
+    services:
+      - id: api
+        port: 8080
+      - id: web
+        port: 3000
+  - name: prod
+    services:
+      - id: api
+        port: 80
+#]]
+  [out-cx [#
+{envs: [{name: dev, services: [{id: api, port: 8080}, {id: web, port: 3000}]}, {name: prod, services: [{id: api, port: 80}]}]}
+#]]
+ ]
+
+ [case id=yaml-009-quoted-keys level=core
+  [tags yaml import mapping quoting]
+  [title quoted mapping keys unquote (the CX→YAML emitter quotes keys, so roundtrip depends on this)]
+  [in-yaml [#
+"items": 1
+'two words': 2
+plain: 3
+#]]
+  [out-cx [#
+{items: 1, 'two words': 2, plain: 3}
+#]]
+ ]
+
+ [case id=yaml-010-quoted-scalar-colon level=core
+  [tags yaml import quoting scalar]
+  [title quoted scalars containing colon-space stay scalars — as values and as seq items]
+  [in-yaml [#
+k: 'a: b'
+seq:
+  - 'x: y'
+  - "p: q"
+#]]
+  [out-json [#
+{"k": "a: b", "seq": ["x: y", "p: q"]}
+#]]
+ ]
+
+ [case id=yaml-011-empty-flow-containers level=core
+  [tags yaml import flow empty]
+  [title empty flow containers import as empty Array / Map — the exact empty-container output of the CX-to-YAML emitter]
+  [in-yaml [#
+a: []
+b: {}
+nested:
+  - []
+  - {}
+#]]
+  [out-cx [#
+{a: [], b: {}, nested: [[], {}]}
+#]]
+  [out-json [#
+{"a": [], "b": {}, "nested": [[], {}]}
+#]]
+ ]
+
+ [case id=yaml-012-bare-dash-items level=core
+  [tags yaml import sequence]
+  [title bare `-` items with the mapping body on following lines]
+  [in-yaml [#
+-
+  a: 1
+-
+  b: 2
+#]]
+  [out-cx [#
+[{a: 1}, {b: 2}]
+#]]
+ ]
+
+ [case id=yaml-013-seq-item-null-key level=core
+  [tags yaml import sequence mapping null]
+  [title compact mapping item whose first key has no value]
+  [in-yaml [#
+- author:
+  title: T
+#]]
+  [out-json [#
+[{"author": null, "title": "T"}]
+#]]
+ ]
+
+ [case id=yaml-014-seq-of-maps-roundtrip level=core
+  [tags yaml import roundtrip sequence mapping]
+  [title yaml_to_yaml — a block seq of mappings survives import + re-emit]
+  [in-yaml [#
+rows:
+  - id: 1
+    mark: a
+  - id: 2
+    mark: b
+#]]
+  [out-yaml [#
+rows:
+  - id: 1
+    mark: a
+  - id: 2
+    mark: b
+#]]
+ ]
+
+ [case id=yaml-015-empty-container-roundtrip level=core
+  [tags yaml import roundtrip flow empty]
+  [title yaml_to_yaml — empty containers re-emit inline (not dangling on their own line)]
+  [in-yaml [#
+a: []
+b: {}
+#]]
+  [out-yaml [#
+a: []
+b: {}
+#]]
+ ]
+
+ [case id=yaml-016-scalar-typing-in-seq level=core
+  [tags yaml import sequence typing]
+  [title scalar auto-typing inside compact mapping items]
+  [in-yaml [#
+- flag: true
+  ratio: 1.5
+  none: null
+  count: 7
+#]]
+  [out-json [#
+[{"flag": true, "ratio": 1.5, "none": null, "count": 7}]
+#]]
+ ]
+
+ [; #440 — non-empty flow-style collections import as real Arrays / Maps
+    (conversions.md §5.1: sequence→Array, mapping→Map, style-independent).
+    Before the fix they imported as literal strings — silent mistyping. ]
+
+ [case id=yaml-017-flow-seq-and-map level=core
+  [tags yaml import flow sequence mapping]
+  [title the issue-440 repro — non-empty flow seq / flow map as mapping values]
+  [in-yaml [#
+a: [1, 2]
+m: {k: v}
+#]]
+  [out-cx [#
+{a: [1, 2], m: {k: v}}
+#]]
+  [out-json [#
+{"a": [1, 2], "m": {"k": "v"}}
+#]]
+ ]
+
+ [case id=yaml-018-flow-nested-mixed level=core
+  [tags yaml import flow nested typing]
+  [title nested flow collections with mixed member types]
+  [in-yaml [#
+x: [1, [2, 3], {k: [4]}]
+top: {m: {n: 5}, l: [true, null, 1.5]}
+#]]
+  [out-cx [#
+{x: [1, [2, 3], {k: [4]}], top: {m: {n: 5}, l: [true, null, 1.5e0]}}
+#]]
+ ]
+
+ [case id=yaml-019-flow-quoted-members level=core
+  [tags yaml import flow quoting]
+  [title quoted flow members — commas, colons and brackets inside quotes are content]
+  [in-yaml [#
+q: ["a, b", 'c: d', "e]f", plain]
+keys: {"k 1": 1, 'two words': 2}
+#]]
+  [out-cx [#
+{q: ['a, b', 'c: d', 'e]f', 'plain'], keys: {'k 1': 1, 'two words': 2}}
+#]]
+ ]
+
+ [case id=yaml-020-flow-in-block-positions level=core
+  [tags yaml import flow sequence]
+  [title flow collections as block-seq items and as the document root]
+  [in-yaml [#
+- [1, 2]
+- {k: v}
+#]]
+  [out-cx [#
+[[1, 2], {k: v}]
+#]]
+ ]
+
+ [case id=yaml-021-flow-root-map level=core
+  [tags yaml import flow mapping]
+  [title a document whose root line IS a flow map — not misread as a block mapping with a brace-prefixed key]
+  [in-yaml [#
+{k: v, n: 2}
+#]]
+  [out-cx [#
+{k: v, n: 2}
+#]]
+ ]
+
+ [; #441 — the CX→YAML emitter quotes a string only when its plain form would
+    re-read as another type. Before the fix a swallowed atof64 error quoted
+    EVERY string containing `.` or `e` ("The Hobbit", "year"), and `E` was not
+    checked at all (a string `1E5` emitted bare and re-imported as a float). ]
+
+ [case id=yaml-023-emit-idiomatic-quoting level=core
+  [tags yaml emit quoting]
+  [title strings containing dots or the letter e emit bare when they cannot re-read as numbers]
+  [in-cx [#
+{library: {title: 'The Hobbit', year: 1937, home: hello.world, ip: 0.0.0.0}}
+#]]
+  [out-yaml [#
+library:
+  title: The Hobbit
+  year: 1937
+  home: hello.world
+  ip: 0.0.0.0
+#]]
+ ]
+
+ [case id=yaml-024-emit-number-shaped-strings-quoted level=core
+  [tags yaml emit quoting typing]
+  [title number-shaped STRINGS stay quoted (including uppercase-E exponents); non-numbers with dots stay bare]
+  [in-cx [#
+{n: '1937', f: '1E5', pi: '3.14', v: 3.14.15}
+#]]
+  [out-yaml [#
+n: "1937"
+f: "1E5"
+pi: "3.14"
+v: 3.14.15
+#]]
+ ]
+
+ [; ── TF-2: the CX YAML subset (#1111) ────────────────────────────────────────
+    RULED: TF-2 = b (ledger/rulings_2026_08_30_text_format_surface.md).
+    Dialect = YAML 1.2 core schema; the subset ADDS block scalars and
+    multi-document streams; everything outside it REFUSES with the class
+    named (`unsupported` vs `malformed`, the #1100 rule). The one posture
+    ruled out is parsing successfully into wrong data.
+
+    yaml-022 below is the FIXTURE FLIP: it used to pin the silent
+    best-effort fallback that contradicted conversions.md §6.1's strict-
+    refusal posture. The spec wins; the fixture pinned a defect. ]
+
+ [case id=yaml-022-flow-malformed-refuses level=core
+  [tags yaml import flow refusal malformed]
+  [title malformed flow (unterminated bracket) REFUSES — it never degrades to a plain scalar (TF-2 flip)]
+  [in-yaml [#
+bad: [1, 2 extra
+ok: [3]
+#]]
+  [out-err [#
+malformed: unterminated flow sequence
+#]]
+ ]
+
+ [case id=yaml-025-block-scalar-literal level=core
+  [tags yaml import block-scalar]
+  [title literal block scalar (`|`) keeps its line breaks and clips to one trailing newline]
+  [in-yaml [#
+msg: |
+  line1
+  line2
+after: 1
+#]]
+  [out-json [#
+{"msg": "line1\nline2\n", "after": 1}
+#]]
+ ]
+
+ [case id=yaml-026-block-scalar-chomping level=core
+  [tags yaml import block-scalar chomping]
+  [title all three chomping modes — clip (default), strip (`-`) and keep (`+`)]
+  [in-yaml [#
+clip: |
+  a
+
+strip: |-
+  a
+
+keep: |+
+  a
+
+last: 1
+#]]
+  [out-json [#
+{"clip": "a\n", "strip": "a", "keep": "a\n\n", "last": 1}
+#]]
+ ]
+
+ [case id=yaml-027-block-scalar-folded level=core
+  [tags yaml import block-scalar folded]
+  [title folded block scalar (`>`) folds equal-indent breaks to spaces and keeps breaks at blank and more-indented lines]
+  [in-yaml [#
+msg: >
+  a
+  b
+
+  c
+   more
+#]]
+  [out-json [#
+{"msg": "a b\nc\n more\n"}
+#]]
+ ]
+
+ [case id=yaml-028-block-scalar-in-sequence level=core
+  [tags yaml import block-scalar sequence]
+  [title a block scalar is a sequence-item value too]
+  [in-yaml [#
+steps:
+  - |
+    run a
+    run b
+  - plain
+#]]
+  [out-json [#
+{"steps": ["run a\nrun b\n", "plain"]}
+#]]
+ ]
+
+ [case id=yaml-029-multi-document-stream level=core
+  [tags yaml import multidoc]
+  [title `---` separates DOCUMENTS — they no longer merge into one mapping]
+  [in-yaml [#
+a: 1
+---
+b: 2
+#]]
+  [out-json [#
+[{"a": 1}, {"b": 2}]
+#]]
+ ]
+
+ [case id=yaml-030-leading-document-marker level=core
+  [tags yaml import multidoc]
+  [title a leading `---` opens the FIRST document — it does not manufacture an empty one]
+  [in-yaml [#
+---
+a: 1
+#]]
+  [out-json [#
+{"a": 1}
+#]]
+ ]
+
+ [case id=yaml-031-core-schema-booleans level=core
+  [tags yaml import dialect norway]
+  [title YAML 1.2 core schema — only true/false are booleans; yes/no/on/off are STRINGS (the Norway problem, dead)]
+  [in-yaml [#
+country: no
+shipping: yes
+debug: on
+quiet: off
+real: true
+also: FALSE
+empty: ~
+#]]
+  [out-json [#
+{"country": "no", "shipping": "yes", "debug": "on", "quiet": "off", "real": true, "also": false, "empty": null}
+#]]
+ ]
+
+ [case id=yaml-032-inline-comments level=core
+  [tags yaml import comments]
+  [title an inline `#` comment is a comment — it does not become part of the value; a `#` with no leading space is content]
+  [in-yaml [#
+port: 80 # the http port
+url: http://x/#frag
+quoted: 'a # b'
+#]]
+  [out-json [#
+{"port": 80, "url": "http://x/#frag", "quoted": "a # b"}
+#]]
+ ]
+
+ [case id=yaml-033-anchor-and-alias-read level=core
+  [tags yaml import anchor alias]
+  [title [#an anchored node and its alias read as the same value — anchors and aliases are in the subset since cx-examples#319 (YAML-1 = (a), RULED: STREAM-1); they used to land as the string '&b' with the anchored map hoisted, then were refused#]]
+  [in-yaml [#
+base: &b
+  x: 1
+copy: *b
+seq: [&s one, *s]
+&k key: *s
+again: *k
+#]]
+  [out-json [#
+{"base": {"x": 1}, "copy": {"x": 1}, "seq": ["one", "one"], "key": "one", "again": "key"}
+#]]
+ ]
+
+ [case id=yaml-034-alias-without-anchor-refused level=core
+  [tags yaml import refusal malformed alias]
+  [title [#an alias that names no anchor before it is MALFORMED (YAML 1.2 §7.1)#]]
+  [in-yaml [#
+a: 1
+copy: *b
+#]]
+  [out-err [#
+malformed: the alias `*b` names no anchor before it
+#]]
+ ]
+
+ [case id=yaml-105-alias-expansion-past-the-size-guard-declined level=core
+  [tags yaml import refusal unsupported alias guard]
+  [title [#aliases whose expansion passes the size guard are declined as UNSUPPORTED — YAML's billion-laughs shape (conversions.md §5.0: the guard is mandatory with aliases)#]]
+  [in-yaml [#
+a: &a [x, x, x, x, x, x, x, x, x, x]
+b: &b [*a, *a, *a, *a, *a, *a, *a, *a, *a, *a]
+c: &c [*b, *b, *b, *b, *b, *b, *b, *b, *b, *b]
+d: &d [*c, *c, *c, *c, *c, *c, *c, *c, *c, *c]
+e: &e [*d, *d, *d, *d, *d, *d, *d, *d, *d, *d]
+f: &f [*e, *e, *e, *e, *e, *e, *e, *e, *e, *e]
+g: &g [*f, *f, *f, *f, *f, *f, *f, *f, *f, *f]
+#]]
+  [out-err [#
+unsupported: the aliases expand past 1000000 nodes
+#]]
+ ]
+
+ [case id=yaml-106-a-tag-handle-bound-to-the-core-prefix-reads level=core
+  [tags yaml import tag directive]
+  [title [#a `%TAG` handle bound to the core schema's prefix names the core tag — `!yaml!str` is `!!str` (YAML 1.2 §6.8.2; U3C3, cx-examples#319)#]]
+  [in-yaml [#
+%TAG !yaml! tag:yaml.org,2002:
+---
+a: !yaml!str 1
+b: !yaml!int "2"
+#]]
+  [out-json [#
+{"a": "1", "b": 2}
+#]]
+ ]
+
+ [case id=yaml-107-an-explicit-key-past-its-line-reads level=core
+  [tags yaml import explicit-key]
+  [title [#an explicit key may be a block scalar or a plain scalar continued on deeper lines (5WE3, JTV5; cx-examples#319)#]]
+  [in-yaml [#
+? |
+  block key
+: - one
+  - two
+? a
+  b
+: c
+#]]
+  [out-json [#
+{"block key\n": ["one", "two"], "a b": "c"}
+#]]
+ ]
+
+ [case id=yaml-108-an-anchored-alias-is-refused level=core
+  [tags yaml import refusal malformed anchor alias]
+  [title [#an alias cannot carry an anchor, and a node has at most one anchor (YAML 1.2 §6.9, §7.1; SR86, 4JVG)#]]
+  [in-yaml [#
+a: &x 1
+b: &y *x
+#]]
+  [out-err [#
+malformed: an alias cannot carry an anchor
+#]]
+ ]
+
+ [case id=yaml-035-merge-key-refused level=core
+  [tags yaml import refusal unsupported merge]
+  [title merge keys refuse as UNSUPPORTED — they no longer land as a literal '<<' key]
+  [in-yaml [#
+derived:
+  <<: *base
+  y: 2
+#]]
+  [out-err [#
+unsupported: merge keys
+#]]
+ ]
+
+ [case id=yaml-036-directive-refused level=core
+  [tags yaml import refusal unsupported directive]
+  [title [#a `%YAML` directive naming a version this reader does not read refuses as UNSUPPORTED — `%YAML 1.2` itself is read since cx-private#1872 §2 ruling (a) (yaml-062)#]]
+  [in-yaml [#
+%YAML 2.0
+---
+a: 1
+#]]
+  [out-err [#
+unsupported: `%YAML 2.0`
+#]]
+ ]
+
+ [case id=yaml-037-foreign-tag-refused level=core
+  [tags yaml import refusal unsupported tag]
+  [title [#a tag outside the core schema and the CX envelope refuses as UNSUPPORTED — it is never carried through as literal text (the core schema's `!!str` is read since cx-private#1872 §2 ruling (a), yaml-061)#]]
+  [in-yaml [#
+n: !!python/object 5
+#]]
+  [out-err [#
+unsupported: the tag `!!python/object`
+#]]
+ ]
+
+ [case id=yaml-038-non-finite-float-refused level=core
+  [tags yaml import refusal unsupported float]
+  [title `.inf` / `.nan` refuse as UNSUPPORTED — CX floats are finite-only]
+  [in-yaml [#
+x: .inf
+#]]
+  [out-err [#
+CX floats are finite-only
+#]]
+ ]
+
+ [case id=yaml-039-trailing-junk-refused level=core
+  [tags yaml import refusal malformed]
+  [title a line that is not a mapping entry refuses as MALFORMED — it is no longer skipped silently]
+  [in-yaml [#
+a: 1
+oops
+#]]
+  [out-err [#
+malformed: expected a `key: value` mapping entry
+#]]
+ ]
+
+ [case id=yaml-040-bad-indentation-refused level=core
+  [tags yaml import refusal malformed indentation]
+  [title indentation belonging to no open collection refuses as MALFORMED]
+  [in-yaml [#
+a: 1
+   b: 2
+#]]
+  [out-err [#
+malformed: unexpected indentation
+#]]
+ ]
+
+ [case id=yaml-041-explicit-key-refused level=core
+  [tags yaml import refusal unsupported explicit-key]
+  [title [#an explicit key that is a collection refuses as UNSUPPORTED — a CX map key is a scalar (an explicit scalar key is read since cx-private#1872 §2 ruling (a), yaml-063)#]]
+  [in-yaml [#
+? - complex
+: value
+#]]
+  [out-err [#
+unsupported: an explicit key that is not a scalar
+#]]
+ ]
+
+ [case id=yaml-042-emit-quotes-reserved-plain level=core
+  [tags yaml emit quoting dialect]
+  [title the emitter quotes every string the reader would resolve to a non-string — including the 1.1 booleans a foreign reader still resolves]
+  [in-cx [#
+{a: 'no', b: 'TRUE', c: '~', d: '.inf', e: '0x1A', f: 'Off'}
+#]]
+  [out-yaml [#
+a: "no"
+b: "TRUE"
+c: "~"
+d: ".inf"
+e: "0x1A"
+f: "Off"
+#]]
+ ]
+
+ [case id=yaml-043-radix-integers level=core
+  [tags yaml import dialect numbers]
+  [title core-schema hex and octal integers resolve as integers]
+  [in-yaml [#
+mode: 0o755
+mask: 0xFF
+#]]
+  [out-json [#
+{"mode": 493, "mask": 255}
+#]]
+ ]
+
+ [case id=yaml-044-an-exponent-with-no-mantissa-is-a-string level=core
+  [tags yaml import float exponent string refute-1]
+  [title a YAML plain scalar with no mantissa digit is a string, never 0.0e0 — the class of cx-private#1776]
+  [in-yaml [#
+b: e5
+c: 1e
+#]]
+  [out-cx [#
+{b: e5, c: '1e'}
+#]]
+ ]
+
+ [case id=yaml-045-a-float-needs-a-mantissa-and-an-exponent-digit level=core
+  [tags yaml import export float exponent string issue-cx-core-data-30]
+  [title the YAML reader and writer ask the YAML 1.2 core-schema float shape — .e1 and e+1 are strings, 01.5 is the core schema's float, and a string e5 or 1e is written plain because it reads back a string]
+  [; cx-core-data#30. Measured RED on release 75a01e5cf: c: .e1 and d: e+1 read 0.0e0 ]
+  [in-yaml [#
+c: .e1
+d: e+1
+e: 01.5
+#]]
+  [out-cx [#
+{c: '.e1', d: 'e+1', e: 1.5e0}
+#]]
+ ]
+
+ [case id=yaml-046-a-string-shaped-like-no-float-is-written-plain level=core
+  [tags yaml export float exponent string issue-cx-core-data-30]
+  [title the YAML writer quotes a string only when it would re-read as a float under the core schema — e5, 1e and .e1 are written plain, 1.5 quoted]
+  [; cx-core-data#30, the writer half: emitter_yaml.v carried the same atof64 guard as the reader ]
+  [in-cx [#
+[r a='e5' b='1e' c='1.5' d='.e1']
+#]]
+  [out-yaml [#
+r:
+  a: e5
+  b: 1e
+  c: "1.5"
+  d: .e1
+#]]
+ ]
+
+ [case id=yaml-047-a-repeated-mapping-key-is-refused level=core
+  [tags yaml import refusal malformed duplicate-key issue-cx-core-data-6]
+  [title a repeated block mapping key REFUSES, naming the key — never merged into an array (YAML 1.2 §3.2.1.1; JSON and TOML refuse the same shape)]
+  [; cx-core-data#6. Measured RED on release 75a01e5cf: {a: [1, 2]} ]
+  [in-yaml [#
+a: 1
+a: 2
+#]]
+  [out-err [#
+malformed: duplicate mapping key `a`
+#]]
+ ]
+
+ [case id=yaml-048-a-repeated-flow-mapping-key-is-refused level=core
+  [tags yaml import refusal malformed duplicate-key flow issue-cx-core-data-6]
+  [title a repeated key in a flow mapping REFUSES too]
+  [; cx-core-data#6. Measured RED on release 75a01e5cf: the last value kept silently ]
+  [in-yaml [#
+m: {a: 1, a: 2}
+#]]
+  [out-err [#
+malformed: duplicate mapping key `a`
+#]]
+ ]
+
+ [case id=yaml-045-plain-scalar-colon-space-refused level=core issue='cx-home/cx-private#1704'
+  [tags yaml import refusal malformed plain-scalar]
+  [title a plain scalar holding `: ` refuses as MALFORMED (YAML 1.2 §7.3.3), the line GitHub's reader refuses — cx-private#1704]
+  [in-yaml [#
+a:
+  - name: x (RULED: C-1)
+    run: y
+#]]
+  [out-err [#
+malformed: a plain scalar cannot contain `: `
+#]]
+ ]
+
+ [case id=yaml-046-plain-value-colon-space-refused level=core issue='cx-home/cx-private#1704'
+  [tags yaml import refusal malformed plain-scalar]
+  [title a block mapping value `a: b: c` refuses as MALFORMED, never the string 'b: c' — cx-private#1704]
+  [in-yaml [#
+a: b: c
+#]]
+  [out-err [#
+malformed: a plain scalar cannot contain `: `
+#]]
+ ]
+
+ [case id=yaml-047-quoted-colon-space-reads level=core issue='cx-home/cx-private#1704'
+  [tags yaml import plain-scalar quoting]
+  [title the quoted spelling of a value holding `: ` reads as the string, and a colon with no space after it stays plain — cx-private#1704]
+  [in-yaml [#
+name: 'x (RULED: C-1)'
+url: http://h/p
+at: 10:30
+#]]
+  [out-json [#
+{"name": "x (RULED: C-1)", "url": "http://h/p", "at": "10:30"}
+#]]
+ ]
+
+ [# cx-private#1872 (the YAML Test Suite run, cx-examples#320–#326): constructs inside the CX
+    subset the line-based reader refused or misread. #]
+ [case id=yaml-048-quoted-scalar-across-lines level=core issue='cx-home/cx-private#1872'
+  [tags yaml import quoted multi-line folding gap-320]
+  [title [#a quoted scalar continues on the next lines, folded (YAML 1.2 §7.3.1/§7.3.2, §6.5): a break is a space, an empty line a line feed, an escaped break joins; white space may precede a quoted key's colon (§3, gap-320)#]]
+  [in-yaml [#
+a: "x
+  y"
+b: 'p
+  q'
+"k" : v
+c: "one
+
+  two"
+d: "es\
+  caped"
+#]]
+  [out-json [#
+{"a": "x y", "b": "p q", "k": "v", "c": "one\ntwo", "d": "escaped"}
+#]]
+ ]
+
+ [case id=yaml-049-flow-collections-across-lines level=core issue='cx-home/cx-private#1872'
+  [tags yaml import flow multi-line trailing-comma single-pair gap-321]
+  [title [#a flow collection spans lines; a trailing comma adds no entry; a single pair in a flow sequence is a one-entry mapping (YAML 1.2 §7.4; §4, gap-321)#]]
+  [in-yaml [#
+a: {b: 1,
+  c: 2}
+d: [1, 2, ]
+e: {f: g, }
+h: [ YAML : separate ]
+i: [
+  x,   # a comment inside
+  "y, z"
+]
+#]]
+  [out-json [#
+{"a": {"b": 1, "c": 2}, "d": [1, 2], "e": {"f": "g"}, "h": [{"YAML": "separate"}], "i": ["x", "y, z"]}
+#]]
+ ]
+
+ [case id=yaml-050-flow-empty-entry-refuses level=core issue='cx-home/cx-private#1872'
+  [tags yaml import flow refusal malformed gap-321]
+  [title [#an empty flow sequence entry is not YAML — it read as null (§4, gap-321)#]]
+  [in-yaml [#
+a: [ , x]
+#]]
+  [out-err [#
+malformed: an empty flow sequence entry
+#]]
+ ]
+
+ [case id=yaml-051-flow-collection-key-unsupported level=core issue='cx-home/cx-private#1872'
+  [tags yaml import flow key refusal unsupported gap-321]
+  [title [#a flow collection as a mapping key has no CX map key — refused as unsupported, never split at its comma into two keys (§4, gap-321)#]]
+  [in-yaml [#
+{a: [b, c], [d, e]: f}
+#]]
+  [out-err [#
+unsupported: a flow collection as a mapping key
+#]]
+ ]
+
+ [case id=yaml-052-plain-scalar-across-lines level=core issue='cx-home/cx-private#1872'
+  [tags yaml import plain multi-line folding gap-322]
+  [title [#a plain scalar continues on more-indented lines, folded (YAML 1.2 §7.3.3, §6.5): `a: b` / ` c` is 'b c', an empty line a line feed (§5, gap-322)#]]
+  [in-yaml [#
+a: b
+ c
+d: e
+
+  f
+g:
+  - h
+    i
+#]]
+  [out-json [#
+{"a": "b c", "d": "e\nf", "g": ["h i"]}
+#]]
+ ]
+
+ [case id=yaml-053-double-quoted-escapes level=core issue='cx-home/cx-private#1872'
+  [tags yaml import escapes double-quoted gap-326]
+  [title [#every YAML 1.2 §5.7 escape decodes — \u, \x, \/, \b, \t, \e, \N — where \uXXXX and \xXX were kept as written (§9, gap-326)#]]
+  [in-yaml [#
+a: "☺\x41\/"
+b: "tab\there\tdone"
+#]]
+  [out-json [#
+{"a": "☺A/", "b": "tab\there\tdone"}
+#]]
+ ]
+
+ [case id=yaml-054-undefined-escape-refuses level=core issue='cx-home/cx-private#1872'
+  [tags yaml import escapes refusal malformed gap-326]
+  [title [#an escape YAML does not define (`\.`) refuses — it read as written (§9, gap-326)#]]
+  [in-yaml [#
+a: "\."
+#]]
+  [out-err [#
+malformed: the escape `\.` is not one YAML 1.2 §5.7 defines
+#]]
+ ]
+
+ [case id=yaml-055-block-scalar-folding-and-chomping level=core issue='cx-home/cx-private#1872'
+  [tags yaml import block-scalar folding chomping gap-323]
+  [title [#a folded scalar keeps the breaks around a more-indented line and its empty lines; a spaces-only line past the indentation is literal content; keep chomping of empty content is one break per empty line (YAML 1.2 §8.1.1–§8.1.3; §6, gap-323)#]]
+  [in-yaml [#
+a: >
+  x
+  y
+
+   z
+  w
+b: |
+  l1
+   
+  l3
+c: |+
+
+d: end
+#]]
+  [out-json [#
+{"a": "x y\n\n z\nw\n", "b": "l1\n \nl3\n", "c": "\n", "d": "end"}
+#]]
+ ]
+
+ [case id=yaml-056-block-scalar-bad-header-refuses level=core issue='cx-home/cx-private#1872'
+  [tags yaml import block-scalar refusal malformed gap-323]
+  [title [#an indentation indicator of 0 is not a block-scalar header — refused, where it read as the string '|0' (§6, gap-323)#]]
+  [in-yaml [#
+a: |0
+  x
+#]]
+  [out-err [#
+malformed: malformed block-scalar header
+#]]
+ ]
+
+ [case id=yaml-057-tab-as-separation level=core issue='cx-home/cx-private#1872'
+  [tags yaml import tab separation gap-324]
+  [title [#a tab after a mapping key's colon, and after the indentation before a scalar, is separation white space (YAML 1.2 §6.2) — it was refused (§7, gap-324)#]]
+  [in-yaml [#
+a:	1
+b:
+ 	c
+#]]
+  [out-json [#
+{"a": 1, "b": "c"}
+#]]
+ ]
+
+ [case id=yaml-058-tab-after-a-dash level=core issue='cx-home/cx-private#1872'
+  [tags yaml import tab sequence gap-324]
+  [title [#a tab separates a sequence entry's `-` from a scalar — `-\t-1` is the entry -1, it read as the string (§7, gap-324)#]]
+  [in-yaml [#
+-	-1
+-	x
+#]]
+  [out-json [#
+[-1, "x"]
+#]]
+ ]
+
+ [case id=yaml-059-tab-before-a-nested-block-refuses level=core issue='cx-home/cx-private#1872'
+  [tags yaml import tab sequence refusal malformed gap-324]
+  [title [#a tab before a nested block sequence indicator is indentation — refused (YAML 1.2 §6.1), where `-\t-` was accepted (§7, gap-324)#]]
+  [in-yaml [#
+-	-
+#]]
+  [out-err [#
+malformed: a tab before a nested block node
+#]]
+ ]
+
+ [case id=yaml-060-document-marker-then-tab level=core issue='cx-home/cx-private#1872'
+  [tags yaml import tab document gap-324]
+  [title [#`---` followed by a tab opens a document whose content follows — it read as the string '---\tx' (§7, gap-324)#]]
+  [in-yaml [#
+---	x
+#]]
+  [out-json [#
+"x"
+#]]
+ ]
+
+ [case id=yaml-061-core-schema-tags level=core issue='cx-home/cx-private#1872'
+  [tags yaml import tags core-schema gap-319]
+  [title [#the YAML 1.2 core schema's own tags are read — `!!str` `!!int` `!!float` `!!bool` `!!null` `!!map` `!!seq`, verbatim or shorthand, and the non-specific `!`; the tag names the type, so `!!str 1` is '1' (§2 ruling (a), gap-319)#]]
+  [in-yaml [#
+a: !!str 1
+b: !!int "2"
+c: !!float 3
+d: !!bool true
+e: !!null ~
+f: !!map
+  g: h
+i: !!seq [1]
+j: ! 4
+k: !<tag:yaml.org,2002:str> 5
+!!str l: m
+#]]
+  [out-json [#
+{"a": "1", "b": 2, "c": 3.0, "d": true, "e": null, "f": {"g": "h"}, "i": [1], "j": "4", "k": "5", "l": "m"}
+#]]
+ ]
+
+ [case id=yaml-062-directives-read level=core issue='cx-home/cx-private#1872'
+  [tags yaml import directives gap-319]
+  [title [#a `%YAML 1.2` and a `%TAG` directive before `---` are read and dropped — they were refused (§2 ruling (a), gap-319)#]]
+  [in-yaml [#
+%YAML 1.2
+%TAG !e! tag:example.com,2000:
+---
+a: 1
+#]]
+  [out-json [#
+{"a": 1}
+#]]
+ ]
+
+ [case id=yaml-063-explicit-scalar-keys level=core issue='cx-home/cx-private#1872'
+  [tags yaml import explicit-key gap-319]
+  [title [#an explicit key that is a scalar is read — `? a` / `: 1` is a: 1, a `? b` with no `:` line is b: null (§2 ruling (a), gap-319)#]]
+  [in-yaml [#
+? a
+: 1
+? b
+c: 2
+#]]
+  [out-json [#
+{"a": 1, "b": null, "c": 2}
+#]]
+ ]
+
+ [case id=yaml-064-local-tag-still-refused level=core issue='cx-home/cx-private#1872'
+  [tags yaml import tags refusal unsupported gap-319]
+  [title [#a local tag stays outside the subset — refused as unsupported, never carried as text (§2 ruling (a), gap-319)#]]
+  [in-yaml [#
+a: !foo x
+#]]
+  [out-err [#
+unsupported: the tag `!foo`
+#]]
+ ]
+
+ [case id=yaml-065-directive-without-document-start level=core issue='cx-home/cx-private#1872'
+  [tags yaml import directives refusal malformed gap-319]
+  [title [#a directive must be followed by `---` (YAML 1.2 §9.2) — one with no document start is malformed#]]
+  [in-yaml [#
+%YAML 1.2
+a: 1
+#]]
+  [out-err [#
+malformed: a directive with no `---` after it
+#]]
+ ]
+
+ [case id=yaml-066-empty-key-is-unsupported level=core issue='cx-home/cx-private#1881'
+  [tags yaml import empty-key refusal unsupported gap-350]
+  [title [#cx-private#1881 §1: an empty mapping key is valid YAML — a null node — and a CX map key cannot be null (cxdm.md §2.6): declined as unsupported, as a collection key is; it was refused as malformed (NHX8, S3PD, SM9W/01, UKK6/00)#]]
+  [in-yaml [#
+a: b
+: c
+#]]
+  [out-err [#
+unsupported: an empty or null mapping key
+#]]
+ ]
+
+ [case id=yaml-067-empty-key-in-a-flow-pair-is-unsupported level=core issue='cx-home/cx-private#1881'
+  [tags yaml import empty-key flow refusal unsupported gap-350]
+  [title [#cx-private#1881 §1: `[ : x ]` is a single pair with an empty key — unsupported, not a plain scalar holding `: `; `!!null` as a key and `{ ? }` decline the same way (CFD4, FH7J, FRK4)#]]
+  [in-yaml [#
+- [ : x ]
+#]]
+  [out-err [#
+unsupported: an empty or null mapping key
+#]]
+ ]
+
+ [case id=yaml-068-null-tagged-key-is-unsupported level=core issue='cx-home/cx-private#1881'
+  [tags yaml import empty-key tags refusal unsupported gap-350]
+  [title [#cx-private#1881: a `!!null` key is a null node — unsupported; it read as the key `''` (FH7J)#]]
+  [in-yaml [#
+- !!null : a
+#]]
+  [out-err [#
+unsupported: an empty or null mapping key
+#]]
+ ]
+
+ [case id=yaml-069-yaml-directive-parameters level=core issue='cx-home/cx-private#1881'
+  [tags yaml import directives refusal malformed gap-351]
+  [title [#cx-private#1881 §2: `%YAML` takes one `<major>.<minor>` and then only a comment after white space — `%YAML 1.2 foo` is malformed (H7TQ); so is `%YAML 1.1#c` (MUS6/00)#]]
+  [in-yaml [#
+%YAML 1.2 foo
+---
+a
+#]]
+  [out-err [#
+malformed: `%YAML 1.2 foo` — a `%YAML` directive is
+#]]
+ ]
+
+ [case id=yaml-070-second-yaml-directive level=core issue='cx-home/cx-private#1881'
+  [tags yaml import directives refusal malformed gap-351]
+  [title [#cx-private#1881 §2: one `%YAML` per document (YAML 1.2 §6.8.1) — a second is malformed (SF5V)#]]
+  [in-yaml [#
+%YAML 1.2
+%YAML 1.2
+---
+a
+#]]
+  [out-err [#
+malformed: a second `%YAML` directive for one document
+#]]
+ ]
+
+ [case id=yaml-071-directive-after-a-document level=core issue='cx-home/cx-private#1881'
+  [tags yaml import directives refusal malformed gap-351]
+  [title [#cx-private#1881 §2: a directive after `---` opened a document needs `...` first — it was read as the document's scalar (MUS6/01)#]]
+  [in-yaml [#
+%YAML 1.2
+---
+%YAML 1.2
+---
+a
+#]]
+  [out-err [#
+malformed: a directive after a document start
+#]]
+ ]
+
+ [case id=yaml-072-flow-continuation-not-indented level=core issue='cx-home/cx-private#1881'
+  [tags yaml import flow multi-line indentation refusal malformed gap-352]
+  [title [#cx-private#1881 §3: inside a block collection a flow collection's continuation lines are indented past it — `flow: [a,\nb,\nc]` is malformed (9C9N); a line holding only the closing bracket may sit at the owner's column (yaml-049)#]]
+  [in-yaml [#
+flow: [a,
+b,
+c]
+#]]
+  [out-err [#
+malformed: unterminated flow sequence — no closing `]` before a line indented at or left of column 1
+#]]
+ ]
+
+ [case id=yaml-073-quoted-continuation-not-indented level=core issue='cx-home/cx-private#1881'
+  [tags yaml import quoted multi-line indentation refusal malformed gap-352]
+  [title [#cx-private#1881 §3: a quoted scalar's continuation lines are indented past its owner (QB6E)#]]
+  [in-yaml [#
+quoted: "a
+b
+c"
+#]]
+  [out-err [#
+malformed: a continuation line of a quoted scalar must be indented past column 1
+#]]
+ ]
+
+ [case id=yaml-074-tab-is-not-continuation-indentation level=core issue='cx-home/cx-private#1881'
+  [tags yaml import quoted tab indentation refusal malformed gap-352]
+  [title [#cx-private#1881 §3: a tab is never indentation — `foo: "bar\n\tbaz"` is malformed (DK95/01); with a space before the tab the line is indented and reads#]]
+  [in-yaml [#
+foo: "bar
+	baz"
+#]]
+  [out-err [#
+malformed: a continuation line of a quoted scalar must be indented past column 1
+#]]
+ ]
+
+ [case id=yaml-075-tab-indented-flow-continuation level=core issue='cx-home/cx-private#1881'
+  [tags yaml import flow tab indentation refusal malformed gap-352]
+  [title [#cx-private#1881 §3: `- [\n\tfoo,\n foo\n ]` — the tab-led line is not indented (Y79Y/003)#]]
+  [in-yaml [#
+- [
+	foo,
+ foo
+ ]
+#]]
+  [out-err [#
+malformed: unterminated flow sequence
+#]]
+ ]
+
+ [case id=yaml-076-comment-ends-a-flow-plain-scalar level=core issue='cx-home/cx-private#1881'
+  [tags yaml import flow comment refusal malformed gap-353]
+  [title [#cx-private#1881 §4: a comment ends a plain scalar — the next line cannot continue it; `word2` then needs a `,` (CML9)#]]
+  [in-yaml [#
+key: [ word1
+#  xxx
+  word2 ]
+#]]
+  [out-err [#
+malformed: a comment ended the flow scalar before this line
+#]]
+ ]
+
+ [case id=yaml-077-hash-without-space-is-not-a-comment level=core issue='cx-home/cx-private#1881'
+  [tags yaml import flow comment refusal malformed gap-353]
+  [title [#cx-private#1881 §4: `#` is a comment only after white space; `#invalid` cannot start a plain scalar (CVW2)#]]
+  [in-yaml [#
+[ a, b, c,#invalid ]
+#]]
+  [out-err [#
+malformed: a plain scalar cannot start with `#`
+#]]
+ ]
+
+ [case id=yaml-078-flow-sequence-implicit-key-on-one-line level=core issue='cx-home/cx-private#1881'
+  [tags yaml import flow implicit-key refusal malformed gap-353]
+  [title [#cx-private#1881 §4: a single pair's implicit key in a flow sequence sits on one line with its `:` (DK4H); a flow mapping's key may end its line (4MUZ)#]]
+  [in-yaml [#
+[ key
+  : value ]
+#]]
+  [out-err [#
+malformed: an implicit key in a flow sequence entry must sit on one line
+#]]
+ ]
+
+ [case id=yaml-079-document-marker-inside-a-quoted-scalar level=core issue='cx-home/cx-private#1881'
+  [tags yaml import quoted document-marker refusal malformed gap-353]
+  [title [#cx-private#1881 §4: `...` at column 0 is a document marker even inside a quoted scalar — content after it is malformed (9MQT/01)#]]
+  [in-yaml [#
+--- "a
+... x
+b"
+#]]
+  [out-err [#
+malformed: content after a document end marker
+#]]
+ ]
+
+ [case id=yaml-080-end-marker-with-a-comment level=core issue='cx-home/cx-private#1881'
+  [tags yaml import document-marker comment gap-353]
+  [title [#cx-private#1881 §4: `... # Suffix` ends the document as `...` does — it read as the text `Document ...` (RTP8)#]]
+  [in-yaml [#
+Document
+... # Suffix
+#]]
+  [out-json [#
+"Document"
+#]]
+ ]
+
+ [case id=yaml-081-empty-document-is-null level=core issue='cx-home/cx-private#1881'
+  [tags yaml import multidoc empty-document gap-354]
+  [title [#cx-private#1881 §5: an empty document is null (YAML 1.2 §9.1.3) — in a stream too, as a single-document read answers (6XDY, PUW8, 9DXL, 6ZKB, W4TN, UT92)#]]
+  [in-yaml [#
+---
+a: b
+---
+#]]
+  [out-json [#
+[{"a": "b"}, null]
+#]]
+ ]
+
+ [case id=yaml-082-plain-flow-key-keeps-its-colon level=core issue='cx-home/cx-private#1881'
+  [tags yaml import flow keys gap-321]
+  [title [#cx-private#1881: inside a plain flow key a `:` not followed by white space is text — `{ http://foo.com, a: b }` keys `http://foo.com` (4ABK); it split at `http`#]]
+  [in-yaml [#
+{ http://foo.com, a: b }
+#]]
+  [out-json [#
+{"a": "b", "http://foo.com": null}
+#]]
+ ]
+
+ [case id=yaml-083-str-tag-on-an-empty-node level=core issue='cx-home/cx-private#1881'
+  [tags yaml import tags gap-319]
+  [title [#cx-private#1881: `!!str` on an empty node is the empty string, not null (FH7J)#]]
+  [in-yaml [#
+b: !!str
+#]]
+  [out-json [#
+{"b": ""}
+#]]
+ ]
+
+ [case id=yaml-084-quoted-flow-key-colon-on-the-next-line level=core issue='cx-home/cx-private#1883'
+  [tags yaml import flow keys gap-358]
+  [title [#cx-private#1883: in a flow mapping a quoted (JSON-like) key may be followed by separation across lines, then `:` and an adjacent value — `{ "foo"\n  :bar }` reads {foo: bar} (5MUD, K3WX); after #1881 it was refused as an unterminated quote#]]
+  [in-yaml [#
+- { "foo"
+  :bar }
+- { 'foo' # comment
+  :bar }
+- k: { "foo"
+    :bar }
+#]]
+  [out-json [#
+[{"foo": "bar"}, {"foo": "bar"}, {"k": {"foo": "bar"}}]
+#]]
+ ]
+
+ [case id=yaml-085-flow-sequence-implicit-key-one-line level=core issue='cx-home/cx-private#1883'
+  [tags yaml import flow keys gap-358]
+  [title [#cx-private#1883: in a flow sequence a quoted key's `:` on the next line is malformed — an implicit key sits on one line (ZXT5) — and the refusal says so, not that the quote is unterminated#]]
+  [in-yaml [#
+[ "foo"
+  :bar ]
+#]]
+  [out-err [#
+malformed: an implicit key in a flow sequence entry must sit on one line with its `:`
+#]]
+ ]
+
+ [case id=yaml-086-flow-sequence-json-key-adjacent-value level=core issue='cx-home/cx-private#1883'
+  [tags yaml import flow keys gap-321]
+  [title [#cx-private#1883: in a flow sequence a quoted (JSON-like) key takes an adjacent value on its line — `[ "JSON like":adjacent ]` is [{JSON like: adjacent}] (9MMW); it was refused as an unterminated quote#]]
+  [in-yaml [#
+[ "JSON like":adjacent, "b" :c ]
+#]]
+  [out-json [#
+[{"JSON like": "adjacent"}, {"b": "c"}]
+#]]
+ ]
+
+ [case id=yaml-087-flow-sequence-pair-with-a-collection-key level=core issue='cx-home/cx-private#1883'
+  [tags yaml import flow keys gap-321]
+  [title [#a single pair in a flow sequence whose key is a flow collection (`[ {JSON: like}:adjacent ]`, 9MMW; 4FJ6) is valid YAML with no CX map key: declined as unsupported (conversions.md §5.0), not refused as malformed#]]
+  [in-yaml [#
+- [ {JSON: like}:adjacent ]
+#]]
+  [out-err [#
+unsupported: a flow collection as a mapping key
+#]]
+ ]
+
+ [case id=yaml-090-tag-alone-before-a-block-mapping level=core issue='cx-home/cx-core-data#65'
+  [tags yaml import tags block-collection]
+  [title [#cx-core-data#65: `- !!map # comment` then `  foo : bar`: a core tag alone on its line tags the block collection that starts on the next line (YAML 1.2 §8.2.1, Example 8.22; 735Y, 6JWB) — it refused as `!!map` tagging a non-mapping#]]
+  [in-yaml [#
+- !!map # Block collection
+  foo : bar
+- !!seq
+  - !!str a
+#]]
+  [out-json [#
+[{"foo": "bar"}, ["a"]]
+#]]
+ ]
+
+ [case id=yaml-091-tag-alone-before-a-nested-sequence level=core issue='cx-home/cx-core-data#65'
+  [tags yaml import tags block-collection]
+  [title [#cx-core-data#65: `- !!seq` then ` - nested` (the nested sequence one column deeper) — 57H4#]]
+  [in-yaml [#
+sequence: !!seq
+- entry
+- !!seq
+ - nested
+mapping: !!map
+ foo: bar
+#]]
+  [out-json [#
+{"mapping": {"foo": "bar"}, "sequence": ["entry", ["nested"]]}
+#]]
+ ]
+
+ [case id=yaml-092-tag-on-the-document-start-line level=core issue='cx-home/cx-core-data#65'
+  [tags yaml import multidoc tags block-collection]
+  [title [#cx-core-data#65: `--- !!map` then `? a`, `--- !!str` then a plain scalar on the next lines: the tag tags the document's node (35KP); a scalar there is typed by the tag, not auto-typed#]]
+  [in-yaml [#
+--- !!map
+? a
+: b
+--- !!seq
+- !!str c
+--- !!str
+d
+e
+--- !!str
+1
+#]]
+  [out-json [#
+[{"a": "b"}, ["c"], "d e", "1"]
+#]]
+ ]
+
+ [case id=yaml-093-json-like-key-adjacent-colon level=core issue='cx-home/cx-core-data#65'
+  [tags yaml import flow keys]
+  [title [#cx-core-data#65: a quoted (JSON-like) key takes its `:` adjacent in a flow sequence's single pair (YAML 1.2 §7.4.2; 9MMW) — it read as an unterminated double-quoted scalar#]]
+  [in-yaml [#
+- [ YAML : separate ]
+- [ "JSON like":adjacent ]
+#]]
+  [out-json [#
+[[{"YAML": "separate"}], [{"JSON like": "adjacent"}]]
+#]]
+ ]
+
+ [case id=yaml-095-binary-across-lines level=core issue='cx-home/cx-core-data#65'
+  [tags yaml import tags binary]
+  [title [#cx-core-data#65: `!!binary "\` then base64 lines joined by escaped line breaks, and `!!binary |` over a literal block: one payload, white space ignored (Spec Example 2.23; 565N) — it read as an unterminated double-quoted scalar#]]
+  [in-yaml [#
+canonical: !!binary "\
+ aGVs\
+ bG8="
+generic: !!binary |
+ aGVs
+ bG8=
+#]]
+  [out-json [#
+{"canonical": "aGVsbG8=", "generic": "aGVsbG8="}
+#]]
+ ]
+
+ [case id=yaml-096-escaped-tab-before-a-line-break level=core issue='cx-home/cx-core-data#65'
+  [tags yaml import double-quoted folding]
+  [title [#cx-core-data#65: `\<TAB>` before a line break is an escaped tab, then the break folds to a space (YAML 1.2 §7.3.1; DE56/02, DE56/03) — the tab was dropped as trailing white space#]]
+  [in-yaml [#
+a: "3 trailing\	
+    tab"
+b: "4 trailing\	  
+    tab"
+#]]
+  [out-json [#
+{"a": "3 trailing\t tab", "b": "4 trailing\t tab"}
+#]]
+ ]
+
+ [case id=yaml-097-flow-explicit-key-across-lines level=core issue='cx-home/cx-core-data#65'
+  [tags yaml import flow keys explicit-key]
+  [title [#cx-core-data#65: `[` / `? foo` / ` bar : baz` / `]`: the `?` is the explicit-key indicator, the key `foo bar` (YAML 1.2 §7.4.1; CT4Q) — it read the key `? foo bar`#]]
+  [in-yaml [#
+[
+? foo
+ bar : baz
+]
+#]]
+  [out-json [#
+[{"foo bar": "baz"}]
+#]]
+ ]
+
+ [case id=yaml-098-plain-continuation-starting-with-a-dash level=core issue='cx-home/cx-core-data#65'
+  [tags yaml import plain folding sequence]
+  [title [#cx-core-data#65: a deeper line `- sequence entry` continues a sequence item's plain scalar — no entry opens inside a plain scalar (YAML 1.2 §7.3.3; AB8U) — it refused as unexpected indentation#]]
+  [in-yaml [#
+- single multiline
+ - sequence entry
+#]]
+  [out-json [#
+["single multiline - sequence entry"]
+#]]
+ ]
+
+ [case id=yaml-099-compact-sequence-on-an-explicit-value-line level=core issue='cx-home/cx-core-data#65'
+  [tags yaml import explicit-key sequence tabs]
+  [title [#cx-core-data#65: `: -\tb` — a block sequence starting on the explicit value's line, tabs after `-` as separation (Spec Example 6.2; A2M4) — it refused as trailing content#]]
+  [in-yaml [#
+? a
+: -	b
+  -  -	c
+     - d
+#]]
+  [out-json [#
+{"a": ["b", ["c", "d"]]}
+#]]
+ ]
+
+ [case id=yaml-100-rebound-secondary-handle-declines level=core issue='cx-home/cx-core-data#65'
+  [tags yaml import tags refusal unsupported directive]
+  [title [#cx-core-data#65: `%TAG !! tag:example.com,2000:app/` re-binds `!!`, so `!!int` there is a foreign tag — `unsupported` (§5.0), never the core-schema `!!int` (P76L) — it refused as a malformed integer#]]
+  [in-yaml [#
+%TAG !! tag:example.com,2000:app/
+---
+!!int 1 - 3 # Interval, not integer
+#]]
+  [out-err [#
+unsupported: `!!int` — a `%TAG !!` directive re-binds
+#]]
+ ]
+
+ [case id=yaml-101-sequence-on-a-key-line-stays-refused level=core issue='cx-home/cx-core-data#65'
+  [tags yaml import refusal malformed sequence]
+  [title [#cx-core-data#65: `key: - a` then `     - b` is a block sequence on its key's line — malformed (5U3A); a deeper `- ` line continues a plain scalar (yaml-098) but not one that itself opens with `- `#]]
+  [in-yaml [#
+key: - a
+     - b
+#]]
+  [out-err [#
+malformed:
+#]]
+ ]
+ [case id=yaml-102-core-tag-before-a-flow-collection-inside-flow level=core issue='cx-home/cx-private#1891'
+  [tags yaml import tags flow-collection]
+  [title [#cx-private#1891: inside a flow collection a core tag before a nested flow collection tags it — `!!map {` / `k: !!seq` / `[ a, !!str b]` / `}` is `{"k": ["a", "b"]}` (YAML 1.2 §7.1, EHF6) — it refused as an unterminated flow sequence after cx-core-data#65#]]
+  [in-yaml [#
+!!map {
+  k: !!seq
+  [ a, !!str b]
+}
+#]]
+  [out-json [#
+{"k": ["a", "b"]}
+#]]
+ ]
+
+ [case id=yaml-103-core-tag-before-a-flow-collection-same-line level=core issue='cx-home/cx-private#1891'
+  [tags yaml import tags flow-collection]
+  [title [#cx-private#1891: `[ !!seq [a], !!map {b: 1}, ! [c] ]` — a core tag before a flow collection inside flow reads the collection and holds it to the tag#]]
+  [in-yaml [#
+[ !!seq [a], !!map {b: 1}, ! [c] ]
+#]]
+  [out-json [#
+[["a"], {"b": 1}, ["c"]]
+#]]
+ ]
+
+ [case id=yaml-104-core-tag-on-the-wrong-flow-collection level=core issue='cx-home/cx-private#1891'
+  [tags yaml import tags flow-collection refusal malformed]
+  [title [#cx-private#1891: `{ k: !!seq {a: 1} }` — `!!seq` tags a flow mapping: malformed, as in block context#]]
+  [in-yaml [#
+{ k: !!seq {a: 1} }
+#]]
+  [out-err [#
+malformed: `!!seq` tags a node that is not a sequence
+#]]
+ ]
+]

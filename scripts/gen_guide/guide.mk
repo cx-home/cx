@@ -84,6 +84,9 @@ guide: $(GUIDE_CX_DEP)
 	@# five releases (#992). --warn reports and keeps going: the reuse
 	@# stays, the silence does not.
 	@OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/check_wasm_fresh.sh --warn || true
+	@# cx-private#2053: the reused bundle names the head that built it; say so
+	@# when that is not this tree's (make guide-wasm rebuilds and refuses).
+	@$(MAKE) --no-print-directory guide-engine-version-check || echo "guide: WARNING — the playground engine's version is not this tree's 'cx version' (make guide-wasm rebuilds it)"
 	@echo "guide: built $(GUIDE_OUT)/ via $(GUIDE_GEN)/guide_build.cx (render = .cx)"
 
 ## guide-snippets-check  Docs-example gate (#425): run every
@@ -147,6 +150,24 @@ playground-examples-regen: $(GUIDE_CX_DEP)
 guide-wasm: build-playground-wasm-for-guide playground-examples-regen
 	@$(MAKE) --no-print-directory guide
 
+## guide-engine-version-check  The playground engine names the head that
+##                                   built it (cx-private#2053): the bundle's
+##                                   cxlib.version() must be this tree's
+##                                   `cx version` headline, or refuse.
+# The status line prints cxlib.version(); the C ABI's cx_version() is the semver
+# identity alone (#984), so the build stamps the native cx's own headline into
+# the wasm-only export cx_wasm_build_version (cx-core-code's build_libcx_wasm.sh
+# reads CX_BUILD_VERSION) and cxlib.version() answers it. This step refuses a
+# bundle whose answer is not `cx version`'s for the same tree: strictly after
+# every build of the bundle, reported and kept going in `guide`, which reuses
+# the bundle by design (as check_wasm_fresh.sh --warn does there).
+GUIDE_TREE_VERSION = $(shell "$(GUIDE_CX_BIN)" version 2>/dev/null | head -1 | sed 's/^cx //')
+.PHONY: guide-engine-version-check
+guide-engine-version-check:
+	@want="$(GUIDE_TREE_VERSION)"; \
+	if [ -z "$$want" ]; then echo "[guide-engine-version] REFUSED: no 'cx version' headline from $(GUIDE_CX_BIN) (run: make build-vcx)" >&2; exit 2; fi; \
+	WASM_DIR=$(CURDIR)/dist/wasm node $(CURDIR)/deps/cx-core-code/scripts/wasm/check_build_version.mjs "$$want"
+
 ## guide-check  Gate the co-located stdlib docs against drift
 ##                                   (presence parity, purity agreement,
 ##                                   examples backed by the conformance
@@ -172,7 +193,7 @@ guide-wasm: build-playground-wasm-for-guide playground-examples-regen
 #
 # Idempotent — emcc skips re-link when sources are unchanged.
 .PHONY: build-playground-wasm-for-guide
-build-playground-wasm-for-guide:
+build-playground-wasm-for-guide: $(GUIDE_CX_DEP)
 	@# Build BOTH playground wasm artifacts:
 	@#   libcx-async.{js,wasm}    — single-threaded ASYNCIFY runtime.
 	@#                              Loaded by playground when the host
@@ -211,9 +232,11 @@ build-playground-wasm-for-guide:
 	@# bundles abort at instantiation there. cxlib.js selects it when
 	@# WebAssembly.Suspending is absent. MUST stay in lockstep with the
 	@# top-level Makefile's build-playground recipe.
-	@SINGLE_FILE=1 ASYNCIFY=1 ASYNCIFY_MODE=2 PTHREADS=0 OUT_NAME=libcx-async    DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
-	@SINGLE_FILE=0 ASYNCIFY=1 ASYNCIFY_MODE=2 PTHREADS=1 OUT_NAME=libcx-pthreads DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
-	@SINGLE_FILE=1 ASYNCIFY=0                 PTHREADS=0 OUT_NAME=libcx-sync     DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
+	@SINGLE_FILE=1 ASYNCIFY=1 ASYNCIFY_MODE=2 PTHREADS=0 OUT_NAME=libcx-async    CX_BUILD_VERSION="$(GUIDE_TREE_VERSION)" DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
+	@SINGLE_FILE=0 ASYNCIFY=1 ASYNCIFY_MODE=2 PTHREADS=1 OUT_NAME=libcx-pthreads CX_BUILD_VERSION="$(GUIDE_TREE_VERSION)" DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
+	@SINGLE_FILE=1 ASYNCIFY=0                 PTHREADS=0 OUT_NAME=libcx-sync     CX_BUILD_VERSION="$(GUIDE_TREE_VERSION)" DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
+	@# cx-private#2053: the bundle just built must name this tree's head.
+	@$(MAKE) --no-print-directory guide-engine-version-check
 
 ## guide-http   Build docs/guide/ + boot the dog-food CX HTTP static
 ##                                   server (scripts/gen_guide/guide_serve.cx)

@@ -1,0 +1,11 @@
+[# scripts/gen_guide/forms_check_cases/page.cxd — the planted page of forms_check.cx's
+   self-check (cx-private#2117). It cites the four cases of cases.cxd beside it: one that is
+   the same in both forms and three the step must name, each for its own reason. Read only by
+   `make verify-playground-examples`; no site serves it. #]
+
+[section id=forms-planted n='0' title='The planted page'
+  [body """One example holds; three do not."""]
+  [fixture id=forms-planted-same]
+  [fixture id=forms-planted-differs]
+  [fixture id=forms-planted-wrong-output]
+  [fixture id=forms-planted-no-def]]

@@ -1,0 +1,4 @@
+[flow name="order"
+  [args [order::string]]
+  [step name="approve" flow="@CHILD@" [args [order $args/order]]]
+  [step name="place" pivot=true [do 'orders-place' [order $args/order]]]]

@@ -1,0 +1,43 @@
+[; reference/connectors/order-pipeline/package.cxd ⊢ spec/03-approved/xap/xap_schemas/package.cxs
+   — the order-pipeline manifest DRAFT (reference/connectors/README.md §2.3;
+   RULED: 1430-f, 1430-e, 728-CK-1, CK-5, CK-6).
+
+   The integration example owns ONE feature, the `kind=bus` connector of
+   order-events.feature.cxd, whose defs (order-pipeline.cx) are the code
+   entry. It composes two more — crm-rest and orders-db, installed beside it
+   as their own packages — and the flow that orders all three
+   (order-pipeline.flow.cx) is a DOCUMENT: data in the flow's closed
+   vocabulary, naming each verb by its qualified name. So the manifest
+   requires the cx-connector library and no flow library, and names neither
+   of the other two packages: nothing in this code calls them (CK-6).
+
+   `[needs [gateways kind=bus]]` is the install-time CONSENT for what the one
+   gateway reaches. An embedded fabric opens no socket (connector.md §3.18.7:
+   the journal's `read`/`write`, never `net`); a served one or the bridge
+   dials, which is the deployment's to grant. The consequence ceiling is
+   `reversible`: every act verb publishes one message, and each has a
+   sibling that publishes its tombstone.
+
+   hash= and [signature] are absent by design, exactly as crm-rest's draft:
+   seal fills hash= and sign fills [signature] (distribution §6.1). ]
+[package name=order-pipeline version='1.0.0' kind=feature
+ [summary 'The integration example: a flow ordering two connectors verbs, its effects travelling a message bus.']
+ [publisher did=did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j name='cx-home internal']
+ [grammar
+  [verb name=approve effect=act consequence=reversible]
+  [verb name=withdraw effect=act consequence=reversible]
+  [verb name=publish effect=act consequence=reversible]
+  [verb name=retract effect=act consequence=reversible]
+  [verb name=consume effect=observe consequence=none]
+  [noun name=order-event]]
+ [exports
+  [def name=order-pipeline/apply doc='run one act of the order-events feature through the connector kit and answer its journal locator, or the event read back']
+  [def name=order-pipeline/receipt-of doc='read one publish receipt into the journal locator triple a flow records']
+  [def name=order-pipeline/consumed-of doc='fold one consume walk into the [order-event] it was asked for, with its content address']
+  [def name=order-pipeline/forward-of doc='find, on the effect stream, the message a compensator reverses, as its [compensates] link']
+  [def name=order-pipeline/readout doc='the order events ingested on the deployment stream, as valid at an instant']]
+ [requires
+  [require library=cx-connector]]
+ [needs consequence-ceiling=reversible
+  [gateways kind=bus]]
+ [license-terms ref=internal]]

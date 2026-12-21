@@ -1,0 +1,10 @@
+[runner name="all"
+  [journal url="file://@DIR@/j"]
+  [docs url="file://@DIR@/flows"]
+  [env 'env.cx']
+  [ingress bind="127.0.0.1:@PORT@"]
+  [on kind=schedule every=300ms start="@NADDR@" as=principal:did:key:z6MkSched]
+  [on kind=file glob="@DIR@/inbox/*.args" start="@ADDR@" as=principal:did:key:z6MkFile]
+  [on kind=intent intent="orders/submitted" start="@ADDR@" as=principal:did:key:z6MkIntent]
+  [on kind=webhook path="/gh/push" start="@ADDR@" as=principal:did:key:z6MkHook]
+  [courier every=150ms]]

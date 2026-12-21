@@ -21,7 +21,9 @@
 # reports what 2/3/6 would do; skips any state-changing operation. No
 # git commits, no tags, no pushes. Useful as a CI sanity gate ahead of an
 # actual tag commit. The real tag run still executes make test and make
-# verify-doc-links in full.
+# verify-doc-links in full. A dry run whose real tag would refuse (off the
+# release branch, a dirty tree, a core pin without the version) exits 3 with
+# every refusal on its last line (cx-private#2144 item 1).
 #
 # Usage (CX = deps/cx-core-code/vcx/target/cx):
 #   $CX --allow-all scripts/tag_release.cx vX.Y.Z            # full tag procedure
@@ -249,8 +251,18 @@
   # -- Step 6: report (the tag was created in step 3b) --
   [= $_6 [?if $dry
            [then [?let [= $_a [$say '[dry-run] would print push instructions']] [= $_b [$say '']]
-                       [= $_c [$say '[dry-run] all checks passed — real tag would proceed cleanly.']]
-                   [$env:exit 0]]]
+                       [; https://github.com/cx-home/cx-private/issues/2144 item 1: a dry run whose real tag would refuse FAILS (exit 3) with
+                   every refusal on one line — the flow's ci/release-tag reads the exit, so a dry flow never reads :done over a refusal ]
+                [= $refusals [?to-sequence [?concat
+                               [?if [not [= $cur $expect]] [then ([$cat ('on ', $cur, ', ', $tag, ' requires ', $expect)],)] [else ()]]
+                               [?if [= [$out $root ('git', 'diff-index', '--quiet', 'HEAD')]@rc 0] [then ()] [else ('working tree dirty',)]]
+                               [?if [= [$count $pv] 0] [then ()] [else ([$cat ('the core pin does not carry ', $version, ' (', [$strings:join $pv '; '], ')')],)]]]]]
+                [= $_c [?if [= [$count $refusals] 0]
+                         [then [$say '[dry-run] all checks passed — real tag would proceed cleanly.']]
+                         [else [?let [= $l [$cat ('[dry-run] FAIL: the real tag would REFUSE: ', [$string [$count $refusals]], ' — ', [$strings:join $refusals '; '])]]
+                                     [= $_s [$say $l]]
+                                 [$cry $l]]]]]
+                   [$env:exit [?if [= [$count $refusals] 0] [then 0] [else 3]]]]]
            [else null]]]
   [= $us [$strings:replace $tag '.' '_']]
   [= $_o [?for [in $l ('', '== ready to push ==', 'Next steps:',

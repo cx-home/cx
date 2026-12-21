@@ -1,0 +1,47 @@
+# WHAT THE RELYING PARTY REFUSES — the half of a login that matters.
+#
+# A login that accepts the right token is not evidence of anything on its
+# own; the same code path accepting a tampered one would be a hole. So this
+# program mints five WRONG tokens from the same mock identity provider and
+# reads back the code each is refused with. `validate-id-token` is pure, so
+# every one of these is a plain function call.
+#
+# Each refusal is a VALUE, not an exception. Reading `@code` off it is how a
+# relying party logs which check failed without a branch per outcome.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/map']
+[?lib '../mock-idp/idp.cx' as=idp]
+
+[?def refusal ($label $token $config $request $now)
+  [?element 'refused' check=$label code=[$oidc:validate-id-token $config $request $token $now {}]@code]]
+
+[?let
+  [= $config [$oidc:config [$idp:provider]
+               {client-id: "storefront-web", redirect-uri: "https://rp.example/cb"}]]
+  [= $request [auth-request state="ST-9f3a" nonce="NO-1b7c"
+                            code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [= $now [$time:datetime 2026 9 4 12 0 0]]
+  [= $base {iss: 'https://idp.example', sub: 'user-42', aud: 'storefront-web',
+            nonce: 'NO-1b7c', exp: 1788523200}]
+
+  # A key the mock IdP does NOT publish: a valid P-256 key that is simply
+  # not the one in its JWKS. This is the substitution a JWKS lookup exists
+  # to defeat, and it is the one refusal that would still be reached if
+  # every other field were perfect.
+  [= $foreign-key [ec-private-key crv="P-256"
+                    [d [$bytes:from-hex "0f0e0d0c0b0a09080706050403020100fedcba98765432100123456789abcdef"]]]]
+
+  [refusals
+    [$refusal 'a nonce from another request'
+      [$idp:id-token [$map:put $base 'nonce' 'NO-SOMETHING-ELSE']] $config $request $now]
+    [$refusal 'an issuer that only LOOKS right'
+      [$idp:id-token [$map:put $base 'iss' 'https://idp.example.evil.test']] $config $request $now]
+    [$refusal 'an audience that is another client'
+      [$idp:id-token [$map:put $base 'aud' 'some-other-client']] $config $request $now]
+    [$refusal 'an expiry already past'
+      [$idp:id-token [$map:put $base 'exp' 1600000000]] $config $request $now]
+    [$refusal 'a signature by a key the provider does not publish'
+      [$crypto:jwt-sign $base $foreign-key {alg: "ES256", kid: "ec-1"}] $config $request $now]]]

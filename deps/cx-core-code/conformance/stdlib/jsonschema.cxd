@@ -1,0 +1,712 @@
+[test-suite name=jsonschema ring=1
+  [doc [#
+Conformance fixtures for cx-stdlib/jsonschema (JSON Schema 2020-12, the common
+MCP-tool-schema subset; cx-platform-agent:spec/03-approved/x/README.md D3 — frozen `std`
+substrate; cx-private #6 S7).
+
+MCP tool input schemas ARE JSON Schema, so this module lets CX consume them
+without reinventing. Each program imports the module via
+[?lib 'cx-stdlib/jsonschema'] (resolver MUST be quoted); structural schemas +
+values are built with [?lib 'cx-stdlib/json'] [$json:parse …] (the realistic MCP
+path — a parsed JSON object is a map). validate returns the same [ok] /
+[invalid [violation …]] outcome shape as cx-stdlib/validate (failure is the
+inspectable [invalid …] value, NOT a propagating [err]).
+
+The spec gives no canonical element-serialization literal, so per AUTHORING.md we
+ground results into a string / bool / int / sequence surface:
+  - [$js:is-valid VALUE SCHEMA]          -> bool (renders bare true/false)
+  - RESULT/violation/@keyword            -> CXPath projection to a string
+  - [$js:violation-paths RESULT]         -> [sequence string]  (renders (a, b))
+  - [?count [$js:violations RESULT]]     -> int
+All four public functions are pure. Supported keywords: jsonschema.md §2.1
+(cases 027..037 carry the cx-core-code#88 set: exclusive bounds, multipleOf,
+property counts, dependentRequired, prefixItems, contains, uniqueItems, the
+applicators not / allOf / anyOf / oneOf / if-then-else, boolean schemas,
+document-local $ref, patternProperties, dependentSchemas, and the refusal that
+names a keyword outside the set).
+#]]
+
+  # ── type ──────────────────────────────────────────────────────────────────
+  [case id=jsonschema-001-type-string-ok level=core
+   [tags jsonschema type string happy is-valid]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:is-valid [$json:parse "\"hello\""] [$json:parse "{\"type\":\"string\"}"]]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  [case id=jsonschema-002-type-mismatch-keyword level=core
+   [tags jsonschema type mismatch violation]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?let [= $r [$js:validate [$json:parse "42"] [$json:parse "{\"type\":\"string\"}"]]]
+  $r/violation/@keyword]
+#]]
+   [out-text [#
+type
+#]]
+  ]
+
+  [case id=jsonschema-003-integer-accepts-integral level=core
+   [tags jsonschema type integer]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:is-valid [$json:parse "42"] [$json:parse "{\"type\":\"integer\"}"]]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  [case id=jsonschema-004-integer-rejects-fraction level=core
+   [tags jsonschema type integer]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:is-valid [$json:parse "3.5"] [$json:parse "{\"type\":\"integer\"}"]]
+#]]
+   [out-text [#
+false
+#]]
+  ]
+
+  # ── enum / const ────────────────────────────────────────────────────────────
+  [case id=jsonschema-005-enum-member-ok level=core
+   [tags jsonschema enum happy]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:is-valid [$json:parse "\"b\""] [$json:parse "{\"enum\":[\"a\",\"b\",\"c\"]}"]]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  [case id=jsonschema-006-enum-not-a-member level=core
+   [tags jsonschema enum violation]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?let [= $r [$js:validate [$json:parse "\"z\""] [$json:parse "{\"enum\":[\"a\",\"b\",\"c\"]}"]]]
+  $r/violation/@keyword]
+#]]
+   [out-text [#
+enum
+#]]
+  ]
+
+  [case id=jsonschema-007-const-mismatch level=core
+   [tags jsonschema const violation]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?let [= $r [$js:validate [$json:parse "8"] [$json:parse "{\"const\":7}"]]]
+  $r/violation/@keyword]
+#]]
+   [out-text [#
+const
+#]]
+  ]
+
+  # ── object: required / properties ────────────────────────────────────────────
+  [case id=jsonschema-008-required-missing-path level=core
+   [tags jsonschema required object violation path]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:violation-paths
+  [$js:validate [$json:parse "{}"] [$json:parse "{\"type\":\"object\",\"required\":[\"name\"]}"]]]
+#]]
+   [out-text [#
+('/name')
+#]]
+  ]
+
+  [case id=jsonschema-009-property-type-path level=core
+   [tags jsonschema properties object violation path]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:violation-paths
+  [$js:validate
+    [$json:parse "{\"age\":\"x\"}"]
+    [$json:parse "{\"type\":\"object\",\"properties\":{\"age\":{\"type\":\"integer\"}}}"]]]
+#]]
+   [out-text [#
+('/age')
+#]]
+  ]
+
+  # ── numbers: minimum / maximum ──────────────────────────────────────────────
+  [case id=jsonschema-010-minimum-keyword level=core
+   [tags jsonschema minimum number violation]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?let [= $r [$js:validate [$json:parse "5"] [$json:parse "{\"type\":\"integer\",\"minimum\":10}"]]]
+  $r/violation/@keyword]
+#]]
+   [out-text [#
+minimum
+#]]
+  ]
+
+  [case id=jsonschema-011-maximum-ok level=core
+   [tags jsonschema maximum number happy]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:is-valid [$json:parse "3"] [$json:parse "{\"type\":\"integer\",\"minimum\":0,\"maximum\":10}"]]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  # ── strings: length / pattern ───────────────────────────────────────────────
+  [case id=jsonschema-012-minlength-keyword level=core
+   [tags jsonschema minLength string violation]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?let [= $r [$js:validate [$json:parse "\"ab\""] [$json:parse "{\"type\":\"string\",\"minLength\":3}"]]]
+  $r/violation/@keyword]
+#]]
+   [out-text [#
+minLength
+#]]
+  ]
+
+  [case id=jsonschema-013-pattern-mismatch level=core
+   [tags jsonschema pattern string violation]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?let [= $r [$js:validate [$json:parse "\"abc\""] [$json:parse "{\"type\":\"string\",\"pattern\":\"^[0-9]+$\"}"]]]
+  $r/violation/@keyword]
+#]]
+   [out-text [#
+pattern
+#]]
+  ]
+
+  [case id=jsonschema-014-pattern-ok level=core
+   [tags jsonschema pattern string happy]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:is-valid [$json:parse "\"123\""] [$json:parse "{\"type\":\"string\",\"pattern\":\"^[0-9]+$\"}"]]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  # ── arrays: items / minItems ────────────────────────────────────────────────
+  [case id=jsonschema-015-items-element-path level=core
+   [tags jsonschema items array violation path]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:violation-paths
+  [$js:validate
+    [$json:parse "[1,\"x\"]"]
+    [$json:parse "{\"type\":\"array\",\"items\":{\"type\":\"integer\"}}"]]]
+#]]
+   [out-text [#
+('/1')
+#]]
+  ]
+
+  [case id=jsonschema-016-minitems-keyword level=core
+   [tags jsonschema minItems array violation]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?let [= $r [$js:validate [$json:parse "[1]"] [$json:parse "{\"type\":\"array\",\"minItems\":2}"]]]
+  $r/violation/@keyword]
+#]]
+   [out-text [#
+minItems
+#]]
+  ]
+
+  # ── multi-violation count ───────────────────────────────────────────────────
+  [case id=jsonschema-017-multi-violation-count level=core
+   [tags jsonschema required multi-violation count]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$count
+  [$js:violations
+    [$js:validate [$json:parse "{}"] [$json:parse "{\"type\":\"object\",\"required\":[\"a\",\"b\"]}"]]]]
+#]]
+   [out-text [#
+2
+#]]
+  ]
+
+  # ── map-literal value (exercises the {…} MapNode shape, not only json:parse) ──
+  [case id=jsonschema-018-map-literal-value-ok level=core
+   [tags jsonschema object map-literal happy]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:is-valid {name: "alice"} [$json:parse "{\"type\":\"object\",\"required\":[\"name\"]}"]]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  # ── realistic MCP tool input schema ─────────────────────────────────────────
+  [case id=jsonschema-019-mcp-tool-schema-valid level=core
+   [tags jsonschema mcp object enum happy]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:is-valid
+  [$json:parse "{\"location\":\"NYC\",\"units\":\"celsius\"}"]
+  [$json:parse "{\"type\":\"object\",\"required\":[\"location\"],\"properties\":{\"location\":{\"type\":\"string\"},\"units\":{\"type\":\"string\",\"enum\":[\"celsius\",\"fahrenheit\"]}}}"]]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  [case id=jsonschema-020-mcp-tool-schema-bad-enum level=core
+   [tags jsonschema mcp object enum violation]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[$js:is-valid
+  [$json:parse "{\"location\":\"NYC\",\"units\":\"kelvin\"}"]
+  [$json:parse "{\"type\":\"object\",\"required\":[\"location\"],\"properties\":{\"location\":{\"type\":\"string\"},\"units\":{\"type\":\"string\",\"enum\":[\"celsius\",\"fahrenheit\"]}}}"]]
+#]]
+   [out-text [#
+false
+#]]
+  ]
+
+  [case id=jsonschema-021-propertynames-enum-conforming level=core
+   [tags jsonschema propertyNames object enum 1164]
+   [meta [#
+note: #1164 — `propertyNames` closes the round trip EN-2 P14 named as an
+note: asymmetry: `cx schema export --to=json-schema` PROJECTS a .cxs
+note: `[keys [enum …]]` key-domain closure onto `propertyNames`, so
+note: ignoring the keyword meant CX could not check the schema CX wrote.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[$js:is-valid {plus: 1, times: 3}
+  {type: 'object', propertyNames: {enum: ('plus', 'minus', 'times')}}]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  [case id=jsonschema-022-propertynames-enum-violation level=core
+   [tags jsonschema propertyNames object enum violation 1164]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[$js:is-valid {plus: 1, div: 9}
+  {type: 'object', propertyNames: {enum: ('plus', 'minus', 'times')}}]
+#]]
+   [out-text [#
+false
+#]]
+  ]
+
+  [case id=jsonschema-023-propertynames-violation-path-names-the-key level=core
+   [tags jsonschema propertyNames path violation 1164]
+   [meta [#
+note: the path names the offending KEY, matching how `required` reports —
+note: so violation-paths stays actionable for a key-domain failure.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[paths [?splice [$js:violation-paths
+  [$js:validate {plus: 1, div: 9}
+    {type: 'object', propertyNames: {enum: ('plus', 'minus', 'times')}}]]]]
+#]]
+   [out-text [#
+[paths /div]
+#]]
+  ]
+
+  [case id=jsonschema-024-propertynames-pattern level=core
+   [tags jsonschema propertyNames pattern 1164]
+   [meta [#
+note: the sub-schema applies to each property NAME as a string value
+note: (JSON Schema 2020-12 §10.3.2.4), so pattern / minLength / maxLength
+note: all work against it with no special casing.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[probe [ok  [$js:is-valid {'x-a': 1, 'x-b': 2} {type: 'object', propertyNames: {pattern: '^x-'}}]]
+       [bad [$js:is-valid {'x-a': 1, 'y-b': 2} {type: 'object', propertyNames: {pattern: '^x-'}}]]]
+#]]
+   [out-text [#
+[probe [ok true] [bad false]]
+#]]
+  ]
+
+  [case id=jsonschema-025-propertynames-round-trip-from-cx-export level=core
+   [tags jsonschema propertyNames keys round-trip 1164 en-2 p14]
+   [meta [#
+note: the round trip itself, in the shape `cx schema export` emits for
+note: `[type optable::[map string int] [keys [enum plus minus times]]]` —
+note: an `additionalProperties` value schema beside a `propertyNames` key
+note: closure. The KEY half is enforced here; `additionalProperties`
+note: (the VALUE half) remains documented-ignored per jsonschema.md
+note: §2.1 — see the note on that section and mcp-server-012.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?let [= $sch {type: 'object',
+               additionalProperties: {type: 'integer'},
+               propertyNames: {enum: ('plus', 'minus', 'times')}}]
+  [probe [conforming     [$js:is-valid {plus: 1, times: 3} $sch]]
+         [out-of-domain  [$js:is-valid {plus: 1, div: 9} $sch]]
+         [value-half-ignored [$js:is-valid {plus: 'one'} $sch]]]]
+#]]
+   [out-text [#
+[probe [conforming true] [out-of-domain false] [value-half-ignored true]]
+#]]
+  ]
+
+  # ── cx-core-code#88: the 2020-12 keywords beyond the MCP subset ──
+  [case id=jsonschema-027-exclusive-bounds-and-multipleof level=core
+   [tags jsonschema exclusiveMinimum exclusiveMaximum multipleOf number 88]
+   [meta [#
+note: cx-core-code#88: an order schema's `amount: {exclusiveMinimum: 0}` let -1
+note: note through; the bound itself is outside an exclusive bound, a float
+note: multipleOf reads the quotient within 1e-9 (0.3 is a multiple of 0.1).
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?def ok ($v::string $s::string) [$js:is-valid [$json:parse $v] [$json:parse $s]]]
+[?def kw ($v::string $s::string) [?let [= $r [$js:validate [$json:parse $v] [$json:parse $s]]] $r/violation/@keyword]]
+[?def at ($v::string $s::string) [$js:violation-paths [$js:validate [$json:parse $v] [$json:parse $s]]]]
+[probe
+ [amount-neg [$kw '{"amount":-1}' '{"properties":{"amount":{"type":"number","exclusiveMinimum":0}}}']]
+ [amount-path [?splice [$at '{"amount":-1}' '{"properties":{"amount":{"exclusiveMinimum":0}}}']]]
+ [at-min [$ok '0' '{"exclusiveMinimum":0}']]
+ [above-min [$ok '0.001' '{"exclusiveMinimum":0}']]
+ [at-max [$kw '0' '{"exclusiveMaximum":0}']]
+ [below-max [$ok '-1' '{"exclusiveMaximum":0}']]
+ [odd [$kw '3' '{"multipleOf":2}']]
+ [even [$ok '4' '{"multipleOf":2}']]
+ [float-tenth [$ok '0.3' '{"multipleOf":0.1}']]
+ [float-off [$ok '0.35' '{"multipleOf":0.1}']]]
+#]]
+   [out-text [#
+[probe [amount-neg exclusiveMinimum] [amount-path /amount] [at-min false] [above-min true] [at-max exclusiveMaximum] [below-max true] [odd multipleOf] [even true] [float-tenth true] [float-off false]]
+#]]
+  ]
+
+  [case id=jsonschema-028-property-counts-and-dependent-required level=core
+   [tags jsonschema minProperties maxProperties dependentRequired object 88]
+   [meta [#
+note: dependentRequired reports at the missing key's path, as required does.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?def ok ($v::string $s::string) [$js:is-valid [$json:parse $v] [$json:parse $s]]]
+[?def kw ($v::string $s::string) [?let [= $r [$js:validate [$json:parse $v] [$json:parse $s]]] $r/violation/@keyword]]
+[?def at ($v::string $s::string) [$js:violation-paths [$js:validate [$json:parse $v] [$json:parse $s]]]]
+[probe
+ [too-many [$kw '{"x":1}' '{"maxProperties":0}']]
+ [too-few [$kw '{}' '{"minProperties":1}']]
+ [counts-ok [$ok '{"x":1,"y":2}' '{"minProperties":1,"maxProperties":2}']]
+ [dep-missing [$kw '{"a":1}' '{"dependentRequired":{"a":["b"]}}']]
+ [dep-path [?splice [$at '{"a":1}' '{"dependentRequired":{"a":["b","c"]}}']]]
+ [dep-present [$ok '{"a":1,"b":2}' '{"dependentRequired":{"a":["b"]}}']]
+ [no-trigger [$ok '{"z":1}' '{"dependentRequired":{"a":["b"]}}']]]
+#]]
+   [out-text [#
+[probe [too-many maxProperties] [too-few minProperties] [counts-ok true] [dep-missing dependentRequired] [dep-path '/b' '/c'] [dep-present true] [no-trigger true]]
+#]]
+  ]
+
+  [case id=jsonschema-029-prefixitems-then-items level=core
+   [tags jsonschema prefixItems items array 88]
+   [meta [#
+note: prefixItems checks the leading positions; items reads only the members after
+note: note the prefix (2020-12 §10.3.1.2), so a string head and integer tail validate.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?def ok ($v::string $s::string) [$js:is-valid [$json:parse $v] [$json:parse $s]]]
+[?def kw ($v::string $s::string) [?let [= $r [$js:validate [$json:parse $v] [$json:parse $s]]] $r/violation/@keyword]]
+[?def at ($v::string $s::string) [$js:violation-paths [$js:validate [$json:parse $v] [$json:parse $s]]]]
+[probe
+ [head-wrong [?splice [$at '[1]' '{"prefixItems":[{"type":"string"}]}']]]
+ [tuple-ok [$ok '["a",1,2]' '{"prefixItems":[{"type":"string"}],"items":{"type":"integer"}}']]
+ [tail-wrong [?splice [$at '["a",1,"b"]' '{"prefixItems":[{"type":"string"}],"items":{"type":"integer"}}']]]
+ [short-ok [$ok '[]' '{"prefixItems":[{"type":"string"}]}']]
+ [closed-tail [?splice [$at '["a",1]' '{"prefixItems":[{"type":"string"}],"items":false}']]]]
+#]]
+   [out-text [#
+[probe [head-wrong /0] [tuple-ok true] [tail-wrong /2] [short-ok true] [closed-tail /1]]
+#]]
+  ]
+
+  [case id=jsonschema-030-contains-min-max level=core
+   [tags jsonschema contains minContains maxContains array 88]
+   [meta [#
+note: contains needs one matching member unless minContains says otherwise;
+note: note minContains 0 accepts an array with none; maxContains bounds the matches.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?def ok ($v::string $s::string) [$js:is-valid [$json:parse $v] [$json:parse $s]]]
+[?def kw ($v::string $s::string) [?let [= $r [$js:validate [$json:parse $v] [$json:parse $s]]] $r/violation/@keyword]]
+[?def at ($v::string $s::string) [$js:violation-paths [$js:validate [$json:parse $v] [$json:parse $s]]]]
+[probe
+ [none [$kw '[1]' '{"contains":{"const":5}}']]
+ [one [$ok '[1,5]' '{"contains":{"const":5}}']]
+ [min-two [$kw '[5,1]' '{"contains":{"const":5},"minContains":2}']]
+ [min-zero [$ok '[]' '{"contains":{"const":5},"minContains":0}']]
+ [max-two [$kw '[5,5,5]' '{"contains":{"const":5},"maxContains":2}']]
+ [alone-ignored [$ok '[1]' '{"maxContains":0}']]]
+#]]
+   [out-text [#
+[probe [none contains] [one true] [min-two minContains] [min-zero true] [max-two maxContains] [alone-ignored true]]
+#]]
+  ]
+
+  [case id=jsonschema-031-unique-items level=core
+   [tags jsonschema uniqueItems array 88]
+   [meta [#
+note: JSON equality: 1 and 1.0 are the same item; the violation names the repeat's
+note: note position; false, or the keyword absent, allows repeats.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?def ok ($v::string $s::string) [$js:is-valid [$json:parse $v] [$json:parse $s]]]
+[?def kw ($v::string $s::string) [?let [= $r [$js:validate [$json:parse $v] [$json:parse $s]]] $r/violation/@keyword]]
+[?def at ($v::string $s::string) [$js:violation-paths [$js:validate [$json:parse $v] [$json:parse $s]]]]
+[probe
+ [ints [$kw '[1,1]' '{"uniqueItems":true}']]
+ [int-float [?splice [$at '[1,2,1.0]' '{"uniqueItems":true}']]]
+ [objects [?splice [$at '[{"a":1},{"a":1}]' '{"uniqueItems":true}']]]
+ [distinct [$ok '[1,"1",[1],{"a":1},true]' '{"uniqueItems":true}']]
+ [off [$ok '[1,1]' '{"uniqueItems":false}']]]
+#]]
+   [out-text [#
+[probe [ints uniqueItems] [int-float /2] [objects /1] [distinct true] [off true]]
+#]]
+  ]
+
+  [case id=jsonschema-032-not-allof-anyof-oneof level=core
+   [tags jsonschema not allOf anyOf oneOf applicator 88]
+   [meta [#
+note: allOf reports each failing sub-schema's own keyword; not, anyOf and oneOf
+note: note report themselves; oneOf fails on two matches as on none.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?def ok ($v::string $s::string) [$js:is-valid [$json:parse $v] [$json:parse $s]]]
+[?def kw ($v::string $s::string) [?let [= $r [$js:validate [$json:parse $v] [$json:parse $s]]] $r/violation/@keyword]]
+[?def at ($v::string $s::string) [$js:violation-paths [$js:validate [$json:parse $v] [$json:parse $s]]]]
+[probe
+ [negated [$kw '"s"' '{"not":{"type":"string"}}']]
+ [not-ok [$ok '1' '{"not":{"type":"string"}}']]
+ [allof [$kw '2' '{"allOf":[{"minimum":3},{"multipleOf":2}]}']]
+ [anyof [$kw '2' '{"anyOf":[{"const":1},{"const":3}]}']]
+ [anyof-ok [$ok '3' '{"anyOf":[{"const":1},{"const":3}]}']]
+ [oneof-two [$kw '2' '{"oneOf":[{"type":"integer"},{"minimum":0}]}']]
+ [oneof-one [$ok '-2' '{"oneOf":[{"type":"integer"},{"minimum":0}]}']]]
+#]]
+   [out-text [#
+[probe [negated not] [not-ok true] [allof minimum] [anyof anyOf] [anyof-ok true] [oneof-two oneOf] [oneof-one true]]
+#]]
+  ]
+
+  [case id=jsonschema-033-if-then-else level=core
+   [tags jsonschema if then else applicator 88]
+   [meta [#
+note: the branch taken reports its own violations; with no else a failed if passes.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?def ok ($v::string $s::string) [$js:is-valid [$json:parse $v] [$json:parse $s]]]
+[?def kw ($v::string $s::string) [?let [= $r [$js:validate [$json:parse $v] [$json:parse $s]]] $r/violation/@keyword]]
+[?def at ($v::string $s::string) [$js:violation-paths [$js:validate [$json:parse $v] [$json:parse $s]]]]
+[probe
+ [then [$kw '1' '{"if":{"const":1},"then":{"const":2}}']]
+ [no-else [$ok '3' '{"if":{"const":1},"then":{"const":2}}']]
+ [else [$kw '3' '{"if":{"const":1},"then":{"const":2},"else":{"minimum":5}}']]
+ [else-ok [$ok '6' '{"if":{"const":1},"then":{"const":2},"else":{"minimum":5}}']]
+ [then-alone [$ok '1' '{"then":{"const":2}}']]]
+#]]
+   [out-text [#
+[probe [then const] [no-else true] [else minimum] [else-ok true] [then-alone true]]
+#]]
+  ]
+
+  [case id=jsonschema-034-boolean-schemas level=core
+   [tags jsonschema boolean-schema true false 88]
+   [meta [#
+note: 2020-12 §4.3.2: true accepts every value, false none — at the root and as a sub-schema.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?def ok ($v::string $s::string) [$js:is-valid [$json:parse $v] [$json:parse $s]]]
+[?def kw ($v::string $s::string) [?let [= $r [$js:validate [$json:parse $v] [$json:parse $s]]] $r/violation/@keyword]]
+[?def at ($v::string $s::string) [$js:violation-paths [$js:validate [$json:parse $v] [$json:parse $s]]]]
+[probe
+ [root-true [$ok '{"a":[1]}' 'true']]
+ [root-false [$kw '1' 'false']]
+ [prop-false [?splice [$at '{"a":1}' '{"properties":{"a":false}}']]]
+ [not-true [$kw '1' '{"not":true}']]]
+#]]
+   [out-text [#
+[probe [root-true true] [root-false 'false'] [prop-false /a] [not-true not]]
+#]]
+  ]
+
+  [case id=jsonschema-035-local-ref level=core
+   [tags jsonschema $ref $defs json-pointer 88]
+   [meta [#
+note: a document-local $ref (# or a #/ JSON pointer — the $defs shape generated
+note: note MCP schemas carry) applies its target beside the siblings; a cycle ends
+note: note at 64 hops and a reference that does not resolve is a violation, never a pass.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?def ok ($v::string $s::string) [$js:is-valid [$json:parse $v] [$json:parse $s]]]
+[?def kw ($v::string $s::string) [?let [= $r [$js:validate [$json:parse $v] [$json:parse $s]]] $r/violation/@keyword]]
+[?def at ($v::string $s::string) [$js:violation-paths [$js:validate [$json:parse $v] [$json:parse $s]]]]
+[probe
+ [ref-ok [$ok '{"amount":5}' '{"$defs":{"pos":{"type":"number","exclusiveMinimum":0}},"properties":{"amount":{"$ref":"#/$defs/pos"}}}']]
+ [ref-bad [$kw '{"amount":0}' '{"$defs":{"pos":{"type":"number","exclusiveMinimum":0}},"properties":{"amount":{"$ref":"#/$defs/pos"}}}']]
+ [ref-path [?splice [$at '{"amount":-1}' '{"$defs":{"pos":{"type":"number","exclusiveMinimum":0}},"properties":{"amount":{"$ref":"#/$defs/pos"}}}']]]
+ [root-ref [$ok '[[[]]]' '{"type":"array","items":{"$ref":"#"}}']]
+ [root-ref-bad [?splice [$at '[[1]]' '{"type":"array","items":{"$ref":"#"}}']]]
+ [escaped [$kw '1' '{"$defs":{"a/b":{"const":2}},"$ref":"#/$defs/a~1b"}']]
+ [cycle [$kw '1' '{"$defs":{"a":{"$ref":"#/$defs/a"}},"$ref":"#/$defs/a"}']]
+ [remote [$kw '1' '{"$ref":"https://example.com/s.json"}']]
+ [dangling [$kw '1' '{"$ref":"#/$defs/none"}']]]
+#]]
+   [out-text [#
+[probe [ref-ok true] [ref-bad exclusiveMinimum] [ref-path /amount] [root-ref true] [root-ref-bad /0/0] [escaped const] [cycle '$ref'] [remote '$ref'] [dangling '$ref']]
+#]]
+  ]
+
+  [case id=jsonschema-036-pattern-properties-dependent-schemas level=core
+   [tags jsonschema patternProperties dependentSchemas object 88]
+   [meta [#
+note: patternProperties checks every key its pattern finds (an unanchored search, as
+note: note pattern); dependentSchemas applies a sub-schema to the object when its key is present.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?def ok ($v::string $s::string) [$js:is-valid [$json:parse $v] [$json:parse $s]]]
+[?def kw ($v::string $s::string) [?let [= $r [$js:validate [$json:parse $v] [$json:parse $s]]] $r/violation/@keyword]]
+[?def at ($v::string $s::string) [$js:violation-paths [$js:validate [$json:parse $v] [$json:parse $s]]]]
+[probe
+ [pp-bad [?splice [$at '{"x-a":1,"x-b":"s","y":true}' '{"patternProperties":{"^x-":{"type":"integer"}}}']]]
+ [pp-ok [$ok '{"x-a":1,"y":"s"}' '{"patternProperties":{"^x-":{"type":"integer"}}}']]
+ [ds-bad [$kw '{"card":1}' '{"dependentSchemas":{"card":{"required":["billing"]}}}']]
+ [ds-ok [$ok '{"cash":1}' '{"dependentSchemas":{"card":{"required":["billing"]}}}']]]
+#]]
+   [out-text [#
+[probe [pp-bad /x-b] [pp-ok true] [ds-bad required] [ds-ok true]]
+#]]
+  ]
+
+  [case id=jsonschema-037-unsupported-keyword-named level=core
+   [tags jsonschema unsupported unevaluatedProperties dynamicRef refusal 88]
+   [meta [#
+note: cx-core-code#88: a keyword this validator does not implement is reported by
+note: note name — the schema cannot be checked — instead of accepting every value.
+note: note `unevaluated…: true` constrains nothing and passes; `additionalProperties`
+note: note stays the ruled posture of §2.1 (ignored, the server record refuses).
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/jsonschema' as=js]
+[?lib 'cx-stdlib/json' as=json]
+[?def ok ($v::string $s::string) [$js:is-valid [$json:parse $v] [$json:parse $s]]]
+[?def kw ($v::string $s::string) [?let [= $r [$js:validate [$json:parse $v] [$json:parse $s]]] $r/violation/@keyword]]
+[?def at ($v::string $s::string) [$js:violation-paths [$js:validate [$json:parse $v] [$json:parse $s]]]]
+[probe
+ [unevaluated [$kw '{}' '{"unevaluatedProperties":false}']]
+ [unevaluated-true [$ok '{"a":1}' '{"unevaluatedProperties":true}']]
+ [dynamic [$kw '1' '{"$dynamicRef":"#meta"}']]
+ [additional-posture [$ok '{"a":1}' '{"additionalProperties":false}']]
+ [format-annotation [$ok '"not-an-email"' '{"format":"email"}']]]
+#]]
+   [out-text [#
+[probe [unevaluated unevaluatedProperties] [unevaluated-true true] [dynamic '$dynamicRef'] [additional-posture true] [format-annotation true]]
+#]]
+  ]
+
+  # ── SPECINV-1 ──
+  [case id=jsonschema-026-unquoted-resolver-refused level=core
+   [tags jsonschema lib resolver quoting CXER0212 specinv]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib cx-stdlib/jsonschema]
+1
+#]]
+   [out-err [#
+cx-err:CXER0212
+#]]
+  ]
+]

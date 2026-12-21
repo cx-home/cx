@@ -1,0 +1,354 @@
+# examples/platform/sso/deployment/deployment.cx — THE enterprise-SSO
+# deployment: one [?http-service] mounting every cx-platform/sso handler verb
+# (#1394, epic S item S7, RULED: 1394-a).
+#
+# This file is the answer to the sentence this directory's README used to
+# carry — "Nothing here binds a port and nothing needs a capability grant."
+# The other three scenarios are the accepting half of a login replayed
+# offline, and they are right to be; this is the half that RECEIVES, and it
+# cannot be shown without a socket.
+#
+# WHAT MAKES IT WORTH READING. There is no framework here and no glue: every
+# route below is one call to a public stdlib verb with the SAME $cfg. That is
+# the whole point of RULED 1394-a — the graded deployment and a customer's
+# deployment are the same code, so a customer copies this file, changes the
+# three configuration lines at the top, and has a relying party, a SAML
+# service provider and a SCIM endpoint set.
+#
+# `make test-sso-interop-lane` boots this program against the in-tree
+# identity provider (scripts/sso_interop/idp.cx) in a second process and
+# drives it over real sockets — the login redirect, the callback's token
+# exchange, the session the cookie resolves to, the SAML POST, the metadata
+# document, the logout, and the SCIM route set with and without its bearer.
+#
+# CAPABILITIES, exactly: `net` (the listener, the token exchange, the JWKS
+# fetch), `clock` (every check runs against `now`), `random` (state, nonce,
+# the PKCE verifier, the session id, the CSRF token) and `env` (the three
+# settings). No `read`, no `write`: the store is `mem://`. A deployment that
+# must survive a restart points `store` at `file://` or `cx-store://` and
+# grants exactly what THAT store needs — session.md §3.1 says which.
+
+[?lib 'cx-platform/sso']
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/saml']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/env']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-platform/http']
+[?lib 'cx-stdlib/map']
+[?lib 'cx-platform/session']
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/authz-store']
+
+# ── the three settings a customer changes ───────────────────────────────────
+
+[?def args impure [returns any] ()
+  [$env:parse-args [argspec [flag name=port type=int default=8795]
+                            [flag name=idp type=string default='']]]]
+
+[?def idp-base impure [returns string] ()
+  [?let [= $flag [$string [$env:flag [$args] 'idp']]]
+    [?if [= $flag ''] [then [$env:var-or-default 'CX_SSO_IDP_BASE' 'http://127.0.0.1:8793']] [else $flag]]]]
+
+[?def self-base impure [returns string] ()
+  [$env:var-or-default 'CX_SSO_RP_BASE'
+    [$concat 'http://127.0.0.1:' [$string [$env:flag [$args] 'port']]]]]
+
+[?def scim-token impure [returns string] ()
+  [$env:var-or-default 'CX_SSO_SCIM_TOKEN' 'provisioning-s3cret']]
+
+[?def client-id impure [returns string] ()
+  [$env:var-or-default 'CX_SSO_CLIENT_ID' 'deploy-client']]
+
+# ── the identity provider, read ONCE at boot ────────────────────────────────
+#
+# `discover` is the one leg that must dial before a request ever arrives:
+# the provider's metadata and its JWKS. Reading it at boot rather than per
+# request is deliberate — a relying party that re-discovers on every login
+# has made the identity provider's availability its own.
+
+[?def rp-config impure [returns element] ()
+  [?let [= $p [?fallback [$oidc:discover [$idp-base] {}]
+                [; A relying party that HOLDS its provider's metadata — from
+                   its own configuration, a vendor's onboarding sheet, a
+                   secret store — skips discover entirely, and that is the
+                   ordinary enterprise case rather than a degraded one: the
+                   endpoints are three strings and the JWKS arrives with the
+                   first token. It is also what lets this deployment boot,
+                   and be graded, with no identity provider running at all. ]
+                [recover-with [oidc-provider issuer=[$idp-base]
+                                authorization-endpoint=[$concat [$idp-base] '/authorize']
+                                token-endpoint=[$concat [$idp-base] '/token']
+                                jwks-uri=[$concat [$idp-base] '/jwks']]]]]
+    [$oidc:config $p {client-id: [$client-id],
+                      redirect-uri: [$concat [$self-base] '/auth/callback'],
+                      allow-insecure: true}]]]
+
+# The identity provider's SAML signing keys, likewise read once. The ACS
+# verifies against THESE and against nothing the document itself names —
+# saml.md §2 is explicit that KeyInfo is never consulted for key selection.
+[?def saml-keys impure [returns any] ()
+  [?fallback [$crypto:jwks-fetch [$concat [$idp-base] '/saml/jwks'] {}]
+    [recover-with ()]]]
+
+[?def sp-descriptor impure [returns element] ()
+  [sp entity-id=[$self-base]
+    [acs binding=HTTP-POST location=[$concat [$self-base] '/saml/acs'] index=0 default=true]]]
+
+# ── the one configuration every route reads ─────────────────────────────────
+#
+# Built PER REQUEST, because `now` is read per request: every check in this
+# module and every module below it runs against a supplied instant rather
+# than a clock it reaches for itself, which is what lets the same code be a
+# fixture. A route ignores the keys it does not name, so there is one map
+# and not nine.
+
+[?def cfg impure [returns map] ($config::element $keys::any $sp::element $store::element $journal::element $authz::element)
+  {config: $config,
+   client-auth: [client-auth method=:none],
+   now: [$time:now],
+   sp: $sp,
+   saml-keys: $keys,
+   scim-token: [$scim-token],
+   return-to-allow: ('/'),
+   return-to: '/',
+   scim-base: '/scim',
+   [; PHASE 2 (RULED: 1394-b). The SAML single-sign-on and single-logout
+      endpoints the SP-initiated routes address; the journal every decision
+      is recorded on, which is also what makes `ready` green; and the
+      authority store the four operator verbs are checked against. The
+      operator grant is held by nobody in this template — a deployment
+      delegates `sso.operate` to the principals that should hold it, and
+      until it does the operator routes are CLOSED, which is the right
+      default for four verbs that revoke sessions and rotate keys. ]
+   saml-sso-url: [$concat [$idp-base] '/saml/sso'],
+   saml-slo-url: [$concat [$idp-base] '/saml/slo'],
+   step-up: ('/admin'),
+   journal: $journal,
+   authz: $authz,
+   operator-grant: 'sso.operate',
+   session: {store: $store,
+             tenant-claim: 'aud',
+             allow-insecure: true,
+             saml: {now: [$time:now],
+                    issuer: [$idp-base],
+                    audience: [$self-base],
+                    recipient: [$concat [$self-base] '/saml/acs'],
+                    idp-initiated: true}}}]
+
+# ── a small landing page, so the redirect has somewhere to land ─────────────
+
+[?def signed-in-body [returns element] ($p::any $t::any)
+  [signed-in principal=[$string $p@id] tenant=[$string $t@id]]]
+
+[?def whoami impure [returns element] ($request::any $c::map)
+  [?let [= $s [?else [$session:from-cookie $request [$map:get $c 'session']] null]]
+    [?match $s
+      [case [session]
+        [?let [= $p [$session:principal $s]]
+              [= $t [$session:tenant $s]]
+          [response status=200
+            [headers [header name='Content-Type' value='application/cx']]
+            [body [$signed-in-body $p $t]]]]]
+      [else [response status=200
+              [headers [header name='Content-Type' value='application/cx']]
+              [body [signed-out]]]]]]]
+
+# ── the service ─────────────────────────────────────────────────────────────
+#
+# Twenty-one routes, twenty-one calls. Read the right-hand column: there is
+# no logic here at all, which is the property RULED 1394-a was chosen for.
+#
+# Every mount carries its [?rate-limit] (sso.md §3.7): the bounds are
+# NORMATIVE, and a template without them is not the graded deployment — the
+# interop step reads this file and fails its row when a route is unmounted or
+# unbounded. A rate-limited route answers the core CXER0151 with retry-after=,
+# which this module does not re-code and does not hide behind a 404.
+
+[?let
+  [= $port   [$env:flag [$args] 'port']]
+  [= $config [$rp-config]]
+  [= $keys   [$saml-keys]]
+  [= $sp     [$sp-descriptor]]
+  [; OPENED ONCE, and the HANDLE is what every route gets. `[$store:open
+     "mem://"]` answers a NEW, private store on each call, so a config that
+     named the URL would file a session's (iss, sid) binding where the next
+     request cannot see it and provision a SCIM resource nobody can read
+     back. session.md §3.1's url-OR-handle widening exists for exactly this;
+     a deployment that must survive a restart opens `file://` or
+     `cx-store://` here instead and grants what THAT store needs. ]
+  [= $store  [$store:open [$env:var-or-default 'CX_SSO_STORE' 'mem://']]]
+  [; OPENED ONCE too, for the same reason the store is: the audit trail and
+     the authority are deployment-wide state, not per-request state. ]
+  [= $journal [$journal:open [$env:var-or-default 'CX_SSO_STORE' 'mem://'] 'sso' {}]]
+  [= $authz  [$authz-store:store {tenant: 'sso'}]]
+  [= $_b     [$env:write-line [$concat 'sso-deployment: relying party ' [$self-base]
+                                       ' against ' [$idp-base]]]]
+  [= $svc
+    [?http-service on=http port=$port name=sso-deployment
+      [bind-host '127.0.0.1']
+      [block true]
+
+      [; §5.5 the deployment routes. `health` is PURE and reads nothing, so
+         a load balancer removing a node never depends on an identity
+         provider being reachable; `ready` says whether this deployment is
+         CONFIGURED, with a named reason for each shortfall. ]
+      [resource [get '/health']
+        [?rate-limit max=600 per=1m name='sso-health'
+          [$sso:health $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [get '/ready']
+        [?rate-limit max=600 per=1m name='sso-ready'
+          [$sso:ready $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [; OIDC. begin + park + 302 out; take + complete + establish + 302 back. ]
+      [resource [get '/auth/login']
+        [?rate-limit max=30 per=1m name='sso-login'
+          [$sso:login $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [get '/auth/callback']
+        [?rate-limit max=60 per=1m name='sso-callback'
+          [$sso:callback $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [; SAML. The ACS takes the identity provider's own POST; metadata is
+         what the identity provider imports to learn about us. ]
+      [resource [post '/saml/acs'] consumes='application/x-www-form-urlencoded'
+        [?rate-limit max=60 per=1m name='sso-acs'
+          [$sso:acs $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [get '/saml/metadata'] produces='application/samlmetadata+xml'
+        [?rate-limit max=600 per=1m name='sso-metadata'
+          [$sso:metadata [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [; The three logout channels (RULED: 1409-b + #1407 row 4). ]
+      [resource [get '/auth/logout']
+        [?rate-limit max=60 per=1m name='sso-logout'
+          [$sso:logout $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [get '/auth/frontchannel-logout']
+        [?rate-limit max=60 per=1m name='sso-front-channel-logout'
+          [$sso:front-channel-logout $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [post '/auth/backchannel-logout'] consumes='application/x-www-form-urlencoded'
+        [?rate-limit max=60 per=1m name='sso-back-channel-logout'
+          [$sso:back-channel-logout $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [; SCIM, every route behind the constant-time bearer guard. The guard
+         is an EXPRESSION the service consumes (code.md §10.3.2): null
+         admits, an [err] becomes the §10.3.6 401. ]
+      [resource [get '/scim/ServiceProviderConfig'] produces='application/scim+json'
+        [auth [$sso:bearer-ok $request [$cfg $config $keys $sp $store $journal $authz]]]
+        [?rate-limit max=120 per=1m name='sso-scim'
+          [$sso:scim-route $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [get '/scim/Schemas'] produces='application/scim+json'
+        [auth [$sso:bearer-ok $request [$cfg $config $keys $sp $store $journal $authz]]]
+        [?rate-limit max=120 per=1m name='sso-scim'
+          [$sso:scim-route $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [get '/scim/ResourceTypes'] produces='application/scim+json'
+        [auth [$sso:bearer-ok $request [$cfg $config $keys $sp $store $journal $authz]]]
+        [?rate-limit max=120 per=1m name='sso-scim'
+          [$sso:scim-route $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [get '/scim/Users'] produces='application/scim+json'
+        [auth [$sso:bearer-ok $request [$cfg $config $keys $sp $store $journal $authz]]]
+        [?rate-limit max=120 per=1m name='sso-scim'
+          [$sso:scim-route $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [post '/scim/Users'] produces='application/scim+json'
+        [auth [$sso:bearer-ok $request [$cfg $config $keys $sp $store $journal $authz]]]
+        [?rate-limit max=120 per=1m name='sso-scim'
+          [$sso:scim-route $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [get '/scim/Users/:id'] produces='application/scim+json'
+        [auth [$sso:bearer-ok $request [$cfg $config $keys $sp $store $journal $authz]]]
+        [?rate-limit max=120 per=1m name='sso-scim'
+          [$sso:scim-route $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [put '/scim/Users/:id'] produces='application/scim+json'
+        [auth [$sso:bearer-ok $request [$cfg $config $keys $sp $store $journal $authz]]]
+        [?rate-limit max=120 per=1m name='sso-scim'
+          [$sso:scim-route $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [patch '/scim/Users/:id'] produces='application/scim+json'
+        [auth [$sso:bearer-ok $request [$cfg $config $keys $sp $store $journal $authz]]]
+        [?rate-limit max=120 per=1m name='sso-scim'
+          [$sso:scim-route $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [delete '/scim/Users/:id'] produces='application/scim+json'
+        [auth [$sso:bearer-ok $request [$cfg $config $keys $sp $store $journal $authz]]]
+        [?rate-limit max=120 per=1m name='sso-scim'
+          [$sso:scim-route $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [; §6.2/§6.3 SP-initiated SAML and Single Logout. `saml-login` mints the
+         AuthnRequest, parks its id and puts the parked KEY in RelayState —
+         the return-to never rides the wire. `slo` answers on both bindings,
+         because an identity provider chooses which one it sends. ]
+      [resource [get '/saml/login']
+        [?rate-limit max=30 per=1m name='sso-saml-login'
+          [$sso:saml-login $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [get '/saml/slo']
+        [?rate-limit max=60 per=1m name='sso-slo-redirect'
+          [$sso:slo $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [post '/saml/slo'] consumes='application/x-www-form-urlencoded'
+        [?rate-limit max=60 per=1m name='sso-slo-post'
+          [$sso:slo $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [; §6.5/§6.6 the machine routes. An agent and a command-line client are
+         PRINCIPALS here, and they log in: client credentials become a
+         service-identity session answered as a bearer, and the RFC 8628
+         device flow is how a terminal with no browser gets one. The device
+         code never leaves this deployment — `begin` files it and hands back
+         an opaque reference `poll` takes it by. ]
+      [resource [post '/auth/token'] consumes='application/x-www-form-urlencoded'
+        [?rate-limit max=60 per=1m name='sso-token'
+          [$sso:token $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [post '/auth/device'] consumes='application/x-www-form-urlencoded'
+        [?rate-limit max=10 per=1m name='sso-device-begin'
+          [$sso:device-begin $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [; §3.7's row for this route is "1 per the advertised interval, KEYED BY
+         THE DEVICE CODE", and that key is what [?rate-limit] has no parameter
+         for: a keyless `max=1 per=5s` at the mount is not one poll per code,
+         it is one poll per DEPLOYMENT, which is a denial of service this
+         template would be inflicting on itself the moment two clients logged
+         in at once. The per-code rule is enforced where the key exists — in
+         the route, against the filed row's own last-poll instant, as the
+         CXER6011 refusal §3.7's own note says it is — and the mount carries
+         the coarse ceiling instead. Every other row in that table has the
+         same shape (its key is an address, a tenant or a bearer identity,
+         and [?rate-limit] sees none of them), so the mount bounds are a
+         ceiling and the keyed rules live in the verbs. ]
+      [resource [post '/auth/device/poll'] consumes='application/x-www-form-urlencoded'
+        [?rate-limit max=60 per=1m name='sso-device-poll'
+          [$sso:device-poll $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [; §5.6 the operator verbs, every one behind the policy enforcement
+         point. Nobody holds `sso.operate` in this template, so all four are
+         CLOSED here — which is the right default for verbs that revoke
+         sessions and rotate keys, and what the interop rows measure. ]
+      [resource [get '/operator/sessions']
+        [?rate-limit max=30 per=1m name='sso-operator-list'
+          [$sso:list-sessions $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [post '/operator/revoke'] consumes='application/x-www-form-urlencoded'
+        [?rate-limit max=30 per=1m name='sso-operator-revoke'
+          [$sso:revoke $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [post '/operator/refresh-metadata'] consumes='application/x-www-form-urlencoded'
+        [?rate-limit max=30 per=1m name='sso-operator-refresh-metadata'
+          [$sso:refresh-metadata $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [resource [post '/operator/rotate'] consumes='application/x-www-form-urlencoded'
+        [?rate-limit max=30 per=1m name='sso-operator-rotate'
+          [$sso:rotate $request [$cfg $config $keys $sp $store $journal $authz]]]]
+
+      [; where a completed login lands. ]
+      [resource [get '/']
+        [$whoami $request [$cfg $config $keys $sp $store $journal $authz]]]]]
+  $svc]

@@ -1,0 +1,16 @@
+[test-suite name=corpus-verb-suite-advisory-case-enforced ring=1 gate=advisory issue='example/fixture#1' reason='the corpus-verb fixture for the resolution order (D49a): a per-case gate= outranks the suite element'
+
+ [# The suite is advisory on its element, and its one case says
+    gate=enforced and fails: per-case gate= > the suite element's gate=, so
+    this is an ENFORCED failure and `cx corpus` exits 1 (D49a, #1633). #]
+
+ [case id=corpus-verb-adv-case-001-enforced-fails level=core gate=enforced
+  [tags corpus-verb suite-gate]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+]

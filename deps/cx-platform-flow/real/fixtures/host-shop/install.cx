@@ -1,0 +1,17 @@
+# real/fixtures/host-shop/install.cx AUTHORED OUT [PACKAGE] — the consumer
+# pipeline over an AUTHORED deployment document: install PACKAGE (shop@1.0.0
+# when none is named) from the program's registry (CX_REGISTRY) and write the
+# stage-1 document a host boots. The flow rows ride the install unchanged.
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $argv [$env:argv]]
+      [= $s [$store:open "file://@DIR@/registry"]]
+      [= $x0 [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//xap"]]]
+      [= $ref [?if [> [$count $argv] 3] [then [$nth $argv 4]] [else "shop@1.0.0"]]]
+      [= $pubs [$first [$cx:select [$cx:parse [$io:read-file "@DIR@/publishers.cxd"]] "//publishers"]]]
+      [= $i [$xap:pkg-install $x0 $s $ref {publishers: $pubs}]]
+      [= $x [$first [$cx:select $i "//xap"]]]
+      [= $w [$io:write-file [$nth $argv 3] [$cx:emit $x]]]
+  [installed]]

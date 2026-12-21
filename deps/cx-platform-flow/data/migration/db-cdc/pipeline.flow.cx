@@ -1,0 +1,36 @@
+[; db-cdc/pipeline.flow.cx — THE PIPELINE: one source database, captured onto the fabric.
+
+     extract    the EXTRACTOR: one incremental capture of the source (cx-platform/sync over the
+                kind=db gateway): only the rows changed since the watermark are read, each one
+                appended as a delta to the source's journal stream. The deltas THIS capture
+                appended are the step's result, each with the hash of the journal entry that
+                recorded it — the CHANGE every landed row will name
+     contract   the two schemas the transform is checked against, by content address: the
+                source's rows (schemas/<source>.cxs) and the change events
+                (schemas/change.cxs)
+     transform  the TRANSFORM: transform.cx's pure `to-events` — typed, checked in and out, a
+                tombstone read as a delete
+     publish    the LOADER: each change event onto the fabric stream `cdc/changes`, once per
+                change
+     park       each row that fails the contract, with its reasons and its change, onto `cdc.dlq`
+
+   etl.cxd declares this flow twice, once per source (flow.md §4.27): which step extracts, which
+   transforms (and against which schemas), which loads and which parks. job.flow.cx runs it once
+   per source, pinned by this document's content address. A pipeline a job composes carries no
+   pivot of its own: the job places the cycle's one pivot. ]
+[flow name="cdc-pipeline"
+  [args [source::string] [run::string]]
+  [step name="extract"
+        [do 'sources/capture' [source $args/source] [run $args/run]]]
+  [step name="contract"
+        [do 'cdc/contract' [source $args/source]]]
+  [step name="transform" needs="extract contract"
+        [compute 'cdc/to-events'
+          [source $args/source]
+          [deltas $steps/extract/result/captured/@deltas]
+          [schema $steps/contract/result/contract/@text]
+          [out-schema $steps/contract/result/contract/@out-text]]]
+  [step name="publish" needs="transform"
+        [do 'cdc-stream/publish' [source $args/source] [events $steps/transform/result/events/@json]]]
+  [step name="park" needs="publish"
+        [do 'cdc-dlq/park' [source $args/source] [rejects $steps/transform/result/events/@rejects]]]]

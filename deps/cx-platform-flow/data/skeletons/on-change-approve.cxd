@@ -1,0 +1,27 @@
+[; data/skeletons/on-change-approve.cxd — the automation skeleton
+   `on-change-approve` (composition.md §3.10; RULED: AA-1, AA-2, AA-3).
+   Shipped as DATA, read by the scaffold, the studio and `fill` alike.
+
+   THE SHAPE. A committed act of one name, selected by `act=` on an `intent`
+   row, whose payload changes a field to a value, offers an approval to a
+   role: a `:principal` step with `to=role:`, `deadline=` and one `[escalate]`
+   rung (flow.md §4.6), then the act. §3.10's optional `quorum=` is not
+   carried: a slot has no optional form, and one approver is the default.
+
+   Slots, raw text, what `fill` adds and the `[paths …]` table: as
+   on-change-act.cxd. No pivot, no
+   `by=:agent`, no `by=:peer`, no `flow=`, no `[compute …]` (RULED: AA-4;
+   flow-185). Reference answers: on-change-approve.answers.cxd (flow-181). ]
+[skeleton name=on-change-approve trigger=intent shape='approve, then act'
+  [flow """[flow name="on-change-approve"
+  [args [[slot name=subject kind=field]::string] [[slot name=changed kind=field]::string]]
+  [step name="approve" by=:principal to=[slot name=approver kind=role] deadline=[slot name=deadline kind=duration]
+        when="$args[= $_/[slot name=changed kind=field] [slot name=to-value kind=value]]"
+        [do [slot name=approval-act kind=act] [[slot name=subject kind=field] $args/[slot name=subject kind=field]]]
+        [escalate [to [slot name=escalate-to kind=role] within=[slot name=escalate-within kind=duration]]]]
+  [step name="act" when="$args[= $_/[slot name=changed kind=field] [slot name=to-value kind=value]]"
+        [do [slot name=then-act kind=act] [[slot name=subject kind=field] $args/[slot name=subject kind=field]]]]]"""]
+  [on """[on kind=intent intent=[slot name=stream kind=value] act=[slot name=act kind=act]]"""]
+  [paths """[paths [path name="done"
+  [args [[slot name=subject kind=field] "example"] [[slot name=changed kind=field] [slot name=to-value kind=value]]]
+  [results [step name="approve" status=:done [result [approved]]] [step name="act" status=:done [result [acted]]]]]]"""]]

@@ -1,0 +1,12 @@
+# The FAN-OUT itself: the result table stops after `discover`, so the map is
+# not answered for and the runner has to compute the set from the record —
+# `over="$steps/discover/result/targets/target"` (§4.12, a CXPath over the run
+# record yielding a sequence). The record then carries the map's counts and
+# nothing of its body, because a `map`'s body runs in CHILD runs.
+#
+#   cx flow simulate flows/repo-gate.flow.cx flows/sim/repo-gate-fanout.cx \
+#     --env flows/repo-gate.env.cx --allow-read=. --rev=r-1 --jobs=4 --targets=none --build=yes
+[results
+  [step name="toolchain" status=:done [result [built target='build-vcx' jobs='4']]]
+  [step name="discover"  status=:done
+        [result [targets count='2' [target 'test-vcx-suite'] [target 'docs-check']]]]]

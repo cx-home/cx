@@ -1,0 +1,10 @@
+[grants
+  [doc [#
+What each program here is granted: cx capabilities are deny-by-default, and `cx migration scenarios`
+(run.cx) passes exactly these, each word W of allow= as --allow-W — db-cdc's own row: run.cx runs the
+same programs from db-cdc/. The processes a program starts take their own flags (a subprocess does not
+inherit these).
+#]]
+  [program name='run.cx' allow='clock env read write subprocess']
+  [program name='measure.cx' allow='env read write subprocess']
+]

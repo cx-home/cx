@@ -1,0 +1,11 @@
+[; db-cdc/warehouse.cxd — the warehouse's CONFORMED vocabulary: what a source's value means in the
+   warehouse. Every order row lands with a `stage=` the warehouse reports on, read from the order's
+   source `status`. A status this table does not map cannot land: the change is redelivered, then
+   dead-lettered onto `warehouse.dlq`, and stays parked until an operator maps the status
+   (`cx job.cx conform orders status <from> <to>`, a journaled entry on `warehouse/conform`) and
+   redrives it (`cx job.cx redrive`). The shop's `shipped` status is newer than this table. ]
+[warehouse
+  [conform source=orders field=status as=stage
+    [value from=placed to=open]
+    [value from=paid to=settled]
+    [value from=cancelled to=void]]]

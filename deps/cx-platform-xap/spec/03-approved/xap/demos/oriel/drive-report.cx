@@ -1,0 +1,74 @@
+# drive-report.cx — how the drive says WHY a step failed (cx-platform-xap#35).
+#
+# THE FAILURE THIS FILE EXISTS FOR. Step 53 failed 1 run in 3 and printed its
+# own description and nothing else. The cause took a day to find: a request to
+# /fleet/preflight had passed the client's whole-request timeout (CXER4534),
+# the drive's GET helper had turned that error into an empty body, and ten
+# checks joined by `and` then read "FAIL" with no word on which one or why.
+#
+# Two things are kept here so that cannot happen quietly again:
+#
+#   err-body      a transport error stays visible. The body the step reads is a
+#                 marker naming the error code and the request, never "".
+#   check-each    a step made of NAMED sub-checks. A failed step carries the
+#                 names of the sub-checks that failed, and the transport errors
+#                 behind them.
+#
+# A passing step is the same element `check` in drive.cx makes, so a green
+# report does not change by a byte.
+#
+# Pure on purpose: drive-report-test.cx grades this file with no server.
+
+[?def marker scope=public pure [returns string] () "[transport-error code="]
+
+[; err-body — what a step reads in place of a body when the request ended in a
+   transport error. An error value cannot be handed to a function (it flows),
+   so the caller matches it and passes the code. $what is the request as a
+   reader would say it: "GET /basket". ]
+[?def err-body scope=public pure [returns string] ($code::string $what::string)
+  [$concat [$marker] $code " at=" $what "]"]]
+
+[?def is-err-body scope=public pure [returns bool] ($body::string) [$contains $body [$marker]]]
+
+[?def sub scope=public pure [returns element] ($name::string $ok::bool)
+  [sub name=$name ok=[?if $ok [then "PASS"] [else "FAIL"]] err=""]]
+
+[; sub-has / sub-lacks — a sub-check on a body. A body that never arrived
+   fails both: a page that was not served proves nothing about what is on it. ]
+[?def sub-has scope=public pure [returns element] ($name::string $body::string $needle::string)
+  [?if [$is-err-body $body]
+    [then [sub name=$name ok="FAIL" err=$body]]
+    [else [$sub $name [$contains $body $needle]]]]]
+
+[?def sub-lacks scope=public pure [returns element] ($name::string $body::string $needle::string)
+  [?if [$is-err-body $body]
+    [then [sub name=$name ok="FAIL" err=$body]]
+    [else [$sub $name [not [$contains $body $needle]]]]]]
+
+[?def joined scope=public pure [returns string] ($xs::any $sep::string)
+  [$reduce $xs
+    [?fn ($acc $x) [?if [= $acc ""] [then $x]
+                     [else [?if [$contains $acc $x] [then $acc] [else [$concat $acc $sep $x]]]]]] ""]]
+
+[?def check-each scope=public pure [returns element] ($name::string $subs::any $detail::string)
+  [?let
+    [= $bad  [?for [in $s $subs] [where [= [$string $s@ok] "FAIL"]] [yield [$string $s@name]]]]
+    [= $errs [?for [in $s $subs] [where [not [= [$string $s@err] ""]]] [yield [$string $s@err]]]]
+    [?if [= [$joined $bad "; "] ""]
+      [then [step name=$name ok="PASS" detail=$detail]]
+      [else [step name=$name ok="FAIL" failed=[$joined $bad "; "] errors=[$joined $errs " "] detail=$detail]]]]]
+
+[; step 53's verdict, here so the test grades the step itself and not a copy. ]
+[?def step53 scope=public pure [returns element] ($ha::string $hb::string $hd::string $pre::string $adopted::string)
+  [$check-each "53 the fleet: per-client customizations, and a release preflighted before it ships"
+    ([$sub-has   "acme's deployment shows acme's heading" $ha "ACME Supply"],
+     [$sub-lacks "borough's deployment does not show acme's heading" $hb "ACME Supply"],
+     [$sub-has   "borough's deployment shows borough's density" $hb "ux-grid-compact"],
+     [$sub-lacks "the default deployment does not show borough's density" $hd "ux-grid-compact"],
+     [$sub-has   "preflight lists acme" $pre "tenant=acme"],
+     [$sub-has   "preflight refuses one acme command" $pre "refused=1"],
+     [$sub-has   "preflight names acme's move as the decision" $pre "needs a decision: ux:move featured"],
+     [$sub-has   "preflight lists borough" $pre "tenant=borough"],
+     [$sub-has   "preflight reports borough clean" $pre "refused=0"],
+     [$sub-has   "adoption answered for acme" $adopted "adopted tenant=acme"])
+    "two clients' customizations live in their own streams and render only on their own deployments; the candidate release's preflight reported acme's move of a retired element as the one decision needed and borough as clean; adoption journaled the pin"]]

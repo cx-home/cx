@@ -1,0 +1,14 @@
+[; data/next/home-layout.cx — THE ADOPTER'S NEXT RELEASE of the home
+   arrangement (ux.md §19.3 / P0-120): the candidate a tenant can be moved to,
+   and the subject of the replay preflight.
+
+   What changed from the shipped base, deliberately covering all three replay
+   classes: `featured` is RETIRED (a client command addressing it must refuse,
+   not be silently dropped); a `banner` ships above the departments (new
+   default content a client who never touched it simply receives); `hero` and
+   `depts` are unchanged (client commands against them replay clean). ]
+
+[ux:layout
+  [placed id=hero component=hero]
+  [placed id=welcome component=banner]
+  [placed id=depts component=departments]]

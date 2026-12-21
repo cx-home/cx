@@ -1,0 +1,81 @@
+[; reference/connectors/orders-db/orders-db.feature.cxd ⊢ feature.cxs — THE
+   DATABASE EXAMPLE's declaration (reference/connectors/README.md §2.2;
+   connector.md §3.8; RULED: 1430-f, 1455-a, 728-CK-1, 1085-e).
+
+   An order book in a sqlite file, created and seeded by mock/orders-seed.cx.
+   No vendor is named and none is reached (1085-e, I-9).
+
+   A GATEWAY WITH NO BASE URL. `kind=db` binds a backend HANDLE, never a URL,
+   and neither this document nor either deployment document carries a
+   connection string (§3.8.6, I-5): the deployment names a credential handle,
+   and the value behind it — the `sqlite://` or `postgres://` URL — is
+   resolved through cx-platform/secrets at the one `sql-open` that dials it.
+
+   SPELLED AS §3.8.1 RULES, which is narrower than the issue's sketch (#1467,
+   written before #1455's section): `backend=` and `isolation=` are required
+   (sqlite honours `serializable` only), `auth=` names the backend's own
+   scheme and a file-backed sqlite has none, the statement text lives on a
+   `[statement]` child and a verb names it with `statement=`, and `path=` is
+   a COLUMN name, not a CXPath.
+
+   THE CURSOR COLUMN is `walk_key`, the statement's own `updated_at || '|' ||
+   id`: a keyset over (updated_at, id) carried as ONE continuation, so two
+   orders sharing an instant are both read however a page boundary falls
+   between them (orders-db-001). `size=2` is the page the statement's
+   `LIMIT 2` answers — a page shorter than it is the last one (§3.8.2's
+   ABSENT). The stop rule, the `[seen]` cycle memory and `max-pages=` stay
+   the engine's.
+
+   THE CAPTURE (RULED: SYNC-3, SYNC-8; sync.md §2.1). The gateway carries
+   README §2.2's `[capture mode=polling-diff kind=instant …]`, the element
+   feature.cxs now declares on `[gateway]` and `[verb]`. `since-param=since`
+   names the `[since]` slot of list-orders' intent, and the statement binds it
+   as `:since` — first, before the walk's continuation `:after`, which page
+   one binds as db_access §7.1's absent parameter (connector.md §3.8.2,
+   RULED: DBNUL-1) — and a baseline run's empty slot, which the kit binds
+   as that same absent parameter (sync.md §6.1, RULED: DBNUL-1, SYNC-4),
+   reads every row through coalesce(:since, ''). The three fixtures that grade it (orders-db-005, 006 and 008) read
+   this row from the package and are enforced. ]
+[feature name=orders-db version="1"
+ [summary 'The order book, read as a connector over a database.']
+
+ [nouns
+  [noun name=order
+   [summary 'One order in the order book.']
+   [field name=id type=text]
+   [field name=customer type=text]
+   [field name=total type=decimal]
+   [field name=updated-at type=instant]]]
+
+ [verbs
+  [verb name=list-orders effect=observe via=order-store statement=list-orders target='main.orders'
+   [summary 'Walk the order book by its cursor column.']
+   [intent [do :list-orders [since]]]
+   [reads order]]
+  [verb name=count-orders effect=observe via=order-store statement=count-orders target='main.orders'
+   [summary 'Count the orders this tenant can see.']
+   [intent [do :count-orders]]
+   [reads order]]]
+
+ [source
+  [gateway name=order-store kind=db priority=1 backend=sqlite isolation=serializable schema=main
+           rung=snapshot-diff
+    doc='the order book; the deployment binds the backend handle'
+    [paginate style=cursor max-pages=200 path=walk_key param=after size=2]
+    [capture mode=polling-diff kind=instant key='/id' version='/updated_at' since-param=since overlap=5m deletes=unobservable]
+    [statement name=list-orders op=read
+      sql="SELECT id, customer, total, updated_at, updated_at || '|' || id AS walk_key FROM orders WHERE updated_at >= coalesce(:since, '') AND updated_at || '|' || id > coalesce(:after, '') ORDER BY updated_at, id LIMIT 2"]
+    [statement name=count-orders op=read
+      sql='SELECT count(*) AS n FROM orders']]]
+
+
+ [; WHAT EACH VERB IS FOR — one requirement per verb, traced by name, which is
+    what the composition gate asks of a feature a deployment host boots
+    (xap_grammar_composition.md; RULED: KIT-4, OPXAP-1): the order-pipeline
+    scenario's host composes this feature beside two others. The acceptance
+    fixtures (orders-db.test.cxd) and the two scenarios are how each is met. ]
+ [requirements
+  [requirement kind=functional as=operator traces=list-orders
+   [want 'to read the order book, walked by its cursor column'] [so 'the tenant works from what the book holds']]
+  [requirement kind=functional as=operator traces=count-orders
+   [want 'to count the orders the book holds'] [so 'the size of the book is on record']]]]

@@ -1,0 +1,37 @@
+[; cx-stdlib/ffi — calling a C function in process (cx-core-code#185;
+   spec/03-approved/stdlib/ffi.md). A library is loaded, a symbol bound to a
+   signature from a closed set, and called with cx values converted to C.
+   Charged the `ffi` capability (deny-by-default, not in --allow-common);
+   the cli and platform builds only. ]
+
+[?def open  scope=public impure [returns element] ($path::string)               [$ffi-open $path]]
+[?def fn    scope=public impure [returns element] ($lib::element $name::string $sig::any) [$ffi-fn $lib $name $sig]]
+[?def call  scope=public impure [returns any]     ($fn::element *$args)         [$ffi-call $fn *$args]]
+[?def close scope=public impure [returns null]    ($lib::element)               [$ffi-close $lib]]
+
+[module-doc name=ffi
+  [scope """Calling a C function in the same process: load a shared library (ffi:open, dlopen), bind a symbol to a signature from a closed set of C kinds (ffi:fn), call it with cx values converted to C (ffi:call). Returns are void, a 64-bit int or a double; parameters a 64-bit int, a double, a string, or an array of doubles or ints passed as a pointer and its length. Requires the ffi capability, which --allow-common does not carry: native code runs with the process's whole authority. The cli and platform builds only."""]]
+[fn-doc name=open scope=public purity=impure
+  [sig """(path::string) -> element"""]
+  [summary """Load a shared library (dlopen) and answer its handle; a path that does not load refuses CXER7800 with the loader's message. Requires ffi."""]
+  [example [code """[?lib 'cx-stdlib/ffi']
+[$ffi:open "libm.so.6"]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=fn scope=public purity=impure
+  [sig """(lib::element name::string sig::any) -> element"""]
+  [summary """Bind a symbol of an open library to a signature — a sequence of kinds, the return first: (:void, :f64-array) for void foo(double *a, int n). A missing symbol refuses CXER7801, a kind outside the set CXER7802. Requires ffi."""]
+  [example [code """[?lib 'cx-stdlib/ffi']
+[$ffi:fn [$ffi:open "libm.so.6"] "cos" (:f64, :f64)]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=call scope=public purity=impure
+  [sig """(fn::element args…) -> any"""]
+  [summary """Call a bound function with cx values converted to its C kinds; the answer is its return (null for void), or (RETURN, ARRAY…) when it takes arrays, each array as the C function left it. A wrong arity or kind refuses CXER0100 naming the argument. Requires ffi."""]
+  [example [code """[?lib 'cx-stdlib/ffi']
+[$ffi:call [$ffi:fn [$ffi:open "libm.so.6"] "cos" (:f64, :f64)] 0.0e0]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=close scope=public purity=impure
+  [sig """(lib::element) -> null"""]
+  [summary """Unload a library (dlclose); a function bound from it then refuses CXER7803. Needs no capability: it releases a handle already granted."""]
+  [example [code """[?lib 'cx-stdlib/ffi']
+[$ffi:close [ffi-lib id=0 path=none]]"""] [expect """null"""]]
+]

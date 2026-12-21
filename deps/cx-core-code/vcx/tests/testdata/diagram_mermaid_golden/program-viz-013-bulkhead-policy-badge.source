@@ -1,0 +1,1 @@
+[?bulkhead max-concurrent=4 queue=8 name="viz-bh" [call endpoint=$url]]

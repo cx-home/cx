@@ -1,0 +1,23 @@
+[; file-drop/__name__.pipeline.cxd — THE PIPELINE DECLARED (cx-platform/flow, flow.md §4.27;
+   cx-home/cx-platform-flow#19): pipeline.flow.cx, named by its content address, and the role each
+   of its steps plays in E→T→L. The flow runs the same whether or not this declares it; the job's
+   first act (drop.cx's `discover`) checks it (`pipeline-check`) and refuses a night it does not
+   pass.
+
+     extract    `extract`   drop/fetch, the partner-drop feature's fetch (an act)
+     transform  `transform` transform.cx's pure `validate`, checked against two schemas:
+                in=  schemas/drop-file.schema.json   (the file as fetched)
+                out= schemas/order.schema.json       (every record)
+                — the addresses below are those files' sha2-256; a night is refused when
+                either file no longer has the address this declares
+     load       `load`      drop/land, the warehouse loader (an act, the run's pivot)
+     park       `park`      drop/park, the dead-letter publish that fabric's `redrive` puts back
+
+   `contract` is the step that reads the two schemas; it has no E/T/L role. ]
+[pipeline name="orders" flow=:todo
+  [extract step="extract"]
+  [transform step="transform"
+             in=:todo
+             out=:todo]
+  [load step="load"]
+  [park step="park"]]

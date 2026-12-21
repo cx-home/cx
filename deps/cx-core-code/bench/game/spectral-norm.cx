@@ -1,0 +1,31 @@
+[; spectral-norm — the largest singular value of the infinite matrix A(i, j) =
+   1 / ((i+j-1)(i+j-2)/2 + i), cut to N by N (i and j from 1), by ten rounds of the power
+   method on A'A from the all-ones vector: the norm is sqrt(u.v / v.v), printed to nine places.
+   Each product's rows are independent and run under [par], as the game's entries split rows
+   among threads. ]
+
+[?lib 'cx-stdlib/math' as=math]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?def a ($i $j)
+  [?let [= $ij [+ $i $j]]
+    [/ 1.0e0 [+ [$idiv [* [- $ij 1] [- $ij 2]] 2] $i]]]]
+
+[; A u, or A' u when TRANSPOSED: row i is the sum over j of A(i, j) u_j ]
+[?def times ($u $transposed)
+  [?to-array [?map [$range 1 [$count $u]]
+               [using [?fn ($i) [$sum [?for [in ($j, $uj) [?enumerate $u]]
+                                         [yield [* [?if $transposed [then [$a $j $i]] [else [$a $i $j]]] $uj]]]]]]
+               [par]]]]
+
+[?def ata ($u) [$times [$times $u false] true]]
+
+[?def dot ($x $y) [$sum [?for [in ($a, $b) [?zip $x $y]] [yield [* $a $b]]]]]
+
+[?def main scope=public ($n)
+  [?let [= $final [?loop [= $round 0] [= $u [?for-array [in $_ [$range 1 $n]] [yield 1.0e0]]] [= $v []]
+                    [?if [= $round 10]
+                      [then [break {u: $u, v: $v}]]
+                      [else [?let [= $v [$ata $u]] [continue [+ $round 1] [$ata $v] $v]]]]]]
+        [= $norm [$math:sqrt [/ [$dot $final.u $final.v] [$dot $final.v $final.v]]]]
+    [$str:format "{:.9f}\n" ($norm)]]]

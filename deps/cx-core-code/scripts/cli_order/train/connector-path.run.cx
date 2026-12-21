@@ -1,0 +1,55 @@
+[; scripts/cli_order/train/connector-path.run.cx DB — the connector's graded path as the cli's link order is trained on it
+   (https://github.com/cx-home/cx-core-code/issues/456, connector 61's peak: the cx binary's own text kept resident):
+   a by-name load of connector + audit + journal, journal:open of a mem:// journal, audit:bind, connector:open of a
+   db feature and one session of 50 kept calls, each a page of 200 rows into a sqlite file at DB (removed first) —
+   the shape of conformance case connector-61-001 (perf-conn-m's graded s50). order.cx runs it right after the imports
+   program, before the game's, so the functions it enters lie together near the order's front. Needs DB_URL set to
+   sqlite://DB (the binding's credential) and a cli that carries cx-platform/connector (order.cx probes for it). ]
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-platform/audit' as=audit]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $dst [$nth [$env:argv] 2]]
+      [= $gone [?if [$io:exists $dst] [then [$io:remove $dst]] [else null]]]
+      [= $url [?str "sqlite://{$dst}"]]
+      [= $db [$sql-open $url]]
+      [= $t [$sql-exec $db 'CREATE TABLE orders (id VARCHAR(16) PRIMARY KEY NOT NULL, updated_at VARCHAR(32) NOT NULL)']]
+      [= $c [$sql-close $db]]
+      [= $t0 [$time:monotonic-now]]
+      [= $j [$journal:open 'mem://perfconn61' 'orders']]
+      [= $b [$audit:bind $j {tenant: 'orders'}]]
+      [= $dep [deployment name=orders
+                [runtime
+                  [secrets [provider name=orders kind=env]]
+                  [authz tenant=orders
+                    [delegation d-orders [tenant orders] [from [principal operator]] [to [module 'cx-platform/connector']]
+                      [capabilities [secrets:resolve]] [over 'handle:orders'] [assurance :t1] [signature s]]]]]]
+      [= $host [host tenant=orders
+                 [features
+                   [feature name=orders-61 version='1'
+                     [verbs
+                       [verb name=add-orders effect=act via=order-store statement=add-order target='main.orders'
+                         [summary 'Add a page of orders.'] [intent [do :add-orders [id] [at]]]]]
+                     [source
+                       [gateway name=order-store kind=db backend=sqlite isolation=serializable schema=main
+                         [statement name=add-order op=write sql="INSERT INTO orders (id, updated_at) VALUES (:id, :at)"]]]]]
+                 [connector [binding feature=orders-61 gateway=order-store tenant=orders credential='handle:orders/db-url']]
+                 $dep $j]]
+      [= $h [$connector:open $host 'orders-61']]
+      [= $page [?fn ($p) [do 'orders-61/add-orders'
+                           [?splice [?for [in $i [$range [+ [* [- $p 1] 200] 1] [* $p 200]]]
+                                      [yield [row [id [$concat "o-" [$string $i]]] [at '2026-09-13T09:00:00Z']]]]]]]]
+      [= $loop [?fn ($hh) [?to-sequence [?for [in $p [$range 1 50]] [yield [?match [$connector:run $hh 'add-orders' [$page $p]]
+                                                                     [case [err @code=$e] [failed code=[$string $e]]]
+                                                                     [case $a [ok]]]]]]]]
+      [= $answers [$connector:session $h 'order-store' $loop]]
+      [= $ns [- [$time:monotonic-now] $t0]]
+      [= $db2 [$sql-open $url]]
+      [= $n [$first [$sql-query $db2 'SELECT count(*) AS n FROM orders']/row/n]]
+      [= $c2 [$sql-close $db2]]
+      [= $ne [$count [?to-sequence [?for [in $a $answers] [where [= [$name $a] 'failed']] [yield $a]]]]]
+      [= $f1 [$string [$first $answers]]]
+      [= $na [$count $answers]]
+  [$env:write-line [?str "calls={$na} errs={$ne} present={$n}"]]]

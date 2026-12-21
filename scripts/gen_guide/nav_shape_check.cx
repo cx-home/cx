@@ -11,7 +11,7 @@
 #   (1) a sidebar whose groups are not exactly the five, in that order;
 #   (2) a group over its visible-entry limit — a visible entry is a link or
 #       a sub-heading's summary (a <details class="nav-sub">); a sub-heading
-#       of Guide over seven items; Reference's Modules sub-list over seven
+#       of Guide over eight items; Reference's Modules sub-list over seven
 #       sub-lists (its module lists, one per ring and tier, are as long as
 #       the registry); the Repositories sub-list not holding exactly the
 #       served repo-<name>.html pages;
@@ -48,6 +48,9 @@
 [; the groups whose sub-headings are held to the limit ]
 [?const SUB-GROUPS ("Guide", "Reference")]
 [?const VISIBLE-LIMIT 7]
+# a sub-heading of Guide: eight items (cx-private#2122 — the platform group holds the store's six
+# pages, Operations and the ux capability; DOCS-51 §3 says "about seven")
+[?const SUB-ITEMS-LIMIT 8]
 [?const DEPTH 3]
 
 [?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
@@ -234,8 +237,8 @@
       [where [$member SUB-GROUPS [$string $g@title]]]
       [in $s $g//sub]
       [where [= [$string $s@level] "nav-sub"]]
-      [where [> $s@items VISIBLE-LIMIT]]
-      [yield [$concat [$string $g@title] " › " [$string $s@title] " holds " [$string $s@items] " items; at most " [$string VISIBLE-LIMIT]]]]),
+      [where [> $s@items SUB-ITEMS-LIMIT]]
+      [yield [$concat [$string $g@title] " › " [$string $s@title] " holds " [$string $s@items] " items; at most " [$string SUB-ITEMS-LIMIT]]]]),
     ([?for [in $g $groups]
       [where [= [$string $g@title] "Repositories"]]
       [in $s $g//sub]

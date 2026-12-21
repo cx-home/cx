@@ -1,0 +1,129 @@
+# reference/acme/acme.mock.cx — THE IN-TREE MOCK the example connector speaks
+# to (spec/03-approved/platform/connector.md §13.1; RULED: 1085-e).
+#
+# CX ships ONE example connector, end to end, against an in-tree mock endpoint
+# — and nothing else (I-9). This is that endpoint. It is an ordinary
+# [?http-service] on loopback and NOTHING about it is special-cased in
+# cx-platform/connector: it exists so one document can show every mechanism
+# reaching a real socket at once.
+#
+#   POST /oauth/token   an OAuth2 client_credentials token endpoint (CK-7)
+#   GET  /v3/contacts   cursor-paginated; the THIRD page carries no cursor
+#   GET  /v3/events     paginated by RFC 8288 Link header
+#   POST /v3/contacts   429 with `Retry-After: 2` on the first attempt, then 201
+#   GET  /v3/window     429 once the per-minute window of ten is spent
+#   GET  /v3/schema     a JSON Schema, for discovery (§3.6)
+#   GET  /v3/flaky      503 twice and then 200 — the retry ladder
+#   GET  /__ping__      the readiness probe the live lane polls
+#
+# Run:
+#   CX_ACME_PORT=25501 CX_ACME_STATE=/tmp/cx-acme-mock vcx/target/cx \
+#     --allow-read --allow-write --allow-net --allow-env --allow-clock \
+#     reference/acme/acme.mock.cx
+#
+# The three STATEFUL endpoints (the first-attempt 429, the spent window, the
+# two 503s) count in a file under CX_ACME_STATE rather than in process memory,
+# because the live lane runs this service in its own process and asserts what
+# the SECOND and THIRD requests get.
+
+[?lib 'cx-stdlib/io'   as=io]
+[?lib 'cx-stdlib/env'  as=env]
+[?lib 'cx-stdlib/path' as=path]
+
+[?def acme-state-dir scope=private impure [effects [read] [env]] [returns string] ()
+  [?else [$env:var "CX_ACME_STATE"] "/tmp/cx-acme-mock"]]
+
+[?def acme-port scope=private impure [effects [read] [env]] [returns int] ()
+  [?let [= $s [?else [$env:var "CX_ACME_PORT"] "25501"]]
+    [?match [$str-to-int $s] [case [err] 25501] [else [$str-to-int $s]]]]]
+
+[?def acme-base scope=private impure [effects [read] [env]] [returns string] ()
+  [$concat "http://127.0.0.1:" [$string [$acme-port]]]]
+
+# acme-bump — read a counter, add one, write it back, answer the value BEFORE
+# the bump (so the first caller sees 0). One file per counter; the directory is
+# the live lane's own temp dir, removed with it.
+[?def acme-bump scope=private impure [effects [read] [write] [env]] [returns int] ($name::string)
+  [?let [= $f [$path:join [$acme-state-dir] $name]]
+        [= $cur [?match [$io:read-file $f] [case [err] "0"] [else [$io:read-file $f]]]]
+        [= $n [?match [$str-to-int [$str-trim $cur]] [case [err] 0] [else [$str-to-int [$str-trim $cur]]]]]
+        [= $_ [$io:write-file $f [$string [+ $n 1]]]]
+    $n]]
+
+[?def acme-json scope=private pure [returns element] ($status::int $body::string)
+  [response status=$status
+    [headers [header name="Content-Type" value="application/json"]]
+    [body $body]]]
+
+# acme-query — one named query parameter of the server-received request. The
+# request-target's query string is parsed into the [query-params] child, one
+# element per parameter (http.md §2.3).
+[?def acme-query scope=private pure [returns string] ($req $name::string)
+  [?let [= $hits [?for [in $q $req/query-params/*] [where [= [$name-of $q] $name]] [yield $q]]]
+    [?if [= [$count $hits] 0] [then ""] [else [$str-trim [$string [$first $hits]]]]]]]
+
+[?def name-of scope=private pure [returns string] ($n) [$name $n]]
+
+[?http-service on=http port=[$acme-port] name="acme-mock"
+  [bind-host "127.0.0.1"]
+  [block true]
+
+  [resource [get "/__ping__"] [$acme-json 200 "{\"ok\":true}"]]
+
+  # §13.1: an OAuth2 client_credentials token endpoint. The machine grant has
+  # no refresh token, by construction (CK-7) — the caller re-MINTS.
+  [resource [post "/oauth/token"]
+    [$acme-json 200 "{\"access_token\":\"acme-machine-token\",\"token_type\":\"Bearer\",\"expires_in\":3600}"]]
+
+  # §13.3 row 3: three cursor pages, the third with no cursor. The walk stops
+  # :absent — an ordinary completion that carries no err (§2.2 stop rule 1).
+  [resource [get "/v3/contacts"]
+    [?let [= $c [$acme-query $request "cursor"]]
+      [?if [= $c ""]
+        [then [$acme-json 200 "{\"next_cursor\":\"c2\",\"items\":[{\"id\":\"1\",\"email\":\"a@example.test\",\"name\":\"A\"}]}"]]
+        [else [?if [= $c "c2"]
+          [then [$acme-json 200 "{\"next_cursor\":\"c3\",\"items\":[{\"id\":\"2\",\"email\":\"b@example.test\",\"name\":\"B\"}]}"]]
+          [else [$acme-json 200 "{\"items\":[{\"id\":\"3\",\"email\":\"c@example.test\",\"name\":\"C\"}]}"]]]]]]]
+
+  # §13.3 row 4: the Link header's rel="next" target, and then its absence.
+  [resource [get "/v3/events"]
+    [?let [= $p [$acme-query $request "p"]]
+      [?if [or [= $p ""] [= $p "1"]]
+        [then [response status=200
+                [headers [header name="Content-Type" value="application/json"]
+                         [header name="Link" value=[$concat "<" [$concat [$acme-base] "/v3/events?p=2>; rel=\"next\""]]]]
+                [body "{\"items\":[{\"id\":\"e1\",\"kind\":\"created\"}]}"]]]
+        [else [$acme-json 200 "{\"items\":[{\"id\":\"e2\",\"kind\":\"updated\"}]}"]]]]]
+
+  # §13.3 row 5: 429 with `Retry-After: 2` on the FIRST attempt, then 201.
+  # `classify` turns that into [err code=cx-err:CXER6307 retry-after=2s], which
+  # is the only reason the shipped [?retry] ever sees a 429 at all (CK-8).
+  [resource [post "/v3/contacts"]
+    [?if [< [$acme-bump "post-contacts"] 1]
+      [then [response status=429
+              [headers [header name="Content-Type" value="application/json"]
+                       [header name="Retry-After" value="2"]]
+              [body "{\"error\":\"slow down\"}"]]]
+      [else [$acme-json 201 "{\"id\":\"9\",\"email\":\"dana@example.test\",\"name\":\"Dana\"}"]]]]
+
+  # §13.1: a per-minute window of ten. The ELEVENTH call is the vendor's own
+  # 429 — the client-side budget (§3.4) exists so the vendor never sees it.
+  [resource [get "/v3/window"]
+    [?if [< [$acme-bump "window"] 10]
+      [then [$acme-json 200 "{\"items\":[{\"id\":\"w\"}]}"]]
+      [else [response status=429
+              [headers [header name="Content-Type" value="application/json"]
+                       [header name="Retry-After" value="1"]]
+              [body "{\"error\":\"rate limited\"}"]]]]]
+
+  # §3.6: the schema document discovery fetches. Every bound of §8 is enforced
+  # by `schema-of` over the response, not at the socket.
+  [resource [get "/v3/schema"]
+    [$acme-json 200 "{\"type\":\"object\",\"properties\":{\"id\":{\"type\":\"string\"},\"email\":{\"type\":\"string\"},\"custom_17\":{\"type\":\"string\"}}}"]]
+
+  # §13.3 row 7: 503, 503, then 200 — three attempts, two waits, and the waits
+  # are code.md §10.2.1.1's rather than this kit's.
+  [resource [get "/v3/flaky"]
+    [?if [< [$acme-bump "flaky"] 2]
+      [then [$acme-json 503 "{\"error\":\"unavailable\"}"]]
+      [else [$acme-json 200 "{\"items\":[{\"id\":\"ok\"}]}"]]]]]

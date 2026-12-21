@@ -69,9 +69,17 @@ jobs:
     runs-on: macos-14
     timeout-minutes: 150
     steps:
+      # cx-private#2126: the cx this job builds names the release only when
+      # HEAD is the ANNOTATED tag of VERSION in this checkout (CX_RELEASE,
+      # cx-core-code vcx/Makefile, #979), and the playground engine and the
+      # guide carry that cx's headline (guide-engine-version-check,
+      # cx-private#2053). The default checkout fetches no tags, so a release
+      # push built 'v<VERSION>-dev+<sha>'. Fetch all history and every tag.
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+          fetch-depth: 0
+          fetch-tags: true
 
       - name: Build the vendored V toolchain
         run: make -C third_party/v

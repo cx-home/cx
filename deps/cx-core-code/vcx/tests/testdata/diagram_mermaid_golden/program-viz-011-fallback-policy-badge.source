@@ -1,0 +1,1 @@
+[?fallback [primary [call endpoint=$primary]] [recover [call endpoint=$backup]]]

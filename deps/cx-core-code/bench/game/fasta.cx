@@ -1,0 +1,52 @@
+[; fasta — three sequences, each written 60 letters to a line under its header: the ALU repeat
+   cycled to 2n letters, then 3n letters drawn from the IUB table and 5n from the Homo sapiens
+   one. The letters flow as sequences, cut into lines at the end. The draws read one linear congruential stream (seed 42), continued from the first
+   random sequence into the second; a draw is the first letter whose cumulative probability
+   exceeds it. The cumulative probabilities are summed in table order, as the game's entries
+   sum them, so every draw lands on the same letter. ]
+
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const alu [$concat
+  'GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG'
+  'GAGGCCGAGGCGGGCGGATCACCTGAGGTCAGGAGTTCGAGA'
+  'CCAGCCTGGCCAACATGGTGAAACCCCGTCTCTACTAAAAAT'
+  'ACAAAAATTAGCCGGGCGTGGTGGCGCGCGCCTGTAATCCCA'
+  'GCTACTCGGGAGGCTGAGGCAGGAGAATCGCTTGAACCCGGG'
+  'AGGCGGAGGTTGCAGTGAGCCGAGATCGCGCCACTGCACTCC'
+  'AGCCTGGGCGACAGAGCGAGACTCCGTCTCAAAAA']]
+
+[?const iub (('a', 0.27e0), ('c', 0.12e0), ('g', 0.12e0), ('t', 0.27e0),
+             ('B', 0.02e0), ('D', 0.02e0), ('H', 0.02e0), ('K', 0.02e0), ('M', 0.02e0), ('N', 0.02e0),
+             ('R', 0.02e0), ('S', 0.02e0), ('V', 0.02e0), ('W', 0.02e0), ('Y', 0.02e0))]
+
+[?const homo-sapiens (('a', 0.3029549426680e0), ('c', 0.1979883004921e0),
+                      ('g', 0.1975473066391e0), ('t', 0.3015094502008e0))]
+
+[?const im 139968]
+
+[; the stream's next COUNT draws after SEED, each a float from 0 up to 1, and the seed it ends on ]
+[?def draws ($seed $count)
+  [?let [= $seeds [?to-sequence [?scan [$range 1 $count] [using [?fn ($s $_) [% [+ [* $s 3877] 29573] $im]]] [init $seed]]]]
+    {draws: [?for [in $s [?drop 1 $seeds]] [yield [/ [cast $s :float] [cast $im :float]]]],
+     seed: [$last $seeds]}]]
+
+[; LETTERS as lines of 60, each ended by a newline ]
+[?def wrapped ($letters)
+  [$str:join [?for [in $line [?chunks 60 $letters]] [yield [$concat [$str:join $line ''] "\n"]]] '']]
+
+[; the letters TABLE draws for DRAWS ]
+[?def letters ($table $draws)
+  [?let [= $cumulative [?to-sequence [?drop 1 [?scan $table [using [?fn ($sum $row) [+ $sum [$nth $row 2]]]] [init 0.0e0]]]]]
+        [= $rows [?to-sequence [?zip $cumulative [?for [in $row $table] [yield [$nth $row 1]]]]]]
+    [?for [in $r $draws]
+      [yield [$first [?for [in ($p, $letter) $rows] [where [> $p $r]] [take 1] [yield $letter]]]]]]]
+
+[?def main scope=public ($n)
+  [?let [= $copies [+ [$div [* 2 $n] [$str:length $alu]] 1]]
+        [= $repeat [?to-sequence [?take [* 2 $n] [$str:split [$str:repeat $alu $copies] '']]]]
+        [= $two [$draws 42 [* 3 $n]]]
+        [= $three [$draws $two.seed [* 5 $n]]]
+    [$concat ">ONE Homo sapiens alu\n" [$wrapped $repeat]
+             ">TWO IUB ambiguity codes\n" [$wrapped [$letters $iub $two.draws]]
+             ">THREE Homo sapiens frequency\n" [$wrapped [$letters $homo-sapiens $three.draws]]]]]

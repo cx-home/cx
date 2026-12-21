@@ -1,0 +1,18 @@
+# real/fixtures/xco/host.cx XAPDOC STOREDIR PORT TENANT SECS — a DEPLOYMENT HOST
+# as a process of its own for SECS seconds (RULED: XAP-1a, XCO-3, XCO-4): the
+# audit sink the keystore requires is bound first (secrets.md §3.3 — a
+# resolution that was not recorded did not happen), then the installed document
+# boots non-blocking and the process holds at its sched safepoint.
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/audit' as=audit]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $argv [$env:argv]]
+      [= $sink [$audit:bind [$journal:open [$concat "file://@DIR@/audit-" [$nth $argv 5]] [$nth $argv 5] {}] {stream: 'cx:audit'}]]
+      [= $x [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//xap"]]]
+      [= $s [$store:open [$concat "file://" [$nth $argv 3]]]]
+      [= $rt [$xap:host $x {url: [$concat "http://127.0.0.1:" [$nth $argv 4]] store: $s block: false tenant: [$nth $argv 5]}]]
+      [= $w [?to-sequence [?for [in $i [$range 1 [cast [$nth $argv 6] :int]]] [yield [?sleep 1s]]]]]
+  $rt]

@@ -1,0 +1,1 @@
+[?retry max=3 backoff=exponential delay=100ms [call endpoint=$url]]

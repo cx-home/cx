@@ -1,0 +1,124 @@
+# real/tools/xsp_auth_attach.cx — a real XSP-AUTH client (RULED: HOST-3): the
+# M1->M2->M3->M4 handshake against a live `[host-auth]`-enabled deployment
+# host or `cx flow serve` runner, then one possession-proof-gated POST to the
+# reserved act path. It is the client `case-host-auth-actor`
+# (real/flow_host.cx) runs, one process per session, and a hand-run
+# proof against any host booted by hand. The real kit's spawn path was never
+# at fault (cx-platform-flow#10: the first attempt at that case posted its
+# acts after the host process had exited); this client's key schedule was
+# (cx-platform-flow#11: it read M2's eph and nonce as hex attributes, so no
+# proof key formed and every act was refused 401 CXER-XSP-AUTH-PROOF).
+#
+# Reuses xsp-auth-001's fixed test vectors (RFC 7748/8032; see
+# deps/cx-platform-xsp/conformance/xap/xsp-auth.cxd) for the CLIENT's own
+# ephemeral/identity keys — the responder (the live host) supplies its own,
+# real and freshly random each boot. Run:
+#
+#   CX_BIN=<cx> cx --allow-all real/tools/xsp_auth_attach.cx <base-url> \
+#     [<run-id> <actor-did> <step-name> [<act-rest>]]
+#
+# With `post PATH BODY [PATH BODY]…` it posts each BODY to its PATH over the
+# one session, counters 1, 2, … (a BODY beginning `@` names a file holding
+# it) and prints each `[posted path= status= body=]` — the automations
+# plane's `ux:automate` and a committed act at `/intent` (RULED: AA-4, AA-5).
+# With no run-id, it performs only the attach and prints the session/channel.
+# With a run-id, it also posts one correlated act `[act run=<id> step=<step>
+# actor=<did>]` under counter=1 and prints the response; an <act-rest>
+# argument is CX text placed inside that act after its attributes — another
+# attribute (`status=:declined`, the decline a `:principal` step takes) or a
+# child (the offered `[do …]` with its empty fields filled). The act names NO
+# `authority=`: on an auth-enabled host the basis is the host's to derive from
+# the session and the deployment's grant, never the client's to name on the
+# wire (RULED: HOSTB-1).
+#
+#   CX_BIN=<cx> cx --allow-all real/tools/xsp_auth_attach.cx <base-url> raw <act-text>
+#
+# posts <act-text> verbatim instead — an act that names no `actor=`, one that
+# claims an `authority=`, an operator act (`[cancel run=…]`): the claims the
+# host stamps or refuses (RULED: HOSTAC-1).
+# The act's status and body are printed whether or not it was admitted.
+
+[?lib 'cx-platform/xsp-auth' as=auth]
+[?lib 'cx-stdlib/xsp'        as=xsp]
+[?lib 'cx-stdlib/bytes'      as=bytes]
+[?lib 'cx-stdlib/http-client' as=hc]
+[?lib 'cx-stdlib/env'        as=env]
+[?lib 'cx-stdlib/strings'    as=strings]
+[?lib 'cx-stdlib/io'         as=io]
+
+[?def wrap impure [returns bytes] ($m)
+  [$xsp:encode [?element "frame" [?attr "type" "request"] [?attr "stream" "0"]
+    [?element "payload" $m]]]]
+
+[?def unwrap impure ($b64)
+  [?let [= $raw [$bytes:from-base64 $b64]]
+        [= $frame [$xsp:decode $raw]]
+    [$first [$cx:select $frame "//payload/*"]]]]
+
+# attach performs M1..M4 against $base and answers
+# {chan: <hex> proof-key: <bytes> did: <the client's own DID> attached: <bool>}
+[?def attach impure [returns map] ($base::string)
+  [?let [= $i-eph-priv [$bytes:from-hex "77076d0a7318a57d3c16c17251b26645df4c2f87ebc0992ab177fba51db92c2a"]]
+        [= $i-eph-pub  [$bytes:from-hex "8520f0098930a754748b7ddcb43ef75a0dbf3a0d26381af4eba4a98eaa9b4e6a"]]
+        [= $i-seed [$bytes:from-hex "9d61b19deffd5a60ba844af492ec2cc44449c5697b326919703bac031cae7f60"]]
+        [= $i-did "did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw"]
+        [= $n-i [$bytes:from-hex "0101010101010101010101010101010101010101010101010101010101010101"]]
+        [= $m1 [$auth:hello {did: $i-did, nonce: $n-i, eph: $i-eph-pub, endpoint: ""}]]
+        [= $r1 [$hc:post [$concat $base "/attach"] [$bytes:to-base64 [$wrap $m1]] {timeout: 5s}]]
+        [= $chan [$string [$hc:header $r1 "XSP-Channel"]@value]]
+        [= $m2 [$unwrap [$hc:body-text $r1]]]
+        [= $m3 [$auth:prove $m1 $m2 {eph-priv: $i-eph-priv, key: $i-seed, did: $i-did,
+                  attach: [attach [tenant "shop-host"] [session mirror] [client [channel tool]]]}]]
+        [= $r2 [$hc:post [$concat $base "/attach"] [$bytes:to-base64 [$wrap $m3]]
+                  {timeout: 5s, headers: {XSP-Channel: $chan}}]]
+        [; a decoded M2 carries the responder's ephemeral and nonce as BYTES
+           children (since #1269 the fresh and the decoded shapes agree), and
+           the schedule answers proof-i the same way — read on the child axis
+           (xsp-auth.cxd's round trip), never as hex attributes. ]
+        [= $r-eph [$first $m2/eph]]
+        [= $n-r [$first $m2/nonce]]
+        [= $keys [$auth:keys $i-eph-priv $r-eph $n-i $n-r]]
+        [= $proof-key [$first $keys/proof-i]]
+    {chan: $chan, proof-key: $proof-key, did: $i-did,
+     attach1-status: [$hc:status $r1], attach2-status: [$hc:status $r2],
+     attached: [and [= [$hc:status $r1] 200] [= [$hc:status $r2] 200]]}]]
+
+# post-one posts one body to one path over the session, with the possession
+# proof over ITS OWN bytes under the request's own counter (§8.1) — the shape
+# every non-[public] route of an auth-enabled host takes, `/intent` included.
+# A body argument that begins with `@` names a file whose text is the body.
+[?def post-one impure [returns element] ($base::string $sess::map $counter::int $path::string $arg::string)
+  [?let [= $body [?if [$strings:starts-with $arg "@"] [then [$strings:trim [$io:read-file [$str-slice $arg 2 [$str-length $arg]]]]] [else $arg]]]
+        [= $proof [$auth:proof [$map-get $sess "proof-key"] $counter [$bytes:from-string-utf8 $body]]]
+        [= $r [$hc:post [$concat $base $path] $body
+                 {timeout: 5s,
+                  headers: {XSP-Channel: [$map-get $sess "chan"], XSP-Counter: [$string $counter], XSP-Proof: [$bytes:to-base64 $proof]}}]]
+    [posted path=$path status=[$string [$hc:status $r]] body=[$hc:body-text $r]]]]
+
+# act posts one correlated act to the reserved path with the possession proof
+# over ITS OWN body — $counter is the request's own, strictly increasing per
+# session (§8.1).
+[?def act impure [returns element] ($base::string $sess::map $counter::int $body::string)
+  [?let [= $proof [$auth:proof [$map-get $sess "proof-key"] $counter [$bytes:from-string-utf8 $body]]]
+    [$hc:post [$concat $base "/.cx/flow/act"] $body
+      {timeout: 5s,
+       headers: {XSP-Channel: [$map-get $sess "chan"], XSP-Counter: [$string $counter], XSP-Proof: [$bytes:to-base64 $proof]}}]]]
+
+[?let [= $argv [$env:argv]]
+      [= $base [$nth $argv 2]]
+      [= $sess [$attach $base]]
+  [?if [and [> [$count $argv] 3] [= [$nth $argv 3] "post"]]
+    [then [?let [= $pairs [$idiv [- [$count $argv] 3] 2]]
+      [$cx:emit [posts [?splice [?to-sequence [?for [in $k [$range 0 [- $pairs 1]]]
+        [yield [$post-one $base $sess [+ $k 1] [$nth $argv [+ [* 2 $k] 4]] [$nth $argv [+ [* 2 $k] 5]]]]]]]]]]]
+  [else [?if [<= [$count $argv] 3]
+    [then [$cx:emit [session chan=[$map-get $sess "chan"] did=[$map-get $sess "did"]
+                     attach1=[$string [$map-get $sess "attach1-status"]] attach2=[$string [$map-get $sess "attach2-status"]]]]]
+    [else [?let [= $run-id [$nth $argv 3]]
+                [= $body [?if [= $run-id "raw"] [then [$nth $argv 4]]
+                           [else [?let [= $actor [$nth $argv 4]]
+                                       [= $step [$nth $argv 5]]
+                                       [= $rest [?if [> [$count $argv] 5] [then [$concat " " [$nth $argv 6]]] [else ""]]]
+                                   [$concat "[act run='" $run-id "' step='" $step "' actor='" $actor "'" $rest "]"]]]]]
+                [= $r [$act $base $sess 1 $body]]
+      [$cx:emit [act-result status=[$string [$hc:status $r]] body=[$hc:body-text $r]]]]]]]]]

@@ -1,0 +1,33 @@
+[; scheduled-batch/pipeline.flow.cx — THE PIPELINE: one of the batch's three sources, staged.
+   Declared by pipeline.cx (flow.md §4.27): extract, load (stage), park.
+
+     extract    the EXTRACTOR: the sales export (a CSV file), the catalog (sqlite, through the
+                connector kit) or the FX rates (REST, through the kit) — the source's bytes put
+                in the store; the step records their content address and count
+     contract   the source's schema (schemas/<source>.schema.json) and its content address
+     transform  the TRANSFORM (transform.cx, pure, run over the stored bytes): records parsed and
+                checked against the contract; the valid ones stored as one document, the rejects
+                with their reasons
+     stage      the LOADER: the valid records staged for this run under their content address
+     park       each reject, with its reasons, onto the `batch.dlq` fabric stream, once
+
+   A pipeline the job composes carries NO pivot of its own (flow.md §4.27): every step is
+   compensable — a read's compensation is a no-op, the loader's removes what it staged — and the
+   job places its one pivot, the mail.
+
+   A large source moves by ADDRESS between the steps: the journal records the address, never the
+   rows, so a million-line export costs the run record what a ten-line one does. ]
+[flow name="batch-pipeline"
+  [args [source::string] [run::string]]
+  [step name="extract"
+        [do 'batch/extract' [source $args/source] [run $args/run]]]
+  [step name="contract"
+        [do 'batch/contract' [source $args/source]]]
+  [step name="transform" needs="extract contract"
+        [do 'batch/transform' [source $args/source]
+          [input $steps/extract/result/extracted/@address]
+          [contract $steps/contract/result/contract/@address]]]
+  [step name="stage" needs="transform"
+        [do 'batch/stage' [source $args/source] [run $args/run] [valid $steps/transform/result/transformed/@valid]]]
+  [step name="park" needs="stage"
+        [do 'batch/park' [source $args/source] [run $args/run] [rejects $steps/transform/result/transformed/@rejects]]]]

@@ -1,0 +1,25 @@
+[; db-cdc/resolver.cxd — THE RESOLVER'S ROWS, declared once: each act the two pipelines and the
+   cycle job name, its address, and what its result declares (flow.md §4.27). job.cx attaches each
+   row's callable by name and runs under exactly these rows; `cx integration check` reads the same
+   file (`make integration-check`). rows=true: the act's result carries rows= (the changes it
+   captured, the events it published), the observed volume `cx integration runs` / `drift` read. ]
+[resolver
+  [act name='cycle/open' resolved='sha2-256:dc01' idempotent=true]
+  [act name='sources/capture' resolved='sha2-256:dc02' effect=observe idempotent=true rows=true]
+  [act name='cdc/contract' resolved='sha2-256:dc03' effect=observe]
+  [act name='cdc/to-events' resolved='sha2-256:dc04' pure=true]
+  [act name='cdc-stream/publish' resolved='sha2-256:dc05' idempotent=true compensates='cdc-stream/retract' rows=true]
+  [act name='cdc-stream/retract' resolved='sha2-256:dc0a' idempotent=true]
+  [act name='cdc-dlq/park' resolved='sha2-256:dc06' idempotent=true compensates='cdc-dlq/unpark']
+  [act name='cdc-dlq/unpark' resolved='sha2-256:dc0b' idempotent=true]
+  [act name='warehouse/apply' resolved='sha2-256:dc07' idempotent=true]
+  [act name='lineage/verify' resolved='sha2-256:dc08' effect=observe]
+  [act name='warehouse/reconcile' resolved='sha2-256:dc0c' idempotent=true]
+  [act name='cycle/close' resolved='sha2-256:dc09' idempotent=true]
+  [; the stream the pipelines' load publishes to, its entry schema (schemas/change.cxs) by address
+     and the version it is declared at (`job.cx run` declares it, fabric.md §9.3; the loads' out= is
+     that recorded version, flow.md §4.27), and the group that drains it into the warehouse (job.cx's
+     drain) — the catalog's stream row ]
+  [stream name='cdc/changes' schema='sha2-256:d118aaba0f9d75be123fd5c69bad9fcbf53d4f7f79df860bebd586398c2287ae'
+    [version n='1' schema='sha2-256:d118aaba0f9d75be123fd5c69bad9fcbf53d4f7f79df860bebd586398c2287ae']
+    [consumer group='warehouse']]]

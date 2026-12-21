@@ -1,0 +1,11 @@
+# growth rows: check A of https://github.com/cx-home/cx-private/issues/2126 (cx-tooling
+# tooling/growth_census.cx, `make growth`). A row runs [$perf:growth BODY N] in a child cx: the
+# verb at n, 2n and 4n items, each warmed, then counted; steps, bytes and flushes must each grow
+# 2.2x or less a doubling, or the row names the issue its growth is filed on. Rows of piece 6
+# (the client's path): publish is read as n publishes onto one stream of a fresh mem:// journal
+# (a publish whose cost grew with the stream would read above 2.2x). The same body on a file://
+# journal read 2.010x too (pp2126-p6a, 12-09), at 75 s; the row keeps mem:// to stay quick.
+[growth-rows
+  [row file='stdlib/fabric.cx' def='publish' n=1000 allow='--allow-read --allow-random'
+       prelude="[?lib './stdlib/fabric.cx' as=fabric] [?lib 'cx-platform/journal' as=journal] [?lib 'cx-stdlib/uuid' as=uuid]"
+       body="[?fn ($n) [?let [= $f [$fabric:open [$journal:open [$concat 'mem://p6-' [$uuid:v4]] 'acme']]] [$count [?for [in $i [$range 1 $n]] [yield [$fabric:publish $f 'orders' [do :order.placed [id $i] [total '12.50']] {actor: 'u' authority: 'g'}]]]]]]"]]

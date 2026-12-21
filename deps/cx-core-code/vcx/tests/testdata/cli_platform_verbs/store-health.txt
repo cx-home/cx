@@ -1,0 +1,4 @@
+Usage: cx store-health --url READY_URL
+
+Readiness probe for the store daemon (Docker HEALTHCHECK / systemd / LB):
+exit 0 iff the daemon at READY_URL reports accepting, else non-zero.

@@ -1,0 +1,80 @@
+# scripts/sanitize_corpus.cx — cx-private#2018 (cx-private#1923 §2 row 4): the stress corpus and the §1 [par] rows of cx-examples, run on
+# the AddressSanitizer + UndefinedBehaviorSanitizer cli test-vcx-sanitize builds. A sanitizer report aborts the run it is in
+# (ASAN_OPTIONS / UBSAN_OPTIONS abort_on_error, set by the make target), so every check below reads a report as a red:
+#   1. the 16 stress programs, one run each — goroutines, many-workers and async-futures at widths 64 and 128, the other thirteen at
+#      their own shape (cx-examples `make stress-ledger RUNS=1 WIDTHS="64 128"`): 19 rows, every one fail=0 crash=0 (a sanitizer
+#      report aborts the run: a crash); a run over the corpus's 60 s limit (timeout) is printed, not a report;
+#   2. the §1 [par] rows — csv-aggregate, json-codec, template-render and sql-roundtrips at k = 1, 8 and 28 (cx-examples
+#      scaling/batch/scaling.cx, ARMS=cx, ROUNDS=1): every row exit=0 ok=1 (the output checked against the one-core answer).
+# cx-examples is checked out at the recorded commit SHA into EX (cloned on first use), so the step reads the same programs on every tick.
+#
+#   cx --allow-all scripts/sanitize_corpus.cx CLI EX SHA TOOL_CX        exit 0 green, 1 red (each red row named), 2 setup
+#   ... CLI EX SHA TOOL_CX stress-only   check 1 alone, no Python (the Linux step's stress corpus, cx-private#2039: the §1 rows'
+#                                        one-core answers need cx-examples' Python 3.12 stack, which is locked for macOS arm64 only)
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/process' as=p]
+
+[?def run impure ($cwd $argv) [$p:run $argv cwd=$cwd capture=:both timeout-ms=3600000]]
+[?def ok impure ($cwd $argv) [= [$run $cwd $argv]@exit-code 0]]
+[?def out impure ($cwd $argv) [$str:trim [$string [$run $cwd $argv]@stdout]]]
+[?def say impure ($m) [$io:write-line [$env:stdout] [?str "sanitize-corpus: {$m}"]]]
+[?def die impure ($m $code) [?do [$say $m] [$env:exit $code]]]
+
+[?const workloads ('csv-aggregate', 'json-codec', 'template-render', 'sql-roundtrips')]
+[?const ks ('1', '8', '28')]
+
+[?let [= $args [?to-sequence [?drop 1 [$env:argv]]]]
+      [= $cli [$nth $args 1]] [= $ex [$nth $args 2]] [= $sha [$nth $args 3]] [= $tool [$nth $args 4]]
+      [= $only [?if [> [$count $args] 4] [then [= [$nth $args 5] "stress-only"]] [else false]]]
+      [= $c0 [?if [$io:is-file $cli] [then null] [else [$die [?str "no sanitizer cli at {$cli}"] 2]]]]
+      [; cx-private#2021: two make test-vcx-sanitize started together in one tree share EX — its clone, its stress/ledger files (moved
+         aside and restored around the run) and scaling.cx's .work outputs. The soundness gate's own lock is released before this step,
+         so the second run's corpus would overlap the first's. EX.lock serializes the whole step per checkout: a second run waits for
+         it (a dead holder's lock is taken), and gives up as setup (exit 2) after 3300 s; the holder's pid is this cx process ]
+      [= $lk [?str "{$ex}.lock"]]
+      [= $lr [$run "/" ("sh", "-c", "L=$1; t0=$(date +%s); said=0; until mkdir \"$L\" 2>/dev/null; do h=$(cat \"$L/pid\" 2>/dev/null); if [ -n \"$h\" ] && ! kill -0 \"$h\" 2>/dev/null; then echo \"taking the lock of a dead run (pid $h)\"; rm -rf \"$L\"; continue; fi; [ $said = 0 ] && { echo \"another sanitize corpus runs on this checkout (pid ${h:-?}, $L): waiting\"; said=1; }; [ $(( $(date +%s) - t0 )) -gt 3300 ] && { echo \"lock $L held over 3300 s (pid ${h:-?})\"; exit 2; }; sleep 5; done; echo $PPID > \"$L/pid\"; echo \"lock $L taken\"", "sh", $lk)]]
+      [= $ls0 [?for [in $l [$str:split-lines [$string $lr@stdout]]] [yield [$say $l]]]]
+      [= $c00 [?if [= $lr@exit-code 0] [then null] [else [$die [?str "the corpus lock {$lk} was not taken (exit {$lr@exit-code})"] 2]]]]
+      [= $cl [?if [$io:exists [?str "{$ex}/.git"]] [then true] [else [$ok "/" ("git", "clone", "-q", "https://github.com/cx-home/cx-examples.git", $ex)]]]]
+      [= $co [and $cl [$ok $ex ("git", "fetch", "-q", "origin", $sha)] [$ok $ex ("git", "checkout", "-q", "--detach", $sha)]]]
+      [= $c1 [?if $co [then null] [else [$die [?str "cx-examples {$sha} could not be checked out at {$ex}"] 2]]]]
+      [; scaling.cx checks each row against the one-core Python answer (template-render's needs Jinja2): cx-examples' own workload
+         stack, built once into EX/.work/py-workloads by `make py-parity` with the plain cx TOOL and a 3.12 interpreter. cx-examples'
+         python-check refuses an interpreter built without --enable-optimizations (baseline/python.cxd), and the gate's devbox PATH puts
+         such a python3.12 first: the first 3.12 built with PGO wins — Homebrew's by path, then python3.12 on PATH. Each is asked
+         isolated (-I): devbox exports PYTHONPATH at its Nix python's site-packages, and un-isolated Homebrew's sysconfig reads
+         the Nix build's CONFIG_ARGS, so no candidate passed and the Nix 3.12 was taken (cx-private#2084) ]
+      [= $py312 [?if $only [then ""] [else [$out "/" ("sh", "-c", "for p in /opt/homebrew/opt/python@3.12/bin/python3.12 /usr/local/opt/python@3.12/bin/python3.12 \"$(command -v python3.12)\"; do [ -x \"$p\" ] && \"$p\" -I -c 'import sys, sysconfig; sys.exit(0 if \"--enable-optimizations\" in (sysconfig.get_config_var(\"CONFIG_ARGS\") or \"\") else 1)' && { echo \"$p\"; exit 0; }; done; command -v python3.12 || command -v python3")]]]]
+      [= $sp [?if $only [then null] [else [$say [?str "python for make py-parity: {$py312}"]]]]]
+      [= $venv [?str "{$ex}/.work/py-workloads/bin/python"]]
+      [= $pp [?if $only [then true] [else [?if [$io:is-file $venv] [then true] [else [$ok $ex ("env", [?str "PYTHON={$py312}"], "make", "py-parity", [?str "CX={$tool}"])]]]]]]
+      [= $c2 [?if $only [then null] [else [?if [$io:is-file $venv] [then null] [else [$die [?str "make py-parity did not build {$venv}"] 2]]]]]]
+      [= $python $venv]
+      [; 1. the stress corpus ]
+      [= $rmled [$run $ex ("sh", "-c", "rm -f stress/ledger/*.cxd.sanitize; for f in stress/ledger/*.cxd; do mv \"$f\" \"$f.sanitize\"; done; true")]]
+      [= $sr [$run $ex ("make", "stress-ledger", "RUNS=1", "WIDTHS=64 128", [?str "CX={$cli}"])]]
+      [= $lf [$out $ex ("sh", "-c", "ls -t stress/ledger/*.cxd 2>/dev/null | head -1")]]
+      [= $ledger [?if [= $lf ""] [then ""] [else [$io:read-file [?str "{$ex}/{$lf}"]]]]]
+      [= $restore [$run $ex ("sh", "-c", "rm -f stress/ledger/*.cxd; for f in stress/ledger/*.cxd.sanitize; do mv \"$f\" \"${f%.sanitize}\"; done; true")]]
+      [= $rows [?to-sequence [?for [in $l [$str:split-lines $ledger]] [where [$str:contains $l "[row slug="]] [yield [$str:trim $l]]]]]
+      [= $bad [?to-sequence [?for [in $l $rows] [where [not [$str:contains $l "fail=0 crash=0 "]]] [yield $l]]]]
+      [= $s1 [$say [?str "stress corpus: {[$count $rows]} rows (want 19), {[- [$count $rows] [$count $bad]]} with no fail or crash; timeouts: {[$count [?for [in $l $rows] [where [not [$str:contains $l 'timeout=0']]] [yield $l]]]}"]]]
+      [= $s1b [?for [in $l $bad] [yield [$say [?str "  RED {$l}"]]]]]
+      [; 2. the §1 [par] rows ]
+      [= $par [?if $only [then ()] [else [?to-sequence [?for [in $w workloads]
+                [= $r [$run $ex ("env", [?str "WORKLOAD={$w}"], "ARMS=cx", "ROUNDS=1", [?str "CX={$cli}"], [?str "PYTHON={$python}"], "CX_NATIVE=0",
+                                 $cli, "--allow-all", "scaling/batch/scaling.cx", [?splice ks])]]
+                [= $ls [?to-sequence [?for [in $l [$str:split-lines [$string $r@stdout]]] [where [$str:starts-with $l "k="]] [yield $l]]]]
+                [in $k ks]
+                [= $row [?to-sequence [?for [in $l $ls] [where [$str:starts-with $l [?str "k={$k} cx "]]] [yield $l]]]]
+                [yield {w: $w, k: $k, ok: [and [not [$empty $row]] [$str:contains [$first $row] "exit=0"] [$str:contains [$first $row] "ok=1"]],
+                        line: [?if [$empty $row] [then [?str "no row (scaling.cx exit {$r@exit-code}: {[$str:slice [$string $r@stderr] 1 160]})"]] [else [$first $row]]]}]]]]]]
+      [= $pbad [?to-sequence [?for [in $x $par] [where [not $x.ok]] [yield $x]]]]
+      [= $s2 [$say [?if $only [then "[par] rows: not run (stress-only)"] [else [?str "[par] rows: {[$count $par]} (want 12), {[- [$count $par] [$count $pbad]]} clean"]]]]]
+      [= $s2b [?for [in $x $pbad] [yield [$say [?str "  RED {$x.w} k={$x.k}: {$x.line}"]]]]]
+      [= $green [and [= [$count $rows] 19] [$empty $bad] [or $only [and [= [$count $par] 12] [$empty $pbad]]]]]
+      [= $unl [$run "/" ("rm", "-rf", $lk)]]
+  [?if $green [then [?do [$say "GREEN"] [$env:exit 0]]] [else [?do [$say "RED"] [$env:exit 1]]]]]

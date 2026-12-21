@@ -1,0 +1,13 @@
+flowchart TD
+  subgraph classify
+    d1_classifys[/"def classify"/]
+    d1_classifye([exit])
+  d1_classifym{"match $n"}
+  d1_classifyt1["'zero'"]
+  d1_classifym -- "0" --> d1_classifyt1
+  d1_classifyt1 --> d1_classifye
+  d1_classifyt2["'other'"]
+  d1_classifym -- "else" --> d1_classifyt2
+  d1_classifyt2 --> d1_classifye
+  d1_classifys --> d1_classifym
+  end

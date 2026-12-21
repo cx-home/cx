@@ -1,0 +1,56 @@
+# real/mcp_server_real.cx — cx-platform/mcp-server and cx-platform/mcp
+# talking to EACH OTHER over a REAL loopback socket (formerly
+# vcx/tests/mcp_server_real_test.v; RULED: RS-31, D64c).
+#
+# The pure helpers are graded by conformance/x/mcp-server.cxd. THIS grades the
+# whole stack and the client↔server SYMMETRY: a cx MCP server process
+# (real/progs/mcp_server.cx) driven by the cx MCP client composed as a
+# cx-platform/run Runnable — CX on both ends, jsonrpc + json + http between.
+#
+#   ROUND TRIP — `echo` answers its text argument back through both layers.
+#   THE DIFFERENTIATOR — the server is granted ONLY `net`, so `read-secret`'s
+#   [$io:read-file] is DENIED by the capability layer (CXER0271); the handler
+#   maps that [err] to an isError tool result and the client receives the
+#   denial: language-enforced tool sandboxing, end to end.
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/mcp_server_real.cx
+[?lib './real/real_kit.cx' as=kit]
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/strings'   as=strings]
+
+# one server granted `net` alone, one client call, the pair of outputs.
+[?def call-once impure ($tag $base $tool $pair)
+  [?let [= $cx [$kit:cx]]
+        [= $port [$kit:port $base]]
+        [= $dir [$kit:scratch $tag]]
+        [= $log [$kit:cat ($dir, '/server')]]
+        [= $url [$kit:cat ('http://127.0.0.1:', $port, '/')]]
+        [= $srv [$kit:spawn ($cx, '--allow-net', 'real/progs/mcp_server.cx', [$string $port]) $log]]
+        [= $bound [$kit:up $url 50]]
+        [= $out [?if $bound
+                  [then [$kit:client ($cx, [$kit:cat ('--allow-net=127.0.0.1:', $port)], 'real/progs/mcp_client.cx',
+                                      $url, $tool, [?splice $pair]) 6]]
+                  [else '']]]
+        [= $_s [$kit:stop $srv]]
+        [= $slog [$kit:log-of $log]]
+        [= $_r [?else [$io:remove-tree $dir] null]]
+    [call port=$port bound=$bound [out $out] [log $slog]]]]
+
+[?def case-round-trip impure ()
+  [?let [= $c [$call-once 'mcp-srv-echo' 22000 'echo' ('text', 'hello-mcp')]]
+        [= $out [$string [$text $c/out]]]
+    [$kit:verdict 'mcp-server: a cx client and a cx server round-trip tools/call'
+      ([$kit:expect $c@bound [$kit:cat ('the cx MCP server never bound 127.0.0.1:', $c@port, '; log: ', [$text $c/log])]],
+       [$kit:expect [or [not $c@bound] [$strings:contains $out 'hello-mcp']]
+         [$kit:cat ('the cx client↔cx server round trip failed; client got: ', $out, ' | server log: ', [$text $c/log])]])]]]
+
+[?def case-capability-denial impure ()
+  [?let [= $c [$call-once 'mcp-srv-deny' 22000 'read-secret' ()]]
+        [= $out [$string [$text $c/out]]]
+    [$kit:verdict 'mcp-server: a server granted only net denies the read effect and the client receives CXER0271'
+      ([$kit:expect $c@bound [$kit:cat ('the cx MCP server never bound 127.0.0.1:', $c@port, '; log: ', [$text $c/log])]],
+       [$kit:expect [or [not $c@bound] [$strings:contains $out 'CXER0271']]
+         [$kit:cat ('the capability denial (CXER0271) did not reach the client as an isError tool result; client got: ', $out, ' | server log: ', [$text $c/log])]])]]]
+
+[?let [= $_ [$kit:require-cx 'mcp-server-real']]
+  [$kit:report 'mcp-server-real' ([$case-round-trip], [$case-capability-denial])]]

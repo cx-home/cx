@@ -1,0 +1,14 @@
+# A FAILED TARGET, as a `simulate` result table. The toolchain build is the
+# document's pivot, so a target failure is POST-PIVOT: compensation is
+# definitionally unavailable and the run is `:incomplete` with the count
+# visible (§4.8), never `:compensated`. That is the honest shape for a gate
+# — a failed target does not un-build the toolchain, it stops the gate.
+#
+#   cx flow simulate flows/repo-gate.flow.cx flows/sim/repo-gate-red-target.cx \
+#     --env flows/repo-gate.env.cx --allow-read=. --rev=r-1 --jobs=4 --targets=none --build=yes
+[results
+  [step name="toolchain" status=:done [result [built target='build-vcx' jobs='4']]]
+  [step name="discover"  status=:done
+        [result [targets count='2' [target 'test-vcx-suite'] [target 'docs-check']]]]
+  [step name="targets"     status=:failed
+        [result [err code='cx-err:CXER0100' message='target docs-check failed (exit 2)']]]]

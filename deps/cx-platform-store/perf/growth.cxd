@@ -1,0 +1,36 @@
+# growth rows: check A of https://github.com/cx-home/cx-private/issues/2126 (cx-tooling
+# tooling/growth_census.cx, `make growth`). A row runs [$perf:growth BODY N] in a child cx: the
+# verb at n, 2n and 4n items, each warmed, then counted; steps, bytes and flushes must each grow
+# 2.2x or less a doubling, or the row names the issue its growth is filed on. Rows of piece 13
+# (the client's path, store): the body builds its fixture once (bench/growth_fixtures.cx), outside
+# the count, and answers the counted [?fn ($n) …]; a verb that writes gets a fresh mem:// journal
+# or store a call (append, emit, put-doc: n calls; append-all, put-docs: one call of n items);
+# a verb that reads reads a journal or store of n entries the fixture filled.
+[growth-rows
+  [row file='stdlib/journal.cx' def='append' n=1000 allow='--allow-read --allow-random --allow-clock'
+       prelude="[?lib './stdlib/journal.cx' as=journal] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?fn ($n) [$gf:append-n 'g-append' $n]]"]
+  [row file='stdlib/journal.cx' def='append-all' n=1000 allow='--allow-read --allow-random --allow-clock'
+       prelude="[?lib './stdlib/journal.cx' as=journal] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $es [?to-map [?zip ('1000', '2000', '4000') [?for [in $k (1000, 2000, 4000)] [yield [$gf:events $k]]]]]] [?fn ($n) [$count [$journal:append-all [$gf:fresh-journal 'g-append-all'] [$map-get $es [$string $n]] [$gf:attribution]]]]]"]
+  [row file='stdlib/journal.cx' def='query' n=1000 allow='--allow-read --allow-random --allow-clock'
+       prelude="[?lib './stdlib/journal.cx' as=journal] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $js [$gf:journals-of 'g-query' (1000, 2000, 4000)]] [?fn ($n) [$journal:query [$map-get $js [$string $n]] '/event/do']]]"]
+  [row file='stdlib/journal.cx' def='since' n=1000 allow='--allow-read --allow-random --allow-clock'
+       prelude="[?lib './stdlib/journal.cx' as=journal] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $js [$gf:journals-of 'g-since' (1000, 2000, 4000)]] [?fn ($n) [$journal:since [$map-get $js [$string $n]] 1]]]"]
+  [row file='stdlib/audit.cx' def='emit' n=1000 allow='--allow-read --allow-random --allow-clock'
+       prelude="[?lib './stdlib/audit.cx' as=audit] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?fn ($n) [$gf:emit-n 'g-emit' $n]]"]
+  [row file='stdlib/audit.cx' def='query' n=1000 allow='--allow-read --allow-random --allow-clock'
+       prelude="[?lib './stdlib/audit.cx' as=audit] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $as [$gf:audit-journals-of 'g-aquery' (1000, 2000, 4000)]] [?fn ($n) [?let [= $b [$gf:bind-to [$map-get $as [$string $n]]]] [$audit:query {actor: 'principal:dana'}]]]]"]
+  [row file='stdlib/store.cx' def='put-doc' n=1000 allow='--allow-read --allow-random --allow-clock'
+       prelude="[?lib './stdlib/store.cx' as=store] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?fn ($n) [$gf:put-n 'g-put-doc' $n]]"]
+  [row file='stdlib/store.cx' def='put-docs' n=1000 allow='--allow-read --allow-random --allow-clock'
+       prelude="[?lib './stdlib/store.cx' as=store] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $ds [?to-map [?zip ('1000', '2000', '4000') [?for [in $k (1000, 2000, 4000)] [yield [$gf:docs $k]]]]]] [?fn ($n) [$count [$store:put-docs [$gf:fresh-store 'g-put-docs'] [$map-get $ds [$string $n]]]]]]"]
+  [row file='stdlib/store.cx' def='get-doc' n=1000 allow='--allow-read --allow-random --allow-clock'
+       prelude="[?lib './stdlib/store.cx' as=store] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $ss [$gf:stores-of 'g-get-doc' (1000, 2000, 4000)]] [?fn ($n) [$gf:get-all [$map-get $ss [$string $n]]]]]"]]

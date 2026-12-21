@@ -1,0 +1,2 @@
+[?let [= $ch [?channel name="jobs"]] [?worker name="producer" [body [?send 1 to=$ch]]]]
+[?def unused () [?worker name="ghost" [body 9]]]

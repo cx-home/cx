@@ -1,0 +1,450 @@
+# cx-platform/shell — one host, features by pin, three ways in.
+#
+# spec/03-approved/platform/shell.md (row 1 of design/effort.md, cx-platform-shell#5;
+# SHELL-1a, SHELL-2a, SHELL-4a, SHELL-8a in cx-decisions
+# ledger/rulings_2026_10_24_shell.md). The shell holds no feature logic: it
+# reads the bundle (an ordinary xap deployment document), runs the market's
+# fail-closed chain over every pinned [feature] row, and answers what is open
+# (the workspace document, §3), the MCP projection of the loaded features
+# (§6.4) and the program that runs one feature verb (§6.2a). It raises only
+# codes the xap market and host own (§8).
+
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/tools' as=tools]
+[?lib 'cx-platform/mcp-server' as=srv]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path' as=path]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/process' as=process]
+
+# The shell's own verbs (§6.2); a bundle row may not take one of these names.
+[?def SHELL-VERBS scope=private pure [returns any] () ('status', 'serve', 'tools', 'mcp')]
+
+# given — $x is a value, not null (a helper answers null for "none").
+[?def given scope=private pure [returns bool] ($x::any)
+  [not [= $x null]]]
+
+# kids — the child ELEMENTS of $el named $n, always the elements themselves.
+# A plain `$el/name` step whose final step selects exactly one child holding
+# one item reads that child's content (code.md §6.2, terminal labeled-field
+# unwrap, owner ruling #584; cx-core-code#114 closed as designed): over a
+# workspace with one feature, `$ws/sh:feature` would answer the feature's
+# [sh:verbs] or [sh:error], not the row. The shell reads rows, so it selects
+# by name.
+[?def kids scope=public pure [returns any] ($el::any $n::string)
+  [?for [in $k $el/*] [where [= [$name $k] $n]] [yield $k]]]
+
+# verbs-of — a [sh:feature]'s verb names.
+[?def verbs-of scope=public pure [returns any] ($f::element)
+  [?for [in $vs [$kids $f 'sh:verbs']] [in $v $vs/verb] [yield $v@name]]]
+
+# has — $x is a member of the sequence $xs.
+[?def has scope=private pure [returns bool] ($xs::any $x::any)
+  [> [$count [?for [in $v $xs] [where [= $v $x]] [yield $v]]] 0]]
+
+# fail — a refusal as the workspace carries it (§3.4, §8.1): written data,
+# [sh:error code= message=], so reading the workspace never raises.
+[?def fail scope=private pure [returns element] ($code::string $message::string)
+  [?let [= $c [$strings:join ('cx-err:', $code) '']]
+    [sh:error code=$c message=$message]]]
+
+# refusal? — the value is a refusal the shell carries.
+[?def is-refusal scope=private pure [returns bool] ($v::any)
+  [and [$given $v] [= [$name $v] 'sh:error']]]
+
+# ── the bundle (§2) ───────────────────────────────────────────────────────────
+
+# feature-rows — the bundle's [feature] rows in document order.
+[?def feature-rows scope=private pure [returns any] ($bundle::element)
+  [?for [in $r $bundle/features/feature] [yield $r]]]
+
+# fulfilment-rows — the bundle's [fulfilment] rows (RULED: 1359-a).
+[?def fulfilment-rows scope=private pure [returns any] ($bundle::element)
+  [?for [in $r $bundle/features/fulfilment] [yield $r]]]
+
+# row-shape — the structural refusal of a row before any fetch (§2.2, §6.2a),
+# or null.
+[?def row-shape scope=private pure [returns any] ($row::element)
+  [?let [= $n [?else $row@name '']]
+    [?if [$has [$SHELL-VERBS] $n]
+      [then [$fail 'CXER4880' [$strings:join ('E_XAP_PKG_INVALID: the bundle row `', $n, '` takes the name of a shell verb (status, serve, tools, mcp) — a feature never shadows one (shell.md §6.2a)') '']]]
+      [else [?if [or [not [$present $row@manifest]] [not [$present $row@hash]] [not [$present $row@version]]]
+        [then [$fail 'CXER4880' [$strings:join ('E_XAP_PKG_INVALID: the bundle row `', $n, '` is authored, not pinned — a [feature] row carries name=, version=, manifest= and hash= (shell.md §2.2)') '']]]
+        [else null]]]]]]
+
+# ── loading (§4) ──────────────────────────────────────────────────────────────
+
+# code-entry — the source of a verified package's <name>.cx code entry, or null.
+[?def code-entry scope=private impure [returns any] ($registry::any $manifest::element)
+  [?let [= $tree [$store:get-doc $registry $manifest@hash]]
+        [= $want [$strings:join ($manifest@name, '.cx') '']]
+        [= $hits [?for [in $e $tree/entry] [where [= $e@path $want]] [yield $e]]]
+    [?if [= [$count $hits] 0] [then null] [else [$string [$nth $hits 1]]]]]]
+
+# imports-shell — the code entry names cx-platform/shell in a [?lib] (§4.6).
+[?def imports-shell scope=private pure [returns bool] ($source::string)
+  [$strings:contains $source "'cx-platform/shell'"]]
+
+# row-verdict — one pinned row through the chain of §4.1, §4.2, §4.5, §4.6:
+# the refusal's [err], or the row's [sh:verbs].
+[?def row-verdict scope=private impure [returns element] ($row::element $registry::any)
+  [?let [= $shape [$row-shape $row]]
+    [?if [$given $shape] [then $shape]
+      [else [?if [not [$given $registry]]
+        [then [$fail 'CXER4889' [$strings:join ('E_XAP_PKG_REGISTRY_UNBOUND: the bundle row `', $row@name, '` needs a registry and none is bound (CX_REGISTRY; shell.md §4.1)') '']]]
+        [else [$verified-verdict $row $registry
+                [?fallback [$xap:pkg-verify $registry $row@manifest]
+                  [recover-with [?let [= $c [$string $err/@code]] [= $msg [$string $err/@message]]
+                                  [sh:error code=$c message=$msg]]]]]]]]]]]
+
+[?def verified-verdict scope=private impure [returns element] ($row::element $registry::any $v::any)
+  [?if [$is-refusal $v] [then $v]
+    [else [?if [or [not [= $v@name $row@name]] [not [= $v@version $row@version]] [not [= $v@hash $row@hash]]]
+      [then [$fail 'CXER4888' [$strings:join ('E_XAP_PKG_PIN_MISMATCH: the bundle row `', $row@name, '@', $row@version, '` pins a manifest for `', $v@name, '@', $v@version, '` (shell.md §4.2)') '']]]
+      [else [$code-verdict $row [$code-entry $registry [$store:get-doc $registry $row@manifest]]]]]]]]
+
+[?def code-verdict scope=private pure [returns element] ($row::element $src::any)
+  [?if [and [$given $src] [$imports-shell $src]]
+    [then [?let [= $msg [$strings:join ('E_XAP_PKG_GATE_REJECTED: the feature `', $row@name, '` imports cx-platform/shell — a feature never imports the shell (SHELL-8a; shell.md §1.3, §4.6)') '']]
+            [sh:error code='cx-err:CXER4884' stage='imports-shell' message=$msg]]]
+    [else [?let [= $vs [?if [$given $src] [then [$verb-names $src]] [else ()]]]
+            [sh:verbs [?splice [?for [in $v $vs] [yield [verb name=$v]]]]]]]]]
+
+# load-row — the row's verdict as [sh:feature …] (§3.2, §3.4).
+[?def load-row scope=private impure [returns element] ($row::element $registry::any)
+  [?let [= $v [$row-verdict $row $registry]]
+        [= $n [?else $row@name '']]
+        [= $ver [?else $row@version '']]
+        [= $man [?else $row@manifest '']]
+        [= $status [?if [$is-refusal $v] [then 'refused'] [else 'loaded']]]
+    [sh:feature name=$n version=$ver manifest=$man status=$status $v]]]
+
+# verb-names — the feature's verbs: the names of the tool projection of its
+# code entry (§4.5, §6.4), so status and tools agree by construction.
+[?def verb-names scope=private pure [returns any] ($source::string)
+  [?let [= $ds [$tools:descriptors-of $source]]
+    [?if [$is-err $ds] [then ()] [else [?for [in $d $ds] [yield $d@name]]]]]]
+
+# stands-behind — a [fulfilment] row names the feature in features= (or `*`).
+[?def stands-behind scope=private pure [returns bool] ($frows::any $n::string)
+  [> [$count [?for [in $f $frows]
+                [where [or [$has [$strings:split-whitespace [?else $f@features '']] $n]
+                           [$has [$strings:split-whitespace [?else $f@features '']] '*']]]
+                [yield $f]]] 0]]
+
+# unfulfilled — the fulfilment check over the bundle's rows (RULED: 1359-a):
+# with one or more [fulfilment] rows, every loaded feature whose package
+# carries no code entry of its own and that no row stands behind; report-every.
+[?def unfulfilled scope=private pure [returns any] ($bundle::element $moduleless::any)
+  [?let [= $frows [$fulfilment-rows $bundle]]
+    [?if [= [$count $frows] 0] [then null]
+      [else [?let [= $named [?for [in $n $moduleless]
+                               [where [not [$stands-behind $frows $n]]]
+                               [yield $n]]]
+        [?if [= [$count $named] 0] [then null]
+          [else [$fail 'CXER4906' [$strings:join ('E_XAP_FEATURE_UNFULFILLED: ', [$string [$count $named]], ' feature(s) declare no [source]/runtime module of their own and no [fulfilment] row stands behind them — ', [$strings:join $named ', '], '. A contract nobody fulfils never boots (distribution spec §6.3 step 1; RULED: 1359-a).') '']]]]]]]]]
+
+# workspace — the workspace document (§3.2): the bundle read, every row's
+# verdict, the principal. opts: registry (a store handle or null), root,
+# bundle-path ('builtin' when the edition's own), principal, via.
+[?def workspace scope=public impure [returns element] ($bundle::element $opts::map {})
+  [?let [= $reg [?else $opts.registry null]]
+        [= $rows [?for [in $r [$feature-rows $bundle]] [yield [$load-row $r $reg]]]]
+        [= $moduleless [?for [in $f $rows] [where [and [= $f@status 'loaded'] [= [$count [$verbs-of $f]] 0]]] [yield $f@name]]]
+        [= $unf [$unfulfilled $bundle $moduleless]]
+    [?let [= $root [?else $opts.root '.']]
+          [= $bp [?else $opts.bundle-path 'builtin']]
+          [= $addr [$cx:hash $bundle]]
+          [= $pid [?else $opts.principal 'principal:local']]
+          [= $via [?else $opts.via 'local']]
+          [= $tail [?if [$given $unf] [then ($unf,)] [else ()]]]
+      [sh:workspace surface='1' root=$root bundle=$bp bundle-address=$addr
+        [sh:principal id=$pid via=$via]
+        [?splice $rows]
+        [?splice $tail]]]]]
+
+# refused — the first refusal a workspace carries (§4.7), or null.
+[?def refused scope=public pure [returns any] ($ws::element)
+  [?let [= $errs [?for [in $e ([?splice [?for [in $f [$kids $ws 'sh:feature']] [in $x [$kids $f 'sh:error']] [yield $x]]], [?splice [$kids $ws 'sh:error']])] [yield $e]]]
+    [?if [= [$count $errs] 0] [then null] [else [$nth $errs 1]]]]]
+
+# ── the ways in (§6) ──────────────────────────────────────────────────────────
+
+# tools — the MCP projection of every loaded feature (§6.4), each tool named
+# <feature>.<verb>, bundle order then source order.
+[?def tools scope=public impure [returns element] ($ws::element $registry::any)
+  [sh:tools
+    [?splice [?for [in $f [$kids $ws 'sh:feature']] [where [= $f@status 'loaded']]
+                   [in $t [$feature-tools $f $registry]]
+      [yield $t]]]]]
+
+# feature-tools — one loaded feature's descriptors, renamed <feature>.<verb>.
+[?def feature-tools scope=private impure [returns any] ($f::element $registry::any)
+  [?let [= $src [$code-entry $registry [$store:get-doc $registry $f@manifest]]]
+    [?if [not [$given $src]] [then ()]
+      [else [?for [in $d [$tools:descriptors-of $src]]
+              [yield [?element "tool" [?attr "name" [$strings:join ($f@name, '.', $d@name) '']] [?splice $d/*]]]]]]]]
+
+# refusal — the answer to a word the shell does not know (§6.2a): reason,
+# the feature it was asked of ('' for an unknown feature), the word, and the
+# candidates.
+[?def refusal scope=private pure [returns element] ($reason::string $feature::string $word::string $candidates::any)
+  [?let [= $cs [?for [in $c $candidates] [yield [candidate name=$c]]]]
+    [?if [= $feature '']
+      [then [sh:refusal reason=$reason word=$word [?splice $cs]]]
+      [else [sh:refusal reason=$reason feature=$feature word=$word [?splice $cs]]]]]]
+
+# resolve — the feature row and verb a terminal word pair names, or the
+# refusal (§6.2a).
+[?def resolve scope=public pure [returns element] ($ws::element $word::string $verb::string)
+  [?let [= $loaded [?for [in $f [$kids $ws 'sh:feature']] [where [= $f@status 'loaded']] [yield $f]]]
+        [= $hits [?for [in $f $loaded] [where [= $f@name $word]] [yield $f]]]
+    [?if [= [$count $hits] 0]
+      [then [$refusal 'unknown-feature' '' $word [?for [in $f $loaded] [yield $f@name]]]]
+      [else [?let [= $f [$nth $hits 1]]
+                  [= $vs [$verbs-of $f]]
+        [?if [$has $vs $verb]
+          [then [?let [= $ver $f@version] [= $man $f@manifest]
+                  [sh:call feature=$word verb=$verb version=$ver manifest=$man]]]
+          [else [$refusal 'unknown-verb' $word $verb $vs]]]]]]]]
+
+# quote — a CX string literal for one argument.
+[?def quote scope=private pure [returns string] ($s::string)
+  [$strings:join ("'", [$strings:replace [$strings:replace $s '\\' '\\\\'] "'" "\\'"], "'") '']]
+
+# call-program — the program that runs one resolved verb in a child cx (§6.2a):
+# the feature loaded by its pinned pkg: reference (market §6.2), the verb
+# called with the arguments as strings, in order.
+[?def call-program scope=public pure [returns string] ($call::element $args::any)
+  [$strings:join (
+    "[?lib 'pkg:", $call@feature, '@', $call@version, '#', $call@manifest, "' as=f]\n",
+    '[$f:', $call@verb,
+    [$strings:join [?for [in $a $args] [yield [$strings:join (' ', [$quote $a]) '']]] ''],
+    "]\n") '']]
+
+# ── the terminal (§2.4, §3.1, §6.2, §6.2a) ────────────────────────────────────
+
+# builtin-bundle — the basic edition's bundle compiled into the module (§2.3, §2.4);
+# conformance case sh-007 holds it equal to the repository's shell.xap.cxd.
+[?def builtin-bundle scope=public pure [returns element] ()
+  [xap name=shell version='1'
+   [summary 'The cx shell: one host, features by pin, three ways in.']
+   [features]
+   [principals
+    [role name=owner authority=operations features='*'
+     doc='The person the workspace belongs to.']]
+   [deployment model=in-process role=app]]]
+
+# split-args — the terminal words: the flags this module reads (--bundle,
+# --root, --url, --store, each with a value) as a map, the rest in order.
+[?def split-args scope=public pure [returns map] ($words::any)
+  [?let [= $n [$count $words]]
+        [= $flagged [?for [in $i [$range 1 $n]]
+                      [where [and [<= [+ $i 1] $n] [$has ('--bundle', '--root', '--url', '--store') [$nth $words $i]]]]
+                      [yield $i]]]
+        [= $skip [?for [in $i $flagged] [in $j ($i, [+ $i 1])] [yield $j]]]
+        [= $rest [?for [in $i [$range 1 $n]] [where [not [$has $skip $i]]] [yield [$nth $words $i]]]]
+        [= $flags [?for [in $i $flagged] [yield [?let [= $fn [$strings:strip-prefix [$nth $words $i] '--']] [= $fv [$nth $words [+ $i 1]]] [flag name=$fn value=$fv]]]]]
+    {rest: $rest, flags: [flags [?splice $flags]]}]]
+
+[?def flag-of scope=public pure [returns any] ($parsed::map $name::string)
+  [?let [= $hits [?for [in $f $parsed.flags/flag] [where [= $f@name $name]] [yield $f@value]]]
+    [?if [= [$count $hits] 0] [then null] [else [$nth $hits 1]]]]]
+
+# find-root — the nearest ancestor of DIR holding a shell.xap.cxd, or null
+# (§3.1).
+[?def find-root scope=private impure [returns any] ($dir::string)
+  [?if [$io:exists [$path:join $dir 'shell.xap.cxd']] [then $dir]
+    [else [?let [= $up [$path:parent $dir]]
+      [?if [or [= $up $dir] [= $up '']] [then null] [else [$find-root $up]]]]]]]
+
+# bundle-of — the [xap] root of a bundle file's text (a lone root, or the one
+# beside comments).
+[?def bundle-of scope=public pure [returns element] ($text::string)
+  [?let [= $p [$cx:parse $text]]
+    [?match $p [case [xap] $p] [else [$nth [$kids $p 'xap'] 1]]]]]
+
+# session — the bundle, root and registry a terminal invocation uses (§2.4,
+# §3.1, §4.1): {bundle, bundle-path, root, registry}.
+[?def session scope=private impure [returns map] ($parsed::map $cwd::string)
+  [?let [= $rootflag [$flag-of $parsed 'root']]
+        [= $found [?if [$given $rootflag] [then $rootflag] [else [$find-root $cwd]]]]
+        [= $root [?if [$given $found] [then $found] [else $cwd]]]
+        [= $bflag [$flag-of $parsed 'bundle']]
+        [= $bpath [?if [$given $bflag] [then $bflag]
+                    [else [?if [$io:exists [$path:join $root 'shell.xap.cxd']] [then [$path:join $root 'shell.xap.cxd']] [else 'builtin']]]]]
+        [= $bundle [?if [= $bpath 'builtin'] [then [$builtin-bundle]]
+                     [else [$bundle-of [$io:read-file $bpath]]]]]
+        [= $url [$env:var-or-default 'CX_REGISTRY' '']]
+        [= $registry [?if [= $url ''] [then null] [else [$store:open $url]]]]
+    {bundle: $bundle, bundle-path: $bpath, root: $root, registry: $registry}]]
+
+# run-verb — run a resolved [sh:call] in a child cx (§6.2a, §5.4): the
+# program loads the feature by its pinned pkg: reference against the same
+# registry and runs under the GRANTS the shell was given, never more.
+[?def run-verb scope=private impure [returns map] ($call::element $args::any $cx::string $grants::any)
+  [?let [= $tf [$io:temp-file 'cx-shell-' '.cx']]
+        [= $file [$string $tf@path]]
+        [= $_c [$io:close $tf]]
+        [= $_ [$io:write-file $file [$call-program $call $args]]]
+        [= $r [$process:run ($cx, [?splice $grants], $file)]]
+        [= $_rm [$io:remove $file]]
+    {out: [$string $r@stdout], err: [$string $r@stderr], code: $r@exit-code}]]
+
+# say — print one document to stdout.
+[?def say scope=private impure [returns null] ($v::element)
+  [$env:write-line [$cx:serialize $v]]]
+
+# main — the terminal (§6.2, §6.2a). WORDS are the arguments after `cx
+# shell`; OPTS: cx (the executable a verb runs in), grants (the flags the
+# shell was started with), cwd. Prints the answer and returns the exit status:
+# 0 answered, 1 a refusal or a refused bundle, the child's status for a verb.
+[?def main scope=public impure [returns int] ($words::any $opts::map {})
+  [?let [= $parsed [$split-args $words]]
+        [= $rest $parsed.rest]
+        [= $verb [?if [= [$count $rest] 0] [then 'status'] [else [$nth $rest 1]]]]
+        [= $s [$session $parsed [?else $opts.cwd [$env:cwd]]]]
+        [= $ws [$workspace $s.bundle {registry: $s.registry, root: $s.root, bundle-path: $s.bundle-path}]]
+        [= $bad [$refused $ws]]
+    [?if [= $verb 'status']
+      [then [?let [= $_ [$say $ws]] [?if [$given $bad] [then 1] [else 0]]]]
+      [else [?if [$given $bad]
+        [then [?let [= $_ [$say $bad]] 1]]
+        [else [?if [= $verb 'tools']
+          [then [?let [= $_ [$say [$tools $ws $s.registry]]] 0]]
+          [else [?if [= $verb 'serve']
+            [then [$serve $s $parsed]]
+            [else [?if [= $verb 'mcp']
+              [then [$mcp $ws $s.registry [?else $opts.cx 'cx'] [?else $opts.grants ('--allow-read',)]]]
+              [else [?let [= $c [$resolve $ws $verb [?if [< [$count $rest] 2] [then ''] [else [$nth $rest 2]]]]]
+                [?if [= [$name $c] 'sh:refusal']
+                  [then [?let [= $_ [$say $c]] 1]]
+                  [else [?let [= $args [?for [in $i [$range 3 [$count $rest]]] [yield [$nth $rest $i]]]]
+                              [= $r [$run-verb $c $args [?else $opts.cx 'cx'] [?else $opts.grants ('--allow-read',)]]]
+                              [= $_o [?if [= $r.out ''] [then null] [else [$env:write-line [$strings:trim-end $r.out]]]]]
+                              [= $_e [?if [= $r.err ''] [then null] [else [$env:write-error-line [$strings:trim-end $r.err]]]]]
+                    $r.code]]]]]]]]]]]]]]]]
+
+# serve — `cx shell serve --url HOST:PORT [--store URL]` (§6.3): the bundle
+# booted by the xap host in this process; the working store defaults to mem://.
+[?def serve scope=private impure [returns int] ($s::map $parsed::map)
+  [?let [= $url [$flag-of $parsed 'url']]
+        [= $store-url [?else [$flag-of $parsed 'store'] 'mem://shell']]
+    [?if [not [$given $url]]
+      [then [?let [= $_ [$say [$fail 'CXER4880' 'cx shell serve: --url HOST:PORT is required (shell.md §6.3)']]] 1]]
+      [else [?let [= $r [$xap:host $s.bundle {url: $url, store: [$store:open $store-url]}]]
+                  [= $_ [$say $r]]
+        0]]]]]
+
+# ── the agent (§6.4) ──────────────────────────────────────────────────────────
+
+# propose-program — the child program that answers one tools/call (§6.4): the
+# feature loaded by its pinned pkg: reference, the verb's proposal built by
+# cx-platform/mcp-server's propose-call (the body never runs; L113, L139,
+# L140), the JSON-RPC reply printed as one line.
+[?def propose-program scope=private pure [returns string] ($call::element $id::any $args::any)
+  [$strings:join (
+    "[?lib 'pkg:", $call@feature, '@', $call@version, '#', $call@manifest, "' as=f]\n",
+    "[?lib 'cx-platform/mcp-server' as=srv]\n[?lib 'cx-stdlib/json' as=json]\n[?lib 'cx-stdlib/env' as=env]\n",
+    '[$env:write-line [$json:emit [$srv:propose-call ', [$cx:serialize $id], ' $f:', $call@verb, ' ', [$cx:serialize $args], ']]]\n') '']]
+
+# mcp-reply — the JSON-RPC reply map for one request, or null for a
+# notification.
+[?def mcp-reply scope=private impure [returns any] ($ws::element $registry::any $req::any $cx::string $grants::any)
+  [?let [= $id [?else $req.id null]]
+        [= $method [?else $req.method '']]
+    [?if [= $id null] [then null]
+      [else [?if [= $method 'initialize'] [then [$srv:initialize-result $id 'cx-shell' '1']]
+        [else [?if [= $method 'tools/list']
+          [then [$srv:tools-list-result $id [?for [in $t [$kids [$tools $ws $registry] 'tool']] [yield [$srv:tool-json-of $t]]]]]
+          [else [?if [= $method 'tools/call']
+            [then [$mcp-call $ws $id [?else $req.params.name ''] [?else $req.params.arguments {}] $cx $grants]]
+            [else [$srv:protocol-error $id 'method-not-found']]]]]]]]]]]
+
+# mcp-call — a tools/call: <feature>.<verb> resolved as the terminal resolves
+# it; a refusal is a tool error naming its candidates.
+[?def mcp-call scope=private impure [returns any] ($ws::element $id::any $tool::string $args::any $cx::string $grants::any)
+  [?let [= $parts [$strings:split-limit $tool '.' 2]]
+        [= $c [?if [= [$count $parts] 2] [then [$resolve $ws [$nth $parts 1] [$nth $parts 2]]] [else [$refusal 'unknown-feature' '' $tool ()]]]]
+    [?if [= [$name $c] 'sh:refusal']
+      [then [$srv:tool-error $id [$cx:serialize $c]]]
+      [else [?let [= $tf [$io:temp-file 'cx-shell-mcp-' '.cx']]
+                  [= $file [$string $tf@path]]
+                  [= $_c [$io:close $tf]]
+                  [= $_w [$io:write-file $file [$propose-program $c $id $args]]]
+                  [= $r [$process:run ($cx, [?splice $grants], $file)]]
+                  [= $_rm [$io:remove $file]]
+        [?if [= $r@exit-code 0]
+          [then [$json:parse [$nth [$strings:split-lines [$strings:trim [$string $r@stdout]]] 1]]]
+          [else [$srv:tool-error $id [$strings:trim [$string $r@stderr]]]]]]]]]]
+
+# mcp — `cx shell mcp`: the MCP server over stdio, one JSON-RPC request per
+# line in, one reply per line out, until end of input (§6.4).
+[?def mcp scope=private impure [returns int] ($ws::element $registry::any $cx::string $grants::any)
+  [?let [= $in [$env:stdin]]
+        [= $line [$io:read-line $in]]
+    [?if [and [= $line ''] [$io:is-eof $in]] [then 0]
+      [else [?let [= $_ [?if [= [$strings:trim $line] ''] [then null]
+                          [else [?let [= $reply [$mcp-reply $ws $registry [$json:parse $line] $cx $grants]]
+                            [?if [= $reply null] [then null] [else [$env:write-line [$json:emit $reply]]]]]]]]
+        [$mcp $ws $registry $cx $grants]]]]]]
+
+
+# ── docs ──────────────────────────────────────────────────────────────────────
+# [module-doc] and [fn-doc] are the module's own docs, read by the guide
+# generator and graded by `make guide-check`: every public def carries one and
+# every purity matches the def's.
+
+[module-doc name=shell
+  [scope """The cx shell (spec/03-approved/platform/shell.md): one host xap, features loaded by pin, three ways in. It reads the bundle (an ordinary xap deployment document), runs the market's fail-closed chain over every pinned feature row against the registry CX_REGISTRY binds, and answers the workspace document, the MCP projection of the loaded features and the call that runs one feature verb in a child cx. It holds no feature logic and raises only codes the xap market and host own; a feature never imports it (SHELL-8a)."""]]
+
+[fn-doc name=workspace scope=public purity=impure
+  [sig """($bundle::element $opts::map {}) -> element"""]
+  [summary """The workspace document [sh:workspace] for a bundle: every [feature] row checked (pins, fetch by manifest address, signature, row against manifest, the 1359-a fulfilment check, a feature importing the shell), each row's verdict as [sh:feature status=loaded|refused] with its verbs or its [sh:error]. opts: registry (a store handle), root, bundle-path, principal, via."""]]
+
+[fn-doc name=refused scope=public purity=pure
+  [sig """($ws::element) -> any"""]
+  [summary """The first refusal ([sh:error]) a workspace carries, or null when every row loaded (shell.md §4.7)."""]]
+
+[fn-doc name=kids scope=public purity=pure
+  [sig """($el::any $n::string) -> any"""]
+  [summary """The child elements of an element with a given name, always the elements themselves (a plain path step that selects one child holding one item reads its content, code.md §6.2)."""]]
+
+[fn-doc name=verbs-of scope=public purity=pure
+  [sig """($f::element) -> any"""]
+  [summary """A [sh:feature] row's verb names, in source order."""]]
+
+[fn-doc name=resolve scope=public purity=pure
+  [sig """($ws::element $word::string $verb::string) -> element"""]
+  [summary """The pinned [sh:call] a feature word and verb name, or [sh:refusal reason=unknown-feature|unknown-verb] with the candidates (shell.md §6.2a)."""]]
+
+[fn-doc name=call-program scope=public purity=pure
+  [sig """($call::element $args::any) -> string"""]
+  [summary """The program text that runs a resolved verb in a child cx: the feature loaded by its pinned pkg: reference, the verb called with the arguments as strings, in order."""]]
+
+[fn-doc name=tools scope=public purity=impure
+  [sig """($ws::element $registry::any) -> element"""]
+  [summary """The MCP projection [sh:tools] of every loaded feature: cx-platform/tools descriptors-of over its code entry, each tool named <feature>.<verb> (shell.md §6.4, RULED: 1352)."""]]
+
+[fn-doc name=bundle-of scope=public purity=pure
+  [sig """($text::string) -> element"""]
+  [summary """The [xap] root of a bundle file's text."""]]
+
+[fn-doc name=builtin-bundle scope=public purity=pure
+  [sig """() -> element"""]
+  [summary """The basic edition's bundle compiled into the module, equal to the repository's shell.xap.cxd (shell.md §2.3)."""]]
+
+[fn-doc name=split-args scope=public purity=pure
+  [sig """($words::any) -> map"""]
+  [summary """The terminal words split into {rest, flags}: --bundle, --root, --url and --store with one value each; every other word kept in order."""]]
+
+[fn-doc name=flag-of scope=public purity=pure
+  [sig """($parsed::map $name::string) -> any"""]
+  [summary """A flag's value from split-args, or null."""]]
+
+[fn-doc name=main scope=public purity=impure
+  [sig """($words::any $opts::map {}) -> int"""]
+  [summary """The terminal (`cx shell`): status (the default), tools, mcp (the MCP server over stdio, propose-only), serve --url, or FEATURE VERB ARG... run in a child cx under the shell's grants. Prints the answer and returns the exit status. opts: cx (the executable a verb runs in), grants, cwd."""]]

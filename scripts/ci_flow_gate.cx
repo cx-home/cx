@@ -4,7 +4,7 @@
 #   cx --allow-read --allow-write --allow-env --allow-subprocess --allow-clock \
 #     scripts/ci_flow_gate.cx <doc>
 #   make release-flow-gate    make docs-flow-gate           (public)
-#   make merge-flow-gate      make premerge-flow-gate  …    (flows/private.mk)
+#   make merge-flow-gate      make premerge-flow-gate  …    (flows/private-targets.cxd)
 #
 # One engine over a case table per document, so a red names its document (one
 # target each) and no second copy of the engine can drift. A document lives in
@@ -46,6 +46,7 @@
 [?lib 'cx-stdlib/strings' as=strings]
 [?lib 'cx-stdlib/fp'      as=fp]
 [?lib 'cx-stdlib/cx'      as=cx]
+[?lib './flows/lang1.cx'   as=l1]
 
 [?def cat scope=public ($parts) [$strings:join $parts '']]
 [?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
@@ -120,7 +121,10 @@
 # arguments (fe30c225d, ee59b181b: a scratch tick met the union's make).
 # PATH is kept, not the plist's, because the worlds need the caller's tools
 # (devbox's git-filter-repo for refresh, the make the gate was built with).
-[?const CLEAN-KEYS ('HOME', 'PATH', 'TMPDIR', 'VJOBS')]
+# CX_NATIVE_TCC is kept too (https://github.com/cx-home/cx-private/issues/2088):
+# a gate run with CX_NATIVE_TCC=0 keeps its probes off the run-time tcc tier,
+# whose per-dylib ad-hoc codesign stalled box-2 (TRAIN 204's prep, 14:50 ET 11-25).
+[?const CLEAN-KEYS ('HOME', 'PATH', 'TMPDIR', 'VJOBS', 'CX_NATIVE_TCC')]
 
 # SLOT-1 (scripts/build_slot.cx): the runner waits while <state>/gate-slots names a live gate, and
 # <state> defaults to $HOME/git-repos/cx/STREAMS/state — the box's REAL streams state, which HOME
@@ -278,6 +282,17 @@
     [else [?to-sequence [?for [in $f [$io:list-dir $home]] [where [$strings:ends-with [$string $f] '.flow.cx']]
             [yield [$strings:replace [$string $f] '.flow.cx' '']]]]]]]
 
+# RULING (OPERATOR) LANG-1-FLOWS (cx tower round 34 (A), https://github.com/cx-home/cx-private/issues/2082): the dispatch gate reads
+# the tracked files under flows/ (git ls-files) through flows/lang1.cx — 'LANG-1 DEBT <file> …' printed for each listed non-cx
+# file before its port date, 'LANG-1 REFUSED <file>: …' a miss (exit 2) for any other one. An unread listing refuses: the gate
+# cannot vouch for flows/ it did not read.
+[?def lang1-gate-lines scope=public impure [returns any] ()
+  [?let [= $r [$process:run ('git', 'ls-files', '--', 'flows') timeout-ms=60000]]
+        [= $d [$process:run ('date', '+%Y-%m-%d') timeout-ms=10000]]
+    [?if [not [= [$string $r@exit-code] '0']] [then ('LANG-1 REFUSED flows/: git ls-files did not answer (RULING LANG-1-FLOWS)',)]
+      [else [$l1:lang1-of [?to-sequence [?for [in $l [$strings:split [$string $r@stdout] "\n"]] [where [not [= [$strings:trim $l] '']]] [yield [$strings:trim $l]]]]
+                          [$strings:trim [$string $d@stdout]]]]]]]
+
 [?let
   [= $doc [$strings:trim [?else [$nth [$env:argv] 2] '']]]
   [= $shard [$shard-arg]]
@@ -299,12 +314,15 @@
                      [yield [$cat ($simdir, '/', [$string $f])]]]]]
              [else ()]]]
   [= $jobs [?if [= $shard ''] [then [$gate-jobs [$count $cs]]] [else 1]]]
+  [= $l1 [?if [= $doc 'dispatch'] [then [?if [= $shard ''] [then [$lang1-gate-lines]] [else ()]]] [else ()]]]
+  [= $_l1o [?to-sequence [?for [in $x $l1] [where [$strings:starts-with [$string $x] 'LANG-1 DEBT ']] [yield [$io:write-line [$env:stdout] [$string $x]]]]]]
   [= $misses [?if [not [= $shard '']]
     [then [?if [= $home ''] [then ()]
             [else [$cat-seqs [?to-sequence [?for [in $i [$range 1 [$count $cs]]] [where [$in-shard $i $shard]]
                     [yield [$run-case $bin $flow $env [$nth $cs $i]]]]]]]]]
     [else [$cat-seqs
-    ([?if [= $doc ''] [then ('ci-flow-gate: name the document — e.g. release, docs, merge (usage in the header)')] [else ()]],
+    ([?to-sequence [?for [in $x $l1] [where [$strings:starts-with [$string $x] 'LANG-1 REFUSED ']] [yield [$string $x]]]],
+     [?if [= $doc ''] [then ('ci-flow-gate: name the document — e.g. release, docs, merge (usage in the header)')] [else ()]],
      [?if [= $home ''] [then ([$cat ('ci-flow-gate: no ', $doc, '.flow.cx in any of ', [$strings:join $HOMES ', '])])] [else ()]],
      [?if [= [$count $cs] 0]
        [then ([$cat ('ci-flow-gate: ', $table-path, ' holds no case — this gate cannot pass over nothing')])] [else ()]],

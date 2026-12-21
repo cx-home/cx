@@ -1,0 +1,55 @@
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/csv' as=csv]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/math' as=math]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/strings' as=cbs]
+[?lib 'cx-stdlib/map' as=cbmap]
+[?lib 'cx-stdlib/math' as=cbmath]
+[; cb-ck: the answer checksum of bin/colbars/cb_run.py and cb_ref.py (DuckDB) — rows, and the sum over every cell of: a
+   number as float, a 'YYYY-MM-DD' text as its days since 1970-01-01, other text by its length; bool and null add 0 ]
+[?def cb-days ($s) [?let [= $y0 [cast [$cbs:slice $s 1 4] :int]] [= $m [cast [$cbs:slice $s 6 7] :int]] [= $d [cast [$cbs:slice $s 9 10] :int]]
+    [= $y [?if [<= $m 2] [then [- $y0 1]] [else $y0]]]
+    [= $era [$cbmath:floor-div $y 400]]
+    [= $yoe [- $y [* $era 400]]]
+    [= $doy [+ [$cbmath:floor-div [+ [* 153 [?if [> $m 2] [then [- $m 3]] [else [+ $m 9]]]] 2] 5] [- $d 1]]]
+    [= $doe [- [+ [* $yoe 365] [$cbmath:floor-div $yoe 4] $doy] [$cbmath:floor-div $yoe 100]]]
+  [- [+ [* $era 146097] $doe] 719468]]]
+[?def cb-isdate ($s) [and [= [$string-length $s] 10] [= [$cbs:slice $s 5 5] "-"] [= [$cbs:slice $s 8 8] "-"]]]
+[?def cb-cell ($v) [?let [= $k [$kind-of $v]]
+  [?if [= $k :string] [then [?if [$cb-isdate $v] [then [cast [$cb-days $v] :float]] [else [cast [$string-length $v] :float]]]]
+   [else [?if [= $k :float] [then $v] [else [?if [= $k :int] [then [cast $v :float]] [else [?if [= $k :decimal] [then [cast $v :float]] [else 0.0e0]]]]]]]]]]
+[?def cb-ck ($rows) [?str "{[$count $rows]} {[?reduce $rows [using [?fn ($a $r) [+ $a [?reduce [$cbmap:values $r] [using [?fn ($b $v) [+ $b [$cb-cell $v]]]] [init 0.0e0]]]]] [init 0.0e0]]}"]]
+[; CB_CK=1: the check pass prints the checksum; the timed rounds print the row count and '-' (no checksum work in the measured process) ]
+[?def cb-out impure ($rows) [?if [= [$env:var-or-default "CB_CK" "0"] "1"] [then [$cb-ck $rows]] [else [?str "{[$count $rows]} -"]]]]
+[; TPC-H q1 (pricing summary report) over DIR's lineitem.csv: the lines shipped by 1998-09-02, by return flag and line
+   status, with their quantity, price, discounted-price and charge sums, the three means (exact, 18 digits, half-up)
+   and the count, in key order. Prints the query's milliseconds, then a row a line, values joined by '|'. ]
+[?let [= $dir [$nth [$env:argv] 2]]
+      [= $lr [$csv:rows [$io:open [?str "{$dir}/lineitem.csv"] "r"]]]
+      [= $li [?for [in $r $lr]
+               [yield {l_returnflag: $r.l_returnflag, l_linestatus: $r.l_linestatus, l_shipdate: $r.l_shipdate,
+                       l_quantity: [cast $r.l_quantity :float], l_extendedprice: [cast $r.l_extendedprice :float],
+                       l_discount: [cast $r.l_discount :float], l_tax: [cast $r.l_tax :float]}]]]
+      [= $t0 [$time:monotonic-now]]
+      [= $ans [?to-array [?for [in $l $li]
+                [where [<= $l.l_shipdate "1998-09-02"]]
+                [= $qty $l.l_quantity] [= $price $l.l_extendedprice] [= $disc $l.l_discount]
+                [= $dp [* $l.l_extendedprice [- 1 $l.l_discount]]]
+                [= $ch [* [* $l.l_extendedprice [- 1 $l.l_discount]] [+ 1 $l.l_tax]]]
+                [group-by ($l.l_returnflag, $l.l_linestatus)]
+                [order-by $key]
+                [yield {l_returnflag: [$nth $key 1], l_linestatus: [$nth $key 2],
+                        sum_qty: [$sum $group/qty], sum_base_price: [$sum $group/price],
+                        sum_disc_price: [$sum $group/dp], sum_charge: [$sum $group/ch],
+                        avg_qty: [/ [$sum $group/qty] $count],
+                        avg_price: [/ [$sum $group/price] $count],
+                        avg_disc: [/ [$sum $group/disc] $count],
+                        count_order: $count}]]]]
+      [= $t1 [$time:monotonic-now]]
+  [?do [$env:write-line [$string [/ [- $t1 $t0] 1000000.0e0]]]
+       [$env:write-line [$cb-out $ans]]
+       [?to-array [?for [in $a $ans] [yield [$env:write-line [$str:join [?to-array [?for [in $v [$map:values $a]] [yield [$string $v]]]] "|"]]]]]
+       [$env:exit 0]]]

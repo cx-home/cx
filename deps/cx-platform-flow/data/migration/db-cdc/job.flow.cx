@@ -1,0 +1,46 @@
+[; db-cdc/job.flow.cx — THE JOB: one capture cycle, from the two source databases to the warehouse.
+
+     open         the cycle opened: `job-started` published on the fabric stream `cdc/jobs`. The
+                  job's ONE PIVOT — a capture moves its source's watermark, so a cycle never
+                  unwinds: every failure after this point leaves the run `:incomplete`, and the
+                  operator's `retry-now` re-attempts the failed tail (flow.md §4.8, §4.21)
+     inventory    FAN-OUT: the pipeline (pipeline.flow.cx, pinned by its content address) over
+     orders       each source, both at once; neither carries a pivot of its own
+     apply        JOIN, then the fabric stream `cdc/changes` drained by the consumer group
+                  `warehouse` into the store: each change applied to its row (a delete keeps a
+                  tombstone), each landed row naming its source change by hash, acked after it
+                  lands — a crash before the ack redelivers the change, and the row already
+                  naming it lands nothing. A change the warehouse cannot land is redelivered,
+                  then dead-lettered onto `warehouse.dlq` by the group's policy so the rest of
+                  the cycle lands; the step then fails, naming it
+     lineage      every warehouse row's change hash resolved back to the journal entry that
+                  recorded it, and the row checked against that entry's record
+     reconcile    the warehouse compared with each SOURCE database (reconcile.cxd): per table and
+                  partition, the row count and an order-independent checksum on both sides; each
+                  partition that differs named with both counts and its first differing keys,
+                  and the drift published on `cdc/drift`. Lineage proves CX agrees with itself;
+                  this proves it agrees with the source
+     close        `job-finished` published on `cdc/jobs`
+
+   Nothing here sends mail: the job's events, the drift, and the records parked on `cdc.dlq` and
+   `warehouse.dlq`, reach operations through the mail sinks mail.cxd declares (smtp.md §3.9).
+   etl.cxd declares this flow as a job whose `inventory` and `orders` steps run pipelines.
+
+   The run id is the content address over (this document, the actor, the nonce = the cycle's
+   name): starting a cycle again resumes it. ]
+[flow name="cdc-job"
+  [args [run::string]]
+  [step name="open" pivot=true
+        [do 'cycle/open' [run $args/run]]]
+  [step name="inventory" needs="open" flow=:todo
+        [args [source "inventory"] [run $args/run]]]
+  [step name="orders" needs="open" flow=:todo
+        [args [source "orders"] [run $args/run]]]
+  [step name="apply" needs="inventory orders"
+        [do 'warehouse/apply' [run $args/run]]]
+  [step name="lineage" needs="apply"
+        [do 'lineage/verify' [run $args/run]]]
+  [step name="reconcile" needs="apply"
+        [do 'warehouse/reconcile' [run $args/run]]]
+  [step name="close" needs="lineage reconcile"
+        [do 'cycle/close' [run $args/run]]]]

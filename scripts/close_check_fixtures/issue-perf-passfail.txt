@@ -1,0 +1,4 @@
+cx-fixture#24: a performance-labelled issue whose bar is pass/fail (a test asserts the fused pass is taken); its bar read says so — the cx-private#2114 marker, so close-check needs no card row.
+
+BAR READ: (pass/fail) fused_bool_key_test rc 0 at core main e5e809bb3 (log STREAMS/state/measure/fx24.log).
+lever: none left above 1.1x; gain 1.0x; cost 0h

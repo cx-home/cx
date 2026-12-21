@@ -1,0 +1,38 @@
+[deps
+  [doc [#
+The repositories cx-core-code builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is cx-private:spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+A [vendored] row records a third-party source tree COPIED into this repository
+(spec §2.3) -- never fetched, so `deps sync` reads past it:
+
+  [vendored name=<lib> version=<release> sha=<40 hex> url=<upstream> path=<dir> license=<SPDX>]
+
+third_party/libwebp is libwebp 1.6.0 (src/{dec,demux,dsp,enc,utils,webp} and
+sharpyuv/ as released), the WebP codec of cx-stdlib/image (cx-core-code#112,
+owner ruling WEBP-1 = (a)); its LICENSE and PATENTS sit beside the source.
+#]]
+
+  [vendored name=libwebp version=1.6.0 sha=4fa21912338357f89e4fd51cf2368325b59e9bd9 url='https://github.com/webmproject/libwebp.git' path=third_party/libwebp license=BSD-3-Clause]
+  [dep repo=cx-core-data sha=048741723f73775daa03a4030e3945ca9973eb6e module='cx-core-data' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+]

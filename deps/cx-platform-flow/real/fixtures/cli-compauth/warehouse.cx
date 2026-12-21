@@ -1,0 +1,5 @@
+[?def pick scope=public impure [effects [write]] [compensates unpick] ($line='') [picked line=[$string $line]]]
+[?def unpick scope=public impure [effects [write]] [requires cap:wh/unpick] ($line='') [unpicked line=[$string $line]]]
+[?def pack scope=public impure [effects [write]] [compensates unpack] ($line='') [packed line=[$string $line]]]
+[?def unpack scope=public impure [effects [write]] ($line='') [unpacked line=[$string $line]]]
+[?def ship scope=public impure [effects [write]] ($line='') [shipped line=[$string $line]]]

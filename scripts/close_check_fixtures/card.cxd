@@ -1,0 +1,48 @@
+[report-card name=close-check-fixture as-of="2026-11-17 10:30 ET"
+  [doc [# The fixture card scripts/close_check.cx --self-test reads: one match per case. #]]
+  [category id=language-interpreted title="fixture interpreted"
+    [match id=fx-tracked cx="cx interpreted (CX_NATIVE=0)" vs="CPython 3.12" workload="fixture" bar="time within 2 %" status=tracked lfl=no evidence="cx-fixture#9 issuecomment-1" note="cited by id in issue-tracked.txt; its one row is tracked"
+      [measure row="q1 time" cx="1 s" ref="2 s" ratio="0.5" margin="2 %" verdict=tracked cx-sha=aaaaaaaaa kit=k1 box=box-p command="CX_NATIVE=0 cx q1.cx" ref-version="Python 3.12.15 + pandas 2.2.3" runs="3 middle"]]
+    [match id=fx-met cx="cx interpreted (CX_NATIVE=0)" vs="CPython 3.12" workload="fixture" bar="time within 2 %" status=met lfl=yes evidence="cx-fixture#2 issuecomment-2" note="met with provenance on the match" cx-sha=bbbbbbbbb kit=k2 box=box-p command="CX_NATIVE=0 cx q2.cx" ref-version="Python 3.12.15 + pandas 2.2.3" runs="3 middle"
+      [measure row="q2 time (earlier read)" cx="3 s" ref="2 s" ratio="1.5" margin="2 %" verdict=superseded]
+      [measure row="q2 time (a read superseded before cx-private#2056)" cx="4 s" ref="2 s" ratio="2" margin="2 %" verdict=tracked]
+      [measure row="q2 time" cx="1 s" ref="2 s" ratio="0.5" margin="2 %" verdict=met read="https://github.com/cx-home/cx-fixture/issues/2#issuecomment-2"]]
+    [match id=fx-pending cx="cx interpreted (CX_NATIVE=0)" vs="CPython 3.12" workload="fixture" bar="time within 2 %" status=met lfl=yes evidence="cx-fixture#3 issuecomment-3" note="met, provenance pending"
+      [measure row="q3 time" cx="1 s" ref="2 s" ratio="0.5" margin="2 %" verdict=met provenance=pending]]
+    [match id=fx-nolog cx="cx interpreted (CX_NATIVE=0)" vs="CPython 3.12" workload="fixture" bar="time within 2 %" status=met lfl=yes evidence="cx-fixture#4 issuecomment-4" note="met, no provenance"
+      [measure row="q4 time" cx="1 s" ref="2 s" ratio="0.5" margin="2 %" verdict=tracked why="no provenance" was=met]]
+    [match id=fx-compiler cx="cx (compiler on)" vs="CPython 3.12" workload="fixture" bar="time within 2 %" status=met lfl=yes evidence="cx-fixture#5 issuecomment-5" note="a compiler-on read"
+      [measure row="q5 time" cx="1 s" ref="2 s" ratio="0.5" margin="2 %" verdict=met cx-sha=ccccccccc kit=k5 box=box-p command="cx q5.cx" ref-version="Python 3.12.15" runs="3 middle"]]
+    [match id=fx-words-ahead cx="cx interpreted (CX_NATIVE=0)" vs="CPython 3.12" workload="fixture" bar="time within 2 %" status=ahead lfl=yes evidence="cx-fixture#8 issuecomment-8" note="the card's words (CARD-WORDS-1): ahead with provenance" cx-sha=eeeeeeeee kit=k8 box=box-p command="CX_NATIVE=0 cx q8.cx" ref-version="Python 3.12.15" runs="3 middle"
+      [measure row="q8 time (earlier read)" cx="3 s" ref="2 s" ratio="1.5" margin="2 %" verdict=behind superseded=yes]
+      [measure row="q8 time" cx="1 s" ref="2 s" ratio="0.5" margin="2 %" verdict=ahead]
+      [measure row="q8 peak RSS" cx="2 MB" ref="2 MB" ratio="1" margin="5 %" verdict=parity]]
+    [match id=fx-words-behind cx="cx interpreted (CX_NATIVE=0)" vs="CPython 3.12" workload="fixture" bar="time within 2 %" status=behind lfl=yes evidence="cx-fixture#10 issuecomment-10" note="the card's words: behind" cx-sha=fffffffff kit=k9 box=box-p command="CX_NATIVE=0 cx q9.cx" ref-version="Python 3.12.15" runs="3 middle"
+      [measure row="q9 time" cx="1 s" ref="1 s" ratio="1" margin="2 %" verdict=parity]
+      [measure row="q9 peak RSS" cx="3 MB" ref="2 MB" ratio="1.5" margin="5 %" verdict=behind]]
+    [match id=fx-grade-b cx="cx interpreted (CX_NATIVE=0)" vs="CPython 3.12" workload="fixture" bar="time within 2 %, memory within 5 %" status=behind lfl=yes evidence="cx-fixture#15 issuecomment-15" note="GRADE-B-1 B1 fixture" cx-sha=fffffffff kit=k9 box=box-p command="CX_NATIVE=0 cx q9.cx" ref-version="Python 3.12.15" runs="3 middle" backlog="cx-fixture#90"
+      [measure row="q9 time" cx="1 s" ref="1 s" ratio="1" margin="2 %" verdict=parity]
+      [measure row="q9 peak RSS" cx="1.10 MB" ref="1 MB" ratio="1.10" margin="5 %" verdict=behind]]
+    [match id=fx-grade-b-nolink cx="cx interpreted (CX_NATIVE=0)" vs="CPython 3.12" workload="fixture" bar="time within 2 %, memory within 5 %" status=behind lfl=yes evidence="cx-fixture#16 issuecomment-16" note="GRADE-B-1 B1 fixture" cx-sha=fffffffff kit=k9 box=box-p command="CX_NATIVE=0 cx q9.cx" ref-version="Python 3.12.15" runs="3 middle"
+      [measure row="q9 time" cx="1 s" ref="1 s" ratio="1" margin="2 %" verdict=parity]
+      [measure row="q9 peak RSS" cx="1.10 MB" ref="1 MB" ratio="1.10" margin="5 %" verdict=behind]]
+    [match id=fx-grade-b-far cx="cx interpreted (CX_NATIVE=0)" vs="CPython 3.12" workload="fixture" bar="time within 2 %, memory within 5 %" status=behind lfl=yes evidence="cx-fixture#17 issuecomment-17" note="GRADE-B-1 B1 fixture" cx-sha=fffffffff kit=k9 box=box-p command="CX_NATIVE=0 cx q9.cx" ref-version="Python 3.12.15" runs="3 middle" backlog="cx-fixture#91"
+      [measure row="q9 time" cx="1 s" ref="1 s" ratio="1" margin="2 %" verdict=parity]
+      [measure row="q9 peak RSS" cx="1.20 MB" ref="1 MB" ratio="1.20" margin="5 %" verdict=behind]]
+    [match id=fx-superseded-match cx="cx interpreted (CX_NATIVE=0)" vs="CPython 3.12" workload="fixture" bar="time within 2 %" status=behind lfl=yes superseded=yes evidence="cx-fixture#14 issuecomment-14" note="a match-level superseded=yes (CC-2056-SCOPE (a)): cited by cx-fixture#14's evidence, yet cited for no issue"
+      [measure row="q14 time" cx="3 s" ref="2 s" ratio="1.5" margin="2 %" verdict=behind]]
+    [match id=fxword cx="cx interpreted (CX_NATIVE=0)" vs="CPython 3.12" workload="fixture" bar="time within 2 %" status=tracked lfl=no evidence="cx-fixture#98 issuecomment-98" note="a plain-word id (like startup): issue-word-prose.txt says the word in prose and cites no row; issue-word-row.txt tags it 'row fxword' and cites it"
+      [measure row="qw time" cx="1 s" ref="2 s" ratio="0.5" margin="2 %" verdict=tracked cx-sha=aaaaaaaaa kit=k1 box=box-p command="CX_NATIVE=0 cx qw.cx" ref-version="Python 3.12.15" runs="3 middle"]]]
+  [category id=language-native title="fixture native"
+    [match id=fx-bar-of cx="cx build --native OUT" vs="Go" workload="fixture" bar="not worse than Go on time" status=behind lfl=no bar-of="cx-fixture#12" evidence="cx-fixture#11 issuecomment-11; cx-fixture#12 issuecomment-12" note="bar-of=: this bar is cx-fixture#12's; issue 11's evidence and text name it, yet only issue 12 cites it" cx-sha=ggggggggg kit=k12 box=box-p command="cx build --native q12.cx" ref-version="Go 1.26.1" runs="3 middle"
+      [measure row="q12 time" cx="2 s" ref="1 s" ratio="2" margin="2 %" verdict=behind]]]
+  [category id=tracked-history title="fixture tracked history"
+    [match id=fx-history cx="cx interpreted" vs="CPython 3.12" workload="fixture" bar="time within 2 %" status=not-measured lfl=n/a evidence="cx-fixture#14 issuecomment-14b" note="category tracked-history (CC-2056-SCOPE (a)): cited by cx-fixture#14's evidence, yet cited for no issue"
+      [measure row="q14b time" cx="1 s" ref="2 s" ratio="0.5" margin="2 %" verdict=not-measured]]]
+  [category id=own-bound title="fixture own-bound"
+    [match id=fx-own cx="cx store" vs="" workload="fixture" bar="at most 345 B per entry" status=met lfl=n/a evidence="cx-fixture#7 issuecomment-7" note="own-bound needs no ref-version"
+      [measure row="bytes per entry" cx="300 B" ref="345 B" ratio="0.87" margin="the bound" verdict=met cx-sha=ddddddddd kit=k7 box=box-2 command="cx store-bytes.cx" runs="3 middle"]]
+    [match id=fx-noread cx="cx store" vs="" workload="fixture" bar="at most 345 B per entry" status=met lfl=n/a evidence="cx-fixture#22 issuecomment-22" note="cx-private#2114 sim: met with provenance, no read= naming the bar read it was copied from"
+      [measure row="bytes per entry (no read=)" cx="300 B" ref="345 B" ratio="0.87" margin="the bound" verdict=met cx-sha=eeeeeeeee kit=k22 box=box-2 command="cx store-bytes.cx" runs="3 middle"]]
+    [match id=fx-retired role=guard cx="cx probe" vs="" workload="fixture" bar="a plan a ruling ruled out" status=not-measured lfl=n/a retired=FXR-13 retired-note="the plan was ruled out (fixture ruling FXR-13)" evidence="cx-fixture#13 issuecomment-13" note="retired (CDM-91): cited by cx-fixture#13's evidence and text, yet cited for no issue"
+      [measure row="bytes per page" cx="4,448 B" ref="at most 3,700 B" ratio="" margin="" verdict=not-measured]]]]

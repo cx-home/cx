@@ -1,0 +1,2 @@
+[?def pack scope=public impure [effects [write]] [idempotent [window 5m]] ($line='') [packed line=[$string $line]]]
+[?def unpack scope=public impure [effects [write]] ($line='') [unpacked line=[$string $line]]]

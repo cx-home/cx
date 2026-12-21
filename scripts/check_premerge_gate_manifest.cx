@@ -1,0 +1,71 @@
+# scripts/check_premerge_gate_manifest.cx (cx-private#2154 S3) — scripts/premerge_gate.cxd holds one
+# row per pinned repository with a `check:` target, and no other.
+#
+# make premerge-gate runs every deps/<repo> whose Makefile has a `check:` target (scripts/
+# premerge_record.cx's plan), and PREMERGE_TIER=gate|after narrows it by the table's tier. A pinned
+# repository added with no row would run with no tier, no cost and no reader; a row whose
+# repository left would name a check nobody runs. This refuses, each on its own line:
+#   - deps/<repo> with a check: target and no row          ('no row: <repo>')
+#   - a row naming no deps/<repo> with a check: target      ('no pinned repository: <repo>')
+#   - a repository with two rows                            ('two rows: <repo>')
+#   - a tier other than gate or after                       ('tier: <repo> <tier>')
+#   - seconds that is not a whole number                    ('seconds: <repo> <seconds>')
+#
+#   cx --allow-read scripts/check_premerge_gate_manifest.cx [root] [table]
+#   (or: make check-premerge-gate-manifest; root defaults to this tree, table to <root>/scripts/premerge_gate.cxd)
+# Exit 0 held; 1 a refusal; 2 the table cannot be read.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/path'    as=path]
+
+[?def cat scope=private pure ($parts) [$strings:join $parts '']]
+[?def say scope=private impure ($s) [$env:write-line $s]]
+[?def read-or-empty scope=private impure ($p) [?if [$io:is-file $p] [then [?else [$io:read-file $p] '']] [else '']]]
+[?const CHECK-RX [$re:compile "(^|\n)check:"]]
+[?const ROW-RX [$re:compile "\\[row repo=(\\S+)\\s+tier=(\\S+)\\s+seconds=(\\S+)"]]
+[?const NUM-RX [$re:compile "^[0-9]+$"]]
+
+# pinned — deps/<d> whose Makefile has a line starting `check:` (premerge_record.cx's rule), sorted
+[?def pinned scope=private impure ($root)
+  [?to-array [?for [in $d [$sort [?to-array [?for [in $e [?else [$io:list-dir [$cat ($root, '/deps')]] ()]] [yield [$string $e]]]]]]
+               [where [and [$io:is-directory [$cat ($root, '/deps/', $d)]]
+                           [> [$count [?to-array [$re:find-all CHECK-RX [$read-or-empty [$cat ($root, '/deps/', $d, '/Makefile')]]]]] 0]]]
+               [yield $d]]]]
+
+[?def has scope=private pure ($xs $x) [> [$count [?to-array [?for [in $y $xs] [where [= $y $x]] [yield $y]]]] 0]]
+
+[?let [= $av [$env:argv]]
+      [= $self [$path:absolute [$nth $av 1]]]
+      [= $root [?if [> [$count $av] 1] [then [$path:absolute [$nth $av 2]]] [else [$path:dirname [$path:dirname $self]]]]]
+      [= $table [?if [> [$count $av] 2] [then [$nth $av 3]] [else [$cat ($root, '/scripts/premerge_gate.cxd')]]]]
+      [= $text [$read-or-empty $table]]
+  [?if [= $text '']
+    [then [?do [$say [$cat ('check-premerge-gate-manifest: cannot read ', $table)]] [$env:exit 2]]]
+    [else [?let [= $rows [?to-array [?for [in $m [$re:find-all ROW-RX $text]]
+                                       [yield {repo: [$re:group $m 1], tier: [$re:group $m 2], secs: [$re:group $m 3]}]]]]
+                [= $names [?to-array [?for [in $r $rows] [yield $r/repo]]]]
+                [= $deps [$pinned $root]]
+                [= $groups (
+                          [?to-array [?for [in $d $deps] [where [not [$has $names $d]]]
+                                       [yield [$cat ('check-premerge-gate-manifest: no row: ', $d, ' (deps/', $d, ' has a check: target; add its row to ', $table, ')')]]]],
+                          [?to-array [?for [in $n $names] [where [not [$has $deps $n]]]
+                                       [yield [$cat ('check-premerge-gate-manifest: no pinned repository: ', $n, ' (its row names no deps/', $n, ' with a check: target)')]]]],
+                          [?to-array [?for [in $i [$range 1 [$count $names]]]
+                                       [where [> [$count [?to-array [?for [in $j [$range 1 [- $i 1]]] [where [= [$nth $names $j] [$nth $names $i]]] [yield $j]]]] 0]]
+                                       [yield [$cat ('check-premerge-gate-manifest: two rows: ', [$nth $names $i])]]]],
+                          [?to-array [?for [in $r $rows] [where [not [or [= $r/tier 'gate'] [= $r/tier 'after']]]]
+                                       [yield [$cat ('check-premerge-gate-manifest: tier: ', $r/repo, ' ', $r/tier, ' (gate or after)')]]]],
+                          [?to-array [?for [in $r $rows] [where [not [$re:matches NUM-RX $r/secs]]]
+                                       [yield [$cat ('check-premerge-gate-manifest: seconds: ', $r/repo, ' ', $r/secs, ' (a whole number)')]]]])]
+                [= $bad [?to-array [?for [in $g $groups] [in $x $g] [yield $x]]]]
+            [?if [= [$count $bad] 0]
+              [then [?do [$say [$cat ('check-premerge-gate-manifest: OK — ', [$string [$count $rows]], ' rows, one for each deps/<repo> with a check: target (',
+                                      [$string [$count [?to-array [?for [in $r $rows] [where [= $r/tier 'gate']] [yield $r]]]]], ' gate, ',
+                                      [$string [$count [?to-array [?for [in $r $rows] [where [= $r/tier 'after']] [yield $r]]]]], ' after)')]]
+                         [$env:exit 0]]]
+              [else [?do [?to-array [?for [in $b $bad] [yield [$say $b]]]]
+                         [$say [$cat ('check-premerge-gate-manifest: REFUSED — ', [$string [$count $bad]], ' finding(s) in ', $table)]]
+                         [$env:exit 1]]]]]]]]

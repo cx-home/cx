@@ -1,0 +1,86 @@
+[; scripts/pgo/records.cx — the record-shaped half of the PGO training run (cx-private#1928,
+   #136; scripts/pgo_train.sh runs it after the conformance corpus and the Benchmarks Game).
+   The corpus touches every codec once and the Benchmarks Game is arithmetic, so a profile of
+   those two alone left the codecs' and the SQL verbs' loops cold, and clang lays cold code out
+   for size: the first PGO build read JSON 1 KB parse -12 % and SQLite SELECT -12 % against the
+   plain -O2 build. This program puts volume on those paths with data of its own (orders, not
+   any measured workload's documents): JSON parse and emit of a small and a large page, CSV
+   written then read a record at a time and grouped, SQLite selects and inserts on a file
+   database, an HTML table rendered from records.
+
+   `cx --allow-read --allow-write --allow-clock scripts/pgo/records.cx DIR` (DIR: scratch) ]
+
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/csv' as=csv]
+[?lib 'cx-stdlib/html' as=html]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const states ('open', 'paid', 'shipped', 'returned', 'void')]
+[?const lands ('NO', 'SE', 'DK', 'FI', 'IS', 'EE', 'LV')]
+
+[; order I: every field a function of I ]
+[?def order ($i)
+  {order: $i, state: [$nth $states [+ 1 [% $i 5]]], land: [$nth $lands [+ 1 [% $i 7]]],
+   total: [/ [cast [% [* $i 53] 900] :float] 8.0e0], paid: [= [% $i 2] 0],
+   lines: [?for-array [in $l [$range 1 [+ 1 [% $i 4]]]] [yield {sku: [?str "S-{[% [* $i $l] 97]}"], qty: [+ 1 [% $l 3]]}]],
+   ship: {zip: [?str "{[% [* $i 11] 9000]}"], note: [?str "handle with care {[% $i 13]}"]}}]
+
+[?def page ($n) [$json:emit {kind: 'orders', n: $n, items: [?for-array [in $i [$range 1 $n]] [yield [$order $i]]]}]]
+
+[; parse and emit TEXT N times: the length of the last emit ]
+[?def json-loop ($text $n)
+  [$str:length-bytes [?reduce [$range 1 $n] [using [?fn ($prev $i) [$json:emit [$json:parse $text]]]] [init '']]]]
+
+[?def csv-file impure ($path $n)
+  [$io:write-file $path
+    [$concat 'order,state,land,qty,price\n'
+      [$str:join [?for [in $i [$range 1 $n]]
+                   [yield [?str "{$i},{[$nth $states [+ 1 [% $i 5]]]},{[$nth $lands [+ 1 [% $i 7]]]},{[+ 1 [% $i 9]]},{[% [* $i 31] 500]}.{[% $i 100]}"]]] "\n"]]]]
+
+[?def csv-groups impure ($path)
+  [$count [?for [in $r [$csv:rows [$io:open $path "r"]]]
+            [= $amount [* [cast $r.qty :int] [cast $r.price :decimal]]]
+            [group-by ($r.land, $r.state)]
+            [order-by $key]
+            [yield [$str:format "{}/{}={} {}" ([$nth $key 1], [$nth $key 2], $count, [$sum $group/amount])]]]]]
+
+[?def sql-loop impure ($path $n)
+  [?let [= $gone [?if [$io:exists $path] [then [$io:remove $path]] [else null]]]
+        [= $db [$sql-open [?str "sqlite://{$path}"]]]
+        [= $made [?do [$sql-exec $db 'CREATE TABLE item (id INTEGER PRIMARY KEY, sku TEXT NOT NULL, stock INTEGER NOT NULL)']
+                      [$sql-exec $db 'CREATE TABLE pick (id INTEGER PRIMARY KEY, item INTEGER NOT NULL, note TEXT NOT NULL)']
+                      [$sql-exec $db 'BEGIN']
+                      [?for [in $i [$range 1 5000]] [yield [$sql-exec $db 'INSERT INTO item (id, sku, stock) VALUES (?, ?, ?)' [$string $i] [?str "S-{$i}"] [$string [% [* $i 17] 300]]]]]
+                      [$sql-exec $db 'COMMIT']]]
+        [= $sum [?reduce [$range 1 $n]
+                  [using [?fn ($acc $i) [+ $acc [cast [$first [$sql-query $db 'SELECT sku, stock FROM item WHERE id = ?' [$string [+ 1 [% [* $i 4099] 5000]]]]/row/stock] :int]]]]
+                  [init 0]]]
+        [= $ins [?do [$sql-exec $db 'BEGIN']
+                     [?for [in $i [$range 1 $n]] [yield [$sql-exec $db 'INSERT INTO pick (item, note) VALUES (?, ?)' [$string [+ 1 [% $i 5000]]] [?str "pick {$i}"]]]]
+                     [$sql-exec $db 'COMMIT']]]
+        [= $closed [$sql-close $db]]
+    $sum]]
+
+[?def orders-page ($orders $visit)
+  [$html:emit
+    [html [head [meta charset='utf-8'] [title 'Orders']]
+      [body [h1 [?str "Orders for <desk {$visit}>"]]
+        [table [thead [tr [th Order] [th State] [th Land] [th Total]]]
+          [tbody [?for [in $o $orders] [yield [tr class=[?if $o.paid [then 'paid'] [else 'due']] [td [$string $o.order]] [td $o.state] [td $o.land] [td [$string $o.total]]]]]]]]]]]
+
+[?let [= $dir [$nth [$env:argv] 2]]
+      [= $mk [$io:make-dirs $dir]]
+      [= $small [$page 4]]
+      [= $large [$page 3000]]
+      [= $j1 [$json-loop $small 60000]]
+      [= $j2 [$json-loop $large 30]]
+      [= $c1 [$csv-file [?str "{$dir}/orders.csv"] 150000]]
+      [= $c2 [$csv-groups [?str "{$dir}/orders.csv"]]]
+      [= $c3 [$count [$csv:parse [$io:read-file [?str "{$dir}/orders.csv"]]]]]
+      [= $s1 [$sql-loop [?str "{$dir}/train.db"] 100000]]
+      [= $orders [?for [in $i [$range 1 40]] [yield [$order $i]]]]
+      [= $h1 [$str:length-bytes [?reduce [$range 1 3000] [using [?fn ($prev $i) [$orders-page $orders $i]]] [init '']]]]
+  [?do [$env:write-line [?str "records: json {$j1}/{$j2} bytes, csv {$c2} groups {$c3} rows, sql sum {$s1}, html {$h1} bytes"]]
+       [$env:exit 0]]]

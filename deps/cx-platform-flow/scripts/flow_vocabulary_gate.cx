@@ -1,0 +1,569 @@
+# scripts/flow_vocabulary_gate.cx — the FLOW VOCABULARY gate (#1323).
+#
+# Why this exists. `check-code-spec-consistency` compares SIGNATURES and
+# `stdlib-catalog-gate` compares CATALOG ROWS. Neither reads a refusal's
+# PROSE. So when vocabulary round 2 (RULED: WF-18 … WF-26) landed in
+# `flow.md` §2.3 ahead of its implementation, three shipped refusals in
+# `stdlib/flow.cx` went on reciting rules the spec had withdrawn on the same
+# branch — `until` refused as an unbounded loop, `quorum=` as a second
+# authority vocabulary, sub-flow as a thing that "does not exist" — and five
+# more admitted tokens fell through to the generic unknown-attribute sweep
+# naming no landing at all. Nothing was red. This gate is the missing red.
+#
+# It reads §2.3 and §3 of the spec, the four refusal/pending tables and the
+# module-doc [scope] in the module, and holds six properties:
+#
+#   A. NO ADMITTED WORD IS REFUSED FROM THE REGISTER WITHOUT SAYING WHY.
+#      A `[row keys=…]` in `f--attr-refusals` / `f--kid-refusals` whose keys
+#      name a §2.3 word must cite a round-2 ruling (WF-18 … WF-26) in its
+#      reason. Nesting is the legitimate case: `[flow]` inside `[flow]` stays
+#      refused, and its reason names WF-22's reference as the sanctioned
+#      form. A row that simply never noticed round 2 fails here — which is
+#      exactly the three contradictions of #1323.
+#
+#   B. NO ADMITTED WORD REFUSES IN SILENCE. Every §2.3 word the module does
+#      not implement (its name is in neither `f--attrs-of` nor `f--kids-of`)
+#      must carry a row in `f--attr-pending` / `f--kid-pending`, so the
+#      author is told where it lands instead of "unknown attribute".
+#
+#   C. EVERY PENDING ROW NAMES ITS LANDING. A pending reason must cite a
+#      `WF-` ruling AND say "not yet implemented" — the shape the W3
+#      performer-axis refusal already uses. A row that says nothing useful
+#      fails here, so this gate cannot be satisfied vacuously.
+#
+#   D. §3's VERB LIST SAYS WHICH VERBS ANSWER (#1327). §3 declares the whole
+#      public surface; its status table says, per verb, `shipped` or `named
+#      landing`, and the gate holds the table against the module in BOTH
+#      directions — a verb marked shipped is a public def, a verb marked a
+#      named landing is not, every declared verb has a row, every public def
+#      the module registers is declared, and a named-landing row cites the
+#      section or ruling that owns it and says "not yet implemented" (check
+#      C's rule, one surface over). The class this catches is #1327's: §3
+#      declared seventeen verbs while the module registered six, and a caller
+#      reading §3 had no way to tell which was which. It also caught the
+#      reverse — `fold-record` shipped in W1 and was never declared in §3.
+#
+#   E. §2.3's TABLE, READ THE OTHER WAY (cx-home/cx-platform-flow#8). B is
+#      spec → module; E is module → spec: every attribute `f--attrs-of`
+#      admits is spelled `name=` in §2.3's word table, every child
+#      `f--kids-of` admits is a column-1 word or a `[name …]` form there, and
+#      every pending key is a §2.3 token the module does NOT implement — a
+#      word that landed and stayed in a pending table refuses what the module
+#      runs. A pending TABLE may be empty (every element word is implemented
+#      since vocabulary round 2's second wave); it may not be missing.
+#
+#   F. THE [scope] COUNT IS TRUE. The module-doc's "a CLOSED vocabulary of N
+#      words (§2.3), of which M are implemented" is held against §2.3's token
+#      count and the tokens the module implements — the sentence W3 left at
+#      "fifteen" is the drift this catches.
+#
+#   G. AN ATTRIBUTE'S POSITIONS ARE READ OFF ITS ROW (cx-home/cx-platform-flow#8,
+#      the `calendar=` row). An attribute with a row of its own names, in its
+#      Position column, the constructs it sits on (`on flow / step / branch /
+#      map / until / a rung`). Held both ways against `f--attrs-of`: every
+#      construct the row names admits the attribute, and every construct that
+#      admits it is named by the row. E reads a row's NAME; this reads where
+#      it goes — the half that lets `calendar=` land on four of its five
+#      constructs and still pass everything above. (A rung is not a construct
+#      word and is not read here: its attributes are not an `f--attrs-of`
+#      case.)
+#
+# What it does NOT do, stated plainly: it does not judge whether a reason is
+# ACCURATE, only that an admitted word is never refused by a row that has not
+# been reconciled with the ruling that admitted it, and never in silence.
+# Judging prose against prose is not mechanizable; catching the class of
+# drift that produced #1323 is, and that is what this holds.
+#
+# Position matters: a §2.3 cell ending in `=` is an ATTRIBUTE and is checked
+# against the attribute tables; anything else is an ELEMENT and is checked
+# against the child tables. The one token §2.3 carries inside another row
+# rather than in column 1 is the `[notify]` rung (it lives in the `escalate`
+# row), so the word table is additionally scanned for it by name — the single
+# named exception, not a general scrape.
+#
+# Exit 0 clean; 1 with findings. Run from the repo root:
+#   vcx/target/cx --allow-read scripts/flow_vocabulary_gate.cx
+# (or: make flow-vocabulary-gate)
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/fp'      as=fp]
+
+[?def cat scope=public ($parts) [$strings:join $parts '']]
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+
+[; the text after the FIRST occurrence of $marker ("" when absent). ]
+[?def after scope=public pure [returns string] ($text::string $marker::string)
+  [?let [= $ps [$strings:split-limit $text $marker 2]]
+    [?if [> [$count $ps] 1] [then $ps[2]] [else ""]]]]
+
+[; the text before the FIRST occurrence of $marker (all of it when absent).
+   Splitting the EMPTY string yields the empty sequence, whose [$first] is
+   ABSENCE, not "" — and an absence threaded into a message renders it blank,
+   which is how a finding can come out as an empty line. Guarded here so
+   every helper below answers a string, always. ]
+[?def before scope=public pure [returns string] ($text::string $marker::string)
+  [?let [= $ps [$strings:split-limit $text $marker 2]]
+    [?if [> [$count $ps] 0] [then $ps[1]] [else ""]]]]
+
+[; flat — [$fp:flat-map] with its answer FORCE-MATERIALIZED. A comprehension
+   is a lazy Iterator (code.md §7): walked twice, the second walk sees an
+   empty list and every check over it goes vacuously green. Realized
+   sequences flatten and re-read, which is what every check below needs. ]
+[?def flat scope=public ($xs $f) [?to-sequence [$fp:flat-map $xs $f]]]
+
+[; membership over a SPACE-SEPARATED string, the module's own idiom
+   (f--in-words). A sequence-valued membership test is not used here: an
+   EMPTY sequence argument makes the surrounding [or] answer neither branch,
+   which silently blanks the finding it was meant to produce — and a gate
+   that blanks its own findings is the thing this file exists to prevent. ]
+[?def has-word scope=public pure [returns bool] ($list::string $x::string)
+  [> [$count [?for [in $w [$strings:split-whitespace $list]]
+       [where [= $w $x]] [yield $w]]] 0]]
+
+[; ── the module's tables, read out of the source text ──────────────────────
+   A definition's body is the text between its head and the next top-level
+   one. Rows are the parts a split on the row opener yields; a row's keys
+   carry no escapes, so the value between the keys attribute and the next
+   quote is exact, and every reason check is a containment test over the
+   whole row text — no escape parsing anywhere. ]
+[?def def-chunk scope=public pure [returns string] ($src::string $name::string)
+  [$before [$after $src [$cat ("[?def ", $name, " ")]] "\n[?def "]]
+
+[; a MISSING definition reads as an empty chunk; answer no rows rather than
+   one bogus empty row, so an absent table shows up as the vacuity finding
+   below and never as a blank line in the report. ]
+[?def rows-of scope=public pure [returns any] ($chunk::string)
+  [?if [= [$strings:trim $chunk] ""] [then ()]
+    [else [?to-sequence [?for [in $p [$tail [$strings:split $chunk "[row "]]]
+      [yield $p]]]]]]
+
+[?def keys-of scope=public pure [returns string] ($row::string)
+  [$before [$after $row "keys=\""] "\""]]
+
+[; the words on one case line of a match table, by quoted field index:
+   field 2 is the case label, field 4 the space-separated list. ]
+[?def case-field scope=public pure [returns any] ($chunk::string $idx::int)
+  [$flat [$strings:split-lines $chunk] [?fn ($ln)
+    [?if [$strings:contains $ln "[case \""]
+      [then [?let [= $ps [$strings:split $ln "\""]]
+        [?if [> [$count $ps] 3] [then [$strings:split-whitespace $ps[$idx]]] [else ()]]]]
+      [else ()]]]]]
+
+[; ── §2.3's word table, read out of the spec ───────────────────────────────
+   Column 1 of every data row, backticks stripped. A cell ending in `=` is
+   an attribute; anything else is an element. ]
+[?def table-cell1 scope=public pure [returns string] ($line::string)
+  [?let [= $ps [$strings:split $line "|"]]
+    [?if [> [$count $ps] 1]
+      [then [$strings:trim-chars [$strings:trim $ps[2]] " `"]]
+      [else ""]]]]
+
+[; cell $n of a markdown table row, 1-based over the cells BETWEEN the pipes
+   (so a leading `|` is not a cell). Backticks and spaces are trimmed, as
+   table-cell1 does for column 1. ]
+[?def table-cell scope=public pure [returns string] ($line::string $n::int)
+  [?let [= $ps [$strings:split $line "|"]]
+        [= $i [+ $n 1]]
+    [?if [> [$count $ps] $n]
+      [then [$strings:trim-chars [$strings:trim $ps[$i]] " `"]]
+      [else ""]]]]
+
+[; the NAME a `[?def <name> …]` line defines. ]
+[?def def-name scope=public pure [returns string] ($line::string)
+  [$strings:trim [$before [$after $line "[?def "] " "]]]
+
+[; the backticked tokens of a text, in order: the parts a split on "`"
+   yields at even positions (the first part lies before the first tick). ]
+[?def ticked scope=public pure [returns any] ($xs $keep::bool)
+  [?if [$empty $xs] [then ()]
+    [else [$flat ([?if $keep [then ([$first $xs])] [else ()]],
+                 [$ticked [$tail $xs] [not $keep]])
+            [?fn ($x) $x]]]]]
+
+[; the space-separated list one `[case "<word>" "<list>"]` line of a match
+   table carries for $word ("" when no line names it). ]
+[?def case-list scope=public pure [returns string] ($chunk::string $word::string)
+  [?let [= $ls [?to-sequence [?for [in $ln [$strings:split-lines $chunk]]
+                 [where [$strings:contains $ln [$cat ("[case \"", $word, "\"")]]] [yield $ln]]]]
+    [?if [$empty $ls] [then ""]
+      [else [?let [= $ps [$strings:split [$first $ls] "\""]]
+        [?if [> [$count $ps] 3] [then $ps[4]] [else ""]]]]]]]
+
+[; the construct words a §2.3 row's Position column (cell 2) names. ]
+[?def positions-of scope=public pure [returns string] ($line::string $words::string)
+  [?let [= $ps [$strings:split $line "|"]]
+        [= $cell [?if [> [$count $ps] 2] [then $ps[3]] [else ""]]]
+    [$strings:join [?to-sequence [?for [in $t [$ticked [$strings:split $cell "`"] false]]
+                     [where [$has-word $words $t]] [yield $t]]] " "]]]
+
+[?let
+  [= $spec-path "spec/03-approved/platform/flow.md"]
+  [= $mod-path  "stdlib/flow.cx"]
+  [= $md  [?fallback [$io:read-file $spec-path] [recover-with ""]]]
+  [= $mod [?fallback [$io:read-file $mod-path]  [recover-with ""]]]
+
+  [= $s23        [$before [$after $md "### §2.3."] "\n## "]]
+  [= $word-table [$before $s23 "**The growth rule"]]
+
+  [= $cells
+    [?to-sequence [?for [in $ln [$strings:split-lines $word-table]]
+      [where [$strings:starts-with [$strings:trim $ln] "|"]]
+      [= $c [$table-cell1 $ln]]
+      [where [not [= $c ""]]]
+      [where [not [= $c "Word"]]]
+      [where [not [$strings:starts-with $c "---"]]]
+      [yield $c]]]]
+
+  [= $tok-attrs
+    [?to-sequence [?for [in $c $cells] [where [$strings:ends-with $c "="]]
+      [yield [$strings:trim-end-chars $c "="]]]]]
+  [; the notify rung is §2.3 vocabulary carried inside the `escalate`
+     row rather than in column 1 — the one named exception. ]
+  [= $tok-elems
+    [$flat ([?to-sequence [?for [in $c $cells]
+                      [where [not [$strings:ends-with $c "="]]] [yield $c]]],
+                   [?if [$strings:contains $word-table "[notify"]
+                     [then ("notify")] [else ()]])
+      [?fn ($x) $x]]]
+
+  [= $all-toks   [$flat ($tok-attrs, $tok-elems) [?fn ($x) $x]]]
+  [= $all-toks-s [$strings:join $all-toks " "]]
+
+  [; ── §3's declared verbs, its status table, and the module's public defs.
+     The §3 slice ends at the next `## ` heading, exactly as §2.3's does. ]
+  [= $s3 [$before [$after $md "## §3. Public function surface"] "\n## "]]
+  [= $s3-lines [$strings:split-lines $s3]]
+  [= $spec-verbs
+    [?to-sequence [?for [in $ln $s3-lines]
+      [where [$strings:starts-with [$strings:trim $ln] "[?def "]]
+      [yield [$def-name [$strings:trim $ln]]]]]]
+  [= $spec-verbs-s [$strings:join $spec-verbs " "]]
+  [= $status-rows
+    [?to-sequence [?for [in $ln $s3-lines]
+      [where [$strings:starts-with [$strings:trim $ln] "|"]]
+      [= $c [$table-cell1 $ln]]
+      [where [not [= $c ""]]]
+      [where [not [= $c "Verb"]]]
+      [where [not [$strings:starts-with $c "---"]]]
+      [yield $ln]]]]
+  [= $tbl-verbs [?to-sequence [?for [in $r $status-rows] [yield [$table-cell1 $r]]]]]
+  [= $tbl-verbs-s [$strings:join $tbl-verbs " "]]
+  [= $mod-pub
+    [?to-sequence [?for [in $ln [$strings:split-lines $mod]]
+      [where [$strings:starts-with $ln "[?def "]]
+      [where [$strings:contains $ln "scope=public"]]
+      [yield [$def-name $ln]]]]]
+  [= $mod-pub-s [$strings:join $mod-pub " "]]
+
+  [= $impl-attrs   [$case-field [$def-chunk $mod "f--attrs-of"] 4]]
+  [= $impl-attrs-s [$strings:join $impl-attrs " "]]
+  [= $impl-elems
+    [$flat ([$case-field [$def-chunk $mod "f--kids-of"] 2],
+                   [$case-field [$def-chunk $mod "f--kids-of"] 4])
+      [?fn ($x) $x]]]
+  [= $impl-elems-s [$strings:join $impl-elems " "]]
+
+  [= $attr-refusal-rows [$rows-of [$def-chunk $mod "f--attr-refusals"]]]
+  [= $kid-refusal-rows  [$rows-of [$def-chunk $mod "f--kid-refusals"]]]
+  [= $attr-pending-rows [$rows-of [$def-chunk $mod "f--attr-pending"]]]
+  [= $kid-pending-rows  [$rows-of [$def-chunk $mod "f--kid-pending"]]]
+
+  [= $round2 ("WF-18", "WF-19", "WF-20", "WF-21", "WF-22", "WF-23", "WF-24",
+              "WF-25", "WF-26")]
+
+  [; flat-map flattens the CALLBACK's answer, not its input, so a tuple of
+     sequences hands the callback whole sequences — every list a check walks
+     is flattened to its members FIRST. ]
+  [= $refusal-rows
+    [$flat ($attr-refusal-rows, $kid-refusal-rows) [?fn ($x) $x]]]
+  [= $pending-rows
+    [$flat ($attr-pending-rows, $kid-pending-rows) [?fn ($x) $x]]]
+  [= $pending-keys
+    [$flat $pending-rows
+      [?fn ($r) [$strings:split-whitespace [$keys-of $r]]]]]
+  [= $attr-pending-keys
+    [$flat $attr-pending-rows [?fn ($r) [$strings:split-whitespace [$keys-of $r]]]]]
+  [= $kid-pending-keys
+    [$flat $kid-pending-rows [?fn ($r) [$strings:split-whitespace [$keys-of $r]]]]]
+  [= $attr-pending-keys-s [$strings:join $attr-pending-keys " "]]
+  [= $kid-pending-keys-s  [$strings:join $kid-pending-keys " "]]
+
+  [; ── sanity: an empty read or an empty table is a BROKEN gate, not a
+     green one. This is the guard against passing vacuously. ]
+  [= $v-cells
+    [?if [= [$count $cells] 0]
+      [then ([$cat ("VACUOUS: read no §2.3 word rows out of ", $spec-path,
+                    " — the spec table did not parse, so every check below ",
+                    "would pass over nothing")])]
+      [else ()]]]
+  [= $v-refusals
+    [?if [= [$count $attr-refusal-rows] 0]
+      [then ([$cat ("VACUOUS: read no refusal rows out of ", $mod-path,
+                    " — f--attr-refusals did not parse, so check A would pass ",
+                    "over nothing")])]
+      [else ()]]]
+  [; each of the four tables must PARSE INTO ROWS. A missing table is the
+     loudest possible finding: every check that reads it would otherwise
+     pass over nothing. Written out one binding per table rather than as a
+     loop over pairs — a closure over a tuple of tuples does not carry its
+     pair reliably, and a gate whose own findings come out blank is exactly
+     the failure this file exists to prevent. ]
+  [= $v-t1 [?if [= [$count $attr-refusal-rows] 0]
+    [then ([$cat ("VACUOUS: ", $mod-path, " has no f--attr-refusals rows — the ",
+                  "table is missing or did not parse")])] [else ()]]]
+  [= $v-t2 [?if [= [$count $kid-refusal-rows] 0]
+    [then ([$cat ("VACUOUS: ", $mod-path, " has no f--kid-refusals rows — the ",
+                  "table is missing or did not parse")])] [else ()]]]
+  [; the two PENDING tables are different: once every word of one position
+     is implemented (every §2.3 element word is, since vocabulary round 2's
+     second wave — RULED: WF-18, WF-22) that table legitimately holds no
+     row, and a word the module neither implements nor names is check B's
+     finding, not this one's. What must never happen is the table
+     DISAPPEARING — then the next pending word would have nowhere to be
+     named — so the guard is on the definition, not on its row count. ]
+  [= $v-t3 [?if [not [$strings:contains [$def-chunk $mod "f--attr-pending"] "[pending"]]
+    [then ([$cat ("VACUOUS: ", $mod-path, " has no f--attr-pending table — every ",
+                  "§2.3 attribute this module does not implement would refuse in ",
+                  "silence")])] [else ()]]]
+  [= $v-t4 [?if [not [$strings:contains [$def-chunk $mod "f--kid-pending"] "[pending"]]
+    [then ([$cat ("VACUOUS: ", $mod-path, " has no f--kid-pending table — every ",
+                  "§2.3 word this module does not implement would refuse in ",
+                  "silence")])] [else ()]]]
+  [= $v-tables [$flat ($v-t1, $v-t2, $v-t3, $v-t4) [?fn ($x) $x]]]
+  [= $v-impl
+    [?if [= [$count $impl-attrs] 0]
+      [then ([$cat ("VACUOUS: read no implemented attribute names out of ",
+                    $mod-path, " — f--attrs-of did not parse, so check B would ",
+                    "call every word unimplemented")])]
+      [else ()]]]
+  [= $v-s3 [?if [= [$count $spec-verbs] 0]
+    [then ([$cat ("VACUOUS: read no `[?def …]` verb lines out of ", $spec-path,
+                  " §3 — the section did not parse, so check D would pass over ",
+                  "nothing")])] [else ()]]]
+  [= $v-tbl [?if [= [$count $status-rows] 0]
+    [then ([$cat ("VACUOUS: ", $spec-path, " §3 carries no verb status table — ",
+                  "every verb it declares would be unclassifiable and check D ",
+                  "would pass over nothing (RULED: 1327-a)")])] [else ()]]]
+  [= $v-pub [?if [= [$count $mod-pub] 0]
+    [then ([$cat ("VACUOUS: read no `scope=public` defs out of ", $mod-path,
+                  " — check D would call every verb unimplemented")])]
+    [else ()]]]
+  [= $vacuous [$flat ($v-cells, $v-refusals, $v-tables, $v-impl, $v-s3, $v-tbl,
+                     $v-pub) [?fn ($x) $x]]]
+
+  [; ── A: a §2.3 word refused from the register must cite round 2. ]
+  [= $a-bad
+    [$flat $refusal-rows [?fn ($r)
+      [?let [= $ks [$strings:split-whitespace [$keys-of $r]]]
+        [= $hit [?to-sequence [?for [in $k $ks] [where [$has-word $all-toks-s $k]] [yield $k]]]]
+        [= $cited [?to-sequence [?for [in $w $round2]
+                    [where [$strings:contains $r $w]] [yield $w]]]]
+        [?if [and [> [$count $hit] 0] [= [$count $cited] 0]]
+          [then ([$cat ("A: the refusals-register row `keys=\"", [$keys-of $r],
+                        "\"` refuses ", [$strings:join $hit ", "],
+                        ", which §2.3 ADMITS as vocabulary, and its reason cites no ",
+                        "round-2 ruling (WF-18 … WF-26) — the reason is stale or the ",
+                        "key belongs in a pending table")])]
+          [else ()]]]]]]
+
+  [; ── B: an admitted word the module does not implement must be pending. ]
+  [= $b-bad
+    [$flat $tok-attrs [?fn ($t)
+      [?if [or [$has-word $impl-attrs-s $t] [$has-word $attr-pending-keys-s $t]]
+        [then ()]
+        [else ([$cat ("B: §2.3 admits the attribute `", $t,
+                      "=` but the module neither implements it (f--attrs-of) nor ",
+                      "refuses it naming its landing (f--attr-pending) — it falls ",
+                      "through to the generic unknown-attribute sweep")])]]]]]
+  [= $b-bad-kids
+    [$flat $tok-elems [?fn ($t)
+      [?if [or [$has-word $impl-elems-s $t] [$has-word $kid-pending-keys-s $t]]
+        [then ()]
+        [else ([$cat ("B: §2.3 admits the word `", $t,
+                      "` but the module neither implements it (f--kids-of) nor ",
+                      "refuses it naming its landing (f--kid-pending) — it falls ",
+                      "through to the generic unknown-child sweep")])]]]]]
+
+  [; ── C: every pending row names its landing. ]
+  [= $c-bad
+    [$flat $pending-rows [?fn ($r)
+      [?if [and [$strings:contains $r "WF-"]
+                [$strings:contains $r "not yet implemented"]]
+        [then ()]
+        [else ([$cat ("C: the pending row `keys=\"", [$keys-of $r],
+                      "\"` does not name its landing — a pending refusal must cite ",
+                      "the ruling that admitted the token AND say \"not yet ",
+                      "implemented\", as the W3 performer-axis refusal does")])]]]]]
+
+  [; ── D: §3's verb list says which verbs answer (#1327), both directions. ]
+  [= $d-missing-row
+    [$flat $spec-verbs [?fn ($v)
+      [?if [$has-word $tbl-verbs-s $v]
+        [then ()]
+        [else ([$cat ("D: §3 declares the verb `", $v,
+                      "` but its status table carries no row for it — a caller ",
+                      "reading §3 cannot tell whether it answers or names a wave")])]]]]]
+  [= $d-undeclared
+    [$flat $mod-pub [?fn ($v)
+      [?if [$has-word $spec-verbs-s $v]
+        [then ()]
+        [else ([$cat ("D: ", $mod-path, " registers the public verb `", $v,
+                      "` that §3 does not declare — the spec's public surface is ",
+                      "missing a SHIPPED verb, the reverse of #1327's drift")])]]]]]
+  [= $d-rows
+    [$flat $status-rows [?fn ($r)
+      [?let [= $v  [$table-cell1 $r]]
+            [= $st [$table-cell $r 2]]
+            [= $impl [$has-word $mod-pub-s $v]]
+        [?if [= $st "shipped"]
+          [then [?if $impl
+            [then ()]
+            [else ([$cat ("D: the §3 status table marks `", $v, "` shipped, but ",
+                          $mod-path, " registers no `scope=public` def of that ",
+                          "name — the table claims a verb that does not answer")])]]]
+          [else [?if [= $st "named landing"]
+            [then [$flat
+              ([?if $impl
+                 [then ([$cat ("D: the §3 status table marks `", $v,
+                               "` a named landing, but ", $mod-path,
+                               " DOES register it — the marking is stale and the ",
+                               "spec understates its own surface")])]
+                 [else ()]],
+               [?if [and [or [$strings:contains $r "RULED:"] [$strings:contains $r "§"]]
+                         [$strings:contains $r "not yet implemented"]]
+                 [then ()]
+                 [else ([$cat ("D: the §3 status-table row for `", $v,
+                               "` does not name its landing — a named-landing row ",
+                               "must cite the section or ruling that owns it AND ",
+                               "say \"not yet implemented\", the rule check C holds ",
+                               "for §2.3's pending rows")])]])
+              [?fn ($x) $x]]]
+            [else ([$cat ("D: the §3 status-table row for `", $v,
+                          "` carries the status `", $st,
+                          "` — the two statuses are `shipped` and `named landing` ",
+                          "(RULED: 1327-a); anything else is unreadable to the gate ",
+                          "and to a caller")])]]]]]]]]
+  [= $d-bad [$flat ($d-missing-row, $d-undeclared, $d-rows) [?fn ($x) $x]]]
+
+  [; ── E: §2.3's table read the OTHER way (cx-home/cx-platform-flow#8). B
+     holds spec → module; this holds module → spec: every attribute the
+     module admits is spelled `name=` somewhere in §2.3's word table, every
+     child it admits is a column-1 word or a `[name …]` form there, and a
+     pending key is a §2.3 token the module does NOT implement — a word
+     that landed and was left in a pending table would refuse the thing the
+     module now runs. ]
+  [= $e-attrs
+    [$flat $impl-attrs [?fn ($a)
+      [?if [$strings:contains $word-table [$cat ("`", $a, "=`")]]
+        [then ()]
+        [else ([$cat ("E: ", $mod-path, " admits the attribute `", $a,
+                      "=` (f--attrs-of), which §2.3's word table does not spell — ",
+                      "the module grew an attribute the spec does not have")])]]]]]
+  [= $e-kids
+    [$flat $impl-elems [?fn ($k)
+      [?if [or [$has-word $all-toks-s $k]
+               [$strings:contains $word-table [$cat ("[", $k, " ")]]
+               [$strings:contains $word-table [$cat ("[", $k, "]")]]]
+        [then ()]
+        [else ([$cat ("E: ", $mod-path, " admits the child `[", $k,
+                      " …]` (f--kids-of), which §2.3's word table neither lists nor ",
+                      "spells — the module grew a construct the spec does not have")])]]]]]
+  [= $e-pending
+    [$flat $pending-keys [?fn ($k)
+      [?if [not [$has-word $all-toks-s $k]]
+        [then ([$cat ("E: the pending key `", $k, "` is not a §2.3 token — a pending ",
+                      "row names a word §2.3 admits and this module does not run yet")])]
+        [else [?if [or [and [$has-word $attr-pending-keys-s $k] [$has-word $impl-attrs-s $k]]
+                       [and [$has-word $kid-pending-keys-s $k] [$has-word $impl-elems-s $k]]]
+          [then ([$cat ("E: `", $k, "` is IMPLEMENTED (f--attrs-of / f--kids-of) and still ",
+                        "sits in a pending table — its landing happened, and the pending ",
+                        "row would refuse what the module runs")])]
+          [else ()]]]]]]]
+
+  [; ── F: the [scope] word count is TRUE (cx-home/cx-platform-flow#8). The
+     module-doc says "a CLOSED vocabulary of N words (§2.3), of which M are
+     implemented"; N is §2.3's token count and M the tokens the module
+     implements, both computed above, so a wave that lands a word and forgets
+     the sentence — W3 left it at fifteen — is a finding, not a reader's
+     surprise. Numbers are spelled, as the sentence spells them. ]
+  [= $numerals ("zero", "one", "two", "three", "four", "five", "six", "seven",
+                "eight", "nine", "ten", "eleven", "twelve", "thirteen",
+                "fourteen", "fifteen", "sixteen", "seventeen", "eighteen",
+                "nineteen", "twenty")]
+  [= $spell [?fn ($n) [?if [and [>= $n 0] [< $n 21]] [then $numerals[[+ $n 1]]] [else [$string $n]]]]]
+  [= $scope-text [$before [$after $mod "[scope \"\"\""] "\"\"\"]"]]
+  [= $said-total [$before [$after $scope-text "vocabulary of "] " words"]]
+  [= $said-impl  [$before [$after $scope-text "of which "] " are implemented"]]
+  [= $impl-toks
+    [?to-sequence [?for [in $t $all-toks]
+      [where [or [and [$has-word [$strings:join $tok-attrs " "] $t] [$has-word $impl-attrs-s $t]]
+                 [and [not [$has-word [$strings:join $tok-attrs " "] $t]] [$has-word $impl-elems-s $t]]]]
+      [yield $t]]]]
+  [= $f-bad
+    [$flat ([?if [= $said-total [$spell [$count $all-toks]]] [then ()]
+             [else ([$cat ("F: the module-doc [scope] says a vocabulary of `", $said-total,
+                           "` words, and §2.3 holds ", [$spell [$count $all-toks]])])]],
+           [?if [= $said-impl [$spell [$count $impl-toks]]] [then ()]
+             [else ([$cat ("F: the module-doc [scope] says `", $said-impl,
+                           "` are implemented, and the module implements ",
+                           [$spell [$count $impl-toks]], " of §2.3's tokens (",
+                           [$strings:join $impl-toks ", "], ")")])]])
+      [?fn ($x) $x]]]
+
+  [; ── G: an attribute's POSITIONS, read off its row, both ways
+     (cx-home/cx-platform-flow#8). ]
+  [= $g-words "flow step branch map until"]
+  [= $g-rows
+    [?to-sequence [?for [in $ln [$strings:split-lines $word-table]]
+      [where [$strings:starts-with [$strings:trim $ln] "|"]]
+      [where [$strings:ends-with [$table-cell1 $ln] "="]]
+      [yield $ln]]]]
+  [= $attrs-chunk [$def-chunk $mod "f--attrs-of"]]
+  [= $g-spec
+    [$flat $g-rows [?fn ($ln)
+      [?let [= $a [$strings:trim-end-chars [$table-cell1 $ln] "="]]
+        [$flat [$strings:split-whitespace [$positions-of $ln $g-words]] [?fn ($w)
+          [?if [$has-word [$case-list $attrs-chunk $w] $a] [then ()]
+            [else ([$cat ("G: §2.3's `", $a, "=` row places it on `", $w, "`, and ",
+                          $mod-path, "'s f--attrs-of does not admit it there — the word ",
+                          "landed on fewer constructs than its row says")])]]]]]]]]
+  [= $g-mod
+    [$flat [$strings:split-whitespace $g-words] [?fn ($w)
+      [$flat [$strings:split-whitespace [$case-list $attrs-chunk $w]] [?fn ($a)
+        [?let [= $rows [?to-sequence [?for [in $ln $g-rows] [where [= [$table-cell1 $ln] [$cat ($a, "=")]]] [yield $ln]]]]
+          [?if [$empty $rows] [then ()]
+            [else [?if [$has-word [$positions-of [$first $rows] $g-words] $w] [then ()]
+              [else ([$cat ("G: ", $mod-path, " admits `", $a, "=` on `", $w,
+                            "` (f--attrs-of), and §2.3's `", $a, "=` row does not place it there")])]]]]]]]]]]
+  [= $g-vacuous [?if [$empty $g-rows]
+    [then ([$cat ("VACUOUS: read no attribute rows out of §2.3 — check G would pass over nothing")])]
+    [else ()]]]
+  [= $g-bad [$flat ($g-vacuous, $g-spec, $g-mod) [?fn ($x) $x]]]
+
+  [= $bad [$flat ($vacuous, $a-bad, $b-bad, $b-bad-kids, $c-bad, $d-bad,
+                 $e-attrs, $e-kids, $e-pending, $f-bad, $g-bad)
+            [?fn ($x) $x]]]
+
+  [?if [> [$count $bad] 0]
+    [then [?let
+      [= $_h [$say [$cat ("flow-vocabulary-gate FAILED — ", $spec-path,
+                          " §2.3 and ", $mod-path, " disagree:")]]]
+      [= $_l [?for [in $b $bad] [yield [$say [$cat ("  ", $b)]]]]]
+      [= $_t [$say [$cat ([$string [$count $bad]],
+                          " finding(s). Fix the MODULE: the spec is the truth ",
+                          "(#832). A word §2.3 admits is refused NAMING its landing ",
+                          "(the W3 performer-axis shape), never by a register row ",
+                          "reciting a rule §2.3 has withdrawn (#1323).")]]]
+      [$env:exit 1]]]
+    [else [?let
+      [= $_ok [$say [$cat ("flow-vocabulary-gate OK — ", [$string [$count $all-toks]],
+                           " §2.3 word(s), ", [$string [$count $impl-toks]], " implemented and the [scope] saying so, ", [$string [$count $impl-attrs]],
+                           " implemented attribute name(s) each in §2.3, ",
+                           [$string [$count $pending-keys]],
+                           " pending key(s), every pending refusal naming its landing; ",
+                           [$string [$count $spec-verbs]], " §3 verb(s) over ",
+                           [$string [$count $status-rows]], " status row(s), ",
+                           [$string [$count $mod-pub]], " registered.")]]]
+      [$env:exit 0]]]]]

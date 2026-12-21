@@ -1,0 +1,12 @@
+# archetypes/features/logistics.cx — the `logistics/…` acts the flow archetypes bind (flow.md §4.29).
+# A STAND-IN for the standard feature set's logistics verbs: the set is authored and
+# published elsewhere (xap_feature_distribution_market.md §9 item 10), so the
+# archetypes are graded here against this act surface — the same names, fields
+# and [compensates]/[idempotent] declarations a tenant's composed grammar
+# carries. Each act answers its record; nothing here reaches a real system.
+
+[?def arrange scope=public impure [effects [write]] [idempotent] [returns element]
+  ($order::string)
+  [arranged order=$order]]
+
+[fn-doc name=arrange scope=public purity=impure [summary """Arrange shipping for a placed order with a carrier."""]]

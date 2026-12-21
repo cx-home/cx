@@ -1,0 +1,1250 @@
+[test-suite name=array ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/array (spec/03-approved/stdlib/array.md;
+#925, RULED: PYE-1).
+
+   The XPath 3.1 §17.3 operation family over CXDM arrays. Positions are
+   1-BASED; out-of-range refuses loudly. Arrays are immutable — every
+   constructor returns a NEW array — and a boxed-sequence item survives
+   every constructor intact. Each program imports the bundled module via
+   [?lib 'cx-stdlib/array'] then calls [$array:fn args].
+#]]
+
+ # ── read ──
+ [case id=array-001-read-family level=core
+  [tags array size get head tail read]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[?let [= $a [10, 20, 30]] ([$array:size $a], [$array:get $a 2], [$array:head $a], [$array:tail $a])]
+#]]
+  [out-text [# (3, 20, 10, [20, 30]) #]]
+ ]
+ [case id=array-002-empty-reads level=core
+  [tags array empty head tail absence 584]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+([$present [$array:head []]], [$array:tail []], [$array:size []], [$array:subarray [] 1 0])
+#]]
+  [out-text [# (false, [], 0, []) #]]
+ ]
+ [case id=array-003-get-out-of-range-refuses level=core
+  [tags array get refusal bounds]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:get [1, 2] 5]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+ [case id=array-004-get-zero-refuses level=core
+  [tags array get refusal bounds 1-based]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:get [1, 2] 0]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ # ── construct ──
+ [case id=array-005-construct-family level=core
+  [tags array append reverse subarray put remove insert-before construct]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[?let [= $a [10, 20, 30, 40]] ([$array:append [1, 2] 3], [$array:reverse [1, 2, 3]], [$array:subarray $a 2 2], [$array:put $a 2 9], [$array:remove $a 2], [$array:insert-before $a 2 15], [$array:insert-before $a 5 99])]
+#]]
+  [out-text [# ([1, 2, 3], [3, 2, 1], [20, 30], [10, 9, 30, 40], [10, 30, 40], [10, 15, 20, 30, 40], [10, 20, 30, 40, 99]) #]]
+ ]
+ [case id=array-006-subarray-clamps level=core
+  [tags array subarray clamp]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:subarray [10, 20, 30] 2 99]
+#]]
+  [out-text [# [20, 30] #]]
+ ]
+ [case id=array-007-flatten-join-sort level=core
+  [tags array flatten join sort construct]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+([$array:flatten [1, [2, [3]], 4]], [$array:join ([1, 2], [3])], [$array:sort [3, 1, 2]])
+#]]
+  [out-text [# ((1, 2, 3, 4), [1, 2, 3], [1, 2, 3]) #]]
+ ]
+ [case id=array-008-boxed-sequence-item-survives level=core
+  [tags array boxed-sequence put identity 587]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[?let [= $a [(1, 2), 3]] ([$array:size $a], [$array:put $a 2 9])]
+#]]
+  [out-text [# (2, [(1, 2), 9]) #]]
+ ]
+
+ # ── traverse ──
+ [case id=array-009-filter-foreach level=core
+  [tags array filter for-each traverse fn]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[?let [= $a [1, 2, 3, 4]] ([$array:filter $a [?fn ($x) [> $x 2]]], [$array:for-each $a [?fn ($x) [* $x 10]]])]
+#]]
+  [out-text [# ([3, 4], [10, 20, 30, 40]) #]]
+ ]
+ [case id=array-010-fold-order level=core
+  [tags array fold-left fold-right traverse order]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+([$array:fold-left [1, 2, 3] 0 [?fn ($acc $x) [- $acc $x]]], [$array:fold-right [1, 2, 3] 0 [?fn ($x $acc) [- $x $acc]]])
+#]]
+  [out-text [# (-6, 2) #]]
+ ]
+ [case id=array-011-filter-nonbool-refuses level=core
+  [tags array filter refusal]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:filter [1, 2] [?fn ($x) [* $x 2]]]
+#]]
+  [out-err [#
+cx-err:CXER0290
+#]]
+ ]
+ [case id=array-012-non-array-refuses level=core
+  [tags array refusal]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:size {a: 1}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ # ── fn-doc examples (guide-check backing, verbatim) ──
+ [case id=array-101-doc-size level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:size [10, 20, 30]]
+#]]
+  [out-text [# 3 #]]
+ ]
+ [case id=array-102-doc-get level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:get [10, 20, 30] 2]
+#]]
+  [out-text [# 20 #]]
+ ]
+ [case id=array-103-doc-head level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:head [10, 20]]
+#]]
+  [out-text [# 10 #]]
+ ]
+ [case id=array-104-doc-tail level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:tail [10, 20, 30]]
+#]]
+  [out-text [# [20, 30] #]]
+ ]
+ [case id=array-105-doc-append level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:append [1, 2] 3]
+#]]
+  [out-text [# [1, 2, 3] #]]
+ ]
+ [case id=array-106-doc-reverse level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:reverse [1, 2, 3]]
+#]]
+  [out-text [# [3, 2, 1] #]]
+ ]
+ [case id=array-107-doc-subarray level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:subarray [10, 20, 30, 40] 2 2]
+#]]
+  [out-text [# [20, 30] #]]
+ ]
+ [case id=array-108-doc-put level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:put [1, 2, 3] 2 9]
+#]]
+  [out-text [# [1, 9, 3] #]]
+ ]
+ [case id=array-109-doc-remove level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:remove [1, 2, 3] 2]
+#]]
+  [out-text [# [1, 3] #]]
+ ]
+ [case id=array-110-doc-insert-before level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:insert-before [1, 3] 2 2]
+#]]
+  [out-text [# [1, 2, 3] #]]
+ ]
+ [case id=array-111-doc-flatten level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:flatten [1, [2, [3]], 4]]
+#]]
+  [out-text [# (1, 2, 3, 4) #]]
+ ]
+ [case id=array-112-doc-join level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:join ([1, 2], [3])]
+#]]
+  [out-text [# [1, 2, 3] #]]
+ ]
+ [case id=array-113-doc-sort level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:sort [3, 1, 2]]
+#]]
+  [out-text [# [1, 2, 3] #]]
+ ]
+ [; #1144 W4: the one-parameter doc rows carry the OPERATOR VALUE, which is
+    what the reader should reach for — no adapter lambda stands between the
+    operator and the callable slot (code.md, callable values). The
+    fold rows below keep their [?fn] deliberately: their summaries teach
+    PARAMETER ORDER ((accumulator, item) vs (item, accumulator)), and
+    `[- _ _]` hides exactly that. Row array-009 keeps the [?fn] spelling at
+    the same sites so both callable kinds stay pinned. ]
+ [case id=array-114-doc-filter level=core
+  [tags array fn-doc example operator-value fe-1]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:filter [1, 2, 3, 4] [> _ 2]]
+#]]
+  [out-text [# [3, 4] #]]
+ ]
+ [case id=array-115-doc-for-each level=core
+  [tags array fn-doc example operator-value fe-1]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:for-each [1, 2, 3] [* _ 10]]
+#]]
+  [out-text [# [10, 20, 30] #]]
+ ]
+ [case id=array-116-doc-fold-left level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:fold-left [1, 2, 3] 0 [?fn ($acc $x) [+ $acc $x]]]
+#]]
+  [out-text [# 6 #]]
+ ]
+ [case id=array-117-doc-fold-right level=core
+  [tags array fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:fold-right [1, 2, 3] 0 [?fn ($x $acc) [- $x $acc]]]
+#]]
+  [out-text [# 2 #]]
+ ]
+
+ [; #1145: the module's own signatures are now CHECKABLE. `filter` declares
+    `($a::array $fn::function)` — both annotations landed truthfully (the
+    `::function` half in #1142 rider 4), and --strict still refused the call
+    at the FIRST parameter, because the `array` kind arm tested only the
+    data-layer ArrayNode while a program `[1, 2, 3]` is the `__cx_arr__`
+    marker element. So the one thing the annotations existed for — checking
+    the higher-order code this campaign promotes — was the one thing that
+    could not be done. This case is that combination under --strict; it was
+    red before the kind arms took the marker duality. ]
+
+ [case id=array-118-strict-checks-the-hof-signature level=core
+  [tags array filter strict-mode type-annotation function-kind array-kind issue-1145 issue-1142]
+  [title under --strict `filter`'s `::array` + `::function` signature admits the ordinary call]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:filter [1, 2, 3] [?fn ($v) [> $v 1]]]
+#]]
+  [out-text [# [2, 3] #]]
+ ]
+
+ [case id=array-119-strict-hof-signature-still-refuses-a-non-array level=core
+  [tags array filter strict-mode type-annotation array-kind refusal issue-1145]
+  [title …and still refuses a first argument that is not an array — the signature checks, it does not wave through]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:filter {a: 1} [?fn ($v) [> $v 1]]]
+#]]
+  [out-err [#
+cx-err:CXER0206
+#]]
+ ]
+
+ # ── the operand-kind refusal over a SEQUENCE (#1528, RULED: TRAP-1) ──
+ # A sequence is not an array (cxdm §2.5), and it is the kind every
+ # comprehension, [?to-sequence …] and tuple literal answers — so
+ # `[$array:size (1, 2, 3)]` is the shape a reader writes first. The
+ # refusal was already typed (CXER0100) but said only what the operand is
+ # NOT, which reads as "arrays are broken" rather than "you wrote the
+ # other kind". These pin BOTH halves of the ruled message: the code, and
+ # the sequence spelling to use. The [?match] scrutinee slot is the §9.2
+ # propagation boundary, so the err is inspected here rather than
+ # propagated (code.md §8.2).
+
+ [case id=array-120-size-over-a-sequence-names-count level=core
+  [tags array size sequence operand-kind refusal CXER0100 issue-1528]
+  [title a sequence operand refuses with the code AND names the sequence verb]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[?match [$array:size (1, 2, 3)]
+  [case [err$e] ($e@code, [$contains $e@message '[$count'], [$contains $e@message '(1, 2, 3)'])]
+  [else :no-err]]
+#]]
+  [out-text [# ('cx-err:CXER0100', true, true) #]]
+ ]
+
+ [case id=array-121-get-over-a-comprehension-names-nth level=core
+  [tags array get sequence comprehension operand-kind refusal CXER0100 issue-1528]
+  [title the comprehension result is a sequence too — same refusal, naming [$nth]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[?match [$array:get [?for [in $x (1, 2, 3)] [yield $x]] 2]
+  [case [err$e] ($e@code, [$contains $e@message '[$nth'])]
+  [else :no-err]]
+#]]
+  [out-text [# ('cx-err:CXER0100', true) #]]
+ ]
+
+ [case id=array-122-subarray-over-a-sequence-names-take-drop level=core
+  [tags array subarray sequence operand-kind refusal CXER0100 issue-1528]
+  [title the slice verb names the take/drop directives]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[?match [$array:subarray (1, 2, 3) 1 2]
+  [case [err$e] ($e@code, [$contains $e@message '[?take'], [$contains $e@message '[?drop'])]
+  [else :no-err]]
+#]]
+  [out-text [# ('cx-err:CXER0100', true, true) #]]
+ ]
+
+ [case id=array-123-a-map-operand-keeps-the-plain-refusal level=core
+  [tags array size operand-kind refusal CXER0100 control issue-1528]
+  [title the sequence half is added only for a SEQUENCE — a map operand's refusal is unchanged]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[?match [$array:size {a: 1}]
+  [case [err$e] ($e@code, [$contains $e@message 'SEQUENCE'])]
+  [else :no-err]]
+#]]
+  [out-text [# ('cx-err:CXER0100', false) #]]
+ ]
+
+ # ── SPECINV-1: §2's refusal on the three remaining index-taking verbs ──
+ [case id=array-124-put-out-of-range-refuses level=core
+  [tags array put refusal bounds specinv]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:put [1, 2] 3 9]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+ [case id=array-125-remove-out-of-range-refuses level=core
+  [tags array remove refusal bounds specinv]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:remove [1, 2] 3]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+ [case id=array-126-insert-before-past-append-position-refuses level=core
+  [tags array insert-before refusal bounds specinv]
+  # insert-before admits size + 1 (the append position); size + 2 is out of range.
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:insert-before [1, 2] 4 9]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+ [case id=array-127-gap-174-join-an-array-of-arrays level=core
+  [tags array join refusal 1812]
+  [title "'cx-private#1812 gap-174: array:join given an ARRAY of arrays concatenates them (array.md: a sequence or array of arrays), never answers its argument unchanged'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $r [?else [$array:join [[1, 2], [3]]] 'refused']] ([!= $r [[1, 2], [3]]], $r, [$array:join ([1, 2], [3])])]
+#]]
+  [out-text [#
+(true, [1, 2, 3], [1, 2, 3])
+#]]
+ ]
+ [case id=array-128-gap-174-join-a-mixed-array-refuses level=core
+  [tags array join refusal 1812]
+  [title "'cx-private#1812 gap-174: array:join given an array holding arrays and non-arrays refuses (every item must be an array)'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[$array:join [[1, 2], 3]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+ [case id=array-127-join-propagates-an-err-member level=core
+  [tags array join errors propagation issue-1809]
+  [title [#gap-124 (cx-private#1809 §24): an err member of array:join's sequence is the answer, with its own code — not "every item must be an array"#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:join ([1], [err code=e message=bad])]
+#]]
+  [out-err [#
+message=bad
+#]]
+ ]
+
+ # ── cx-private#1809 sections 31, 32, 34, 42 (RULED: GAPS-1) ──
+ [case id=array-combinations-001-the-k-element-combinations level=core
+  [tags array combinations GAPS-1 issue-1809 gap-131]
+  [title gap-131 (#1809): the k-element combinations of an array, in order]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[$array:combinations [1, 2, 3] 2]
+#]]
+  [out-text [#
+[[1, 2], [1, 3], [2, 3]]
+#]]
+ ]
+
+ [case id=array-combinations-002-k-zero-and-k-past-the-size level=core
+  [tags array combinations boundary GAPS-1 issue-1809 gap-131]
+  [title gap-131 (#1809): k = 0 is the one empty combination; k past the size is none]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+([$array:combinations [1, 2] 0], [$array:combinations [1, 2] 3], [$array:size [$array:combinations [1, 2, 3, 4, 5] 3]])
+#]]
+  [out-text [#
+([[]], [], 10)
+#]]
+ ]
+
+ [case id=array-combinations-003-a-negative-k-refuses level=core
+  [tags array combinations refusal GAPS-1 issue-1809 gap-131]
+  [title gap-131 (#1809): a negative k refuses]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[$array:combinations [1, 2] -1]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=array-permutations-001-every-ordering level=core
+  [tags array permutations GAPS-1 issue-1809 gap-132]
+  [title gap-132 (#1809): every ordering of an array, in lexicographic order of positions]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[$array:permutations [1, 2, 3]]
+#]]
+  [out-text [#
+[[1, 2, 3], [1, 3, 2], [2, 1, 3], [2, 3, 1], [3, 1, 2], [3, 2, 1]]
+#]]
+ ]
+
+ [case id=array-permutations-002-the-k-permutation-form level=core
+  [tags array permutations k GAPS-1 issue-1809 gap-132]
+  [title gap-132 (#1809): the k-permutations — every ordering of k of the items]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+([$array:k-permutations [1, 2, 3] 2], [$array:permutations []], [$array:k-permutations [1, 2] 3])
+#]]
+  [out-text [#
+([[1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2]], [[]], [])
+#]]
+ ]
+
+ [case id=array-windows-001-the-overlapping-runs-of-k-items level=core
+  [tags array windows sliding GAPS-1 issue-1809 gap-134]
+  [title gap-134 (#1809): the overlapping runs of k adjacent items]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[$array:windows [1, 2, 3, 4] 2]
+#]]
+  [out-text [#
+[[1, 2], [2, 3], [3, 4]]
+#]]
+ ]
+
+ [case id=array-windows-002-k-the-size-and-k-past-it level=core
+  [tags array windows boundary GAPS-1 issue-1809 gap-134]
+  [title gap-134 (#1809): k equal to the size is one window; k past the size is none]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+([$array:windows [1, 2, 3] 3], [$array:windows [1, 2] 3])
+#]]
+  [out-text [#
+([[1, 2, 3]], [])
+#]]
+ ]
+
+ [case id=array-windows-003-k-zero-refuses level=core
+  [tags array windows refusal GAPS-1 issue-1809 gap-134]
+  [title gap-134 (#1809): a window of zero items refuses]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[$array:windows [1, 2] 0]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=array-partition-by-001-the-runs-of-consecutive-equal-items level=core
+  [tags array runs partition-by GAPS-1 issue-1809 gap-142]
+  [title gap-142 (#1809): the runs of consecutive items with an equal key — a separated run stays its own]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[$array:partition-by ['a', 'a', 'b', 'a'] [?fn ($c) $c]]
+#]]
+  [out-text [#
+[['a', 'a'], ['b'], ['a']]
+#]]
+ ]
+
+ [case id=array-partition-by-002-a-key-function-and-the-empty-array level=core
+  [tags array runs partition-by key empty GAPS-1 issue-1809 gap-142]
+  [title gap-142 (#1809): the key function decides the runs; the empty array has no runs]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+([$array:partition-by [1, 3, 2, 4, 5] [?fn ($n) [% $n 2]]], [$array:partition-by [] [?fn ($n) $n]])
+#]]
+  [out-text [#
+([[1, 3], [2, 4], [5]], [])
+#]]
+ ]
+
+ # ── union (GAPS-1): array:sort's options map is closed, as [$sort]'s is ──
+ [case id=array-sort-options-closed-gaps level=core gate=enforced
+  [tags array sort options unknown-key CXER0100 issue-1809 issue-1812 gap-108 gap-172]
+  [title [#gap-108 with gap-172: array:sort takes order: (and dir:, its older spelling) and refuses any other key by name#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+([$array:sort [3, 1, 2] {order: :desc}],
+ [?match [$array:sort [3, 1, 2] {order: :desc, nonsense: 1}]
+   [case [err$e] ($e@code, [$contains $e@message 'nonsense'], [$contains $e@message 'order:'])]
+   [else :no-err]])
+#]]
+  [out-text [#
+([3, 2, 1], ('cx-err:CXER0100', true, true))
+#]]
+ ]
+
+ [case id=array-doc-combinations-gaps level=core
+  [tags array fn-doc example GAPS-1 issue-1809 gap-131]
+  [title [#gap-131 (cx-private#1809): the fn-doc example in stdlib/array.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:combinations [1, 2, 3] 2]
+#]]
+  [out-text [#
+[[1, 2], [1, 3], [2, 3]]
+#]]
+ ]
+
+ [case id=array-doc-permutations-gaps level=core
+  [tags array fn-doc example GAPS-1 issue-1809 gap-132]
+  [title [#gap-132 (cx-private#1809): the fn-doc example in stdlib/array.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:permutations [1, 2]]
+#]]
+  [out-text [#
+[[1, 2], [2, 1]]
+#]]
+ ]
+
+ [case id=array-doc-k-permutations-gaps level=core
+  [tags array fn-doc example GAPS-1 issue-1809 gap-132]
+  [title [#gap-132 (cx-private#1809): the fn-doc example in stdlib/array.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:k-permutations [1, 2, 3] 2]
+#]]
+  [out-text [#
+[[1, 2], [1, 3], [2, 1], [2, 3], [3, 1], [3, 2]]
+#]]
+ ]
+
+ [case id=array-doc-windows-gaps level=core
+  [tags array fn-doc example GAPS-1 issue-1809 gap-134]
+  [title [#gap-134 (cx-private#1809): the fn-doc example in stdlib/array.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:windows [1, 2, 3, 4] 2]
+#]]
+  [out-text [#
+[[1, 2], [2, 3], [3, 4]]
+#]]
+ ]
+
+ # ── cx-private#1818 section 41 (RULED: GAPS-1) — cx-home/cx-examples#198 ──
+ [case id=array-bisect-left-gaps level=core
+  [tags array bisect binary search GAPS-1 issue-1818 gap-260]
+  [title [#gap-260 (cx-private#1818 section 41) — array:bisect-left answers the insertion position#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[$array:bisect-left [1, 3, 5] 4]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=array-bisect-left-right-and-key-gaps level=core
+  [tags array bisect bisect-right key ties GAPS-1 issue-1818 gap-260]
+  [title [#gap-260 (cx-private#1818 section 41) — bisect-left is the first position holding x or more and bisect-right the first holding more than x (1-based insertion positions, size + 1 past the end); a key reads each item, never x; members with no order refuse#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+([$array:bisect-left [1, 2, 2, 2, 5] 2], [$array:bisect-right [1, 2, 2, 2, 5] 2], [$array:bisect-left [1, 3] 9], [$array:bisect-left [] 1], [$array:bisect-right ['a', 'c'] 'b'], [$array:bisect-left [{k: 1}, {k: 4}, {k: 9}] 5 {key: [?fn ($m) $m.k]}], [?else [$array:bisect-left [1, 2] 'x'] :refused])
+#]]
+  [out-text [#
+(2, 5, 3, 1, 2, 3, :refused)
+#]]
+ ]
+
+ [case id=array-doc-bisect-left-gaps level=core
+  [tags array fn-doc example GAPS-1 issue-1818 gap-260]
+  [title [#gap-260 (cx-private#1818) — the fn-doc example in stdlib/array.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:bisect-left [1, 3, 5] 4]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=array-doc-bisect-right-gaps level=core
+  [tags array fn-doc example GAPS-1 issue-1818 gap-260]
+  [title [#gap-260 (cx-private#1818) — the fn-doc example in stdlib/array.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:bisect-right [1, 2, 2, 5] 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+
+ [case id=array-doc-partition-by-gaps level=core
+  [tags array fn-doc example GAPS-1 issue-1809 gap-142]
+  [title [#gap-142 (cx-private#1809): the fn-doc example in stdlib/array.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:partition-by ['a', 'a', 'b', 'a'] [?fn ($c) $c]]
+#]]
+  [out-text [#
+[['a', 'a'], ['b'], ['a']]
+#]]
+ ]
+
+ # ── cx-private#1813 §5 (RULED: GAPS-1): a stack — last and pop ──
+ [case id=array-129-last-and-pop level=core
+  [tags array last pop stack gaps-1 issue-1813]
+  [title [#letter #1813 §5 (gap-036-array-last-pop): array:last reads the top of a stack and array:pop drops it#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+([$array:last [1, 2, 3]], [$array:pop [1, 2, 3]])
+#]]
+  [out-text [#
+(3, [1, 2])
+#]]
+ ]
+
+ [case id=array-130-last-and-pop-empty-and-boxed level=core
+  [tags array last pop empty absence boxed gaps-1 issue-1813]
+  [title [#letter #1813 §5: last of the empty array is absence and pop of it is [] — as head and tail answer — pop of a one-item array is [], and an array item survives both#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+([$present [$array:last []]], [$array:pop []], [$array:pop [7]], [$array:last [9, [1, 2]]], [$array:pop [[1, 2], 9]])
+#]]
+  [out-text [#
+(false, [], [], [1, 2], [[1, 2]])
+#]]
+ ]
+
+ [case id=array-131-last-of-a-sequence-refuses level=core
+  [tags array last refusal sequence gaps-1 issue-1813]
+  [title [#letter #1813 §5: last and pop take an array; a sequence refuses CXER0100 as every array verb's operand does#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[$array:last (1, 2, 3)]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=array-doc-last-gaps level=core
+  [tags array fn-doc example gaps-1 issue-1813]
+  [title [#letter #1813 §5: the last fn-doc example in stdlib/array.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:last [10, 20, 30]]
+#]]
+  [out-text [#
+30
+#]]
+ ]
+
+ [case id=array-doc-pop-gaps level=core
+  [tags array fn-doc example gaps-1 issue-1813]
+  [title [#letter #1813 §5: the pop fn-doc example in stdlib/array.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:pop [10, 20, 30]]
+#]]
+  [out-text [#
+[10, 20]
+#]]
+ ]
+
+ # ── cx-private#1820 section 1 (RULED: GAPS-2) ──
+ # the reference step is the same evaluation path as the measured step (a module verb's partial application), by the owner's decision of 2026-10-20 (cx-private#1994): a fold of + compiles, the append partial does not
+ [case id=array-append-gap266-amortized-growth level=core grant='clock'
+  [tags array append performance GAPS-2 issue-1820 gap-266]
+  [title [#gap-266 (#1820): 20,000 appends cost at most 10x a 20,000-step fold of the same call shape ([$math:pow _ _] in place of the append) (pin: about 100x)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?lib 'cx-stdlib/math' as=math]
+[?let [= $t0 [$prof:now-cpu-ns]]
+      [= $a [?reduce [$range 1 20000] [using [$array:append _ _]] [init []]]]
+      [= $t1 [$prof:now-cpu-ns]]
+      [= $s [?reduce [$range 1 20000] [using [$math:pow _ _]] [init 1]]]
+      [= $t2 [$prof:now-cpu-ns]]
+  ([$count $a], [<= [- $t1 $t0] [* 10 [- $t2 $t1]]])]
+#]]
+  [out-text [#
+(20000, true)
+#]]
+ ]
+ [case id=array-put-persistent-20k level=core grant='clock'
+  [tags array put performance persistent-vector issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44 / cx-private#1836 (a) (cxdm.md §2.5a): 20,000 puts into a 20,000-item array cost at most 20x a step of the same closure shape (the reference fold runs 100,000 steps, so a loaded box's jitter cannot decide the verdict: cx-core-data#60) (an add in place of the put) — put is O(log32 n), the path to the leaf copied, never the array#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $base [?reduce [$range 1 20000] [using [$array:append _ _]] [init []]]]
+      [= $t0 [$prof:now-cpu-ns]]
+      [= $a [?reduce [$range 1 20000] [using [?fn ($acc $i) [$array:put $acc $i [* $i 2]]]] [init $base]]]
+      [= $t1 [$prof:now-cpu-ns]]
+      [= $s [?reduce [$range 1 100000] [using [?fn ($acc $i) [+ $acc [$count ($i, 'x')]]]] [init 0]]]
+      [= $t2 [$prof:now-cpu-ns]]
+  ([$array:size $a], [$array:get $a 20000], [$array:get $base 20000], [<= [- $t1 $t0] [* 4 [- $t2 $t1]]])]
+#]]
+  [out-text [#
+(20000, 40000, 20000, true)
+#]]
+ ]
+ [case id=array-put-persistent-200k level=core grant='clock'
+  [tags array put performance persistent-vector issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44 / cx-private#1836 (a) (cxdm.md §2.5a): 200,000 puts into a 200,000-item array cost at most 10x a 200,000-step fold of the same closure shape (an add in place of the put) — put is O(log32 n), the path to the leaf copied, never the array#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $base [?reduce [$range 1 200000] [using [$array:append _ _]] [init []]]]
+      [= $t0 [$prof:now-cpu-ns]]
+      [= $a [?reduce [$range 1 200000] [using [?fn ($acc $i) [$array:put $acc $i [* $i 2]]]] [init $base]]]
+      [= $t1 [$prof:now-cpu-ns]]
+      [= $s [?reduce [$range 1 200000] [using [?fn ($acc $i) [+ $acc [$count ($i, 'x')]]]] [init 0]]]
+      [= $t2 [$prof:now-cpu-ns]]
+  ([$array:size $a], [$array:get $a 200000], [$array:get $base 200000], [<= [- $t1 $t0] [* 10 [- $t2 $t1]]])]
+#]]
+  [out-text [#
+(200000, 400000, 200000, true)
+#]]
+ ]
+ # the reference step is the same evaluation path as the measured step (a module verb's partial application), by the owner's decision of 2026-10-20 (cx-private#1994): a fold of + compiles, the append partial does not
+ [case id=array-append-persistent-200k level=core grant='clock'
+  [tags array append performance persistent-vector issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44 / cx-private#1836 (a) (cxdm.md §2.5a): 200,000 appends cost at most 10x a 200,000-step fold of the same call shape ([$math:pow _ _] in place of the append) — append is amortized O(1)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?lib 'cx-stdlib/math' as=math]
+[?let [= $t0 [$prof:now-cpu-ns]]
+      [= $a [?reduce [$range 1 200000] [using [$array:append _ _]] [init []]]]
+      [= $t1 [$prof:now-cpu-ns]]
+      [= $s [?reduce [$range 1 200000] [using [$math:pow _ _]] [init 1]]]
+      [= $t2 [$prof:now-cpu-ns]]
+  ([$array:size $a], [$array:get $a 200000], [<= [- $t1 $t0] [* 10 [- $t2 $t1]]])]
+#]]
+  [out-text [#
+(200000, 200000, true)
+#]]
+ ]
+ [case id=array-put-persistent-shares-and-keeps level=core
+  [tags array put persistent-vector issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44: a put into a 100-item array answers a new array and leaves the operand as it was; two puts into one operand answer two arrays; the result reads, compares and serializes as a flat array does#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $a [?reduce [$range 1 100] [using [$array:append _ _]] [init []]]]
+      [= $b [$array:put $a 40 'x']]
+      [= $c [$array:put $a 40 'y']]
+      [= $d [$array:put [$array:put $b 100 'z'] 1 0]]
+  ([$array:get $a 40], [$array:get $b 40], [$array:get $c 40], [$array:size $d],
+   [$array:get $d 1], [$array:get $d 40], [$array:get $d 100], [$array:get $b 100],
+   [= $b [$array:put $a 40 'x']], [= $b $c], [$array:size [$array:filter $d [?fn ($x) [= $x 'x']]]],
+   [$array:subarray $d 38 4])]
+#]]
+  [out-text [#
+(40, x, y, 100, 0, x, z, 100, true, false, 1, [38, 39, 'x', 41])
+#]]
+ ]
+ [case id=array-join-persistent-20k level=core grant='clock'
+  [tags array performance persistent-vector rrb issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44 / cx-private#1836 (a) (cxdm.md §2.5a): 20,000 joins of a two-item array onto a growing array cost O(log32 n) each — at most 20x a step of the same closure shape (the reference fold runs 100,000 steps, so a loaded box's jitter cannot decide the verdict: cx-core-data#60)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $b [$array:put [?reduce [$range 1 40] [using [$array:append _ _]] [init []]] 1 1]]
+      [= $t0 [$prof:now-cpu-ns]]
+      [= $a [?reduce [$range 1 20000] [using [?fn ($acc $i) [$array:join ($acc, [$i, $i])]]] [init $b]]]
+      [= $t1 [$prof:now-cpu-ns]]
+      [= $s [?reduce [$range 1 100000] [using [?fn ($acc $i) [+ $acc [$count ($i, 'x')]]]] [init 0]]]
+      [= $t2 [$prof:now-cpu-ns]]
+  ([$array:size $a], [$array:get $a [$array:size $a]], [$array:get $a 41], [<= [- $t1 $t0] [* 4 [- $t2 $t1]]])]
+#]]
+  [out-text [#
+(40040, 20000, 1, true)
+#]]
+ ]
+ [case id=array-tail-persistent-20k level=core grant='clock'
+  [tags array performance persistent-vector rrb issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44 / cx-private#1836 (a) (cxdm.md §2.5a): 20,000 tails of a 40,000-item array cost O(log32 n) each — at most 20x a step of the same closure shape (the reference fold runs 100,000 steps, so a loaded box's jitter cannot decide the verdict: cx-core-data#60)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $b [?reduce [$range 1 40000] [using [$array:append _ _]] [init []]]]
+      [= $t0 [$prof:now-cpu-ns]]
+      [= $a [?reduce [$range 1 20000] [using [?fn ($acc $i) [$array:tail $acc]]] [init $b]]]
+      [= $t1 [$prof:now-cpu-ns]]
+      [= $s [?reduce [$range 1 100000] [using [?fn ($acc $i) [+ $acc [$count ($i, 'x')]]]] [init 0]]]
+      [= $t2 [$prof:now-cpu-ns]]
+  ([$array:size $a], [$array:get $a 1], [$array:last $a], [<= [- $t1 $t0] [* 4 [- $t2 $t1]]])]
+#]]
+  [out-text [#
+(20000, 20001, 40000, true)
+#]]
+ ]
+ [case id=array-pop-append-persistent-20k level=core grant='clock'
+  [tags array performance persistent-vector rrb issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44 / cx-private#1836 (a) (cxdm.md §2.5a): a stack that pops every third step and appends otherwise, 20,000 steps, costs O(log32 n) a step — at most 20x a step of the same closure shape (the reference fold runs 100,000 steps, so a loaded box's jitter cannot decide the verdict: cx-core-data#60)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $b [?reduce [$range 1 40] [using [$array:append _ _]] [init []]]]
+      [= $t0 [$prof:now-cpu-ns]]
+      [= $a [?reduce [$range 1 20000] [using [?fn ($acc $i) [?if [= [% $i 3] 0] [then [$array:pop $acc]] [else [$array:append $acc $i]]]]] [init $b]]]
+      [= $t1 [$prof:now-cpu-ns]]
+      [= $s [?reduce [$range 1 100000] [using [?fn ($acc $i) [+ $acc [$count ($i, 'x')]]]] [init 0]]]
+      [= $t2 [$prof:now-cpu-ns]]
+  ([$array:size $a], [<= [- $t1 $t0] [* 4 [- $t2 $t1]]])]
+#]]
+  [out-text [#
+(6708, true)
+#]]
+ ]
+ [case id=array-join-persistent-200k level=core grant='clock'
+  [tags array performance persistent-vector rrb issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44 / cx-private#1836 (a) (cxdm.md §2.5a): 200,000 joins of a two-item array onto a growing array cost O(log32 n) each — at most 30x a 200,000-step fold of the same closure shape (about 4.3x on a quiet box; a copying join is some 10,000x)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[; each phase is timed three times and the least CPU time taken: a collection cycle or a
+   descheduling charged to one run must not decide the bound (1 of 3 isolated runs failed at
+   load 40 before, every stream's gate paying for it); the bound is 30x like array-tail's: the
+   join phase allocates and its collections run on this thread's clock, so a loaded box inflates
+   it more than the step phase (4.3x quiet, over 10x in a landing gate at load 90 twice) ]
+[?def joins impure ($b) [?let [= $t0 [$prof:now-cpu-ns]]
+                       [= $a [?reduce [$range 1 200000] [using [?fn ($acc $i) [$array:join ($acc, [$i, $i])]]] [init $b]]]
+                       [= $t1 [$prof:now-cpu-ns]]
+                   ($a, [- $t1 $t0])]]
+[?def steps impure () [?let [= $t0 [$prof:now-cpu-ns]]
+                     [= $s [?reduce [$range 1 200000] [using [?fn ($acc $i) [+ $acc [$count ($i, 'x')]]]] [init 0]]]
+                     [= $t1 [$prof:now-cpu-ns]]
+                 [- $t1 $t0]]]
+[?let [= $b [$array:put [?reduce [$range 1 40] [using [$array:append _ _]] [init []]] 1 1]]
+      [= $j1 [$joins $b]] [= $j2 [$joins $b]] [= $j3 [$joins $b]]
+      [= $a [$first $j1]]
+      [= $dj [$min ([$nth $j1 2], [$nth $j2 2], [$nth $j3 2])]]
+      [= $ds [$min ([$steps], [$steps], [$steps])]]
+  ([$array:size $a], [$array:get $a [$array:size $a]], [$array:get $a 41], [<= $dj [* 30 $ds]])]
+#]]
+  [out-text [#
+(400040, 200000, 1, true)
+#]]
+ ]
+ [case id=array-tail-persistent-200k level=core grant='clock'
+  [tags array performance persistent-vector rrb issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44 / cx-private#1836 (a) (cxdm.md §2.5a): 200,000 tails of a 400,000-item array cost O(log32 n) each — at most 30x a 200,000-step fold of the same closure shape (a copying tail is some 10,000x; the drop's spine rebuild is about 9x on the CPU clock, cx-core-data#67)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $b [?reduce [$range 1 400000] [using [$array:append _ _]] [init []]]]
+      [= $t0 [$prof:now-cpu-ns]]
+      [= $a [?reduce [$range 1 200000] [using [?fn ($acc $i) [$array:tail $acc]]] [init $b]]]
+      [= $t1 [$prof:now-cpu-ns]]
+      [= $s [?reduce [$range 1 200000] [using [?fn ($acc $i) [+ $acc [$count ($i, 'x')]]]] [init 0]]]
+      [= $t2 [$prof:now-cpu-ns]]
+  ([$array:size $a], [$array:get $a 1], [$array:last $a], [<= [- $t1 $t0] [* 30 [- $t2 $t1]]])]
+#]]
+  [out-text [#
+(200000, 200001, 400000, true)
+#]]
+ ]
+ [case id=array-pop-append-persistent-200k level=core grant='clock'
+  [tags array performance persistent-vector rrb issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44 / cx-private#1836 (a) (cxdm.md §2.5a): a stack that pops every third step and appends otherwise, 200,000 steps, costs O(log32 n) a step — at most 10x a 200,000-step fold of the same closure shape#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $b [?reduce [$range 1 40] [using [$array:append _ _]] [init []]]]
+      [= $t0 [$prof:now-cpu-ns]]
+      [= $a [?reduce [$range 1 200000] [using [?fn ($acc $i) [?if [= [% $i 3] 0] [then [$array:pop $acc]] [else [$array:append $acc $i]]]]] [init $b]]]
+      [= $t1 [$prof:now-cpu-ns]]
+      [= $s [?reduce [$range 1 200000] [using [?fn ($acc $i) [+ $acc [$count ($i, 'x')]]]] [init 0]]]
+      [= $t2 [$prof:now-cpu-ns]]
+  ([$array:size $a], [<= [- $t1 $t0] [* 10 [- $t2 $t1]]])]
+#]]
+  [out-text [#
+(66708, true)
+#]]
+ ]
+ [case id=array-rrb-operations-agree-with-flat level=core
+  [tags array persistent-vector rrb issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44: tail, pop, subarray, remove, insert-before and join answer on a vector-backed array what they answer on a flat one, and leave the operand as it was#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $f [?reduce [$range 1 100] [using [$array:append _ _]] [init []]]]
+      [= $v [$array:put $f 1 1]]
+      [= $j [$array:join ($v, $v, [7])]]
+  ([= [$array:tail $v] [$array:tail $f]], [= [$array:pop $v] [$array:pop $f]],
+   [= [$array:subarray $v 30 40] [$array:subarray $f 30 40]], [$array:subarray $v 95 10],
+   [= [$array:remove $v 50] [$array:remove $f 50]], [$array:size [$array:remove $v 50]],
+   [= [$array:insert-before $v 33 'x'] [$array:insert-before $f 33 'x']], [$array:get [$array:insert-before $v 33 'x'] 33],
+   [$array:size $j], [$array:get $j 101], [$array:get $j 201], [= $v $f], [$array:size $v])]
+#]]
+  [out-text [#
+(true, true, true, [95, 96, 97, 98, 99, 100], true, 99, true, x, 201, 1, 7, true, 100)
+#]]
+ ]
+ [case id=array-transient-fold-spares-the-seed level=core
+  [tags array put append persistent-vector transient fold issue-cx-core-data-44 issue-1836]
+  [title [#cx-core-data#44 slice 3: a fold whose step hands its accumulator, once, to a tail array:put / array:append updates it in place under the fold's token — the seed, a value shared with it, and the answer read as persistent values; a step that reads the accumulator twice keeps the persistent path and answers the same#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $seed [?reduce [$range 1 100] [using [$array:append _ _]] [init []]]]
+      [= $twin [$array:put $seed 1 'one']]
+      [= $a [?reduce [$range 1 100] [using [?fn ($acc $i) [$array:put $acc $i [* $i 10]]]] [init $seed]]]
+      [= $b [?reduce [$range 1 50] [using [?fn ($acc $i) [$array:append $acc $i]]] [init $a]]]
+      [= $c [?reduce [$range 1 100] [using [?fn ($acc $i) [$array:put $acc $i [$array:size $acc]]]] [init $seed]]]
+      [= $d [$array:put $a 1 0]]
+  ([$array:get $seed 1], [$array:get $seed 100], [$array:get $twin 1], [$array:get $twin 2],
+   [$array:get $a 1], [$array:get $a 100], [$array:size $b], [$array:get $b 150], [$array:get $a 100],
+   [$array:get $c 50], [$array:get $d 1], [$array:get $a 1], [= $a [$array:put $a 1 10]])]
+#]]
+  [out-text [#
+(1, 100, one, 2, 10, 1000, 150, 50, 1000, 100, 0, 10, true)
+#]]
+ ]
+ [case id=array-zip-001 level=core
+  [tags array zip pairs 1534]
+  [title [#cx-private#1534: zip pairs two arrays of equal size in order, as an array of 2-item arrays; two empty arrays answer the empty array#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+([$array:zip ['alpha', 'beta', 'gamma'] [7, 42, 13]], [$array:zip [] []])
+#]]
+  [out-text [#
+([['alpha', 7], ['beta', 42], ['gamma', 13]], [])
+#]]
+ ]
+
+ [case id=array-zip-002 level=core
+  [tags array zip mismatch refusal CXER0100 1534]
+  [title [#cx-private#1534: arrays of different sizes refuse, naming both sizes — never a silent truncation#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[?match [$array:zip [1, 2, 3] ['a', 'b']] [case [err @code=$c @message=$m] ($c, [$contains $m '3 and 2'])] [else :zipped]]
+#]]
+  [out-text [#
+('cx-err:CXER0100', true)
+#]]
+ ]
+ [case id=array-doc-zip-example level=core
+  [tags array zip fn-doc-example guide-check]
+  [title [#the fn-doc example of array:zip, verbatim — guide-check backs every stdlib/array.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array']
+[$array:zip ['alpha', 'beta', 'gamma'] [7, 42, 13]]
+#]]
+  [out-text [#
+[['alpha', 7], ['beta', 42], ['gamma', 13]]
+#]]
+ ]
+ [case id=array-windows-share-and-keep level=core
+  [tags array windows issue-1836]
+  [title [#cx-private#1836: each of [$array:windows]'s windows is a view of the operand's items, never a copy — appending to one, putting into another and folding appends onto a third answer new arrays and leave every window and the operand as they were#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $a [1, 2, 3, 4, 5]]
+      [= $ws [$array:windows $a 3]]
+      [= $w1 [$array:get $ws 1]]
+      [= $x [$array:append $w1 99]]
+      [= $y [$array:put [$array:get $ws 2] 1 'p']]
+      [= $z [?reduce [$range 1 40] [using [?fn ($acc $i) [$array:append $acc $i]]] [init [$array:get $ws 3]]]]
+  ($x, $y, [$array:size $z], $ws, $a)]
+#]]
+  [out-text [#
+([1, 2, 3, 99], ['p', 3, 4], 43, [[1, 2, 3], [2, 3, 4], [3, 4, 5]], [1, 2, 3, 4, 5])
+#]]
+ ]
+ [case id=array-empty-item-then-more level=core
+  [tags array empty nested recursion native issue-173]
+  [title [#cx-core-code#173: an array whose items include an empty array followed by more items is read whole by a recursive def over its items, after the def has run hot on another value — the native backend's cached conversion of the outer array is not freed by the nested call over the empty item (walker == compiled == native)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?def lit ($v) [?match $v
+  [case _::array [?match [$first $v] [case _::null 'null-led'] [else [$concat '[' [$str:join [?for [in $x $v] [yield [$lit $x]]] ', '] ']']]]]
+  [else [$string $v]]]]
+[?def leaves ($v) [?match $v
+  [case _::array [?match [$first $v] [case _::null 0] [else [$sum [?for [in $x $v] [yield [$leaves $x]]]]]]]
+  [else 1]]]
+([$count [?for [in $i [$range 1 100]] [yield [$lit [[1], [2]]]]]],
+ [$count [?for [in $i [$range 1 100]] [yield [$leaves [[1], [2]]]]]],
+ [$lit [[1, 2], [3], [], [4, 5, 6]]],
+ [$lit [[[1], [2]], [[3]], [[]], [[4, 5, 6]]]],
+ [$lit [[], []]],
+ [$leaves [[1, 2], [3], [], [4, 5, 6]]])
+#]]
+  [out-text [#
+(100, 100, '[[1, 2], [3], [], [4, 5, 6]]', '[[[1], [2]], [[3]], [[]], [[4, 5, 6]]]', '[[], []]', 6)
+#]]
+ ]
+
+ # ── representation (cx-examples#249: the compact array value) ──
+ [case id=array-rep-001-readers-agree level=core
+  [tags array representation render json equality distinct order-by count nth issue-examples-249]
+  [title [#cx-examples#249 (binary-trees' compact array value): an array literal — nested, empty, mixed — reads the same through render, JSON out and back, equality (an array is not the sequence of its items), count, nth, distinct, order-by on array keys, a map value and an element child, whatever the evaluator holds it as#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $a [1, [2, []], "x"]]
+      [= $b [$json:parse [$json:emit $a]]]
+  ($a, [$json:emit $a], $b, [= $a $b], [= [1, [2]] [1, [2]]], [= [1, 2] (1, 2)],
+   [$count $a], [$nth $a 2], [$array:append [] 1], [= [$array:append [1] 2] [1, 2]],
+   [$distinct ([1, 2], [1, 2], [2], [])], [$sum [1, 2, 3]],
+   [?for [in $x ([2, 1], [1, 9], [1, 2], [])] [order-by $x] [yield $x]],
+   {k: [1, [2]]}, [e [1, 2]], [?str "{[$count []]}"])]
+#]]
+  [out-text [#
+([1, [2, []], 'x'], '[1,[2,[]],"x"]', [1, [2, []], 'x'], true, true, false, 3, [2, []], [1], true, ([1, 2], [2], []), 6, [], [1, 2], [1, 9], [2, 1], {k: [1, [2]]}, [e [1, 2]], '0')
+#]]
+ ]
+
+ [case id=array-rep-002-patterns-grown-splice level=core
+  [tags array representation match pattern pvec splice reduce issue-examples-249]
+  [title [#cx-examples#249: binary-trees' own shapes — a tree of pairs and empty arrays, checked by the [$l, $r] pattern — plus the [] / [$x] / [$x, $y] patterns, a grown array (append in a reduce) equal to its literal and unchanged by a put, [?splice] of a sequence and of an array inside an array literal, a boxed sequence as one item, and arrays yielded from a comprehension#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[?def tree ($d) [?if [= $d 0] [then []] [else [?let [= $e [- $d 1]] [[$tree $e], [$tree $e]]]]]]
+[?def check ($n) [?match $n [case [$l, $r] [+ 1 [$check $l] [$check $r]]] [else 1]]]
+[?def shape ($v) [?match $v [case [] "empty"] [case [$x] "one"] [case [$x, $y] "two"] [case [$x, $y, $z] "three"] [else "other"]]]
+[?let [= $g [?reduce [$range 1 5] [using [$array:append _ _]] [init []]]]
+      [= $s (1, 2)]
+  ([$check [$tree 3]], [$tree 2], [$shape []], [$shape [7]], [$shape [7, 8]], [$shape [(1, 2)]], [$shape "x"],
+   $g, [= $g [1, 2, 3, 4, 5]], [$array:put $g 2 9], $g, [0, [?splice $s], 3], [[?splice [1, 2]]],
+   [$array:size [(1, 2), 3]], [?for [in $x [1, 2, 3]] [yield [$x, $x]]])]
+#]]
+  [out-text [#
+(15, [[[], []], [[], []]], empty, one, two, one, other, [1, 2, 3, 4, 5], true, [1, 9, 3, 4, 5], [1, 2, 3, 4, 5], [0, 1, 2, 3], [1, 2], 2, [1, 1], [2, 2], [3, 3])
+#]]
+ ]
+
+ [case id=array-rep-003-err-item-carried level=core
+  [tags array representation err has-err boundary issue-examples-249]
+  [title [#cx-examples#249: a refusal raised while an array item is evaluated rides in the array as an [err] item — counted and matched like any item#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $a [1, [$array:get [1] 5]]]
+  ([$count $a], [?match [$nth $a 2] [case [err] "err"] [else "value"]])]
+#]]
+  [out-text [#
+(2, err)
+#]]
+ ]
+
+ [case id=array-rep-004-err-two-arrays-down level=core
+  [tags array representation err has-err boundary issue-examples-249]
+  [title [#cx-examples#249: an [err] item two arrays down reaches the result boundary as the error — the contains-err bit is OR'd through every array the evaluator builds#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[1, [[$array:get [1] 5]]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=array-rep-005-element-readers-read-items level=core
+  [tags array representation string text sum avg boundary issue-examples-249]
+  [title [#cx-examples#249: the readers that took an array's items through its marker element — $string (nested items too), $text, and the aggregates' one-item member — read the compact array value's items the same way, at top level and through a def's parameter (the compiled tree)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?def f ($a) [$string $a]]
+[?def g ($a) [$text $a]]
+[?def h ($a) ([$sum $a], [$avg $a])]
+([$string [1, 2, 3]], [$string [[1, 2], [3]]], [$text [1.5e0, 2.5e0]], [$f ['b', 'a']], [$g [7, 8]], [$sum [[1, 2], [3]]], [$avg [[1, 2], [3]]], [$h [[1, 2], [4]]], [$string []])
+#]]
+  [out-text [#
+('123', '123', '1.5e02.5e0', ba, '78', 3, 3.0e0, (4, 4.0e0), '')
+#]]
+ ]
+]

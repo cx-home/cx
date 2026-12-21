@@ -1,0 +1,14 @@
+[; db-cdc/schemas/orders.cxs — ONE ORDER ROW as the shop's database serves it, typed (the orders
+   pipeline's in=): the transform checks each captured row with cx:validate, as [order …] with
+   `total` a number and `deleted` an integer. Inferred from the seeded and daily rows (cx schema
+   infer) and hand-checked against the JSON Schema it replaces; orders.schema.json beside it is its
+   JSON image (cx schema export --to=json-schema). Strict: a column the shop adds that this does
+   not declare rejects the row, so a new column is a new address of this schema. ]
+[schema of=order mode=strict]
+[order
+ [attr id::string [req] [pattern '^o-[0-9]+$']]
+ [attr customer::string [req] [min-length 1]]
+ [attr total::float [req] [min 0]]
+ [attr status::string [req] [enum placed paid shipped cancelled]]
+ [attr updated_at::string [req] [min-length 20]]
+ [attr deleted::int [req] [min 0] [max 1]]]

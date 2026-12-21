@@ -3,7 +3,8 @@
 # Cases: (A) a free lock runs the command with the lock in CX_TREE_LOCKS_HELD, passes its exit code
 # and frees the lock; (B) a held lock makes a second caller wait, say so once, then run; (C) a lock
 # whose holder pid is dead is broken at once; (D) a nested call for a held lock runs at once;
-# (E) TREE_LOCK_TIMEOUT bounds the wait: exit 75 naming the holder, the command not run.
+# (E) TREE_LOCK_TIMEOUT bounds the wait: exit 75 naming the holder, the command not run; (F) the command gets
+# MAKEFLAGS/MFLAGS without the jobserver and -j words (cx-private#2077).
 # Run from the checkout root (the lock lives in its vcx/target). Exit 0 all held; 1 otherwise.
 
 [?lib 'cx-stdlib/io'      as=io]
@@ -64,9 +65,18 @@
   [= $fe [$check 'E bounded wait' [and [= $e@rc 75] [not [$strings:contains $e@out 'RAN']]
                                       [$strings:contains $e@err [$cat ('held by pid ', [$string [$env:pid]])]]]
            [$cat ('rc ', [$string $e@rc], '; ', [$strings:trim $e@err])]]]
+  [; F (cx-private#2077): the command never inherits a jobserver it cannot have. Every child cx starts holds fds 0-2 only,
+    so a make under a parallel make finds MAKEFLAGS naming --jobserver-fds that, in it, are closed or are some other file
+    (the gate's 'make[1]: rm: Bad file descriptor'). The lock hands the command MAKEFLAGS/MFLAGS without the jobserver
+    and -j words, and keeps the rest (flags, '--', command-line variables). ]
+  [= $_f0 [?else [$io:remove-tree $lk] null]]
+  [= $f [$lock $cx ('sh', '-c', 'echo "M=[$MAKEFLAGS] F=[$MFLAGS]"')
+          [map MAKEFLAGS='sk --jobserver-fds=3,4 -j -- X=1' MFLAGS='-sk --jobserver-fds=3,4 -j']]]
+  [= $ff [$check 'F no inherited jobserver' [and [= $f@rc 0] [$strings:contains $f@out 'M=[sk -- X=1]'] [$strings:contains $f@out 'F=[-sk]']]
+           [$cat ('rc ', [$string $f@rc], '; ', [$strings:trim $f@out])]]]
   [= $_r [?else [$io:remove-tree $lk] null]]
 
-  [= $all ($fa, $fb, $fc, $fd, $fe)]
+  [= $all ($fa, $fb, $fc, $fd, $fe, $ff)]
   [= $fails [$count [?for [in $x $all] [where [not $x]] [yield 1]]]]
   [= $_s [$say [$cat ('tree-lock-selftest: ', [$string [- [$count $all] $fails]], ' of ', [$string [$count $all]], ' held')]]]
   [$env:exit [?if [= $fails 0] [then 0] [else 1]]]]

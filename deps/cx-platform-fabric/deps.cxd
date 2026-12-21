@@ -1,0 +1,65 @@
+[deps
+  [doc [#
+The repositories cx-platform-fabric builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+Re-derived at cx-private's K3 fabric catch-up (RULED: RS-12, RS-8; #1591 item
+K3), mirroring cx-platform-mail's own deps.cxd shape (mail-work3): each
+already-extracted repository that fabric's .cx-level imports genuinely name
+gets its own row rather than being reached through cx-private, `cx` (Ring 0)
+and `code` (Ring 1) are cited by repository name (neither carries a
+cx-stdlib/cx-platform namespace of its own).
+
+FLAG (unchanged from the original skeleton report, extract-fabric/REPORT-
+REPO.md): fabric's REAL V-level dependency graph is wider than these rows
+express -- vcx/fabric's own V files `import store` and `import identity`
+(same-ring calls into cx-platform-store and cx-platform-identity's V
+modules), and no `[dep repo= module=]` row can express a V-level
+source-composition dependency across repositories; a standalone V build of
+this repository needs that composition, which does not exist yet (same class
+identity's and store's own deps.cxd note for their own cross-module V
+imports). `make build` here is RED for that reason, same as the original
+skeleton's report recorded; `make lint`, `make corpus` and `make deps-check`
+do not need it and are green.
+Re-derived 2026-09-24 for D65d (RULED: D65d, RS-31): XSP is a product.
+The pure XSP-AUTH calculus left cx-private's vcx/code for cx-platform-xsp's
+V module vcx/xsp/ (`module xsp`), so vcx/fabric/{fabric_service,
+stdlib_fabric_remote}.v import xsp_auth_stdlib_builtin (and fabric_service.v
+xsp_auth_ct_eq) from `xsp` instead of `code` -- the import block is the only
+change -- and cx-platform-xsp is pinned here with its
+v-fork. xsp imports `code` and `cx` only, so the pin runs one way.
+
+Re-pinned 2026-10-04 (cx-private#1768; RULED: RS-7, RS-36): the cx-private
+row pinned the pre-split front door for `code` and seven cx-stdlib modules,
+every one of which ships from cx-core-code now (cx's registry/modules.cxd,
+repo=); it pins cx-core-code at its main with the module list unchanged.
+cx-core-data is at its main; cx-platform-net and cx-platform-xsp move to the
+commits that re-pin them the same way. Each v-fork is the one cx's own row
+records for that repository.
+#]]
+
+  [dep repo=cx-core-code sha=b2dea89f8e6d4a5907b67bde6aef3352db07cd0b module='cx-core-code cx-stdlib/bytes cx-stdlib/env cx-stdlib/format cx-stdlib/fp cx-stdlib/http-client cx-stdlib/json cx-stdlib/strings' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-core-data sha=7b507e9ce4f90b40af36dd27cea9f9a43f308f1d module=cx-core-data v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-net sha=d20611d0fdc7723630ab1f255df0aed0d3d34c6d module='cx-platform/net cx-platform/http' v-fork=4660968c34e3609368f309ebd92e1d68c86fef66]
+  [dep repo=cx-platform-xsp sha=7a82049eb8789be0a40c0951fda341e26450be27 module='cx-platform/xsp-auth' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+]

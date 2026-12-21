@@ -1,0 +1,16 @@
+# real/progs/basis_probe.cx JDIR ID — run ID's recorded basis and status, and
+# the `actor=`/`authority=` of EVERY entry in its home stream: the entry
+# envelope is hash-chained into the entry's canonical bytes, and it is the
+# only place an advancing call's basis is observable (a non-`:started`
+# transition payload carries no basis of its own).
+[?lib 'cx-platform/store'   as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/flow'    as=flow]
+[?lib 'cx-stdlib/env'       as=env]
+[?let [= $j [$journal:open [$concat "file://" [$nth [$env:argv] 2]] "cx-flow"]]
+      [= $id [$nth [$env:argv] 3]]
+  [probe
+    [rec-actor [$string [$flow:status $j $id {}]@actor]]
+    [rec-status [$string [$flow:status $j $id {}]@status]]
+    [entries [?splice [?for [in $en [$journal:since $j 1 $id]]
+      [yield [en seq=$en@seq actor=$en@actor authority=$en@authority]]]]]]]

@@ -1,0 +1,7 @@
+[; reverse-complement as the game runs it (cx-examples benchmarks/reverse-complement/run.cx): `cx reverse-complement.run.cx 0 < input` prints
+   reverse-complement's output for the fasta output on stdin ]
+[?lib './reverse-complement.cx' as=s]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?do [$io:write-file "/dev/stdout" [$s:main [$io:read-file "/dev/stdin"]]]
+     [$env:exit 0]]

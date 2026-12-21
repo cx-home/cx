@@ -1,0 +1,2826 @@
+[test-suite name=strings ring=1
+
+ [case id=strings-001-upper level=core
+  [tags strings upper case]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:upper "hello"]
+#]]
+  [out-text [#
+HELLO
+#]]
+ ]
+
+ [case id=strings-002-lower level=core
+  [tags strings lower case]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:lower "HeLLo"]
+#]]
+  [out-text [#
+hello
+#]]
+ ]
+
+ [case id=strings-003-upper-sharp-s level=core
+  [tags strings upper unicode sharp-s]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:upper "straße"]
+#]]
+  [out-text [#
+STRASSE
+#]]
+ ]
+
+ [case id=strings-004-length-char level=core
+  [tags strings length codepoint]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:length "héllo"]
+#]]
+  [out-text [#
+5
+#]]
+ ]
+
+ [case id=strings-005-length-bytes level=core
+  [tags strings length-bytes utf8]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:length-bytes "héllo"]
+#]]
+  [out-text [#
+6
+#]]
+ ]
+
+ [case id=strings-006-is-empty-true level=core
+  [tags strings is-empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-empty ""]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-007-is-empty-false level=core
+  [tags strings is-empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-empty "x"]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=strings-008-at level=core
+  [tags strings at index]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:at "héllo" 2]
+#]]
+  [out-text [#
+'é'
+#]]
+ ]
+
+ [case id=strings-009-at-out-of-range level=core
+  [tags strings at index error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:at "abc" 9]
+#]]
+  [out-err [#
+cx-err:CXER2900
+#]]
+ ]
+
+ [case id=strings-010-slice level=core
+  [tags strings slice codepoint]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:slice "héllo" 2 4]
+#]]
+  [out-text [#
+'éll'
+#]]
+ ]
+
+ [case id=strings-011-slice-clamp level=core
+  [tags strings slice clamp]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:slice "abc" 1 99]
+#]]
+  [out-text [#
+abc
+#]]
+ ]
+
+ [case id=strings-012-reverse level=core
+  [tags strings reverse codepoint]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:reverse "héllo"]
+#]]
+  [out-text [#
+'olléh'
+#]]
+ ]
+
+ [case id=strings-013-contains-true level=core
+  [tags strings contains search]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:contains "foobar" "oba"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-014-contains-false level=core
+  [tags strings contains search]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:contains "foobar" "xyz"]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=strings-015-find level=core
+  [tags strings find search codepoint]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:find "héllo" "llo"]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=strings-016-find-absent level=core
+  [tags strings find search]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:find "abc" "z"]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=strings-017-find-from level=core
+  [tags strings find-from search]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:find-from "abcabc" "bc" 3]
+#]]
+  [out-text [#
+5
+#]]
+ ]
+
+ [case id=strings-018-rfind level=core
+  [tags strings rfind search]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:rfind "abcabc" "bc"]
+#]]
+  [out-text [#
+5
+#]]
+ ]
+
+ [case id=strings-019-starts-with level=core
+  [tags strings starts-with]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:starts-with "foobar" "foo"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-020-ends-with level=core
+  [tags strings ends-with]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:ends-with "foobar" "bar"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-021-count-non-overlapping level=core
+  [tags strings count overlap]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:count "aaaa" "aa"]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=strings-022-find-all level=core
+  [tags strings find-all sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:find-all "abcabc" "bc"]
+#]]
+  [out-text [#
+(2, 5)
+#]]
+ ]
+
+ [case id=strings-023-title-uax29-hyphen level=core
+  [tags strings title uax29]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:title "jean-paul sartre"]
+#]]
+  [out-text [#
+'Jean-Paul Sartre'
+#]]
+ ]
+
+ [case id=strings-024-case-fold level=core
+  [tags strings case-fold unicode]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:case-fold "STRAßE"]
+#]]
+  [out-text [#
+strasse
+#]]
+ ]
+
+ [case id=strings-025-swap-case level=core
+  [tags strings swap-case]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:swap-case "Hello World"]
+#]]
+  [out-text [#
+'hELLO wORLD'
+#]]
+ ]
+
+ [case id=strings-026-upper-locale-fallback level=core
+  [tags strings upper-locale]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:upper-locale "abc" "en"]
+#]]
+  [out-text [#
+ABC
+#]]
+ ]
+
+ [case id=strings-027-lower-locale-fallback level=core
+  [tags strings lower-locale]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:lower-locale "ABC" "en"]
+#]]
+  [out-text [#
+abc
+#]]
+ ]
+
+ [case id=strings-028-trim-unicode-ws level=core
+  [tags strings trim unicode-whitespace]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:trim "　 hi 　"]
+#]]
+  [out-text [#
+hi
+#]]
+ ]
+
+ [case id=strings-029-trim-start level=core
+  [tags strings trim-start]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:trim-start "   hi   "]
+#]]
+  [out-text [#
+'hi   '
+#]]
+ ]
+
+ [case id=strings-030-trim-end level=core
+  [tags strings trim-end]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:trim-end "   hi   "]
+#]]
+  [out-text [#
+'   hi'
+#]]
+ ]
+
+ [case id=strings-031-trim-chars level=core
+  [tags strings trim-chars]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:trim-chars "<<hi>>" "<>"]
+#]]
+  [out-text [#
+hi
+#]]
+ ]
+
+ [case id=strings-032-trim-start-chars level=core
+  [tags strings trim-start-chars]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:trim-start-chars "xxhi" "x"]
+#]]
+  [out-text [#
+hi
+#]]
+ ]
+
+ [case id=strings-033-trim-end-chars level=core
+  [tags strings trim-end-chars]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:trim-end-chars "hixx" "x"]
+#]]
+  [out-text [#
+hi
+#]]
+ ]
+
+ [case id=strings-034-split level=core
+  [tags strings split sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:split "a,b,c" ","]
+#]]
+  [out-text [#
+(a, b, c)
+#]]
+ ]
+
+ [case id=strings-035-split-empty-sep level=core
+  [tags strings split empty-sep]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:split "abc" ""]
+#]]
+  [out-text [#
+(a, b, c)
+#]]
+ ]
+
+ [case id=strings-036-split-empty-input level=core
+  [tags strings split empty-input GAPS-1 issue-1818 gap-255]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:split "" ","]
+#]]
+  [out-text [#
+('')
+#]]
+ ]
+
+ [case id=strings-037-split-limit level=core
+  [tags strings split-limit]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:split-limit "a,b,c,d" "," 2]
+#]]
+  [out-text [#
+(a, b, 'c,d')
+#]]
+ ]
+
+ [case id=strings-038-split-lines-mixed level=core
+  [tags strings split-lines line-endings]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:split-lines "a\nb\r\nc\rd"]
+#]]
+  [out-text [#
+(a, b, c, d)
+#]]
+ ]
+
+ [case id=strings-039-split-lines-trailing-dropped level=core
+  [tags strings split-lines trailing]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:split-lines "a\nb\n"]
+#]]
+  [out-text [#
+(a, b)
+#]]
+ ]
+
+ [case id=strings-040-split-whitespace-collapse level=core
+  [tags strings split-whitespace collapse]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:split-whitespace "  a   b \t c  "]
+#]]
+  [out-text [#
+(a, b, c)
+#]]
+ ]
+
+ [case id=strings-041-join level=core
+  [tags strings join]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:join ("a", "b", "c") "-"]
+#]]
+  [out-text [#
+a-b-c
+#]]
+ ]
+
+ [case id=strings-042-split-join-roundtrip level=core
+  [tags strings split join roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:join [$strings:split "x.y.z" "."] "/"]
+#]]
+  [out-text [#
+x/y/z
+#]]
+ ]
+
+ [case id=strings-043-replace-all level=core
+  [tags strings replace exhaustive]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:replace "a.b.c" "." "-"]
+#]]
+  [out-text [#
+a-b-c
+#]]
+ ]
+
+ [case id=strings-044-replace-first level=core
+  [tags strings replace-first]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:replace-first "a.b.c" "." "-"]
+#]]
+  [out-text [#
+'a-b.c'
+#]]
+ ]
+
+ [case id=strings-045-replace-n level=core
+  [tags strings replace-n]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:replace-n "a.b.c.d" "." "-" 2]
+#]]
+  [out-text [#
+'a-b-c.d'
+#]]
+ ]
+
+ [case id=strings-045b-replace-exactly level=core
+  [tags strings replace-exactly]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:replace-exactly "a.b.c" "b" "X"]
+#]]
+  [out-text [#
+'a.X.c'
+#]]
+ ]
+
+ [case id=strings-045c-replace-exactly-ambiguous level=core
+  [tags strings replace-exactly CXER2903]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:replace-exactly "a.a.a" "a" "X"]
+#]]
+  [out-err [#
+cx-err:CXER2903
+#]]
+ ]
+
+ [case id=strings-046-pad-start level=core
+  [tags strings pad-start]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:pad-start "abc" 10 "0"]
+#]]
+  [out-text [#
+'0000000abc'
+#]]
+ ]
+
+ [case id=strings-047-pad-end level=core
+  [tags strings pad-end]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:pad-end "abc" 6 "."]
+#]]
+  [out-text [#
+'abc...'
+#]]
+ ]
+
+ [case id=strings-048-pad-multichar-truncates level=core
+  [tags strings pad multichar truncate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:pad-start "x" 5 "ab"]
+#]]
+  [out-text [#
+ababx
+#]]
+ ]
+
+ [case id=strings-049-center level=core
+  [tags strings center]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:center "hi" 6 "*"]
+#]]
+  [out-text [#
+'**hi**'
+#]]
+ ]
+
+ [case id=strings-050-repeat level=core
+  [tags strings repeat]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:repeat "ab" 3]
+#]]
+  [out-text [#
+ababab
+#]]
+ ]
+
+ [case id=strings-051-is-ascii-true level=core
+  [tags strings is-ascii predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-ascii "hello"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-052-is-ascii-false level=core
+  [tags strings is-ascii predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-ascii "héllo"]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=strings-053-is-digit-ascii level=core
+  [tags strings is-digit predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-digit "12345"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-054-is-digit-unicode level=core
+  [tags strings is-digit unicode predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-digit "٠١٢٣"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-055-is-digit-false level=core
+  [tags strings is-digit predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-digit "12a"]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=strings-056-is-alpha level=core
+  [tags strings is-alpha predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-alpha "abcDEF"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-057-is-alphanumeric level=core
+  [tags strings is-alphanumeric predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-alphanumeric "abc123"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-058-is-whitespace level=core
+  [tags strings is-whitespace predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-whitespace "  \t\n"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-059-is-upper level=core
+  [tags strings is-upper predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-upper "ABC"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-060-is-lower level=core
+  [tags strings is-lower predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-lower "abc"]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-061-is-blank level=core
+  [tags strings is-blank predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-blank "   "]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-062-predicate-empty-is-false-digit level=core
+  [tags strings predicate empty GAPS-1 issue-1818 gap-254]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-digit ""]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=strings-063-predicate-empty-is-false-alpha level=core
+  [tags strings predicate empty GAPS-1 issue-1818 gap-254]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:is-alpha ""]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=strings-064-format-positional level=core
+  [tags strings format positional]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "Hello, {}! You have {} messages." ("Alice", 5)]
+#]]
+  [out-text [#
+'Hello, Alice! You have 5 messages.'
+#]]
+ ]
+
+ [case id=strings-065-format-indexed level=core
+  [tags strings format indexed]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "{1} {0}" ("world", "hello")]
+#]]
+  [out-text [#
+'hello world'
+#]]
+ ]
+
+ [case id=strings-066-format-type-d level=core
+  [tags strings format type-char d]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "n={0:d}" (42)]
+#]]
+  [out-text [#
+'n=42'
+#]]
+ ]
+
+ [case id=strings-067-format-type-s level=core
+  [tags strings format type-char s]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "v={0:s}" ("hi")]
+#]]
+  [out-text [#
+'v=hi'
+#]]
+ ]
+
+ [case id=strings-068-format-type-x level=core
+  [tags strings format type-char x hex]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "hex={0:x}" (255)]
+#]]
+  [out-text [#
+'hex=ff'
+#]]
+ ]
+
+ [case id=strings-069-format-type-X level=core
+  [tags strings format type-char X hex]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "HEX={0:X}" (255)]
+#]]
+  [out-text [#
+'HEX=FF'
+#]]
+ ]
+
+ [case id=strings-070-format-named level=core
+  [tags strings format named map]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "Hex: {value:x}" {value: 255}]
+#]]
+  [out-text [#
+'Hex: ff'
+#]]
+ ]
+
+ [case id=strings-071-format-escaped-braces level=core
+  [tags strings format escaped-braces]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "{{literal}} {0}" ("x")]
+#]]
+  [out-text [#
+'{literal} x'
+#]]
+ ]
+
+ [case id=strings-072-format-precision-fixed level=core
+  [tags strings format precision GAPS-1 issue-1818 gap-250]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "{x:.2f}" {x: 3}]
+#]]
+  [out-text [#
+'3.00'
+#]]
+ ]
+
+ [case id=strings-073-format-missing-arg level=core
+  [tags strings format missing-arg error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "Hi {missing}" {name: "Alice"}]
+#]]
+  [out-err [#
+cx-err:CXER2902
+#]]
+ ]
+
+ [case id=strings-074-escape-html level=core
+  [tags strings escape-html encoding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:escape-html "<a href=\"x\">&'"]
+#]]
+  [out-text [#
+'&lt;a href=&quot;x&quot;&gt;&amp;&#39;'
+#]]
+ ]
+
+ [case id=strings-075-unescape-html-named level=core
+  [tags strings unescape-html named-entity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:unescape-html "a&hellip;b&mdash;c&copy;"]
+#]]
+  [out-text [#
+'a…b—c©'
+#]]
+ ]
+
+ [case id=strings-076-unescape-html-numeric level=core
+  [tags strings unescape-html numeric-entity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:unescape-html "&#65;&#x42;C"]
+#]]
+  [out-text [#
+ABC
+#]]
+ ]
+
+ [case id=strings-077-escape-shell level=core
+  [tags strings escape-shell encoding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:escape-shell "a b"]
+#]]
+  [out-text [#
+"'a b'"
+#]]
+ ]
+
+ [case id=strings-078-escape-json level=core
+  [tags strings escape-json encoding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:escape-json "a\"b"]
+#]]
+  [out-text [#
+'a\\"b'
+#]]
+ ]
+
+ [case id=strings-079-escape-regex level=core
+  [tags strings escape-regex encoding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:escape-regex "a.b*c"]
+#]]
+  [out-text [#
+'a\.b\*c'
+#]]
+ ]
+
+ [case id=strings-080-html-roundtrip level=core
+  [tags strings escape-html unescape-html roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:unescape-html [$strings:escape-html "<x>&"]]
+#]]
+  [out-text [#
+'<x>&'
+#]]
+ ]
+ [case id=strings-081-count-many-matches-linear level=core gate=enforced
+  [tags strings count find-all linear regression perf]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:count [$strings:repeat "a" 100000] "a"]
+#]]
+  [out-text [#
+100000
+#]]
+ ]
+
+ [case id=strings-082-find-all-positions level=core gate=enforced
+  [tags strings find-all positions regression]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:find-all "abcabc" "bc"]
+#]]
+  [out-text [#
+(2, 5)
+#]]
+ ]
+
+ [; §3.11 Locale-free numeric parsing (#54) — number for valid input, absence () otherwise ]
+
+ [case id=strings-083-to-number-float level=core gate=enforced
+  [tags strings to-number parse decimal gaps-1 issue-1813]
+  [; re-pinned by cx-private#1813 §17 (GAPS-1): a fraction numeral reads as
+     the exact decimal the source literal 3.07 is, no longer the float 3.07e0. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-number "3.07"]
+#]]
+  [out-text [#
+3.07
+#]]
+ ]
+
+ [case id=strings-084-to-number-negative-int level=core gate=enforced
+  [tags strings to-number parse int sign]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-number "-5"]
+#]]
+  [out-text [#
+-5
+#]]
+ ]
+
+ [case id=strings-085-to-number-exponent level=core gate=enforced
+  [tags strings to-number parse exponent]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-number "1e3"]
+#]]
+  [out-text [#
+1.0e3
+#]]
+ ]
+
+ [case id=strings-086-to-number-trims-whitespace level=core gate=enforced
+  [tags strings to-number parse whitespace gaps-1 issue-1813]
+  [; re-pinned by cx-private#1813 §17 (GAPS-1): "4.2" reads as the decimal 4.2. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-number "  4.2  "]
+#]]
+  [out-text [#
+4.2
+#]]
+ ]
+
+ [case id=strings-087-to-number-trailing-junk-absent level=core gate=enforced
+  [tags strings to-number absence trailing-junk]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-number "3.07abc"]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=strings-088-to-number-grouping-absent level=core gate=enforced
+  [tags strings to-number absence grouping]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-number "1,234"]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=strings-089-to-number-empty-absent level=core gate=enforced
+  [tags strings to-number absence empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-number ""]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=strings-090-to-number-non-numeric-absent level=core gate=enforced
+  [tags strings to-number absence non-numeric]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-number "abc"]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=strings-091-to-int level=core gate=enforced
+  [tags strings to-int parse int]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-int "42"]
+#]]
+  [out-text [#
+42
+#]]
+ ]
+
+ [case id=strings-092-to-int-rejects-float level=core gate=enforced
+  [tags strings to-int absence float]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-int "3.07"]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [case id=strings-093-to-float level=core gate=enforced
+  [tags strings to-float parse float]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-float "5"]
+#]]
+  [out-text [#
+5.0e0
+#]]
+ ]
+
+ [case id=strings-094-to-number-else-coalesce level=core gate=enforced
+  [tags strings to-number else absence coalesce]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[?else [$strings:to-number "3.07abc"] "not-a-number"]
+#]]
+  [out-text [#
+not-a-number
+#]]
+ ]
+
+
+ # ── cx-private#1786: a numeral the answer's kind cannot hold is never clamped (an integer past int64 reads as the bigint, cx-private#1818 §6) ──
+
+ [case id=strings-095-to-int-the-int64-bounds-read-exactly level=core gate=enforced
+  [tags strings to-int range int64 issue-1786]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+([$strings:to-int "9223372036854775807"], [$strings:to-int "-9223372036854775808"], [$strings:to-number "+9223372036854775807"])
+#]]
+  [out-text [#
+(9223372036854775807, -9223372036854775808, 9223372036854775807)
+#]]
+ ]
+
+ [; NOTE (GAPS-2, cx-private#1818 §6; mirrors cx-home/cx-examples#163): strings-096,
+    -097 and -098 pinned the refusal CXER2905 for an integer numeral past int64
+    (cx-private#1786's first fix). The owner's letter wants the bigint the numeral
+    spells (Python's int("923…")), never a clamp and no longer a refusal, so the
+    three cases now assert that bigint; their ids lost the "-refuses" slug. The
+    float half of CXER2905 (-099, -100) is unchanged. ]
+ [case id=strings-096-to-int-past-int64-reads-the-bigint level=core gate=enforced
+  [tags strings to-int range int64 bigint issue-1786 issue-1818]
+  [; §3.11: an integer numeral past the signed 64-bit range reads as the bigint
+     it spells, never clamped to the limit — the value [cast s :bigint] reads. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+([$strings:to-int "9223372036854775808"], [= [$strings:to-int "9223372036854775808"] [cast "9223372036854775808" :bigint]])
+#]]
+  [out-text [#
+(9223372036854775808, true)
+#]]
+ ]
+
+ [case id=strings-097-to-int-below-int64-reads-the-bigint level=core gate=enforced
+  [tags strings to-int range int64 bigint issue-1786 issue-1818]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-int "-9223372036854775809"]
+#]]
+  [out-text [#
+-9223372036854775809
+#]]
+ ]
+
+ [case id=strings-098-to-number-past-int64-reads-the-bigint level=core gate=enforced
+  [tags strings to-number range int64 bigint issue-1786 issue-1818 gaps-1 issue-1813]
+  [; re-pinned by cx-private#1818 §6 (GAPS-2) and #1813 §17 (GAPS-1): to-number reads
+     an integer numeral past int64 as the bigint the source literal is — never clamped,
+     no longer refused. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-number "99999999999999999999"]
+#]]
+  [out-text [#
+99999999999999999999
+#]]
+ ]
+
+ [case id=strings-099-to-float-past-the-finite-range-refuses level=core gate=enforced
+  [tags strings to-float to-number range finite CXER2905 issue-1786]
+  [; code.md: a CX float is always finite — "1e400" answered +inf.0 through
+     to-float and to-number; found beside #1786's clamp, the same conversion. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-float "1e400"]
+#]]
+  [out-err [#
+cx-err:CXER2905
+#]]
+ ]
+
+ [case id=strings-100-to-number-past-the-finite-range-refuses level=core gate=enforced
+  [tags strings to-number range finite CXER2905 issue-1786]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-number "-1e400"]
+#]]
+  [out-err [#
+cx-err:CXER2905
+#]]
+ ]
+ [case id=strings-101-gap-176-at-and-format-refuse-with-an-err level=core
+  [tags strings at format refusal err 1812]
+  [title "'cx-private#1812 gap-176: strings:at out of range and strings:format with an unsupported spec refuse with an [err] value that [case [err]] and [?else] see, never a plain [result status=err] element'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([?match [$str:at 'abc' 4] [case [err] 'err'] [else 'not-err']], [?match [$str:format '{:zz}' (5,)] [case [err] 'err'] [else 'not-err']], [?else [$str:at '10S' 4] 'fallback'])
+#]]
+  [out-text [#
+(err, err, fallback)
+#]]
+ ]
+ [case id=strings-102-gap-176-at-out-of-range-fails-the-run level=core
+  [tags strings at refusal err 1812]
+  [title "'cx-private#1812 gap-176: an uncaught strings:at refusal fails the run with its own code'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:at '10S' 4]
+#]]
+  [out-err [#
+cx-err:CXER2900
+#]]
+ ]
+
+ [case id=strings-101-lower-greek level=core gate=enforced
+  [tags strings lower unicode greek issue-1808]
+  [title [#letter-020 (cx-private#1808): lower maps Greek capitals — 'ΑΒΓ' is 'αβγ', Unicode simple case#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:lower 'ΑΒΓ']
+#]]
+  [out-text [#
+'αβγ'
+#]]
+ ]
+
+ [case id=strings-102-upper-greek level=core gate=enforced
+  [tags strings upper unicode greek issue-1808]
+  [title [#letter-021 (cx-private#1808): upper maps Greek small letters — 'αβγ' is 'ΑΒΓ'#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:upper 'αβγ']
+#]]
+  [out-text [#
+'ΑΒΓ'
+#]]
+ ]
+
+ [case id=strings-103-case-fold-greek level=core gate=enforced
+  [tags strings case-fold unicode greek issue-1808]
+  [title [#letter-022 (cx-private#1808): case-fold folds Greek — 'ΑΒΓ' and 'αβγ' fold to the same string#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[= [$str:case-fold 'ΑΒΓ'] [$str:case-fold 'αβγ']]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-104-lower-cyrillic level=core gate=enforced
+  [tags strings lower unicode cyrillic issue-1808]
+  [title [#letter-023 (cx-private#1808): lower maps Cyrillic capitals — 'ДЖ' is 'дж' — as it maps Latin 'ÀÉ' to 'àé'#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+{cyrillic: [$str:lower 'ДЖ'], latin: [$str:lower 'ÀÉ']}
+#]]
+  [out-text [#
+{cyrillic: 'дж', latin: 'àé'}
+#]]
+ ]
+
+ [case id=strings-105-case-mapping-beyond-latin1 level=core gate=enforced
+  [tags strings unicode case lower case-fold greek cyrillic issue-1809]
+  [title [#gap-102 (cx-private#1809 §2): strings:lower and case-fold map Greek and Cyrillic capitals, as the Unicode tables do#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([= [$str:lower 'ΑΒΓ ДОМ'] 'αβγ дом'], [= [$str:case-fold 'ΑΒΓ'] [$str:case-fold 'αβγ']])
+#]]
+  [out-text [#
+(true, true)
+#]]
+ ]
+
+ [case id=strings-106-case-armenian level=core gate=enforced
+  [tags strings upper lower unicode armenian issue-1808 issue-1809]
+  [title [#gap-102 / letter-020 (cx-private#1809 §2, #1808): upper and lower map Armenian — 'աբգ' and 'ԱԲԳ' are each other's case#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+([$strings:upper 'աբգ'], [$strings:lower 'ԱԲԳ'])
+#]]
+  [out-text [#
+('ԱԲԳ', 'աբգ')
+#]]
+ ]
+
+ [case id=strings-107-case-georgian level=core gate=enforced
+  [tags strings upper lower title unicode georgian issue-1808 issue-1809]
+  [title [#gap-102 / letter-020 (cx-private#1809 §2, #1808): upper maps Georgian Mkhedruli to Mtavruli and lower maps it back; title leaves Mkhedruli as it is (its titlecase is itself)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+([$strings:upper 'აბგ'], [$strings:lower 'ᲐᲑᲒ'], [$strings:title 'აბგ'])
+#]]
+  [out-text [#
+('ᲐᲑᲒ', 'აბგ', 'აბგ')
+#]]
+ ]
+
+ [case id=strings-108-case-cyrillic level=core gate=enforced
+  [tags strings upper case-fold unicode cyrillic issue-1808 issue-1809]
+  [title [#gap-102 / letter-023 (cx-private#1809 §2, #1808): upper maps Cyrillic small letters and case-fold joins 'ДОМ' with 'дом'#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+([$strings:upper 'дом'], [= [$strings:case-fold 'ДОМ'] [$strings:case-fold 'дом']])
+#]]
+  [out-text [#
+('ДОМ', true)
+#]]
+ ]
+
+ [case id=strings-109-case-fold-final-sigma level=core gate=enforced
+  [tags strings case-fold upper unicode greek sigma issue-1808 issue-1809]
+  [title [#letter-022 / gap-102 (cx-private#1808, #1809 §2): case-fold joins Greek final sigma ς with σ and Σ, so 'ΟΔΟΣ' and 'οδος' fold equal; upper maps ς to Σ#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+([= [$strings:case-fold 'ς'] [$strings:case-fold 'σ']], [= [$strings:case-fold 'ς'] [$strings:case-fold 'Σ']], [= [$strings:case-fold 'ΟΔΟΣ'] [$strings:case-fold 'οδος']], [$strings:upper 'ς'])
+#]]
+  [out-text [#
+(true, true, true, 'Σ')
+#]]
+ ]
+
+ [case id=strings-110-title-greek level=core gate=enforced
+  [tags strings title unicode greek digraph issue-1808 issue-1809]
+  [title [#letter-020 / gap-102 (cx-private#1808, #1809 §2): title maps Greek — 'αβγ δ' is 'Αβγ Δ' — and a word's first letter takes the titlecase mapping (ǆ is ǅ, not Ǆ)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+([$strings:title 'αβγ δ'], [$strings:title 'ǆemal'])
+#]]
+  [out-text [#
+('Αβγ Δ', 'ǅemal')
+#]]
+ ]
+
+ [case id=strings-111-case-predicates-beyond-latin1 level=core gate=enforced
+  [tags strings is-upper is-lower swap-case lower unicode greek deseret issue-1808 issue-1809]
+  [title [#gap-102 (cx-private#1809 §2, #1808): is-upper, is-lower and swap-case read the same tables as upper and lower — Greek, and Deseret past the Basic Multilingual Plane#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+([$strings:is-upper 'ΑΒΓ'], [$strings:is-lower 'ΑΒΓ'], [$strings:is-lower 'αβγ'], [$strings:swap-case 'Αβγ'], [$strings:lower '𐐀𐐁'])
+#]]
+  [out-text [#
+(true, false, true, 'αΒΓ', '𐐨𐐩')
+#]]
+ ]
+
+ [case id=strings-112-capitalize level=core gate=enforced
+  [tags strings capitalize case issue-1809]
+  [title [#gap-109 (cx-private#1809 §9): strings:capitalize upper-cases the first letter only#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:capitalize 'ten green bottles']
+#]]
+  [out-text [#
+'Ten green bottles'
+#]]
+ ]
+
+ [case id=strings-113-capitalize-unicode-rest-unchanged level=core gate=enforced
+  [tags strings capitalize case unicode issue-1809]
+  [title [#gap-109 (cx-private#1809 §9): capitalize maps the first character by the Unicode tables, leaves the rest unchanged, and answers '' for ''#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+([$strings:capitalize ''], [$strings:capitalize 'éCOLE'], [$strings:capitalize 'αβγ ΔΕ'], [$strings:capitalize '1st'])
+#]]
+  [out-text [#
+('', 'ÉCOLE', 'Αβγ ΔΕ', '1st')
+#]]
+ ]
+
+ [case id=strings-114-format-zero-fill-width level=core gate=enforced
+  [tags strings format width zero-fill issue-1809]
+  [title [#gap-113 (cx-private#1809 §13): strings:format takes a width and zero-fill spec#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:format '{:02}:{:02}' (5, 7)]
+#]]
+  [out-text [#
+'05:07'
+#]]
+ ]
+
+ [case id=strings-115-format-fill-align-width level=core gate=enforced
+  [tags strings format width fill align issue-1809]
+  [title [#gap-113 (cx-private#1809 §13): a placeholder spec takes a fill, an alignment (< > ^) and a width; a number right-aligns by default and any other value left-aligns; the zero flag pads after the sign#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format '|{:5}|{:>8}|{:<8}|{:^8}|{:*>8}|{:03}|{:4}|{6:>5d}|' ('ab', 'right', 'left', 'mid', 'x', -5, 42)]
+#]]
+  [out-text [#
+'|ab   |   right|left    |  mid   |*******x|-05|  42|   42|'
+#]]
+ ]
+
+ [case id=strings-116-format-zero-flag-needs-a-number level=core gate=enforced
+  [tags strings format zero-fill error CXER2903 issue-1809]
+  [title [#gap-113 (cx-private#1809 §13): the zero flag pads a number only — given a string it refuses CXER2903#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "{:05} {}" ("ab", 1)]
+#]]
+  [out-err [#
+cx-err:CXER2903
+#]]
+ ]
+
+ [case id=strings-117-format-zero-flag-with-alignment-refuses level=core gate=enforced
+  [tags strings format zero-fill align error CXER2901 issue-1809]
+  [title [#gap-113 (cx-private#1809 §13): a spec outside [[fill]align][0][width][type] still refuses CXER2901 — the zero flag beside an explicit alignment#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:format "{:>05}" (5, 1)]
+#]]
+  [out-err [#
+cx-err:CXER2901
+#]]
+ ]
+
+ [case id=strings-118-join-propagates-an-err-member level=core gate=enforced
+  [tags strings join errors aggregate issue-1809]
+  [title [#gap-124 (cx-private#1809 §24, the strings:join half): an err member propagates out of strings:join#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?match [$str:join ('a', [err code=x message=y]) '-'] [case [err] 'propagated'] [else 'dropped']]
+#]]
+  [out-text [#
+propagated
+#]]
+ ]
+
+ [case id=strings-119-join-answers-the-first-err-unchanged level=core gate=enforced
+  [tags strings join errors aggregate issue-1809]
+  [title [#gap-124 (cx-private#1809 §24): strings:join answers the FIRST err member, its code and message unchanged#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[?match [$strings:join ('a', [err code=e1 message=one], 'b', [err code=e2 message=two]) '-'] [case [err code=$c message=$m] ($c, $m)] [else 'dropped']]
+#]]
+  [out-text [#
+(e1, one)
+#]]
+ ]
+
+ [case id=strings-120-join-forces-an-iterator level=core gate=enforced
+  [tags strings join iterator sequence issue-1809]
+  [title [#gap-107 (cx-private#1809 §7, the strings:join half): strings:join forces a lazy iterator as a sequence#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:join [?drop 1 ('a', 'b', 'c')] ' '], [= [$str:join [?take 2 ('x', 'y', 'z')] '-'] 'x-y'])
+#]]
+  [out-text [#
+('b c', true)
+#]]
+ ]
+
+ # ── cx-private#1813 §17 (RULED: GAPS-1): to-number reads a numeral as cx source reads it ──
+ [case id=strings-121-to-number-reads-the-exact-decimal level=core gate=enforced
+  [tags strings to-number decimal exact gaps-1 issue-1813]
+  [title [#letter #1813 §17 (gap-034-to-number-decimal): strings:to-number reads "0.10" as the exact decimal the literal 0.10 is, so 0.10 + 0.20 is 0.30#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[+ [$str:to-number '0.10'] [$str:to-number '0.20']]
+#]]
+  [out-text [#
+0.30
+#]]
+ ]
+
+ [case id=strings-122-to-number-each-kind-as-the-source-reads-it level=core gate=enforced
+  [tags strings to-number int bigint decimal float exponent gaps-1 issue-1813]
+  [title [#letter #1813 §17: to-number answers the kind the same numeral reads as in cx source — a fraction a decimal (scale kept), an integer an int, past int64 a bigint, an exponent form or a trailing dot a float#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:to-number '0.10'], [$str:to-number '-0.10'], [$str:to-number '.5'], [$str:to-number '-5'], [$str:to-number '-18446744073709551615'], [$str:to-number '1e3'], [$str:to-number '1.5E-2'], [$str:to-number '5.'])
+#]]
+  [out-text [#
+(0.10, -0.10, 0.5, -5, -18446744073709551615, 1.0e3, 1.5e-2, 5.0e0)
+#]]
+ ]
+
+ [case id=strings-123-to-float-is-the-explicit-float level=core gate=enforced
+  [tags strings to-float to-int float decimal gaps-1 issue-1813]
+  [title [#letter #1813 §17: to-float stays the explicit float reading of the same numeral, and to-int still answers absence for a fraction#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:to-float '0.10'], [$str:to-float '5'], [$present [$str:to-int '0.10']])
+#]]
+  [out-text [#
+(1.0e-1, 5.0e0, false)
+#]]
+ ]
+
+ # ── cx-private#1813 §3 (RULED: GAPS-1): grapheme clusters ──
+ [case id=strings-124-graphemes-extended-clusters level=core gate=enforced
+  [tags strings graphemes grapheme unicode uax29 gaps-1 issue-1813]
+  [title [#letter #1813 §3 (gap-011-grapheme-clusters): strings:graphemes splits a string into extended grapheme clusters (UAX #29) — a combining diaeresis stays on its u#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:graphemes "Würst"]
+#]]
+  [out-text [#
+(W, 'ü', r, s, t)
+#]]
+ ]
+
+ [case id=strings-125-reverse-reverses-grapheme-clusters level=core gate=enforced
+  [tags strings reverse graphemes grapheme unicode gaps-1 issue-1813]
+  [title [#letter #1813 §3: strings:reverse reverses grapheme clusters — the combining mark of a decomposed ü stays on the u (Exercism reverse-string 008)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:reverse "Würstchenstand"]
+#]]
+  [out-text [#
+'dnatsnehctsrüW'
+#]]
+ ]
+
+ [case id=strings-126-graphemes-flags-zwj-and-empty level=core gate=enforced
+  [tags strings graphemes grapheme emoji regional-indicator empty gaps-1 issue-1813]
+  [title [#letter #1813 §3: a regional-indicator pair is one cluster, an emoji ZWJ sequence is one cluster, the empty string has none, and plain letters are one each#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$count [$str:graphemes '🇸🇪🇫🇮']], [$count [$str:graphemes '👩‍👩‍👧']], [$count [$str:graphemes '']], [$str:join [$str:graphemes 'ab'] '|'])
+#]]
+  [out-text [#
+(2, 1, 0, 'a|b')
+#]]
+ ]
+
+ [case id=strings-doc-graphemes-gaps level=core
+  [tags strings fn-doc example gaps-1 issue-1813]
+  [title [#letter #1813 §3: the graphemes fn-doc example in stdlib/strings.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:graphemes "Würst"]
+#]]
+  [out-text [#
+(W, 'ü', r, s, t)
+#]]
+ ]
+
+ [case id=strings-doc-windows level=core
+  [tags strings fn-doc example issue-1836]
+  [title [#cx-private#1836: the windows fn-doc example in stdlib/strings.cx, graded (guide-check backs every example; red on the loop at 7095ee75f)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:windows "ACGTA" 2]
+#]]
+  [out-text [#
+(AC, CG, GT, TA)
+#]]
+ ]
+
+ [case id=strings-doc-chunks level=core
+  [tags strings fn-doc example issue-1836]
+  [title [#cx-private#1836: the chunks fn-doc example in stdlib/strings.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:chunks "ABCDEFG" 3]
+#]]
+  [out-text [#
+(ABC, DEF, G)
+#]]
+ ]
+
+ [case id=strings-to-float-correctly-rounded-127 level=core gate=enforced
+  [tags strings to-float cast float rounding subnormal issue-cx-core-code-127]
+  [title [#cx-core-code#127: to-float and [cast … :float] read a numeral as its NEAREST binary64, ties to even — 1e23 (the classic hard case) and a 16-digit integer one ulp high before, the smallest subnormal read as 0 and a deep underflow refused CXER2905 (it is 0.0)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $bits [?fn $f [$bytes:to-hex-upper [$bytes:pack '>d' ($f,)]]]]
+  ([$bits [$str:to-float '1e23']],
+   [$bits [$str:to-float '9492545179486653']],
+   [$bits [$str:to-float '4.9406564584124654e-324']],
+   [$bits [$str:to-float '2560000000000000e-339']],
+   [$bits [$str:to-float '326875165272902370627157160792368e-255']],
+   [$str:to-float '1.00000000001e-2147483638'],
+   [$bits [cast '1e23' :float]],
+   [$bits [cast '94592437114662618667213' :float]])]
+#]]
+  [out-text [#
+('44B52D02C7E14AF6', '4340DCB5B3B804DE', '0000000000000001', '0000000000000001', '11BE3F8638028D17', 0.0e0, '44B52D02C7E14AF6', '44B407DDC53F9316')
+#]]
+ ]
+
+ # ── cx-private#1836 (RULED: STREAM-1): windows of K code points ──
+ [case id=strings-135-windows-of-k-code-points level=core gate=enforced
+  [tags strings windows substring k-mer lazy issue-1836]
+  [title [#cx-private#1836 (strings.md §3.1): strings:windows answers the substrings of K consecutive code points in order; K past the length or below 1 is the empty sequence; a non-ASCII string's windows are its code points' windows#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:windows 'ACGTA' 2], [$str:windows 'ACGTA' 5], [$count [$str:windows 'ACGTA' 6]], [$count [$str:windows 'ACGTA' 0]], [$str:windows 'héllo' 2])
+#]]
+  [out-text [#
+((AC, CG, GT, TA), (ACGTA), 0, 0, ('hé', 'él', ll, lo))
+#]]
+ ]
+
+ [case id=strings-136-windows-streamed-count-and-group-by level=core gate=enforced
+  [tags strings windows lazy count group-by streaming issue-1836]
+  [title [#cx-private#1836 (strings.md §3.1): a [$count] and a [group-by] counting a string's windows read them one at a time — the answers are the eager ones (k-nucleotide's frequency table: the 2-mers of a sequence, most frequent first, ties by the k-mer descending)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?let [= $s 'GGTATTTTAATTTATAGTGGTA']
+  ([$count [$str:windows $s 18]],
+   [?for [in $m [$str:windows $s 2]] [group-by $m] [order-by $count desc $m desc] [yield [?str "{$m}={$count}"]]],
+   [?for [in $m [$str:windows $s 2]] [group-by $m] [where [= $m 'GG']] [yield [$count $group]]])]
+#]]
+  [out-text [#
+(5, 'TT=5', 'TA=5', 'GT=3', 'AT=3', 'GG=2', 'TG=1', 'AG=1', 'AA=1', 2)
+#]]
+ ]
+
+ [case id=strings-137-windows-call-source-owned-binding-source-replayed level=core gate=enforced
+  [tags strings windows lazy for group-by owned replay issue-1836]
+  [title [#cx-private#1836 (strings.md §3.1): a [?for] whose source is the strings:windows CALL written in place walks it one window at a time, grouped or not; a BINDING holding the windows is read again by a second [?for] and by [$count] — nothing is lost#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?let [= $w [$str:windows 'abcdef' 2]]
+  ([$count [?for [in $m $w] [yield $m]]],
+   [$count [?for [in $m $w] [yield $m]]],
+   [$count $w],
+   [?for [in $m [$str:windows 'GGTGG' 2]] [group-by $m] [yield [$count $group]]],
+   [$count [?for [in $m [$str:windows 'GGTGG' 2]] [where [= $m 'GG']] [yield $m]]])]
+#]]
+  [out-text [#
+(5, 5, 5, 2, 1, 1, 2)
+#]]
+ ]
+
+ [case id=strings-138-chunks level=core gate=enforced
+  [tags strings chunks lazy issue-1836]
+  [title [#cx-private#1836 (strings.md §3.1): strings:chunks answers the pieces of K code points in order, the last shorter; K below 1 or an empty string is the empty sequence; a non-ASCII string's pieces are its code points' pieces; a [$count] and a [?for] over it read one piece at a time#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:chunks 'ABCDEFG' 3], [$str:chunks 'ABCDEF' 3], [$str:chunks 'äöüx' 3], [$count [$str:chunks 'ABCDEFG' 0]], [$count [$str:chunks '' 3]],
+ [$count [$str:chunks 'ABCDEFG' 2]], [$str:join [?for [in $p [$str:chunks 'ABCDEFG' 2]] [yield $p]] '-'])
+#]]
+  [out-text [#
+((ABC, DEF, G), (ABC, DEF), ('äöü', x), 0, 0, 4, AB-CD-EF-G)
+#]]
+ ]
+
+ # ── cx-private#1813 §4 (RULED: GAPS-1): a character's code point and back ──
+ [case id=strings-127-code-point-and-from-code-point level=core gate=enforced
+  [tags strings code-point from-code-point ord chr gaps-1 issue-1813]
+  [title [#letter #1813 §4 (gap-012-code-point): strings:code-point and strings:from-code-point convert a character and its code point#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:code-point 'A'], [$str:from-code-point 233])
+#]]
+  [out-text [#
+(65, 'é')
+#]]
+ ]
+
+ [case id=strings-128-code-point-past-the-bmp-round-trips level=core gate=enforced
+  [tags strings code-point from-code-point unicode gaps-1 issue-1813]
+  [title [#letter #1813 §4: a code point past the BMP reads and builds whole (never a UTF-16 surrogate half), and 0x10FFFF round-trips#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:code-point '🙂'], [$str:from-code-point 128578], [$str:code-point [$str:from-code-point 0x10FFFF]], [$str:code-point [$str:from-code-point 0]])
+#]]
+  [out-text [#
+(128578, '🙂', 1114111, 0)
+#]]
+ ]
+
+ [case id=strings-129-code-point-refuses-zero-or-many level=core gate=enforced
+  [tags strings code-point refusal CXER2906 gaps-1 issue-1813]
+  [title [#letter #1813 §4: code-point refuses, as a value, a string of zero code points or of more than one — a decomposed ü is two#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([?match [$str:code-point ''] [case [err code=$c] $c] [else 'answered']], [?match [$str:code-point 'ab'] [case [err code=$c] $c] [else 'answered']], [?match [$str:code-point "ü"] [case [err code=$c] $c] [else 'answered']])
+#]]
+  [out-text [#
+('cx-err:CXER2906', 'cx-err:CXER2906', 'cx-err:CXER2906')
+#]]
+ ]
+
+ [case id=strings-130-from-code-point-refuses-a-non-scalar-value level=core gate=enforced
+  [tags strings from-code-point refusal surrogate CXER2907 gaps-1 issue-1813]
+  [title [#letter #1813 §4: from-code-point refuses, as a value, a negative int, one past 0x10FFFF and a surrogate (0xD800 to 0xDFFF)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([?match [$str:from-code-point -1] [case [err code=$c] $c] [else 'answered']], [?match [$str:from-code-point 0x110000] [case [err code=$c] $c] [else 'answered']], [?match [$str:from-code-point 0xD800] [case [err code=$c] $c] [else 'answered']], [?match [$str:from-code-point 0xDFFF] [case [err code=$c] $c] [else 'answered']])
+#]]
+  [out-text [#
+('cx-err:CXER2907', 'cx-err:CXER2907', 'cx-err:CXER2907', 'cx-err:CXER2907')
+#]]
+ ]
+
+ [case id=strings-131-code-point-refusal-fails-an-uncaught-run level=core gate=enforced
+  [tags strings code-point refusal CXER2906 gaps-1 issue-1813]
+  [title [#letter #1813 §4: an uncaught code-point refusal fails the run with its code#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:code-point 'ab']
+#]]
+  [out-err [#
+cx-err:CXER2906
+#]]
+ ]
+
+ [case id=strings-doc-code-point-gaps level=core
+  [tags strings fn-doc example gaps-1 issue-1813]
+  [title [#letter #1813 §4: the code-point fn-doc example in stdlib/strings.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:code-point "A"]
+#]]
+  [out-text [#
+65
+#]]
+ ]
+
+ [case id=strings-doc-from-code-point-gaps level=core
+  [tags strings fn-doc example gaps-1 issue-1813]
+  [title [#letter #1813 §4: the from-code-point fn-doc example in stdlib/strings.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:from-code-point 233]
+#]]
+  [out-text [#
+'é'
+#]]
+ ]
+
+ # ── cx-private#1813 §7 (RULED: GAPS-1): character translation ──
+ [case id=strings-132-translate-by-position level=core gate=enforced
+  [tags strings translate gaps-1 issue-1813]
+  [title [#letter #1813 §7 (gap-038-translate): strings:translate maps each character through a table by position#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:translate 'GATTACA' 'AGCT' 'UCGA']
+#]]
+  [out-text [#
+CUAAUGU
+#]]
+ ]
+
+ [case id=strings-133-translate-map-form-first-wins-and-code-points level=core gate=enforced
+  [tags strings translate map delete unicode gaps-1 issue-1813]
+  [title [#letter #1813 §7: the map form replaces each key character by its string, an empty one deleting it; a code point repeated in $from takes its first position; positions count code points#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:translate 'GATTACA' {A: 'U', G: ''}], [$str:translate 'aab' 'aa' 'xy'], [$str:translate 'héllo' 'é' 'e'], [$str:translate 'a&b' {'&': ' and '}])
+#]]
+  [out-text [#
+(UTTUCU, xxb, hello, 'a and b')
+#]]
+ ]
+
+ [case id=strings-134-translate-refuses-a-malformed-table level=core gate=enforced
+  [tags strings translate refusal CXER2908 gaps-1 issue-1813]
+  [title [#letter #1813 §7: translate refuses, as a value, $from and $to of unequal code-point length, a map key that is not one code point, a map value that is not a string, and a string table with no $to#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([?match [$str:translate 'abc' 'abc' 'xy'] [case [err code=$c] $c] [else 'answered']], [?match [$str:translate 'abc' {ab: 'x'}] [case [err code=$c] $c] [else 'answered']], [?match [$str:translate 'abc' {a: 1}] [case [err code=$c] $c] [else 'answered']], [?match [$str:translate 'abc' 'abc'] [case [err code=$c] $c] [else 'answered']])
+#]]
+  [out-text [#
+('cx-err:CXER2908', 'cx-err:CXER2908', 'cx-err:CXER2908', 'cx-err:CXER2908')
+#]]
+ ]
+
+ [case id=strings-doc-translate-gaps level=core
+  [tags strings fn-doc example gaps-1 issue-1813]
+  [title [#letter #1813 §7: the translate fn-doc example in stdlib/strings.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:translate "GATTACA" "AGCT" "UCGA"]
+#]]
+  [out-text [#
+CUAAUGU
+#]]
+ ]
+
+ # ── cx-private#1809 section 30 (RULED: GAPS-1) ──
+ [case id=strings-join-renders-scalars-001-an-int-member-is-written level=core
+  [tags strings join int GAPS-1 issue-1809 gap-130]
+  [title gap-130 (#1809): strings:join writes an int member or refuses it, never blanks it]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[!= [?else [$str:join (3, 0) ','] 'refused'] ',']
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-join-renders-scalars-002-every-scalar-member-is-written-as-concat-writes-it level=core
+  [tags strings join int bool decimal atom GAPS-1 issue-1809 gap-130]
+  [title gap-130 (#1809): an int, a bool, a decimal and an atom member are each written as $concat writes them]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:join (1, 2) ','], [$str:join ('a', 2.5, true) ','], [$str:join (1.5, :x) '-'], [= [$str:join (3, 0) ','] [$concat 3 ',' 0]])
+#]]
+  [out-text [#
+('1,2', 'a,2.5,true', '1.5-x', true)
+#]]
+ ]
+
+ [case id=strings-join-renders-scalars-003-an-element-member-refuses level=core
+  [tags strings join element refusal GAPS-1 issue-1809 gap-130]
+  [title gap-130 (#1809): an element member has no text to write, so strings:join refuses rather than blank it]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:join ('a', [b], 'c') '-']
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=strings-title-apostrophe-gaps level=core
+  [tags strings title uax29 apostrophe issue-1808 refute-1]
+  [title [#strings.md §3.3 (REFUTE-1): title follows UAX #29 — an apostrophe between letters is inside the word#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+([$strings:title "it's o'neil"], [$strings:title "jean-paul sartre"], [$strings:title "rock 'n' roll"])
+#]]
+  [out-text [#
+("It's O'neil", 'Jean-Paul Sartre', "Rock 'N' Roll")
+#]]
+ ]
+
+ # ── cx-private#1818 section 35 (RULED: GAPS-1) — cx-home/cx-examples#192 ──
+ [case id=strings-class-predicates-need-content-gaps level=core
+  [tags strings is-digit is-upper empty GAPS-1 issue-1818 gap-254]
+  [title [#gap-254 (cx-private#1818 section 35) — the class predicates answer false when there is nothing to classify#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:is-digit ''], [$str:is-upper '1'])
+#]]
+  [out-text [#
+(false, false)
+#]]
+ ]
+
+ [case id=strings-class-predicates-empty-and-caseless-gaps level=core
+  [tags strings is-alpha is-lower is-whitespace empty GAPS-1 issue-1818 gap-254]
+  [title [#gap-254 (cx-private#1818 section 35) — every class predicate is false for the empty string; is-upper and is-lower need a cased letter#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:is-alpha ''], [$str:is-alphanumeric ''], [$str:is-upper ''], [$str:is-lower ''], [$str:is-whitespace ''], [$str:is-lower '#'], [$str:is-upper 'A1'], [$str:is-lower 'a#'], [$str:is-blank ''], [$str:is-ascii ''])
+#]]
+  [out-text [#
+(false, false, false, false, false, false, true, true, true, true)
+#]]
+ ]
+
+ # ── cx-private#1818 section 36 (RULED: GAPS-1) — cx-home/cx-examples#193 ──
+ [case id=strings-split-empty-string-one-part-gaps level=core
+  [tags strings split empty GAPS-1 issue-1818 gap-255]
+  [title [#gap-255 (cx-private#1818 section 36) — splitting the empty string answers one empty part#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$count [$str:split '' '_']]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=strings-split-one-more-part-than-separators-gaps level=core
+  [tags strings split split-limit empty GAPS-1 issue-1818 gap-255]
+  [title [#gap-255 (cx-private#1818 section 36) — split answers one part more than there are separators, the empty text included; an empty separator still splits the empty text into no characters#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:split 'a_' '_'], [$str:split '_' '_'], [$str:split '' '_'], [$str:split-limit '' '_' 2], [$count [$str:split '' '']])
+#]]
+  [out-text [#
+((a, ''), ('', ''), (''), (''), 0)
+#]]
+ ]
+
+ # ── cx-private#1818 section 38 (RULED: GAPS-1) — cx-home/cx-examples#195 ──
+ [case id=strings-one-float-text-gaps level=core
+  [tags float text string format str GAPS-1 issue-1818 gap-257]
+  [title [#gap-257 (cx-private#1818 section 38) — one float has one text across $string, [?str] and strings:format#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([= [$string 8.0e0] [?str '{8.0e0}']], [= [$string 2.811e9] [$str:format '{0}' (2.811e9)]])
+#]]
+  [out-text [#
+(true, true)
+#]]
+ ]
+
+ [case id=strings-format-float-is-its-canonical-image-gaps level=core
+  [tags float text format canonical GAPS-1 issue-1818 gap-257]
+  [title [#gap-257 (cx-private#1818 section 38) — strings:format writes a float with no type char, or s, as its canonical image (canonical.md §2.5), exponent always, never V's 2.811e+09#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:format '{0}' (2.811e9)], [$str:format '{}|{:s}' (8.0e0, 1.5e-7)], [$str:format '{x}' {x: -0.0e0}], [$concat '' 2.811e9])
+#]]
+  [out-text [#
+('2.811e9', '8.0e0|1.5e-7', '-0.0e0', '2.811e9')
+#]]
+ ]
+
+ # ── cx-private#1818 section 31 (RULED: GAPS-1) — cx-home/cx-examples#188 ──
+ [case id=strings-format-precision-gaps level=core
+  [tags strings format precision GAPS-1 issue-1818 gap-250]
+  [title [#gap-250 (cx-private#1818 section 31) — strings:format takes a precision spec#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[= [$str:format "{:.3f}" (2)] '2.000']
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-format-precision-and-exponent-gaps level=core
+  [tags strings format precision exponent fixed GAPS-1 issue-1818 gap-250]
+  [title [#gap-250 (cx-private#1818 section 31) — {:.Nf} and {:.Ne} round the value's exact decimal expansion half to even, as Python's format does; {:e} defaults to six digits; {:f} with no precision is fixed notation; a precision beside d, s or x refuses#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:format "{:.6f}" (2)], [$str:format "{:.4e}" (1.2044e24)], [$str:format "{:.2f}" (2.675e0)], [$str:format "{:e}" (12345)], [$str:format "{:.0f}" (2.5e0)], [$str:format "{:.3e}" (0)], [$str:format "{:.2f}" (1.005)], [$str:format "{:>8.2f}" (3.14159e0)], [$str:format "{:.2E}" (12345.678e0)], [$str:format "{:f}" (2.8114567e9)], [$str:format "{:.1e}" (-0.000123e0)], [?else [$str:format "{:.2x}" (255)] :refused])
+#]]
+  [out-text [#
+('2.000000', '1.2044e+24', '2.67', '1.234500e+04', '2', '0.000e+00', '1.00', '    3.14', '1.23E+04', '2811456700.0', '-1.2e-04', :refused)
+#]]
+ ]
+
+ # ── cx-private#1818 section 34 (RULED: GAPS-1) — cx-home/cx-examples#191 ──
+ [case id=strings-bigint-index-gaps level=core
+  [tags strings at index bigint GAPS-1 issue-1818 gap-253]
+  [title [#gap-253 (cx-private#1818 section 34) — an index argument takes a bigint whose value is in range#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:at 'abc' [cast 2 :bigint]]
+#]]
+  [out-text [#
+b
+#]]
+ ]
+
+ [case id=strings-bigint-index-every-verb-gaps level=core
+  [tags strings at slice nth index bigint GAPS-1 issue-1818 gap-253]
+  [title [#gap-253 (cx-private#1818 section 34) — strings:slice and $nth take a bigint index as the int it equals; a bigint digit indexes a digit table; one past every int refuses naming the index, never the sequence#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:slice 'abc' [cast 2 :bigint] 2], [$nth (a, b, c) [cast 2 :bigint]], [$str:at '0123456789abcdef' [+ [% [cast 255 :bigint] 16] 1]], [?else [$nth (a, b, c) [cast 99999999999999999999 :bigint]] :refused])
+#]]
+  [out-text [#
+(b, b, f, :refused)
+#]]
+ ]
+
+ [case id=strings-doc-capitalize-gaps level=core
+  [tags strings fn-doc example GAPS-1 issue-1809 gap-109]
+  [title [#gap-109 (cx-private#1809): the fn-doc example in stdlib/strings.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:capitalize "ten green bottles"]
+#]]
+  [out-text [#
+'Ten green bottles'
+#]]
+ ]
+
+ # ── cx-private#1818 §6 (RULED: GAPS-2): to-int and to-number read a numeral past int64 as the bigint it spells ──
+ [; GAPS-2 (cx-private#1818 §6, mirrors cx-home/cx-examples#163): strings:to-int and
+    strings:to-number answered 9223372036854775807 for any numeral past 64 bits (the
+    pin), then refused CXER2905 (the first wave); the letter wants the bigint the
+    numeral spells, Python's int("923…"), equal to [cast s :bigint]. ]
+ [case id=strings-gap1818-225-to-int-reads-bigint level=core gate=enforced
+  [tags strings to-int bigint int64 issue-1818]
+  [title [#gap-225-to-int-reads-bigint (cx-private#1818 §6): strings:to-int reads a numeral past 64 bits as the bigint it spells#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[= [$str:to-int '92345678901234567890123'] [cast '92345678901234567890123' :bigint]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-gap1818-225b-to-number-reads-bigint-and-the-bounds-stay-int level=core gate=enforced
+  [tags strings to-int to-number bigint int64 boundary issue-1818]
+  [title [#gap-225-to-int-reads-bigint (cx-private#1818 §6): to-number reads the bigint too, signed and zero-led; the int64 bounds still read as ints#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([= [$str:to-number '92345678901234567890123'] [cast '92345678901234567890123' :bigint]], [$str:to-int ' -00092345678901234567890123 '], [$str:to-number '+92345678901234567890123'], [$str:to-int '9223372036854775807'], [$str:to-int '-9223372036854775808'], [$str:to-int '0009'])
+#]]
+  [out-text [#
+(true, -92345678901234567890123, 92345678901234567890123, 9223372036854775807, -9223372036854775808, 9)
+#]]
+ ]
+
+ # ── cx-private#1818 §14 (RULED: GAPS-2): integer-to-radix text — {:b} {:o} {:x} {:X} over int and bigint, and strings:to-radix ──
+ [; GAPS-2 (cx-private#1818 §14, mirrors cx-home/cx-examples#171): strings:format wrote
+    base 16 only and refused a bigint; thirteen ports needed Python's bin(n),
+    format(n, '08b') and oct(n). {:b} and {:o} join {:x} and {:X}, all four over an
+    int or a bigint, with the width and zero flag, a negative as `-` then the
+    magnitude's digits; strings:to-radix writes any base 2–36. ]
+ [case id=strings-gap1818-233-radix-text level=core gate=enforced
+  [tags strings format radix binary issue-1818]
+  [title [#gap-233-radix-text (cx-private#1818 §14): strings:format writes an int in base 2#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[= [$str:format "{:b}" (5)] '101']
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=strings-gap1818-233b-format-radix-int-and-bigint level=core gate=enforced
+  [tags strings format radix binary octal hex bigint zero-fill issue-1818]
+  [title [#gap-233-radix-text (cx-private#1818 §14): {:b} {:o} {:x} {:X} over an int and a bigint, zero-filled and widened, a negative as a sign then the magnitude, the int64 minimum exact#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:format "{:o}" (8)], [$str:format "{:x}|{:X}" (255, 255)], [$str:format "{:08b}" (5)], [$str:format "{:08b}" (-5)], [$str:format "{:b}" (0)], [$str:format "{:>6o}" (8)], [$str:format "{:x}" ([cast 31 :bigint])], [$str:format "{:x}" ([cast '18446744073709551616' :bigint])], [$str:format "{:b}" ([cast '-18446744073709551616' :bigint])], [$str:format "{:x}" ([cast '-9223372036854775808' :int])])
+#]]
+  [out-text [#
+('10', 'ff|FF', '00000101', '-0000101', '0', '    10', '1f', '10000000000000000', '-10000000000000000000000000000000000000000000000000000000000000000', '-8000000000000000')
+#]]
+ ]
+
+ [case id=strings-gap1818-233c-format-radix-refuses-a-non-integer level=core gate=enforced
+  [tags strings format radix error CXER2903 issue-1818]
+  [title [#gap-233-radix-text (cx-private#1818 §14): {:b} of a value that is not an int or bigint refuses CXER2903#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:format "{:b}" (2.5e0)]
+#]]
+  [out-err [#
+cx-err:CXER2903
+#]]
+ ]
+
+ [case id=strings-gap1818-233d-to-radix level=core gate=enforced
+  [tags strings to-radix radix binary bigint issue-1818]
+  [title [#gap-233-radix-text (cx-private#1818 §14): strings:to-radix writes an int or a bigint in any base 2 to 36, lowercase digits#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:to-radix 255 2], [$str:to-radix 255 36], [$str:to-radix -255 16], [$str:to-radix 0 7], [$str:to-radix [cast '18446744073709551616' :bigint] 16], [$str:to-radix 35 36])
+#]]
+  [out-text [#
+('11111111', '73', '-ff', '0', '10000000000000000', z)
+#]]
+ ]
+
+ [case id=strings-gap1818-233e-to-radix-base-out-of-range-refuses level=core gate=enforced
+  [tags strings to-radix radix error CXER0100 issue-1818]
+  [title [#gap-233-radix-text (cx-private#1818 §14): strings:to-radix refuses a base outside 2 to 36 CXER0100#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:to-radix 5 37]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ # ── cx-private#1818 §15 (RULED: GAPS-2): integer from radix text — strings:to-int s base ──
+ [; GAPS-2 (cx-private#1818 §15, mirrors cx-home/cx-examples#172): strings:to-int took
+    no base; Python's int('1011', 2) and int(s, 16) were folded by hand. A second
+    argument names the base, 2–36; the digits read case-insensitively after an
+    optional sign and the base's own prefix (0b, 0o, 0x, either case) when it has
+    one; an int while it fits int64, the bigint past it; text that is not a numeral
+    in that base is the absence channel, a base outside 2..36 refuses CXER0100. ]
+ [case id=strings-gap1818-234d-to-int-base level=core gate=enforced
+  [tags strings to-int radix binary octal hex bigint issue-1818]
+  [title [#gap-234-radix-parse (cx-private#1818 §15): strings:to-int reads its text in a given base 2 to 36, the base's prefix optional, an int or the bigint past int64#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:to-int "1011" 2], [$str:to-int "0b1011" 2], [$str:to-int "ff" 16], [$str:to-int "0XFF" 16], [$str:to-int " -0o17 " 8], [$str:to-int "Z" 36], [$str:to-int "0b1" 16], [$str:to-int "42" 10], [$str:to-int "ffffffffffffffffffff" 16], [= [$str:to-int "ffffffffffffffffffff" 16] [cast "0xffffffffffffffffffff" :bigint]])
+#]]
+  [out-text [#
+(11, 11, 255, 255, -15, 35, 177, 42, 1208925819614629174706175, true)
+#]]
+ ]
+
+ [case id=strings-gap1818-234e-to-int-base-absence level=core gate=enforced
+  [tags strings to-int radix absence issue-1818]
+  [title [#gap-234-radix-parse (cx-private#1818 §15): text that is not a numeral in the given base is the absence channel — a foreign digit, another base's prefix, a bare prefix, the empty string — and the one-argument form stays base 10#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([?else [$str:to-int "102" 2] 'absent'], [?else [$str:to-int "0x1" 2] 'absent'], [?else [$str:to-int "0x" 16] 'absent'], [?else [$str:to-int "" 16] 'absent'], [?else [$str:to-int "1_0" 2] 'absent'], [?else [$str:to-int "0b101"] 'absent'], [?else [$str:to-int "1f"] 'absent'])
+#]]
+  [out-text [#
+(absent, absent, absent, absent, absent, absent, absent)
+#]]
+ ]
+
+ [case id=strings-gap1818-234f-to-int-base-out-of-range-refuses level=core gate=enforced
+  [tags strings to-int radix error CXER0100 issue-1818]
+  [title [#gap-234-radix-parse (cx-private#1818 §15): strings:to-int refuses a base outside 2 to 36 CXER0100#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[$str:to-int "1" 1]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ # ── cx-private#1820 section 5 (RULED: GAPS-2) ──
+ [case id=strings-slice-gap270-cost-of-the-slice level=core grant='clock'
+  [tags strings slice length performance GAPS-2 issue-1820 gap-270]
+  [title [#gap-270 (#1820): 2,000 slices of a 100,000-character string cost at most 10x 2,000 is-empty calls (pin: about 300x)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/strings' as=str]
+[; each phase on the CPU clock, three times, the least taken: a descheduling or a collection
+   cycle charged to one run must not decide the bound (red once at load 90, 2026-10-09) ]
+[?def slices impure ($t) [?let [= $t0 [$prof:now-cpu-ns]]
+                               [= $a [$count [?for [in $i [$range 1 2000]] [yield [$str:slice $t 1 5]]]]]
+                               [= $t1 [$prof:now-cpu-ns]]
+                           ($a, [- $t1 $t0])]]
+[?def empties impure ($t) [?let [= $t0 [$prof:now-cpu-ns]]
+                                [= $b [$count [?for [in $i [$range 1 2000]] [yield [$str:is-empty $t]]]]]
+                                [= $t1 [$prof:now-cpu-ns]]
+                            ($b, [- $t1 $t0])]]
+[?let [= $t [$str:repeat 'x' 100000]]
+      [= $s1 [$slices $t]] [= $s2 [$slices $t]] [= $s3 [$slices $t]]
+      [= $e1 [$empties $t]] [= $e2 [$empties $t]] [= $e3 [$empties $t]]
+      [= $ds [$min ([$nth $s1 2], [$nth $s2 2], [$nth $s3 2])]]
+      [= $de [$min ([$nth $e1 2], [$nth $e2 2], [$nth $e3 2])]]
+  ([$first $s1], [$first $e1], [<= $ds [* 10 $de]])]
+#]]
+  [out-text [#
+(2000, 2000, true)
+#]]
+ ]
+ [case id=program-gapsdiag-err-at-module-line grant='read' level=core
+  [tags err at module lib position 1812]
+  [title "'GAPS-1: a refusal raised in a def body of a [?lib] module FILE carries the module file position and module='<resolver>'; a bundled stdlib verb keeps its call site and names no module'"]
+  [file name='rt.cx' [#
+[; a module ]
+[?def mul scope=public ($a $b)
+  [?let [= $x 1]
+    [* $a $b]]]
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib './rt.cx' as=s]
+[?lib 'cx-stdlib/strings' as=str]
+([?match [$s:mul 'x' 2] [case [err @at=$a @module=$m] ($a, $m)] [else 'none']],
+ [?match [$str:at 'abc' 9] [case [err @module=$m] $m] [case [err] 'no-module'] [else 'none']])
+#]]
+  [out-text [#
+(('4:5', './rt.cx'), no-module)
+#]]
+ ]
+ [case id=strings-doc-to-radix-example level=core
+  [tags strings to-radix fn-doc-example guide-check]
+  [title [#the fn-doc example of strings:to-radix, verbatim — guide-check backs every stdlib/strings.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:to-radix 255 2]
+#]]
+  [out-text [#
+'11111111'
+#]]
+ ]
+ [case id=gap-312-unicode-16-mappings level=core gate=enforced
+  [tags strings case unicode ucd-16 issue-1871]
+  [title [#cx-private#1871 §1 (cx-examples#312): the case tables are UCD 16.0.0 — Cyrillic TJE, the Latin letters U+A7CB…U+A7DC, U+019B and the Garay script map#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?def hex ($s) [$str:join [?for [in $c [$str:split $s '']] [yield [$str:format '{:04X}' ([$str:code-point $c])]]] ' ']]
+[?def t ($cps) [$str:join [?for [in $x [$str:split-whitespace $cps]] [yield [$str:from-code-point [$str:to-int $x 16]]]] '']]
+([$hex [$str:lower [$t '1C89']]], [$hex [$str:upper [$t '019B']]], [$hex [$str:upper [$t '10D70']]], [$hex [$str:case-fold [$t 'A7CB']]])
+#]]
+  [out-text [#
+('1C8A', A7DC, '10D50', '0264')
+#]]
+ ]
+ [case id=gap-313-title-micro-sign level=core gate=enforced
+  [tags strings title is-alpha unicode issue-1871]
+  [title [#cx-private#1871 §2 (cx-examples#313): µ, ª and º are letters (L*) — title maps µ to its titlecase Μ and does not capitalize the letter after it#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?def hex ($s) [$str:join [?for [in $c [$str:split $s '']] [yield [$str:format '{:04X}' ([$str:code-point $c])]]] ' ']]
+[?def t ($cps) [$str:join [?for [in $x [$str:split-whitespace $cps]] [yield [$str:from-code-point [$str:to-int $x 16]]]] '']]
+([$str:title 'µ'], [$str:title 'µm ªb'], [$str:is-alpha 'µ'], [$str:is-alpha 'ªº'], [$str:is-alpha '€™'])
+#]]
+  [out-text [#
+('Μ', 'Μm ªb', true, true, false)
+#]]
+ ]
+ [case id=gap-314-full-case-folding level=core gate=enforced
+  [tags strings case-fold unicode issue-1871]
+  [title [#cx-private#1871 §3 ruling (a) (cx-examples#314): case-fold is CaseFolding.txt C + F — ligatures, ŉ, iota subscript and U+1FD3 fold as Python's casefold does#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?def hex ($s) [$str:join [?for [in $c [$str:split $s '']] [yield [$str:format '{:04X}' ([$str:code-point $c])]]] ' ']]
+[?def t ($cps) [$str:join [?for [in $x [$str:split-whitespace $cps]] [yield [$str:from-code-point [$str:to-int $x 16]]]] '']]
+([= [$str:case-fold 'ﬁle'] [$str:case-fold 'FILE']], [$str:case-fold 'ﬁ'], [$str:case-fold 'ŉ'], [$str:case-fold 'ᾈ'], [= [$str:case-fold [$t '1FD3']] [$str:case-fold [$t '0390']]])
+#]]
+  [out-text [#
+(true, fi, 'ʼn', 'ἀι', true)
+#]]
+ ]
+ [case id=gap-315-cherokee-folds-to-capitals level=core gate=enforced
+  [tags strings case-fold unicode cherokee issue-1871]
+  [title [#cx-private#1871 §4 ruling (a) (cx-examples#315): Cherokee folds to its capitals, as CaseFolding.txt keeps them#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?def hex ($s) [$str:join [?for [in $c [$str:split $s '']] [yield [$str:format '{:04X}' ([$str:code-point $c])]]] ' ']]
+[?def t ($cps) [$str:join [?for [in $x [$str:split-whitespace $cps]] [yield [$str:from-code-point [$str:to-int $x 16]]]] '']]
+([$hex [$str:case-fold [$t 'AB70']]], [$hex [$str:case-fold [$t '13A0']]], [$hex [$str:case-fold [$t '13F8']]])
+#]]
+  [out-text [#
+('13A0', '13A0', '13F0')
+#]]
+ ]
+ [case id=gap-316-full-case-mappings level=core gate=enforced
+  [tags strings upper lower title unicode sigma issue-1871]
+  [title [#cx-private#1871 §5 ruling (a) (cx-examples#316): upper / lower / title are Unicode's default full case conversion — SpecialCasing's unconditional lines and Final_Sigma#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?def hex ($s) [$str:join [?for [in $c [$str:split $s '']] [yield [$str:format '{:04X}' ([$str:code-point $c])]]] ' ']]
+[?def t ($cps) [$str:join [?for [in $x [$str:split-whitespace $cps]] [yield [$str:from-code-point [$str:to-int $x 16]]]] '']]
+([$str:upper 'ﬁne'], [$str:title 'ßen'], [$str:upper 'straße'], [$str:lower 'ΟΔΟΣ'], [$str:upper 'ᾳ'], [$str:lower 'Σ'], [$str:title 'ﬁsh'])
+#]]
+  [out-text [#
+(FINE, Ssen, STRASSE, 'οδος', 'ΑΙ', 'σ', Fish)
+#]]
+ ]
+ [case id=gap-317-locale-verbs level=core gate=enforced
+  [tags strings locale upper-locale lower-locale unicode issue-1871]
+  [title [#cx-private#1871 §6 (cx-examples#317): strings:upper-locale / lower-locale answer what cx-stdlib/locale answers, and locale reads Turkish After_I and the Lithuanian lines#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?def hex ($s) [$str:join [?for [in $c [$str:split $s '']] [yield [$str:format '{:04X}' ([$str:code-point $c])]]] ' ']]
+[?def t ($cps) [$str:join [?for [in $x [$str:split-whitespace $cps]] [yield [$str:from-code-point [$str:to-int $x 16]]]] '']]
+[?lib 'cx-stdlib/locale' as=locale]
+([$str:upper-locale 'i' 'tr-TR'], [$str:lower-locale 'I' 'tr-TR'], [$locale:upper-locale 'i' 'tr-TR'], [$locale:lower-locale 'I' 'tr-TR'], [$hex [$locale:lower-locale [$t '0049 0307'] 'tr-TR']], [$hex [$locale:lower-locale [$t '00CC'] 'lt']], [$hex [$str:lower-locale [$t '00CC'] 'lt-LT']])
+#]]
+  [out-text [#
+('İ', 'ı', 'İ', 'ı', '0069', '0069 0307 0300', '0069 0307 0300')
+#]]
+ ]
+||||||| merged common ancestors
+
+ [case id=strings-replace-translate-bulk-paths level=core
+  [tags strings replace translate ascii issue-1836]
+  [title [#replace copies the runs between matches whole and translate maps an ASCII subject byte-wise; both answer as the per-character reading did (cx-private#1836 reverse-complement): overlapping and longer-than-subject patterns, a non-ASCII subject or replacement keeps the code-point path#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:replace "a\nb\n\nc" "\n" "-"], [$str:replace "aaa" "aa" "X"], [$str:replace "abc" "abcd" "X"], [$str:replace "x" "x" ""], [$str:translate "ACGTé" "ACG" "TGC"], [$str:translate "ACGT" "AC" "éG"])
+#]]
+  [out-text [#
+(a-b--c, Xa, abc, '', 'TGCTé', 'éGGT')
+#]]
+ ]
+ [case id=strings-translate-multiline-ascii-is-bytewise level=core
+  [tags strings translate ascii issue-1836]
+  [title [#translate over an ASCII subject holding newlines and tabs maps it byte-wise and keeps them (cx-private#1836: such a subject was read as not ASCII and took the code-point path), and a regex find-all over a multi-line ASCII subject answers its matches in order#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/re' as=re]
+([$str:translate "AC\tGT\nTA" "ACGT" "TGCA"], [$re:find-all-text [$re:compile '[A-Z]+'] "AB\nCD\n\nEF"])
+#]]
+  [out-text [#
+('TG\tCA\nAT', (AB, CD, EF))
+#]]
+ ]
+ [case id=strings-ascii-fast-paths-answer-as-the-code-point-paths level=core
+  [tags strings split split-lines upper lower ascii issue-1836]
+  [title [#split by '', split-lines, upper and lower over an ASCII text take byte paths (cx-private#1836) and answer as the code-point paths do: CRLF, CR and LF breaks, a kept empty line, one trailing break dropped, control bytes kept as characters#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:split-lines "a\r\nb\rc\n\nd\n"], [$str:split "a\tb" ''], [$str:upper "aZ\n1-q"], [$str:lower "AzQ\t9"], [$str:upper "é-a"], [$str:split-lines "\n"])
+#]]
+  [out-text [#
+((a, b, c, '', d), (a, '\t', b), 'AZ\n1-Q', 'azq\t9', 'É-A', (''))
+#]]
+ ]
+
+ [case id=strings-core198-strip-prefix-suffix level=core gate=enforced
+  [tags strings strip-prefix strip-suffix core198]
+  [title [#cx-core-code#198 — strip-prefix / strip-suffix drop one occurrence of the affix, the string unchanged when it does not carry it#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:strip-prefix 'foobar' 'foo'], [$str:strip-prefix 'foobar' 'bar'], [$str:strip-suffix 'a.txt.txt' '.txt'], [$str:strip-suffix 'abc' ''], [$str:strip-prefix 'xxhi' 'x'], [$str:strip-prefix 'héllo' 'hé'], [$str:strip-suffix 'ab' 'abc'])
+#]]
+  [out-text [#
+(bar, foobar, 'a.txt', abc, xhi, llo, ab)
+#]]
+ ]
+
+ [case id=strings-core189-slice-inclusive-and-negative-end level=core gate=enforced
+  [tags strings slice positions core189]
+  [title [#cx-core-code#189 — slice is 1-based and end-inclusive; an end below 1 is an empty-direction range answering '', never a count from the end#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings' as=str]
+([$str:slice 'abcdef' 2 4], [$str:slice 'abcdef' 1 -1], [$str:slice 'abcdef' 1 0], [$str:slice 'abcdef' -3 2], [$str:slice 'abcdef' 5 99])
+#]]
+  [out-text [#
+(bcd, '', '', ab, ef)
+#]]
+ ]
+
+ [case id=strings-doc-strip-prefix-example level=core gate=enforced
+  [tags strings strip-prefix fn-doc-example guide-check]
+  [title [#the fn-doc example of strings:strip-prefix, verbatim#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:strip-prefix "foobar" "foo"]
+#]]
+  [out-text [#
+bar
+#]]
+ ]
+
+ [case id=strings-doc-strip-suffix-example level=core gate=enforced
+  [tags strings strip-suffix fn-doc-example guide-check]
+  [title [#the fn-doc example of strings:strip-suffix, verbatim#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:strip-suffix "a.txt.txt" ".txt"]
+#]]
+  [out-text [#
+'a.txt'
+#]]
+ ]
+
+]

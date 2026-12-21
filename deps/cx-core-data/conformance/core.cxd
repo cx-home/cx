@@ -1,0 +1,2258 @@
+[test-suite name=core ring=0
+  [doc [#
+# CX Conformance — Core Tests
+# Version: 1.0 — 2026-04-19
+# Covers: Document, Element, Text, Comment, PI, XMLDecl, CXDirective,
+#         EntityRef, RawText, EntityDecl, DoctypeDecl, and related decl types.
+#]]
+
+ [case id=001-empty-doc level=core
+  [tags document empty]
+  [in-cx [##]]
+  [out-ast [#
+{"type":"Document"}
+#]]
+  [out-xml [##]]
+  [out-cx [##]]
+ ]
+
+ [case id=002-element-empty level=core
+  [tags element]
+  [in-cx [#
+[br]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {"type": "Element", "name": "br"}
+  ]
+}
+#]]
+  [out-xml [#
+<br/>
+#]]
+  [out-cx [#
+[br]
+#]]
+ ]
+
+ [case id=831-collection-item-string-stays-program-readable level=core
+  [tags canonical collection map sequence issue-831 L11]
+  [in-cx [#
+[m {k: 'a b', j: 'a.b', u: 'https://a.com', ok: 'x', p: 'a/b'} [note a b]]
+#]]
+  [out-cx [#
+[m
+  {k: 'a b', j: 'a.b', u: 'https://a.com', ok: x, p: a/b}
+  [note a b]
+]
+#]]
+ ]
+
+ [case id=831-sequence-item-string-stays-program-readable level=core
+  [tags canonical sequence issue-831]
+  [in-cx [#
+[s ('x', 'a b', 'a.b')]
+#]]
+  [out-cx [#
+[s (x, 'a b', 'a.b')]
+#]]
+ ]
+
+ [case id=003-element-text level=core
+  [tags element text]
+  [in-cx [#
+[p Hello]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "Text", "value": "Hello"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<p>Hello</p>
+#]]
+  [out-cx [#
+[p Hello]
+#]]
+ ]
+
+ [case id=004-element-attrs-only level=core
+  [tags element attrs]
+  [in-cx [#
+[input type=text name=q]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "input",
+      "attrs": [
+        {"name": "type", "value": "text"},
+        {"name": "name", "value": "q"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<input type="text" name="q"/>
+#]]
+  [out-cx [#
+[input type=text name=q]
+#]]
+ ]
+
+ [case id=005-element-attrs-text level=core
+  [tags element attrs text]
+  [in-cx [#
+[a href=https://example.com/path Click here]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "a",
+      "attrs": [{"name": "href", "value": "https://example.com/path"}],
+      "items": [{"type": "Text", "value": "Click here"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<a href="https://example.com/path">Click here</a>
+#]]
+  [out-cx [#
+[a href=https://example.com/path Click here]
+#]]
+ ]
+
+ [case id=006-nested-elements level=core
+  [tags element nested]
+  [in-cx [#
+[config
+  [db host=localhost port=5432]
+  [server port=8080]
+]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "config",
+      "items": [
+        {
+          "type": "Element",
+          "name": "db",
+          "attrs": [
+            {"name": "host", "value": "localhost"},
+            {"name": "port", "value": 5432, "dataType": "int"}
+          ]
+        },
+        {
+          "type": "Element",
+          "name": "server",
+          "attrs": [{"name": "port", "value": 8080, "dataType": "int"}]
+        }
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<config>
+  <db host="localhost" port="5432"/>
+  <server port="8080"/>
+</config>
+#]]
+  [out-cx [#
+[config
+  [db host=localhost port=5432]
+  [server port=8080]
+]
+#]]
+ ]
+
+ [case id=007-mixed-content level=core
+  [tags element text mixed]
+  [in-cx [#
+[p text [b bold] more]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [
+        {"type": "Text", "value": "text "},
+        {
+          "type": "Element",
+          "name": "b",
+          "items": [{"type": "Text", "value": "bold"}]
+        },
+        {"type": "Text", "value": " more"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<p>text <b>bold</b> more</p>
+#]]
+  [out-cx [#
+[p 'text ' [b bold] ' more']
+#]]
+ ]
+
+ [case id=008-multi-root level=core
+  [tags document multi-root]
+  [in-cx [#
+[title Hello]
+[body
+  [p World]
+]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "title",
+      "items": [{"type": "Text", "value": "Hello"}]
+    },
+    {
+      "type": "Element",
+      "name": "body",
+      "items": [
+        {
+          "type": "Element",
+          "name": "p",
+          "items": [{"type": "Text", "value": "World"}]
+        }
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<title>Hello</title>
+<body>
+  <p>World</p>
+</body>
+#]]
+  [out-cx [#
+[title Hello]
+[body
+  [p World]
+]
+#]]
+ ]
+
+ [case id=009-quoted-text level=core
+  [tags text quoted whitespace]
+  [in-cx [#
+[pre '  indented  ']
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "pre",
+      "items": [{"type": "Text", "value": "  indented  "}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<pre>  indented  </pre>
+#]]
+  [out-cx [#
+[pre '  indented  ']
+#]]
+ ]
+
+ [case id=010-comment level=core
+  [tags comment]
+  [in-cx [#
+[;a comment]
+[p text]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "prolog": [
+    {"type": "Comment", "value": "a comment"}
+  ],
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "Text", "value": "text"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<!--a comment-->
+<p>text</p>
+#]]
+  [out-cx [#
+[;a comment]
+[p text]
+#]]
+ ]
+
+ [case id=011-comment-in-element level=core
+  [tags comment element]
+  [in-cx [#
+[div
+  [;section one]
+  [p Hello]
+]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "div",
+      "items": [
+        {"type": "Comment", "value": "section one"},
+        {
+          "type": "Element",
+          "name": "p",
+          "items": [{"type": "Text", "value": "Hello"}]
+        }
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<div>
+  <!--section one-->
+  <p>Hello</p>
+</div>
+#]]
+  [out-cx [#
+[div
+  [;section one]
+  [p Hello]
+]
+#]]
+ ]
+
+ [case id=012-rawtext level=core
+  [tags rawtext cdata]
+  [in-cx [#
+[script [# if (x < y) { return [1,2]; } ##][#]]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "script",
+      "items": [
+        {"type": "RawText", "value": " if (x < y) { return [1,2]; } "}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<script><![CDATA[ if (x < y) { return [1,2]; } ]]></script>
+#]]
+  [out-cx [#
+[script [# if (x < y) { return [1,2]; } ##][#]]
+#]]
+ ]
+
+ [case id=013-entity-ref level=core
+  [tags entity entityref]
+  [in-cx [#
+[p &amp; &lt; &gt;]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [
+        {"type": "EntityRef", "name": "amp"},
+        {"type": "Text", "value": " "},
+        {"type": "EntityRef", "name": "lt"},
+        {"type": "Text", "value": " "},
+        {"type": "EntityRef", "name": "gt"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<p>&amp; &lt; &gt;</p>
+#]]
+  [out-cx [#
+[p &amp; &lt; &gt;]
+#]]
+ ]
+
+ [case id=014-charref level=core
+  [tags charref text]
+  [in-cx [#
+[p &#169; 2026]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "Text", "value": "© 2026"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<p>© 2026</p>
+#]]
+  [out-cx [#
+[p © 2026]
+#]]
+ ]
+
+ [case id=015-pi level=core
+  [tags pi]
+  [in-cx [#
+[?php return 42]
+[root]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "prolog": [
+    {"type": "PI", "target": "php", "data": "return 42"}
+  ],
+  "elements": [
+    {"type": "Element", "name": "root"}
+  ]
+}
+#]]
+  [out-xml [#
+<?php return 42?>
+<root/>
+#]]
+  [out-cx [#
+[?php return 42]
+[root]
+#]]
+ ]
+
+ [case id=016-xmldecl level=core
+  [tags xmldecl prolog]
+  [in-cx [#
+[?xml version=1.0 encoding=UTF-8]
+[root]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "prolog": [
+    {"type": "XMLDecl", "version": "1.0", "encoding": "UTF-8"}
+  ],
+  "elements": [
+    {"type": "Element", "name": "root"}
+  ]
+}
+#]]
+  [out-xml [#
+<?xml version="1.0" encoding="UTF-8"?>
+<root/>
+#]]
+  [out-cx [#
+[?xml version=1.0 encoding=UTF-8]
+[root]
+#]]
+ ]
+
+ [case id=017-cxdirective level=core
+  [tags cxdirective]
+  [in-cx [#
+[?cx include=base.cx]
+[root]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "prolog": [
+    {
+      "type": "CXDirective",
+      "attrs": [{"name": "include", "value": "base.cx"}]
+    }
+  ],
+  "elements": [
+    {"type": "Element", "name": "root"}
+  ]
+}
+#]]
+  [out-xml [#
+<?cx include="base.cx"?>
+<root/>
+#]]
+  [out-cx [#
+[?cx include=base.cx]
+[root]
+#]]
+ ]
+
+ [case id=018-namespaces level=core
+  [tags namespaces attrs]
+  [in-cx [#
+[doc xmlns=urn:doc xmlns:xl=http://www.w3.org/1999/xlink
+  [xl:a href=https://example.com Link]
+]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "doc",
+      "attrs": [
+        {"name": "xmlns", "value": "urn:doc"},
+        {"name": "xmlns:xl", "value": "http://www.w3.org/1999/xlink"}
+      ],
+      "items": [
+        {
+          "type": "Element",
+          "name": "xl:a",
+          "attrs": [{"name": "href", "value": "https://example.com"}],
+          "items": [{"type": "Text", "value": "Link"}]
+        }
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<doc xmlns="urn:doc" xmlns:xl="http://www.w3.org/1999/xlink">
+  <xl:a href="https://example.com">Link</xl:a>
+</doc>
+#]]
+  [out-cx [#
+[doc xmlns=urn:doc xmlns:xl=http://www.w3.org/1999/xlink
+  [xl:a href=https://example.com Link]
+]
+#]]
+ ]
+
+ [case id=019-doctype-internal level=core
+  [tags doctype dtd]
+  [in-cx [#
+[!DOCTYPE root [
+  [!ELEMENT root EMPTY]
+]]
+[root]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "doctype": {
+    "type": "DoctypeDecl",
+    "name": "root",
+    "intSubset": [
+      {"type": "ElementDecl", "name": "root", "contentspec": "EMPTY"}
+    ]
+  },
+  "elements": [
+    {"type": "Element", "name": "root"}
+  ]
+}
+#]]
+  [out-xml [#
+<!DOCTYPE root [
+  <!ELEMENT root EMPTY>
+]>
+<root/>
+#]]
+  [out-cx [#
+[!DOCTYPE root [
+  [!ELEMENT root EMPTY]
+]]
+[root]
+#]]
+ ]
+
+ [case id=020-entity-decl-internal level=core
+  [tags entity decl]
+  [in-cx [#
+[!ENTITY greeting 'Hello World']
+[p &greeting;]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "EntityDecl",
+      "kind": "GE",
+      "name": "greeting",
+      "def": "Hello World"
+    },
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "EntityRef", "name": "greeting"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<!ENTITY greeting "Hello World">
+<p>&greeting;</p>
+#]]
+  [out-cx [#
+[!ENTITY greeting 'Hello World']
+[p &greeting;]
+#]]
+ ]
+
+ [case id=021-entity-decl-external level=core
+  [tags entity decl external]
+  [in-cx [#
+[!ENTITY ext SYSTEM 'data.txt']
+[p &ext;]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "EntityDecl",
+      "kind": "GE",
+      "name": "ext",
+      "def": {"externalID": {"system": "data.txt"}}
+    },
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "EntityRef", "name": "ext"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<!ENTITY ext SYSTEM "data.txt">
+<p>&ext;</p>
+#]]
+  [out-cx [#
+[!ENTITY ext SYSTEM 'data.txt']
+[p &ext;]
+#]]
+ ]
+
+ [case id=022-entity-decl-pe level=core
+  [tags entity decl pe]
+  [in-cx [#
+[!ENTITY % common 'id CDATA #REQUIRED']
+[p text]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "EntityDecl",
+      "kind": "PE",
+      "name": "common",
+      "def": "id CDATA #REQUIRED"
+    },
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "Text", "value": "text"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<!ENTITY % common "id CDATA #REQUIRED">
+<p>text</p>
+#]]
+  [out-cx [#
+[!ENTITY % common 'id CDATA #REQUIRED']
+[p text]
+#]]
+ ]
+
+ [case id=023-element-decl level=extended
+  [tags dtd elementdecl]
+  [in-cx [#
+[!ELEMENT p (#PCDATA|b|em)*]
+[p text]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {"type": "ElementDecl", "name": "p", "contentspec": "(#PCDATA|b|em)*"},
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "Text", "value": "text"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<!ELEMENT p (#PCDATA|b|em)*>
+<p>text</p>
+#]]
+  [out-cx [#
+[!ELEMENT p (#PCDATA|b|em)*]
+[p text]
+#]]
+ ]
+
+ [case id=024-attlist-decl level=extended
+  [tags dtd attlist]
+  [in-cx [#
+[!ATTLIST img src CDATA #REQUIRED alt CDATA #IMPLIED]
+[img src=logo.png]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "AttlistDecl",
+      "name": "img",
+      "defs": [
+        {"name": "src", "type": "CDATA", "default": "#REQUIRED"},
+        {"name": "alt", "type": "CDATA", "default": "#IMPLIED"}
+      ]
+    },
+    {
+      "type": "Element",
+      "name": "img",
+      "attrs": [{"name": "src", "value": "logo.png"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<!ATTLIST img src CDATA #REQUIRED alt CDATA #IMPLIED>
+<img src="logo.png"/>
+#]]
+  [out-cx [#
+[!ATTLIST img src CDATA #REQUIRED alt CDATA #IMPLIED]
+[img src=logo.png]
+#]]
+ ]
+
+ [case id=025-notation-decl level=extended
+  [tags dtd notation]
+  [in-cx [#
+[!NOTATION gif PUBLIC 'image/gif']
+[p text]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "NotationDecl",
+      "name": "gif",
+      "publicID": "image/gif"
+    },
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "Text", "value": "text"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<!NOTATION gif PUBLIC "image/gif">
+<p>text</p>
+#]]
+  [out-cx [#
+[!NOTATION gif PUBLIC 'image/gif']
+[p text]
+#]]
+ ]
+
+ [case id=026-conditional-sect level=extended
+  [tags dtd conditional]
+  [in-cx [#
+[![INCLUDE[
+  [!ELEMENT x EMPTY]
+]]]
+[root [x]]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "ConditionalSect",
+      "kind": "include",
+      "subset": [
+        {"type": "ElementDecl", "name": "x", "contentspec": "EMPTY"}
+      ]
+    },
+    {
+      "type": "Element",
+      "name": "root",
+      "items": [{"type": "Element", "name": "x"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<![INCLUDE[
+  <!ELEMENT x EMPTY>
+]]>
+<root>
+  <x/>
+</root>
+#]]
+  [out-cx [#
+[![INCLUDE[
+  [!ELEMENT x EMPTY]
+]]]
+[root
+  [x]
+]
+#]]
+ ]
+
+ [case id=027-unparsed-entity level=core
+  [tags entity decl ndata]
+  [in-cx [#
+[!ENTITY logo SYSTEM 'logo.png' NDATA png]
+[p image]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "EntityDecl",
+      "kind": "GE",
+      "name": "logo",
+      "def": {
+        "externalID": {"system": "logo.png"},
+        "ndata": "png"
+      }
+    },
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "Text", "value": "image"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<!ENTITY logo SYSTEM "logo.png" NDATA "png">
+<p>image</p>
+#]]
+  [out-cx [#
+[!ENTITY logo SYSTEM 'logo.png' NDATA png]
+[p image]
+#]]
+ ]
+
+ [case id=028-bool-scalar-autotype level=core
+  [tags scalar bool autotype regression]
+  [in-cx [#
+[active true]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "active",
+      "items": [{"type": "Scalar", "dataType": "bool", "value": true}]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[active true]
+#]]
+  [out-json [#
+{"active": true}
+#]]
+ ]
+
+ [case id=029-bool-scalar-false level=core
+  [tags scalar bool autotype regression]
+  [in-cx [#
+[enabled false]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "enabled",
+      "items": [{"type": "Scalar", "dataType": "bool", "value": false}]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[enabled false]
+#]]
+  [out-json [#
+{"enabled": false}
+#]]
+ ]
+
+ [case id=030-null-scalar-autotype level=core
+  [tags scalar null autotype regression]
+  [in-cx [#
+[value null]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "value",
+      "items": [{"type": "Scalar", "dataType": "null", "value": null}]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[value null]
+#]]
+  [out-json [#
+{"value": null}
+#]]
+ ]
+
+ [case id=031-quoted-bool-preserved level=core
+  [tags scalar string quoting cx-output regression]
+  [in-cx [#
+[status 'true']
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "status",
+      "items": [{"type": "Text", "value": "true"}]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[status 'true']
+#]]
+  [out-json [#
+{"status": "true"}
+#]]
+ ]
+
+ [case id=032-raw-text-not-heading level=core
+  [tags raw-text heading disambiguation regression]
+  [in-cx [#
+[script [# raw content ##][#]]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "script",
+      "items": [{"type": "RawText", "value": " raw content "}]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[script [# raw content ##][#]]
+#]]
+ ]
+
+ [case id=033-b-element-name-preserved level=core
+  [tags element html-alias name-preservation regression]
+  [in-cx [#
+[b bold text]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "b",
+      "items": [{"type": "Text", "value": "bold text"}]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[b bold text]
+#]]
+ ]
+
+ [case id=034-conditional-sect-close level=extended
+  [tags dtd conditional close-bracket regression]
+  [in-cx [#
+[![INCLUDE[
+  [!ELEMENT x EMPTY]
+]]]
+[root]
+#]]
+  [out-cx [#
+[![INCLUDE[
+  [!ELEMENT x EMPTY]
+]]]
+[root]
+#]]
+ ]
+
+ [case id=035-apostrophe-in-bare-prose level=core
+  [tags parser bare-prose apostrophe contractions]
+  [in-cx [#
+[prose it's broken when binding's API uses Bob's name.]
+#]]
+  [out-cx [#
+[prose it's broken when binding's API uses Bob's name.]
+#]]
+ ]
+
+ [case id=035a-apostrophe-in-comma-body level=core
+  [title an apostrophe inside a word is text in a comma body too and never a quote opener]
+  [tags parser bare-prose apostrophe contractions comma-array]
+  [in-cx [#
+[prose it's broken, and Bob's API stays]
+#]]
+  [out-cx [#
+[prose ["it's broken", "and Bob's API stays"]]
+#]]
+ ]
+
+ [case id=035b-apostrophe-comma-body-swallows-no-sibling level=core
+  [title a pattern's captures join the group binder list in pattern source order, left to right, depth first]
+  [tags parser bare-prose apostrophe contractions comma-array]
+  [in-cx [#
+[doc [title a pattern's captures join the group binder list in pattern source order, left to right, depth first] [after 1] [last 2]]
+#]]
+  [out-cx [#
+[doc
+  [title ["a pattern's captures join the group binder list in pattern source order", 'left to right', 'depth first']]
+  [after 1]
+  [last 2]
+]
+#]]
+ ]
+
+ [case id=035c-quoted-item-in-comma-body-still-opens level=core
+  [title a quote at a token start still opens a string and an apostrophe on its own doesn't]
+  [tags parser bare-prose apostrophe contractions comma-array]
+  [in-cx [#
+[prose 'a quoted item', it's bare, "so is this one"]
+#]]
+  [out-cx [#
+[prose ['a quoted item', "it's bare", 'so is this one']]
+#]]
+ ]
+
+ [case id=036-comment-brackets-balance level=core
+  [tags comment brackets]
+  [in-cx [#
+[;see [?let] and [$store:put-doc $s $d] before editing]
+[p text]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "prolog": [
+    {"type": "Comment", "value": "see [?let] and [$store:put-doc $s $d] before editing"}
+  ],
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "Text", "value": "text"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<!--see [?let] and [$store:put-doc $s $d] before editing-->
+<p>text</p>
+#]]
+  [out-cx [#
+[;see [?let] and [$store:put-doc $s $d] before editing]
+[p text]
+#]]
+ ]
+
+ [; D2 enforcement (lexicon.ebnf §10, graduated 2026-06-03; #391): an
+    attribute value is ALWAYS a single scalar. A paren-, brace-, or
+    bracket-opened value (other than the hash-raw string form) is the
+    REMOVED node-valued-attribute feature and must be a parse error. Before
+    this the parser neither accepted the removed feature cleanly nor
+    rejected it — a nested form like the listener case below silently
+    SCRAMBLED into a half-string, half-stray-child reading (fmt -w would
+    corrupt the file). Rich/list data goes in a child element; the string
+    escape hatch is the hash-raw form. ]
+
+ [case id=037-attr-value-paren-rejected level=core
+  [tags parser attribute scalar-only d2 issue-391]
+  [in-cx [#
+[m x=($a $b)]
+#]]
+  [out-err [#
+scalar-only
+#]]
+ ]
+
+ [case id=038-attr-value-map-rejected level=core
+  [tags parser attribute scalar-only d2 issue-391]
+  [in-cx [#
+[m x={k: 1}]
+#]]
+  [out-err [#
+scalar-only
+#]]
+ ]
+
+ [case id=039-attr-value-element-rejected level=core
+  [tags parser attribute scalar-only d2 issue-391]
+  [in-cx [#
+[listener fd=6 local=([addr host="a"] [addr host="b"])]
+#]]
+  [out-err [#
+scalar-only
+#]]
+ ]
+
+ [case id=040-attr-value-bracket-element-rejected level=core
+  [tags parser attribute scalar-only d2 issue-391]
+  [in-cx [#
+[m x=[q]]
+#]]
+  [out-err [#
+scalar-only
+#]]
+ ]
+
+ [case id=041-attr-value-directive-bracket-rejected level=core
+  [tags parser attribute scalar-only d2 issue-396 directive]
+  [in-cx [#
+[?cx custom=[q]]
+[root]
+#]]
+  [out-err [#
+scalar-only
+#]]
+ ]
+
+ [; #1019 (2026-08-26): the CALL-valued attribute — the one member of this
+    family whose two readings legitimately DISAGREE, pinned here so the
+    disagreement is a contract rather than a rumour.
+
+    `[m x=[+ 1 2]]` is a legal PROGRAM form and an illegal DATA attribute:
+    the program reading evaluates the head and binds the SCALAR it reduces
+    to (`[m x=3]`, code.md §6.4.1 — an attribute VALUE must reduce to a
+    scalar at EVAL time), while the data reading has no evaluator and so
+    refuses the bracket opener outright at PARSE time (lexicon §10 D2,
+    cx-err:E211, exactly as 037-041 above). Both verdicts are RIGHT: DATA is
+    a SUBSET of PROGRAM (code.md §1.3), so a form the program reading admits
+    need not survive the data reading, and the reverse would be the defect.
+    Precedent: ledger/rulings_2026_08_20_diagram_wave3.md — "the SCANNER was
+    fixed", the same shape of resolution.
+
+    Cases 037-040 are the forms that reduce to NOTHING (a paren/brace/bare
+    bracket has no head to evaluate), so both readings refuse them and they
+    are both_reject in the corpus census. THIS row is the other half: it is
+    the census's code_only member of the family, and that asymmetry is the
+    fixture's whole point.
+
+    The CONVERT surface (`cx --ast`, cli.md §2.2) is the data reading, so it
+    refuses too — and appends ONE orientation line naming the lane when the
+    refused source is program-shaped. ]
+
+ [case id=041a-attr-value-call-rejected level=core
+  [tags parser attribute scalar-only d2 issue-1019 data-program-fork]
+  [in-cx [#
+[m x=[+ 1 2]]
+#]]
+  [out-err [#
+cx-err:E211
+#]]
+ ]
+
+ [; #455 (2026-07-14): a [; comment ] child MUST NOT terminate the element
+    head's attribute run. Comments are lexical trivia (lexicon.ebnf §1
+    rules L2/L3: "skipped; never reach the parser") — a document with a
+    comment between attributes means exactly what it means without the
+    comment. Pre-fix the DATA reader broke the ElementMeta loop at every
+    bracket opener, comment openers included, so a bare key=value line
+    AFTER a comment child parsed as TEXT while the program reading (fmt,
+    json, eval) read the SAME line as an ATTRIBUTE — a lane split in the
+    strict-canonical (hash-bearing) form. Cases 042-044 pin the three #455
+    repros across out-cx (lossless), out-canonical (strict), and out-json. ]
+
+ [case id=042-attr-after-comment-child level=core
+  [tags parser attribute comment trivia issue-455 issue-829]
+  [in-cx [#
+[config
+ [; c ]
+ env=dev
+ [server host=localhost]
+]
+#]]
+  [; RE-BLESSED (issue-829 remainder). The comment sits in the ELEMENT-META
+     zone BEFORE `env=dev`, and the emit put it after — meta-zone comments
+     were retained by prepending them to items, and attributes are written
+     before items, so the comment was hoisted past every attribute it came
+     before. It now carries a presentation-only `meta_attr_index` (the
+     attribute count it sat after) and is written back into the meta run.
+     out-canonical is UNCHANGED: canonical strips comments, so no hash
+     moves — which is the constraint #469 imposed and this respects. ]
+  [out-cx [#
+[config [; c ] env=dev
+  [server host=localhost]
+]
+#]]
+  [out-canonical [#
+[config env=dev
+  [server host=localhost]
+]
+#]]
+  [out-json [#
+{"config": {"env": "dev", "server": {"host": "localhost"}}}
+#]]
+ ]
+
+ [case id=043-attr-before-comment-child level=core
+  [tags parser attribute comment trivia issue-455]
+  [in-cx [#
+[config
+ env=dev
+ [; c ]
+ [server host=localhost]
+]
+#]]
+  [out-cx [#
+[config env=dev
+  [; c ]
+  [server host=localhost]
+]
+#]]
+  [out-canonical [#
+[config env=dev
+  [server host=localhost]
+]
+#]]
+  [out-json [#
+{"config": {"env": "dev", "server": {"host": "localhost"}}}
+#]]
+ ]
+
+ [case id=044-attr-after-comment-no-siblings level=core
+  [tags parser attribute comment trivia issue-455]
+  [in-cx [#
+[config
+ [; c ]
+ env=dev
+]
+#]]
+  [out-cx [#
+[config [; c ] env=dev]
+#]]
+  [; RE-BLESSED TWICE, and the second one closes the defect the first one
+     exposed.
+     (issue-825) It used to read `[config env=dev]` on the stated policy
+     that "inline positions have no canonical home for a comment". That
+     justification was false for the BLOCK form: `[; … ]` is
+     self-delimiting and composes beside any sibling, which is what the
+     multiline lane had been doing all along. canonical.md §1.1 requires
+     lossless canonical to preserve every node, so the drop was a
+     limitation wearing a policy's clothes. It then read
+     `[config env=dev [; c ]]` — preserved but MISPLACED, recorded here as
+     the separate, now-visible issue-829.
+     (issue-829 remainder) Placement is now correct. The comment carries a
+     presentation-only `meta_attr_index` — how many attributes preceded it
+     — and the emitter writes it back into the meta run. The node itself
+     does not move and canonical still strips comments, so out-canonical
+     is unchanged and no hash moves (the #469 constraint).
+     The #455 point this case pins is unchanged: env=dev stays an
+     ATTRIBUTE in every lane. ]
+  [out-canonical [#
+[config env=dev]
+#]]
+  [out-json [#
+{"config": {"env": "dev"}}
+#]]
+ ]
+
+ [; #469 (2026-07-15): the remaining comment-trivia zones after #455.
+    Comments are lexical trivia (lexicon.ebnf §1 rules L2/L3) — a document
+    means exactly what it means without them, in EVERY position. Cases
+    045-046 pin body-text inertness (a comment between bare text runs no
+    longer splits the run into separate canonical text nodes — the strict
+    canonical and hash are those of the comment-free document); case 047
+    pins ElementMeta line-comment retention (lossless fmt keeps `# …` in
+    that zone exactly as #455 keeps `[; … ]`); case 048 pins the pooled
+    table emitter re-emitting the comments the parser retains before a
+    `[table[…]]` head. ]
+
+ [case id=045-comment-between-text-runs level=core
+  [tags parser comment trivia text canonical issue-469]
+  [in-cx [#
+[config a [; c ] b]
+#]]
+  [; The comment interrupts a bare text run: the run reads as ONE text node
+     ("a b", exactly the comment-free reading) — that part is unchanged.
+     RE-BLESSED (issue-829, RULED 829-1c): the comment now also keeps its
+     POSITION. It rides the run as a presentation-only run_offset, so the
+     lossless emitter re-places it by splitting the rendered TEXT while the
+     run stays ONE node — the #469 hash-inertness this case pins is intact
+     (see the canonical umbrella's hash-inert assertions). ]
+  [out-cx [#
+[config a [; c ] b]
+#]]
+  [out-canonical [#
+[config a b]
+#]]
+  [out-json [#
+{"config": "a b"}
+#]]
+ ]
+
+ [case id=046-line-comment-between-text-runs level=core
+  [tags parser comment trivia text canonical issue-469]
+  [in-cx [#
+[config a
+ # c
+ b
+]
+#]]
+  [; RE-BLESSED (issue-825). A LINE comment has no inline spelling — §2.9
+     keeps `# text` terminated at end of line rather than converting it to
+     block form — so its element takes the MULTILINE lane and the leaves
+     get the same indent their siblings get. The text run still reads as
+     ONE node ("a b"); only the layout carrying it changed. Placement is
+     leading here for the issue-829 reason case 044 records. ]
+  [out-cx [#
+[config
+  # c
+  a b
+]
+#]]
+  [out-canonical [#
+[config a b]
+#]]
+  [out-json [#
+{"config": "a b"}
+#]]
+ ]
+
+ [case id=047-line-comment-elementmeta-retained level=core
+  [tags parser comment trivia fmt lossless issue-469]
+  [in-cx [#
+[config
+ # c
+ [child v]
+]
+#]]
+  [; #455 retained `[; … ]` block comments in ElementMeta position; the
+     `# …` line-comment form gets the same retention (it was silently
+     discarded by the LOSSLESS formatter). Strict canonical still strips
+     it — the hash is comment-insensitive as before. ]
+  [out-cx [#
+[config
+  # c
+  [child v]
+]
+#]]
+  [out-canonical [#
+[config
+  [child v]
+]
+#]]
+  [out-json [#
+{"config": {"child": "v"}}
+#]]
+ ]
+
+ [case id=048-comment-before-table-head level=core
+  [tags parser comment trivia table fmt lossless issue-469]
+  [in-cx [#
+[users [; c ] [table[name age]]
+ alice 30
+ bob 25
+]
+#]]
+  [; #455 made the parser RETAIN a comment between the element name and the
+     `[table[…]]` head (it rides as an item on the pooled table element); the
+     pooled table emitter now re-emits it — each retained comment goes on
+     its own line between the name and the `[table[…]]` clause, a position
+     the reader collects back into the same item slot (fixpoint). ]
+  [out-cx [#
+[users
+  [; c ]
+  [table[name age]]
+  alice 30
+  bob 25
+]
+#]]
+  [out-canonical [#
+[users [table[name age]]
+  alice 30
+  bob 25
+]
+#]]
+ ]
+
+ [; #396 owner ruling 1b (2026-07-13): the pipe-block attr form is retired
+    too (extended.cxd 041 pins the rejection) — attributes have ONE value
+    channel, a scalar; the hash-raw string form is the sole bracket-opened
+    escape hatch, and it yields the CONTENT as a string in BOTH readers. ]
+
+ [; The hash-raw attr STRING form — the one legal bracket opener, D2's
+    escape hatch — keeps its coverage in extended.cxd ("attr-value hash-raw
+    direct"): raw islands close at the first hash-bracket terminator, so
+    that fixture needs the doubled-hash escaping convention and lives where
+    it already has it. ]
+
+ [; #1263 (2026-09-10): the canonical emitter's attribute-quoting predicate
+    (`cx_quote_attr_if_needed`) is the WRITE side of the 037-041a family
+    above. Those cases pin that a bracket-, paren- or brace-OPENED attribute
+    value is refused on the READ side (D2, cx-err:E211, scalar-only); these
+    three pin that the emitter never WRITES one. A string attribute whose
+    value carries `[` or `]`, or opens with `(` or `{`, was emitted bare, so
+    `cx canonical` produced text the parser then refused — and the canonical
+    form is the identity, so `cx hash FILE` and `[$cx:hash [$cx:parse …]]`
+    answered differently for one document. Measured on the whole punctuation
+    set the issue lists: `#`, `$`, `&`, `;`, `!`, `*`, `<`, `|`, `%`, `^`,
+    `?`, `/`, `,`, `=`, a MID-value `(`/`{`/`)`/`}` and a trailing `)` all
+    round-trip bare and are left bare — quoting them would move canonical
+    bytes with no round-trip owed. The numeric / `true` / `false` / `null`
+    shapes the issue also lists were already covered by `cx_would_autotype`.
+    So the added set is exactly the measured one: `[` or `]` ANYWHERE, and a
+    LEADING `(` or `{`. ]
+
+ [case id=049-attr-string-with-bracket-emits-quoted level=core
+  [tags canonical emitter attribute quoting roundtrip scalar-only d2 issue-1263]
+  [in-cx [#
+[doc [check path="/x" has="[item" also="a]b" mid="a[b"]]
+#]]
+  [out-canonical [#
+[doc
+  [check path=/x has='[item' also='a]b' mid='a[b']
+]
+#]]
+ ]
+
+ [case id=050-attr-string-opening-paren-or-brace-emits-quoted level=core
+  [tags canonical emitter attribute quoting roundtrip scalar-only d2 issue-1263]
+  [; The MID-value `(`/`{` twins ride in the same row on purpose: they are
+     the discriminator that the added rule is LEADING-only for these two
+     openers, and not a blanket "contains a bracket" quote. ]
+  [in-cx [#
+[doc [a v="(item" w="{item" x="a(b" y="a{b"]]
+#]]
+  [out-canonical [#
+[doc
+  [a v='(item' w='{item' x=a(b y=a{b]
+]
+#]]
+ ]
+
+ [case id=051-attr-string-punctuation-stays-bare level=core
+  [tags canonical emitter attribute quoting roundtrip issue-1263]
+  [; The negative half of #1263, so the fix cannot quietly widen later: each
+     of these round-trips bare through the parser (measured), so canonical
+     keeps the bare spelling and the bytes of every document already pinned
+     on them do not move. ]
+  [in-cx [#
+[doc [a h="#item" d="$item" m="a&b" s=";item" b="!item" t="*item" l="<item" p="a|b" c="a,b" e="a=b" r="item)" q="a}b" u="/x/y" z="?item"]]
+#]]
+  [out-canonical [#
+[doc
+  [a h=#item d=$item m=a&b s=;item b=!item t=*item l=<item p=a|b c=a,b e=a=b r=item) q=a}b u=/x/y z=?item]
+]
+#]]
+ ]
+
+ [; logfmt mode (grammar.ebnf [2]): a document whose first token is `name=`
+    is made of top-level attributes, and each line reads as one anonymous
+    `_` element carrying that line's attributes, auto-typed like any other
+    attribute — a log stream is a CX document (RULED: DOCSOK-1). ]
+ [case id=logfmt-001-each-line-one-element level=core
+  [tags logfmt document attribute autotype]
+  [in-cx [#
+ts=2026-05-07T10:30:00Z level=info svc=api req_id=abc123 latency_ms=45
+ts=2026-05-07T10:30:01Z level=warn svc=api req_id=def456 latency_ms=210 slow=true
+#]]
+  [out-cx [#
+[_ ts=2026-05-07T10:30:00Z level=info svc=api req_id=abc123 latency_ms=45]
+[_ ts=2026-05-07T10:30:01Z level=warn svc=api req_id=def456 latency_ms=210 slow=true]
+#]]
+ ]
+
+ [; ── #1776 bug 1: a bare word that is an exponent with no mantissa is TEXT (lexicon [L20b]) ──
+    [L20b] Float ::= Mantissa ([eE] [+-]? Integer)? | Integer [eE] [+-]? Integer — a Float needs a
+    mantissa digit, and an exponent marker needs its Integer. `e-1`, `e5`, `E-2`, `e+1`, `.e1` have no
+    mantissa digit (the only digits are the exponent's) and `1e` has no exponent digits: none is a
+    Number, so by [L20]'s token rule each is a bare word — Text — never the float 0.0e0 the reader
+    used to answer (atof64 leniently reads them as zero). The writer already quoted them; now the
+    reader agrees. ]
+
+ [case id=060-a-bare-exponent-word-attribute-reads-as-text level=core
+  [tags scalar autotype float exponent text ring-0 issue-1776]
+  [in-cx [#
+[a id=e-1 b=e5 c=E-2 d=e+1 f=.e1 g=1e]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"a","attrs":[{"name":"id","value":"e-1"},{"name":"b","value":"e5"},{"name":"c","value":"E-2"},{"name":"d","value":"e+1"},{"name":"f","value":".e1"},{"name":"g","value":"1e"}]}]}
+#]]
+  [; cx-core-data#28: canonical.md §2.3 writes a text bare when it matches no auto-typing literal, and
+     these are no [L20b] Float — the writer asks the reader's float shape, so they are written bare ]
+  [out-canonical [#
+[a id=e-1 b=e5 c=E-2 d=e+1 f=.e1 g=1e]
+#]]
+  [out-json [#
+{"a": {"id": "e-1", "b": "e5", "c": "E-2", "d": "e+1", "f": ".e1", "g": "1e"}}
+#]]
+ ]
+
+ [case id=061-a-bare-exponent-word-body-reads-as-text level=core
+  [tags scalar autotype float exponent text ring-0 issue-1776]
+  [in-cx [#
+[r [v e-1] [v e5] [v E-2] [v e+1] [v .e1] [v 1e]]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"r","items":[{"type":"Element","name":"v","items":[{"type":"Text","value":"e-1"}]},{"type":"Element","name":"v","items":[{"type":"Text","value":"e5"}]},{"type":"Element","name":"v","items":[{"type":"Text","value":"E-2"}]},{"type":"Element","name":"v","items":[{"type":"Text","value":"e+1"}]},{"type":"Element","name":"v","items":[{"type":"Text","value":".e1"}]},{"type":"Element","name":"v","items":[{"type":"Text","value":"1e"}]}]}]}
+#]]
+ ]
+
+ [case id=062-an-exponent-float-with-a-mantissa-stays-a-float level=core
+  [tags scalar autotype float exponent ring-0 issue-1776]
+  [; the other side of the line: every [L20b] spelling with a mantissa digit is still a float ]
+  [in-cx [#
+[a p=1e5 q=1.e5 r=.5e1 s=-1E-2 t=+2e+3]
+#]]
+  [out-canonical [#
+[a p=1.0e5 q=1.0e5 r=5.0e0 s=-1.0e-2 t=2.0e3]
+#]]
+ ]
+
+ [case id=063-an-ascribed-float-refuses-a-bare-exponent-word level=core
+  [tags scalar float exponent ascription error CXER0290 ring-0 issue-1776]
+  [; the ascribed twin of 060: `::float` over a token that is not an [L20b] Float refuses (CXER0290,
+     as `0x2a` does) — it used to coerce `e5` to 0.0e0 ]
+  [in-cx [#
+[x::float e5]
+#]]
+  [out-err [#
+cx-err:CXER0290
+#]]
+ ]
+
+ [; ── SPECINV-1: char-ref range and sequence flattening (ast.md EntityRef, cxdm.md 2) ── ]
+
+ [case id=052-charref-surrogate-refuses level=core
+  [tags charref text unicode specinv]
+  [; ast.md EntityRef: a char-ref resolves to a Unicode scalar; a surrogate code point is rejected with CXERLEX-CODEPOINT ]
+  [in-cx [#
+[p x &#xD800; y]
+#]]
+  [out-err [#
+CXERLEX-CODEPOINT
+#]]
+ ]
+
+ [case id=053-charref-above-unicode-range-refuses level=core
+  [tags charref text unicode specinv]
+  [; ast.md EntityRef: a char-ref above U+10FFFF is rejected with CXERLEX-CODEPOINT ]
+  [in-cx [#
+[p x &#x110000; y]
+#]]
+  [out-err [#
+CXERLEX-CODEPOINT
+#]]
+ ]
+
+ [case id=054-nested-sequence-flattens-in-the-data-reading level=core
+  [tags sequence flatten data-reading cxdm specinv]
+  [; cxdm.md 2: a Sequence never holds a Sequence at a sequence-level boundary; the data reading of (1, (2, 3), 4) is the four-item sequence ]
+  [in-cx [#
+[r (1, (2, 3), 4)]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"r","items":[{"type":"Sequence","items":[{"type":"Scalar","dataType":"int","value":1},{"type":"Scalar","dataType":"int","value":2},{"type":"Scalar","dataType":"int","value":3},{"type":"Scalar","dataType":"int","value":4}]}]}]}
+#]]
+ ]
+
+ [case id=064-an-underscore-beside-the-exponent-is-not-a-number level=core
+  [tags scalar autotype float underscore refute-1]
+  [; REFUTE-1 r07: lexicon [L20b2]/[L20c] admit `_` only between digits, so `1_e5`, `1e_5`, `1._5` are
+     not Numbers — text, never 1.0e5 / 1.5 ]
+  [in-cx [#
+[a p=1_e5 q=1e_5 r=1._5]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"a","attrs":[{"name":"p","value":"1_e5"},{"name":"q","value":"1e_5"},{"name":"r","value":"1._5"}]}]}
+#]]
+ ]
+
+ [case id=065-an-ascribed-array-splits-a-comma-body level=core
+  [tags annotation array comma-body l25d refute-1]
+  [; REFUTE-1 r17: lexicon [L25d]'s own examples — `::T[]` splits on commas when there are any ]
+  [in-cx [#
+[xs::u16[] 1, 2, 3]
+#]]
+  [out-canonical [#
+[xs::u16[] 1 2 3]
+#]]
+ ]
+
+ [case id=055-a-backslash-before-a-control-byte-writes-back-as-the-same-string level=core
+  [tags string escape canonical writer roundtrip issue-1769]
+  [; #1769: the value holds a backslash before a LF and a backslash before a TAB. The canonical writer kept each backslash single (LF and TAB are not escape initials) and then wrote the control byte as an escape, so the text read back as backslash-n and backslash-t. Measured RED on cx-core-data a78225565: the out-cx came back as a='x \\n y\\t z' ]
+  [in-cx [#
+[p a="x \\\n y\\\t z"]
+#]]
+  [out-cx [#
+[p a='x \\\n y\\\t z']
+#]]
+  [out-json [#
+{"p": {"a": "x \\\n y\\\t z"}}
+#]]
+ ]
+
+ [case id=066-a-name-value-after-body-text-in-a-comma-slot-is-text level=core
+  [tags attribute body comma-body l25c grammar-50 attrb-1 reader-parity issue-cx-core-data-26]
+  [; ATTRB-1 (cx-core-data#26 shape 1): grammar [50] puts every attribute BEFORE the body, so a
+     `name=value` after body text is body text — in a comma body, part of its slot. The data reader's
+     half of the sentence; extended.cxd 074 is the program reader's ]
+  [in-cx [#
+[x 1 2 3 a=4, 5]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"x","items":[{"type":"Array","items":[{"type":"Scalar","dataType":"string","value":"1 2 3 a=4"},{"type":"Scalar","dataType":"int","value":5}]}]}]}
+#]]
+ ]
+
+ [case id=067-a-keyword-followed-by-a-comma-is-an-array level=core
+  [tags array keyword bool null l83 kwarr-1 canonical roundtrip issue-cx-core-data-25]
+  [; KWARR-1 (cx-core-data#25): lexicon [L83] amended — a keyword literal (true, false, null)
+     followed by `,` is an ARRAY literal and the keyword reads as its scalar. Measured RED on
+     cx-core-data 75a01e5cf: CXER0100 "bareword followed by ','" for the emitter's own image ]
+  [in-cx [#
+[true, 0]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Array","items":[{"type":"Scalar","dataType":"bool","value":true},{"type":"Scalar","dataType":"int","value":0}]}]}
+#]]
+  [out-canonical [#
+[true, 0]
+#]]
+ ]
+
+ [case id=068-a-keyword-headed-array-reads-in-every-position level=core
+  [tags array keyword bool null l83 kwarr-1 canonical roundtrip issue-cx-core-data-25]
+  [; KWARR-1: the same reading as a child, a map value and a sequence item, each keyword, and with
+     whitespace before the comma ([L84] ItemList admits S? before `,`) ]
+  [in-cx [#
+[r [null, 1] {k: [false , 2]} ([true, 3], 4)]
+#]]
+  [out-canonical [#
+[r [null, 1] {k: [false, 2]} ([true, 3], 4)]
+#]]
+ ]
+
+ [case id=069-a-one-item-keyword-array-keeps-its-trailing-comma level=core
+  [tags array keyword trailing-comma l83 kwarr-1 canonical roundtrip issue-cx-core-data-25]
+  [; KWARR-1: `[true]` is the element `true` ([L83] rule 3), so the array holding the one bool is
+     spelled with the comma that makes it one — `[true,]` — and canonical.md §2.11.2 keeps that comma ]
+  [in-cx [#
+[r [true,] [null,]]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"r","items":[{"type":"Array","items":[{"type":"Scalar","dataType":"bool","value":true}]},{"type":"Array","items":[{"type":"Scalar","dataType":"null","value":null}]}]}]}
+#]]
+  [out-canonical [#
+[r [true,] [null,]]
+#]]
+ ]
+
+ [case id=070-a-keyword-head-without-a-comma-stays-an-element level=core
+  [tags element keyword l83 kwarr-1]
+  [; KWARR-1 leaves [L83] rule 3 where it was: `[true]` and `[false x]` are elements named true and false ]
+  [in-cx [#
+[r [true] [false x]]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"r","items":[{"type":"Element","name":"true"},{"type":"Element","name":"false","items":[{"type":"Text","value":"x"}]}]}]}
+#]]
+ ]
+
+ [case id=071-a-quoted-value-after-a-name-in-body-prose-opens-a-quoted-region level=core
+  [tags body prose quote-opening l25b attrb-1 property-gate]
+  [meta [#
+note: DATA2's property step. lexicon §9 [L25b] QUOTE OPENING (RULED: 1521-a) opens a quoted
+note: region after a `=` separator, so the close bracket inside the quoted value does not close
+note: the element and the body is the one prose run, as it is without that bracket. Measured
+note: RED on cx-core-data 75a01e5cf and on impl/data2: 1:11 expected node.
+#]]
+  [in-cx [#
+[x 1 k='a]b']
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"x","items":[{"type":"Text","value":"1 k='a]b'"}]}]}
+#]]
+ ]
+
+ [case id=072-a-typed-keyword-before-a-comma-is-an-array level=core
+  [tags array keyword bool ascription l83 kwarr-1 canonical roundtrip issue-cx-core-data-25]
+  [; KWARR-1 (DATA2's adversarial reader, r08): a keyword with the unnamed-slot postfix ascription
+     every other scalar item takes, `[true::bool, 0]`, is the same array — the comma decides, as for
+     the bare keyword. Measured RED on cx-core-data impl/data2 2795f518c: the data reader refused
+     (CXER0100 "bareword followed by ','") where --to=ast and the program read the array ]
+  [in-cx [#
+[true::bool, 0]
+#]]
+  [out-canonical [#
+[true, 0]
+#]]
+ ]
+
+ [case id=073-a-control-byte-in-an-array-item-is-written-escaped level=core
+  [tags array canonical escape control-byte nul del bsesc-1 roundtrip]
+  [; canonical.md §2.3 / §2.4 and grammar (4) Char (DATA2's adversarial reader, r12): NUL is no Char,
+     so a string array item carrying it cannot be written bare; a C0 control byte or DEL takes the
+     quoted form, whose escape pass writes \u0000 and \u007f. Measured RED on cx-core-data impl/data2
+     2795f518c: the canonical writer wrote the raw bytes bare ]
+  [in-cx [#
+['a\u0000b', 'x\u007fy', 'c\u0001', 1]
+#]]
+  [out-canonical [#
+['a\u0000b', 'x\u007fy', 'c\u0001', 1]
+#]]
+ ]
+
+ [case id=074-a-quoted-value-after-a-name-keeps-its-region-in-every-body-lane level=core
+  [tags body prose comma-body slot quote-opening l25b l25c attrb-1 issue-cx-core-data-36]
+  [; cx-core-data#36: lexicon §9 [L25b] QUOTE OPENING (RULED: 1521-a) opens a quoted region after a
+     `=` separator in every body lane — the prose run, the [L25c] comma body and its slot — so a
+     close bracket, a comma or a doubled space inside the region is content, and a mid-word
+     apostrophe stays an apostrophe. Measured RED on cx-core-data 75a01e5cf: 1:11 / 1:16 expected
+     node for the bracket shapes, the comma shapes split at the quoted comma ]
+  [in-cx [#
+[r [p it was k='a]b' here] [x 1 k='a,b', 5] [x 1 k='a]b', 5] [x 1 k='a  b'] [x it's k="q]" ok]]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"r","items":[{"type":"Element","name":"p","items":[{"type":"Text","value":"it was k='a]b' here"}]},{"type":"Element","name":"x","items":[{"type":"Array","items":[{"type":"Scalar","dataType":"string","value":"1 k='a,b'"},{"type":"Scalar","dataType":"int","value":5}]}]},{"type":"Element","name":"x","items":[{"type":"Array","items":[{"type":"Scalar","dataType":"string","value":"1 k='a]b'"},{"type":"Scalar","dataType":"int","value":5}]}]},{"type":"Element","name":"x","items":[{"type":"Text","value":"1 k='a  b'"}]},{"type":"Element","name":"x","items":[{"type":"Text","value":"it's k=\"q]\" ok"}]}]}]}
+#]]
+ ]
+
+ [case id=075-an-ascribed-comma-body-is-the-flat-typed-array level=core
+  [tags annotation array comma-body l25d quoted roundtrip issue-cx-core-data-33]
+  [; cx-core-data#33, lexicon §9 [L25d]: "`::T[]` (ARRAY type) → the body is an ARRAY of T; items split
+     on commas, or on whitespace when there are none" — a quoted slot is one string item, an `::[]`
+     slot keeps its own kind, and the canonical form quotes an item holding a space or a comma so it
+     reads back to the same items. Measured RED on release 75a01e5cf: [list::string[] 'a b' ',' 'c'],
+     [xs::string[] 'a,' b], [xs::[] 1, b, 'c d'] kept its comma ]
+  [in-cx [#
+[r [list::string[] 'a b', c] [xs::string[] a, b] [xs::[] 1, b, 'c d'] [ys::string[] '', 'x,y']]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"r","items":[{"type":"Element","name":"list","dataType":"string[]","items":[{"type":"Scalar","dataType":"string","value":"a b"},{"type":"Scalar","dataType":"string","value":"c"}]},{"type":"Element","name":"xs","dataType":"string[]","items":[{"type":"Scalar","dataType":"string","value":"a"},{"type":"Scalar","dataType":"string","value":"b"}]},{"type":"Element","name":"xs","dataType":"[]","items":[{"type":"Scalar","dataType":"int","value":1},{"type":"Scalar","dataType":"string","value":"b"},{"type":"Scalar","dataType":"string","value":"c d"}]},{"type":"Element","name":"ys","dataType":"string[]","items":[{"type":"Scalar","dataType":"string","value":""},{"type":"Scalar","dataType":"string","value":"x,y"}]}]}]}
+#]]
+  [out-canonical [#
+[r
+  [list::string[] 'a b' c]
+  [xs::string[] a b]
+  [xs::[] 1 b 'c d']
+  [ys::string[] '' 'x,y']
+]
+#]]
+ ]
+
+ [case id=076-a-leading-zero-mantissa-or-exponent-is-text level=core
+  [tags number float decimal leading-zero underscore l20b l20c issue-cx-core-data-31]
+  [; cx-core-data#31, lexicon §3 [L20b]/[L20b1]/[L20c]: a Float's mantissa integer part and its
+     exponent are Integers, `0` or no leading zero — `01.5` and `1e05` are Text as `02134` is; an `_`
+     stands between two digits (hex digits in a HexInt body), so `0x_ff` is Text and `0xf_f` is 255;
+     the reading taken on the issue's ruling question: the lexicon decides what is a number, and
+     canonical.md §2.5's "redundant leading zero" names presentation of a number already read.
+     Measured RED on release 75a01e5cf: m=1.5 e=1.0e5 ]
+  [in-cx [#
+[a m=01.5 e=1e05 z=0.5 f=1e5 g=1_000.000_1 h=0x_ff i=0xf_f]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"a","attrs":[{"name":"m","value":"01.5"},{"name":"e","value":"1e05"},{"name":"z","value":"0.5","dataType":"decimal"},{"name":"f","value":1.0e5,"dataType":"float"},{"name":"g","value":"1000.0001","dataType":"decimal"},{"name":"h","value":"0x_ff"},{"name":"i","value":255,"dataType":"int"}]}]}
+#]]
+ ]
+
+ [case id=077-a-bytes-value-at-the-top-keeps-its-ascription level=core
+  [tags bytes canonical ascription unnamed-slot roundtrip issue-cx-core-data-20]
+  [; cx-core-data#20, canonical.md §2.6a: the document top is an unnamed slot, so a kind its bare image
+     does not imply carries its postfix ascription there as in a collection — no bytes image auto-types,
+     so `0x2a::bytes` keeps `::bytes`. Measured RED on release 75a01e5cf: 0x2a, which re-reads as the
+     int 42 and shares its address ]
+  [in-cx [#
+0x2a::bytes
+#]]
+  [out-canonical [#
+0x2a::bytes
+#]]
+ ]
+
+ [case id=078-a-datetime-map-key-has-a-canonical-form level=core
+  [tags map key datetime canonical roundtrip issue-cx-core-data-3]
+  [; cx-core-data#3, canonical.md §2.11.1: a datetime key renders as its quoted image with the
+     ::datetime ascription, a spelling that re-parses as its own kind. Measured RED on release
+     75a01e5cf: {2026-01-01T00:00:00Z: 1}, which the reader refuses ("a bare map value cannot carry ':'") ]
+  [in-cx [#
+{'2026-01-01T00:00:00Z'::datetime: 1, k: 2026-01-01T00:00:00Z}
+#]]
+  [out-canonical [#
+{'2026-01-01T00:00:00Z'::datetime: 1, k: 2026-01-01T00:00:00Z}
+#]]
+ ]
+
+ [case id=079-each-string-is-quoted-where-its-bare-image-reads-otherwise level=core
+  [tags canonical quoting array attribute body comment backslash roundtrip issue-cx-core-data-4]
+  [; cx-core-data#4, canonical.md §2.3 / §2.4: the canonical writer quotes a string wherever its bare
+     image would re-read as something else — a string array item (always quoted: case 082), an
+     attribute value
+     leading with : (the retired colon-typed value) or ending in backslashes after an auto-typing
+     prefix (the final backslash doubled, §2.4), a body string holding ` #` (a comment). A leading =
+     that cannot open an attribute stays bare in a body (=a re-reads as the string: program-builtin-cx-canonical-
+     equals-stays-bare, RULED: 1453-a). Measured RED
+     on release 75a01e5cf: [x [$x, =a, é1.5:]], v=:ok=1, id='0x2a\\', [n a #] ]
+  [in-cx [#
+[r [x ['$x', '=a', 'é1.5:', 1]] [x v=':ok=1' id='0x2a\\\\'] [n 'a #'] [n '=a::1.5']]
+#]]
+  [out-canonical [#
+[r
+  [x ['$x', '=a', 'é1.5:', 1]]
+  [x v=':ok=1' id='0x2a\\\\']
+  [n 'a #']
+  [n =a::1.5]
+]
+#]]
+ ]
+
+ [case id=080-a-duration-past-the-nanosecond-range-is-refused level=core
+  [tags duration range literal refusal time-2 issue-cx-core-data-37]
+  [; cx-core-data#37 (cx-core-code#52, the reader half): a duration literal outside time.md §2's
+     i64-nanosecond range (about ±292 years) is refused where it is read, as the literal grammar refuses
+     any malformed literal. Measured RED on release 75a01e5cf: read, then refused by every operation ]
+  [in-cx [#
+[r d=9223372036854775808ns]
+#]]
+  [out-err [#
+outside the i64-nanosecond range
+#]]
+ ]
+
+ [case id=081-a-duration-at-the-edge-of-the-range-reads level=core
+  [tags duration range literal time-2 issue-cx-core-data-37]
+  [; cx-core-data#37: the range is inclusive — i64's largest nanosecond count, its smallest, and the
+     largest whole-day count both read (106751d; 106752d is past it) ]
+  [in-cx [#
+[r a=9223372036854775807ns b=-9223372036854775808ns c=106751d]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"r","attrs":[{"name":"a","value":"9223372036854775807ns","dataType":"duration"},{"name":"b","value":"-9223372036854775808ns","dataType":"duration"},{"name":"c","value":"106751d","dataType":"duration"}]}]}
+#]]
+ ]
+ [case id=082-a-string-array-item-is-always-quoted level=core
+  [tags canonical quoting array text roundtrip kind issue-cx-core-data-4]
+  [; cx-core-data#4 (the property step's kind-lost-on-canonical:string@array, property-gate-009/030),
+     code.md §11.1a R3: a bare array item re-reads as a TEXT node (the data reading; an array literal is
+     not #1420's collection-ITEM position) and a Text node is not a string (cxdm.md §2), so a STRING
+     array item is written quoted, every one — '<=x', '.' and '//variant' came back as Text (and
+     //variant as a path to the program reader); 'é' (e and a combining mark U+0301) and 'null-中' are
+     data-reader NAMES the writer wrote bare, refused at the array head ("ambiguous bare array").
+     A TEXT item keeps its bare image where it re-reads as the same Text (<=x . //variant), and quotes
+     where the reader would take it for an element head (é a.b). The canonical form is its own fixed
+     point. Measured RED on release 75a01e5cf: [x [<=x, ., //variant, é, a.b, null-中]] ]
+  [in-cx [#
+[r [x ['<=x', '.', '//variant', 'é', 'a.b', 'null-中']] [y [0, <=x, ., //variant, é, a.b]]]
+#]]
+  [out-canonical [#
+[r
+  [x ['<=x', '.', '//variant', 'é', 'a.b', 'null-中']]
+  [y [0, <=x, ., //variant, 'é', 'a.b']]
+]
+#]]
+ ]
+ [case id=083-a-block-comment-between-map-entries-is-layout level=core
+  [tags map comment reader-parity issue-cx-core-data-48]
+  [; cx-core-data#48 (cx-private#1752): a [; … ] block comment between two map entries is layout,
+     never an entry or a key — the program reader keeps it as a comment and reads the map; the
+     data reader tried it as a compound key and refused the document ('a collection literal cannot
+     open a map key'). The map value has no comment slot, so the canonical form carries the two
+     entries. Measured RED on cx-core-data f541f8a. ]
+  [in-cx [#
+[m {a: 1,
+    [; a comment ]
+    b: 2}]
+#]]
+  [out-canonical [#
+[m {a: 1, b: 2}]
+#]]
+ ]
+ [case id=084-a-quote-glued-after-a-quoted-attribute-value-is-refused level=core
+  [tags attribute quoting refusal reader-parity issue-cx-core-data-50]
+  [; cx-core-data#50 (cx-private#1779): a quoted attribute value ends at its closing quote; a name
+     byte glued to it means the value held an unescaped quote of its own kind (math's), and both
+     readings went on silently — the value truncated, its rest read as body text, until a # there
+     opened a comment that swallowed the close (registry/repos.cxd). Refused by name in both readers.
+     Measured on cx-core-data f541f8a: [r [repo why='a math'] s b. x'] read at exit 0 ]
+  [in-cx [#
+[r [repo why='a math's b. #1769 x']]
+#]]
+  [out-err [#
+glued to the quote
+#]]
+ ]
+
+ [case id=085-an-escaped-quote-in-a-quoted-attribute-value-reads-whole level=core
+  [tags attribute quoting roundtrip issue-cx-core-data-50]
+  [; cx-core-data#50: the same value with its quote escaped reads whole, # and all ]
+  [in-cx [#
+[r [repo why='a math\'s b. #1769 x']]
+#]]
+  [out-canonical [#
+[r
+  [repo why="a math's b. #1769 x"]
+]
+#]]
+ ]
+ [case id=086-a-call-shaped-document-projects-its-program-tree level=core
+  [tags ast projection program call trap-1 1536-a issue-cx-core-data-51]
+  [; cx-core-data#51 (cx-core-code#27), ast.md "The --ast projection of a program reading": since the
+     variable hole (L78) the data reader reads [$f 1] as an Array holding a Hole instead of refusing it,
+     so the dispatch never reached the program tree. A top-level hole-headed array the program reader
+     reads as a written call projects the PROGRAM tree. [$x, 1] (a comma array) stays the data reading. ]
+  [in-cx [#
+[$f 1]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Call","name":"f","args":[{"type":"Scalar","dataType":"int","value":1}],"explicit":true}]}
+#]]
+ ]
+ [case id=087-a-text-led-by-a-structure-opener-is-quoted level=core
+  [tags canonical quoting text map sequence hole roundtrip issue-1803]
+  [; cx-private#1803 item 1: a text value whose run holds a token opening with { ( or $ is written
+     quoted — bare, '{"a":"b"}' re-read as the map {a: b} (and a store keyed it over the wrong
+     bytes); (x, y) as a sequence, $x as a hole (089: a paren group without a comma stays text).
+     Measured RED on cx-core-data 3e6a955d2. ]
+  [in-cx [#
+[d [t '{"a":"b"}'] [u 'see (x, y)'] [v 'cost $x']]
+#]]
+  [out-canonical [#
+[d
+  [t '{"a":"b"}']
+  [u 'see (x, y)']
+  [v 'cost $x']
+]
+#]]
+ ]
+ [case id=088-a-string-scalar-alone-at-the-top-is-quoted level=core
+  [tags canonical quoting string top roundtrip issue-cx-core-data-55]
+  [; cx-core-data#55, canonical.md §2.3: a string is bare only where its bare image re-reads as that
+     same string; a bare run at the document top reads as a TEXT node, so a top-level string scalar
+     always quotes. Measured RED on cx-core-data 899c7a3: é, which re-reads as a text node ]
+  [in-cx [#
+'é'
+#]]
+  [out-canonical [#
+'é'
+#]]
+ ]
+
+ [case id=089-a-paren-group-that-reads-as-text-stays-bare level=core
+  [tags canonical quoting text sequence roundtrip issue-cx-private-1803]
+  [; cx-private#1803 item 1's rule, its edge: a space-led ( opens a sequence only when its group is
+     empty or holds a comma before the first ) — (§4.4) and (x y) re-read as the text they are, so a
+     run holding them stays bare; (1, 2) and () in a run quote ]
+  [in-cx [#
+[r [a 'see (§4.4) and (x y) here'] [b 'a (1, 2) b'] [c 'a () b']]
+#]]
+  [out-canonical [#
+[r
+  [a see (§4.4) and (x y) here]
+  [b 'a (1, 2) b']
+  [c 'a () b']
+]
+#]]
+ ]
+
+ [case id=090-a-top-comment-after-an-eval-directive-is-a-comment level=core
+  [tags comment mixed-mode eval-directive issue-cx-core-data-57]
+  [; cx-core-data#57, grammar [30b]: the document top is comment-eligible in mixed mode as in strict
+     mode — a # where a top-level run would START (only whitespace before it) is a line comment, so
+     an open bracket in the comment opens no node; a # once a run is under way stays verbatim text. Measured
+     RED on 773a5eb: unterminated [b] opened at 2:5 (CXER0100) ]
+  [in-cx [#
+[?def s () [r]]
+# k [b
+[p hello]
+text # verbatim
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "EvalDirective",
+      "name": "def",
+      "items": [
+        {"type": "Text", "value": "s"},
+        {"type": "Sequence", "items": []},
+        {"type": "Element", "name": "r"}
+      ]
+    },
+    {"type": "Text", "value": "\n"},
+    {"type": "Comment", "value": "k [b"},
+    {"type": "Text", "value": "\n"},
+    {"type": "Element", "name": "p", "items": [{"type": "Text", "value": "hello"}]},
+    {"type": "Text", "value": "\ntext # verbatim"}
+  ]
+}
+#]]
+ ]
+
+ [case id=091-an-empty-paren-group-with-inner-space-quotes level=core
+  [tags canonical quoting text sequence roundtrip issue-cx-core-data-58]
+  [; cx-core-data#58: the reader takes a space-led paren group holding only whitespace as the empty
+     sequence (sequence_literal_at_paren skips the whitespace first), so text holding one quotes;
+     the writer asks the reader's own lookahead. Measured RED on 4d5f552: the text re-read as an
+     empty sequence ]
+  [in-cx [#
+[r [a '( )'] [b 'a ( ) b'] [c 'a (x) b']]
+#]]
+  [out-canonical [#
+[r
+  [a '( )']
+  [b 'a ( ) b']
+  [c a (x) b]
+]
+#]]
+ ]
+
+ [case id=092-a-typed-list-item-carries-its-postfix-ascription level=core
+  [tags canonical typed-list bytes bigint decimal roundtrip issue-cx-core-data-59]
+  [; cx-core-data#59, canonical.md 2.6a: the items of a multi-item body are unnamed slots, so a kind
+     its bare image does not re-type to (bytes, a small bigint, an integral decimal) carries the
+     postfix ascription, and the reader takes it there; a sole body token stays the named slot.
+     A text whose tokens would re-read as such a list quotes. Measured RED on 4d5f552: two bytes
+     values canonicalized as the ints 16895 and 0, and the text '1 2' as the ints 1 and 2 ]
+  [in-cx [#
+[r [a 0x41ff::bytes 0x::bytes] [b 1 10::bigint 2::decimal] [c 2::decimal] [d a::string b::int] [e '1 2'] [f '1 2::decimal']]
+#]]
+  [out-canonical [#
+[r
+  [a 0x41ff::bytes 0x::bytes]
+  [b 1 10::bigint 2::decimal]
+  [c 2::decimal]
+  [d a::string b::int]
+  [e '1 2']
+  [f '1 2::decimal']
+]
+#]]
+ ]
+
+ [case id=093-a-time-of-day-reads-as-the-time-kind level=core
+  [tags scalar time autotype canonical issue-1876 STREAM-1]
+  [; cx-private#1876 (RULED: STREAM-1, #1875 §13 option (a)): `hh:mm:ss[.f]` is the time kind
+     (lexicon [L24a], cxdm.md §2.3) in every position — an attribute value (Text before), an element
+     body, a map value and an array item (a parse error before: `07` then the non-atom `:32`). Its
+     canonical image strips trailing fractional zeros, as a datetime's does. ]
+  [in-cx [#
+[shift opens=09:30:00 [end 17:00:00.250] [at {k: 23:59:59}] [ts [00:00:00, 12:00:00.000001]]]
+#]]
+  [out-canonical [#
+[shift opens=09:30:00
+  [end 17:00:00.25]
+  [at {k: 23:59:59}]
+  [ts [00:00:00, 12:00:00.000001]]
+]
+#]]
+ ]
+
+ [case id=094-a-time-shaped-text-stays-text level=core
+  [tags scalar time autotype text quoting issue-1876 STREAM-1]
+  [; cx-private#1876: a clock outside 00-23:00-59:00-59 (no leap second, no 24:00:00), a run
+     without seconds and a one-digit hour are Text, as a calendar-invalid date is; a time-shaped
+     STRING quotes, so it re-reads as the string ]
+  [in-cx [#
+[e a=24:00:00 b=10:30 c=07:32:60 d=7:32:00 [s '07:32:00']]
+#]]
+  [out-canonical [#
+[e a=24:00:00 b=10:30 c=07:32:60 d=7:32:00
+  [s '07:32:00']
+]
+#]]
+ ]
+
+ [case id=095-a-time-ascription-refuses-a-non-time level=core
+  [tags scalar time ascription negative CXER0290 issue-1876 STREAM-1]
+  [in-cx [#
+[u::time 7:32]
+#]]
+  [out-err [#
+cannot coerce `7:32` to time
+#]]
+ ]
+
+ [case id=096-a-time-map-key-is-its-quoted-image-with-the-ascription level=core
+  [tags map key time canonical roundtrip issue-1876 STREAM-1]
+  [; cx-private#1876, canonical.md §2.11.1: a time key carries `:` as a datetime key does, so its
+     canonical spelling is the quoted image with the ::time ascription ]
+  [in-cx [#
+{'01:02:03.10'::time: 1, k: 01:02:03}
+#]]
+  [out-canonical [#
+{k: 01:02:03, '01:02:03.1'::time: 1}
+#]]
+ ]
+ [; ── cx-core-data#88: a typed table column's bare cell is its type's spelling (grammar [29e] type-driven
+    parsing; [L25d] — the column's `::T` is an ascription, and a token T cannot form refuses CXER0290, as
+    `[x::T tok]` has since #917). The reader used to coerce such a cell leniently: `+` in a `::bool` column
+    was false, `abc` in a `::int` column 0, at rc 0. A quoted cell stays the user's string escape hatch. ── ]
+
+ [case id=097-a-bool-column-refuses-the-retired-sigil-cell level=core
+  [tags table cell bool ascription error CXER0290 issue-88]
+  [; the `+` / `-` bool sigil was removed ([55b]); a `::bool` cell is `true` or `false` ]
+  [in-cx [#
+[t [table[name ok::bool]]
+  alice +
+]
+#]]
+  [out-err [#
+cannot coerce `+` to bool
+#]]
+ ]
+
+ [case id=098-a-bool-column-refuses-a-word-that-is-not-true-or-false level=core
+  [tags table cell bool ascription error CXER0290 issue-88]
+  [in-cx [#
+[t [table[name ok::bool]]
+  alice true
+  bob yes
+]
+#]]
+  [out-err [#
+cannot coerce `yes` to bool
+#]]
+ ]
+
+ [case id=099-an-int-column-refuses-a-cell-that-is-not-an-int level=core
+  [tags table cell int ascription error CXER0290 issue-88]
+  [in-cx [#
+[t [table[name n::int]]
+  alice abc
+]
+#]]
+  [out-err [#
+cannot coerce `abc` to int
+#]]
+ ]
+
+ [case id=100-a-float-column-refuses-a-cell-that-is-not-a-float level=core
+  [tags table cell float ascription error CXER0290 issue-88]
+  [in-cx [#
+[t [table[name x::float]]
+  alice abc
+]
+#]]
+  [out-err [#
+cannot coerce `abc` to float
+#]]
+ ]
+
+ [case id=101-a-decimal-column-refuses-an-exponent-cell level=core
+  [tags table cell decimal ascription error CXER0290 issue-88]
+  [; it used to ride verbatim as the text `1e5` under the decimal column ]
+  [in-cx [#
+[t [table[d::decimal]]
+  1e5
+]
+#]]
+  [out-err [#
+cannot coerce `1e5` to decimal
+#]]
+ ]
+
+ [case id=102-a-date-column-refuses-a-cell-that-is-not-a-date level=core
+  [tags table cell date ascription error CXER0290 issue-88]
+  [in-cx [#
+[t [table[d::date]]
+  soon
+]
+#]]
+  [out-err [#
+cannot coerce `soon` to date
+#]]
+ ]
+
+ [case id=103-typed-cells-of-their-type-s-spelling-read-as-before level=core
+  [tags table cell int bool float decimal null quoted canonical issue-88]
+  [; the guard on the other side: a cell its type spells, `null` in any column, and a quoted cell (a string,
+     whatever the column) read exactly as they did ]
+  [in-cx [#
+[t [table[n::int ok::bool x::float d::decimal]]
+  1_000 true 2.5 1.50
+  null false '7' null
+]
+#]]
+  [out-canonical [#
+[t [table[n::int ok::bool x::float d::decimal]]
+  1000 true 2.5e0 '1.50'
+  null false '7' null
+]
+#]]
+ ]
+]

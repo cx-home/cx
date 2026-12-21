@@ -1,0 +1,16 @@
+[test-suite name=corpus-verb-program-unread-attribute ring=1
+
+ [# #1636 refutation r05 (RULED: REFUTE-1): a case ATTRIBUTE the loader does not read — exit-code=, cli-argv= — is dropped as silently as an unread section. REFUSED by name (exit 2), naming the attribute. #]
+
+ [case id=corpus-verb-attr-001 level=core exit-code=7 cli-argv='--nope'
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+]

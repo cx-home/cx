@@ -1,0 +1,4 @@
+source: https://www.rfc-editor.org/rfc/rfc9580.txt
+fetched: 2026-10-23T04:50:17Z
+sha256: 36540e57b63d24c0b17be0748b704bdeed3d643ce99a4fb1abb6469c1eb1ff18
+use: RFC 9580 Appendix A test vectors, verbatim (cx-core-code#158; owner PGP158-2)

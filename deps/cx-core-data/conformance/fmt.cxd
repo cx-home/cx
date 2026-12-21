@@ -1,0 +1,2037 @@
+[test-suite name=fmt ring=1
+  [doc [#
+# CX Conformance — cx fmt (spec/03-approved/core/formatting.md)
+# Authored at the I3 open (partition corpus audit gap G6): formatting.md
+# previously had ZERO fixtures; its §1 purity invariant ("never changes
+# the data") was tested only by vcx/tests/fmt_lossless_test.v. Ring 1:
+# fmt is a Ring-1 verb (cx_partition.md §2); the suite exercises
+# code.fmt_source — the program-faithful, fail-closed formatter behind
+# `cx fmt FILE` — via tests/runners/fmt/fmt_conform.v.
+#
+# The runner asserts THREE things per positive case:
+#   1. byte-pinned output   — fmt(in_cx) == out_fmt exactly;
+#   2. §1 purity            — cx_text_canonical(fmt(in_cx)) ==
+#                             cx_text_canonical(in_cx) (same tree in,
+#                             same tree out; presentation only);
+#   3. §7 idempotence       — fmt(fmt(in_cx)) == fmt(in_cx) (the
+#                             canonical-profile output is a fixed point).
+# A case with out-err instead pins the fail-closed lane: fmt_source
+# refuses unparsable input with the given error code (never emits text
+# for a tree it could not faithfully read — the cx fmt data-loss guard).
+#
+# CORPUS-FORMAT LIMIT (deliberate): content containing the raw-block
+# TERMINATOR (a hash immediately followed by a closing bracket) cannot
+# appear inside a .cxd raw section — it would close the section itself.
+# So hash-raw-block byte-exactness through fmt stays covered by
+# vcx/tests/fmt_lossless_test.v; comment preservation is fixtured here
+# via the [; …] note form and the trailing hash-comment (own-line)
+# behavior instead.
+#
+# SCOPE NOTE (deliberate): formatting.md admits the §2/§3 profile MODEL;
+# the apply surfaces (`cx fmt --profile`, [$format …] profiles) are
+# marked forthcoming in the spec itself. (A `[?cx format=NAME]` pragma
+# would need a CXP-1 registry ruling — the [?cx] key set is closed.) These
+# fixtures pin the ONE shipped profile (the `canonical`-layout default
+# of fmt_source) — the profile-parameterized surfaces gain their fixture
+# families when those surfaces land, against this suite.
+#]]
+
+ [case id=fmt-001-fixed-point level=core
+  [tags fmt idempotence fixed-point]
+  [in-cx [#
+[a x=1]
+#]]
+  [out-fmt [#
+[a x=1]
+#]]
+ ]
+
+ [case id=fmt-002-whitespace-normalization level=core
+  [tags fmt layout whitespace indent]
+  [in-cx [#
+[server host=localhost   port=8080
+   [db    name=main]]
+#]]
+  [out-fmt [#
+[server host=localhost port=8080
+  [db name=main]
+]
+#]]
+ ]
+
+ [case id=fmt-003-blank-lines-collapse level=core
+  [tags fmt layout blank-lines]
+  [in-cx [#
+[config
+[a x=1]
+      [b y=2]
+
+
+[c z=3]]
+#]]
+  [out-fmt [#
+[config
+  [a x=1]
+  [b y=2]
+  [c z=3]
+]
+#]]
+ ]
+
+ [case id=fmt-004-short-element-stays-inline level=core
+  [tags fmt layout inline]
+  [in-cx [#
+[server   host=x]
+#]]
+  [out-fmt [#
+[server host=x]
+#]]
+ ]
+
+ [case id=fmt-005-quote-styles-preserved level=core
+  [tags fmt quoting presentation]
+  [in-cx [#
+[msg text='hello world' note="it's here"]
+#]]
+  [out-fmt [#
+[msg text='hello world' note="it's here"]
+#]]
+ ]
+
+ [case id=fmt-006-note-comment-preserved level=core
+  [tags fmt comments presentation]
+  [in-cx [#
+[; top note ]
+[server   host=x]
+#]]
+  [out-fmt [#
+[; top note ]
+[server host=x]
+#]]
+ ]
+
+ [case id=fmt-007-trailing-comment-own-line level=core
+  [tags fmt comments presentation]
+  [in-cx [#
+[a 1] # keep me
+#]]
+  [out-fmt [#
+[a 1]
+# keep me
+#]]
+ ]
+
+ [case id=fmt-008-scalars-as-written level=core
+  [tags fmt numbers datetimes presentation]
+  [in-cx [#
+[a n=1.50 m=007 d=2026-08-06T10:00:00+02:00]
+#]]
+  [out-fmt [#
+[a n=1.50 m=007 d=2026-08-06T10:00:00+02:00]
+#]]
+ ]
+
+ [case id=fmt-009-long-child-list-one-per-line level=core
+  [tags fmt layout wrap]
+  [in-cx [#
+[items [a v=1] [b v=2] [c v=3] [d v=4] [e v=5] [f v=6] [g v=7] [h v=8] [i v=9] [j v=10] [k v=11]]
+#]]
+  [out-fmt [#
+[items
+  [a v=1]
+  [b v=2]
+  [c v=3]
+  [d v=4]
+  [e v=5]
+  [f v=6]
+  [g v=7]
+  [h v=8]
+  [i v=9]
+  [j v=10]
+  [k v=11]
+]
+#]]
+ ]
+
+ [case id=fmt-010-program-let-faithful level=core
+  [tags fmt program program-faithful]
+  [in-cx [#
+[?let [= $a 1]
+  [sum   value=$a]]
+#]]
+  [out-fmt [#
+[?let [= $a 1] [sum value=$a]]
+#]]
+ ]
+
+ [case id=fmt-011-program-multi-form level=core
+  [tags fmt program multi-doc program-faithful]
+  [in-cx [#
+[?def [greet name] [msg hello=$name]]
+[?do [$emit [$greet name=world]]]
+#]]
+  [out-fmt [#
+[?def [greet name] [msg hello=$name]]
+[?do [$emit [$greet name=world]]]
+#]]
+ ]
+
+ [case id=fmt-012-parse-error-fail-closed level=core
+  [tags fmt negative fail-closed CXER0100]
+  [in-cx [#
+[unclosed
+#]]
+  [out-err [#
+CXER0100
+#]]
+ ]
+
+ [case id=fmt-014-body-position-alias-survives level=core
+  [tags fmt alias lossless round-trip issue-736]
+  [meta [#
+note: canonical.md §1.1 — lossless canonical "preserves every node in
+note: the source: comments, anchors, aliases, …". The inline element-body
+note: emit lane dropped AliasNode outright, so `[b [*n]]` formatted to
+note: `[b]` (issue-736): a canonical form that cannot re-parse to the
+note: document it came from. Top-level `[*def]` (extended.cxd 018) and
+note: the MULTILINE body lane always round-tripped, which is what made
+note: the loss look positional rather than lane-shaped.
+note:
+note: The runner also asserts §1 purity and §7 idempotence per case, so
+note: this pins that the restored alias survives a SECOND format too.
+note: (The anchor is REQUIRED for a positive case: the purity check runs
+note: strict canonical, which resolves aliases and refuses a dangling one
+note: per §2.8 — so a bare `[b [*n]]` cannot be fixtured here.)
+#]]
+  [in-cx [#
+[a &n 1]
+[b [*n]]
+#]]
+  [out-fmt [#
+[a &n 1]
+[b [*n]]
+#]]
+ ]
+
+ [case id=fmt-015-body-alias-beside-anchor-definition level=core
+  [tags fmt alias anchor lossless round-trip issue-736]
+  [meta [#
+note: the second issue-736 shape — with the anchor DEFINED in a sibling,
+note: the alias node was dropped and `[b [*n]]` formatted to a bare `[b]`,
+note: silently discarding the reference to `&n`. Two references in one
+note: body pin that the arm emits per item, not once.
+#]]
+  [in-cx [#
+[x [a &n 1] [b [*n] [*n]]]
+#]]
+  [out-fmt [#
+[x
+  [a &n 1]
+  [b [*n] [*n]]
+]
+#]]
+ ]
+
+ [case id=fmt-016-block-comment-survives-an-inline-body level=core
+  [tags fmt comment lossless issue-825]
+  [title A block comment in an inline element body survives the round trip]
+  [meta [#
+note: issue-825. The inline body lane matched a fixed set of node kinds
+note: and ended in a bare else, so a comment in a body with no child
+note: ELEMENTS was discarded outright — canonical.md §1.1 requires
+note: lossless canonical to preserve "every node in the source: comments,
+note: anchors, aliases, …" and §2.9 adds "comment placement preserved
+note: relative to nodes".
+note:
+note: The BLOCK form is safe inline: `[; … ]` is self-delimiting, so it
+note: composes beside any sibling on one line. The line form is not — see
+note: fmt-017.
+#]]
+  [in-cx [#
+[a [;note] text]
+#]]
+  [out-fmt [#
+[a [;note] text]
+#]]
+ ]
+
+ [case id=fmt-017-line-comment-forces-the-multiline-lane level=core
+  [tags fmt comment lossless layout issue-825]
+  [title A line comment in a body forces the element multiline and keeps its own line]
+  [meta [#
+note: issue-825. §2.9 keeps a line comment as `# text` "terminated at end
+note: of line, not converted to block form", so it has NO inline spelling:
+note: emitting one beside a sibling would swallow that sibling into the
+note: comment. Its element therefore takes the multiline lane whatever
+note: else the body holds.
+note:
+note: That made the multiline lane reachable for a TEXT-bearing body for
+note: the first time, and cx_emit_node writes the leaf kinds with neither
+note: indent nor newline — correct for the inline lane it was written
+note: for, ragged here — so the leaves now get the layout their siblings
+note: get. The runner also asserts §7 idempotence, which is what pins the
+note: layout as a fixed point rather than merely parseable.
+#]]
+  [in-cx [#
+[a
+# note
+text]
+#]]
+  [out-fmt [#
+[a
+  # note
+  text
+]
+#]]
+ ]
+
+ [case id=fmt-018-trailing-body-comment-keeps-its-position level=core
+  [tags fmt comment placement lossless issue-829]
+  [title A comment after a text run stays after it]
+  [meta [#
+note: issue-829. §2.9 requires "comment placement preserved relative to
+note: nodes". It was not: the body loop accumulates a bare text run in a
+note: buffer and flushes it LATE (at a child element or end of body),
+note: while a comment went straight into items — so the comment did not
+note: move forward, the text arrived late, and `[a text [;note]]` parsed
+note: as [Comment, Text].
+note:
+note: A comment seen while the run is still buffered is now HELD and
+note: released after the text node. If more text arrives first the
+note: comment is MID-RUN and is released in its historical leading
+note: position instead: placing that one correctly needs the run SPLIT,
+note: and #469 forbids exactly that because splitting moves the
+note: strict-canonical hash. So the trailing and leading shapes are
+note: correct and the mid-run shape is unchanged — no Tier-1 exposure.
+note:
+note: The runner's §1 purity check is what proves that: it compares
+note: strict canonical before and after, and strict canonical strips
+note: comments, so this case also pins that the fix did not disturb the
+note: hash.
+#]]
+  [in-cx [#
+[a text [;note]]
+#]]
+  [out-fmt [#
+[a text [;note]]
+#]]
+ ]
+
+ [case id=fmt-019-mid-run-comment-keeps-its-position level=core
+  [tags fmt comment placement lossless issue-829 469]
+  [title A comment inside a text run stays inside it]
+  [meta [#
+note: issue-829 (RULED: 829-1c). #825 stopped the inline lane dropping
+note: body comments; ab978098 then fixed the TRAILING shape. The MID-RUN
+note: shape stayed wrong -- `[config a [; c ] b]` emitted
+note: `[config [; c ] a b]` -- because placing it looked like it needed
+note: the text run SPLIT into two nodes, and #469 closed exactly that:
+note: splitting moves the strict-canonical hash.
+note:
+note: It does not need a split. The run stays ONE TextNode and the
+note: comment carries a presentation-only `run_offset` (like `pos`,
+note: #792), so the LOSSLESS emitter re-places it by splitting the
+note: rendered TEXT while the node -- and therefore the hash -- is
+note: untouched. The companion case below pins that inertness directly.
+note:
+note: The interleave is declined when a fragment would not round-trip
+note: (it would need quoting, or would auto-type), and the historical
+note: leading placement is kept there. The oracle for that is the
+note: parser's own try_autotype, NOT cx_would_autotype, which
+note: deliberately over-reports.
+#]]
+  [in-cx [#
+[config a [; c ] b [; d ] e]
+#]]
+  [out-fmt [#
+[config a [; c ] b [; d ] e]
+#]]
+ ]
+
+ [case id=fmt-020-meta-zone-comment-keeps-its-position level=core
+  [tags fmt comment placement lossless issue-829 469]
+  [title A comment among an element's attributes stays among them]
+  [meta [#
+note: issue-829, the remainder left open by 829-1c. The mid-run fix gave
+note: comments a `run_offset`, which reaches a comment sitting INSIDE a
+note: text run. A comment in the ELEMENT-META zone has no run to offset
+note: into: `[config [; c ] env=dev]` re-emitted as
+note: `[config env=dev [; c ]]`, because meta-zone comments are retained
+note: by PREPENDING them to the element's items and the emitter writes
+note: attributes before items. So the comment was hoisted past every
+note: attribute it came before -- the same S2.9 violation, one zone over.
+note:
+note: The carrier is `meta_attr_index`: how many attributes preceded it.
+note: Presentation-only on exactly the terms `run_offset` is -- the node
+note: does not move, canonical strips comments, so no hash sees it, and
+note: only the CX emitter reads the stamp to write the comment back
+note: between the attributes. The `[; ... ]` form is self-delimiting, so
+note: it composes inside the meta run as it does beside any sibling.
+note:
+note: Stamped ONLY when an attribute actually follows. A meta-zone
+note: comment with nothing after it already round-trips as a leading body
+note: item -- which in the multiline lane is its own line, the shape #825
+note: landed -- and that is left alone. A LINE comment never qualifies
+note: either: S2.9 terminates `# text` at end of line, so writing one
+note: into the meta run would swallow the attributes after it.
+note:
+note: The runner's S1 purity check re-proves the inertness per case: it
+note: compares strict canonical before and after, and strict canonical
+note: strips comments.
+#]]
+  [in-cx [#
+[config [; c ] env=dev port=80]
+#]]
+  [out-fmt [#
+[config [; c ] env=dev port=80]
+#]]
+ ]
+
+ [case id=fmt-021-meta-zone-comment-between-two-attrs level=core
+  [tags fmt comment placement lossless issue-829]
+  [title A comment between two attributes stays between them]
+  [meta [#
+note: issue-829 remainder, the interior position -- the stamp records an
+note: attribute COUNT, not merely "leading", so a comment between two
+note: attributes lands between them rather than in front of both.
+#]]
+  [in-cx [#
+[config env=dev [; c ] port=80]
+#]]
+  [out-fmt [#
+[config env=dev [; c ] port=80]
+#]]
+ ]
+
+ [case id=fmt-013-cxpath-kind-tests-keep-their-parens level=core
+  [tags fmt cxpath kind-test canonical issue-809]
+  [meta [#
+note: canonical.md §2.12.4 — "kind tests retain their parentheses on
+note: output". Both path surfaces are covered: the rooted PathExpr
+note: ([130]) and the $binding path ([135a]), on both the child and the
+note: descendant axis, with an explicit axis and a predicate. The
+note: emitted source is REPARSED by the dispatcher bridges, so a lost
+note: or mangled paren pair is a data-loss bug, not a cosmetic one.
+note:
+note: RE-RECORDED for #1058 T1.2: the one-line form is 93 columns, and
+note: the `canonical` profile is max-width 80 (formatting.md §2), so the
+note: `[yield …]` clause now takes its own line at indent 2. The paren
+note: pairs — which are what this case is about — are untouched.
+#]]
+  [in-cx [#
+[?for [in $c //c] [yield ($c/node(), $c//text(), //a/text()[1], //c/attribute::attribute())]]
+#]]
+  [out-fmt [#
+[?for [in $c //c]
+  [yield ($c/node(), $c//text(), //a/text()[1], //c/attribute::attribute())]]
+#]]
+ ]
+
+ [case id=fmt-026-a-wide-form-wraps-at-eighty-columns level=core
+  [tags fmt layout width canonical issue-1058]
+  [title The canonical profile is max-width 80: a wide form hangs, and its closers stay glued]
+  [meta [#
+note: RULED 1058-T1.2 — one emitter, two widths. formatting.md §2 gives
+note: the `canonical` profile indent=spaces=2, children=wrap=80,
+note: max-width=80; `idiomatic` is the profile that preserves author
+note: layout. Before this the program lane had NO width bound at all: a
+note: 5-line, 62-column source came back as one 182-character line
+note: (#1058 T1.2's own repro).
+note:
+note: The three rules this case pins:
+note:   1. head and FIRST clause hang on the open line;
+note:   2. each remaining clause takes its own line at indent + 2;
+note:   3. closers are GLUED to the last clause, never dangling — a deep
+note:      nest costs ONE line for its closer run, not one per level.
+note: §7 idempotence and §1 purity are asserted by the runner for every
+note: case, so the laid-out form is also pinned as a fixed point here.
+#]]
+  [in-cx [#
+[?let [= $counter 5] [?if [< $counter 2] [then 'the first branch'] [else [+ $counter [* $counter 2] [* $counter 3]]]]]
+#]]
+  [out-fmt [#
+[?let [= $counter 5]
+  [?if [< $counter 2]
+    [then 'the first branch']
+    [else [+ $counter [* $counter 2] [* $counter 3]]]]]
+#]]
+ ]
+
+ [case id=fmt-027-an-unbreakable-head-keeps-its-line level=core
+  [tags fmt layout width fail-closed canonical issue-1058]
+  [title A form whose head already runs past the bound is NOT broken]
+  [meta [#
+note: RULED 1058-T1.2 rule 1, second half. A `[?def]`'s clause region is
+note: VERBATIM source (RULED 1318-A: DefNode models `requires` /
+note: `effects` / `returns` as source bytes, so a formatter that
+note: re-spelled them would be inventing a canonical form for bytes whose
+note: model is the bytes). When that unbreakable head is already wider
+note: than 80 columns, breaking the body's arguments onto further lines
+note: buys a few columns and costs many lines — measured on
+note: `stdlib/journal.cx`, a file of exactly this shape: 15 columns saved,
+note: 60 lines added. One over-wide line is the honest rendering of
+note: content a ruling declares unbreakable.
+#]]
+  [in-cx [#
+[?def widely-declared scope=public impure [returns element] [effects [write] [net]] ($alpha::string $bravo::string $charlie::map {}) [$inner-call $alpha $bravo $charlie]]
+#]]
+  [out-fmt [#
+[?def widely-declared scope=public impure [returns element] [effects [write] [net]] ($alpha::string $bravo::string $charlie::map {}) [$inner-call $alpha $bravo $charlie]]
+#]]
+ ]
+
+ [case id=fmt-022-fail-closed-lane-returns-unterminated-text level=core
+  [tags fmt idempotence fixed-point fail-closed program issue-980]
+  [title A fail-closed program keeps its bytes AND its line count across passes]
+  [meta [#
+note: issue-980, reduced mechanically from
+note: corpus/rosetta/21-fetch-csv-validate.cx (57 → 58 → 59 lines, one
+note: newline per `cx fmt` pass, unbounded). Every reduction of that file
+note: lands here: `[?def …]` renders through the program emitter as a
+note: `:raw-source` carrier, which is not a re-parse fixed point, so
+note: faithful_program_fmt fails closed — correctly — and returns the
+note: SOURCE. It returned the source BYTES, trailing newline and all,
+note: while every other lane returns unterminated text and the caller
+note: (`cx fmt`'s println, the LSP edit) supplies the terminator. So each
+note: pass handed back one more newline than it was given.
+note:
+note: The data formatter is what pushes this shape down the fail-closed
+note: lane at all: it re-emits the body `1` as the quoted run `' 1'`,
+note: which is a string_lit where the program reading holds a call — a
+note: meaning change, so the data lane is refused, and with no comment in
+note: the source there is no comment inventory to protect either. Hence a
+note: bare two-token [?def] reproduces it with no comment and no blank
+note: line in sight, which is why the filing's comment / blank-line /
+note: multi-form reduction attempts all came back idempotent.
+note:
+note: fmt is a NO-OP on this input — that is the fail-closed contract, and
+note: it is what the byte-pinned section below records. The growth is
+note: caught by the runner's mechanical cli-cycle check, which compares
+note: fmt(fmt(x) + newline) to fmt(x) byte-exactly; the older §7 check
+note: normalizes blank edges on both sides and cannot see it. That sweep
+note: found the same growth on fmt-008 and fmt-011, which had been green
+note: since they were authored.
+#]]
+  [in-cx [#
+[?def [f] 1]
+#]]
+  [out-fmt [#
+[?def [f] 1]
+#]]
+ ]
+
+ [case id=fmt-023-map-interior-comment-takes-the-entry-break-site level=core
+  [tags fmt comments maps layout program issue-1335 issue-1436 issue-1577 RULED-FMT-2]
+  [note [#
+#1335. A comment INSIDE a map literal is discarded by the data parser
+(parse_map_literal skips line comments and MapNode has nowhere to hold
+one), so the data lane's canonical form silently DELETED it. Measured on
+examples/vcore.cx, which lost two comments this way.
+
+The document below used to have no program reading (the program reader
+tokenized inside the [| |] block and refused it), so only the data lane
+was reached and the whole file was a NO-OP. Since #1577 the program reader
+takes a block span whole, so the program lane formats it, and RULED FMT-2's
+map break site after an entry's comma gives the interior comment its line
+(the ruling left this case to the branch's measurement: it is reached, so it
+is a positive). No comment is lost; the trailing ones keep their lines.
+#]]
+  [in-cx [#
+[schema {order: 1,     # ONE
+         tags: 2}]     # TWO
+[p [|
+|]]
+#]]
+  [out-fmt [#
+[schema {order: 1,  # ONE
+         tags: 2}]  # TWO
+[p [|
+|]]
+#]]
+ ]
+
+ [case id=fmt-024-str-template-is-reassembled level=core
+  [tags fmt directive str interpolation canonical issue-1339]
+  [meta [#
+note: RULED: 1339-A. `parse_str_body` REQUIRES a single string-literal
+note: argument and reshapes it into an alternating `[lit …]` / `[hole …]`
+note: slot stream for eval_str. The generic emitter wrote those slots out,
+note: so the canonical text raised "[?str] requires a single
+note: string-literal argument" and the file was declined (4 files).
+note:
+note: The emitter reassembles the template. Both escaping layers are
+note: exercised: the TEMPLATE layer re-doubles a literal brace (`{{`/`}}`,
+note: which scan_str_template reads as one literal brace), and the STRING
+note: layer quotes the result through cx_escape_quoted.
+#]]
+  [in-cx [#
+[?str   'run {$name} at {$host}/{{literal}}']
+#]]
+  [out-fmt [#
+[?str 'run {$name} at {$host}/{{literal}}']
+#]]
+ ]
+
+ [case id=fmt-025-string-content-is-escaped-not-verbatim level=core
+  [tags fmt string escape triquote canonical issue-1338]
+  [meta [#
+note: RULED: 1338-A. `emit_quoted_string` picked a quote character absent
+note: from the body and then wrote the body VERBATIM — it never escaped.
+note: A triple-quoted literal is verbatim per lexicon.ebnf [L31], so the
+note: value below is FOUR bytes (`a`, backslash, `n`, `b`); emitting it
+note: unescaped produced `"a\nb"`, which re-parses as THREE bytes. The
+note: emitter's own output changed the value, and faithful_program_fmt
+note: correctly refused it — 9 files declined on this.
+note:
+note: The output also shows the second half of the ruling: canonical form
+note: NEVER re-emits the triquote spelling. lexicon.ebnf [L31a]:
+note: "Canonical NEVER re-emits the triquote spelling (canonical.md §2.3 /
+note: L15+L17), so raw triple is an INPUT spelling only." Triple-quoted
+note: and raw-triple remain valid INPUT — only what fmt writes back
+note: changes.
+#]]
+  [in-cx [#
+[?let [= $x '''a\nb'''] $x]
+#]]
+  [out-fmt [#
+[?let [= $x 'a\\nb'] $x]
+#]]
+ ]
+ 
+ [case id=fmt-028-underscored-integer-formats-and-loses-its-underscores level=core
+  [tags fmt canonical numbers underscores program issue-1347]
+  [title An underscore-grouped integer formats, and §2.5 strips the underscores]
+  [meta [#
+note: RULED 1347-a. canonical.md:210 (§2.5): "No underscores in canonical
+note: output (underscores in source are stripped)". The EMITTER already
+note: obeyed this — `cx_int_image` renders an int from `int_val`, so `1_000`
+note: emits `1000`. What declined the file was `prog_shape_of`, which hashed
+note: the RAW source token: re-parsing the emitter's own correct output gave
+note: `src = "1000"` against the original `"1_000"`, so the fingerprint
+note: reported a meaning change that had not happened and the whole file was
+note: returned unformatted. Measured RED at `f056246c1`: the doubled space
+note: survived, which is the discriminator for "declined" rather than
+note: "formatted correctly" (#1318/#1320).
+note: The hex form is the one part of an integer's spelling §2.5 DOES let the
+note: source decide, and `cx_int_image` preserves it — see fmt-029. The
+note: raw token under a TEXT-coercing ascription is the other exception —
+note: see fmt-031.
+#]]
+  [in-cx [#
+[?let [= $x  1_000]  $x]
+#]]
+  [out-fmt [#
+[?let [= $x 1000] $x]
+#]]
+ ]
+
+ [case id=fmt-029-underscored-hex-keeps-its-hex-form-without-underscores level=core
+  [tags fmt canonical numbers underscores hex program issue-1347]
+  [title An underscored hex integer keeps hex and loses the underscores]
+  [meta [#
+note: RULED 1347-a, the case that pins BOTH §2.5 integer rules at once and so
+note: cannot be satisfied by getting either one alone right: the hex form is
+note: preserved because the SOURCE used it ("lossless preserves intent"),
+note: and the underscores are stripped because the source never gets to
+note: decide those. `0x1_f` -> `0x1f`, not `31` and not `0x1_f`.
+note: The `-> 31` direction is what must keep failing closed for
+note: `[hash::bytes 0x3a7bd3e2]`, and it does: `cx_int_image` re-emits hex,
+note: so the token round-trips and the fingerprint agrees.
+note: UPPER-case hex (`0x1F`) is a DIFFERENT §2.5 gap and still fails closed;
+note: 1347-a names it as a declared limit, not an omission.
+#]]
+  [in-cx [#
+[?let [= $x  0x1_f]  $x]
+#]]
+  [out-fmt [#
+[?let [= $x 0x1f] $x]
+#]]
+ ]
+
+ [case id=fmt-030-underscored-bigint-formats level=core
+  [tags fmt canonical numbers underscores bigint program issue-1347]
+  [title An underscore-grouped over-i64 integer formats]
+  [meta [#
+note: RULED 1347-a, the `.bigint_lit` arm. It carries an already-normalized
+note: `str_val` (normalize_bigint_digits over the underscore-stripped token)
+note: and the emitter writes THAT, so like `.int_lit` the emitted bytes were
+note: already correct and only the raw-token fingerprint declined the file.
+note: Included because an over-i64 decimal takes a different parser arm from
+note: fmt-028 and would not be covered by it.
+#]]
+  [in-cx [#
+[?let [= $x  999_999_999_999_999_999_999]  $x]
+#]]
+  [out-fmt [#
+[?let [= $x 999999999999999999999] $x]
+#]]
+ ]
+
+ [case id=fmt-031-a-text-coerced-integer-keeps-its-underscores level=core
+  [tags fmt canonical numbers underscores ascription fail-closed program issue-1347]
+  [title Under a text-coercing ascription the raw token IS the value, so the file fails closed]
+  [meta [#
+note: RULED 1347-a's exception, and the fixture that pins the REFUSED option
+note: (b) — an unconditional canonical-image fingerprint — out of the tree.
+note: `::string` coerces from the source TEXT ([L25d], lexicon.ebnf:441:
+note: "the entire body text is coerced to T"), so the underscore is part of
+note: the VALUE, not of the spelling. Measured on the shipped binary:
+note:
+note:   [note::string 1_000]  ->  '1_000'   five characters
+note:   [note::string 1000]   ->  '1000'    four
+note:   [rec n::string=1_000] ->  n='1_000' the D3 ATTRIBUTE form too
+note:
+note: The COMMENT is load-bearing and is why this case is authored with one.
+note: Without it the lane is the DATA candidate, which copies a number token
+note: verbatim and preserves the value by accident. A comment-bearing file
+note: takes `program_source_with_comments`, whose candidate comes from the
+note: PROGRAM emitter — which renders an int from `int_val` and would write
+note: `1000`. Measured at `f056246c1`: this input declines and the same input
+note: spelled `1000` FORMATS, so the underscore is the whole reason for the
+note: decline, i.e. the program lane is the lane reached here. Built with the
+note: ascription test removed, this file formats to `[note::string 1000]` and
+note: the value silently becomes the four characters `1000`.
+note: A declined file keeps its bytes, doubled spaces and all.
+#]]
+  [in-cx [#
+[?let [= $x  [note::string  1_000]]  $x]  # note
+#]]
+  [out-fmt [#
+[?let [= $x  [note::string  1_000]]  $x]  # note
+#]]
+ ]
+
+ [case id=fmt-032-a-value-normalizing-ascription-formats level=core
+  [tags fmt canonical numbers underscores ascription program issue-1347]
+  [title A value-normalizing ascription formats — decimal strips the underscores anyway]
+  [meta [#
+note: RULED 1347-a: "A value-coercing ascription whose target normalizes the
+note: token anyway (`::decimal`, `::int`) is NOT text-coercing and formats."
+note: The other half of fmt-031 — without this row the exception could be
+note: satisfied by treating EVERY ascription as text-coercing, which would
+note: leave the whole ascribed corpus declining. Measured: `[n::decimal
+note: 1_000]` and `[n::decimal 1000]` both answer `1000`, so the token's
+note: underscores are not meaning-bearing here, and `conformance/code.cxd`
+note: program-body-ascription-013-decimal-underscores already pins that.
+note: Measured RED at `f056246c1`: the doubled spaces survived.
+#]]
+  [in-cx [#
+[?let [= $x  [n::decimal  1_000]]  $x]
+#]]
+  [out-fmt [#
+[?let [= $x [n::decimal 1000]] $x]
+#]]
+ ]
+
+ [case id=fmt-033-def-body-edge-comments-are-placed level=core
+  [tags fmt comments def layout program issue-1058 issue-1320]
+  [title Comments inside a def body — first line, between statements, trailing on the line and on its own — are placed]
+  [meta [#
+note: RULED 1058-T1.9-a: "Def-body comments are RECORDED with their depth and
+note: PLACED by the width-bounded layout." Before this landing the whole
+note: def-interior-comment class DECLINED — not because the comments were
+note: missing from the inventory (the lexer records every comment it skips)
+note: but because the def body is re-parsed from a SUBSTRING and its spans
+note: carried body-relative offsets against a file-absolute inventory, so no
+note: comment could ever meet a break site. Measured RED at 03ebabce4: the
+note: doubled spaces survived byte for byte. The head takes its own line
+note: when a comment opens the body; every comment sits at the body indent;
+note: a same-line trailing comment stays on its statement; the closer stands
+note: at the def indent after an own-line trailing comment.
+#]]
+  [in-cx [#
+[?def f ($n)
+  # first
+  [= $a  [+ $n 1]]
+  # between
+  [* $a  2]  # trailing-same
+  # trailing-own
+]
+#]]
+  [out-fmt [#
+[?def f ($n)
+  # first
+  [= $a [+ $n 1]]
+  # between
+  [* $a 2]  # trailing-same
+  # trailing-own
+]
+#]]
+ ]
+
+ [case id=fmt-034-def-body-comment-inside-a-nested-form level=core
+  [tags fmt comments def layout program issue-1058 issue-1320]
+  [title A comment inside a form nested in a def body is placed at that form's break site]
+  [meta [#
+note: RULED 1058-T1.9-a. The def's single statement hangs on the head line
+note: (Rule 2 is unchanged) and a pending comment before the def's END forces
+note: the break, so the layout reaches the [?for] and places the comment
+note: before the clause it introduced. The comment is deliberately SHORT and
+note: the head deliberately wide: with body-relative offsets the comment's
+note: absolute position lands past the [where] clause's relative one and the
+note: pre-fix binary could not place it. Measured RED at 03ebabce4 (declined
+note: verbatim); a longer comment formatted there BY ACCIDENT, which is why
+note: this row is authored the way it is. The [yield] breaks one argument per
+note: line because it exceeds the bound — the existing overlong-call rule.
+#]]
+  [in-cx [#
+[?def collect-interesting scope=private pure ($items $floor)
+  [?for [in $item  $items]
+    # the guard
+    [where [> $item $floor]]
+    [yield [$some:very-long-callable-name $item $item $item $item $item $item $item]]]]
+#]]
+  [out-fmt [#
+[?def collect-interesting scope=private pure ($items $floor) [?for [in $item $items]
+    # the guard
+    [where [> $item $floor]]
+    [yield [$some:very-long-callable-name $item
+        $item
+        $item
+        $item
+        $item
+        $item
+        $item]]]]
+#]]
+ ]
+
+ [case id=fmt-035-comment-inside-a-nested-def level=core
+  [tags fmt comments def layout program issue-1058]
+  [title A comment inside a def nested in another def's body is placed — the offset rebase composes]
+  [meta [#
+note: RULED 1058-T1.9-a. The inner def's absolute position is its position
+note: in the outer body PLUS the outer body's absolute start, so the inner
+note: body's spans are rebased twice and the inner comment meets its site.
+note: Measured RED at 03ebabce4 (declined verbatim). The outer body is a
+note: two-statement block: a headless span aligns its statements at the
+note: indent they stand at instead of stepping the second one in under a
+note: head that is not there.
+#]]
+  [in-cx [#
+[?def outer ($n)
+  # outer first
+  [?def inner ($m)
+    # inner first
+    [+ $m  1]]
+  [inner  $n]]
+#]]
+  [out-fmt [#
+[?def outer ($n)
+  # outer first
+  [?def inner ($m)
+    # inner first
+    [+ $m 1]]
+  [inner $n]]
+#]]
+ ]
+
+ [case id=fmt-036-def-body-comments-are-a-fixed-point level=core
+  [tags fmt comments def layout program idempotence issue-1058]
+  [title The formatted def-with-comments is its own fixed point (§7)]
+  [meta [#
+note: RULED 1058-T1.9-a names "the fixed point (fmt of fmt output is
+note: identical)" as a fixture. GUARD, not a red-proof: the input is
+note: fmt-033's OUTPUT, already canonical, so fmt must return it unchanged
+note: and the runner's own idempotence and cli-cycle passes re-check it.
+note: What this pins is that the new spelling — head alone, comments at the
+note: body indent, closer on its own line — re-parses to the same inventory
+note: at the same depths and lays out to itself.
+#]]
+  [in-cx [#
+[?def f ($n)
+  # first
+  [= $a [+ $n 1]]
+  # between
+  [* $a 2]  # trailing-same
+  # trailing-own
+]
+#]]
+  [out-fmt [#
+[?def f ($n)
+  # first
+  [= $a [+ $n 1]]
+  # between
+  [* $a 2]  # trailing-same
+  # trailing-own
+]
+#]]
+ ]
+
+ [case id=fmt-037-a-map-interior-comment-takes-the-entry-break-site level=core
+  [tags fmt comments def layout program map issue-1058 issue-1436 RULED-FMT-2]
+  [title a comment inside a map literal is placed at the break site after an entry's comma, the entries aligned under the first]
+  [meta [#
+note: RULED FMT-2 (#1436's residue): a map literal in the program lane gains
+note: ONE break site — after an entry's comma, the following entry aligned
+note: under the first entry after `{` — taken only when the layout already
+note: asks for a break (over the bound, or a comment inside). This case was the
+note: NEGATIVE that pinned "a map literal has no break site"; it flips to the
+note: positive FMT-2 names. An entry never breaks inside itself.
+#]]
+  [in-cx [#
+[?def h ($x)  {a: 1,  # inner
+    b: 2}]
+#]]
+  [out-fmt [#
+[?def h ($x) {a: 1,  # inner
+              b: 2}]
+#]]
+ ]
+
+ [case id=fmt-038-an-exponent-float-formats-to-its-canonical-image level=core
+  [tags fmt canonical numbers float exponent program issue-1347]
+  [title An exponent-spelled float formats to its §2.5 image — shortest round-trip, exponent kept]
+  [meta [#
+note: RULED 1347-b: "the program emitter's .float_lit renders through the
+note: Ring-0 cx_format_float; §2.5's exponent-always float row STANDS." Before
+note: this the emitter wrote flt_val.str() — `1.1` — whose re-parse is a
+note: DECIMAL, so the fingerprint saw a kind change and declined the file.
+note: Measured RED at 3ae64d274: the doubled spaces survived. The runner's
+note: purity pass is the kind-preservation check: canonical(in) == canonical(out)
+note: holds only while the formatted literal is still a float.
+#]]
+  [in-cx [#
+[?let [= $x  1.10e0]  $x]
+#]]
+  [out-fmt [#
+[?let [= $x 1.1e0] $x]
+#]]
+ ]
+
+ [case id=fmt-039-an-underscored-exponent-float-formats level=core
+  [tags fmt canonical numbers float underscores exponent program issue-1347]
+  [title An underscored exponent float formats — underscores gone, exponent normalized]
+  [meta [#
+note: RULED 1347-b. `1_000.5e0` is a float (exponent form); its §2.5 image is
+note: `1.0005e3` — the shortest round-trip mantissa with the exponent that
+note: makes the kind self-describing. Measured RED at 3ae64d274.
+#]]
+  [in-cx [#
+[?let [= $x  1_000.5e0]  $x]
+#]]
+  [out-fmt [#
+[?let [= $x 1.0005e3] $x]
+#]]
+ ]
+
+ [case id=fmt-040-an-underscored-fixed-point-decimal-formats level=core
+  [tags fmt canonical numbers decimal underscores program issue-1347]
+  [title An underscored fixed-point decimal formats — underscores gone, scale preserved]
+  [meta [#
+note: RULED 1347-b: ".decimal_lit joins the same fingerprint rule: hash the
+note: normalized image (normalize_decimal_token already produces it as
+note: str_val), so 1_000.5 → 1000.5 per the Decimal row (underscores are
+note: presentation; scale is preserved: 1.50 stays 1.50, RULED 1353-b)." The
+note: emitter already wrote the normalized image; only the raw-token
+note: fingerprint declined the file. Measured RED at 3ae64d274.
+#]]
+  [in-cx [#
+[?let [= $x  1_000.5]  [= $y  1.50]  [k $x $y]]
+#]]
+  [out-fmt [#
+[?let [= $x 1000.5] [= $y 1.50] [k $x $y]]
+#]]
+ ]
+
+ [case id=fmt-041-a-text-coercing-ascription-keeps-a-float-token level=core
+  [tags fmt canonical numbers float ascription text-coercing program issue-1347]
+  [title A float under a text-coercing ascription keeps its raw token — the file fails closed rather than rewriting the value]
+  [meta [#
+note: RULED 1347-b under 1347-a's exception: `[note::string 1.10e0]` really is
+note: six characters, so the fingerprint keeps hashing the raw token there,
+note: the emitter's `1.1e0` disagrees with it, and the file is returned
+note: UNCHANGED — never `[note::string 1.1e0]`, which would be a different
+note: value. The comment is load-bearing exactly as in fmt-031: it is what
+note: routes the file to the program-emitter lane. GUARD (declines before
+note: and after; the doubled spaces are what prove it is a decline).
+#]]
+  [in-cx [#
+[?let [= $x  [note::string  1.10e0]]  $x]  # note
+#]]
+  [out-fmt [#
+[?let [= $x  [note::string  1.10e0]]  $x]  # note
+#]]
+ ]
+
+ [case id=fmt-042-the-float-image-keeps-zero-and-sign-self-describing level=core
+  [tags fmt canonical numbers float exponent negative-zero program issue-1347 issue-1353]
+  [title A whole-number float and a negative-zero float keep their exponent and sign]
+  [meta [#
+note: RULED 1347-b with canonical.md §2.5's own rows: `100.0` images `1.0e2`
+note: (the mantissa always carries `.`), and negative zero is `-0.0e0`,
+note: distinct from `0.0e0` — "zero is not exempt from the exponent-always
+note: rule; a fixed-point 0.0 would re-type decimal like any other" (RULED
+note: 1353-b/c/d keep the sign). Measured RED at 3ae64d274 (declined).
+#]]
+  [in-cx [#
+[?let [= $x  100.0e0]  [= $y  -0.0e0]  [k $x $y]]
+#]]
+  [out-fmt [#
+[?let [= $x 1.0e2] [= $y -0.0e0] [k $x $y]]
+#]]
+ ]
+
+ [case id=fmt-043-a-numeric-character-reference-keeps-its-spelling level=core
+  [tags fmt canonical references charref data issue-1340]
+  [title A numeric character reference is not resolved by the formatter]
+  [meta [#
+note: The ASYMMETRY between the two readings, pinned in the fmt lane for the
+note: first time (#1340 item 1): `ast.md:592-601` makes the SEMANTIC reading
+note: resolve a CharRef to a single-character Text node ("character sugar XML
+note: does not preserve"), and `core.cxd:014-charref` pins that side —
+note: `[p &#169; 2026]` reads as one Text node "© 2026" and `out-cx` emits
+note: `[p © 2026]`. `cx fmt` is the OTHER reading: formatting.md §1 is that it
+note: never changes the data, and §2's profile axes (quote, indent, structure,
+note: comments, numbers) contain no axis over references — so no axis
+note: authorizes rewriting `&#169;` and the spelling survives. Before this
+note: case fmt.cxd carried ZERO `&#` cases and the behavior was pinned only
+note: through core.cxd's semantic path, which is why the two readings could
+note: disagree undetected.
+#]]
+  [in-cx [#
+[p &#169; 2026]
+#]]
+  [out-fmt [#
+[p &#169; 2026]
+#]]
+ ]
+
+ [case id=fmt-044-a-named-entity-reference-keeps-its-spelling level=core
+  [tags fmt canonical references entityref data issue-1340]
+  [title The five predefined entity references survive the formatter verbatim]
+  [meta [#
+note: The other half of the asymmetry, and the half both readings agree on:
+note: `ast.md:592-601` says the predefined entities (amp lt gt quot apos) are
+note: NEVER resolved and remain EntityRef nodes "for round-trip fidelity", and
+note: `core.cxd:013-entity-ref` pins the semantic side. This case pins that
+note: `cx fmt` agrees — no profile axis governs references, so the spelling is
+note: authorial and survives.
+#]]
+  [in-cx [#
+[p &amp; &lt; &gt; &quot; &apos;]
+#]]
+  [out-fmt [#
+[p &amp; &lt; &gt; &quot; &apos;]
+#]]
+ ]
+
+
+ [case id=fmt-045-a-colon-bearing-bare-run-beside-a-char-ref-keeps-its-value level=core
+  [tags fmt purity charref text-run issue-1384]
+  [title A bare run containing a colon keeps its bytes beside a character reference]
+  [meta [#
+note: #1384 defect 1, byte for byte. The data reading of this document is ONE
+note: Text node, `"ab:c ©"`. The PROGRAM tokenizer split the run at the glued
+note: `:` — `ab` plus the atom `:c` — and the program lane re-emitted the pair
+note: SPACE-SEPARATED, so `cx fmt` answered `[p ab :c &#169;]` and the
+note: document's text value gained a space at exit 0. Both outputs are stable
+note: fixed points, so #1330's §7 guard saw nothing; the value check that
+note: would have caught it guards the PROGRAM reading only.
+note: The fix is at the cause (RULED: 1384-a): a glued `:` outside HEAD
+note: position extends an ident into one bare run, exactly as a glued `.`
+note: already did (#935), so both readings now carry `ab:c` whole. The §1 tree
+note: guard at `fmt_source` is the second half and would refuse this output
+note: rather than emit it.
+#]]
+  [in-cx [#
+[p ab:c &#169;]
+#]]
+  [out-fmt [#
+[p ab:c &#169;]
+#]]
+ ]
+
+ [case id=fmt-046-a-dot-ending-bare-run-beside-a-char-ref-keeps-its-node level=core
+  [tags fmt purity charref text-run issue-1384]
+  [title A bare run ending in a dot stays ONE node beside a character reference]
+  [meta [#
+note: #1384 defect 2, byte for byte. The data reading is ONE Text node,
+note: `"abc. ©"`. The run was captured whole by the #935 body-run rule but
+note: re-emitted QUOTED, and `[p 'abc.' &#169;]` reads as TWO nodes with the
+note: separating space gone — node count 1 -> 2. Quoting is a presentation
+note: axis §2 grants the formatter only while it does not change the tree.
+note: The fix is at the cause (RULED: 1384-a): a body literal that CAME FROM a
+note: bare run is re-emitted bare whenever the lexer reads the bare image back
+note: as the same single run. A quoted body string still stays quoted — a bare
+note: body word is a CALL in the program reading.
+#]]
+  [in-cx [#
+[p abc. &#169;]
+#]]
+  [out-fmt [#
+[p abc. &#169;]
+#]]
+ ]
+
+ [case id=fmt-047-the-two-char-ref-runs-survive-a-real-format level=core
+  [tags fmt purity charref text-run layout issue-1384]
+  [title Both text runs keep their nodes through a format that changes the file]
+  [meta [#
+note: fmt-045 and fmt-046 pin the byte-for-byte round trip, which is also what
+note: a DECLINE would answer. This case makes the formatter demonstrably RUN
+note: over the same two runs: the blank lines between the top-level forms are
+note: collapsed (formatting.md §2 `blank-lines = collapse`, the `canonical`
+note: default), so `out-fmt` differs from `in-cx` and the two text runs are
+note: still one node each on the other side.
+#]]
+  [in-cx [#
+[p ab:c &#169;]
+
+
+[q abc. &#169;]
+#]]
+  [out-fmt [#
+[p ab:c &#169;]
+[q abc. &#169;]
+#]]
+ ]
+
+ [case id=fmt-058-a-hash-prefixed-run-in-the-real-corpus-keeps-its-colon level=core
+  [tags fmt purity charref text-run issue-1384]
+  [title The corpus's own colon-bearing run keeps its bytes beside a character reference]
+  [meta [#
+note: fmt-045 is the minimal repro; this is the shape the tracked corpus
+note: actually carries. `[schema sha2-256:<hex>]` appears in
+note: `design/787/w1/hints.cx` and in every `[schema]` row of
+note: `spec/03-approved/xap/demos/oriel/hints.cx`, and it is the same split:
+note: `sha2-256` is an ident (the `-` is an ident character) with a glued
+note: colon. Measured at 469ec08e7, before the fix, with a character
+note: reference beside it:
+note:
+note:     [p sha2-256:f4dbef0b1a950867 &#169;]
+note:       -> [p sha2-256 :f4dbef0b1a950867 &#169;]
+note:
+note: A SPACE inserted into the document's text value, at exit 0. Without the
+note: character reference the DATA lane wins and the run survives, which is
+note: why the corpus files themselves format correctly today and the defect
+note: reads as synthetic — it is not.
+#]]
+  [in-cx [#
+[p sha2-256:f4dbef0b1a950867 &#169;]
+#]]
+  [out-fmt [#
+[p sha2-256:f4dbef0b1a950867 &#169;]
+#]]
+ ]
+
+ [case id=fmt-048-an-operator-call-in-attribute-position-formats level=core
+  [tags fmt position attribute operator issue-1391]
+  [title An operator call as an ATTRIBUTE value is formatted, not declined]
+  [meta [#
+note: Row 1 of #1391's boundary table (RULED: 1391-a). `cx fmt` used to hand
+note: this file back verbatim at exit 0 with no diagnostic. The doubled spaces
+note: are what make the pin non-vacuous: a formatter that declines answers the
+note: input, and the input is not canonical.
+#]]
+  [in-cx [#
+[x  total=[*  2  3]]
+#]]
+  [out-fmt [#
+[x total=[* 2 3]]
+#]]
+ ]
+
+ [case id=fmt-049-a-module-call-in-attribute-position-formats level=core
+  [tags fmt position attribute call issue-1391]
+  [title A `$` call as an ATTRIBUTE value is formatted]
+  [meta [#
+note: Row 2 of #1391's boundary table (RULED: 1391-a).
+#]]
+  [in-cx [#
+[x  v=[$strings:upper  'a']]
+#]]
+  [out-fmt [#
+[x v=[$strings:upper 'a']]
+#]]
+ ]
+
+ [case id=fmt-050-a-directive-in-attribute-position-formats level=core
+  [tags fmt position attribute directive issue-1391]
+  [title A directive as an ATTRIBUTE value is formatted]
+  [meta [#
+note: Row 3 of #1391's boundary table (RULED: 1391-a).
+#]]
+  [in-cx [#
+[x  v=[?str  'a']]
+#]]
+  [out-fmt [#
+[x v=[?str 'a']]
+#]]
+ ]
+
+ [case id=fmt-051-a-map-literal-in-attribute-position-formats level=core
+  [tags fmt position attribute map issue-1391]
+  [title A map literal as an ATTRIBUTE value is formatted]
+  [meta [#
+note: Row 4 of #1391's boundary table (RULED: 1391-a).
+#]]
+  [in-cx [#
+[x  m={a:  1}]
+#]]
+  [out-fmt [#
+[x m={a: 1}]
+#]]
+ ]
+
+ [case id=fmt-052-a-map-literal-in-argument-position-formats level=core
+  [tags fmt position argument map issue-1391]
+  [title A map literal as a call ARGUMENT is formatted]
+  [meta [#
+note: Row 5 of #1391's boundary table (RULED: 1391-a) — the shape `cx xap
+note: init`'s own generated `compose.cx` and every `[$http:get $url {...}]`
+note: call site carry.
+#]]
+  [in-cx [#
+[$f  {a:  1}]
+#]]
+  [out-fmt [#
+[$f {a: 1}]
+#]]
+ ]
+
+ [case id=fmt-053-a-sequence-literal-in-argument-position-formats level=core
+  [tags fmt position argument sequence issue-1391]
+  [title A sequence literal as a call ARGUMENT is formatted]
+  [meta [#
+note: Row 6 of #1391's boundary table (RULED: 1391-a).
+#]]
+  [in-cx [#
+[$f  ('a',  'b')]
+#]]
+  [out-fmt [#
+[$f ('a', 'b')]
+#]]
+ ]
+
+ [case id=fmt-059-a-namespaced-call-with-a-map-argument-formats level=core
+  [tags fmt position argument map call issue-1391]
+  [title A NAMESPACED `$` call with a map-literal argument is formatted]
+  [meta [#
+note: Row 5 of #1391's boundary table, in the spelling the issue actually
+note: filed — `[$scim:schemas {}]` — and the one that still DECLINED at
+note: 469ec08e7 while the un-namespaced `[$f {}]` formatted. Measured:
+note:
+note:     [$f {}]             FORMATTED, has a data reading
+note:     [$scim:schemas {}]  DECLINED,  has NO data reading
+note:
+note: which is the whole of 1391-a in one pair. The namespaced call is what
+note: the DATA grammar cannot read, the data parse fails, the data candidate
+note: stayed seeded with the SOURCE, and the acceptance test then compared
+note: the input against itself and blessed it. Position, not construct — and
+note: here not even position, but which spelling of the same call the data
+note: grammar happens to reach.
+#]]
+  [in-cx [#
+[$scim:schemas  {}]
+#]]
+  [out-fmt [#
+[$scim:schemas {}]
+#]]
+ ]
+
+ [case id=fmt-060-a-namespaced-call-with-a-sequence-argument-formats level=core
+  [tags fmt position argument sequence call issue-1391]
+  [title A NAMESPACED `$` call with a sequence-literal argument is formatted]
+  [meta [#
+note: Row 6 of #1391's boundary table in the issue's own spelling; the same
+note: no-data-reading class as fmt-059.
+#]]
+  [in-cx [#
+[$array:first  ('a','b')]
+#]]
+  [out-fmt [#
+[$array:first ('a', 'b')]
+#]]
+ ]
+
+ [case id=fmt-054-the-same-operator-call-in-child-position-still-formats level=core
+  [tags fmt position child operator issue-1391]
+  [title The SAME operator call in CHILD position keeps formatting]
+  [meta [#
+note: The other half of #1391's boundary table: the rows that already worked.
+note: They are pinned because the ruling is that POSITION is not a formatting
+note: axis — `[x total=[* 2 3]]` formats for the same reason `[x [* 2 3]]`
+note: does — so a fix that traded one side for the other would be no fix.
+#]]
+  [in-cx [#
+[x  [*  2  3]]
+#]]
+  [out-fmt [#
+[x
+  [* 2 3]
+]
+#]]
+ ]
+
+ [case id=fmt-055-the-same-operator-call-at-top-level-still-formats level=core
+  [tags fmt position operator issue-1391]
+  [title The SAME operator call at TOP LEVEL keeps formatting]
+  [in-cx [#
+[*  2  3]
+#]]
+  [out-fmt [#
+[* 2 3]
+#]]
+ ]
+
+ [case id=fmt-056-the-same-map-literal-in-a-let-binding-still-formats level=core
+  [tags fmt position binding map issue-1391]
+  [title The SAME map literal in a `[?let]` BINDING keeps formatting]
+  [in-cx [#
+[?let  [= $m  {a:  1}]  [x]]
+#]]
+  [out-fmt [#
+[?let [= $m {a: 1}] [x]]
+#]]
+ ]
+
+ [case id=fmt-057-a-scalar-attribute-still-formats level=core
+  [tags fmt position attribute scalar issue-1391]
+  [title A SCALAR attribute keeps formatting]
+  [in-cx [#
+[x  total=6]
+#]]
+  [out-fmt [#
+[x total=6]
+#]]
+ ]
+
+ [case id=fmt-061-a-comment-in-a-nested-form-that-fits-is-placed level=core
+  [tags fmt comments layout program nesting issue-1436]
+  [title A comment interior to a form NESTED in one that fits the bound is placed — the enclosing form breaks for it]
+  [meta [#
+note: #1436, the largest class of the fmt-sweep DECLINED census (29 of 34).
+note: `layout_node` decided "this form must break for a comment" from
+note: `interior_between` over its OWN children's start offsets plus a def's
+note: recorded end — so a comment sitting inside a GRANDCHILD was invisible,
+note: the enclosing form fitted the bound, it was written flat, and the
+note: comment was never placed. An unplaced comment fails the whole file
+note: closed, so every file in the class returned unchanged.
+note:
+note: The doubled space after `[$outer` is what proves "unchanged" is a
+note: DECLINE and not "already canonical". Measured RED on the release/0.18
+note: head binary: `cx fmt` exited 1 with CXER0301 "the comment layout could
+note: not place every comment this file carries".
+#]]
+  [in-cx [#
+[$outer  [$inner 1
+    # the note
+    2]]
+#]]
+  [out-fmt [#
+[$outer [$inner 1
+    # the note
+    2]]
+#]]
+ ]
+
+ [case id=fmt-062-a-comment-before-a-call-s-first-argument-is-placed level=core
+  [tags fmt comments layout program issue-1436]
+  [title A comment standing BEFORE the first child of a form is placed on its own line under the head]
+  [meta [#
+note: #1436, the second half. The layout had one branch for a comment that
+note: precedes a form's first child and it was reached only for a `[?def]`
+note: (the span that records where its body begins). Every other form went
+note: to the plain head branch, which flushes nothing, so a comment written
+note: between a call's head and its first argument was never placed and the
+note: file declined.
+note:
+note: The def branch's own guard is unchanged: a comment that begins before a
+note: def's BODY sits in the verbatim clause or params region (RULED 1318-A)
+note: and is still refused rather than relocated — fmt-037 pins that.
+note:
+note: Measured RED on the release/0.18 head binary: exit 1, CXER0301, "the
+note: comment layout could not place every comment this file carries", the
+note: doubled space between the two arguments returned untouched.
+#]]
+  [in-cx [#
+[$call
+   # the note
+   'a'  'b']
+#]]
+  [out-fmt [#
+[$call
+  # the note
+  'a'
+  'b']
+#]]
+ ]
+
+ [case id=fmt-063-a-namespaced-call-over-a-parenthesized-group-formats level=core
+  [tags fmt position argument sequence call issue-1389 issue-1391]
+  [title The spelling issue 1389 filed — a namespaced call whose argument is a parenthesized group formats]
+  [meta [#
+note: #1389 reported `[$ns:f (…)]` as a SILENT decline — exit 0, source
+note: returned verbatim, no diagnostic — and named four spellings. All four
+note: format on the release/0.18 head: the defect was the no-data-reading
+note: acceptance hole #1391 closed (1391-a), and fmt-059 / fmt-060 already
+note: pin two of its neighbors. This row pins the issue's OWN spelling, the
+note: one the census was measured on, so the shape cannot regress under a
+note: different name. Measured GREEN on the head binary before the fix
+note: commits of this branch — recorded as such, not as a RED turned green.
+#]]
+  [in-cx [#
+[$ns:f  ('a', 'b')]
+#]]
+  [out-fmt [#
+[$ns:f ('a', 'b')]
+#]]
+ ]
+
+ [case id=fmt-064-a-comment-under-a-head-past-the-bound-is-placed level=core
+  [tags fmt comments layout program width issue-1436]
+  [title A comment inside a form whose HEAD already runs past the column bound is still placed]
+  [meta [#
+note: #1436, and the branch of it that most of the 29 files were hitting.
+note: Rule 1's second half returns the flat text when a form's unbreakable
+note: head already passes the bound — "every break below it is pure line
+note: count". That is an ECONOMY rule, and a comment is not an economy: it is
+note: content that must land on a line, so refusing the break there made the
+note: whole file decline instead. Deep in a nested program every head runs
+note: past column 80, which is why `stdlib/sso.cx` declined on a comment nine
+note: brackets down while the same comment three brackets down formatted.
+note:
+note: Reduced from `stdlib/sso.cx`'s `login` by line-deletion until it stopped
+note: declining. Measured RED on the release/0.18 head binary: exit 1,
+note: CXER0301, "the comment layout could not place every comment this file
+note: carries".
+#]]
+  [in-cx [#
+[?def login scope=public impure [returns element] ($request::element $cfg::map)
+  [?let [= $want [sso--q $request 'return-to']]
+    [?if [not [sso--return-to-ok $cfg $want]]
+      [else
+        [?let [= $conf [sso--oidc-config $cfg]]
+          [?if [sso--is-err $conf]
+            [else
+              [?let [= $req [$oidc:begin $conf {}]]
+                [?if [sso--is-err $req]
+                  [; the parked row is keyed by the request's OWN state ]
+                  [else [sso--redirect [$string $req@url] ()]]]]]]]]]]]
+#]]
+  [out-fmt [#
+[?def login scope=public impure [returns element] ($request::element $cfg::map) [?let [= $want [sso--q $request 'return-to']]
+    [?if [not [sso--return-to-ok $cfg $want]]
+      [else [?let [= $conf [sso--oidc-config $cfg]]
+          [?if [sso--is-err $conf]
+            [else [?let [= $req [$oidc:begin $conf {}]]
+                [?if [sso--is-err $req]
+                  [; the parked row is keyed by the request's OWN state ]
+                  [else [sso--redirect [$string $req@url] ()]]]]]]]]]]]
+#]]
+ ]
+
+ [case id=fmt-065-a-comment-trailing-a-form-s-last-child-is-placed level=core
+  [tags fmt comments layout program issue-1436]
+  [title A comment standing after the LAST child of a form, before its closer, is placed at that edge]
+  [meta [#
+note: #1436. The layout had this edge too, and like the head edge it was
+note: reached only for a `[?def]` — the one span whose captured raw text makes
+note: its END exact. Every other form simply never flushed there, so a closing
+note: note after the last child left the file declined: the shape
+note: `spec/03-approved/xap/demos/oriel/surface.cx` is written in.
+note:
+note: The reconstructed extent is enough here because the DEPTH test is the
+note: real discriminator — a last child's extent runs to the end of its
+note: parent, and a comment out there was written one bracket shallower, so it
+note: is left for the parent's own edge rather than pulled inside the child
+note: (1320-B's silent re-pointing, which fmt-019 pins).
+note:
+note: Measured RED on the release/0.18 head binary: exit 1, CXER0301.
+#]]
+  [in-cx [#
+[surface oriel
+  [route path='/orders'
+    [offer verb=list-orders]]
+  [; every verb the surface deliberately does NOT offer goes here, with its why ]]
+#]]
+  [out-fmt [#
+[surface oriel
+  [route path='/orders' [offer verb='list-orders']]
+  [; every verb the surface deliberately does NOT offer goes here, with its why ]
+]
+#]]
+ ]
+
+ [case id=fmt-066-match-chain-one-step-per-line level=core
+  [tags fmt layout program match chain issue-1175 ruled-1175-b]
+  [title a match chain lays out one expression-pattern step per line]
+  [meta [#
+note: RULED 1175-b. Each (expression, pattern) STEP of a chained [?match] is
+note: one layout unit, so the hang-style rule puts step 1 on the head line and
+note: every later step, the yield clause and the else clause on their own line
+note: at indent + 2 — the pairs stay together and read as a column. Without the
+note: per-step unit the expression and its pattern are two independent break
+note: sites and an over-wide chain breaks BETWEEN them, which is the shape the
+note: flat form exists to remove.
+#]]
+  [in-cx [#
+[?match [$parse-atom $src 0] ($node1, $pos1) [$parse-atom $src $pos1] ($node2, $pos2) [$parse-atom $src $pos2] ($node3, $pos3) [yield [chain one=$node1 two=$node2 three=$node3 end=$pos3]] [else [stalled at=$src]]]
+#]]
+  [out-fmt [#
+[?match [$parse-atom $src 0] ($node1, $pos1)
+  [$parse-atom $src $pos1] ($node2, $pos2)
+  [$parse-atom $src $pos2] ($node3, $pos3)
+  [yield [chain one=$node1 two=$node2 three=$node3 end=$pos3]]
+  [else [stalled at=$src]]]
+#]]
+ ]
+
+ [case id=fmt-090-a-quoted-item-in-a-comma-slot-formats-to-the-data-reading level=core
+  [tags fmt comma-body l25c slot-1 quoted reader-parity issue-cx-core-data-26]
+  [title a comma slot mixing bare words and a quoted item formats to the one reading both readers give it]
+  [; cx-core-data#26 shape 2. SLOT-1 makes a sigil-free comma slot's reading the data reading; the data
+     reader reads `1 'a' 2` as mixed content (text runs and the quoted string, one sequence item). The
+     program reader used to join the slot's source into the string "1 'a' 2" (quotes kept), so the two
+     trees differed and cx fmt refused the file (CXER0300, formatting.md §1). ]
+  [in-cx [#
+[x 1 'a' 2, 3]
+#]]
+  [out-fmt [#
+[x [('1 ', 'a', ' 2'), 3]]
+#]]
+ ]
+
+ [case id=fmt-091-a-double-quoted-item-in-a-comma-slot-formats-to-the-data-reading level=core
+  [tags fmt comma-body l25c slot-1 quoted reader-parity issue-cx-core-data-26]
+  [title the double-quoted and the leading-quote spellings of fmt-090]
+  [in-cx [#
+[x 1 "a" 2, 3]
+[y 'a' 2, b 'c d' e]
+#]]
+  [out-fmt [#
+[x [('1 ', 'a', ' 2'), 3]]
+[y [('a', ' 2'), ('b ', 'c d', ' e')]]
+#]]
+ ]
+
+ [case id=fmt-092-a-bare-exponent-word-attribute-is-unchanged level=core
+  [tags fmt numbers exponent text attribute declined issue-1776 refute-1]
+  [title a bare exponent-word ATTRIBUTE value is text and stays as written — fmt-068's rule]
+  [; cx-private#1776, REFUTE-1 r09: the values are TEXT now (the head read them as 0.0e0 and fmt rewrote
+     them to floats). The writer quotes them (its over-reporting cx_would_autotype, cx-core-data#28), so
+     fmt declines and leaves the source unchanged — the rule fmt-068 pins for `[a m=007]` ]
+  [in-cx [#
+[a id=e-1 b=e5 c=E-2 d=e+1 f=.e1 g=1e]
+#]]
+  [out-fmt [#
+[a id=e-1 b=e5 c=E-2 d=e+1 f=.e1 g=1e]
+#]]
+ ]
+
+ [case id=fmt-067-a-leading-zero-body-run-formats level=core
+  [tags fmt numbers leading-zero body data-candidate issue-1579 ruled-1559-a]
+  [title a leading-zero token in an element BODY formats; it does not decline]
+  [meta [#
+note: RULED 1559-a, measured 2026-09-18. A v3.4 leading-zero token stays TEXT in
+note: both readings (`cx --to=json` of `[b 03]` answers `"03"`, never 3), so the
+note: bare `03` and the canonical `'03'` are ONE value. The fingerprint that
+note: decides whether the data reading preserved the program read the emitter's
+note: deliberately over-reporting `cx_would_autotype` and saw two programs, so
+note: `cx fmt` DECLINED this file — the whole of `examples/config.cx`, once a4's
+note: 1559-a made the program reader accept the bare path body beside it and
+note: took the file off the pure-data lane onto this comparison for the first
+note: time. The bare path body is in this case because it is what puts the file
+note: on the program lane; without it the shape never reaches the rescue.
+#]]
+  [in-cx [#
+[logging
+  [file /var/log/app.log]
+  [rotate_at_hour 03]
+]
+#]]
+  [out-fmt [#
+[logging
+  [file /var/log/app.log]
+  [rotate_at_hour '03']
+]
+#]]
+ ]
+
+ [case id=fmt-068-a-leading-zero-attribute-still-declines level=core
+  [tags fmt numbers leading-zero attribute declined issue-1579 ruled-1559-a]
+  [title a leading-zero ATTRIBUTE value is unchanged — fmt-008's rule stands]
+  [meta [#
+note: RULED 1559-a, the OTHER half of fmt-067 and the reason its tolerance is
+note: scoped to an element body. In attribute position the data reading's own
+note: canonical text is `m='007'`, which fmt-008-scalars-as-written forbids, so
+note: this position keeps failing closed and `cx fmt` returns the source
+note: unchanged. The bytes below are that source, and a change here is a change
+note: to fmt-008's rule.
+#]]
+  [in-cx [#
+[a m=007]
+#]]
+  [out-fmt [#
+[a m=007]
+#]]
+ ]
+
+
+ [case id=fmt-069-call-spread-is-kept-glued level=core
+  [tags fmt program call spread issue-1686 spread-1]
+  [title a call spread `*$name` formats as written — the `*` stays glued to its binding]
+  [in-cx [#
+[?let [= $xs  ('b', 'c')]  [$concat  'a'  *$xs   'd']]
+#]]
+  [out-fmt [#
+[?let [= $xs ('b', 'c')] [$concat 'a' *$xs 'd']]
+#]]
+ ]
+
+ [case id=fmt-070-an-own-line-comment-between-map-entries-is-placed level=core
+  [tags fmt comments map layout program issue-1436 RULED-FMT-2]
+  [title an own-line comment between two map entries keeps its own line, at the entries' column]
+  [meta [#
+note: RULED FMT-2 — a map whose entries carry a comment line between two of
+note: them, bound by a [?let] (x/mcp-server.cx's shape, reduced). It declined
+note: CXER0301 on the pinned binary because the `, key: ` gap had no break site.
+#]]
+  [in-cx [#
+[?let [= $m {a: {run: 1},
+  # a note
+  b: {run: 2}}] $m]
+#]]
+  [out-fmt [#
+[?let [= $m
+    {a: {run: 1},
+     # a note
+     b: {run: 2}}]
+  $m]
+#]]
+ ]
+
+ [case id=fmt-071-an-over-wide-map-breaks-after-each-entry level=core
+  [tags fmt map layout program width issue-1436 RULED-FMT-2]
+  [title a map literal past the column bound breaks after each entry's comma, aligned under the first entry]
+  [meta [#
+note: RULED FMT-2's consequence, named in the ruling: the canonical layout of
+note: every over-wide map in the program lane moves; the data lane
+note: (1058-T1.2-b) is untouched. An entry's value keeps its own rules.
+#]]
+  [in-cx [#
+[?let [= $m {alpha: 'aaaaaaaaaaaaaaaaaaaa', beta: 'bbbbbbbbbbbbbbbbbbbb', gamma: 'cccccccccccccccccccc'}] $m]
+#]]
+  [out-fmt [#
+[?let [= $m
+    {alpha: 'aaaaaaaaaaaaaaaaaaaa',
+     beta: 'bbbbbbbbbbbbbbbbbbbb',
+     gamma: 'cccccccccccccccccccc'}]
+  $m]
+#]]
+ ]
+
+ [case id=fmt-072-a-comment-between-the-entries-of-a-const-map-is-placed level=core
+  [tags fmt comments map layout program const directive issue-1436 RULED-FMT-3]
+  [title a comment line between the entries of a map that is a directive's value keeps its own line, at the entries' column]
+  [meta [#
+note: RULED FMT-3 — bench_report.cx line 91's shape, reduced: a comment line
+note: between two entries of the map literal a [?const] binds. RULED 1318-A
+note: copied the const's span verbatim, so the map had no break site and the
+note: file declined CXER0301; the value is now the program node it is, laid
+note: out with FMT-2's map break site.
+#]]
+  [in-cx [#
+[?const RB 'ruby']
+[?const CMDS {Python: {run: ('a', 'b')},
+  # a note
+  Ruby: {run: (RB, 'c')}}]
+[$concat RB 'x']
+#]]
+  [out-fmt [#
+[?const RB 'ruby']
+[?const CMDS {Python: {run: ('a', 'b')},
+              # a note
+              Ruby: {run: (RB, 'c')}}]
+[$concat RB 'x']
+#]]
+ ]
+
+ [case id=fmt-073-a-comment-after-a-declaration-only-map-entry-is-placed level=core
+  [tags fmt comments map layout program declaration-only mss issue-1436 RULED-FMT-3]
+  [title a comment trailing a declaration-only map entry stays on that entry's line when the map breaks]
+  [meta [#
+note: RULED FMT-3 — examples/vcore.cx line 41's shape, reduced: every entry of
+note: the map declares a type and carries no value (MSS-4), so the map had no
+note: value span to break between and the comment had no line; a
+note: declaration-only entry is now a layout unit of its own.
+#]]
+  [in-cx [#
+[schema {order: ::string, compact: ::bool,  # a note
+         tags: ::string[]}]
+[$concat 'a' 'b']
+#]]
+  [out-fmt [#
+[schema {order: ::string,
+         compact: ::bool,  # a note
+         tags: ::string[]}]
+[$concat 'a' 'b']
+#]]
+ ]
+
+ [case id=fmt-074-a-typed-map-value-and-a-typed-key-keep-their-spelling level=core
+  [tags fmt map program mss typed-value typed-key issue-917 RULED-FMT-3 FIX-1]
+  [title a map entry's typed value, an ascribed key and a key that needs quotes survive the program lane as written]
+  [meta [#
+note: Found by FMT-3 (FIX-1): with vcore.cx's line 41 placed, the file still
+note: declined, because the program emitter wrote nothing for a typed value
+note: (`{age: ::int 30}` came back as `{age: }`, and `1.5::decimal` as nothing), dropped a key's ascription
+note: (`1.10::decimal:` came back as `1.10:`, another key), and wrote a
+note: quoted key bare (`'C#':` came back as `C#:`, a comment opener). The
+note: doubled spaces make the pin non-vacuous: a decline answers the source.
+#]]
+  [in-cx [#
+[?let [= $m   {age: ::int 30, b: 1.5::decimal, 1.10::decimal: c, 'C#': 2}]   $m]
+#]]
+  [out-fmt [#
+[?let [= $m {age: ::int 30, b: 1.5::decimal, 1.10::decimal: c, 'C#': 2}] $m]
+#]]
+ ]
+
+ [case id=fmt-075-a-one-item-sequence-keeps-its-trailing-comma level=core
+  [tags fmt program sequence one-tuple trailing-comma purity RULED-FMT-3 FIX-1]
+  [title a one-item sequence written with its trailing comma keeps the comma, so the data reading still sees a sequence]
+  [meta [#
+note: Found by FMT-3 (FIX-1), scripts/gen_guide/nav_shape_check.cx: once its
+note: comments were placed, the file reached the §1 tree guard and was refused
+note: CXER0300 — `([$concat …],)` was written back as `([$concat …])`, which the
+note: program reading reads as the same one-item sequence but the DATA reading
+note: reads as text, not a sequence literal.
+#]]
+  [in-cx [#
+[?let [= $xs   ([$concat 'a' 'b'],)]   $xs]
+#]]
+  [out-fmt [#
+[?let [= $xs ([$concat 'a' 'b'],)] $xs]
+#]]
+ ]
+
+ [case id=fmt-076-a-directive-inside-a-map-value-keeps-its-quote-normalized level=core
+  [tags fmt map program directive pi purity quote RULED-FMT-3 1384-a]
+  [title a program directive written as a map entry's value is formatted like any other, its double-quoted string canonicalized]
+  [meta [#
+note: Found by FMT-3's sweep, scripts/gen_guide/stdlib_docs_check.cx and
+note: scripts/gen_guide/playground/primer_examples.cx: a `[?else …]` or
+note: `[?if …]` written as a map entry's value is a processing instruction to
+note: the data reading, whose payload is program source (1384-a). The §1 guard
+note: masked a PI's payload everywhere but inside a map, which it compared as
+note: raw JSON, so the canonical quote (`"none"` written `'none'`) refused
+note: the file CXER0300. The doubled spaces make the pin non-vacuous.
+#]]
+  [in-cx [#
+[?let [= $x   {a: [?else $m "none"], b: [?if $m [then "y"] [else "n"]]}]   $x]
+#]]
+  [out-fmt [#
+[?let [= $x {a: [?else $m 'none'], b: [?if $m [then 'y'] [else 'n']]}] $x]
+#]]
+ ]
+
+ [case id=fmt-077-a-backslash-before-a-newline-escape-is-doubled level=core
+  [tags fmt string escape canonical newline issue-1769]
+  [title a literal backslash right before a control byte formats to a fixed point that re-reads as the same string]
+  [meta [#
+note: #1769. `cx_escape_quoted` decides whether a literal backslash is
+note: doubled by the RAW byte after it: doubled when that byte is an escape
+note: initial (`\ ' " n r t u U`), kept single otherwise (the lenient decode,
+note: so `\d` survives undoubled). But a raw control byte after it is itself
+note: written as an escape that STARTS with a backslash (`\n`, `\r`, `\t`,
+note: `\u00xx`), so the kept-single backslash and that escape's backslash
+note: re-read as ONE escaped backslash and the control byte becomes a letter:
+note: the value changed, faithful_program_fmt refused it, and `cx fmt`
+note: declined the file (CXER0301). Measured RED on the release/0.18 head
+note: (cx-core-data a78225565): declined, from `[?let [= $a 'x \\n y'] $a]`.
+note: The doubled spaces make the pin non-vacuous.
+#]]
+  [in-cx [#
+[?let [= $a   "x \\\n y"]   $a]
+#]]
+  [out-fmt [#
+[?let [= $a 'x \\\n y'] $a]
+#]]
+ ]
+
+ [case id=fmt-078-a-backslash-before-a-carriage-return-escape-is-doubled level=core
+  [tags fmt string escape canonical return issue-1769]
+  [title a literal backslash right before a control byte formats to a fixed point that re-reads as the same string]
+  [meta [#
+note: #1769. `cx_escape_quoted` decides whether a literal backslash is
+note: doubled by the RAW byte after it: doubled when that byte is an escape
+note: initial (`\ ' " n r t u U`), kept single otherwise (the lenient decode,
+note: so `\d` survives undoubled). But a raw control byte after it is itself
+note: written as an escape that STARTS with a backslash (`\n`, `\r`, `\t`,
+note: `\u00xx`), so the kept-single backslash and that escape's backslash
+note: re-read as ONE escaped backslash and the control byte becomes a letter:
+note: the value changed, faithful_program_fmt refused it, and `cx fmt`
+note: declined the file (CXER0301). Measured RED on the release/0.18 head
+note: (cx-core-data a78225565): declined, from `[?let [= $a 'x \\r y'] $a]`.
+note: The doubled spaces make the pin non-vacuous.
+#]]
+  [in-cx [#
+[?let [= $a   "x \\\r y"]   $a]
+#]]
+  [out-fmt [#
+[?let [= $a 'x \\\r y'] $a]
+#]]
+ ]
+
+ [case id=fmt-079-a-backslash-before-a-tab-escape-is-doubled level=core
+  [tags fmt string escape canonical tab issue-1769]
+  [title a literal backslash right before a control byte formats to a fixed point that re-reads as the same string]
+  [meta [#
+note: #1769. `cx_escape_quoted` decides whether a literal backslash is
+note: doubled by the RAW byte after it: doubled when that byte is an escape
+note: initial (`\ ' " n r t u U`), kept single otherwise (the lenient decode,
+note: so `\d` survives undoubled). But a raw control byte after it is itself
+note: written as an escape that STARTS with a backslash (`\n`, `\r`, `\t`,
+note: `\u00xx`), so the kept-single backslash and that escape's backslash
+note: re-read as ONE escaped backslash and the control byte becomes a letter:
+note: the value changed, faithful_program_fmt refused it, and `cx fmt`
+note: declined the file (CXER0301). Measured RED on the release/0.18 head
+note: (cx-core-data a78225565): declined, from `[?let [= $a 'x \\t y'] $a]`.
+note: The doubled spaces make the pin non-vacuous.
+#]]
+  [in-cx [#
+[?let [= $a   "x \\\t y"]   $a]
+#]]
+  [out-fmt [#
+[?let [= $a 'x \\\t y'] $a]
+#]]
+ ]
+
+ [case id=fmt-080-a-backslash-before-a-c0-control-escape-is-doubled level=core
+  [tags fmt string escape canonical control issue-1769]
+  [title a literal backslash right before a control byte formats to a fixed point that re-reads as the same string]
+  [meta [#
+note: #1769. `cx_escape_quoted` decides whether a literal backslash is
+note: doubled by the RAW byte after it: doubled when that byte is an escape
+note: initial (`\ ' " n r t u U`), kept single otherwise (the lenient decode,
+note: so `\d` survives undoubled). But a raw control byte after it is itself
+note: written as an escape that STARTS with a backslash (`\n`, `\r`, `\t`,
+note: `\u00xx`), so the kept-single backslash and that escape's backslash
+note: re-read as ONE escaped backslash and the control byte becomes a letter:
+note: the value changed, faithful_program_fmt refused it, and `cx fmt`
+note: declined the file (CXER0301). Measured RED on the release/0.18 head
+note: (cx-core-data a78225565): declined, from `[?let [= $a 'x \\u0001 y'] $a]`.
+note: The doubled spaces make the pin non-vacuous.
+#]]
+  [in-cx [#
+[?let [= $a   "x \\\u0001 y"]   $a]
+#]]
+  [out-fmt [#
+[?let [= $a 'x \\\u0001 y'] $a]
+#]]
+ ]
+
+ [case id=fmt-081-a-backslash-before-a-del-escape-is-doubled level=core
+  [tags fmt string escape canonical del issue-1769]
+  [title a literal backslash right before a control byte formats to a fixed point that re-reads as the same string]
+  [meta [#
+note: #1769. `cx_escape_quoted` decides whether a literal backslash is
+note: doubled by the RAW byte after it: doubled when that byte is an escape
+note: initial (`\ ' " n r t u U`), kept single otherwise (the lenient decode,
+note: so `\d` survives undoubled). But a raw control byte after it is itself
+note: written as an escape that STARTS with a backslash (`\n`, `\r`, `\t`,
+note: `\u00xx`), so the kept-single backslash and that escape's backslash
+note: re-read as ONE escaped backslash and the control byte becomes a letter:
+note: the value changed, faithful_program_fmt refused it, and `cx fmt`
+note: declined the file (CXER0301). Measured RED on the release/0.18 head
+note: (cx-core-data a78225565): declined, from `[?let [= $a 'x \\u007f y'] $a]`.
+note: The doubled spaces make the pin non-vacuous.
+#]]
+  [in-cx [#
+[?let [= $a   "x \\\u007f y"]   $a]
+#]]
+  [out-fmt [#
+[?let [= $a 'x \\\u007f y'] $a]
+#]]
+ ]
+
+ [case id=fmt-082-two-backslashes-before-a-newline-escape-are-both-doubled level=core
+  [tags fmt string escape canonical newline issue-1769]
+  [title a literal backslash right before a control byte formats to a fixed point that re-reads as the same string]
+  [meta [#
+note: #1769. `cx_escape_quoted` decides whether a literal backslash is
+note: doubled by the RAW byte after it: doubled when that byte is an escape
+note: initial (`\ ' " n r t u U`), kept single otherwise (the lenient decode,
+note: so `\d` survives undoubled). But a raw control byte after it is itself
+note: written as an escape that STARTS with a backslash (`\n`, `\r`, `\t`,
+note: `\u00xx`), so the kept-single backslash and that escape's backslash
+note: re-read as ONE escaped backslash and the control byte becomes a letter:
+note: the value changed, faithful_program_fmt refused it, and `cx fmt`
+note: declined the file (CXER0301). Measured RED on the release/0.18 head
+note: (cx-core-data a78225565): declined, from `[?let [= $a 'x \\\\n y'] $a]`.
+note: The doubled spaces make the pin non-vacuous.
+#]]
+  [in-cx [#
+[?let [= $a   "x \\\\\n y"]   $a]
+#]]
+  [out-fmt [#
+[?let [= $a 'x \\\\\n y'] $a]
+#]]
+ ]
+
+ [case id=fmt-083-a-data-attribute-backslash-before-a-newline-escape-is-doubled level=core
+  [tags fmt string escape canonical newline data attribute issue-1769]
+  [title a literal backslash right before a control byte formats to a fixed point that re-reads as the same string]
+  [meta [#
+note: #1769. `cx_escape_quoted` decides whether a literal backslash is
+note: doubled by the RAW byte after it: doubled when that byte is an escape
+note: initial (`\ ' " n r t u U`), kept single otherwise (the lenient decode,
+note: so `\d` survives undoubled). But a raw control byte after it is itself
+note: written as an escape that STARTS with a backslash (`\n`, `\r`, `\t`,
+note: `\u00xx`), so the kept-single backslash and that escape's backslash
+note: re-read as ONE escaped backslash and the control byte becomes a letter:
+note: the value changed, faithful_program_fmt refused it, and `cx fmt`
+note: declined the file (CXER0301). Measured RED on the release/0.18 head
+note: (cx-core-data a78225565): declined, from `[p a='x \\n y']`.
+note: The doubled spaces make the pin non-vacuous.
+#]]
+  [in-cx [#
+[p   a="x \\\n y"]
+#]]
+  [out-fmt [#
+[p a='x \\\n y']
+#]]
+ ]
+
+ [case id=fmt-084-an-element-pattern-rest-keeps-its-glue level=core
+  [tags fmt program pattern rest issue-1809]
+  [title [#gap-119 (cx-private#1809 §19): a rest *$r in an element pattern body reads as ONE rest-bind and formats back glued, never as the two items * $r#]]
+  [meta [#
+note: cx-private#1809 §19 (RULED: GAPS-1): [ok $a *$r] binds the remaining
+note: children as a sequence. The reader parsed `*$r` in an element body as
+note: the wildcard `*` and the bind `$r` — two items, which the emitter
+note: writes back spaced, so `cx fmt` turned the rest into "skip one child,
+note: bind the next". The glued spelling is now the [140f] rest-bind there
+note: too; the spaced `* $r` keeps its two-item reading.
+#]]
+  [in-cx [#
+[?match $x [case [ok   $a   *$r] $r]]
+#]]
+  [out-fmt [#
+[?match $x [case [ok $a *$r] $r]]
+#]]
+ ]
+
+ [case id=fmt-085-a-head-bind-keeps-its-glue level=core
+  [tags fmt program pattern head-bind issue-1809 pchld-1]
+  [title [#PCHLD-1 (cx-private#1809 §18): a head-bind [err$e] formats back glued — spaced, [err $e] binds the child#]]
+  [meta [#
+note: PCHLD-1 (RULED): a child position in an element pattern binds the child,
+note: always; the whole element is the head-bind [NAME$x]. The emitter wrote a
+note: head-bind spaced, which re-reads as a body bind, so `cx fmt` declined
+note: every migrated [err$e] site (the fmt sweep's head-bind reds).
+#]]
+  [in-cx [#
+[?match [$f 1] [case [err$e]   ($e, 'x')] [else 1]]
+#]]
+  [out-fmt [#
+[?match [$f 1] [case [err$e] ($e, 'x')] [else 1]]
+#]]
+ ]
+ [case id=fmt-093-a-name-value-after-body-text-formats-to-the-data-reading level=core
+  [tags fmt attribute body comma-body grammar-50 attrb-1 reader-parity issue-cx-core-data-26]
+  [title a name=value after body text stays body text through cx fmt — never hoisted into an attribute]
+  [; ATTRB-1 (cx-core-data#26 shape 1). Measured RED on cx-core-data 75a01e5cf: cx fmt wrote
+     [x a=4 1 2 3] for the prose body and [x a='4,' 1 2 3 5] for the comma body — a different data value ]
+  [in-cx [#
+[x 1 2 3 a=4]
+[y 1 2 3 a=4, 5]
+#]]
+  [out-fmt [#
+[x 1 2 3 a=4]
+[y ['1 2 3 a=4', 5]]
+#]]
+ ]
+
+ [case id=fmt-094-a-keyword-headed-array-formats-to-itself level=core
+  [tags fmt array keyword l83 kwarr-1 canonical roundtrip issue-cx-core-data-25]
+  [title an array headed by true, false or null — the emitter's own image — is a fixed point of cx fmt]
+  [; KWARR-1 (cx-core-data#25). Measured RED on cx-core-data 75a01e5cf: [null, 1] refused (CXER0100) ]
+  [in-cx [#
+[r [null, 1] [true,  0] [false,]]
+#]]
+  [out-fmt [#
+[r [null, 1] [true, 0] [false,]]
+#]]
+ ]
+
+ [case id=fmt-095-a-let-map-rest-pattern-formats-to-itself level=core
+  [tags fmt program pattern map rest letd-1 issue-1830]
+  [title [#a [?let] destructuring clause with a map rest formats to itself — the rest entry carries no key (cx-private#1830, #1810 §6)#]]
+  [; Measured RED on the landed build (cx-core-data d5ba32581): the emitter wrote {k: $v, : *$m}, which does not re-parse, and cx fmt declined the file ]
+  [in-cx [#
+[?let [= {k: $v, *$m} {k: 1, j: 2}]   ($v, $m)]
+#]]
+  [out-fmt [#
+[?let [= {k: $v, *$m} {k: 1, j: 2}] ($v, $m)]
+#]]
+ ]
+
+ [case id=fmt-096-a-match-map-rest-pattern-formats-to-itself level=core
+  [tags fmt program pattern map rest issue-1830]
+  [title [#a [?match] arm whose pattern carries a map rest formats to itself (cx-private#1830)#]]
+  [in-cx [#
+[?match {k: 1, j: 2}   {k: $v, *$m} [yield $m]]
+#]]
+  [out-fmt [#
+[?match {k: 1, j: 2} {k: $v, *$m} [yield $m]]
+#]]
+ ]
+ [case id=fmt-097-a-bare-run-with-a-colon-and-a-slash-formats-to-itself level=core
+  [tags fmt program prose bare-run colon slash issue-cx-core-data-49]
+  [title [#a bare text run carrying : and / inside a program body formats to itself, never split at the colon and the slash (cx-core-data#49, cx-private#1748)#]]
+  [; Measured RED on cx-core-data f541f8a: the program lexer split h:c/p into h, the atom :c and the step /p, the emitter wrote h :c /p and cx fmt refused its own tree CXER0300 ]
+  [in-cx [#
+[?def f ()   [s h:c/p handle:crm/pipeline/north-client]]
+#]]
+  [out-fmt [#
+[?def f () [s h:c/p handle:crm/pipeline/north-client]]
+#]]
+ ]
+ [case id=fmt-098-data-mode-emits-the-data-canonical-form level=core
+  [tags fmt data-mode 1451-b issue-cx-core-data-43]
+  [title [#cx fmt --data: the author declares a data document, and its canonical form is the data emitter's — comments carried, the node tree unchanged (RULED: 1451-b)#]]
+  [fmt-mode [#
+data
+#]]
+  [in-cx [#
+[cfg   name=demo  # the name
+  [item  1]   [list a b  c]]
+#]]
+  [out-fmt [#
+[cfg name=demo
+  # the name
+  [item 1]
+  [list a b c]
+]
+#]]
+ ]
+
+ [case id=fmt-099-data-mode-declines-a-character-reference level=core
+  [tags fmt data-mode charref 1451-b 1340 issue-cx-core-data-43]
+  [title [#cx fmt --data declines a document carrying a character reference — the data emitter would resolve &#169; to the character it names (#1340 item 1)#]]
+  [fmt-mode [#
+data
+#]]
+  [in-cx [#
+[p &#169; x]
+#]]
+  [out-err [#
+cx-err:CXER0301
+#]]
+ ]
+
+ [case id=fmt-086-scope-platform-reads-and-formats level=core issue='cx-home/cx-private#1680'
+  [tags fmt program def const scope visibility platform]
+  [title [#cx-private#1680: scope=platform is the third visibility (code.md §12.6) — a def and a const carrying it parse and format back unchanged#]]
+  [in-cx [#
+[?def seam   scope=platform ($x) [+ $x 1]]
+[?const scope=platform LIMIT 3]
+#]]
+  [out-fmt [#
+[?def seam scope=platform ($x) [+ $x 1]]
+[?const scope=platform LIMIT 3]
+#]]
+ ]
+]

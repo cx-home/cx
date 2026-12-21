@@ -1,0 +1,110 @@
+[; reference/connectors/crm-rest/crm-rest.feature.cxd ⊢ feature.cxs — THE REST
+   EXAMPLE's declaration (reference/connectors/README.md §2.1; connector.md
+   §13.2 widened; RULED: 1430-f, 728-CK-1, 1085-e).
+
+   A fictional CRM over REST, served by the in-tree mock `mock/crm.cx`. No
+   vendor is named and none is reached (1085-e, I-9).
+
+   A CONNECTOR IS A FEATURE (CK-1): two `[gateway]` rows of an ordinary
+   `[source]` stack, and six verbs. Between them the verbs walk ALL FOUR of
+   §2.2's http pagination styles — `cursor` (list-contacts, the crm-api
+   gateway's own walk), `link` (list-events, the crm-events gateway's),
+   `page` (list-orders) and `offset` (list-audit), the last two declared on
+   the verb because only that verb walks that way — and the two gateways
+   carry the two token-bearing auth schemes: a machine token minted by
+   `client-credentials` on crm-api, a bound bearer on crm-events.
+
+   THE SHAPE IS HERE, THE BINDING IS IN THE DEPLOYMENT (I-2). No base URL, no
+   credential, no budget, no retry number: `deploy/sandbox.cx` and
+   `deploy/production.cx` carry those, and this one document is installed
+   under both. Every `max-pages=` below is the ceiling a deployment may lower
+   and never raise (§4.6). ]
+[feature name=crm-rest version="1"
+ [summary 'A fictional CRM over REST, served by an in-tree mock.']
+
+ [nouns
+  [noun name=contact
+   [summary 'One contact in the CRM.']
+   [field name=id type=text]
+   [field name=email type=text]
+   [field name=name type=text]]
+  [noun name=order
+   [summary 'One order a contact placed.']
+   [field name=id type=text]
+   [field name=contact-id type=text]
+   [field name=total type=decimal]]
+  [noun name=event
+   [summary 'One change event on the CRM feed.']
+   [field name=id type=text]
+   [field name=kind type=text]]
+  [noun name=audit-entry
+   [summary 'One row of the CRM own audit feed.']
+   [field name=id type=text]
+   [field name=action type=text]]]
+
+ [verbs
+  [verb name=list-contacts effect=observe via=crm-api path='/v3/contacts'
+   [summary 'List the contacts this tenant can see.']
+   [intent [do :list-contacts [updated-since]]]
+   [reads contact]]
+  [; The vendor documents no idempotency key, so this verb declares
+     idempotent=false (§5.4, CK-4b): the claim rests on a person who read the
+     documentation, never on the HTTP method. ]
+  [verb name=create-contact effect=act scope=shared consequence=reversible
+        via=crm-api idempotent=false path='/v3/contacts'
+   [summary 'Create one contact. The vendor documents no idempotency key, so this verb declares none.']
+   [intent [do :create-contact [email] [name]]]
+   [writes contact]]
+  [verb name=list-orders effect=observe via=crm-api path='/v3/orders'
+   [summary 'List this tenant orders, paged by page number.']
+   [intent [do :list-orders [since]]]
+   [reads order]
+   [paginate style=page max-pages=20 param=page start=1 size-param=per-page size=50]]
+  [verb name=list-events effect=observe via=crm-events path='/v3/events'
+   [summary 'List the change events, walked by the Link header.']
+   [intent [do :list-events]]
+   [reads event]]
+  [verb name=list-audit effect=observe via=crm-api path='/v3/audit'
+   [summary 'List the CRM audit feed, paged by offset.']
+   [intent [do :list-audit]]
+   [reads audit-entry]
+   [paginate style=offset max-pages=10 param=offset size-param=limit size=2]]
+  [verb name=probe-flaky effect=observe via=crm-api path='/v3/flaky'
+   [summary 'Probe the endpoint that answers 503 twice and then 200, so the retry ladder reaches a socket.']
+   [intent [do :probe-flaky]]
+   [reads event]]]
+
+ [; TWO gateways, ONE feature (I-3): a system is one feature however many
+    ports it offers. crm-api mints a machine token through
+    oidc:client-credentials (CK-7) and walks by cursor; crm-events carries a
+    bound bearer and walks by RFC 8288 Link headers. ]
+ [source
+  [; crm-api's auth is an AUTH PROVIDER row (connector.md §2.5a, cx-private#1485):
+     the CRM's machine grant is client-credentials at its own token endpoint,
+     a fact the deployment's [auth-provider name=crm-oauth] row carries, so the
+     vendor needs a row and no code. ]
+  [gateway name=crm-api kind=http priority=1 auth=provider:crm-oauth rung=snapshot-diff
+    doc='the primary REST channel'
+    [paginate style=cursor max-pages=50 path='/next' param=cursor]]
+  [gateway name=crm-events kind=http priority=2 auth=bearer rung=snapshot-diff
+    doc='the change feed, a separate credential'
+    [paginate style=link max-pages=50]]]
+
+ [; WHAT EACH VERB IS FOR — one requirement per verb, traced by name, which is
+    what the composition gate asks of a feature a deployment host boots
+    (xap_grammar_composition.md; RULED: KIT-4): a connector is a feature, so it
+    composes like one. The acceptance fixtures (crm-rest.test.cxd) and the
+    scenario are how each is met. ]
+ [requirements
+  [requirement kind=functional as=operator traces=list-contacts
+   [want 'to see the contacts a tenant holds in the CRM'] [so 'the tenant works from the CRM record']]
+  [requirement kind=functional as=operator traces=create-contact
+   [want 'to add one contact to the CRM'] [so 'a new customer is in the record']]
+  [requirement kind=functional as=operator traces=list-orders
+   [want 'to see the orders a tenant placed'] [so 'the tenant follows its orders']]
+  [requirement kind=functional as=operator traces=list-events
+   [want 'to follow the CRM change feed'] [so 'a change reaches the tenant']]
+  [requirement kind=functional as=operator traces=list-audit
+   [want 'to read the CRM own audit feed'] [so 'what the CRM did is on record']]
+  [requirement kind=functional as=operator traces=probe-flaky
+   [want 'to reach an endpoint that fails twice before it answers'] [so 'the retry envelope is exercised on a socket']]]]

@@ -1,0 +1,28 @@
+[test-suite name=db-redis ring=2
+  [doc [#
+The db corpus on REDIS (cx-platform-db#7; RULED: DBLANE-1, DBSRV-1): the redis
+half of db_access.md's state-code rule (§6.1), graded on a real redis server.
+db.cxd grades sqlite with no server beside it, so its db-025 dialled a fixed
+redis://127.0.0.1:6379 nothing started and was advisory-red on every grade; it
+lives here as db-325, enforced. A case opens the URL in CX_DB_REDIS_URL — `make
+real` (tooling/db_real.cx) starts the server (the official image, a generated
+password, an ephemeral port) and sets it; nothing else grades this file. The
+case reads the state code and the message's head: the rest of the server's
+words is the server's (redis 7 appends the arguments it was given).
+  #]]
+
+ [case id=db-325-redis-runtime-state-code level=core grant='net env'
+  [tags db redis error state-code CXER1120 db-7]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$redis-open [$env:var "CX_DB_REDIS_URL"]]] [= $r [$redis-cmd $c "NOSUCHCMD"]] [= $closed [$redis-close $c]]
+  [?match $r [case [err code=$k] ($k, [$string $r@redis], [$str-starts-with [$string $r@message] "E_REDIS: ERR unknown command 'NOSUCHCMD'"])] [else 'answered']]]
+#]]
+  [out-text [#
+('cx-err:CXER1120', ERR, true)
+#]]
+ ]
+]

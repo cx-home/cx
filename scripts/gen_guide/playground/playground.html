@@ -98,16 +98,37 @@
                   placeholder="// Loading…"></textarea>
       </div>
     </div>
+    <!-- The dataset box (cx pivots, cx-private#2026): a sample table or a pasted CSV, bound to the
+         program as $data with typed columns; with none chosen, $data is unbound. -->
+    <div id="cxp-ds-block" class="cxp-edit-block cxp-ds-block">
+      <div class="cxp-edit-label cxp-ds-head">
+        <label for="cxp-ds-select" id="cxp-ds-label">$data — the dataset</label>
+        <select id="cxp-ds-select" class="cxp-ds-select" aria-labelledby="cxp-ds-label">
+          <option value="">none — $data is unbound</option>
+          <option value="paste">paste a CSV…</option>
+        </select>
+        <span id="cxp-ds-info" class="cxp-ds-info" aria-live="polite"></span>
+      </div>
+      <textarea id="cxp-ds-paste" class="cxp-ds-paste" spellcheck="false" hidden
+                autocorrect="off" autocapitalize="off" wrap="off" aria-label="Pasted CSV, a header line first"></textarea>
+    </div>
   </section>
   <section class="cxp-pane cxp-output-pane">
     <div class="cxp-pane-head">
       <span>OUTPUT</span>
       <span class="cxp-tabs" role="tablist">
+        <button class="cxp-tab"           data-tab="table" type="button" title="The value as a table ([$table:render]) — a list of records">Table</button>
         <button class="cxp-tab is-active" data-tab="cx"   type="button">CX</button>
         <button class="cxp-tab"           data-tab="json" type="button">JSON</button>
         <button class="cxp-tab"           data-tab="xml"  type="button">XML</button>
       </span>
+      <!-- With the Table tab the head holds five controls; Pretty takes a second row so no row holds more
+           than four (test-site-phone-width, cx-private#2026). -->
+      <span class="cxp-break" aria-hidden="true"></span>
       <button id="cxp-format" class="cxp-mini-btn" type="button" title="Toggle pretty / minified output across all tabs">Pretty</button>
+    </div>
+    <div id="cxp-out-table" class="cxp-output cxp-out-table">
+      <pre><code id="cxp-table-text"></code></pre>
     </div>
     <div id="cxp-out-cx"   class="cxp-output is-active">
       <div class="cxp-gutter" aria-hidden="true"></div>
@@ -182,6 +203,8 @@
 </footer>
 <script src="wasm/cxlib.js" defer></script>
 <script src="playground/playground.primer.js" defer></script>
+<!-- The dataset box's sample tables (cx-private#2026). -->
+<script src="playground/playground.datasets.js" defer></script>
 <!-- The playground's own audited corpus (examples.cxd): not in the picker,
      which lists the primer's fixtures, but still reachable by its stable
      link (#ex=<key>) and still the corpus the diagram and engine sweeps

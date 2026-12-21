@@ -1,0 +1,129 @@
+# reference/acme/acme.live.cx — THE EXAMPLE CONNECTOR, DRIVEN OVER A REAL
+# SOCKET (spec/03-approved/platform/connector.md §13.3's right-hand column).
+#
+# This is the deployment HOST's work, written out: resolve the installed
+# feature, bind the audit sink, open the connector, and drive every mechanism
+# §13.1's mock offers. `vcx/tests/connector_live_test.v` runs it against
+# `acme.mock.cx` and asserts the [live …] element it prints.
+#
+# It is `gate=pending` in the corpus and it lives here rather than in
+# `conformance/platform/connector.cxd` for the `http`/`net` reason: the stdlib
+# corpus is hermetic, and a fixture that binds a port contends with every
+# other suite under -j. Every DECISION these lines take is already graded
+# hermetically by the Ring 1 families — which is the whole reason §6 puts the
+# decisions in the pure half.
+#
+# Run (the live test does this for you):
+#   CX_ACME_PORT=25501 vcx/target/cx --allow-read --allow-net --allow-clock \
+#     --allow-write --allow-env reference/acme/acme.live.cx
+
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/env'       as=env]
+[?lib 'cx-stdlib/json'      as=json]
+[?lib 'cx-stdlib/time'      as=time]
+[?lib 'cx-platform/journal'   as=journal]
+[?lib 'cx-platform/audit'     as=audit]
+[?lib 'cx-platform/connector' as=connector]
+
+[?def acme-live-port scope=private impure [effects [read] [env]] [returns string] ()
+  [?else [$env:var "CX_ACME_PORT"] "25501"]]
+
+[?def acme-live-base scope=private impure [effects [read] [env]] [returns string] ()
+  [$concat "http://127.0.0.1:" [$acme-live-port]]]
+
+# acme-live-feature — the installed feature document, read from the package
+# exactly as a deployment host reads it after install.
+[?def acme-live-feature scope=private impure [effects [read]] [returns element] ()
+  [?let [= $doc [$cx:parse [$io:read-file 'reference/acme/acme.feature.cxd']]]
+    [$first [?for [in $f $doc//feature] [yield $f]]]]]
+
+# acme-live-host — the deployment context (#1210 HC-1) with this deployment's
+# bindings. The base URL comes from the environment because the live lane picks
+# an ephemeral port; in an operator's deployment it is the binding's own row
+# (acme.deployment.cxd), and in NEITHER is it the feature's (I-2).
+[?def acme-live-host scope=private impure [effects [read] [env] [write] [net] [clock]] [returns element]
+     ($j::element)
+  [?let [= $base [$acme-live-base]]
+    [?element "host"
+      [?attr "tenant" "tenant-17"]
+      [?element "features" [$acme-live-feature]]
+      $j
+      [?element "connector"
+        [binding feature=acme gateway=acme-api tenant='tenant-17'
+          base-url=$base
+          credential='handle:acme/prod'
+          token-url=[$concat $base "/oauth/token"]
+          token-skew='60s'
+          schema-path='/v3/schema'
+          allow-insecure=true
+          [client-auth method=:secret-basic client-id='acme-client']
+          [limits max=120 per='60s' scope=vendor]
+          [limits max=10 per='60s' scope=tenant]
+          [retry max=3 delay='100ms' backoff=exponential jitter=none]
+          [timeout per-attempt='10s']]
+        [binding feature=acme gateway=acme-events tenant='tenant-17'
+          base-url=$base
+          credential='handle:acme/events'
+          [limits max=120 per='60s' scope=vendor]
+          [limits max=60 per='60s' scope=tenant]
+          [retry max=2 delay='50ms' backoff=constant jitter=none]
+          [timeout per-attempt='10s']]]
+      [; §4.2 step 3 (RULED: SEC-1): the two handles resolve through
+         cx-platform/secrets' seam. The live lane is a one-shot, so the
+         development profile's env provider holds them — the handle's path
+         names the variable: PROD and EVENTS — and the deployment grants this
+         module secrets:resolve over handle:acme. ]
+      [deployment name=acme-live
+        [runtime
+          [secrets [provider name=acme kind=env]]
+          [authz tenant=acme-live
+            [delegation d-acme-live [tenant acme-live] [from [principal acme-operator]]
+              [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+              [over 'handle:acme'] [assurance :t1] [signature s]]]]]]]]
+
+# ── the run ─────────────────────────────────────────────────────────────────
+# §4.4: `audit:require` is called at `open`, so a deployment that runs
+# connectors with no audit sink bound refuses at BOOT and not at the first
+# call. The sink here is a mem:// journal, which is capability-free.
+#
+# Then §13.3's right-hand column, in order: a REAL machine token from the mock's
+# token endpoint (row 1, CK-7 — the grant is oidc's and this module owns only
+# the cadence); the same three cursor pages over the socket (row 3); the Link
+# walk (row 4); the 429 with `Retry-After: 2` and the two 503s (rows 5 and 7 —
+# the retry is TAKEN, so the elapsed clock is what proves the ladder ran rather
+# than a status code); the schema document, fetched and bounded (row 8); the
+# SECOND `open`, which answers the same live handle with the same token cache
+# (§6.2); and the audit records, one per outbound CALL (§4.4).
+#
+# One [?let], no comments between its bindings: a [; … ] form inside a binding
+# list is read as a BINDING and not as a comment, and a long list is easier to
+# read when every line in it is one. Every local def is called in the CANONICAL
+# `[$name …]` form — the bare `[name …]` convenience dispatches only when every
+# body item is in expression position, and the question does not arise with the
+# sigil (code.md §6.4.1).
+
+[?let [= $j [$journal:open 'mem://acme-live' 'tenant-17' {}]]
+      [= $sink [$audit:bind $j {stream: 'cx:audit'}]]
+      [= $host [$acme-live-host $j]]
+      [= $c [$connector:open $host 'acme' {tenant: 'tenant-17'}]]
+      [= $tok [$connector:token $c 'acme-api' {}]]
+      [= $pages [$connector:walk $c 'acme/list-contacts' [do 'acme/list-contacts'] {}]]
+      [= $events [$connector:walk $c 'acme/list-events' [do 'acme/list-events'] {}]]
+      [= $t0 [$time:now]]
+      [= $created [$connector:run $c 'acme/create-contact' [do 'acme/create-contact' [email 'dana@example.test'] [name 'Dana']] {}]]
+      [= $flaky [$connector:run $c 'acme/probe-flaky' [do 'acme/probe-flaky'] {}]]
+      [= $elapsed [$time:diff [$time:now] $t0]]
+      [= $schema [$connector:describe $c 'acme-api' {}]]
+      [= $c2 [$connector:open $host 'acme' {tenant: 'tenant-17'}]]
+      [= $records [$audit:query {module: 'connector'} {}]]
+  [live
+    [token type=[$string $tok@token-type] present=[?if [= [$string $tok@access] ""] [then false] [else true]]]
+    [contacts pages=[$count $pages]]
+    [events pages=[$count $events]]
+    [created status=[$string $created@status]]
+    [flaky status=[$string $flaky@status]]
+    [retry-elapsed-ms [$time:duration-total-ms $elapsed]]
+    [schema head=[$name $schema] fields=[$count $schema//field]]
+    [open-idempotent [?if [= [$string $c@id] [$string $c2@id]] [then true] [else false]]]
+    [audit records=[$string $records@total] bound=[?if [= [$name $sink] "empty"] [then false] [else true]]]
+    [closed [?if [= [$string [$connector:close $c]] ""] [then true] [else true]]]]]

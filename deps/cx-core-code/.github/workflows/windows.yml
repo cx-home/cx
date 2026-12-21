@@ -1,0 +1,191 @@
+# cx-core-code — the Windows report (WIN-1, owner ruling 2026-10-16 (a)).
+#
+# WHAT IT IS. Native Windows cx is later work (cx-private#1724). This job is the
+# groundwork only: on GitHub's hosted windows-2025 runner it builds the V fork
+# and then the interpreter (vcx's `build`: re2-shim, libcx, the cx CLI) with
+# mingw-w64 gcc (the reference compiler) and with msvc (an arm), and prints the
+# BREAK LIST: every error line the build produced, grouped by step. It fixes
+# nothing; a break is a line in the list, not a red job. The job is red only
+# when the report itself could not be produced (the front-door seed missing).
+#
+# WHY NO cx HERE. The interpreter is what this job builds, so no cx exists on
+# the runner while it runs: the steps are plain shell inside this file, and
+# no script file is added for them (LANG-1).
+#
+# THE FRONT DOOR. The interpreter is assembled from cx-private's deps.cxd: every
+# pinned repository's sources are embedded at compile time. All of them are
+# private and this repository carries no cross-repository token, so the job
+# reads a SEED instead: the asset win1-front.tgz of this repository's DRAFT
+# release ci-win1-front (drafts are visible to writers only, so the job's own
+# token with contents: write reads it). The seed holds cx-private's deps.cxd,
+# VERSION, vcx/, docs/llm/primer.md (embedded by cmd/primer.v) and `git archive` of every pin except cx-core-code, at the
+# shas its PINS file lists; THIS commit of cx-core-code replaces that pin, so
+# the report is about the code being pushed. Re-seed when the front door's
+# pins move.
+#
+# THE COMPILER. vcx/Makefile names `-cc cc` on every V build. The job passes
+# `-cc gcc` or `-cc msvc` after it through CX_GC (the later -cc wins in V's
+# argument parser), so each arm is the compiler it says.
+
+name: windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      v_ref:
+        description: 'cx-home/v commit or branch to build (empty: the seed PINS third_party/v)'
+        required: false
+        default: ''
+  push:
+    branches: ['main', 'ci/win-*']
+
+permissions:
+  contents: write   # the draft release's asset is visible to writers only
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  report:
+    name: windows-2025 / ${{ matrix.cc }}
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, msvc]
+    runs-on: windows-2025
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      W: ${{ github.workspace }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: code
+          fetch-depth: 1
+
+      - uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          update: false
+          path-type: inherit
+          install: >-
+            make
+            mingw-w64-x86_64-gcc
+            mingw-w64-x86_64-abseil-cpp
+            mingw-w64-x86_64-pkgconf
+
+      - name: The front door (seed ci-win1-front) with this commit as cx-core-code
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          W=$(cygpath -u "$W")
+          id=$(gh api "repos/$GITHUB_REPOSITORY/releases" --paginate \
+                 --jq '.[] | select(.tag_name == "ci-win1-front") | .assets[] | select(.name == "win1-front.tgz") | .id' | head -n 1)
+          [ -n "$id" ] || { echo 'no ci-win1-front draft asset win1-front.tgz: the report cannot run' >&2; exit 2; }
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$id" > "$W/front.tgz"
+          sha256sum "$W/front.tgz"
+          : > "$W/breaks.txt"
+          # a pin's symlink that this filesystem cannot make is a Windows break, not the end of the report
+          tar xzf "$W/front.tgz" -C "$W" 2> "$W/seed.log" || true
+          grep -E '^tar: ' "$W/seed.log" | grep -v 'unknown extended header' | sed 's/^/seed\t/' >> "$W/breaks.txt" || true
+          [ -f "$W/front/PINS" ] || { echo 'the seed did not extract: the report cannot run' >&2; cat "$W/seed.log" >&2; exit 2; }
+          mv "$W/code" "$W/front/deps/cx-core-code"
+          echo "cx-core-code $(git -C "$W/front/deps/cx-core-code" rev-parse HEAD) (this commit)" >> "$W/front/PINS"
+          cat "$W/front/PINS"
+
+      - name: re2 at the front door's pin
+        run: |
+          set -u +e   # the msys2 shell runs bash -e: a failing build must reach the list, not end the step
+          W=$(cygpath -u "$W")
+          s=$(awk '$1 == "third_party/re2" {print $2}' "$W/front/PINS")
+          if git clone -q https://github.com/google/re2 "$W/front/third_party/re2" > "$W/re2.log" 2>&1 \
+             && git -C "$W/front/third_party/re2" checkout -q "$s" >> "$W/re2.log" 2>&1; then
+            echo "re2 $s"
+          else
+            printf 're2\tclone/checkout of google/re2 %s failed\n' "$s" >> "$W/breaks.txt"; cat "$W/re2.log"
+          fi
+
+      - name: The V fork (${{ matrix.cc }})
+        run: |
+          set -u +e   # the msys2 shell runs bash -e: a failing build must reach the list, not end the step
+          W=$(cygpath -u "$W")
+          r='${{ inputs.v_ref }}'; [ -n "$r" ] || r=$(awk '$1 == "third_party/v" {print $2}' "$W/front/PINS")
+          echo "V ref $r" | tee -a "$W/front/PINS"
+          git clone -q https://github.com/cx-home/v "$W/front/third_party/v" && git -C "$W/front/third_party/v" checkout -q "$r" \
+            || { printf 'V\tclone/checkout of cx-home/v %s failed\n' "$r" >> "$W/breaks.txt"; exit 0; }
+          cd "$W/front/third_party/v"
+          if cmd.exe //c "makev.bat -${{ matrix.cc }}" > "$W/v.log" 2>&1 && ./v.exe version; then
+            echo 'V built'
+          else
+            tail -40 "$W/v.log"
+            printf 'V\tmakev.bat -%s failed (log v.log)\n' '${{ matrix.cc }}' >> "$W/breaks.txt"
+          fi
+
+      - name: The interpreter (vcx build, -cc ${{ matrix.cc }}, make -k)
+        run: |
+          set -u +e   # the msys2 shell runs bash -e: a failing build must reach the list, not end the step
+          W=$(cygpath -u "$W")
+          cd "$W/front"
+          [ -x third_party/v/v.exe ] || { printf 'interpreter\tnot attempted: no V\n' >> "$W/breaks.txt"; exit 0; }
+          gcc --version | head -1; c++ --version | head -1; command -v cc || echo 'no cc on PATH'
+          f=$PWD
+          # vcx/Makefile exports VFLAGS='-path <CURDIR>|<pinned vcx roots>|@vmodules|@vlib' in the msys
+          # form (/d/a/...), which v.exe cannot open: run 38847473348 read 'cannot import module' for every
+          # pinned module. The job passes the same roots in Windows form so the list goes past it.
+          fm=$(cygpath -m "$f")
+          vp="$fm/deps/cx-core-code/vcx|$fm/vcx"
+          for r in $(grep -oE '\[dep [^]]*v-fork=[0-9a-f]+' deps.cxd | grep -oE 'repo=[^] ]+' | sed 's/^repo=//'); do vp="$vp|$fm/deps/$r/vcx"; done
+          vp="$vp|@vmodules|@vlib"
+          # What the front door's make and deps-sync give this build on Linux/macOS, done by hand (no cx here):
+          # its exported CX_LIB_ENTRY and native -d values, and deps-sync's overlay of its vcx/cmd/*.v
+          # into the pinned cmd/ (deps-sync links them; this runner copies them).
+          export CX_LIB_ENTRY="$fm/vcx/composed" CX_FRONT_DOOR_ROOT="$fm"
+          nd="-d cx_re2_lib_dir=$fm/deps/cx-core-code/vcx/target -d cx_re2_static=$fm/third_party/re2/obj/libre2.a -d cx_arrow_shim_lib=$fm/deps/cx-core-code/vcx/target/libcx_arrow_shim.a"
+          cp -n vcx/cmd/*.v deps/cx-core-code/vcx/cmd/
+          printf 'interpreter\tvcx/Makefile: VFLAGS -path carries msys paths (/d/a/...) v.exe cannot open, so every pinned import fails; this run passes them in Windows form (cygpath -m)\n' >> "$W/breaks.txt"
+          make -k -C deps/cx-core-code/vcx \
+            DEPS_CXD_PATH="$f/deps.cxd" DEPS_ROOT_PATH="$f/deps" CX_V_PIN="$f/third_party/v/v.exe" \
+            DEPS_THIRD_PARTY_PATH="$f" CX_STAMP_ROOT="$f/deps/cx-core-code" DEPS_EXTRA_VPATH="$f/vcx" \
+            CX_GC='-gc e -cc ${{ matrix.cc }}' VQUIET='-n -w -show-c-output' VFLAGS="-path $vp $nd" \
+            build > "$W/build.log" 2>&1
+          rc=$?
+          echo "make -k build exit $rc"
+          [ -x deps/cx-core-code/vcx/target/cx.exe ] && deps/cx-core-code/vcx/target/cx.exe --version | head -3
+          [ $rc -eq 0 ] || grep -nE "error:|Error [0-9]+|undefined reference|No rule to make|cannot find|unrecognized|No such file" "$W/build.log" \
+            | grep -vE '^[0-9]+: +[0-9]* *\||^[0-9]+:#' | sed -E 's/[[:space:]]+/ /g' | awk '!seen[$0]++' | head -300 | sed 's/^/interpreter\t/' >> "$W/breaks.txt"
+          exit 0
+
+      - name: The break list
+        if: ${{ always() }}
+        run: |
+          set -u +e   # the msys2 shell runs bash -e: a failing build must reach the list, not end the step
+          W=$(cygpath -u "$W")
+          n=$(wc -l < "$W/breaks.txt" 2>/dev/null || echo 0)
+          {
+            echo "## Windows (windows-2025, ${{ matrix.cc }}): $n break line(s)"
+            echo
+            echo '```'
+            cat "$W/front/PINS" 2>/dev/null
+            echo '```'
+            echo
+            echo '```'
+            cat "$W/breaks.txt" 2>/dev/null
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "::warning title=windows ${{ matrix.cc }}::$n break line(s); the list is in the job summary"
+
+      - name: The logs
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-${{ matrix.cc }}-logs
+          path: |
+            ${{ github.workspace }}/build.log
+            ${{ github.workspace }}/v.log
+            ${{ github.workspace }}/re2.log
+            ${{ github.workspace }}/breaks.txt
+          if-no-files-found: ignore

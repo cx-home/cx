@@ -1,0 +1,53 @@
+[; seed.cx — the sample store the Postgres listener's guide connects to
+   (cx-platform-store#92): three element types with mixed int / numeric /
+   bool / text attributes, 420 rows, the same rows on every run.
+
+     cx --allow-read --allow-write --allow-env seed.cx file:///path/to/store
+
+   customers  60 rows  id, name, city, vip (bool), credit (numeric)
+   products   40 rows  sku (text), name, category, price (numeric), in_stock (bool), stock (int)
+   orders    320 rows  id, customer_id, sku, qty (int), total (numeric), paid (bool), region, day (int)
+
+   Every element name carrying attributes is a table of the database the
+   listener serves (store.md §6.6), each attribute a column. ]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/env' as=env]
+
+[?let [= $url [$string [$nth [$env:argv] 2]]]
+      [= $s [$store:open $url]]
+      [= $first ("Ada", "Ben", "Cleo", "Dev", "Eli", "Fay", "Gus", "Hana", "Ivo", "Jun")]
+      [= $last ("Ng", "Ortiz", "Park", "Quinn", "Rossi", "Shah")]
+      [= $cities ("Boston", "Denver", "Austin", "Seattle", "Chicago", "Miami")]
+      [= $cats ("tools", "garden", "kitchen", "office", "toys")]
+      [= $items ("hammer", "rake", "kettle", "stapler", "kite", "drill", "hose", "pan")]
+      [= $regions ("east", "west", "north", "south")]
+      [= $c [?for [in $i [$range 1 60]]
+              [yield [$store:put-doc $s
+                [customers id=$i
+                  name=[$concat [$nth $first [+ [% $i 10] 1]] " " [$nth $last [+ [% $i 6] 1]]]
+                  city=[$nth $cities [+ [% [* $i 7] 6] 1]]
+                  vip=[= [% $i 7] 0]
+                  credit=[/ [+ [* [% [* $i 37] 500] 100] 50] 100.0]]]]]]
+      [= $p [?for [in $k [$range 1 40]]
+              [yield [$store:put-doc $s
+                [products sku=[$concat "SKU-" [$string [+ 1000 $k]]]
+                  name=[$concat [$nth $items [+ [% $k 8] 1]] " " [$string $k]]
+                  category=[$nth $cats [+ [% $k 5] 1]]
+                  price=[/ [+ [* [% [* $k 13] 90] 100] 999] 100.0]
+                  in_stock=[!= [% $k 5] 0]
+                  stock=[* [% $k 9] 12]]]]]]
+      [= $o [?for [in $i [$range 1 320]]
+              [yield [?let [= $k [+ [% [* $i 11] 40] 1]]
+                    [= $qty [+ [% $i 5] 1]]
+                    [= $cents [+ [* [% [* $k 13] 90] 100] 999]]
+                [$store:put-doc $s
+                  [orders id=$i
+                    customer_id=[+ [% [* $i 7] 60] 1]
+                    sku=[$concat "SKU-" [$string [+ 1000 $k]]]
+                    qty=$qty
+                    total=[/ [* $qty $cents] 100.0]
+                    paid=[!= [% $i 4] 0]
+                    region=[$nth $regions [+ [% $i 4] 1]]
+                    day=[+ [% [* $i 3] 30] 1]]]]]]]
+      [= $_ [$store:close $s]]
+  [seeded customers=[$length $c] products=[$length $p] orders=[$length $o] url=$url]]

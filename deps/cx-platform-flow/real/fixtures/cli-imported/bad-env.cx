@@ -1,0 +1,3 @@
+# cx-private#1709's second half: an import nothing can resolve is the LOADER's
+# refusal naming it (CXER0210), never acts that read as resolving to nothing.
+[?lib './no-such-module-1709.cx' as=nope]

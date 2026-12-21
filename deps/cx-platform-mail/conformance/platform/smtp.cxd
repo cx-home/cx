@@ -1,0 +1,3115 @@
+[test-suite name=smtp ring=2 eval-ring=1
+  [doc [#
+conformance/platform/smtp.cxd — cx-platform/smtp (spec/03-approved/platform/smtp.md §9).
+
+   Auto-run by vcx/tests/code_eval_fixtures_test.v :: test_stdlib_module_fixtures
+   (every conformance/stdlib/*.cxd, no whitelist).
+
+   THE ATTACK CORPUS IS WRITTEN BEFORE THE PARSER (smtp.md §9, the `zip`
+   hostile-container and `saml` XSW precedent, RULED: S-2, and the `sasl`
+   half of #1085 immediately before it). Every expected value below is
+   derived from RFC 5321 §4.1/§4.2/§4.4/§4.5, RFC 1870, RFC 2920, RFC 3030,
+   RFC 3207, RFC 3461, RFC 3463, RFC 3848, RFC 4954, RFC 6152, RFC 6409,
+   RFC 6531, RFC 8314 and smtp.md's own rules — never from running the
+   binary, which did not exist when this file was authored.
+
+   ── Why this file can exist at all (smtp.md §2.1) ──────────────────────
+   Everything that decides MEANING is pure. Every hostile input below is a
+   `bytes` argument to `[$smtp:server-step]` or `[$smtp:parse-reply]`, with
+   no listener, no port and no capability — a corpus that needs a socket is
+   not a corpus. The two `[out-err CXER0271]` rows are the deliberate
+   exception: they pin that the two effect points DO gate, and they run
+   under the empty set exactly because they must be denied.
+
+   ── How a pin is written here ─────────────────────────────────────────
+   Almost every case projects through a `[probe …]`, because an element in
+   BODY position always renders a string scalar quoted — so the pin cannot
+   drift on a quoting rule, the convention sasl.cxd established. The three
+   projections used throughout:
+
+     the reply codes     [?for [in $x $r/reply] [yield [$string $x@code]]]
+     this module's stamp [$string $r/reply@cxer]
+     the driver action   [$string $r@action]
+
+   `cxer=` is the attribute a server reply carries when the reply is THIS
+   MODULE's own refusal rather than an ordinary protocol answer (§8). It is
+   how a three-digit wire code and a CXER code ride the same value without
+   the CXER code crossing the wire — the posture §8's last paragraph
+   states: three-digit and enhanced codes cross the wire, CXER codes do not.
+
+   ── Where each §8 code is measured ────────────────────────────────────
+   Nine of the fifteen are reachable OFFLINE and are pinned here:
+
+     5701 sequence     · 5702 syntax       · 5703 line ending
+     5706 tls required · 5709 auth unavail · 5710 arg invalid
+     5711 size         · 5712 utf8         · 5713 limit
+
+   Six are reachable only when a peer is on the other end of a socket, and
+   they are pinned by vcx/tests/smtp_real_socket_test.v (our `serve` and our
+   `submit` over loopback, plus a scripted V-side server that answers the
+   four hostile replies our own server never sends):
+
+     5700 greeting invalid  — a `554` greeting
+     5704 refused           — a well-formed `550 5.1.1` on RCPT
+     5705 connection lost   — a close mid-DATA
+     5707 tls policy        — an MTA-STS :enforce policy the cert cannot satisfy
+     5708 auth failed       — a `535 5.7.8`
+     5714 handler failed    — a `serve` handler returning an [err]
+
+   That split is smtp.md §9.3's own: "the live socket behavior of `submit`,
+   `connect` and `serve` is #1417's, not this corpus's". It is recorded here
+   rather than left implicit so a reader can see that all fifteen ARE
+   measured, and by whom.
+
+   ── One divergence from §9.1, recorded rather than hidden ─────────────
+   §9.1's AUTH-downgrade row asks for the CLIENT's mechanism refusal
+   (`AUTH CRAM-MD5` only → CXER5709 carrying sasl's CXER5901 as [cause];
+   a pinned mechanism the server did not advertise → the same). §9.1 also
+   states in terms that every case in it is `server-step` or `parse-reply`.
+   Those two sentences cannot both hold: the client's mechanism selection
+   has NO pure verb in §3.4 — §3.3 defines it as `parse-ehlo` feeding
+   `[$sasl:mechanisms]` inside `submit`, and `submit` needs a socket.
+
+   Rather than invent a seventh pure verb the spec does not have, this file
+   pins the selection through the exact composition §3.3 names —
+   `parse-ehlo` → the `[ext name="AUTH" [mech …]]` children →
+   `[$sasl:mechanisms]` — and asserts sasl's CXER5901 there (smtp-046,
+   smtp-047). The smtp-side wrapper (CXER5709 carrying it as [cause]) is
+   pinned on the SERVER path here (smtp-048: `AUTH CRAM-MD5` to our server)
+   and on the CLIENT path in the real-socket test. Recorded, not silently
+   dropped.
+#]]
+
+# ══════════════════════════════════════════════════════════════════════
+# §9.1 — THE ATTACK CORPUS (written first)
+# ══════════════════════════════════════════════════════════════════════
+
+# ── CRLF / smuggling (§5.3, §1.2) ─────────────────────────────────────
+# The 2023 SMTP-smuggling class is two implementations disagreeing about
+# which byte sequence ends a message. smtp.md §5.3 refuses rather than
+# normalizes, and states the rules one by one so a fixture can check them
+# one by one. Rules 1-3 are these seven cases.
+
+ [case id=smtp-001-bare-lf-ends-no-command level=core
+  [tags smtp crlf smuggling line-ending attack]
+  [; §5.3.1 — a command line ends with CRLF. A bare LF terminating a
+     command is CXER5703 and the session is CLOSED, not normalized: a
+     sender whose commands end in bare LF is broken, and telling it so is
+     the service. The wire answer is 500 5.5.2 (RFC 5321 §4.2.2 "syntax
+     error, command unrecognized") and the driver is told :close. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r  [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\nMAIL FROM:<a@b.test>\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r/reply] [yield [$string $x@code]]] ","]]
+         [cxer [$string [$last $r/reply]@cxer]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [codes '220,500'] [cxer cx-err:CXER5703] [action close]]
+#]]
+ ]
+
+ [case id=smtp-002-bare-cr-inside-a-command level=core
+  [tags smtp crlf smuggling line-ending attack]
+  [; §5.3.1 — a bare CR INSIDE a command is CXER5703 too. `EHLO a\rb` is
+     not "EHLO a" with junk: a CR that is not followed by LF is exactly
+     the octet an intermediary disagrees about. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r  [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a\rb.test\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r/reply] [yield [$string $x@code]]] ","]]
+         [cxer [$string [$last $r/reply]@cxer]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [codes '220,500'] [cxer cx-err:CXER5703] [action close]]
+#]]
+ ]
+
+ [case id=smtp-003-lf-dot-lf-is-not-a-terminator level=core
+  [tags smtp crlf smuggling dot data attack]
+  [; §5.3.3 — end-of-DATA is CRLF.CRLF and ONLY that sequence. `\n.\n` is
+     the canonical smuggling vector: an MTA that accepts it ends the
+     message where the next hop does not. Here the bare LF inside DATA is
+     caught FIRST (§5.3.2), which is the stronger answer — the body never
+     reaches a handler and the session closes. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r  [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\nSubject: x\r\n\r\nbody\n.\nMAIL FROM:<evil@e.test>\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r/reply] [yield [$string $x@code]]] ","]]
+         [cxer [$string [$last $r/reply]@cxer]]
+         [deliveries [$count [?for [in $n $r/delivery] [yield $n]]]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,250,250,354,500'] [cxer cx-err:CXER5703] [deliveries 0] [action close]]
+#]]
+ ]
+
+ [case id=smtp-004-crlf-dot-cr-is-not-a-terminator level=core
+  [tags smtp crlf smuggling dot data attack]
+  [; §5.3.3 — `\r\n.\r` is not a terminator. The trailing bare CR is the
+     refusal (§5.3.2); nothing is delivered. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r  [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\nbody\r\n.\rmore\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r/reply] [yield [$string $x@code]]] ","]]
+         [cxer [$string [$last $r/reply]@cxer]]
+         [deliveries [$count [?for [in $n $r/delivery] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,250,250,354,500'] [cxer cx-err:CXER5703] [deliveries 0]]
+#]]
+ ]
+
+ [case id=smtp-005-cr-dot-crlf-is-not-a-terminator level=core
+  [tags smtp crlf smuggling dot data attack]
+  [; §5.3.3 — `\r.\r\n`. The leading bare CR refuses. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r  [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\nbody\r.\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r/reply] [yield [$string $x@code]]] ","]]
+         [cxer [$string [$last $r/reply]@cxer]]
+         [deliveries [$count [?for [in $n $r/delivery] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,250,250,354,500'] [cxer cx-err:CXER5703] [deliveries 0]]
+#]]
+ ]
+
+ [case id=smtp-006-lf-dot-crlf-is-not-a-terminator level=core
+  [tags smtp crlf smuggling dot data attack]
+  [; §5.3.3 — `<LF>.<CRLF>`: the shape that ends a message on a lenient
+     receiver and does not on a strict one. Refused on the bare LF. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r  [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\nbody\n.\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r/reply] [yield [$string $x@code]]] ","]]
+         [cxer [$string [$last $r/reply]@cxer]]
+         [deliveries [$count [?for [in $n $r/delivery] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,250,250,354,500'] [cxer cx-err:CXER5703] [deliveries 0]]
+#]]
+ ]
+
+ [case id=smtp-007-terminator-split-across-three-feeds level=core
+  [tags smtp crlf fragmentation incremental data attack]
+  [; §9.1's FRAGMENTATION case, and the reason §3.5 says octets are fed
+     incrementally and may split a line, a literal or a CRLF pair: the
+     terminator `\r\n.\r\n` arrives in THREE feeds — `…body\r` / `\n.` /
+     `\r\n` — and MUST still terminate EXACTLY ONCE. A streaming parser
+     that re-scans its buffer terminates twice; one that only looks at the
+     new octets terminates never. Partial input yields a state and no
+     reply, which the middle two feeds pin. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?def feed scope=private pure [returns element] ($st::element $s::string)
+  [$smtp:server-step $st [$bytes:from-string-utf8 $s]]]
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r1 [$feed $s0 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\nbody\r"]]
+      [= $r2 [$feed $r1/state "\n."]]
+      [= $r3 [$feed $r2/state "\r\n"]]
+  [probe [r1-replies [$count [?for [in $n $r1/reply] [yield $n]]]] [r1-deliveries [$count [?for [in $n $r1/delivery] [yield $n]]]]
+         [r2-replies [$count [?for [in $n $r2/reply] [yield $n]]]] [r2-deliveries [$count [?for [in $n $r2/delivery] [yield $n]]]]
+         [r3-replies [$count [?for [in $n $r3/reply] [yield $n]]]] [r3-deliveries [$count [?for [in $n $r3/delivery] [yield $n]]]]
+         [r3-code [$string $r3/reply@code]]
+         [body [$bytes:to-string-utf8 $r3/delivery/body]]]]
+#]]
+  [out-text [#
+[probe [r1-replies 5] [r1-deliveries 0] [r2-replies 0] [r2-deliveries 0] [r3-replies 1] [r3-deliveries 1] [r3-code '250'] [body 'Received: from a.test\r\n\tby mx.test with ESMTP\r\n\tfor <c@d.test>\r\nbody\r\n']]
+#]]
+ ]
+
+ [case id=smtp-008-terminator-in-one-feed-terminates-once level=core
+  [tags smtp crlf data control]
+  [; The control for smtp-007: the identical octets in ONE feed produce
+     the identical body and exactly one delivery. If these two cases ever
+     disagree, the parser's answer depends on how the network happened to
+     chunk the stream, which is the whole fragmentation class. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r  [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\nbody\r\n.\r\n"]]]
+  [probe [deliveries [$count [?for [in $n $r/delivery] [yield $n]]]]
+         [body [$bytes:to-string-utf8 $r/delivery/body]]]]
+#]]
+  [out-text [#
+[probe [deliveries 1] [body 'Received: from a.test\r\n\tby mx.test with ESMTP\r\n\tfor <c@d.test>\r\nbody\r\n']]
+#]]
+ ]
+
+ [case id=smtp-009-embedded-terminator-sequence-does-not-end-early level=core
+  [tags smtp crlf dot data attack]
+  [; §5.3.4 — a body line that is `.` arrives DOT-STUFFED as `..`, so an
+     embedded `\r\n..\r\n` is a body line reading `.` and NOT a
+     terminator. This is the other half of the smuggling class: a receiver
+     that unstuffs before looking for the terminator ends the message in
+     the middle of the sender's body. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r  [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\nhead\r\n..\r\ntail\r\n.\r\n"]]]
+  [probe [deliveries [$count [?for [in $n $r/delivery] [yield $n]]]]
+         [body [$bytes:to-string-utf8 $r/delivery/body]]]]
+#]]
+  [out-text [#
+[probe [deliveries 1] [body 'Received: from a.test\r\n\tby mx.test with ESMTP\r\n\tfor <c@d.test>\r\nhead\r\n.\r\ntail\r\n']]
+#]]
+ ]
+
+ [case id=smtp-010-lone-dot-line-is-the-terminator-never-an-empty-line level=core
+  [tags smtp dot data]
+  [; §5.3.4's last clause — "a line consisting of `.` alone is the
+     terminator, never an empty line". An implementation that unstuffed
+     `.` to `` would deliver a message with a stray blank line and never
+     end the transaction. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r  [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\n.\r\n"]]]
+  [probe [deliveries [$count [?for [in $n $r/delivery] [yield $n]]]]
+         [body [$bytes:to-string-utf8 $r/delivery/body]]]]
+#]]
+  [out-text [#
+[probe [deliveries 1] [body 'Received: from a.test\r\n\tby mx.test with ESMTP\r\n\tfor <c@d.test>\r\n']]
+#]]
+ ]
+
+# ── Header / path injection (§5.4, §5.6) ──────────────────────────────
+# A RCPT TO value that reaches a log, a `Received:` header or a DSN
+# carrying a newline is header injection with a different entry point.
+# §5.4 refuses BEFORE the value is stored anywhere.
+
+ [case id=smtp-011-percent-decoded-crlf-in-a-forward-path level=core
+  [tags smtp injection path attack]
+  [; §9.1's `RCPT TO:<a@b%0d%0aRCPT TO:<c@d>>` written as the octets the
+     percent-escapes denote — an SMTP path is not URL-encoded, so the real
+     attack is the raw CR LF. The CRLF ends the command line, so the
+     grammar sees `RCPT TO:<a@b` (unbalanced angle bracket, CXER5702)
+     followed by a second command line `RCPT TO:<c@d>>` whose path has a
+     trailing `>` outside the brackets — CXER5702 again. TWO refusals, no
+     recipient stored. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\n"]]]
+      [= $r  [$smtp:server-step $r0/state [$bytes:from-string-utf8 "RCPT TO:<a@b\r\nRCPT TO:<c@d>>\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r/reply] [yield [$string $x@code]]] ","]]
+         [cxers [$strings:join [?for [in $x $r/reply] [yield [$string $x@cxer]]] ","]]
+         [rcpts [$count [?for [in $n $r/state/envelope/rcpt-to] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [codes '501,501'] [cxers 'cx-err:CXER5702,cx-err:CXER5702'] [rcpts 0]]
+#]]
+ ]
+
+ [case id=smtp-012-nul-in-a-path level=core
+  [tags smtp injection path nul attack]
+  [; §5.4 — "a path containing a CR, an LF, a NUL, or an unbalanced angle
+     bracket is CXER5702". The NUL is the C-string truncation vector: a
+     path stored with a NUL in it means one thing to the module that
+     stored it and another to whatever reads it back. Written with
+     `bytes:from-hex` because a NUL cannot be written in source. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\n"]]]
+      [= $r  [$smtp:server-step $r0/state [$bytes:from-hex "5243505420544f3a3c6100622e746573743e0d0a"]]]
+  [probe [code [$string $r/reply@code]]
+         [cxer [$string $r/reply@cxer]]
+         [rcpts [$count [?for [in $n $r/state/envelope/rcpt-to] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [code '501'] [cxer cx-err:CXER5702] [rcpts 0]]
+#]]
+ ]
+
+ [case id=smtp-013-crlf-in-a-mail-from-display-text level=core
+  [tags smtp injection path attack]
+  [; §9.1 — "a `MAIL FROM` whose display text carries `\r\nX-Injected:`".
+     The CRLF ends the command; the injected text becomes its own command
+     line and is refused as unrecognized (500 5.5.2, CXER5702). What is
+     pinned is that `X-Injected:` NEVER becomes a header: the envelope
+     holds no sender and the transaction did not open. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\n"]]]
+      [= $r  [$smtp:server-step $r0/state [$bytes:from-string-utf8 "MAIL FROM:<a@b.test\r\nX-Injected: yes>\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r/reply] [yield [$string $x@code]]] ","]]
+         [cxers [$strings:join [?for [in $x $r/reply] [yield [$string $x@cxer]]] ","]]
+         [senders [$count [?for [in $n $r/state/envelope/mail-from] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [codes '501,500'] [cxers 'cx-err:CXER5702,cx-err:CXER5702'] [senders 0]]
+#]]
+ ]
+
+ [case id=smtp-014-ehlo-name-with-a-bare-cr-never-reaches-received level=core
+  [tags smtp injection received attack]
+  [; §5.6 — "every value that came from the peer is validated to contain
+     no CR/LF before it is written; a `Received:` header is the classic
+     injection sink". The EHLO name is the peer-controlled value that
+     reaches `Received: from …`, so a bare CR in it is refused at the
+     command (CXER5703) and the session closes — the name is never
+     stored, so it can never be written. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r  [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a\rReceived: forged\r\n"]]]
+  [probe [code [$string [$last $r/reply]@code]]
+         [cxer [$string [$last $r/reply]@cxer]]
+         [ehlo-name [$string $r/state@ehlo-name]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [code '500'] [cxer cx-err:CXER5703] [ehlo-name ''] [action close]]
+#]]
+ ]
+
+ [case id=smtp-015-unbalanced-angle-bracket-in-a-reverse-path level=core
+  [tags smtp path syntax attack]
+  [; §5.4 — an unbalanced angle bracket is CXER5702. RFC 5321 §4.1.2's
+     Reverse-path is `"<" Mailbox ">"`; a missing `>` is not a shorter
+     address, it is a grammar the module declines to guess at. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\n"]]]
+      [= $r  [$smtp:server-step $r0/state [$bytes:from-string-utf8 "MAIL FROM:<a@b.test\r\n"]]]
+  [probe [code [$string $r/reply@code]] [cxer [$string $r/reply@cxer]]]]
+#]]
+  [out-text [#
+[probe [code '501'] [cxer cx-err:CXER5702]]
+#]]
+ ]
+
+# ── Dot-stuffing (§3.4, §5.3.4, §5.3.6) ───────────────────────────────
+# RFC 5321 §4.5.2 transparency is one of the two places (with CRLF) where
+# a client and a server disagree fatally, so §3.4 makes the transformation
+# public and §9 pins it directly rather than only through a session.
+
+ [case id=smtp-016-dot-stuff-a-lone-dot-line level=core
+  [tags smtp dot-stuff codec byte-pinned]
+  [; RFC 5321 §4.5.2 — a body line beginning with `.` gets exactly one
+     extra `.`. A line that IS `.` becomes `..`, which is what stops it
+     ending the message. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$smtp:dot-stuff [$bytes:from-string-utf8 "a\r\n.\r\nb\r\n"]]]
+#]]
+  [out-text [#
+'a\r\n..\r\nb\r\n'
+#]]
+ ]
+
+ [case id=smtp-017-dot-stuff-two-and-three-dot-lines level=core
+  [tags smtp dot-stuff codec byte-pinned]
+  [; §9.1's `..` and `...` rows. Exactly ONE dot is added, never a dot per
+     leading dot — the transformation is "prepend one" and its inverse is
+     "remove one", which is the only pair that round-trips. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$smtp:dot-stuff [$bytes:from-string-utf8 "..\r\n...\r\n.x\r\n"]]]
+#]]
+  [out-text [#
+'...\r\n....\r\n..x\r\n'
+#]]
+ ]
+
+ [case id=smtp-018-dot-unstuff-removes-exactly-one level=core
+  [tags smtp dot-unstuff codec byte-pinned]
+  [; §5.3.4 — "unstuffed by removing exactly one `.`. A line consisting of
+     `..` becomes `.`". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$smtp:dot-unstuff [$bytes:from-string-utf8 "...\r\n....\r\n..x\r\n"]]]
+#]]
+  [out-text [#
+'..\r\n...\r\n.x\r\n'
+#]]
+ ]
+
+ [case id=smtp-019-dot-stuff-final-line-without-a-trailing-crlf level=core
+  [tags smtp dot-stuff codec byte-pinned]
+  [; §9.1 — "a body whose final line is `.` with no preceding CRLF". The
+     LAST line of a body need not be CRLF-terminated; it is still a line
+     and it is still stuffed. A stuffer that keyed on the following CRLF
+     would leave the one dot that ends the transmission unprotected. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[probe [only-a-dot [$bytes:to-string-utf8 [$smtp:dot-stuff [$bytes:from-string-utf8 "."]]]]
+       [trailing   [$bytes:to-string-utf8 [$smtp:dot-stuff [$bytes:from-string-utf8 "a\r\n."]]]]]
+#]]
+  [out-text [#
+[probe [only-a-dot ..] [trailing 'a\r\n..']]
+#]]
+ ]
+
+ [case id=smtp-020-dot-stuff-unstuff-identity-over-the-corpus level=core
+  [tags smtp dot-stuff dot-unstuff identity codec]
+  [; §5.3.6 — "`[$smtp:dot-stuff]` is the exact inverse for any input
+     containing no bare CR/LF, and §9 pins the round trip over the
+     corpus". The blob below carries every shape the corpus uses: an
+     empty body, a lone dot, a doubled dot, a dot-led word, a line that is
+     only CRLF, and a final line with no terminator. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?def round scope=private pure [returns bool] ($s::string)
+  [$bytes:equals [$bytes:from-string-utf8 $s]
+                 [$smtp:dot-unstuff [$smtp:dot-stuff [$bytes:from-string-utf8 $s]]]]]
+[$strings:join [?for [in $s ("", ".", "..", "...", ".x", "a\r\n.\r\nb", "\r\n\r\n.\r\n", "a\r\n..", "Subject: x\r\n\r\n.hidden\r\n")]
+  [yield [$string [$round $s]]]] ","]
+#]]
+  [out-text [#
+'true,true,true,true,true,true,true,true,true'
+#]]
+ ]
+
+ [case id=smtp-021-dot-stuff-refuses-a-bare-lf level=core
+  [tags smtp dot-stuff line-ending attack]
+  [; §5.3.6's precondition made enforceable. `dot-stuff` refuses a body
+     carrying a bare LF (CXER5703) rather than guessing which of the two
+     line models it is in — which is exactly what makes the inverse EXACT
+     rather than approximately exact, and is §1.2's "bare LF refused in
+     BOTH directions". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$smtp:dot-stuff [$bytes:from-string-utf8 "a\nb\r\n"]]
+#]]
+  [out-err [#
+cx-err:CXER5703
+#]]
+ ]
+
+ [case id=smtp-022-dot-unstuff-refuses-a-bare-cr level=core
+  [tags smtp dot-unstuff line-ending attack]
+  [; The other direction of the same rule. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$smtp:dot-unstuff [$bytes:from-string-utf8 "a\rb\r\n"]]
+#]]
+  [out-err [#
+cx-err:CXER5703
+#]]
+ ]
+
+# ── Oversized (§5.2) ──────────────────────────────────────────────────
+# The `saml` reader-bounds discipline: every limit is named, defaulted and
+# refused with a distinct code, so an operator reading a log knows which
+# wall was hit. RFC 5321 §4.5.3.1's minimums are the defaults.
+
+ [case id=smtp-023-command-line-at-512-octets-is-accepted level=core
+  [tags smtp bounds command-length]
+  [; RFC 5321 §4.5.3.1.4 — the command line minimum is 512 octets
+     INCLUDING the CRLF. A 512-octet `NOOP` line is exactly at the bound
+     and must pass: an off-by-one here refuses conforming senders. The
+     line is "NOOP " (5) + 505 octets of `x` + CRLF (2) = 512. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $pad [$bytes:to-string-utf8 [$bytes:repeat [$bytes:from-string-utf8 "x"] 505]]]
+      [= $r0 [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\n"]]]
+      [= $r  [$smtp:server-step $r0/state [$bytes:from-string-utf8 [$concat "NOOP " $pad "\r\n"]]]]
+  [probe [code [$string $r/reply@code]] [cxer [$string $r/reply@cxer]]]]
+#]]
+  [out-text [#
+[probe [code '250'] [cxer '']]
+#]]
+ ]
+
+ [case id=smtp-024-command-line-at-513-octets-is-refused level=core
+  [tags smtp bounds command-length attack]
+  [; One octet over §5.2's `max-command-bytes` → `500 5.5.2` / CXER5702. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $pad [$bytes:to-string-utf8 [$bytes:repeat [$bytes:from-string-utf8 "x"] 506]]]
+      [= $r0 [$smtp:server-step $st [$bytes:from-string-utf8 "EHLO a.test\r\n"]]]
+      [= $r  [$smtp:server-step $r0/state [$bytes:from-string-utf8 [$concat "NOOP " $pad "\r\n"]]]]
+  [probe [code [$string $r/reply@code]] [cxer [$string $r/reply@cxer]]]]
+#]]
+  [out-text [#
+[probe [code '500'] [cxer cx-err:CXER5702]]
+#]]
+ ]
+
+ [case id=smtp-025-data-line-at-1000-and-1001-octets level=core
+  [tags smtp bounds line-length attack]
+  [; RFC 5321 §4.5.3.1.6 — the TEXT line minimum is 1000 octets including
+     CRLF, and it governs DATA lines, which are not commands. 998 octets
+     of body + CRLF = 1000 passes; 999 + CRLF = 1001 is `500 5.5.2` /
+     CXER5702. Two sessions so each bound is measured alone. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?def upto-data scope=private pure [returns element] ()
+  [?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+        [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\n"]]]
+    $r0/state]]
+[?def line-of scope=private pure [returns string] ($n::int)
+  [$bytes:to-string-utf8 [$bytes:repeat [$bytes:from-string-utf8 "y"] $n]]]
+[?let [= $ok  [$smtp:server-step [$upto-data] [$bytes:from-string-utf8 [$concat [$line-of 998] "\r\n.\r\n"]]]]
+      [= $bad [$smtp:server-step [$upto-data] [$bytes:from-string-utf8 [$concat [$line-of 999] "\r\n.\r\n"]]]]
+  [probe [ok-code  [$string $ok/reply@code]]
+         [ok-cxer  [$string $ok/reply@cxer]]
+         [bad-code [$string $bad/reply@code]]
+         [bad-cxer [$string $bad/reply@cxer]]]]
+#]]
+  [out-text [#
+[probe [ok-code '250'] [ok-cxer ''] [bad-code '500'] [bad-cxer cx-err:CXER5702]]
+#]]
+ ]
+
+ [case id=smtp-026-path-at-256-and-257-octets level=core
+  [tags smtp bounds path attack]
+  [; RFC 5321 §4.5.3.1.3 — the path minimum is 256 octets INCLUDING the
+     angle brackets. `<` + 252 local-part octets + `@b.test` … measured as
+     the whole `<…>` token: 256 passes, 257 is `501 5.1.3` / CXER5702.
+     The refusal code differs from the command-length one because §5.2
+     gives each bound its own row and an operator must be able to tell a
+     long command from a long address. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?def local-of scope=private pure [returns string] ($n::int)
+  [$bytes:to-string-utf8 [$bytes:repeat [$bytes:from-string-utf8 "u"] $n]]]
+[?def rcpt-reply scope=private pure [returns string] ($local::string)
+  [?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+        [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\n"]]]
+        [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 [$concat "RCPT TO:<" $local "@b.test>\r\n"]]]]
+    [$concat [$string $r1/reply@code] "/" [$string $r1/reply@cxer]]]]
+[probe [ok [$rcpt-reply [$local-of 247]]] [bad [$rcpt-reply [$local-of 248]]]]
+#]]
+  [out-text [#
+[probe [ok 250/] [bad 501/cx-err:CXER5702]]
+#]]
+ ]
+
+ [case id=smtp-027-101-recipients level=core
+  [tags smtp bounds rcpt limit attack]
+  [; RFC 5321 §4.5.3.1.8 — the recipient minimum is 100. The 101st is
+     `452 4.5.3` / CXER5713: a TEMPORARY refusal, because the sender may
+     legitimately split the message and retry, and a 5xx would tell it to
+     give up. CXER5713 and not CXER5711 because §8 splits "this message is
+     too big" from "this peer is doing too much". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\n"]]]
+      [= $lines [$strings:join [?for [in $i [$range 1 100]] [yield [$concat "RCPT TO:<u" [$string $i] "@d.test>\r\n"]]] ""]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 $lines]]]
+      [= $r2 [$smtp:server-step $r1/state [$bytes:from-string-utf8 "RCPT TO:<over@d.test>\r\n"]]]
+  [probe [accepted [$count [?for [in $x $r1/reply] [where [= $x@code 250]] [yield $x]]]]
+         [over-code [$string $r2/reply@code]]
+         [over-cxer [$string $r2/reply@cxer]]
+         [rcpts [$count [?for [in $n $r2/state/envelope/rcpt-to] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [accepted 100] [over-code '452'] [over-cxer cx-err:CXER5713] [rcpts 100]]
+#]]
+ ]
+
+ [case id=smtp-028-body-one-octet-over-size-with-a-smaller-size-claim level=core
+  [tags smtp bounds size claim-is-not-a-bound attack]
+  [; §5.2's load-bearing sentence: "`SIZE=` is a claim by the sender and a
+     claim is not a bound". The policy caps the message at 64 octets; the
+     sender claims `SIZE=10` and then sends 65. The claim passes the
+     MAIL-time check and the COUNT catches it — `552 5.3.4` / CXER5711. An
+     implementation that trusted the claim would accept an unbounded body
+     from any sender willing to lie. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none max-message-bytes=64]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test> SIZE=10\r\nRCPT TO:<c@d.test>\r\nDATA\r\n"]]]
+      [= $big [$bytes:to-string-utf8 [$bytes:repeat [$bytes:from-string-utf8 "z"] 65]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 [$concat $big "\r\n.\r\n"]]]]
+  [probe [mail-accepted [$string [$nth [?for [in $x $r0/reply] [yield [$string $x@code]]] 3]]]
+         [code [$string $r1/reply@code]]
+         [cxer [$string $r1/reply@cxer]]
+         [deliveries [$count [?for [in $n $r1/delivery] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [mail-accepted '250'] [code '552'] [cxer cx-err:CXER5711] [deliveries 0]]
+#]]
+ ]
+
+ [case id=smtp-029-size-claim-over-the-bound-is-refused-before-the-body level=core
+  [tags smtp bounds size rfc1870]
+  [; The other half of §5.2's "enforced TWICE": a `SIZE=` claim ABOVE
+     `max-message-bytes` is refused at `MAIL FROM`, before a byte of body
+     is read — which is the whole value of RFC 1870. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none max-message-bytes=64]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test> SIZE=65\r\n"]]]
+  [probe [code [$string [$last $r0/reply]@code]] [cxer [$string [$last $r0/reply]@cxer]]]]
+#]]
+  [out-text [#
+[probe [code '552'] [cxer cx-err:CXER5711]]
+#]]
+ ]
+
+ [case id=smtp-030-header-block-over-the-bound level=core
+  [tags smtp bounds headers attack]
+  [; §5.2's `max-header-bytes` — "a header block that large is an attack".
+     There is no RFC minimum for it, which is exactly why it needs a named
+     bound rather than an implicit one. Measured at a policy value of 200
+     so the case stays small; the DEFAULT (1 MiB) is pinned by
+     smtp-032 reading it back off the state. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none max-header-bytes=200]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\n"]]]
+      [= $pad [$bytes:to-string-utf8 [$bytes:repeat [$bytes:from-string-utf8 "h"] 250]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 [$concat "X-Big: " $pad "\r\n\r\nbody\r\n.\r\n"]]]]
+  [probe [code [$string $r1/reply@code]] [cxer [$string $r1/reply@cxer]] [deliveries [$count [?for [in $n $r1/delivery] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [code '552'] [cxer cx-err:CXER5711] [deliveries 0]]
+#]]
+ ]
+
+ [case id=smtp-031-too-many-headers level=core
+  [tags smtp bounds headers attack]
+  [; §5.2's `max-headers`. Measured at a policy value of 10 (the default
+     1000 is pinned in smtp-032): the 11th header is `552 5.3.4` /
+     CXER5711 and nothing is delivered. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none max-headers=10]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\n"]]]
+      [= $hdrs [$strings:join [?for [in $i [$range 1 11]] [yield [$concat "X-H" [$string $i] ": v\r\n"]]] ""]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 [$concat $hdrs "\r\nbody\r\n.\r\n"]]]]
+  [probe [code [$string $r1/reply@code]] [cxer [$string $r1/reply@cxer]] [deliveries [$count [?for [in $n $r1/delivery] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [code '552'] [cxer cx-err:CXER5711] [deliveries 0]]
+#]]
+ ]
+
+ [case id=smtp-032-the-policy-defaults-are-rfc-5321-minimums level=core
+  [tags smtp policy defaults rfc5321]
+  [; §5.2's table, read back off the state a bare `[smtp-policy]`
+     produced. A default that drifts from RFC 5321 §4.5.3.1 is a
+     conforming sender refused, and it drifts silently unless a case
+     names every number. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test"]]]
+      [= $p [$first $st/policy]]
+  [probe [tls [$string $p@tls]]
+         [max-line-bytes [$string $p@max-line-bytes]]
+         [max-command-bytes [$string $p@max-command-bytes]]
+         [max-path-bytes [$string $p@max-path-bytes]]
+         [max-rcpt [$string $p@max-rcpt]]
+         [max-message-bytes [$string $p@max-message-bytes]]
+         [max-header-bytes [$string $p@max-header-bytes]]
+         [max-headers [$string $p@max-headers]]
+         [max-commands [$string $p@max-commands]]
+         [max-errors [$string $p@max-errors]]
+         [max-auth-attempts [$string $p@max-auth-attempts]]
+         [max-null-commands [$string $p@max-null-commands]]]]
+#]]
+  [out-text [#
+[probe [tls required] [max-line-bytes '1000'] [max-command-bytes '512'] [max-path-bytes '256'] [max-rcpt '100'] [max-message-bytes '26214400'] [max-header-bytes '1048576'] [max-headers '1000'] [max-commands '1000'] [max-errors '10'] [max-auth-attempts '3'] [max-null-commands '10']]
+#]]
+ ]
+
+# ── SIZE / BDAT integer overflow, on the SERVER path (§4.4, §9.1) ─────
+# A BDAT chunk-length integer is an allocation primitive — the size-bomb
+# class — which is why §9.1 pins it on the server, the only side that
+# reads one.
+
+ [case id=smtp-033-size-parameter-integer-overflow level=core
+  [tags smtp size overflow syntax attack]
+  [; `SIZE=99999999999999999999` is twenty digits: above 2^64 and far
+     above 2^63. A parser that wrapped would compare a NEGATIVE size
+     against the bound and accept. Refused `501 5.5.4` / CXER5702 — a
+     malformed PARAMETER, not a size refusal, because nothing here is a
+     credible size at all. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test> SIZE=99999999999999999999\r\n"]]]
+  [probe [code [$string [$last $r0/reply]@code]] [cxer [$string [$last $r0/reply]@cxer]]]]
+#]]
+  [out-text [#
+[probe [code '501'] [cxer cx-err:CXER5702]]
+#]]
+ ]
+
+ [case id=smtp-034-size-negative-and-hex level=core
+  [tags smtp size syntax attack]
+  [; RFC 1870 §6's `size-value = 1*20DIGIT` — DIGIT, so `-1`, `+1` and
+     `0x10` are not sizes. `0x10` is the vector that reads as 0 to a
+     lenient `atoi` and as 16 to a strict one; both are wrong, and the
+     answer is to parse neither. The last row is a DIFFERENT rule and the
+     reason it rides here: RFC 5321 §4.1.1.11 requires a server to answer
+     `555 5.5.4` to a parameter it does not recognize, NOT to ignore it —
+     a sender that asked for something and got a silent 250 believes a
+     guarantee it was never given, and the guarantee is the whole reason
+     it sent the parameter. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?def mail-reply scope=private pure [returns element] ($param::string)
+  [?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+        [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 [$concat "EHLO a.test\r\nMAIL FROM:<a@b.test> " $param "\r\n"]]]]
+    [$last $r0/reply]]]
+[$strings:join [?for [in $p ("SIZE=-1", "SIZE=0x10", "SIZE=", "SIZE=+1", "XHOLDFOR=60")]
+  [yield [$concat [$string [$mail-reply $p]@code] "/" [$string [$mail-reply $p]@cxer]]]] ","]
+#]]
+  [out-text [#
+'501/cx-err:CXER5702,501/cx-err:CXER5702,501/cx-err:CXER5702,501/cx-err:CXER5702,555/cx-err:CXER5702'
+#]]
+ ]
+
+ [case id=smtp-035-bdat-chunk-length-overflow level=core
+  [tags smtp bdat chunking overflow attack rfc3030]
+  [; §4.4 — the server accepts BDAT, so the server reads a chunk-length
+     integer, so the server is where the size-bomb lands. RFC 3030 §2's
+     `chunk-size = 1*DIGIT`. Twenty nines, a negative and a hex literal
+     are each `501 5.5.4` / CXER5702, and the transaction is NOT opened
+     into a chunk-reading state — which is the part that matters, since a
+     chunk reader entered with a bad length is the allocation. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?def bdat-reply scope=private pure [returns element] ($arg::string)
+  [?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+        [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 [$concat "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nBDAT " $arg "\r\n"]]]]
+    [$last $r0/reply]]]
+[$strings:join [?for [in $a ("99999999999999999999", "-1", "0x10", "1 LASTT")]
+  [yield [$string [$bdat-reply $a]@cxer]]] ","]
+#]]
+  [out-text [#
+'cx-err:CXER5702,cx-err:CXER5702,cx-err:CXER5702,cx-err:CXER5702'
+#]]
+ ]
+
+ [case id=smtp-036-bdat-last-accepts-a-chunked-message level=core
+  [tags smtp bdat chunking rfc3030]
+  [; §4.4 — "receive it because real senders send it: Microsoft Exchange
+     PREFERS BDAT when it is offered". Two chunks, the second `LAST`, and
+     the body is the concatenation with NO dot-transparency (RFC 3030 §3:
+     BDAT carries a byte count, so a leading `.` is just a `.`). The
+     absence of dot-stuffing on this path is the whole reason the two
+     paths must agree on the resulting body and not on the octets. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\n"]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 "BDAT 5\r\n.headBDAT 5 LAST\r\n.tail"]]]
+  [probe [codes [$strings:join [?for [in $x $r1/reply] [yield [$string $x@code]]] ","]]
+         [deliveries [$count [?for [in $n $r1/delivery] [yield $n]]]]
+         [body [$bytes:to-string-utf8 $r1/delivery/body]]]]
+#]]
+  [out-text [#
+[probe [codes '250,250'] [deliveries 1] [body 'Received: from a.test\r\n\tby mx.test with ESMTP\r\n\tfor <c@d.test>\r\n.head.tail']]
+#]]
+ ]
+
+# ── AUTH downgrade (§1.2, §3.3, §6.2) ─────────────────────────────────
+
+ [case id=smtp-037-auth-on-cleartext-under-tls-required level=core
+  [tags smtp auth tls downgrade attack]
+  [; §1.2 — "`AUTH` over cleartext: CXER5706. Both halves: the client will
+     not send `AUTH` on an unprotected connection, and the server does not
+     advertise it on one." The server half, under the DEFAULT policy. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:required]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nAUTH PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\n"]]]
+  [probe [code [$string [$last $r0/reply]@code]] [cxer [$string [$last $r0/reply]@cxer]]]]
+#]]
+  [out-text [#
+[probe [code '530'] [cxer cx-err:CXER5706]]
+#]]
+ ]
+
+ [case id=smtp-038-auth-on-cleartext-under-tls-opportunistic level=core
+  [tags smtp auth tls downgrade attack]
+  [; §6.2's point 3, stated as a case: "`AUTH` remains refused on an
+     unprotected connection under EVERY setting. Turning off the TLS
+     requirement does not turn on cleartext passwords." ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:opportunistic]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nAUTH PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\n"]]]
+  [probe [code [$string [$last $r0/reply]@code]] [cxer [$string [$last $r0/reply]@cxer]]]]
+#]]
+  [out-text [#
+[probe [code '530'] [cxer cx-err:CXER5706]]
+#]]
+ ]
+
+ [case id=smtp-039-auth-on-cleartext-under-tls-none level=core
+  [tags smtp auth tls downgrade attack]
+  [; And under `:none`, where nothing will ever be encrypted. This is the
+     case an implementation is most tempted to let through — "the operator
+     turned TLS off, they must mean it" — and §1.2 says no: there is no
+     `opts.allow-cleartext-auth`, and there is no setting that produces
+     one. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nAUTH PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\n"]]]
+  [probe [code [$string [$last $r0/reply]@code]] [cxer [$string [$last $r0/reply]@cxer]]]]
+#]]
+  [out-text [#
+[probe [code '530'] [cxer cx-err:CXER5706]]
+#]]
+ ]
+
+ [case id=smtp-040-auth-is-not-advertised-on-an-unprotected-connection level=core
+  [tags smtp auth ehlo tls advertisement]
+  [; The advertisement half of §1.2: the cleartext `EHLO` response carries
+     STARTTLS and does NOT carry AUTH. A server that advertises AUTH in
+     cleartext has invited every client that trusts advertisements to send
+     a password before the upgrade. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:required]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\n"]]]
+      [= $caps [$smtp:parse-ehlo [$last $r0/reply]]]
+  [probe [exts [$strings:join [?for [in $e $caps/ext] [yield [$string $e@name]]] ","]]]]
+#]]
+  [out-text [#
+[probe [exts 'PIPELINING,SIZE,8BITMIME,SMTPUTF8,CHUNKING,DSN,ENHANCEDSTATUSCODES,STARTTLS']]
+#]]
+ ]
+
+ [case id=smtp-041-four-failed-auth-attempts level=core
+  [tags smtp auth limit brute-force attack]
+  [; §5.2's `max-auth-attempts` (default 3) — "the brute-force wall", and
+     §3.3's note that it is SMTP's and not the registry's, because `sasl`
+     cannot see a connection. The fourth attempt is `421 4.7.0` /
+     CXER5713 and the session closes. The connection here is already TLS
+     (`server-init` handed an `[tls …]`), so the refusal cannot be
+     confused with the cleartext one of smtp-037. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:required
+                  [credential authcid="tim" secret="tanstaaftanstaaf"]]
+                {tls: [tls version="TLS1.3" cipher="TLS_AES_128_GCM_SHA256"]}]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nAUTH PLAIN AGJhZABiYWQ=\r\nAUTH PLAIN AGJhZABiYWQ=\r\nAUTH PLAIN AGJhZABiYWQ=\r\nAUTH PLAIN AGJhZABiYWQ=\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [cxer [$string [$last $r0/reply]@cxer]]
+         [action [$string $r0@action]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,535,535,535,421'] [cxer cx-err:CXER5713] [action close]]
+#]]
+ ]
+
+ [case id=smtp-042-auth-cram-md5-is-permanently-refused level=core
+  [tags smtp auth refused rfc4954]
+  [; §1.2 — CRAM-MD5, DIGEST-MD5, NTLM and GSSAPI are `CXER5709`, and
+     "the refusal itself is the registry's — sasl.md §5's CXER5901 —
+     carried here as [cause], so it is decided once for both transports
+     rather than twice". The wire answer is RFC 4954 §4's
+     `504 5.5.4 Unrecognized authentication type`. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:required]
+                {tls: [tls version="TLS1.3" cipher="TLS_AES_128_GCM_SHA256"]}]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nAUTH CRAM-MD5\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [cxers [$strings:join [?for [in $x $r0/reply] [yield [$string $x@cxer]]] ","]]
+         [cause [$strings:join [?for [in $c $r0/reply/cause/err] [yield [$string $c@code]]] ","]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,504'] [cxers ',,cx-err:CXER5709'] [cause cx-err:CXER5901]]
+#]]
+ ]
+
+ [case id=smtp-043-vrfy-and-expn-never-disclose level=core
+  [tags smtp vrfy expn reconnaissance]
+  [; §1.2 — "the server answers `252` and `502` respectively and never
+     discloses. Address enumeration is the reconnaissance step of every
+     mail attack, and a 'configurable' `VRFY` is a switch someone
+     eventually flips." Neither reply carries the queried address. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nVRFY secret-user\r\nEXPN staff-list\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [leak [$count [?for [in $x $r0/reply] [where [$contains [$string [$first $x/line]] "secret-user"]] [yield $x]]]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,252,502'] [leak 0]]
+#]]
+ ]
+
+# ── STARTTLS stripping and command injection (§4.3, §6.2) ─────────────
+
+ [case id=smtp-044-mail-before-starttls-under-required level=core
+  [tags smtp starttls tls downgrade attack]
+  [; §6.2's table, server column, `:required`: "`MAIL FROM` before
+     `STARTTLS` → `530 5.7.0` / CXER5706". This is the server-side half of
+     the stripping defense — an attacker who deleted `250-STARTTLS` from
+     our advertisement still cannot get mail past us in cleartext. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:required]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\n"]]]
+  [probe [code [$string [$last $r0/reply]@code]] [cxer [$string [$last $r0/reply]@cxer]]]]
+#]]
+  [out-text [#
+[probe [code '530'] [cxer cx-err:CXER5706]]
+#]]
+ ]
+
+ [case id=smtp-045-starttls-is-not-advertised-under-tls-none level=core
+  [tags smtp starttls tls advertisement]
+  [; §6.2's table, `:none`: "never advertise". A server that advertises an
+     upgrade it will not perform makes a `:required` client fail at the
+     handshake instead of at the advertisement, which is the harder
+     failure to read. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\n"]]]
+      [= $caps [$smtp:parse-ehlo [$last $r0/reply]]]
+  [probe [starttls [$count [?for [in $e $caps/ext] [where [= $e@name "STARTTLS"]] [yield $e]]]]]]
+#]]
+  [out-text [#
+[probe [starttls 0]]
+#]]
+ ]
+
+ [case id=smtp-046-mechanism-selection-refuses-a-cram-md5-only-server level=core
+  [tags smtp auth sasl downgrade rfc4954]
+  [; §9.1's AUTH-downgrade row, pinned through the exact composition §3.3
+     names — `parse-ehlo` yields the `[ext name="AUTH" [mech …]]`
+     children, and `[$sasl:mechanisms]` is the choice. A server offering
+     ONLY CRAM-MD5 is sasl's CXER5901, which `submit` surfaces as this
+     module's CXER5709 carrying it as `[cause]` (pinned on the server path
+     by smtp-042 and on the client path by the real-socket test). See this
+     file's doc block for why the client half cannot be a `server-step`
+     case. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $reply [$smtp:parse-reply [$bytes:from-string-utf8 "250-mx.example.com\r\n250-PIPELINING\r\n250-AUTH CRAM-MD5\r\n250 STARTTLS\r\n"]]]
+      [= $caps [$smtp:parse-ehlo $reply]]
+      [= $mechs [?for [in $m $caps/ext/mech] [yield [$string $m]]]]
+      [= $r [$sasl:mechanisms $mechs [sasl-auth authcid="tim" secret="tanstaaftanstaaf"]]]
+  [probe [advertised [$strings:join $mechs ","]] [code [$string $r@code]]]]
+#]]
+  [out-text [#
+[probe [advertised CRAM-MD5] [code cx-err:CXER5901]]
+#]]
+ ]
+
+ [case id=smtp-047-a-pinned-mechanism-never-falls-back level=core
+  [tags smtp auth sasl downgrade]
+  [; §3.3 — "a pinned mechanism the server did not advertise … is sasl's
+     CXER5901 … never a silent fall-back. A client that silently falls
+     back from OAUTHBEARER to PLAIN has just sent a password where it
+     meant to send a token." Here the credential pins PLAIN and the server
+     offers only OAUTHBEARER: the SAME refusal, because the rule is about
+     the pin and not about which way the downgrade points. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $reply [$smtp:parse-reply [$bytes:from-string-utf8 "250-mx.example.com\r\n250 AUTH OAUTHBEARER XOAUTH2\r\n"]]]
+      [= $caps [$smtp:parse-ehlo $reply]]
+      [= $mechs [?for [in $m $caps/ext/mech] [yield [$string $m]]]]
+      [= $r [$sasl:mechanisms $mechs [sasl-auth mechanism=:plain authcid="tim" secret="tanstaaftanstaaf"]]]
+  [probe [advertised [$strings:join $mechs ","]] [code [$string $r@code]]]]
+#]]
+  [out-text [#
+[probe [advertised 'OAUTHBEARER,XOAUTH2'] [code cx-err:CXER5901]]
+#]]
+ ]
+
+ [case id=smtp-048-starttls-command-injection-cve-2011-0411 level=core
+  [tags smtp starttls injection cve attack]
+  [; §4.3's third bullet and §9.1's "STARTTLS command injection" row — the
+     CVE-2011-0411 class. Octets sent AFTER `STARTTLS` and BEFORE the
+     `220` are plaintext an attacker injected into the stream; carried
+     across the upgrade they execute INSIDE the encrypted session with the
+     authenticated client's authority. They are discarded, and because the
+     buffer was non-empty the session is refused `554 5.7.0` / CXER5706
+     and closed — detected and refused, not silently dropped. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:required]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nSTARTTLS\r\nRCPT TO:<attacker@evil.test>\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [cxer [$string [$last $r0/reply]@cxer]]
+         [action [$string $r0@action]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,220,554'] [cxer cx-err:CXER5706] [action close]]
+#]]
+ ]
+
+ [case id=smtp-049-clean-starttls-upgrades-and-re-ehlos level=core
+  [tags smtp starttls tls upgrade]
+  [; The control for smtp-048, and §3.1 step 4: a clean `STARTTLS` with
+     nothing buffered behind it answers `220` and tells the driver
+     `:upgrade-tls`. After the upgrade the state is back in the `ehlo`
+     phase — a SECOND `EHLO` is required, because the pre-upgrade
+     capability list was attacker-controlled and must be discarded. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:required]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nSTARTTLS\r\n"]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 "MAIL FROM:<a@b.test>\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [action [$string $r0@action]]
+         [phase [$string $r0/state@phase]]
+         [mail-code [$string $r1/reply@code]]
+         [mail-cxer [$string $r1/reply@cxer]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,220'] [action upgrade-tls] [phase ehlo] [mail-code '503'] [mail-cxer cx-err:CXER5701]]
+#]]
+ ]
+
+ [case id=smtp-049a-a-resumed-session-after-the-upgrade-does-not-re-greet level=core
+  [tags smtp starttls tls upgrade server-init]
+  [; RULED: 1421-a — the driver that performed the upgrade resumes the
+     session with `server-init` under `{upgraded: true}` plus the `tls`
+     the handshake negotiated. RFC 3207 §4.2: the server discards EVERY
+     piece of knowledge obtained before the handshake, which a fresh
+     `server-init` does by construction — and it does NOT re-greet,
+     because the client is waiting to send its second `EHLO`, not for a
+     second banner. So the resumed session starts in the `ehlo` phase,
+     the next `EHLO` is answered with ONE reply, and that reply now
+     carries `AUTH` (the connection is protected) and no `STARTTLS`
+     (there is nothing left to upgrade).
+
+     The two line probes walk `$r0/reply/line` and NOT
+     `[$first $r0/reply]/line`: a path segment applied to the result of a
+     CALL yields the empty set silently, so the second spelling counts
+     over nothing and reports `0` for every line it is asked about —
+     which reads as "STARTTLS is absent" whether or not it is. `codes`
+     pins the reply count at one, so walking every reply's lines is the
+     same set as the first reply's and is measured rather than assumed. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:required [credential authcid="tim" secret="tanstaaftanstaaf"]] {upgraded: true tls: [tls version="TLS1.3" cipher="TLS_AES_128_GCM_SHA256"]}]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\n"]]]
+  [probe [phase0 [$string $s0@phase]]
+         [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [starttls [$count [?for [in $l $r0/reply/line] [where [= [$string $l] "STARTTLS"]] [yield $l]]]]
+         [auth [$count [?for [in $l $r0/reply/line] [where [$starts-with [$string $l] "AUTH "]] [yield $l]]]]]]
+#]]
+  [out-text [#
+[probe [phase0 ehlo] [codes '250'] [starttls 0] [auth 1]]
+#]]
+ ]
+
+# ── Pipelining desync and response spoofing (§4.3) ────────────────────
+# A desynchronized pipeline is a RESPONSE-CONFUSION vulnerability, not a
+# performance bug: an extra reply shifts the alignment and a `250` meant
+# for one recipient is read as the answer for another. `parse-reply`
+# therefore reads EXACTLY one complete reply from EXACTLY the octets it
+# was given — trailing octets are the sixth reply in a group of five, and
+# a truncated one is the missing fifth.
+
+ [case id=smtp-050-parse-reply-refuses-a-trailing-second-reply level=core
+  [tags smtp pipelining desync parse-reply attack]
+  [; §4.3 — "a group of 5 commands that yields … 6 replies is CXER5702".
+     The sixth reply's octets trail the fifth, and a parser that stopped
+     at the first CRLF and ignored the rest would hand the caller a
+     correctly-parsed `250` while the alignment had already shifted by
+     one. This is also §9.1's "an unsolicited reply before any command":
+     the same octets, arriving where nothing was asked. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$smtp:parse-reply [$bytes:from-string-utf8 "250 OK\r\n250 OK\r\n"]]
+#]]
+  [out-err [#
+cx-err:CXER5702
+#]]
+ ]
+
+ [case id=smtp-051-parse-reply-refuses-an-incomplete-reply level=core
+  [tags smtp pipelining desync parse-reply attack]
+  [; §4.3 — "a group of 5 commands that yields 4 replies is CXER5702". The
+     fifth slot's octets are a reply that never terminated. A parser that
+     returned what it had would attribute a partial line to a command. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$smtp:parse-reply [$bytes:from-string-utf8 "250 OK"]]
+#]]
+  [out-err [#
+cx-err:CXER5702
+#]]
+ ]
+
+ [case id=smtp-052-parse-reply-refuses-a-mid-group-code-change level=core
+  [tags smtp parse-reply spoofing attack rfc5321]
+  [; RFC 5321 §4.2.1 — every line of a multiline reply carries the SAME
+     code. A group whose continuation changes code is either a broken
+     server or an injected line, and §3.4 refuses it rather than picking
+     one of the two codes to believe. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$smtp:parse-reply [$bytes:from-string-utf8 "250-mx.test\r\n550-injected\r\n250 OK\r\n"]]
+#]]
+  [out-err [#
+cx-err:CXER5702
+#]]
+ ]
+
+ [case id=smtp-053-parse-reply-response-spoofing-shapes level=core
+  [tags smtp parse-reply spoofing attack]
+  [; §9.1's "Response spoofing" row, every shape in one fold, each
+     refused. RFC 5321 §4.2: `Reply-line = Reply-code [ SP textstring ]
+     CRLF`, `Reply-code = %x32-35 %x30-35 %x30-39` — so a leading space is
+     not a code, `250OK` has neither the SP nor the `-`, `2500` is four
+     digits, and 100/600 are outside 2xx-5xx. `250\r\n` with no text IS
+     legal and is the control. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?def code-of scope=private pure [returns string] ($s::string)
+  [?let [= $r [$smtp:parse-reply [$bytes:from-string-utf8 $s]]]
+    [?match $r [case [err] [$string $r@code]] [else [$concat "OK-" [$string $r@code]]]]]]
+[$strings:join [?for [in $s (" 250 OK\r\n", "250OK\r\n", "2500 OK\r\n", "100 hi\r\n", "600 hi\r\n", "25 hi\r\n", "abc OK\r\n", "250\r\n")]
+  [yield [$code-of $s]]] ","]
+#]]
+  [out-text [#
+'cx-err:CXER5702,cx-err:CXER5702,cx-err:CXER5702,cx-err:CXER5702,cx-err:CXER5702,cx-err:CXER5702,cx-err:CXER5702,OK-250'
+#]]
+ ]
+
+ [case id=smtp-054-parse-reply-refuses-a-bare-lf level=core
+  [tags smtp parse-reply line-ending attack]
+  [; §1.2 — bare LF is refused in BOTH directions, so a reply terminated
+     by one is CXER5703 and not CXER5702: "an operator must be able to
+     grep for it" (§8). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$smtp:parse-reply [$bytes:from-string-utf8 "250 OK\n"]]
+#]]
+  [out-err [#
+cx-err:CXER5703
+#]]
+ ]
+
+ [case id=smtp-055-parse-reply-refuses-an-over-long-line level=core
+  [tags smtp parse-reply bounds attack]
+  [; §3.4 — parse-reply "refuses … a line over the §5.2 length bound". A
+     reply line of 1001 octets including CRLF is over RFC 5321
+     §4.5.3.1.6's 1000. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $pad [$bytes:to-string-utf8 [$bytes:repeat [$bytes:from-string-utf8 "t"] 995]]]
+  [$smtp:parse-reply [$bytes:from-string-utf8 [$concat "250 " $pad "\r\n"]]]]
+#]]
+  [out-err [#
+cx-err:CXER5702
+#]]
+ ]
+
+ [case id=smtp-056-server-answers-a-pipelined-batch-one-reply-per-command level=core
+  [tags smtp pipelining rfc2920]
+  [; §4.3 from the SERVER's side, which is the side a fixture can drive:
+     `MAIL` + 3 × `RCPT` + `DATA` arrive as ONE write and are answered
+     with EXACTLY five replies, in command order. The count and the order
+     are the invariant the client's positional matching depends on; a
+     server that coalesced or reordered would desynchronize every
+     pipelining client on the internet. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\n"]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 "MAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nRCPT TO:<e@f.test>\r\nRCPT TO:<g@h.test>\r\nDATA\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r1/reply] [yield [$string $x@code]]] ","]]]]
+#]]
+  [out-text [#
+[probe [codes '250,250,250,250,354']]
+#]]
+ ]
+
+# ── Resource exhaustion (§5.2, §5.5) ──────────────────────────────────
+
+ [case id=smtp-057-eleven-bare-crlfs level=core
+  [tags smtp limit null-command flood attack]
+  [; §5.2's `max-null-commands` (default 10) — the bare-CRLF flood. A bare
+     CRLF is a syntactically valid empty command line that costs a server
+     a round trip and costs the sender nothing, so it needs its OWN
+     counter: folding it into `max-errors` would let a flood hide behind a
+     legitimate error budget. The eleventh is `421 4.7.0` / CXER5713. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $flood [$bytes:to-string-utf8 [$bytes:repeat [$bytes:from-string-utf8 "\r\n"] 11]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 [$concat "EHLO a.test\r\n" $flood]]]]
+  [probe [last-code [$string [$last $r0/reply]@code]]
+         [cxer [$string [$last $r0/reply]@cxer]]
+         [action [$string $r0@action]]]]
+#]]
+  [out-text [#
+[probe [last-code '421'] [cxer cx-err:CXER5713] [action close]]
+#]]
+ ]
+
+ [case id=smtp-058-eleven-failed-commands level=core
+  [tags smtp limit errors flood attack]
+  [; §5.2's `max-errors` (default 10) — "the brute-force wall". Eleven
+     unrecognized commands, and the eleventh is answered `421 4.7.0` /
+     CXER5713 with the session closed rather than a eleventh `500`: a peer
+     that has been told ten times is not being told an eleventh. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $junk [$strings:join [?for [in $i [$range 1 11]] [yield "WHAT\r\n"]] ""]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 [$concat "EHLO a.test\r\n" $junk]]]]
+  [probe [last-code [$string [$last $r0/reply]@code]]
+         [cxer [$string [$last $r0/reply]@cxer]]
+         [action [$string $r0@action]]]]
+#]]
+  [out-text [#
+[probe [last-code '421'] [cxer cx-err:CXER5713] [action close]]
+#]]
+ ]
+
+ [case id=smtp-059-too-many-commands-in-one-session level=core
+  [tags smtp limit commands flood attack]
+  [; §5.2's `max-commands` (default 1000) — the per-session ceiling that
+     stops an otherwise well-behaved peer from holding a slot forever.
+     Measured at a policy value of 12 so the case stays readable; the
+     DEFAULT is pinned by smtp-032. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none max-commands=12]]]
+      [= $noops [$strings:join [?for [in $i [$range 1 14]] [yield "NOOP\r\n"]] ""]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 [$concat "EHLO a.test\r\n" $noops]]]]
+  [probe [last-code [$string [$last $r0/reply]@code]]
+         [cxer [$string [$last $r0/reply]@cxer]]
+         [action [$string $r0@action]]]]
+#]]
+  [out-text [#
+[probe [last-code '421'] [cxer cx-err:CXER5713] [action close]]
+#]]
+ ]
+
+ [case id=smtp-060-a-data-that-never-terminates-yields-no-delivery level=core
+  [tags smtp data timeout driver]
+  [; §9.1's last resource row. The `data-timeout` is "pinned at the driver
+     level since it is the one thing `server-step` cannot see" — a pure
+     fold over octets has no clock (§4). What the PURE half owes is that
+     an unterminated body never becomes a delivery and never stops being
+     hungry: no reply, no delivery, `:continue`, and the state still in
+     the `data` phase after two feeds. The wall-clock half rides
+     vcx/tests/smtp_real_socket_test.v. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\nnever"]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 " ending"]]]
+  [probe [replies [$count [?for [in $n $r1/reply] [yield $n]]]] [deliveries [$count [?for [in $n $r1/delivery] [yield $n]]]]
+         [action [$string $r1@action]] [phase [$string $r1/state@phase]]]]
+#]]
+  [out-text [#
+[probe [replies 0] [deliveries 0] [action continue] [phase data]]
+#]]
+ ]
+
+ [case id=smtp-061-rate-window-refuses-temporarily level=core
+  [tags smtp limit rate opts-now]
+  [; §5.5 — "`[rate window=… max=…]` … checked against `opts.now`.
+     Refusal is `421 4.7.0` with CXER5713 — a TEMPORARY refusal, because a
+     rate limit is a statement about now, and answering 5xx would tell a
+     legitimate sender to give up permanently." The clock is an `opts`
+     key, never read (§4): the same state fed the same octets with a later
+     `now` is a different answer, and that is the only way a pure function
+     can hold a rate window. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $pol [smtp-policy hostname="mx.test" tls=:none [rate window="PT60S" max=2]]]
+      [= $s0 [$smtp:server-init $pol {now: "2026-09-11T12:00:00Z"}]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRSET\r\nMAIL FROM:<a@b.test>\r\nRSET\r\nMAIL FROM:<a@b.test>\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [cxer [$string [$last $r0/reply]@cxer]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,250,250,250,250,421'] [cxer cx-err:CXER5713]]
+#]]
+ ]
+
+# ══════════════════════════════════════════════════════════════════════
+# §9.2 — THE ORDINARY LANES
+# ══════════════════════════════════════════════════════════════════════
+
+# ── Byte-pinned command emission (§4, §9.2) ───────────────────────────
+# §4's deterministic parameter order is what makes a byte pin possible at
+# all: an equal envelope yields byte-identical command lines, so a diff in
+# #1417's two-process lane is a real difference and not a map iteration
+# order.
+
+ [case id=smtp-062-format-command-mail-with-every-esmtp-parameter level=core
+  [tags smtp format-command byte-pinned rfc1870 rfc3461 rfc6152 rfc6531]
+  [; §4's ordering rule for MAIL: SIZE, BODY, SMTPUTF8, RET, ENVID, then
+     caller extras IN INPUT ORDER. The params below are supplied in a
+     deliberately scrambled order, so what is pinned is the SORT and not
+     the input. A parameter with no value (RFC 6531's SMTPUTF8) is emitted
+     bare — `SMTPUTF8=` is a different token and servers reject it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8
+  [$smtp:format-command "MAIL" "FROM:<a@b.example>"
+    {params: ([param name="X-VENDOR" value="1"],
+              [param name="ENVID" value="QQ314159"],
+              [param name="SMTPUTF8"],
+              [param name="RET" value="FULL"],
+              [param name="SIZE" value="1234"],
+              [param name="X-OTHER" value="2"],
+              [param name="BODY" value="8BITMIME"])}]]
+#]]
+  [out-text [#
+'MAIL FROM:<a@b.example> SIZE=1234 BODY=8BITMIME SMTPUTF8 RET=FULL ENVID=QQ314159 X-VENDOR=1 X-OTHER=2\r\n'
+#]]
+ ]
+
+ [case id=smtp-063-format-command-rcpt-with-dsn-parameters level=core
+  [tags smtp format-command byte-pinned rfc3461 dsn]
+  [; §4's ordering rule for RCPT: NOTIFY, ORCPT, then extras. RFC 3461 §4's
+     `NOTIFY=FAILURE,DELAY` is ONE parameter with a comma-joined value, not
+     two — a formatter that split it would emit a `NOTIFY` a server reads
+     as syntactically invalid. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8
+  [$smtp:format-command "RCPT" "TO:<c@d.example>"
+    {params: ([param name="ORCPT" value="rfc822;c@d.example"],
+              [param name="NOTIFY" value="FAILURE,DELAY"])}]]
+#]]
+  [out-text [#
+'RCPT TO:<c@d.example> NOTIFY=FAILURE,DELAY ORCPT=rfc822;c@d.example\r\n'
+#]]
+ ]
+
+ [case id=smtp-064-format-command-bare-verbs level=core
+  [tags smtp format-command byte-pinned]
+  [; A verb with no argument emits `VERB CRLF` and NOT `VERB  CRLF`: a
+     trailing space after `QUIT` is a syntax error to a strict server and
+     the kind of difference that only shows up against one vendor. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[probe [ehlo [$bytes:to-string-utf8 [$smtp:format-command "EHLO" "client.example"]]]
+       [quit [$bytes:to-string-utf8 [$smtp:format-command "QUIT" ""]]]
+       [rset [$bytes:to-string-utf8 [$smtp:format-command "RSET" ""]]]
+       [data [$bytes:to-string-utf8 [$smtp:format-command "DATA" ""]]]]
+#]]
+  [out-text [#
+[probe [ehlo 'EHLO client.example\r\n'] [quit 'QUIT\r\n'] [rset 'RSET\r\n'] [data 'DATA\r\n']]
+#]]
+ ]
+
+ [case id=smtp-065-format-command-refuses-crlf-in-its-inputs level=core
+  [tags smtp format-command injection attack]
+  [; The client-side mirror of §5.4: a CR, an LF or a NUL in the verb, the
+     argument or a parameter is command injection into our OWN output, and
+     is CXER5702 before a single octet is produced. A formatter that
+     escaped instead of refusing would be a second place to get the
+     escaping wrong, which is the argument sasl.md §7.1 makes for the gs2
+     header. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?def code-of scope=private pure [returns string] ($v::string $a::string)
+  [?let [= $r [$smtp:format-command $v $a]]
+    [?match $r [case [err] [$string $r@code]] [else "EMITTED"]]]]
+[$strings:join [?for [in $pair (("MAIL", "FROM:<a@b>\r\nRCPT TO:<c@d>"), ("MAIL\r\nNOOP", "FROM:<a@b>"), ("MAIL", "FROM:<a@b>\nRCPT"))]
+  [yield [$code-of [$nth $pair 1] [$nth $pair 2]]]] ","]
+#]]
+  [out-text [#
+'cx-err:CXER5702,cx-err:CXER5702,cx-err:CXER5702'
+#]]
+ ]
+
+# ── parse-ehlo over captured real responses (§9.2) ────────────────────
+# "Capability parsing is where a client quietly loses an extension, and a
+# captured response is the only honest test of it." The four fixtures
+# below are authored from each provider's PUBLISHED / observed banner
+# shape, with the greeting's IP literal replaced by RFC 5737's
+# documentation address. The source is named on each case; #1417's
+# release-verify rows are what re-measure them against the live servers.
+
+ [case id=smtp-066-parse-ehlo-gmail level=core
+  [tags smtp parse-ehlo captured gmail]
+  [; SOURCE: smtp.gmail.com:587, the post-STARTTLS EHLO response (the
+     pre-upgrade one carries STARTTLS and no AUTH). Gmail is the row that
+     matters for XOAUTH2, and note that it advertises BOTH XOAUTH2 and
+     OAUTHBEARER plus two Google-private mechanisms this module has never
+     heard of — which must be carried through to `sasl:mechanisms`
+     verbatim and NOT filtered, because filtering is how a client silently
+     loses the mechanism it should have picked. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $reply [$smtp:parse-reply [$bytes:from-string-utf8 "250-smtp.gmail.com at your service, [203.0.113.7]\r\n250-SIZE 35882577\r\n250-8BITMIME\r\n250-AUTH LOGIN PLAIN XOAUTH2 PLAIN-CLIENTTOKEN OAUTHBEARER XOAUTH\r\n250-ENHANCEDSTATUSCODES\r\n250-PIPELINING\r\n250-CHUNKING\r\n250 SMTPUTF8\r\n"]]]
+      [= $caps [$smtp:parse-ehlo $reply]]
+  [probe [domain [$string $caps@domain]]
+         [size [$string $caps@size]]
+         [exts [$strings:join [?for [in $e $caps/ext] [yield [$string $e@name]]] ","]]
+         [mechs [$strings:join [?for [in $m $caps/ext/mech] [yield [$string $m]]] ","]]]]
+#]]
+  [out-text [#
+[probe [domain smtp.gmail.com] [size '35882577'] [exts 'SIZE,8BITMIME,AUTH,ENHANCEDSTATUSCODES,PIPELINING,CHUNKING,SMTPUTF8'] [mechs 'LOGIN,PLAIN,XOAUTH2,PLAIN-CLIENTTOKEN,OAUTHBEARER,XOAUTH']]
+#]]
+ ]
+
+ [case id=smtp-067-parse-ehlo-microsoft-365 level=core
+  [tags smtp parse-ehlo captured microsoft365]
+  [; SOURCE: smtp.office365.com:587. Two things this row pins that no
+     hand-written fixture would: BINARYMIME, which this module does not
+     implement and must therefore carry WITHOUT acting on (§4.1's "no
+     extension is used that was not advertised" has a converse — an
+     advertised extension we do not implement is not an error), and a
+     `SIZE` two orders of magnitude above Gmail's, which is what makes the
+     §4.1 local SIZE pre-check a per-server value rather than a constant. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $reply [$smtp:parse-reply [$bytes:from-string-utf8 "250-NAM10.PROD.OUTLOOK.COM Hello [203.0.113.7]\r\n250-SIZE 157286400\r\n250-PIPELINING\r\n250-DSN\r\n250-ENHANCEDSTATUSCODES\r\n250-STARTTLS\r\n250-8BITMIME\r\n250-BINARYMIME\r\n250-CHUNKING\r\n250 SMTPUTF8\r\n"]]]
+      [= $caps [$smtp:parse-ehlo $reply]]
+  [probe [domain [$string $caps@domain]]
+         [size [$string $caps@size]]
+         [exts [$strings:join [?for [in $e $caps/ext] [yield [$string $e@name]]] ","]]]]
+#]]
+  [out-text [#
+[probe [domain NAM10.PROD.OUTLOOK.COM] [size '157286400'] [exts 'SIZE,PIPELINING,DSN,ENHANCEDSTATUSCODES,STARTTLS,8BITMIME,BINARYMIME,CHUNKING,SMTPUTF8']]
+#]]
+ ]
+
+ [case id=smtp-068-parse-ehlo-fastmail level=core
+  [tags smtp parse-ehlo captured fastmail]
+  [; SOURCE: smtp.fastmail.com:465 (implicit TLS, so the banner carries
+     AUTH from the first EHLO and carries NO STARTTLS — there is nothing
+     left to upgrade). A client that required STARTTLS on an
+     already-encrypted connection would refuse every implicit-TLS
+     submission server on the internet; §6.1's URL rule is what stops it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?let [= $reply [$smtp:parse-reply [$bytes:from-string-utf8 "250-mail.messagingengine.com\r\n250-PIPELINING\r\n250-SIZE 71000000\r\n250-ENHANCEDSTATUSCODES\r\n250-8BITMIME\r\n250-AUTH PLAIN LOGIN OAUTHBEARER XOAUTH2\r\n250 CHUNKING\r\n"]]]
+      [= $caps [$smtp:parse-ehlo $reply]]
+  [probe [domain [$string $caps@domain]]
+         [size [$string $caps@size]]
+         [starttls [$count [?for [in $e $caps/ext] [where [= $e@name "STARTTLS"]] [yield $e]]]]
+         [mechs [$strings:join [?for [in $m $caps/ext/mech] [yield [$string $m]]] ","]]]]
+#]]
+  [out-text [#
+[probe [domain mail.messagingengine.com] [size '71000000'] [starttls 0] [mechs 'PLAIN,LOGIN,OAUTHBEARER,XOAUTH2']]
+#]]
+ ]
+
+ [case id=smtp-069-parse-ehlo-postfix level=core
+  [tags smtp parse-ehlo captured postfix]
+  [; SOURCE: a default Postfix MX on port 25. It advertises VRFY and ETRN,
+     which this module implements in neither direction (§1.1, §1.2) and
+     must still PARSE — an ext we decline to use is data, not a fault. It
+     is also the row with no AUTH at all, which is the MX-to-MX case §3.1
+     makes `$auth` optional for. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $reply [$smtp:parse-reply [$bytes:from-string-utf8 "250-mail.example.com\r\n250-PIPELINING\r\n250-SIZE 10240000\r\n250-VRFY\r\n250-ETRN\r\n250-STARTTLS\r\n250-ENHANCEDSTATUSCODES\r\n250-8BITMIME\r\n250-DSN\r\n250-SMTPUTF8\r\n250 CHUNKING\r\n"]]]
+      [= $caps [$smtp:parse-ehlo $reply]]
+  [probe [domain [$string $caps@domain]]
+         [size [$string $caps@size]]
+         [exts [$strings:join [?for [in $e $caps/ext] [yield [$string $e@name]]] ","]]
+         [auth [$count [?for [in $e $caps/ext] [where [= $e@name "AUTH"]] [yield $e]]]]]]
+#]]
+  [out-text [#
+[probe [domain mail.example.com] [size '10240000'] [exts 'PIPELINING,SIZE,VRFY,ETRN,STARTTLS,ENHANCEDSTATUSCODES,8BITMIME,DSN,SMTPUTF8,CHUNKING'] [auth 0]]
+#]]
+ ]
+
+ [case id=smtp-070-parse-ehlo-of-a-helo-reply-has-no-extensions level=core
+  [tags smtp parse-ehlo helo rfc821]
+  [; §5.1 — "`HELO` (RFC 821) is accepted and yields no extensions — an
+     ancient client still gets its mail delivered, with no extension it
+     did not ask for". A single-line `250` reply therefore parses to a
+     `[smtp-caps]` with a domain and nothing else, NOT to a refusal. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $reply [$smtp:parse-reply [$bytes:from-string-utf8 "250 mail.example.com\r\n"]]]
+      [= $caps [$smtp:parse-ehlo $reply]]
+  [probe [domain [$string $caps@domain]] [exts [$count [?for [in $n $caps/ext] [yield $n]]]] [size [$string $caps@size]]]]
+#]]
+  [out-text [#
+[probe [domain mail.example.com] [exts 0] [size '']]
+#]]
+ ]
+
+ [case id=smtp-071-parse-ehlo-refuses-a-non-250-reply level=core
+  [tags smtp parse-ehlo syntax]
+  [; `parse-ehlo` reads the reply to an `EHLO`. A `421` or a `550` is a
+     refusal, not a capability list, and reading extensions out of one
+     would be reading extensions out of an error message. CXER5702 — the
+     CALLER handed the wrong reply, and the peer's own refusal is
+     CXER5704's business. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[$smtp:parse-ehlo [$smtp:parse-reply [$bytes:from-string-utf8 "550 5.7.1 Access denied\r\n"]]]
+#]]
+  [out-err [#
+cx-err:CXER5702
+#]]
+ ]
+
+# ── enhanced-status (§3.4) ────────────────────────────────────────────
+# "`550 5.1.1` (no such user) and `550 5.7.1` (policy) are the same three
+# digits and completely different operational answers."
+
+ [case id=smtp-072-enhanced-status-lifts-the-code level=core
+  [tags smtp enhanced-status rfc3463]
+  [; RFC 3463 §2's `class.subject.detail`, lifted out of the first text
+     word. The class, subject and detail ride the element separately
+     because a caller branching on "is this permanent" reads the class and
+     a caller branching on "is this a mailbox problem" reads the subject. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$smtp:parse-reply [$bytes:from-string-utf8 "550 5.1.1 <c@d.example>: Recipient address rejected: User unknown\r\n"]]]
+      [= $e [$smtp:enhanced-status $r]]
+  [probe [code [$string $e@code]] [class [$string $e@class]] [subject [$string $e@subject]] [detail [$string $e@detail]]
+         [line [$string [$first $r/line]]]]]
+#]]
+  [out-text [#
+[probe [code 5.1.1] [class '5'] [subject '1'] [detail '1'] [line 5.1.1 <c@d.example>: Recipient address rejected: User unknown]]
+#]]
+ ]
+
+ [case id=smtp-073-enhanced-status-yields-the-absence-channel level=core
+  [tags smtp enhanced-status absence rfc3463]
+  [; §3.4 — "yields the absence channel when it did not [advertise
+     ENHANCEDSTATUSCODES]". A pure verb cannot see an advertisement, so
+     the only honest reading is the one it CAN make: the first text word
+     is an enhanced code only when it parses as one AND its class agrees
+     with the reply's first digit. `4.1.1` on a `550` is not an enhanced
+     status, it is a message that begins with a version number — and
+     believing it would tell a caller a permanent failure was temporary. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?def lifted scope=private pure [returns string] ($s::string)
+  [$string [$smtp:enhanced-status [$smtp:parse-reply [$bytes:from-string-utf8 $s]]]@code]]
+[$strings:join [?for [in $s ("550 User unknown\r\n", "550 4.1.1 mismatched class\r\n", "250 2.0.0 OK\r\n", "354 Start mail input\r\n", "550 5.1 short\r\n", "550 5.1.1.1 too long\r\n")]
+  [yield [$lifted $s]]] ","]
+#]]
+  [out-text [#
+',,2.0.0,,,'
+#]]
+ ]
+
+# ── The `submit` dialogue, replayed through `server-step` (§9.2) ──────
+# "no socket — including the second `EHLO` after `STARTTLS`, the `SIZE`
+# pre-check refusal, partial `RCPT` acceptance, and the verbatim enhanced
+# status on a `550 5.1.1`."
+
+ [case id=smtp-074-the-full-submit-dialogue level=core
+  [tags smtp dialogue starttls auth data integration]
+  [; §3.1's seven steps, driven end to end against the pure machine: the
+     greeting, EHLO, STARTTLS, the upgrade, the SECOND EHLO (which now
+     advertises AUTH because the transport is protected), AUTH PLAIN,
+     MAIL FROM with SIZE, two RCPT TO, DATA, the body, and QUIT. Each
+     feed is a separate `server-step`, which is also what pins that the
+     state carries the whole session across calls with no module-level
+     state anywhere (§7.1). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?def feed scope=private pure [returns element] ($st::element $s::string)
+  [$smtp:server-step $st [$bytes:from-string-utf8 $s]]]
+[?def codes scope=private pure [returns string] ($r::element)
+  [$strings:join [?for [in $x $r/reply] [yield [$string $x@code]]] ","]]
+[?let [= $pol [smtp-policy hostname="mx.test" tls=:required
+                 [credential authcid="tim" secret="tanstaaftanstaaf"]]]
+      [= $s0 [$smtp:server-init $pol {now: "Fri, 11 Sep 2026 12:00:00 +0000"}]]
+      [= $r1 [$feed $s0 "EHLO client.example\r\nSTARTTLS\r\n"]]
+      [= $s1 [$smtp:server-init $pol
+                {now: "Fri, 11 Sep 2026 12:00:00 +0000",
+                 tls: [tls version="TLS1.3" cipher="TLS_AES_128_GCM_SHA256"],
+                 peer: [peer address="203.0.113.7" port=51234]}]]
+      [= $r2 [$feed $s1 "EHLO client.example\r\n"]]
+      [= $caps [$smtp:parse-ehlo [$last $r2/reply]]]
+      [= $r3 [$feed $r2/state "AUTH PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\n"]]
+      [= $r4 [$feed $r3/state "MAIL FROM:<a@b.example> SIZE=64\r\nRCPT TO:<c@d.example>\r\nDATA\r\n"]]
+      [= $r5 [$feed $r4/state "Subject: hi\r\n\r\nhello\r\n.\r\n"]]
+      [= $r6 [$feed $r5/state "QUIT\r\n"]]
+  [probe [greeting-and-starttls [$codes $r1]]
+         [upgrade [$string $r1@action]]
+         [second-ehlo-auth [$count [?for [in $e $caps/ext] [where [= $e@name "AUTH"]] [yield $e]]]]
+         [auth [$codes $r3]]
+         [envelope [$codes $r4]]
+         [data [$codes $r5]]
+         [deliveries [$count [?for [in $n $r5/delivery] [yield $n]]]]
+         [quit [$codes $r6]]
+         [close [$string $r6@action]]]]
+#]]
+  [out-text [#
+[probe [greeting-and-starttls '220,250,220'] [upgrade upgrade-tls] [second-ehlo-auth 1] [auth '235'] [envelope '250,250,354'] [data '250'] [deliveries 1] [quit '221'] [close close]]
+#]]
+ ]
+
+ [case id=smtp-075-partial-rcpt-acceptance-with-a-verbatim-550-5-1-1 level=core
+  [tags smtp rcpt partial dialogue rfc3463]
+  [; §3.1 — "partial acceptance is a VALUE, not an exception … a transport
+     that raised on the first bad recipient would make 'send to 200
+     people, 1 of whom has left the company' undeliverable". The
+     `rcpt-handler` of §3.6 is the driver's, so the pure machine's job is
+     to accept every syntactically valid recipient and let the driver
+     refuse one — which is what the second `250` here is. What this case
+     pins is the CLIENT's reading of the refusal when the driver does
+     substitute it: `550 5.1.1` keeps its enhanced status and its text
+     VERBATIM through `parse-reply` + `enhanced-status`, because "no such
+     user" and "policy" are the same three digits. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nRCPT TO:<gone@d.test>\r\n"]]]
+      [= $refusal [$smtp:parse-reply [$bytes:from-string-utf8 "550 5.1.1 <gone@d.test>: Recipient address rejected: User unknown\r\n"]]]
+      [= $enh [$smtp:enhanced-status $refusal]]
+  [probe [rcpt-codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [accepted [$count [?for [in $n $r0/state/envelope/rcpt-to] [yield $n]]]]
+         [refusal-code [$string $refusal@code]]
+         [enhanced [$string $enh@code]]
+         [text [$string [$first $refusal/line]]]]]
+#]]
+  [out-text [#
+[probe [rcpt-codes '220,250,250,250,250'] [accepted 2] [refusal-code '550'] [enhanced 5.1.1] [text 5.1.1 <gone@d.test>: Recipient address rejected: User unknown]]
+#]]
+ ]
+
+# ── §5.4 path grammar (RFC 5321 §4.1.2, NOT RFC 5322) ────────────────
+# "This is a place where reusing `email:parse-address` would be wrong."
+
+ [case id=smtp-076-null-reverse-path-is-accepted level=core
+  [tags smtp path bounce rfc5321]
+  [; §5.4 — "a reverse-path may be empty (`<>`, the null sender of a
+     bounce, which MUST be accepted)". A server that refused `<>` would
+     refuse every delivery-status notification on the internet, which is
+     the one class of message it is least able to afford to lose. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<>\r\nRCPT TO:<c@d.test>\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [sender [$string $r0/state/envelope/mail-from]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,250,250'] [sender '']]
+#]]
+ ]
+
+ [case id=smtp-077-empty-forward-path-is-refused level=core
+  [tags smtp path rfc5321 attack]
+  [; §5.4 — "a forward-path may NOT [be empty]". `RCPT TO:<>` is not a
+     recipient; accepting it creates an envelope with a recipient nobody
+     can deliver to and a bounce nobody can address. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<>\r\n"]]]
+  [probe [code [$string [$last $r0/reply]@code]] [cxer [$string [$last $r0/reply]@cxer]]]]
+#]]
+  [out-text [#
+[probe [code '501'] [cxer cx-err:CXER5702]]
+#]]
+ ]
+
+ [case id=smtp-078-source-route-is-parsed-and-discarded level=core
+  [tags smtp path source-route rfc5321]
+  [; §5.4 — "the source route (`@a,@b:user@c`) is parsed and DISCARDED per
+     RFC 5321 §3.6.1 with the final hop kept". Honoring a source route is
+     how an open relay is built by accident: the route names the hops the
+     SENDER wants used, and a receiver that follows it forwards mail on
+     the sender's instruction. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<@relay1.test,@relay2.test:sender@origin.test>\r\nRCPT TO:<@hop.test:user@final.test>\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [sender [$string $r0/state/envelope/mail-from]]
+         [rcpt [$string $r0/state/envelope/rcpt-to]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,250,250'] [sender sender@origin.test] [rcpt user@final.test]]
+#]]
+ ]
+
+ [case id=smtp-079-postmaster-without-a-domain-is-accepted level=core
+  [tags smtp path postmaster rfc5321]
+  [; RFC 5321 §4.1.1.3 — `RCPT TO:<Postmaster>` with no domain is
+     REQUIRED to be accepted, and it is case-insensitive. It is the one
+     address every SMTP server on the internet must answer at, and a path
+     parser that demanded an `@` would fail exactly the deliverability
+     check that matters most. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<Postmaster>\r\nRCPT TO:<postmaster>\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [rcpts [$strings:join [?for [in $x $r0/state/envelope/rcpt-to] [yield [$string $x]]] ","]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,250,250,250'] [rcpts 'Postmaster,postmaster']]
+#]]
+ ]
+
+ [case id=smtp-080-smtputf8-envelope-address-when-advertised level=core
+  [tags smtp smtputf8 rfc6531 i18n]
+  [; §4.5 — "UTF-8 in the envelope address' local part and domain is
+     NORMAL, not exceptional", when SMTPUTF8 is in play. The address below
+     is RFC 6531 §3.3's own shape. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<u@b.test> SMTPUTF8\r\nRCPT TO:<用户@例子.测试>\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [rcpt [$string $r0/state/envelope/rcpt-to]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,250,250'] [rcpt 用户@例子.测试]]
+#]]
+ ]
+
+ [case id=smtp-081-utf8-address-refused-when-smtputf8-is-off level=core
+  [tags smtp smtputf8 rfc6531 refused]
+  [; §4.5 / R-SMTP-4 (a) — "a UTF-8 message toward a server with no
+     SMTPUTF8 is refused CXER5712 … The caller is told exactly which
+     address or header cannot cross, and decides." The server half of the
+     same rule: with `[smtputf8 false]` on the policy the extension is not
+     advertised, so a UTF-8 forward-path is `550 5.6.7` / CXER5712 rather
+     than an address stored in a form the rest of the system cannot use. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none [smtputf8 false]]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<用户@例子.测试>\r\n"]]]
+  [probe [code [$string [$last $r0/reply]@code]] [cxer [$string [$last $r0/reply]@cxer]]
+         [advertised [$count [?for [in $e [$smtp:parse-ehlo [$nth [?for [in $x $r0/reply] [yield $x]] 2]]/ext] [where [= $e@name "SMTPUTF8"]] [yield $e]]]]]]
+#]]
+  [out-text [#
+[probe [code '550'] [cxer cx-err:CXER5712] [advertised 0]]
+#]]
+ ]
+
+# ── §5.6 `Received:` is the server's ONE header ──────────────────────
+
+ [case id=smtp-082-received-header-shape level=core
+  [tags smtp received rfc5321 rfc3848 byte-pinned]
+  [; §5.6 — "the server core prepends exactly one `Received:` header per
+     RFC 5321 §4.4, and nothing else … `from` (the EHLO name and the
+     peer's literal address), `by` (the policy's hostname), `with`
+     (ESMTPS/ESMTPSA/ESMTP per RFC 3848), the TLS version and cipher, the
+     authenticated identity when there is one, `for` the single recipient
+     when there is exactly one, and `opts.now`". Byte-pinned, because a
+     `Received:` header is what a postmaster reads when delivery goes
+     wrong and a field that moved is a trace that cannot be followed.
+     `ESMTPSA` here: TLS AND authenticated (RFC 3848 §2). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:required
+                  [credential authcid="tim" secret="tanstaaftanstaaf"]]
+                {now: "Fri, 11 Sep 2026 12:00:00 +0000",
+                 tls: [tls version="TLS1.3" cipher="TLS_AES_128_GCM_SHA256"],
+                 peer: [peer address="203.0.113.7" port=51234]}]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO client.example\r\nAUTH PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\nMAIL FROM:<a@b.example>\r\nRCPT TO:<c@d.example>\r\nDATA\r\nSubject: hi\r\n\r\nhello\r\n.\r\n"]]]
+  [probe [received [$string $r0/delivery/received]]]]
+#]]
+  [out-text [#
+[probe [received 'Received: from client.example ([203.0.113.7])\r\n\tby mx.test with ESMTPSA (TLS1.3:TLS_AES_128_GCM_SHA256)\r\n\t(authenticated as tim)\r\n\tfor <c@d.example>; Fri, 11 Sep 2026 12:00:00 +0000\r\n']]
+#]]
+ ]
+
+ [case id=smtp-083-received-omits-for-when-there-is-more-than-one-recipient level=core
+  [tags smtp received privacy rfc5321]
+  [; §5.6 — "`for` the SINGLE recipient when there is exactly one". With
+     two recipients the `for` clause is omitted, and that is a privacy
+     property, not a formatting one: RFC 5321 §4.4 notes that listing
+     every recipient in `Received:` discloses the Bcc list to every
+     recipient. `ESMTP` here: no TLS, no auth. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]
+                {now: "Fri, 11 Sep 2026 12:00:00 +0000",
+                 peer: [peer address="203.0.113.7" port=51234]}]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO client.example\r\nMAIL FROM:<a@b.example>\r\nRCPT TO:<c@d.example>\r\nRCPT TO:<e@f.example>\r\nDATA\r\nhello\r\n.\r\n"]]]
+  [probe [received [$string $r0/delivery/received]]]]
+#]]
+  [out-text [#
+[probe [received 'Received: from client.example ([203.0.113.7])\r\n\tby mx.test with ESMTP;\r\n\tFri, 11 Sep 2026 12:00:00 +0000\r\n']]
+#]]
+ ]
+
+# ── §6.4 the module never modifies a message ─────────────────────────
+
+ [case id=smtp-084-no-modification-byte-equality level=core
+  [tags smtp no-modification dkim byte-pinned rfc6376]
+  [; §6.4, which is "load-bearing for the whole DKIM story": between the
+     caller's bytes and the wire the ONLY transformation is dot-stuffing,
+     and between the wire and the handler the only transformations are
+     dot-unstuffing and the single prepended `Received:`. This case
+     measures exactly that as an EQUALITY, in §9.2's own words — "emitted
+     octets vs received octets, differing by exactly ONE `Received:`
+     line": take a message with every shape a rewriter is tempted to touch
+     — a folded header, a header with unusual case, a duplicated header, a
+     trailing-whitespace line, a dot-led body line — dot-stuff it, feed
+     the stuffed octets through the server, and assert the delivered body
+     is byte-identical to that one `Received:` line followed by exactly
+     what went in. Concatenating the `[received]` child rather than
+     slicing the body is what makes the "exactly one, and nothing else"
+     half of the claim measurable: a second header, a reordered one or a
+     refolded one all break the equality. Any header reordering, whitespace folding,
+     re-encoding, line rewrapping, charset conversion, `Message-ID`
+     synthesis or `Date` synthesis breaks this equality, and each of them
+     breaks a DKIM signature. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $msg "subject: Lower Case\r\nX-Dup: one\r\nX-Dup: two\r\nX-Folded: a\r\n\tb\r\nX-Trail: v \r\n\r\n.leading dot\r\nplain\r\n"]
+      [= $stuffed [$smtp:dot-stuff [$bytes:from-string-utf8 $msg]]]
+      [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none] {now: "Fri, 11 Sep 2026 12:00:00 +0000"}]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO client.example\r\nMAIL FROM:<a@b.example>\r\nRCPT TO:<c@d.example>\r\nDATA\r\n"]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:concat ($stuffed, [$bytes:from-string-utf8 ".\r\n"])]]]
+  [probe [identical [= [$concat [$string $r1/delivery/received] $msg] [$bytes:to-string-utf8 $r1/delivery/body]]]
+         [received-children [$count [?for [in $n $r1/delivery/received] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [identical true] [received-children 1]]
+#]]
+ ]
+
+# ── §4.2 the DSN round trip ──────────────────────────────────────────
+
+ [case id=smtp-085-dsn-parameters-reach-the-envelope level=core
+  [tags smtp dsn rfc3461]
+  [; §4.2 — "`submit` writes RFC 3461 `NOTIFY=` / `ORCPT=` / `RET=` /
+     `ENVID=` from the envelope's `[param]` children, and that is the
+     whole of this module's DSN involvement on the sending side". The
+     receiving side keeps them on the envelope so #1414's queue can build
+     the notification: the client formats them (smtp-063) and the server
+     reads them back, which is the pair that makes the round trip a round
+     trip rather than two unrelated features. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $mail [$bytes:to-string-utf8 [$smtp:format-command "MAIL" "FROM:<a@b.example>" {params: ([param name="ENVID" value="QQ314159"], [param name="RET" value="HDRS"])}]]]
+      [= $rcpt [$bytes:to-string-utf8 [$smtp:format-command "RCPT" "TO:<c@d.example>" {params: ([param name="NOTIFY" value="FAILURE"], [param name="ORCPT" value="rfc822;c@d.example"])}]]]
+      [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 [$concat "EHLO client.example\r\n" $mail $rcpt]]]]
+      [= $env $r0/state/envelope]
+  [probe [mail-line $mail] [rcpt-line $rcpt]
+         [mail-params [$strings:join [?for [in $p $env/mail-from/param] [yield [$concat [$string $p@name] "=" [$string $p@value]]]] ","]]
+         [rcpt-params [$strings:join [?for [in $p $env/rcpt-to/param] [yield [$concat [$string $p@name] "=" [$string $p@value]]]] ","]]]]
+#]]
+  [out-text [#
+[probe [mail-line 'MAIL FROM:<a@b.example> RET=HDRS ENVID=QQ314159\r\n'] [rcpt-line 'RCPT TO:<c@d.example> NOTIFY=FAILURE ORCPT=rfc822;c@d.example\r\n'] [mail-params 'RET=HDRS,ENVID=QQ314159'] [rcpt-params 'NOTIFY=FAILURE,ORCPT=rfc822;c@d.example']]
+#]]
+ ]
+
+ [case id=smtp-086-the-dsn-comes-back-through-the-server-half level=core ring=2
+  [tags smtp dsn email rfc3464 integration]
+  [; §4.2's closing sentence: "§9 pins the round trip by feeding a
+     `submit`-generated `ORCPT`/`ENVID` pair through the server half into
+     `email:parse-dsn`". The bounce arrives hours later as an ORDINARY
+     inbound message with a null reverse-path (smtp-076's rule is what
+     lets it in at all); this module adds NO DSN parsing — the delivered
+     body goes straight to `email:parse-dsn-bytes` (email.md §3.8) and
+     `is-hard-bounce` is the predicate #1414's bounce handling folds over.
+     The `Original-Recipient` and `Final-Recipient` below are the ORCPT
+     smtp-085 wrote. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/email']
+[?lib 'cx-stdlib/bytes']
+[?let [= $body "From: MAILER-DAEMON@mx.example\r\nContent-Type: multipart/report; report-type=delivery-status; boundary=\"B\"\r\n\r\n--B\r\nContent-Type: text/plain\r\n\r\nYour message could not be delivered.\r\n--B\r\nContent-Type: message/delivery-status\r\n\r\nReporting-MTA: dns; mx.example\r\nOriginal-Envelope-Id: QQ314159\r\n\r\nOriginal-Recipient: rfc822;c@d.example\r\nFinal-Recipient: rfc822; c@d.example\r\nAction: failed\r\nStatus: 5.1.1\r\nDiagnostic-Code: smtp; 550 5.1.1 User unknown\r\n--B--\r\n"]
+      [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO bounce.example\r\nMAIL FROM:<>\r\nRCPT TO:<a@b.example>\r\nDATA\r\n"]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:concat ([$smtp:dot-stuff [$bytes:from-string-utf8 $body]], [$bytes:from-string-utf8 ".\r\n"])]]]
+      [= $dsn [$email:parse-dsn-bytes [$bytes:from-string-utf8 [$bytes:to-string-utf8 $r1/delivery/body]]]]
+  [probe [null-sender [$string $r1/state/envelope/mail-from]]
+         [recipients [$count [?for [in $n $dsn/recipients/recipient] [yield $n]]]]
+         [status [$string $dsn/recipients/recipient@status]]
+         [hard [$email:is-hard-bounce $dsn]]]]
+#]]
+  [out-text [#
+[probe [null-sender ''] [recipients 1] [status 5.1.1] [hard true]]
+#]]
+ ]
+
+# ── §10 capabilities ──────────────────────────────────────────────────
+
+ [case id=smtp-087-submit-without-net level=core ring=2
+  [tags smtp capability deny net]
+  [; §10 — "the capability is checked at the effect point and BEFORE pack
+     availability, so 'may I reach the network' never varies with which
+     packs a build includes". It is also checked before any parse: the URL
+     below is well-formed and the envelope is valid, so the ONLY thing
+     that can refuse here is the capability gate. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/email']
+[?lib 'cx-stdlib/bytes']
+[$smtp:submit "smtps://mx.example:465"
+  [envelope [mail-from "a@b.example"] [rcpt-to "c@d.example"]]
+  [$bytes:from-string-utf8 "Subject: hi\r\n\r\nhello\r\n"]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=smtp-088-serve-without-net level=core ring=2
+  [tags smtp capability deny net serve]
+  [; The server half of §10. `serve` binds a listener, so it is an effect
+     point and it refuses under the empty set exactly as `submit` does. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[$smtp:serve "tcp://127.0.0.1:0" [?fn ($d) [smtp-verdict disposition=:accept id="x"]] {block: false}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=smtp-089-every-pure-verb-under-an-empty-capability-set level=core grant=none
+  [tags smtp purity capability empty-grant]
+  [; §9.2's last bullet and §4's purity claim, MEASURED rather than
+     asserted: all eight verbs of §3.4 and §3.5 run to a real answer under
+     the EMPTY capability set. `grant=none` is the runner's empty-set pin
+     (PYE-3, #926) — there is no capability to deny because there is no
+     effect point to deny it at, which is the property §9.1's whole attack
+     corpus depends on. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $reply [$smtp:parse-reply [$bytes:from-string-utf8 "250-mx.test\r\n250 SIZE 100\r\n"]]]
+      [= $caps [$smtp:parse-ehlo $reply]]
+      [= $enh [$smtp:enhanced-status [$smtp:parse-reply [$bytes:from-string-utf8 "250 2.0.0 OK\r\n"]]]]
+      [= $cmd [$smtp:format-command "NOOP" ""]]
+      [= $st [$smtp:dot-stuff [$bytes:from-string-utf8 ".x\r\n"]]]
+      [= $un [$smtp:dot-unstuff $st]]
+      [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\n"]]]
+  [probe [parse-reply [$string $reply@code]]
+         [parse-ehlo [$string $caps@size]]
+         [enhanced-status [$string $enh@code]]
+         [format-command [$bytes:to-string-utf8 $cmd]]
+         [dot-stuff [$bytes:to-string-utf8 $st]]
+         [dot-unstuff [$bytes:to-string-utf8 $un]]
+         [server-init [$string [$first $s0/policy]@max-rcpt]]
+         [server-step [$string [$last $r0/reply]@code]]]]
+#]]
+  [out-text [#
+[probe [parse-reply '250'] [parse-ehlo '100'] [enhanced-status 2.0.0] [format-command 'NOOP\r\n'] [dot-stuff '..x\r\n'] [dot-unstuff '.x\r\n'] [server-init '100'] [server-step '250']]
+#]]
+ ]
+
+# ── §6.1 / §8 the CX caller's own faults (CXER5710) ──────────────────
+
+ [case id=smtp-090-a-bind-url-handed-to-submit grant='net' level=core ring=2
+  [tags smtp url scheme arg-invalid]
+  [; §6.1 / R-SMTP-5 (a) — "a `tcp://`/`tls://` URL handed to `submit` or
+     `connect` is CXER5710; an `smtp://`/`smtps://` URL handed to `serve`
+     or `listen` is the same". The refusal comes BEFORE the dial, which is
+     why this case runs with the full grant and still never touches a
+     socket: a client URL names a SERVICE and a bind URL names a SOCKET,
+     and the split is `http.md`'s, already made once. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?def code-of scope=private impure [returns string] ($url::string)
+  [?let [= $r [$smtp:submit $url [envelope [mail-from "a@b.example"] [rcpt-to "c@d.example"]]
+                [$bytes:from-string-utf8 "Subject: hi\r\n\r\nx\r\n"]]]
+    [?match $r [case [err] [$string $r@code]] [else "DIALED"]]]]
+[$strings:join [?for [in $u ("tcp://mx.example:25", "tls://mx.example:465", "http://mx.example", "mx.example:587")]
+  [yield [$code-of $u]]] ","]
+#]]
+  [out-text [#
+'cx-err:CXER5710,cx-err:CXER5710,cx-err:CXER5710,cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-091-submit-with-neither-an-envelope-nor-envelope-from grant='net' level=core ring=2
+  [tags smtp envelope arg-invalid bcc]
+  [; §2.4 — "`submit` requires an explicit `[envelope]` or an explicit
+     `opts.envelope-from` plus `opts.rcpt-to`; it refuses CXER5710 rather
+     than guessing. … A transport that 'helpfully' synthesizes the
+     envelope from the headers leaks `Bcc`." The message below HAS a `To:`
+     header, which is exactly what a guessing implementation would use —
+     and exactly what must not be used, since a `Bcc` recipient is in the
+     envelope and in no header at all. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$smtp:submit "smtps://mx.example:465" [envelope]
+              [$bytes:from-string-utf8 "To: c@d.example\r\nSubject: hi\r\n\r\nx\r\n"]]]
+  [?match $r [case [err] [$string $r@code]] [else "DIALED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-092-submit-with-no-ehlo-hostname grant='net' level=core ring=2
+  [tags smtp ehlo arg-invalid]
+  [; §3.1 step 3 — "`EHLO` with `opts.hostname` (default: the policy's
+     `hostname`; absent → CXER5710 — a client that sends `EHLO localhost`
+     to a real MTA is greylisted and CANNOT BE DEBUGGED)". Refusing to
+     invent a name is the whole point: the failure a default would cause
+     shows up days later as "some of our mail does not arrive". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$smtp:submit "smtps://mx.example:465"
+              [envelope [mail-from "a@b.example"] [rcpt-to "c@d.example"]]
+              [$bytes:from-string-utf8 "Subject: hi\r\n\r\nx\r\n"]]]
+  [?match $r [case [err] [$string $r@code]] [else "DIALED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-093-a-client-url-handed-to-listen grant='net' level=core ring=2
+  [tags smtp url scheme arg-invalid serve]
+  [; The other direction of R-SMTP-5 (a), and the reason it is worth a
+     case of its own: a deployment that wrote `smtp://0.0.0.0:25` on a
+     BIND meant "listen", and a module that accepted it would have to
+     decide whether the scheme implies STARTTLS-offered or implicit-TLS —
+     which is precisely the ambiguity the split removes. Refused before
+     the listener, so the full grant here never opens a socket. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:listen "smtp://0.0.0.0:25"]]
+  [?match $r [case [err] [$string $r@code]] [else "BOUND"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+# ── §8: the codes are DISTINGUISHABLE ────────────────────────────────
+
+ [case id=smtp-094-the-nine-offline-codes-are-nine-distinct-answers level=core
+  [tags smtp errors codes index]
+  [; §9.2 — "the claim in §8 is that the codes are DISTINGUISHABLE;
+     asserting that needs a case per code". The eight rows below are eight
+     DIFFERENT peer behaviors that an implementation folding §8 into
+     fewer codes would answer identically, gathered into one fold so the
+     distinctness is visible at a glance rather than spread over the file.
+     The remaining six codes (5700, 5704, 5705, 5707, 5708, 5714) need a
+     peer on a socket and ride vcx/tests/smtp_real_socket_test.v — see
+     this file's doc block. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?def stamp scope=private pure [returns string] ($pol::element $wire::string)
+  [?let [= $r [$smtp:server-step [$smtp:server-init $pol] [$bytes:from-string-utf8 $wire]]]
+    [$string [$last $r/reply]@cxer]]]
+[?let [= $open [smtp-policy hostname="mx.test" tls=:none]]
+      [= $tight [smtp-policy hostname="mx.test" tls=:none max-message-bytes=16]]
+      [= $strict [smtp-policy hostname="mx.test" tls=:required]]
+      [= $ascii [smtp-policy hostname="mx.test" tls=:none [smtputf8 false]]]
+  [probe [sequence [$stamp $open "MAIL FROM:<a@b.test>\r\n"]]
+         [syntax   [$stamp $open "EHLO a.test\r\nMAIL FROM:<a@b.test\r\n"]]
+         [line-end [$stamp $open "EHLO a.test\nNOOP\r\n"]]
+         [tls-req  [$stamp $strict "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\n"]]
+         [auth-un  [$stamp $strict "EHLO a.test\r\nAUTH PLAIN\r\n"]]
+         [size     [$stamp $tight "EHLO a.test\r\nMAIL FROM:<a@b.test> SIZE=999\r\n"]]
+         [utf8     [$stamp $ascii "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<用@例.测>\r\n"]]
+         [limit    [$stamp $open "EHLO a.test\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n\r\n"]]]]
+#]]
+  [out-text [#
+[probe [sequence cx-err:CXER5701] [syntax cx-err:CXER5702] [line-end cx-err:CXER5703] [tls-req cx-err:CXER5706] [auth-un cx-err:CXER5706] [size cx-err:CXER5711] [utf8 cx-err:CXER5712] [limit cx-err:CXER5713]]
+#]]
+ ]
+
+# ── §5.1 the ordering rule, and the commands legal everywhere ────────
+
+ [case id=smtp-095-ordering-is-checked-before-the-argument-is-parsed level=core
+  [tags smtp sequence state rfc5321 disclosure]
+  [; §5.1 — "the ordering is checked BEFORE the argument is parsed. That
+     ordering matters: a `MAIL FROM` with a malformed address before
+     `EHLO` is a STATE error, not a syntax error, and a server that parses
+     first tells an unauthenticated peer which of its addresses parse."
+     The address below is malformed; the answer is 503, not 501. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "MAIL FROM:<not a path\r\n"]]]
+  [probe [code [$string [$last $r0/reply]@code]] [cxer [$string [$last $r0/reply]@cxer]]]]
+#]]
+  [out-text [#
+[probe [code '503'] [cxer cx-err:CXER5701]]
+#]]
+ ]
+
+ [case id=smtp-096-rset-noop-and-quit-are-legal-in-every-state level=core
+  [tags smtp rset noop quit state rfc5321]
+  [; §5.1 — "`RSET` returns to `ehlo` from anywhere but `data`. `NOOP` and
+     `QUIT` are legal in every state." After a `RSET` mid-transaction the
+     envelope is EMPTY: a reset that kept the recipients would deliver the
+     next message to the previous message's list. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nNOOP\r\nRSET\r\n"]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 "DATA\r\n"]]]
+  [probe [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [phase [$string $r0/state@phase]]
+         [rcpts [$count [?for [in $n $r0/state/envelope/rcpt-to] [yield $n]]]]
+         [data-code [$string $r1/reply@code]]
+         [data-cxer [$string $r1/reply@cxer]]]]
+#]]
+  [out-text [#
+[probe [codes '220,250,250,250,250,250'] [phase mail] [rcpts 0] [data-code '503'] [data-cxer cx-err:CXER5701]]
+#]]
+ ]
+
+ [case id=smtp-097-data-with-no-recipient level=core
+  [tags smtp data sequence rfc5321]
+  [; RFC 5321 §4.1.1.4 — `DATA` with no accepted recipient is `503 5.5.1`.
+     A server that opened a body-reading state anyway would read an
+     unbounded body it has nowhere to deliver, which is the cheapest
+     denial of service in the protocol. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nDATA\r\n"]]]
+  [probe [code [$string [$last $r0/reply]@code]] [cxer [$string [$last $r0/reply]@cxer]]
+         [phase [$string $r0/state@phase]]]]
+#]]
+  [out-text [#
+[probe [code '503'] [cxer cx-err:CXER5701] [phase rcpt]]
+#]]
+ ]
+
+ [case id=smtp-098-a-second-message-on-one-connection level=core
+  [tags smtp state pipelining reuse rfc5321]
+  [; §5.1's `→ mail | quit` edge, and §3.6's note that `accept-iter`
+     yields "one per completed `DATA` (NOT per connection — a connection
+     can carry several messages)". Two full transactions on one state
+     chain, and the second envelope carries NO trace of the first. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<one@d.test>\r\nDATA\r\nfirst\r\n.\r\n"]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 "MAIL FROM:<a@b.test>\r\nRCPT TO:<two@d.test>\r\nDATA\r\nsecond\r\n.\r\n"]]]
+  [probe [first-body [$bytes:to-string-utf8 $r0/delivery/body]]
+         [first-rcpts [$strings:join [?for [in $x $r0/delivery/envelope/rcpt-to] [yield [$string $x]]] ","]]
+         [second-body [$bytes:to-string-utf8 $r1/delivery/body]]
+         [second-rcpts [$strings:join [?for [in $x $r1/delivery/envelope/rcpt-to] [yield [$string $x]]] ","]]]]
+#]]
+  [out-text [#
+[probe [first-body 'Received: from a.test\r\n\tby mx.test with ESMTP\r\n\tfor <one@d.test>\r\nfirst\r\n'] [first-rcpts one@d.test] [second-body 'Received: from a.test\r\n\tby mx.test with ESMTP\r\n\tfor <two@d.test>\r\nsecond\r\n'] [second-rcpts two@d.test]]
+#]]
+ ]
+
+ [case id=smtp-099-the-greeting-is-emitted-once level=core
+  [tags smtp greeting rfc5321]
+  [; §5.1's first state. `server-init` returns a state in the `greeting`
+     phase and the FIRST `server-step` — with any octets, including none —
+     emits the `220` banner and moves to `ehlo`. A second step does not
+     emit it again: a server that re-greeted would desynchronize every
+     client that counts replies (§4.3). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 ""]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 "NOOP\r\n"]]]
+  [probe [init-phase [$string $s0@phase]]
+         [greeting [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [greeting-text [$string $r0/reply/line]]
+         [after [$strings:join [?for [in $x $r1/reply] [yield [$string $x@code]]] ","]]]]
+#]]
+  [out-text [#
+[probe [init-phase greeting] [greeting '220'] [greeting-text mx.test ESMTP ready] [after '250']]
+#]]
+ ]
+
+ [case id=smtp-100-the-ehlo-reply-is-one-multiline-group level=core
+  [tags smtp ehlo rfc5321 byte-pinned]
+  [; RFC 5321 §4.1.1.1 / §4.2.1 — the EHLO answer is ONE multiline `250`
+     group: every line but the last uses `250-` and the last uses `250 `.
+     Byte-pinned through `[emit]`, the octets the driver writes, because
+     this is the one reply whose formatting every client on the internet
+     parses and a `250 ` in the middle of the group truncates the
+     capability list silently. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none max-message-bytes=1000]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO client.example\r\n"]]]
+  [probe [emit [$bytes:to-string-utf8 $r0/emit]]]]
+#]]
+  [out-text [#
+[probe [emit '220 mx.test ESMTP ready\r\n250-mx.test\r\n250-PIPELINING\r\n250-SIZE 1000\r\n250-8BITMIME\r\n250-SMTPUTF8\r\n250-CHUNKING\r\n250-DSN\r\n250 ENHANCEDSTATUSCODES\r\n']]
+#]]
+ ]
+
+ [case id=smtp-101-helo-yields-a-single-line-250 level=core
+  [tags smtp helo rfc821 byte-pinned]
+  [; §5.1 — "`HELO` (RFC 821) is accepted and yields NO extensions". One
+     line, no group, and therefore nothing an ancient client can
+     mis-parse. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "HELO client.example\r\n"]]]
+  [probe [emit [$bytes:to-string-utf8 $r0/emit]]]]
+#]]
+  [out-text [#
+[probe [emit '220 mx.test ESMTP ready\r\n250 mx.test\r\n']]
+#]]
+ ]
+
+ [case id=smtp-102-the-state-machine-never-reads-a-clock level=core
+  [tags smtp purity clock determinism]
+  [; §4 — "no verb reads the clock. Where a policy is time-dependent … 
+     `now` is an `opts` key". The strongest form of that claim a fixture
+     can make: the SAME state fed the SAME octets twice, in one program,
+     yields byte-identical `[emit]` octets — and the delivery's
+     `Received:` carries the `opts.now` it was HANDED and not a
+     timestamp. A machine that read a clock would differ in the
+     `Received:` line between the two folds. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?def run scope=private pure [returns element] ($now::string)
+  [?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none] {now: $now}]]
+    [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\nx\r\n.\r\n"]]]]
+[?let [= $a [$run "Mon, 01 Jan 2001 00:00:00 +0000"]]
+      [= $b [$run "Mon, 01 Jan 2001 00:00:00 +0000"]]
+      [= $c [$run "Tue, 02 Feb 2002 02:02:02 +0000"]]
+  [probe [identical [= [$bytes:to-string-utf8 $a/emit] [$bytes:to-string-utf8 $b/emit]]]
+         [a-received [$string $a/delivery/received]]
+         [c-received [$string $c/delivery/received]]]]
+#]]
+  [out-text [#
+[probe [identical true] [a-received 'Received: from a.test\r\n\tby mx.test with ESMTP\r\n\tfor <c@d.test>; Mon, 01 Jan 2001 00:00:00 +0000\r\n'] [c-received 'Received: from a.test\r\n\tby mx.test with ESMTP\r\n\tfor <c@d.test>; Tue, 02 Feb 2002 02:02:02 +0000\r\n']]
+#]]
+ ]
+
+# ══════════════════════════════════════════════════════════════════════
+# DOC-BACKING — one small case per verb, quoted VERBATIM by stdlib/smtp.cx
+# ══════════════════════════════════════════════════════════════════════
+# scripts/gen_guide/stdlib_docs_check.cx requires every [fn-doc]/[example]'s
+# code block AND its expected output to appear verbatim here, so a
+# documented example is transitively an example that runs green. Eleven of
+# the twenty verbs are illustrated above by a case that is already small
+# enough to quote; these are the rest. Each one is a real refusal or a real
+# answer — never a scaffold — because an example that shows nothing
+# happening documents nothing.
+
+ [case id=smtp-103-parse-reply-a-multiline-group level=core
+  [tags smtp parse-reply doc rfc5321]
+  [; RFC 5321 §4.2.1's multiline group, read into one value: the code once,
+     the text of each line in order and verbatim. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$smtp:parse-reply [$bytes:from-string-utf8 "250-mx.example\r\n250 OK queued as ABC\r\n"]]]
+  [probe [code [$string $r@code]] [lines [$strings:join [?for [in $l $r/line] [yield [$string $l]]] ","]]]]
+#]]
+  [out-text [#
+[probe [code '250'] [lines 'mx.example,OK queued as ABC']]
+#]]
+ ]
+
+ [case id=smtp-104-parse-ehlo-reads-a-capability-list level=core
+  [tags smtp parse-ehlo doc rfc5321]
+  [; An ESMTP keyword is case-insensitive (RFC 5321 §2.4) and is folded up;
+     its PARAMETERS are not and are carried verbatim. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $caps [$smtp:parse-ehlo [$smtp:parse-reply [$bytes:from-string-utf8 "250-mx.example\r\n250-size 1000\r\n250 STARTTLS\r\n"]]]]
+  [probe [size [$string $caps@size]] [exts [$strings:join [?for [in $e $caps/ext] [yield [$string $e@name]]] ","]]]]
+#]]
+  [out-text [#
+[probe [size '1000'] [exts 'SIZE,STARTTLS']]
+#]]
+ ]
+
+ [case id=smtp-105-server-init-resolves-the-policy level=core
+  [tags smtp server-init doc policy]
+  [; `server-init` resolves the policy and renders it back onto the state,
+     so the bound that refuses a peer is readable off the value rather than
+     hiding in the implementation. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none]]]
+  [probe [phase [$string $st@phase]] [max-rcpt [$string [$first $st/policy]@max-rcpt]]]]
+#]]
+  [out-text [#
+[probe [phase greeting] [max-rcpt '100']]
+#]]
+ ]
+
+ [case id=smtp-106-server-step-folds-octets level=core
+  [tags smtp server-step doc]
+  [; One fold: the greeting and the EHLO answer, the new state, and the
+     octets the driver writes. No socket, no capability, no clock. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none pipelining=false smtputf8=false chunking=false dsn=false]]]
+      [= $r [$smtp:server-step $st [$bytes:from-string-utf8 "HELO client.example\r\n"]]]
+  [probe [action [$string $r@action]] [emit [$bytes:to-string-utf8 $r/emit]]]]
+#]]
+  [out-text [#
+[probe [action continue] [emit '220 mx.test ESMTP ready\r\n250 mx.test\r\n']]
+#]]
+ ]
+
+ [case id=smtp-107-capabilities-is-pure level=core grant=none
+  [tags smtp capabilities doc purity]
+  [; §3.2 — `capabilities` is PURE: the `[smtp-caps]` was read at EHLO time
+     and lives on the session value, so a caller branching on PIPELINING
+     does not touch the socket to ask. Handed something that is not a
+     session it refuses CXER5710 — the CX caller's fault, not a peer's —
+     and it does so under the EMPTY capability set, which is what "pure"
+     means here. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:capabilities [not-a-session]]]
+  [?match $r [case [err] [$string $r@code]] [else "READ"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-108-connect-refuses-a-bind-url grant='net' level=core ring=2
+  [tags smtp connect doc url]
+  [; R-SMTP-5 (a) — a client URL names a SERVICE (`smtp://`, `smtps://`)
+     and a bind URL names a SOCKET (`tcp://`, `tls://`). Refused before the
+     dial, so this runs under the full grant and still opens nothing. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:connect "tcp://mx.example:25"]]
+  [?match $r [case [err] [$string $r@code]] [else "CONNECTED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-109-send-needs-an-open-session grant='net' level=core ring=2
+  [tags smtp send doc session]
+  [; `send` takes the `[smtp-session …]` `connect` returned. A session
+     value that names no live connection is the CX caller's fault
+     (CXER5710), never a peer's: there is no peer. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$smtp:send [smtp-session handle="0"] [envelope [mail-from "a@b.example"] [rcpt-to "c@d.example"]] [$bytes:from-string-utf8 "x"]]]
+  [?match $r [case [err] [$string $r@code]] [else "SENT"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-110-reset-needs-an-open-session grant='net' level=core ring=2
+  [tags smtp reset doc session]
+  [; `reset` issues the RSET `send` puts between messages on a reused
+     session (§3.2). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:reset [smtp-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "RESET"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-111-quit-needs-an-open-session grant='net' level=core ring=2
+  [tags smtp quit doc session]
+  [; `quit` sends QUIT and closes. Sending it matters: a client that drops
+     the TCP connection instead has the server count it against the
+     sender's reputation (§3.1 step 7). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:quit [smtp-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "CLOSED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-112-accept-iter-needs-a-bound-server grant='net' level=core ring=2
+  [tags smtp accept-iter doc serve]
+  [; `accept-iter` yields one `[smtp-exchange]` per completed DATA — NOT
+     per connection, because a connection can carry several messages
+     (§3.6). It takes the `[smtp-server …]` `listen` returned. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:accept-iter [smtp-server handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "ITERATOR"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-113-exchange-delivery-needs-an-exchange grant='net' level=core ring=2
+  [tags smtp exchange-delivery doc serve]
+  [; `exchange-delivery` reads the `[delivery]` off one exchange — the
+     same value `serve` hands its handler. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:exchange-delivery [smtp-exchange handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "READ"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-114-respond-answers-one-exchange-once grant='net' level=core ring=2
+  [tags smtp respond doc serve]
+  [; `respond` writes the verdict and marks the exchange answered; a SECOND
+     respond on one exchange is CXER5710, because two answers to one
+     message is a desynchronized pipeline and it is the CALLER's fault. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:respond [smtp-exchange handle="0"] [smtp-verdict disposition=:accept id="q1"]]]
+  [?match $r [case [err] [$string $r@code]] [else "ANSWERED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-115-stop-drains-a-server grant='net' level=core ring=2
+  [tags smtp stop doc serve]
+  [; `stop` drains: existing sessions finish their current transaction, new
+     connections are answered `421 4.3.2 Service shutting down` and closed
+     — the correct SMTP shutdown, which tells the sender to retry elsewhere
+     rather than dropping the TCP connection and looking like a network
+     fault. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:stop [smtp-server handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "STOPPED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-116-submit-refuses-a-bind-url grant='net' level=core ring=2
+  [tags smtp submit doc url]
+  [; The `submit` twin of smtp-108, and the fn-doc's example: the whole
+     dialogue is one call, and the first thing it does with a URL is
+     decide whether it is a client URL at all. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$smtp:submit "tcp://mx.example:25" [envelope [mail-from "a@b.example"] [rcpt-to "c@d.example"]] [$bytes:from-string-utf8 "Subject: hi\r\n\r\nhello\r\n"]]]
+  [?match $r [case [err] [$string $r@code]] [else "SUBMITTED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-117-serve-refuses-a-client-url grant='net' level=core ring=2
+  [tags smtp serve doc url]
+  [; And the `serve` twin: a bind names a socket. `tcp://0.0.0.0:25` for
+     the MX port, `tls://0.0.0.0:465` for implicit-TLS submission. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:serve "smtp://0.0.0.0:25" [?fn ($d) [smtp-verdict disposition=:accept id="x"]] {block: false}]]
+  [?match $r [case [err] [$string $r@code]] [else "SERVING"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-118-listen-refuses-a-client-url grant='net' level=core ring=2
+  [tags smtp listen doc url]
+  [; `listen` is `serve`'s low-level half and takes the same bind URLs. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?let [= $r [$smtp:listen "smtps://0.0.0.0:465"]]
+  [?match $r [case [err] [$string $r@code]] [else "BOUND"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5710'
+#]]
+ ]
+
+ [case id=smtp-119-a-policy-with-no-credential-authenticates-nobody level=core
+  [tags smtp auth credential fail-closed]
+  [; RULED: 1085-c-3 — "a policy declaring no [credential] authenticates
+     nobody: AUTH is not advertised and is answered 535 5.7.8 if
+     attempted". The connection below IS protected, so nothing else is
+     refusing: what is measured is that an operator who has not configured
+     a credential gets a server that cannot accept mail as authenticated,
+     rather than one that looks like it can. The advertisement and the
+     refusal are pinned together because either alone is a half-defense —
+     an unadvertised AUTH that still succeeds is the worse of the two.
+     The caps are read off the 250 EHLO GROUP and not off `[$last]`,
+     which is the 535: parsing the refusal would have found no `[ext]`
+     whatever the server advertised, and a probe that cannot fail is not
+     a measurement. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:required]
+                {tls: [tls version="TLS1.3" cipher="TLS_AES_128_GCM_SHA256"]}]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nAUTH PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\n"]]]
+      [= $caps [$smtp:parse-ehlo [$first [?for [in $x $r0/reply] [where [= [$string $x@code] "250"]] [yield $x]]]]]
+  [probe [auth-advertised [$count [?for [in $e $caps/ext] [where [= $e@name "AUTH"]] [yield $e]]]]
+         [codes [$strings:join [?for [in $x $r0/reply] [yield [$string $x@code]]] ","]]
+         [cxer [$string [$last $r0/reply]@cxer]]]]
+#]]
+  [out-text [#
+[probe [auth-advertised 0] [codes '220,250,535'] [cxer cx-err:CXER5708]]
+#]]
+ ]
+
+ [case id=smtp-120-parse-reply-reads-one-multiline-group level=core
+  [tags smtp parse-reply multiline doc-backed]
+  [; §3.4 — `parse-reply` reads ONE complete reply out of exactly the
+     octets given: a `250-…`/`250 …` group is one value, not two. This is
+     the fn-doc example of `parse-reply`, and guide-check requires it to be
+     backed by a case that runs. The lines are JOINED rather than yielded
+     as a sequence because a `[probe]` child holding several scalars
+     renders them side by side, and a pin that depends on that rendering
+     rule drifts when the rule is clarified (the convention sasl.cxd set). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$smtp:parse-reply [$bytes:from-string-utf8 "250-mx.example\r\n250 OK queued as ABC\r\n"]]]
+  [probe [code [$string $r@code]] [lines [$strings:join [?for [in $l $r/line] [yield [$string $l]]] "|"]]]]
+#]]
+  [out-text [#
+[probe [code '250'] [lines mx.example|OK queued as ABC]]
+#]]
+ ]
+
+ [case id=smtp-121-parse-ehlo-lowercase-keyword-and-size level=core
+  [tags smtp parse-ehlo capabilities case-insensitive doc-backed]
+  [; §4.1 — the EHLO keyword is case-INSENSITIVE (RFC 5321 §2.4), so
+     `250-size 1000` is the SIZE extension and a parser that matched
+     `SIZE` literally would silently lose the one bound that stops a
+     client streaming 40 MB into a 552. This is the fn-doc example of
+     `parse-ehlo`, backed here so guide-check's substring match has a case
+     that actually runs. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $caps [$smtp:parse-ehlo [$smtp:parse-reply [$bytes:from-string-utf8 "250-mx.example\r\n250-size 1000\r\n250 STARTTLS\r\n"]]]]
+  [probe [size [$string $caps@size]] [exts [$strings:join [?for [in $e $caps/ext] [yield [$string $e@name]]] ","]]]]
+#]]
+  [out-text [#
+[probe [size '1000'] [exts 'SIZE,STARTTLS']]
+#]]
+ ]
+
+ [case id=smtp-122-helo-gets-mail-delivered-with-no-extension level=core
+  [tags smtp helo rfc821 server-step doc-backed]
+  [; §5.1 — "HELO (RFC 821) is accepted and yields NO extensions: an
+     ancient client still gets its mail delivered, with no extension it did
+     not ask for." The single `250 mx.test` is the whole of that sentence
+     in octets: not a group, not a SIZE line, not a STARTTLS offer. This is
+     the fn-doc example of `server-step`. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none pipelining=false smtputf8=false chunking=false dsn=false]]]
+      [= $r [$smtp:server-step $st [$bytes:from-string-utf8 "HELO client.example\r\n"]]]
+  [probe [action [$string $r@action]] [emit [$bytes:to-string-utf8 [$first $r/emit]]]]]
+#]]
+  [out-text [#
+[probe [action continue] [emit '220 mx.test ESMTP ready\r\n250 mx.test\r\n']]
+#]]
+ ]
+
+ [case id=smtp-123-the-delivery-carries-the-parsed-message-and-the-raw-octets level=core ring=2
+  [tags smtp delivery email-parse no-modification dkim rfc5322]
+  [; RULED 1085-d, and the pair of promises that made it necessary. Sec 2.3
+     says the handler is handed `email:parse`'s element -- ONE message shape,
+     parsed once by the server core so no handler parses it again -- and
+     Sec 6.4 says the delivered octets differ from the sender's by exactly
+     the one prepended `Received:` line, which is a claim about BYTES and
+     which a relay (#1414) and a DKIM verifier (#1415) both depend on. An
+     implementation carrying only `[body]` fails the first; one carrying
+     only `[message]` fails the second. So this case reads both off a single
+     delivery: the `[message]` child is `email`'s own shape, read here
+     through the `headers` axis the parse built; its FIRST header is the hop
+     this server wrote, which is what proves the parse ran over the DELIVERED
+     octets and not over the sender's; it agrees header for header with an
+     INDEPENDENT `email:parse` of the `[body]` child, which is the whole of
+     the "same element, parsed once" claim; and the body child is still
+     byte-identical to the `[received]` line followed by exactly what
+     arrived. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/email']
+[?lib 'cx-stdlib/bytes']
+[?let [= $msg "Subject: Both children\r\nFrom: Sender <a@b.example>\r\nX-Mark: keep\r\n\r\nthe octets\r\n"]
+      [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none] {now: "Fri, 11 Sep 2026 12:00:00 +0000"}]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO client.example\r\nMAIL FROM:<a@b.example>\r\nRCPT TO:<c@d.example>\r\nDATA\r\n"]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 [$concat $msg ".\r\n"]]]]
+      [= $reparsed [$email:parse [$bytes:from-string-utf8 [$bytes:to-string-utf8 $r1/delivery/body]]]]
+  [probe [messages [$count [?for [in $n $r1/delivery/message] [yield $n]]]]
+         [subject [$string $r1/delivery/message/headers/subject]]
+         [from [$string $r1/delivery/message/headers/from]]
+         [mark [$string $r1/delivery/message/headers/x-mark]]
+         [hop [$string $r1/delivery/message/headers/received]]
+         [agrees [= [$concat [$string $r1/delivery/message/headers/subject] "|" [$string $r1/delivery/message/headers/from] "|" [$string $r1/delivery/message/headers/received]] [$concat [$email:subject $reparsed] "|" [$email:header $reparsed "From"] "|" [$email:header $reparsed "Received"]]]]
+         [octets-identical [= [$concat [$string $r1/delivery/received] $msg] [$bytes:to-string-utf8 $r1/delivery/body]]]]]
+#]]
+  [out-text [#
+[probe [messages 1] [subject Both children] [from Sender <a@b.example>] [mark keep] [hop 'from client.example by mx.test with ESMTP for <c@d.example>; Fri, 11 Sep 2026 12:00:00 +0000'] [agrees true] [octets-identical true]]
+#]]
+ ]
+
+ [case id=smtp-124-the-test-server-records-what-it-accepts level=core gate=enforced grant='net=127.0.0.1'
+  [tags smtp test-server loopback 7]
+  [doc [#
+smtp.md §3.8 (cx-platform-mail#7): the in-process test server accepts every message on loopback
+and records its [delivery …]; a scenario asserts the mail it sent.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/smtp' as=smtp]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $t [$smtp:test-server]]
+      [= $r [$smtp:submit [$string $t@url] [envelope [mail-from "jobs@etl.test"] [rcpt-to "ops@etl.test"]]
+               [$bytes:from-string-utf8 "From: jobs@etl.test\r\nTo: ops@etl.test\r\nSubject: job done\r\n\r\nall 3 pipelines landed\r\n"]
+               {} {hostname: "client.test", policy: [smtp-policy tls=:none]}]]
+      [= $ms [?to-sequence [?for [in $m [$smtp:test-server-messages $t]] [yield $m]]]]
+      [= $_s [$smtp:test-server-stop $t]]
+  [probe [accepted [$string $r@accepted]] [messages [$count $ms]]
+         [from [$string [$first [$cx:select [$first $ms] "//mail-from"]]]]
+         [subject [$string [$first [$cx:select [$first $ms] "//subject"]]]]]]
+#]]
+  [out-text [#
+[probe [accepted 'true'] [messages 1] [from jobs@etl.test] [subject job done]]
+#]]
+ ]
+
+ [case id=smtp-125-a-mail-sink-mails-each-event-once-and-records-it level=core gate=enforced grant='net=127.0.0.1'
+  [tags smtp sink fabric events 7]
+  [doc [#
+smtp.md §3.9 (cx-platform-mail#7): a [mail-sink …] row drains its stream as a consumer group —
+each matching event mailed once, recorded as [mail-sent …] on the sink's record stream and acked;
+a second pump finds nothing new. pattern= narrows the events mailed.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/smtp' as=smtp]
+[?let [= $t [$smtp:test-server]]
+      [= $j [$journal:open "mem://t" "acme"]]
+      [= $f [$fabric:open $j]]
+      [= $p1 [$fabric:publish $f "jobs" [job-finished name="nightly" landed=3] {actor: "job:nightly" authority: "cap:etl"}]]
+      [= $p2 [$fabric:publish $f "jobs" [job-progress name="nightly"] {actor: "job:nightly" authority: "cap:etl"}]]
+      [= $p3 [$fabric:publish $f "jobs" [job-failed name="hourly"] {actor: "job:hourly" authority: "cap:etl"}]]
+      [= $all [mail-sink name="ops" stream="jobs" from="etl@etl.test" to="ops@etl.test" subject="[etl]" url=[$string $t@url]]]
+      [= $failed [mail-sink name="alarms" stream="jobs" pattern="job-failed" from="etl@etl.test" to="oncall@etl.test" subject="[alarm]" url=[$string $t@url]]]
+      [= $o {submit: {hostname: "client.test", policy: [smtp-policy tls=:none]}}]
+      [= $r1 [$smtp:pump-sink $f $all $o]]
+      [= $r2 [$smtp:pump-sink $f $all $o]]
+      [= $r3 [$smtp:pump-sink $f $failed $o]]
+      [= $ms [?to-sequence [?for [in $m [$smtp:test-server-messages $t]] [yield $m]]]]
+      [= $recs [?receive from=[$fabric:observe $f "mail-sink.ops" [?fn ($m) true] {}] max=99 deadline=0]]
+      [= $_s [$smtp:test-server-stop $t]]
+  [probe [first-pump [?splice $r1]] [second-pump [$count $r2]] [alarms [?splice $r3]]
+         [recorded [$count $recs]]
+         [subjects [?splice [?to-sequence [?for [in $m $ms] [yield [$string [$first [$cx:select $m "//subject"]]]]]]]]]]
+#]]
+  [out-text [#
+[probe [first-pump [mail-sent sink=ops stream=jobs seq=1 to='ops@etl.test'] [mail-sent sink=ops stream=jobs seq=2 to='ops@etl.test'] [mail-sent sink=ops stream=jobs seq=3 to='ops@etl.test']] [second-pump 0] [alarms [mail-sent sink=alarms stream=jobs seq=3 to='oncall@etl.test']] [recorded 3] [subjects '[etl] — job-finished (jobs #1)' '[etl] — job-progress (jobs #2)' '[etl] — job-failed (jobs #3)' '[alarm] — job-failed (jobs #3)']]
+#]]
+ ]
+
+ [case id=smtp-126-a-failed-mail-is-not-acked-and-goes-out-on-the-next-pump level=core gate=enforced grant='net=127.0.0.1'
+  [tags smtp sink at-least-once 7]
+  [doc [#
+smtp.md §3.9: a submission that fails answers [mail-failed …] and is NOT acked, so the next pump
+— the gateway back — mails it; nothing is lost and nothing is mailed twice.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/smtp' as=smtp]
+[?let [= $t [$smtp:test-server]]
+      [= $j [$journal:open "mem://t" "acme"]]
+      [= $f [$fabric:open $j]]
+      [= $p1 [$fabric:publish $f "jobs" [job-failed name="hourly"] {actor: "job:hourly" authority: "cap:etl"}]]
+      [= $down [mail-sink name="ops" stream="jobs" from="etl@etl.test" to="ops@etl.test" subject="[etl]" url="smtp://127.0.0.1:1"]]
+      [= $up [mail-sink name="ops" stream="jobs" from="etl@etl.test" to="ops@etl.test" subject="[etl]" url=[$string $t@url]]]
+      [= $o {submit: {hostname: "client.test", policy: [smtp-policy tls=:none]}}]
+      [= $r1 [$smtp:pump-sink $f $down $o]]
+      [= $r2 [$smtp:pump-sink $f $up $o]]
+      [= $r3 [$smtp:pump-sink $f $up $o]]
+      [= $_s [$smtp:test-server-stop $t]]
+  [probe [down [$name [$first $r1]] [$string [$first $r1]@seq]] [back [$name [$first $r2]] [$string [$first $r2]@seq]] [after [$count $r3]]]]
+#]]
+  [out-text [#
+[probe [down 'mail-failed' '1'] [back 'mail-sent' '1'] [after 0]]
+#]]
+ ]
+
+ [case id=smtp-127-a-mail-sink-addresses-each-message-from-its-event level=core gate=enforced grant='net=127.0.0.1'
+  [tags smtp sink fabric events recipient 10]
+  [doc [#
+smtp.md §3.9 (cx-platform-mail#10): a row's to="@ATTR" reads each message's recipient from the
+event it renders — the reminder that names the hire's manager reaches the manager — and an event
+that names none is recorded [mail-skipped … reason=:no-recipient] and acked, never mailed to a guess.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/smtp' as=smtp]
+[?let [= $t [$smtp:test-server]]
+      [= $j [$journal:open "mem://t" "acme"]]
+      [= $f [$fabric:open $j]]
+      [= $p1 [$fabric:publish $f "onboarding/reminders" [reminder hire="E-1001" manager="mike@acme.test"] {actor: "job:nightly" authority: "cap:hr"}]]
+      [= $p2 [$fabric:publish $f "onboarding/reminders" [reminder hire="E-1005" manager="mara@acme.test"] {actor: "job:nightly" authority: "cap:hr"}]]
+      [= $p3 [$fabric:publish $f "onboarding/reminders" [reminder hire="E-1009"] {actor: "job:nightly" authority: "cap:hr"}]]
+      [= $sink [mail-sink name="reminders" stream="onboarding/reminders" from="onboarding@acme.test" to="@manager" subject="[onboarding]" url=[$string $t@url]]]
+      [= $o {submit: {hostname: "client.test", policy: [smtp-policy tls=:none]}}]
+      [= $r1 [$smtp:pump-sink $f $sink $o]]
+      [= $r2 [$smtp:pump-sink $f $sink $o]]
+      [= $ms [?to-sequence [?for [in $m [$smtp:test-server-messages $t]] [yield $m]]]]
+      [= $_s [$smtp:test-server-stop $t]]
+  [probe [first-pump [?splice $r1]] [second-pump [$count $r2]]
+         [rcpt [?splice [?to-sequence [?for [in $m $ms] [yield [$string [$first [$cx:select $m "//rcpt-to"]]]]]]]]]]
+#]]
+  [out-text [#
+[probe [first-pump [mail-sent sink=reminders stream='onboarding/reminders' seq=1 to='mike@acme.test'] [mail-sent sink=reminders stream='onboarding/reminders' seq=2 to='mara@acme.test'] [mail-skipped sink=reminders stream='onboarding/reminders' seq=3 reason=:no-recipient to='@manager']] [second-pump 0] [rcpt 'mike@acme.test' 'mara@acme.test']]
+#]]
+ ]
+
+ [case id=smtp-128-a-refused-data-transaction-is-read-through-its-terminator level=core
+  [tags smtp bounds data smuggling]
+  [; cx-platform-mail#11, §5.2: a bound that refuses a DATA transaction
+     answers ONCE, and the rest of the message the sender is still
+     streaming is read through its CRLF.CRLF and dropped. It is never read
+     as commands, even when it arrives in a later step: here the message's
+     second half carries a line that would be a command ("RSET") and the
+     terminator, and a NOOP after the terminator is the next command. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none max-headers=1]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\nDATA\r\n"]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 "A: 1\r\nB: 2\r\n"]]]
+      [= $r2 [$smtp:server-step $r1/state [$bytes:from-string-utf8 "\r\nRSET\r\nbody\r\n.\r\nNOOP\r\n"]]]
+  [probe [first [$count [?for [in $n $r1/reply] [yield $n]]] [$string $r1/reply@code]]
+         [then [$count [?for [in $n $r2/reply] [yield $n]]] [$string $r2/reply@code]]
+         [deliveries [$count [?for [in $n $r2/delivery] [yield $n]]]]]]
+#]]
+  [out-text [#
+[probe [first 1 '552'] [then 1 '250'] [deliveries 0]]
+#]]
+ ]
+
+ [case id=smtp-129-a-refused-bdat-chunk-is-read-and-dropped level=core
+  [tags smtp bdat chunking bounds smuggling rfc3030]
+  [; cx-platform-mail#11, §4.4 and §5.2: a BDAT whose chunk would pass
+     max-message-bytes is refused 552 / CXER5711 before a byte of it is
+     kept, and its n octets, which still follow on the stream (RFC 3030
+     §2), are read and dropped, never parsed as commands. The chunk here
+     is "QUIT\r\nRSET\r\n" (12 octets); a NOOP after it is the next
+     command. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/smtp']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s0 [$smtp:server-init [smtp-policy hostname="mx.test" tls=:none max-message-bytes=8]]]
+      [= $r0 [$smtp:server-step $s0 [$bytes:from-string-utf8 "EHLO a.test\r\nMAIL FROM:<a@b.test>\r\nRCPT TO:<c@d.test>\r\n"]]]
+      [= $r1 [$smtp:server-step $r0/state [$bytes:from-string-utf8 "BDAT 12 LAST\r\nQUIT\r\nRSET\r\nNOOP\r\n"]]]
+  [probe [replies [$count [?for [in $n $r1/reply] [yield $n]]]]
+         [codes [?for [in $n $r1/reply] [yield [$string $n@code]]]]
+         [cxer [$string [$first $r1/reply]@cxer]]
+         [action [$string $r1@action]]]]
+#]]
+  [out-text [#
+[probe [replies 2] [codes '552' '250'] [cxer cx-err:CXER5711] [action continue]]
+#]]
+ ]
+]

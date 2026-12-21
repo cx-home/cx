@@ -49,7 +49,7 @@ export PATH := $(CURDIR)/third_party/v:$(PATH)
 # HARDEN-1 (owner 2026-10-13, cx-private#1928): the WHOLE set is off, not only
 # fortify. The wrapper also added -fzero-call-used-regs=used-gpr,
 # -fstrict-flex-arrays=1 and stack-clash protection to every compile, so the
-# loop's binary on dev2 was a different (slower) binary than the ep-2 pin and
+# loop's binary on box-2 was a different (slower) binary than the ep-2 pin and
 # the Linux release, and the 10 % bars judged two binaries against one bar.
 # The soundness instruments are the oracle gate and the sanitizer builds.
 ifneq ($(origin NIX_HARDENING_ENABLE),undefined)
@@ -589,21 +589,122 @@ v-pin-fresh:
 	  $(TOOL_CX) --allow-all $(CURDIR)/scripts/tree_lock.cx v-pin third_party/v/v $(TOOL_CX) --allow-all $(CURDIR)/scripts/v_pin_fresh.cx $(CURDIR)/third_party/v; \
 	else echo "v-pin-fresh: no cx to run it with (TOOL_CX=$(TOOL_CX)); skipped — deps-sync needs one too"; fi
 
+# check-v-pin-fresh (https://github.com/cx-home/cx-private/issues/2175): the guard above decides
+# by content — a stamp beside the binary (vstamp: the hash of the compiler sources it was built
+# from + the hash of the binary) — not by file times, which a door made by copying defeated
+# (cx-home/v#120). The self-test drives scripts/v_pin_fresh.cx over fake V trees under a temp
+# dir (a `v` that is a shell script; no real compiler is built) on the same TOOL_CX the build uses.
+.PHONY: check-v-pin-fresh
+check-v-pin-fresh:
+	@$(TOOL_CX) --allow-all $(CURDIR)/scripts/v_pin_fresh_selftest.cx $(CURDIR)/scripts/v_pin_fresh.cx
+
 # CX_STAMP_ROOT=$(CURDIR) (D91a, #1591 item K14, on every recursive call into
 # the cx-core-code pin below): `commit` in `cx --version` names the tree the
 # binary was BUILT FROM, which is this front door — the tag CO-4/#979's
 # invariant reads (tag == VERSION == artifact commit) lives here, not in the
 # pin. cx-core-code's own HEAD stays visible as the `core` line beside
 # `V fork` (its vcx/Makefile's CX_CORE_COMMIT, unconditional on this).
-build-vcx: check-gate-lock deps-present v-pin-fresh
+# The SQLite the product links (cx-private#1923, the sql-roundtrips row). cx-core-code's
+# vcx/Makefile links the upstream archive CX_SQLITE_A names, else the devbox profile's under
+# DEPS_THIRD_PARTY_PATH, else Homebrew's keg, else the system library (cx-platform-db#8). A git
+# worktree — every train, gate and measurement tree — has no .devbox of its own, so its build
+# fell through to Homebrew's sqlite (3.54.1, built with ENABLE_MEMORY_MANAGEMENT: one page
+# cache shared by every connection behind one mutex) and `[par]` workers, each on its own
+# connection, read one at a time: sql-roundtrips at k = 8, 1,000,000 statements, box-2, 2.65 s
+# wall and 12.4 s system CPU on that link against 0.67 s and 1.2 s on the devbox archive the
+# main checkout links. A worktree now names the main checkout's devbox archive (the same
+# devbox.json), and every build-vcx / build-vcx-pgo checks that the cx it made carries the
+# archive's SQLITE_SOURCE_ID (scripts/sqlite_link_check.cx). CX_SQLITE_A given on the command
+# line or in the environment wins (CX_SQLITE_A=none keeps the system link, not checked).
+DEVBOX_MAIN_TREE := $(patsubst %/.git,%,$(shell git rev-parse --path-format=absolute --git-common-dir 2>/dev/null))
+DEVBOX_SQLITE_A := $(firstword $(wildcard $(CURDIR)/.devbox/nix/profile/default/lib/libsqlite3.a $(DEVBOX_MAIN_TREE)/.devbox/nix/profile/default/lib/libsqlite3.a))
+ifeq ($(origin CX_SQLITE_A),undefined)
+ifneq ($(DEVBOX_SQLITE_A),)
+export CX_SQLITE_A := $(DEVBOX_SQLITE_A)
+endif
+endif
+SQLITE_LINK_CHECK = $(CURDIR)/deps/cx-core-code/vcx/target/cx --allow-read --allow-subprocess $(CURDIR)/scripts/sqlite_link_check.cx $(CURDIR)/deps/cx-core-code/vcx/target/cx '$(CX_SQLITE_A)'
+
+# embed-label (cx-core-code#390 K4, design-core390a T2): a by-name row (`[?lib 'cx-platform/connector']`)
+# runs the module text the cx embedded at compile time, from the deps/ checkouts as they stood at the
+# build; a checkout moved afterwards changes nothing in the binary. The 466 kit embedded connector
+# ae5e355 (the pin, 183 commits behind connector main) and every by-name connector row of record was
+# labelled by a by-path sha it never ran. Every build-vcx / build-vcx-dev / build-vcx-pgo now asks the
+# binary it made for each module it carries (`cx stdlib list` / `cx stdlib source`) and writes
+# <cx>.embed beside it: `<module> <repo>@<sha>[+dirty] <sha256 of the text> <deps path>`, headed by
+# the binary's own sha256. The STREAMS row harnesses run `--check <cx> <program.cx>...` before a row:
+# a by-name row on a cx with no label of its own is REFUSED (exit 3); a by-path row owes none.
+# A cx that answers `cx version --embedded` (cx-private#2166: each module, the sha256 of its text, its
+# repository@sha stamped at build time) answers for itself: --check reads that and owes no label.
+EMBED_LABEL = $(CURDIR)/scripts/embed_label.cx
+EMBED_LABEL_WRITE = --allow-read --allow-write --allow-subprocess $(EMBED_LABEL)
+.PHONY: embed-label check-embed-label check-embed-label-selftest
+embed-label:
+	@$(CURDIR)/deps/cx-core-code/vcx/target/cx $(EMBED_LABEL_WRITE) $(CURDIR)/deps/cx-core-code/vcx/target/cx $(CURDIR)/deps
+check-embed-label:
+	@$(CURDIR)/deps/cx-core-code/vcx/target/cx --allow-read --allow-subprocess $(EMBED_LABEL) --check $(CURDIR)/deps/cx-core-code/vcx/target/cx
+check-embed-label-selftest:
+	@$(CURDIR)/deps/cx-core-code/vcx/target/cx $(EMBED_LABEL_WRITE) --self-test
+
+.PHONY: check-sqlite-link check-sqlite-link-selftest
+check-sqlite-link:
+	@$(SQLITE_LINK_CHECK)
+check-sqlite-link-selftest:
+	@$(CURDIR)/deps/cx-core-code/vcx/target/cx --allow-read --allow-write --allow-subprocess $(CURDIR)/scripts/sqlite_link_check.cx --self-test
+
+# vcx-cli: cx-core-code's `cli` alone into TARGET=$(VCX_TARGET) (relative to deps/cx-core-code/vcx),
+# the helpers run as $(VCX_TOOL_CX) like every build entry point here — the build path
+# check-fresh-box-build drives into a scratch target.
+VCX_TARGET ?= target
+.PHONY: vcx-cli
+vcx-cli: deps-present vcx-bootstrap
+	$(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx TARGET=$(VCX_TARGET) cli
+
+# check-fresh-box-build (cx-private#2066): the first build on a box with NO cx — a new runner box,
+# CI from scratch, a new developer. CXMACH-1 (d804137ab) moved cx-core-code's two build helpers,
+# check_archive_alignment and portable_links, to cx and removed their shell forms; the pin's
+# vcx/Makefile runs the cx form only when it is handed TOOL_CX, so with no cx at all the build
+# stopped at the re2 shim rule ('scripts/check_archive_alignment.sh: No such file', rc 127;
+# box-d3, 17:22 ET 11-18). The check hides every cx (CX_BIN names a path with nothing at it)
+# and builds the cli into a scratch target, then runs it; both scratch targets are removed.
+FRESH_BOX := deps/cx-core-code/vcx/target/fresh-box
+.PHONY: check-fresh-box-build
+check-fresh-box-build:
+	@rm -rf $(FRESH_BOX) $(FRESH_BOX)-boot $(FRESH_BOX)-tool
+	@$(MAKE) --no-print-directory vcx-cli CX_BIN=$(CURDIR)/vcx/target/no-cx-on-this-box VCX_TARGET=target/fresh-box VCX_BOOT_DIR=target/fresh-box-boot VCX_TOOL_COPY=$(CURDIR)/$(FRESH_BOX)-tool/cx
+	@$(FRESH_BOX)/cx version > /dev/null || { echo "check-fresh-box-build: the cli built with no cx does not run" >&2; exit 1; }
+	@rm -rf $(FRESH_BOX) $(FRESH_BOX)-boot $(FRESH_BOX)-tool
+	@echo "check-fresh-box-build: OK — a box with no cx builds the cli, every build helper run (cx-private#2066)"
+
+# vcx-bootstrap (cx-private#2066): every build entry point's last prerequisite. With a cx on the box
+# (TOOL_CX resolves) or a bootstrap cx already built, it does nothing. With none, it builds one cli
+# into deps/cx-core-code/vcx/$(VCX_BOOT_DIR) with the two build helpers OFF (CHECK_AR_ALIGN=true
+# PORTABLE=true on the pin's vcx/Makefile — the only build that skips them, and it ships nowhere);
+# VCX_TOOL_CX then falls back to that cx, so the build that follows runs every helper as cx, as on
+# any other box. No shell form of a helper comes back (CXMACH-1, LANG-1).
+VCX_BOOT_DIR ?= target/bootstrap
+VCX_BOOT_CX = $(CURDIR)/deps/cx-core-code/vcx/$(VCX_BOOT_DIR)/cx
+.PHONY: vcx-bootstrap
+vcx-bootstrap: deps-present
+	@c="$$(command -v "$(TOOL_CX)" 2>/dev/null)"; \
+	if { [ -n "$$c" ] && [ -x "$$c" ]; } || [ -x "$(VCX_BOOT_CX)" ]; then exit 0; fi; \
+	echo "vcx-bootstrap: no cx on this box (cx-private#2066): building one at $(VCX_BOOT_CX) with the build helpers off, to run them for the build that follows"; \
+	$(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX= CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx TARGET=$(VCX_BOOT_DIR) CHECK_AR_ALIGN=true PORTABLE=true cli
+
+build-vcx: check-gate-lock deps-present v-pin-fresh vcx-bootstrap
 	$(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx build
+	@$(SQLITE_LINK_CHECK)
+	@$(MAKE) --no-print-directory embed-label
 
 # The CLI link kit for `cx build --native` (cx-private#1934 s2b, RULED: CXBLD-1934):
 # cx-core-code's cli-kit — the CLI built once more through tools/cc_kit.sh, which
 # keeps cx's C compiled as deps/cx-core-code/vcx/target/native-kit/libcx-cli.a +
-# link.args beside target/cx, where `cx build --native` looks for it.
+# link.args beside target/cx, where `cx build --native` looks for it, and the
+# kit's own cx, the image every `cx build` makes OUT from (it embeds no module
+# source; cx-private#2008). test-vcx-suite needs it for the cx build tests; the
+# guard skips the build when nothing changed.
 .PHONY: build-vcx-kit
-build-vcx-kit: check-gate-lock deps-present v-pin-fresh
+build-vcx-kit: check-gate-lock deps-present v-pin-fresh vcx-bootstrap
 	$(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx cli-kit
 
 # The product with profile-guided optimization (FLAGS-1, #1928): cx-core-code's build-pgo —
@@ -611,14 +712,17 @@ build-vcx-kit: check-gate-lock deps-present v-pin-fresh
 # Game, the profile-use build. What the release and cx-examples' pin build; the loop's
 # steps stay on build-vcx (-O2) except perf-pair, which measures this binary (LOOPBIN-1,
 # build-vcx-perf below). A training run that writes no profile fails it.
-build-vcx-pgo: check-gate-lock deps-present v-pin-fresh
+build-vcx-pgo: check-gate-lock deps-present v-pin-fresh vcx-bootstrap
 	$(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx build-pgo
+	@$(SQLITE_LINK_CHECK)
+	@$(MAKE) --no-print-directory embed-label
 
 # Unoptimised dev build of libcx + cx (no -prod/-Os). Functionally
 # identical for tests but compiles far faster; the test path depends on
 # this instead of the -prod `build-vcx`. Shipped artifacts use `build-vcx`.
-build-vcx-dev: check-gate-lock deps-present v-pin-fresh
+build-vcx-dev: check-gate-lock deps-present v-pin-fresh vcx-bootstrap
 	$(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx build-dev CX_DFLAGS='$(CX_DFLAGS)'
+	@$(CURDIR)/deps/cx-core-code/vcx/target/cx-dev $(EMBED_LABEL_WRITE) $(CURDIR)/deps/cx-core-code/vcx/target/cx-dev $(CURDIR)/deps
 
 # build-re2-shim (cx-private#1946, SELRUN): the one vcx artifact every build
 # shares. lib, cli, lib-dev, cli-dev, each profile artifact and db-real-cx all
@@ -628,7 +732,7 @@ build-vcx-dev: check-gate-lock deps-present v-pin-fresh
 # each in its own vcx sub-make. So it runs this first and alone (with
 # v-pin-fresh), and no two sub-makes can find the shim stale at once.
 .PHONY: build-re2-shim
-build-re2-shim: check-gate-lock deps-present v-pin-fresh
+build-re2-shim: check-gate-lock deps-present v-pin-fresh vcx-bootstrap
 	@$(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx re2-shim
 
 # ── The §4 PROFILE MATRIX as ordinary build steps (#1449, RULED: 1449-a) ─────
@@ -658,7 +762,7 @@ build-re2-shim: check-gate-lock deps-present v-pin-fresh
 # guard each (#995, #1449) — and inside the storm they already build side by
 # side under the storm's `-j`. Outside it (a pre-merge `make test-profile-gate`,
 # `make test-extraction-gate`, `devbox run baseline`'s first build) the two
-# recipes below re-entered vcx SERIALLY: measured on dev2 (28 cores, VJOBS=14),
+# recipes below re-entered vcx SERIALLY: measured on box-2 (28 cores, VJOBS=14),
 # the five builds took 51 s one after another. So each re-entry carries `-j`
 # when — and only when — no jobserver is already in force: under the storm,
 # MAKEFLAGS carries the parent's jobserver and the sub-make joins it, which is
@@ -699,7 +803,7 @@ build-profiles: build-vcx
 # to system V at the cost of broken Option payloads — see
 # the patched-V README at third_party/v/README.md (P1).
 build-wasm: v-pin-fresh
-	DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
+	CX_BUILD_VERSION="$(GUIDE_TREE_VERSION)" DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
 
 # Gate 17 — stage the playground bundle under dist/playground-preview/
 # so scripts/test_playground_smoke.cx has a docroot to boot Python's
@@ -748,9 +852,9 @@ build-playground: v-pin-fresh
 	@# selects this one when WebAssembly.Suspending is absent — full
 	@# recursion window, wall-clock [?sleep] raises catchable CXER0270
 	@# (mock sleeps work). No pthreads.
-	@SINGLE_FILE=1 ASYNCIFY=1 ASYNCIFY_MODE=2 PTHREADS=0 OUT_NAME=libcx-async    DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
-	@SINGLE_FILE=0 ASYNCIFY=1 ASYNCIFY_MODE=2 PTHREADS=1 OUT_NAME=libcx-pthreads DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
-	@SINGLE_FILE=1 ASYNCIFY=0                 PTHREADS=0 OUT_NAME=libcx-sync     DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
+	@SINGLE_FILE=1 ASYNCIFY=1 ASYNCIFY_MODE=2 PTHREADS=0 OUT_NAME=libcx-async    CX_BUILD_VERSION="$(GUIDE_TREE_VERSION)" DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
+	@SINGLE_FILE=0 ASYNCIFY=1 ASYNCIFY_MODE=2 PTHREADS=1 OUT_NAME=libcx-pthreads CX_BUILD_VERSION="$(GUIDE_TREE_VERSION)" DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
+	@SINGLE_FILE=1 ASYNCIFY=0                 PTHREADS=0 OUT_NAME=libcx-sync     CX_BUILD_VERSION="$(GUIDE_TREE_VERSION)" DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps OUTDIR=$(CURDIR)/dist/wasm ./deps/cx-core-code/scripts/wasm/build_libcx_wasm.sh
 	@echo "[build-playground] staging dist/playground-preview/"
 	@rm -rf dist/playground-preview
 	@mkdir -p dist/playground-preview/playground
@@ -762,6 +866,7 @@ build-playground: v-pin-fresh
 	@cp scripts/gen_guide/playground/playground.css dist/playground-preview/playground/
 	@cp scripts/gen_guide/playground/playground.examples.js dist/playground-preview/playground/
 	@cp scripts/gen_guide/playground/playground.primer.js dist/playground-preview/playground/
+	@cp scripts/gen_guide/playground/playground.datasets.js dist/playground-preview/playground/
 	@cp scripts/gen_guide/playground/jspi_probe.html dist/playground-preview/playground/
 	@# highlight/ + assets/ make the preview docroot FAITHFUL to the shipped
 	@# page (#1007's offline run surfaced two ERR_FILE_NOT_FOUND here that
@@ -796,6 +901,9 @@ build-playground: v-pin-fresh
 	@# shipped a 0.13.0 engine into a v0.17 playground for five releases.
 	@# The gate refuses rather than staging it.
 	@$(MAKE) --no-print-directory wasm-fresh-gate
+	@# cx-private#2053: the bundle just built names this tree's head (refused when it
+	@# does not); a tree with no built cx has no headline to compare, and says so.
+	@if [ -x "$(CURDIR)/deps/cx-core-code/vcx/target/cx" ]; then $(MAKE) --no-print-directory guide-engine-version-check; else echo "[build-playground] NOTE: no deps/cx-core-code/vcx/target/cx — engine version check skipped (make build-vcx)"; fi
 	@echo "[build-playground] OK — dist/playground-preview/ ready (libcx-async + libcx-pthreads + libcx-sync staged)"
 
 # ── playground engine staleness gate (#992) ───────────────────────────────────
@@ -875,11 +983,13 @@ uninstall:
 # it (same OS/arch only; the files the program reads are not embedded; the
 # quarantine flag after a browser download).
 #   make release-build-cli PROG=path/to/prog.cx [RUN_FLAGS='--allow-read'] [NATIVE=1]
-# NATIVE=1 builds the link kit first and passes --native (s2b): the hot pure
-# defs a training run reached are linked in as machine code.
+# The image is the link kit's (build-vcx-kit), which embeds no module source:
+# OUT carries its program's import closure and no other module (cx-private#2008).
+# NATIVE=1 passes --native (s2b): the hot pure defs a training run reached are
+# linked in as machine code.
 .PHONY: release-build-cli
 release-build-cli: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
-release-build-cli: build-vcx $(if $(filter 1,$(NATIVE)),build-vcx-kit)
+release-build-cli: build-vcx build-vcx-kit
 	@test -n "$(PROG)" || { echo 'release-build-cli: PROG=<path to a .cx program> is required' >&2; exit 2; }
 	@test -f "$(PROG)" || { echo 'release-build-cli: no file $(PROG)' >&2; exit 2; }
 	@set -e; \
@@ -1171,7 +1281,7 @@ directive-docs-check: build-vcx
 # reported separately, because "the bundle is stale" and "an example computes
 # something else" need different fixes.
 .PHONY: verify-playground-examples
-verify-playground-examples: build-vcx
+verify-playground-examples: build-vcx build-vcx-kit
 	@deps/cx-core-code/vcx/target/cx --allow-read --allow-write --allow-subprocess --allow-env \
 	  --allow-clock \
 	  scripts/gen_guide/playground/gen_examples.cx --check
@@ -1227,6 +1337,50 @@ verify-playground-examples: build-vcx
 	  echo "verify-playground-examples: a FAIL row reached the report with an EMPTY message"; \
 	  printf '%s\n' "$$out" | tail -12; exit 1; fi; \
 	echo "verify-playground-examples: [expect] red-proof OK (fixture corpus reds exactly 02-expect-wrong and 04-expect-wrong-under-grants; 05 proves [grants] reaches the child; 06 and 07 are named with their exit codes and streams)"
+	@# cx-private#2117 — the guide page "Interpreted and native" says a program is
+	@# one source in two forms with the same answer in each, so every example the
+	@# page shows is run in both: `cx prog.cx`, and `cx build --native` then the
+	@# file it writes (scripts/gen_guide/forms_check.cx; the link kit is the
+	@# prerequisite, and a missing kit fails the step, never skips it). First the
+	@# planted page: one example that holds and three the step has to name, each
+	@# for its own reason (the forms differ; the answer is not the recorded one;
+	@# the native build compiled nothing) — a step that names another set, or
+	@# none, is vacuous and stops here. Then the page itself.
+	@deps/cx-core-code/vcx/target/cx --allow-all scripts/gen_guide/forms_check.cx \
+	  --page=scripts/gen_guide/forms_check_cases/page.cxd \
+	  --suite-file=scripts/gen_guide/forms_check_cases/cases.cxd \
+	  --expect-named=forms-planted-differs,forms-planted-wrong-output,forms-planted-no-def > /dev/null || { \
+	  echo "verify-playground-examples: the two-forms check is VACUOUS (it did not name exactly the three planted cases of scripts/gen_guide/forms_check_cases/)"; exit 1; }
+	@deps/cx-core-code/vcx/target/cx --allow-all scripts/gen_guide/forms_check.cx
+	@# cx-private#2122 — the guide page "SQL tools over a cx store" shows SQL
+	@# statements and what a SQL tool prints for each, so every statement the page
+	@# shows is run on the store repository's sample store and held to the table
+	@# or the refusal the page prints (scripts/gen_guide/sql_tools_check.cx; a
+	@# missing sample fails the step, never skips it). First the planted page:
+	@# statements that hold and four the step has to name (a wrong cell; a refusal
+	@# the store does not give; two refusals with the wrong message) — a step
+	@# that names another set, or none, is vacuous and stops here. Then the page.
+	@deps/cx-core-code/vcx/target/cx --allow-all scripts/gen_guide/sql_tools_check.cx \
+	  --page=scripts/gen_guide/sql_tools_check_cases/page.cxd \
+	  --expect-named=q2,q3,q4,r2 > /dev/null || { \
+	  echo "verify-playground-examples: the SQL tools check is VACUOUS (it did not name exactly the four planted statements of scripts/gen_guide/sql_tools_check_cases/page.cxd)"; exit 1; }
+	@deps/cx-core-code/vcx/target/cx --allow-all scripts/gen_guide/sql_tools_check.cx
+	@# cx-private#2129 — the guide section "Write a library and share it" shows a
+	@# library, the programs that load it by file path, by a pinned https address
+	@# and as a signed package, and the commands that run each one interpreted and
+	@# built, so every file is written and every command run as the page shows
+	@# them, in page order, and held to the output the page prints
+	@# (scripts/gen_guide/library_check.cx; a missing link kit fails the step,
+	@# never skips it). First the planted page: two command blocks that hold and
+	@# five the step has to name (another answer; a refused command; a refusal cx
+	@# does not give; a hash that is not the file's; a native build that compiles
+	@# nothing) — a step that names another set, or none, is vacuous and stops
+	@# here. Then the page.
+	@deps/cx-core-code/vcx/target/cx --allow-all scripts/gen_guide/library_check.cx \
+	  --page=scripts/gen_guide/library_check_cases/page.cxd \
+	  --expect-named=c2,c3,c4,c6,c7 > /dev/null || { \
+	  echo "verify-playground-examples: the library check is VACUOUS (it did not name exactly the five planted command blocks of scripts/gen_guide/library_check_cases/page.cxd)"; exit 1; }
+	@deps/cx-core-code/vcx/target/cx --allow-all scripts/gen_guide/library_check.cx
 
 # ── playground diagram validity gate (#992) ───────────────────────────────────
 # Every diagram the playground can put on screen must PARSE:
@@ -1312,8 +1466,12 @@ test-playground-wasm-traps: wasm-bundle-fresh
 # scripts/test_changed.sh; #1762): `site` removes and rewrites site/ and
 # docs/guide/, which site-check and guide-render-gate rewrite in the storm.
 .PHONY: test-site-phone-width
-test-site-phone-width: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
-test-site-phone-width: site
+test-site-phone-width:
+	@$(DOCS_TREE_LOCK) $(MAKE) --no-print-directory test-site-phone-width-locked
+
+.PHONY: test-site-phone-width-locked
+test-site-phone-width-locked: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+test-site-phone-width-locked: site
 	@node scripts/test_site_phone_width.mjs
 
 # ── playground wasm EVALUATION sweep (#1033) ──────────────────────────────────
@@ -1649,7 +1807,11 @@ store-session-dep-gate: build-vcx
 # ~/.local/bin/cx. The refusal stays for a box with none of them.
 # scripts/deps_cx_selftest.cx (run by test-deps-pins) proves each place.
 DEPS_CX_GIVEN := $(CX_BIN)
-DEPS_CX_MAIN = $(shell git -C "$(CURDIR)" worktree list --porcelain 2>/dev/null | sed -n '1s/^worktree //p')
+# DEPS_CX_MAIN is read ONCE per make run (:=), as the parent of the common .git directory: the
+# same path as the first row of `git worktree list`, with no worktree list. That call walks every
+# worktree (~100 s a call on box-2 with ~555 of them) and a recursive `=` re-ran it on every
+# expansion (cx-private#2185).
+DEPS_CX_MAIN := $(shell d="$$(git -C "$(CURDIR)" rev-parse --path-format=absolute --git-common-dir 2>/dev/null)" && [ -n "$$d" ] && dirname "$$d")
 DEPS_CX_FOUND = $(shell for c in "$(CURDIR)/deps/cx-core-code/vcx/target/cx" "$(DEPS_CX_MAIN)/vcx/target/cx" "$$(command -v cx 2>/dev/null)" "$(HOME)/.local/bin/cx"; do [ -n "$$c" ] && [ -x "$$c" ] && { echo "$$c"; break; }; done)
 deps-sync deps-check deps-cx deps-present: CX_BIN ?= $(DEPS_CX_FOUND)
 
@@ -1666,8 +1828,10 @@ TOOL_CX = $(if $(CX_BIN),$(CX_BIN),$(if $(TOOL_CX_FOUND),$(TOOL_CX_FOUND),cx))
 # recursive call into the pin. portable_links repairs the artifact the build just linked IN PLACE, the
 # cx binary among them, so the helper never runs as target/cx: VCX_TOOL_CX is a COPY of TOOL_CX taken
 # when the recipe expands (vcx/target/tool-cx; a clonefile on APFS, renamed into place so a running
-# copy keeps its inode). Empty when there is no cx at all — deps-sync needs one before any build anyway.
-VCX_TOOL_CX = $(shell c="$$(command -v "$(TOOL_CX)" 2>/dev/null)"; if [ -n "$$c" ] && [ -x "$$c" ]; then mkdir -p "$(CURDIR)/vcx/target" && t="$(CURDIR)/vcx/target/tool-cx.$$$$" && { cp -c "$$c" "$$t" 2>/dev/null || cp "$$c" "$$t"; } && mv -f "$$t" "$(CURDIR)/vcx/target/tool-cx" && echo "$(CURDIR)/vcx/target/tool-cx"; fi)
+# copy keeps its inode). On a box with no cx at all it is the bootstrap cx vcx-bootstrap built
+# (cx-private#2066), and empty only before that.
+VCX_TOOL_COPY ?= $(CURDIR)/vcx/target/tool-cx
+VCX_TOOL_CX = $(shell c="$$(command -v "$(TOOL_CX)" 2>/dev/null)"; { [ -n "$$c" ] && [ -x "$$c" ]; } || c="$(VCX_BOOT_CX)"; if [ -x "$$c" ]; then mkdir -p "$(dir $(VCX_TOOL_COPY))" && t="$(VCX_TOOL_COPY).$$$$" && { cp -c "$$c" "$$t" 2>/dev/null || cp "$$c" "$$t"; } && mv -f "$$t" "$(VCX_TOOL_COPY)" && echo "$(VCX_TOOL_COPY)"; fi)
 
 .PHONY: deps-sync deps-check deps-cx
 deps-cx:
@@ -1787,6 +1951,20 @@ export CX_FRONT_DOOR_ROOT := $(CURDIR)
 # checkout that does not carry the source its registry/modules.cxd row names
 # (`missing-pinned-source`), a row naming a repository deps.cxd does not pin
 # (`unpinned`), and a pinned source committed into this tree (`tracked-pin`).
+#
+# A SOURCE SNAPSHOT (https://github.com/cx-home/cx-private/issues/2131). The
+# published tree carries each pinned repository's source under deps/<repo>/ as
+# tracked files, named in deps/SNAPSHOT.cxd. Its reader has this one repository:
+# there is nothing to fetch and no cx yet to fetch with. Both targets then
+# verify the carried source against deps.cxd (sha, and the git tree the
+# snapshot was cut with) with scripts/deps_snapshot_check.sh and fetch nothing;
+# a carried source that is not the pinned one is still a refusal, never a
+# warning. bundle_check.cx's `tracked-pin` refusal is the development tree's
+# rule and is not asked of a snapshot, whose whole point is the carried pin.
+ifneq ($(wildcard deps/SNAPSHOT.cxd),)
+deps-sync deps-check:
+	@sh scripts/deps_snapshot_check.sh deps.cxd deps
+else
 deps-sync: deps-cx
 	@$(call DEPS_SYNC_RUN,)
 	@"$(DEPS_CX)" --allow-all scripts/bundle_check.cx
@@ -1794,6 +1972,7 @@ deps-sync: deps-cx
 deps-check: deps-cx
 	@$(call DEPS_SYNC_RUN,--check)
 	@"$(DEPS_CX)" --allow-all scripts/bundle_check.cx
+endif
 
 # ── test-bundle-sources — the bundled-source table's corpus ───────────────
 # conformance/bundle_sources.cxd pins the two legal states and every refusal
@@ -1863,7 +2042,7 @@ test-deps-pins: build-vcx
 # RULED: SITE-1, D83a, RS-33) ─────────────────────────────────────────────
 # scripts/deps_bootstrap.sh's CX_DEPS_TOKEN handling — the public Site
 # workflow's fresh clone on GitHub's runner cannot fetch the private pinned
-# component repositories over SSH the way dev2 does; a fine-grained token,
+# component repositories over SSH the way box-2 does; a fine-grained token,
 # set as the CX_DEPS_TOKEN Actions secret, is honoured through a git
 # `insteadOf` rewrite when present, byte-identical to today when absent.
 # scripts/deps_bootstrap_selftest.cx (its own `--selftest` case, precedent:
@@ -1875,6 +2054,7 @@ test-deps-pins: build-vcx
 .PHONY: check-deps-bootstrap-token
 check-deps-bootstrap-token:
 	@sh scripts/deps_bootstrap.sh --selftest
+	@sh scripts/deps_snapshot_check.sh --selftest
 
 # ── test-migrate-namespace (RULED: RS-4, 1427-i) ─────────────────────────
 # conformance/migrate_namespace.cxd pins `cx --migrate-namespace --retired`:
@@ -2023,7 +2203,9 @@ perf-ratchet: build-vcx
 # The head's record lives in the checkout's vcx/target: the loop promotes its
 # tick's rows after a GREEN verdict (`make perf-promote`), so the next tick —
 # or a landing gate pointed at the loop checkout's file — judges against the
-# last green head. With no record yet, perf-pair records and judges nothing.
+# last green head. With no record yet, perf-pair records and judges nothing — except under
+# PERF_HEAD_REQUIRED=1 (a merge's gate: the box-1 OFFLOAD cell seeds its base's rows), where that is a
+# FAILED check (RULING (DISPATCHER, DECIDE-1) 02:31 ET 12-12: a check that judged nothing is hollow).
 PERF_HEAD ?= vcx/target/bench-head.json
 PERF_OUT  ?= vcx/target/bench-pair.json
 # LOOPBIN-1 = (a) (owner 10-14): the pair measures the SHIPPED binary — the PGO build
@@ -2036,11 +2218,13 @@ PERF_CX := $(CURDIR)/deps/cx-core-code/vcx/$(PERF_PGO_TARGET)/cx
 build-vcx-perf: check-gate-lock deps-present v-pin-fresh
 	$(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx TARGET=$(PERF_PGO_TARGET) build-pgo
 	@echo "perf-record: the pair measures $(PERF_CX) ($$("$(PERF_CX)" --version | head -1), profile-guided)"
-perf-record: build-vcx-perf
+# cx-private#2004 (owner 2026-10-21, (b)): the fmt peak row's judged twin reads the plain -O2 cx
+# (build-vcx's), whose peak does not move with the PGO build's layout; the PGO reading is recorded.
+perf-record: build-vcx-perf build-vcx
 	@mkdir -p $(dir $(PERF_OUT))
-	@"$(PERF_CX)" --allow-read --allow-write --allow-subprocess --allow-clock --allow-env scripts/run_bench_json.cx --memory-under-load -o $(PERF_OUT)
+	@"$(PERF_CX)" --allow-read --allow-write --allow-subprocess --allow-clock --allow-env scripts/run_bench_json.cx --memory-under-load --plain-cx $(CURDIR)/deps/cx-core-code/vcx/target/cx -o $(PERF_OUT)
 perf-pair: perf-record
-	@if [ ! -f "$(PERF_HEAD)" ]; then echo "perf-pair: no head record at $(PERF_HEAD) — this tree's rows recorded in $(PERF_OUT), nothing judged (make perf-promote seeds it)"; exit 0; fi; \
+	@if [ ! -f "$(PERF_HEAD)" ]; then if [ "$(PERF_HEAD_REQUIRED)" = 1 ]; then echo "perf-pair: FAILED — no head record at $(PERF_HEAD): nothing judged (a merge's perf-pair judges against its base's rows; RULING (DISPATCHER, DECIDE-1) 02:31 ET 12-12, QUAL-1)"; exit 1; fi; echo "perf-pair: no head record at $(PERF_HEAD) — this tree's rows recorded in $(PERF_OUT), nothing judged (make perf-promote seeds it)"; exit 0; fi; \
 	  "$(PERF_CX)" --allow-read --allow-write --allow-env scripts/compare_bench.cx $(PERF_HEAD) $(PERF_OUT) --strict; \
 	  rc=$$?; if [ $$rc -eq 3 ]; then echo "perf-pair: memory rows judged clean; time rows unjudged on a loaded box (#1450)"; exit 0; fi; exit $$rc
 perf-promote:
@@ -2092,7 +2276,14 @@ verify-doc-links:
 	@# The reference connectors (RULED: 1430-f; reference/connectors/README.md
 	@# §5.1 item 3): the design document and the packages' docs, read from the
 	@# cx-platform-connector pin's tree (RS-12), where their relative links
-	@# resolve against that repository's own layout.
+	@# resolve against that repository's own layout. A fresh worktree has no
+	@# deps/ until `make deps-sync`; the checker then exited 2 on a usage line
+	@# naming nothing, so the row says what to run first (cx-private#2126
+	@# item 5).
+	@if [ ! -d deps/cx-platform-connector/reference ]; then \
+	  echo "verify-doc-links: deps/cx-platform-connector/reference/ is absent -- this tree has no pinned checkouts yet; run \`make deps-sync\` first, then this step again" >&2; \
+	  exit 1; \
+	fi
 	@tools/verify-doc-links.sh deps/cx-platform-connector/reference/
 
 # Pre-tag version-string consistency. VERSION (the repo-root file) is the
@@ -2132,14 +2323,32 @@ release-verify:
 # RESULTS.md's LETTER for what (if anything) now covers per-binding testing.
 # The six archived bindings (TypeScript / Java / Kotlin / C# / Ruby / Swift)
 # moved to lang/_archived/ in v0.8.0 and were never wired into `test`.
-TEST_TARGETS := docs-voice-check docs-vocabulary-check nav-shape-check ring-svg-check check-no-ai-attribution check-public-history-replace check-vcache-soundness check-vcache-soundness-selftest check-build-failure-classifier test-vcx-timing check-conformance-coverage check-shim-archives abi-c-test check-v-fork check-portable-links check-release-asset-links check-serial-retry-rosters check-fixture-shard-manifest check-consolidation-manifests check-bare-head-calls test-vcx-suite test-vcx-code test-vcx-cmd test-vcx-cx test-vcx-conform test-vcx-columnar test-vcx-sqlite check-prod-build check-no-legacy-try check-pipefail-pipes check-exec-redirect check-exit-status-probe check-build-slot check-bench-isolation check-no-infix-range check-no-cxl-token listener-bind-gate check-no-consumer-terms secrets-scan check-version-consistency check-effect-alignment check-null-absence-conflation check-docs-tier1-guardrail check-no-adr-citations check-no-stub-impl check-completions-drift check-editor-surface-parity guide-check guide-snippets-check guide-render-gate site-check directive-docs-check verify-doc-blocks verify-doc-links verify-examples verify-playground-examples docs-check primer-platform-check ring-import-gate gates-manifest-gate advisory-audit property-gate spec-invariant-gate ring-tag-gate cxer-registry-gate diagnostics-census-check spec-freeze-gate test-extraction-gate abi-gc-gate libcx-abi-gate test-profile-gate check-code-spec-consistency check-code-fixtures reader-parity stdlib-catalog-gate placement-gate repos-allocation-gate product-import-gate test-deps-pins check-deps-bootstrap-token test-bundle-sources test-docs-fragment test-migrate-namespace store-session-dep-gate flow-vocabulary-gate flow-dogfood-gate docs-flow-gate release-flow-gate test-flow-umbrella address-baseline-gate tools-export-gate test-code-diagram test-playground-mermaid test-playground-nav test-playground-search test-playground-readings test-oriel test-agent-real test-connector-real test-xap-umbrella test-fabric-umbrella test-mail-real test-net-real test-web-component-offline bench-code-pattern-compile test-db-real test-sso-interop test-xpath-parity-cx corpus-audit repr-guard repr-guard-selftest check-inmodule-test-roster check-build-input-roster check-sync-cmd-split check-gitconfig-home check-selection-manifest fmt-sweep-gate test-playground-wasm-traps test-site-phone-width test-playground-primer site-live-check site-links-selftest issue-label-gate conformance-suites ledger-index-check ledger-edit-map-check check-profile-gate-selection check-verification-budget check-verification-budget-selftest check-perf-settle-selftest premerge-record check-storm-keep-going check-verification-timings check-bench-runners-compile check-flow-doc-lines perf-pair
+TEST_TARGETS := check-contract-revision docs-voice-check docs-vocabulary-check nav-shape-check ring-svg-check check-no-ai-attribution check-no-fallback close-check-selftest precut-selftest check-fresh-box-build check-public-history-replace check-vcache-soundness check-vcache-soundness-selftest check-build-failure-classifier test-vcx-timing check-conformance-coverage check-shim-archives abi-c-test check-v-fork check-portable-links check-release-asset-links check-serial-retry-rosters check-fixture-shard-manifest check-consolidation-manifests check-bare-head-calls test-vcx-suite test-vcx-code test-vcx-cmd test-vcx-cx test-vcx-conform test-vcx-columnar check-prod-build check-no-legacy-try check-pipefail-pipes check-exec-redirect check-exit-status-probe check-build-slot check-bench-isolation check-no-infix-range check-no-cxl-token listener-bind-gate check-no-consumer-terms secrets-scan check-version-consistency check-effect-alignment check-null-absence-conflation check-docs-tier1-guardrail check-no-adr-citations check-no-stub-impl check-completions-drift check-editor-surface-parity guide-check guide-snippets-check guide-render-gate site-check directive-docs-check verify-doc-blocks verify-doc-links verify-examples verify-playground-examples docs-check primer-platform-check ring-import-gate gates-manifest-gate advisory-audit property-gate spec-invariant-gate ring-tag-gate cxer-registry-gate diagnostics-census-check spec-freeze-gate test-extraction-gate abi-gc-gate libcx-abi-gate test-profile-gate check-code-spec-consistency check-code-fixtures reader-parity stdlib-catalog-gate placement-gate repos-allocation-gate product-import-gate test-deps-pins check-deps-bootstrap-token test-bundle-sources test-docs-fragment test-migrate-namespace store-session-dep-gate flow-vocabulary-gate flow-dogfood-gate docs-flow-gate release-flow-gate test-flow-umbrella address-baseline-gate tools-export-gate test-code-diagram test-playground-mermaid test-playground-nav test-playground-search test-playground-readings test-oriel test-agent-real test-connector-real test-xap-umbrella test-fabric-umbrella test-mail-real test-net-real test-web-component-offline bench-code-pattern-compile test-db-real test-sso-interop test-xpath-parity-cx corpus-audit repr-guard repr-guard-selftest check-inmodule-test-roster check-build-input-roster check-sync-cmd-split check-gitconfig-home check-v-pin-fresh check-selection-manifest fmt-sweep-gate test-playground-wasm-traps test-site-phone-width test-playground-primer site-live-check site-links-selftest issue-label-gate conformance-suites ledger-index-check ledger-edit-map-check check-profile-gate-selection check-verification-budget check-verification-budget-selftest check-perf-settle-selftest premerge-record premerge-gate-selftest check-premerge-gate-manifest check-storm-keep-going check-verification-timings check-bench-runners-compile check-flow-doc-lines perf-pair test-vcx-sanitize unfaithful-check cost-shapes-train cost-shapes-train-selftest
 
 # PRIVMK-1: the private flow targets add themselves to TEST_TARGETS from
-# flows/private.mk. That file is absent from the public tree, and `-include`
-# is what lets each tree grade exactly what it carries. It comes after the
-# `:=` above so that its `+=` extends the list, and before any rule whose
-# prerequisites expand TEST_TARGETS (test-no-parallel).
--include flows/private.mk
+# flows/private-targets.cxd (RULING LANG-1-FLOWS: it replaced flows/private.mk).
+# That file is absent from the public tree, and the `ifneq` is what lets each
+# tree grade exactly what it carries: this block names no target, it reads the
+# rows (name, test=true, needs= — one row per line) and runs each target
+# through flows/private-make.cx. It comes after the `:=` above so that its
+# `+=` extends the list, and before any rule whose prerequisites expand
+# TEST_TARGETS (test-no-parallel).
+PRIVATE_TARGETS_CXD := flows/private-targets.cxd
+ifneq ($(wildcard $(PRIVATE_TARGETS_CXD)),)
+PRIVATE_TARGETS := $(shell sed -n "s/^ *\[target name='\([^']*\)'.*/\1/p" $(PRIVATE_TARGETS_CXD))
+TEST_TARGETS += $(shell sed -n "s/^ *\[target name='\([^']*\)' test=true .*/\1/p" $(PRIVATE_TARGETS_CXD))
+$(foreach t,$(PRIVATE_TARGETS),$(eval $(t): $(shell sed -n "s/^ *\[target name='$(t)' test=[a-z]* needs='\([^']*\)'.*/\1/p" $(PRIVATE_TARGETS_CXD))))
+# the cx that runs flows/private-make.cx: the tree's build once it exists (a
+# target's needs= built it), else the one on PATH
+PRIVATE_CX = $(firstword $(wildcard $(CURDIR)/deps/cx-core-code/vcx/target/cx) cx)
+PRIVATE_VARS := CX_BIN CI_FLOW_ENV EVIDENCE OWN N MERGE_RUN_STATE DIAGRAM_DIR DIAGRAM_FLAGS RECORD RUNNER_LABEL RUNNER_PLIST_SRC \
+  RUNNER_RENDER_CX RUNNER_AGENTS_DIR RUNNER_PLIST_OUT RUNNER_CX RUNNER_SLOT RUNNER_CHECKOUT ALONE_FILE ALONE_SHARDS ALONE_LOGDIR \
+  V CX_GC CX_ENGINES CX_CACHE HOME CURDIR
+.PHONY: $(PRIVATE_TARGETS)
+$(PRIVATE_TARGETS):
+	@"$(PRIVATE_CX)" --allow-read --allow-write --allow-subprocess --allow-env --allow-clock flows/private-make.cx run $@ \
+	  $(foreach v,$(PRIVATE_VARS),'$(v)=$($(v))')
+endif
 
 # ── test-changed (#700, ruled 1a 2026-08-09) — the step-input skip manifest ──
 # THE DEVELOPMENT-LOOP ENTRY POINT. Runs only the TEST_TARGETS steps whose
@@ -2599,6 +2808,47 @@ check-no-stub-impl:
 # line. The self-test (a scratch repo with one attributed commit and one
 # attributed file) runs first, so a detector that stopped detecting fails
 # before the scan ever reports clean.
+# check-no-fallback: the 37 cx pivots corpus queries (bench/pivots/h2o + bench/pivots/tpch, the
+# like-for-like cells' queries) under CX_NATIVE=0 CX_STRICT_FALLBACK=1 — any query whose
+# comprehension falls back to the walker refuses ('cx: fell back: <shape> at <line>:<col>', exit
+# 3) and is listed. Inputs: TPC-H SF 0.01 + H2O-shaped CSVs from duckdb into a temporary
+# directory (duckdb on PATH, never a skip). --self-test first: a cx that does not
+# honor the flag fails here instead of listing nothing. A red here that is a known open item is
+# read like the premerge rows: the merge run lists it; pivots-seat owns turning it green.
+.PHONY: check-no-fallback
+check-no-fallback: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+check-no-fallback:
+	@"$(CX_BIN)" --allow-all scripts/check_no_fallback.cx --self-test --cx "$(CX_BIN)"
+	@"$(CX_BIN)" --allow-all scripts/check_no_fallback.cx --cx "$(CX_BIN)"
+
+# close-check ISSUE=<repo#n>: no close without it (PRECUT-1.txt). The issue's report-card rows
+# (evidence= naming it, or its text naming a match id) must be met, interpreted reads
+# compiler-off, and carry provenance (cx-sha kit box command runs ref-version) — or, until Thu
+# 11-19 09:20 ET (the 48-h rule of the 09:20 ET 11-17 ruling), a cell log the issue cites.
+# Prints 'close-check: <repo#n> OK' (rc 0), else names each refused row (rc 2).
+# close-check-selftest grades it on scripts/close_check_fixtures/ (a tracked cited row -> rc 2).
+.PHONY: close-check close-check-selftest
+close-check: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+close-check:
+	@test -n "$(ISSUE)" || { echo "usage: make close-check ISSUE=<repo>#<n>" >&2; exit 3; }
+	@"$(CX_BIN)" --allow-all scripts/close_check.cx "$(ISSUE)"
+close-check-selftest: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+close-check-selftest:
+	@"$(CX_BIN)" --allow-all scripts/close_check.cx --self-test
+
+# precut PIN=<sha>: PRECUT-1's three checks on a pin's assembly (run in the pin's worktree) —
+# every deps row the pin moves is cut on its repo's main and carries no STOPPED sha without its
+# superseding sha (STREAMS state/land-queue/STOPPED-SHAS.txt), then repos-allocation-gate and
+# check-selection-manifest. The merge run runs it before TRAIN N START (DRIVER-1.txt).
+# precut-selftest: a scratch repository with a stopped sha (red), its superseding sha (green).
+.PHONY: precut precut-selftest
+precut: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+precut:
+	@"$(CX_BIN)" --allow-all scripts/precut.cx $(or $(PIN),HEAD)
+precut-selftest: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+precut-selftest:
+	@"$(CX_BIN)" --allow-all scripts/precut.cx --self-test
+
 .PHONY: check-no-ai-attribution
 check-no-ai-attribution: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
 check-no-ai-attribution:
@@ -2662,6 +2912,36 @@ advisory-audit: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
 advisory-audit:
 	@"$(CX_BIN)" corpus --quiet conformance/advisory_audit.cxd
 	@"$(CX_BIN)" --allow-read --allow-write --allow-subprocess scripts/advisory_audit_check.cx
+
+# ── UNFAITHFUL-CASE LIST (cx-private#2038; the owner's ruling of 11-16) ──────
+# registry/unfaithful.cxd lists the conformance cases a gate host cannot run
+# faithfully (one row per case: id, host, why; today the five process cases
+# Rosetta cannot run), quoted on the issue. Its suite first (scripts/unfaithful.cx
+# over described lists), then the tree check: every row names a case a corpus
+# in this tree carries, a host and a why — scripts/linux_suites_docker.cx runs
+# the same check before any container starts and hands the host's rows to the
+# grader as CX_CORPUS_UNFAITHFUL.
+.PHONY: unfaithful-check
+unfaithful-check: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+unfaithful-check:
+	@"$(CX_BIN)" corpus --quiet conformance/unfaithful.cxd
+	@"$(CX_BIN)" --allow-read --allow-write scripts/unfaithful_check.cx
+
+# ── THE GATE'S SUITES IN LINUX (cx-private#2019, #2038, #2039) ──────────────
+# scripts/linux_suites_docker.cx in ubuntu:22.04 containers, linux/arm64 then
+# linux/amd64 (each `docker run` names its --platform): every component's
+# `make check` suites, `make fixtures` and the stress corpus, with the cx and V
+# this tree builds. A step of the gate that the post-merge runner cannot run
+# (no container runtime there), so it is NOT in TEST_TARGETS: flows/load.cxd's
+# [off-box step=linux-suites] row names its host (box-1's Docker, the owner's
+# ruling of 11-11) and how often it runs (every release head), and
+# premerge-flow-gate's probe-load holds that row to this target. Needs docker
+# on PATH with its context naming the runtime; LINUX_ARCHES=arm64 runs one.
+LINUX_ARCHES ?= arm64 amd64
+.PHONY: linux-suites
+linux-suites: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+linux-suites:
+	@"$(CX_BIN)" --allow-all scripts/linux_suites_docker.cx $(if $(filter amd64,$(LINUX_ARCHES)),--amd64,)
 
 # ── PROPERTY GATE (PROP-1; RULED: QUAL-1 (a)) — scripts/property_gate.cx
 # generates documents and small programs from a seed and checks the invariants
@@ -2963,7 +3243,12 @@ abi-gc-gate: build-vcx build-profile-data
 # These gates dlopen $(LIBCX_ART); pinning them to the -prod artifact makes
 # "which build is under test" a decision instead of a race, and it is the
 # only honest subject for a gate — the dev library is not what ships.
-libcx-abi-gate: build-vcx
+# The sibling -shared libraries are built here, not read as whatever an earlier run left in
+# target/: test-profile-gate and abi-c-test build them later or beside this step, so a gate
+# without these prerequisites read the PREVIOUS build's libcx-core and embed libcx (543 and
+# 659 symbols outside cx_/vgc_ on a3f0b2bc9, whose own build exports none). The -dev targets
+# are guarded: the later steps relink nothing (cx-private#1439).
+libcx-abi-gate: build-vcx build-profiles-dev build-lib-arrow
 	@tools/libcx-abi-gate.sh $(LIBCX_ART)
 
 # ── I4 PROFILE CORPUS GATE (#651/#516, spec §4/§7) — each §4 profile builds
@@ -3016,8 +3301,61 @@ check-verification-budget:
 # check-verification-budget's premerge-* family bound.
 .PHONY: premerge-record
 premerge-record: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+# The work dir and every make it starts live under PREMERGE_TMPDIR, not the box's $TMPDIR
+# (cx-private#2183): V's import lookup calls realpath once per candidate, and when libc's getcwd
+# falls back to its walk it reads every entry of each ancestor of the cwd; a $TMPDIR of 246,669
+# entries read the cx-binding-v row at 1,616 s where the run before read 417 s, on one tree. It is outside this tree on
+# purpose: under vcx/target, V finds this repository's project above the clone and resolves the
+# binding's `import native` to the wrong module (its examples stop building).
+PREMERGE_TMPDIR ?= $(HOME)/.cache/cx-premerge-tmp
 premerge-record: build-vcx
-	@CX_BIN="$(CX_BIN)" "$(CX_BIN)" --allow-all scripts/premerge_record.cx
+	@mkdir -p "$(PREMERGE_TMPDIR)" && TMPDIR="$(PREMERGE_TMPDIR)" CX_BIN="$(CX_BIN)" "$(CX_BIN)" --allow-all scripts/premerge_record.cx
+
+# premerge-gate (cx-private#2154 done-when 2): the same run as premerge-record, REFUSING — a pinned
+# repository whose make deps + make check is red under this tree's cx exits 1, named
+# 'premerge-gate: RED <repo>' with its corpus FAIL lines. It runs over the load bound too (and then
+# records no row). Not in TEST_TARGETS: where it runs (prep, union, or post-merge with a reopening
+# red) is #2154 done-when 4's choice, with its cost; premerge-gate-selftest proves the refusal on a
+# planted scratch pin whose corpus has one failing case.
+.PHONY: premerge-gate
+premerge-gate: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+premerge-gate: build-vcx
+	@mkdir -p "$(PREMERGE_TMPDIR)" && TMPDIR="$(PREMERGE_TMPDIR)" PREMERGE_REFUSE=1 CX_BIN="$(CX_BIN)" "$(CX_BIN)" --allow-all scripts/premerge_record.cx
+
+.PHONY: premerge-gate-selftest
+premerge-gate-selftest: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+premerge-gate-selftest:
+	@"$(CX_BIN)" --allow-all scripts/premerge_gate_selftest.cx
+
+# check-premerge-gate-manifest (cx-private#2154 S3): scripts/premerge_gate.cxd has one row (tier gate|after,
+# seconds, needs, graded-by) per deps/<repo> with a check: target, and no other; PREMERGE_TIER=gate|after
+# narrows make premerge-gate by it. The self-test plants a root: a removed row and a new deps/zz-new with
+# no row each exit 1, named.
+.PHONY: check-premerge-gate-manifest
+check-premerge-gate-manifest: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+check-premerge-gate-manifest:
+	@"$(CX_BIN)" --allow-read scripts/check_premerge_gate_manifest.cx
+	@"$(CX_BIN)" --allow-all scripts/check_premerge_gate_manifest_selftest.cx
+
+# cost-shapes-train (cx-private#2167 slice S1; cx-private#2126 piece P11): the cost-shape scanner as a merge
+# check. scripts/cost_shapes_train.cx runs, for each deps/<repo> whose pin moved since COST_SHAPES_TRAIN_BASE
+# (default origin/release/0.18, the head a train locked on), that repository's make cost-shapes BASE=<old pin>
+# and make growth BASE=<old pin>, with the tools of the pinned deps/cx-tooling and this tree's cx. make budget
+# is off by default and the run says so; COST_SHAPES_TRAIN_BUDGET=1 turns it on (then also in every repository
+# when cx-core-code's pin moves). A moved repository with no target for a check is named on a SKIPPED line; one
+# whose old pin had the target and whose new pin has none is red. Exit 1 names each red check with the
+# scanner's own lines; exit 2 is a refusal (base unreadable, a deps checkout off its pin).
+# cost-shapes-train-selftest proves it on a planted root: a splice build, a [$concat] accumulator, a durable
+# append in a [?for] and (budget on) +10 % steps on a budget row each turn the step red and are named; budget
+# off leaves that plant unrun and says so; a removed target is red; a target never there is a named skip.
+.PHONY: cost-shapes-train cost-shapes-train-selftest
+cost-shapes-train: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+cost-shapes-train: build-vcx
+	@"$(CX_BIN)" --allow-read --allow-subprocess --allow-env --allow-clock scripts/cost_shapes_train.cx --base "$(or $(COST_SHAPES_TRAIN_BASE),origin/release/0.18)"
+
+cost-shapes-train-selftest: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+cost-shapes-train-selftest:
+	@"$(CX_BIN)" --allow-all scripts/cost_shapes_train_selftest.cx
 
 .PHONY: check-verification-budget-selftest
 check-verification-budget-selftest: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
@@ -3361,7 +3699,7 @@ docs-flow-gate: build-vcx
 # merge-flow-gate, premerge-flow-gate and premerge-flow run the integrator
 # protocol's flow documents under flows/. Those documents stay private, so the
 # targets, their TEST_TARGETS membership and their selection rows live in
-# flows/private.mk. The `-include` beside TEST_TARGETS pulls that file in. The
+# flows/private-targets.cxd (it replaced flows/private.mk, LANG-1). The block beside TEST_TARGETS reads it. The
 # public `cx` carries no such file, so its `make test` never lists them.
 
 # ── release-flow-gate — the release document's own fixture (RULED: RFLOW-1
@@ -3381,11 +3719,27 @@ docs-flow-gate: build-vcx
 # A real cut tags, pushes and publishes, so the gate simulates it. The
 # document, its env, flows/ci-acts.cx and this row are PUBLIC (L96, PRIVMK-1),
 # so the front door grades its own release document.
+#   - the packages step's dry run (scripts/publish_packages_selftest.cx,
+#     cx-private#2043 #2044): wheels + formula from a fixture release, the
+#     PyPI same/other-bytes answers, a token-less real run refused, a re-run
+#     byte-identical and skipping both wheels, the tap's formula compared.
+#   - the public-snapshot step's script (scripts/public_snapshot.cx
+#     --self-test, cx-private#2131): fixture repositories, no network — every
+#     refusal (a tracked change, a -dev VERSION, a wrong --tag, an unnamed pin,
+#     an unallowed key, a moved public main, a tag already public), the
+#     cx-private paths left out, the names rewritten and the deps tree
+#     re-recorded, and a real fast-forward push read back.
+#   - the release flow's own scripts on scratch release roots
+#     (scripts/release_flow_selftest.cx, cx-private#2144): a dry tag whose
+#     real tag would refuse exits 3 naming each refusal.
 .PHONY: release-flow-gate
 release-flow-gate: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
 release-flow-gate: build-vcx build-extraction-probe
 	@CX_BIN="$(CX_BIN)" "$(CX_BIN)" --allow-read --allow-write --allow-subprocess --allow-env --allow-clock scripts/ci_flow_gate.cx release
 	@"$(CX_BIN)" --allow-read --allow-write --allow-subprocess --allow-env scripts/r22_profile_load_selftest.cx $(EXTRACTION_PROBE) deps/cx-core-code/vcx/target
+	@"$(CX_BIN)" --allow-all scripts/publish_packages_selftest.cx
+	@"$(CX_BIN)" --allow-all scripts/public_snapshot.cx --self-test
+	@"$(CX_BIN)" --allow-all scripts/release_flow_selftest.cx
 
 .PHONY: test-docs
 test-docs: export CX_GATE_OWNER := $(shell echo $$PPID)
@@ -3708,10 +4062,10 @@ CX_CACHE ?=
 # ── The ledger is a DIRECTORY, one file per writer (#1013) ───────────────────
 # It used to be a single append-target file that test-vcx-suite truncated at
 # the top of its own recipe. That is a lost-update race under `make -j`: the
-# writers are three independent make targets — test-vcx-suite (via the
-# vcx/testenv steps it runs), test-vcx-columnar, and, since #989,
-# test-vcx-sqlite — and nothing ordered the truncation before the appends. A
-# sqlite or columnar self-skip that landed BEFORE test-vcx-suite reached its
+# writers were independent make targets — test-vcx-suite (via the
+# vcx/testenv steps it runs), test-vcx-columnar, and (#989 until
+# cx-platform-store#144) test-vcx-sqlite — and nothing ordered the truncation
+# before the appends. A columnar self-skip that landed BEFORE test-vcx-suite reached its
 # `rm -f` was erased, so the digest under-reported. stdout still carried the
 # SKIP line, so nothing went fully silent — which is exactly why it could sit
 # there: the digest, the surface a reader is told to trust for the count, was
@@ -3790,9 +4144,11 @@ fixtures-census-reset:
 #     still a real failure: the retry re-runs the step, and a deterministic
 #     wrong answer fails again.
 SUITE_SERIAL_RETRY := deps/cx-core-code/vcx/tests/env_retention_test.v \
+                      deps/cx-core-code/vcx/tests/native_par_lazy_test.v \
                       deps/cx-core-code/vcx/tests/process_pty_test.v \
                       deps/cx-core-code/vcx/tests/code_eval_fixtures_test.v \
-                      deps/cx-core-code/vcx/tests/code_eval_fixtures_shards_test.v
+                      deps/cx-core-code/vcx/tests/code_eval_fixtures_shards_test.v \
+                      deps/cx-core-code/vcx/tests/set_contains_cost_margin_test.v
 
 # ── the grader's SHARDS carry its roster row too (#1448, RULED: 1448-a) ─────
 # 1448-a split the eval grading's stdlib walk out of code_eval_fixtures_test.v and
@@ -3923,6 +4279,10 @@ RETRY_REASON_CASE = case "$$rel" in \
 	    reason="\#1432 timing under load: test_retry_without_delay_does_not_suspend is a WALL-CLOCK control row (delay=0 must cost < 40 ms) and read 42 ms at load 190-218 while two pipelines built at -j; nothing in that head touched the retry path, and the bound is NOT loosened" ;; \
 	  deps/cx-core-code/vcx/tests/code_eval_fixtures_test.v|deps/cx-core-code/vcx/tests/code_eval_fixtures_shards_test.v) \
 	    reason="\#1432 early exit under load: the grader runs 20+ minutes over 4583 fixtures, and the failing run exited after 13.8 s with NO assertion while a parallel step relinked libcx.dylib/cx; the step's first line and its first failure now name the cx build identity, so a mid-run relink says so itself" ;; \
+	  deps/cx-core-code/vcx/tests/native_par_lazy_test.v) \
+	    reason="\#2046 memory row read alone: the N=1 resident peak of a built executable with and without the native [par] loop (bound 5% with one 16 KB page of slack each side, ruling box-2 13:19 ET 11-20) moves in 16 KB pages beside a -j storm (7.08 vs 6.70 MB in the 6-job set, 7.063 vs 6.703 alone x3); the bound is NOT loosened by the retry" ;; \
+	  deps/cx-core-code/vcx/tests/set_contains_cost_margin_test.v) \
+	    reason="https://github.com/cx-home/cx-private/issues/2105 cost row read under load: the set:contains filter over 1.5x the [=] filter is judged only on runs whose least reads two more reads corroborate (cx-private\#2102); inside the -j12 storm, 14 busy loops of its own on top, 1 of 30 runs corroborated (box-2 94bdbdffd), and alone on a quiet box-2 10 of 10 do (1.37-1.46); the 1.5x bound, the 14 busy loops and the 10-run count are NOT loosened by the retry" ;; \
 	  deps/cx-core-code/vcx/tests/env_retention_test.v) \
 	    reason="\#1597 memory gauge under load: the bytes twelve connector loads retain over what two retain, read after forced collections, moves with the -gc e collection point under a -j storm (3.6 in the -j28 storm on 7ac722830, 98.4x in the storm on 684a12502, 0.05 idle); the 3.0 bound is NOT loosened" ;; \
 	  bench/repr/run.cx) \
@@ -4203,15 +4563,24 @@ check-conformance-coverage:
 # with cx-platform-xap's extraction -- xap's OWN contract revision, checked
 # and regenerated against xap's own tree there, not this Makefile's targets.
 #
-# .PHONY: check-contract-revision contract-revision-regen contract-revision-repin
-# check-contract-revision:
-# 	@bash scripts/check_contract_revision.sh
-#
+# .PHONY: contract-revision-regen contract-revision-repin
 # contract-revision-regen:
 # 	@bash scripts/gen_contract_revision.sh
 #
 # contract-revision-repin:
 # 	@bash scripts/gen_contract_revision.sh --repin
+#
+# BACK IN TEST_TARGETS (cx-platform-xap#34): the CHECK runs here again, out of
+# the pin, against THIS front door's VERSION. Retired, nothing the release ran
+# read the toolchain stamp, and pkg-seal wrote toolchain=0.18.0-pre.1 into
+# every package the 0.18.0 binary sealed. It refuses a stamp
+# (deps/cx-platform-xap/vcx/xap/xap_contract_revision.v) that differs from
+# VERSION, and a §1.2 body moved without a bump or re-pin. Regenerating stays
+# xap's own act (`make contract-revision-regen` in that repository).
+.PHONY: check-contract-revision
+check-contract-revision:
+	@test -f deps/cx-platform-xap/scripts/check_contract_revision.sh || { echo "check-contract-revision: deps/cx-platform-xap is not there — run \`make deps-sync\`" >&2; exit 2; }
+	@cd deps/cx-platform-xap && CX_FRONT_DOOR_ROOT='$(CURDIR)' CX_BIN='$(TOOL_CX)' bash scripts/check_contract_revision.sh
 
 # ── #1216: the wall-clock step ──────────────────────────────────────────────
 # vcx/timing/*_test.v hold the assertions whose SUBJECT is elapsed time (boot
@@ -4233,7 +4602,7 @@ test-vcx-timing: build-vcx-dev
 # the SAME log and is indifferent to how many files produced it.
 SUITE_FILES ?= deps/cx-core-code/vcx/tests/
 
-test-vcx-suite: build-vcx-dev check-serial-retry-rosters check-fixture-shard-manifest fixtures-census-reset skip-ledger-reset
+test-vcx-suite: build-vcx-dev build-vcx-kit check-serial-retry-rosters check-fixture-shard-manifest fixtures-census-reset skip-ledger-reset
 	@$(JS_CLOSE) log=deps/cx-core-code/vcx/target/test-suite-run.log; stf=deps/cx-core-code/vcx/target/test-suite-status; \
 	{ $(V) -cc cc $(CX_GC) $(CX_ENGINES) $(CX_CACHE) test $(SUITE_FILES) 2>&1; echo $$? > $$stf; } | tee $$log; \
 	st=$$(cat $$stf); \
@@ -4396,7 +4765,7 @@ test-vcx-code: build-vcx-dev check-serial-retry-rosters
 # roster is a variable and `check-inmodule-test-roster` now fails on any
 # vcx/cx/*_test.v that is in neither list, so the next addition cannot be
 # forgotten silently. Delete both lists and glob the directory when #737 closes.
-CX_INMODULE_TESTS := $(CXD)/vcx/cx/program_interior_comments_test.v $(CXD)/vcx/cx/program_layout_test.v $(CXD)/vcx/cx/program_fmt_guard_test.v $(CXD)/vcx/cx/program_emit_head_ascription_test.v $(CXD)/vcx/cx/directive_emit_surface_test.v $(CXD)/vcx/cx/anchor_resolve_test.v $(CXD)/vcx/cx/numeric_exact_fast_test.v $(CXD)/vcx/cx/atom_test.v $(CXD)/vcx/cx/token_golden_test.v $(CXD)/vcx/cx/version_stamp_test.v $(CXD)/vcx/cx/html_url_codec_test.v $(CXD)/vcx/cx/span_jump_test.v $(CXD)/vcx/cx/feature_compat_test.v $(CXD)/vcx/cx/name_pool_contract_test.v $(CXD)/vcx/cx/schema_extensions_test.v $(CXD)/vcx/cx/node_api_test.v $(CXD)/vcx/cx/compound_key_decode_test.v $(CXD)/vcx/cx/numeric_exact_big_test.v $(CXD)/vcx/cx/numeric_exact_fix_test.v $(CXD)/vcx/cx/lint_l012_pred_test.v $(CXD)/vcx/cx/err_flag_test.v $(CXD)/vcx/cx/map_replace_present_test.v $(CXD)/vcx/cx/map_grow_lookup_test.v $(CXD)/vcx/cx/bytes_one_form_test.v $(CXD)/vcx/cx/pvec_test.v $(CXD)/vcx/cx/regex_re2_cursor_test.v $(CXD)/vcx/cx/regex_re2_linear_time_test.v $(CXD)/vcx/cx/parser_json_scratch_test.v $(CXD)/vcx/cx/text_hash_doc_test.v $(CXD)/vcx/cx/node_hash_doc_test.v $(CXD)/vcx/cx/float_read_test.v $(CXD)/vcx/cx/map_shape_test.v $(CXD)/vcx/cx/fn_compound_flag_test.v $(CXD)/vcx/cx/node_size_test.v $(CXD)/vcx/cx/pre_parse_def_test.v
+CX_INMODULE_TESTS := $(CXD)/vcx/cx/parse_long_run_budget_test.v $(CXD)/vcx/cx/program_node_size_test.v $(CXD)/vcx/cx/node_hash_buffer_219_test.v $(CXD)/vcx/cx/nh_sha256_hw_test.v $(CXD)/vcx/cx/convert_stale_stack_464_test.v $(CXD)/vcx/cx/doc_own_422_test.v $(CXD)/vcx/cx/emit_node_bin_to_test.v $(CXD)/vcx/cx/parse_view_422_test.v $(CXD)/vcx/cx/def_param_list_cap_test.v $(CXD)/vcx/cx/float_format_alloc_test.v $(CXD)/vcx/cx/hash_parse_alloc_422_test.v $(CXD)/vcx/cx/parse_data_node_bytes_104_test.v $(CXD)/vcx/cx/parse_data_node_inline_bufs_104_test.v $(CXD)/vcx/cx/program_token_cap_small_test.v $(CXD)/vcx/cx/program_directive_fmt_test.v $(CXD)/vcx/cx/program_interior_comments_test.v $(CXD)/vcx/cx/program_layout_test.v $(CXD)/vcx/cx/program_fmt_guard_test.v $(CXD)/vcx/cx/program_emit_head_ascription_test.v $(CXD)/vcx/cx/program_for_comp_fmt_test.v $(CXD)/vcx/cx/directive_emit_surface_test.v $(CXD)/vcx/cx/anchor_resolve_test.v $(CXD)/vcx/cx/numeric_exact_fast_test.v $(CXD)/vcx/cx/atom_test.v $(CXD)/vcx/cx/token_golden_test.v $(CXD)/vcx/cx/version_stamp_test.v $(CXD)/vcx/cx/html_url_codec_test.v $(CXD)/vcx/cx/span_jump_test.v $(CXD)/vcx/cx/feature_compat_test.v $(CXD)/vcx/cx/name_pool_contract_test.v $(CXD)/vcx/cx/schema_extensions_test.v $(CXD)/vcx/cx/node_api_test.v $(CXD)/vcx/cx/compound_key_decode_test.v $(CXD)/vcx/cx/numeric_exact_big_test.v $(CXD)/vcx/cx/numeric_exact_binary_test.v $(CXD)/vcx/cx/numeric_exact_fix_test.v $(CXD)/vcx/cx/lint_l012_pred_test.v $(CXD)/vcx/cx/err_flag_test.v $(CXD)/vcx/cx/map_replace_present_test.v $(CXD)/vcx/cx/map_valued_chunks_test.v $(CXD)/vcx/cx/map_grow_lookup_test.v $(CXD)/vcx/cx/bytes_one_form_test.v $(CXD)/vcx/cx/bytes_octets_test.v $(CXD)/vcx/cx/bytes_parts_test.v $(CXD)/vcx/cx/pvec_test.v $(CXD)/vcx/cx/regex_re2_cursor_test.v $(CXD)/vcx/cx/regex_re2_linear_time_test.v $(CXD)/vcx/cx/parser_json_scratch_test.v $(CXD)/vcx/cx/json_parse_bytes_test.v $(CXD)/vcx/cx/canonical_leaves_value_test.v $(CXD)/vcx/cx/parse_alloc_test.v $(CXD)/vcx/cx/emit_bin_alloc_test.v $(CXD)/vcx/cx/program_bin_test.v $(CXD)/vcx/cx/text_hash_doc_test.v $(CXD)/vcx/cx/text_hash_lane_422_test.v $(CXD)/vcx/cx/node_hash_doc_test.v $(CXD)/vcx/cx/bin_to_doc_alloc_test.v $(CXD)/vcx/cx/float_read_test.v $(CXD)/vcx/cx/map_shape_test.v $(CXD)/vcx/cx/fn_compound_flag_test.v $(CXD)/vcx/cx/node_size_test.v $(CXD)/vcx/cx/pre_parse_def_test.v $(CXD)/vcx/cx/columns_test.v $(CXD)/vcx/cx/type_expr_parse_test.v $(CXD)/vcx/cx/columns_corpus_test.v $(CXD)/vcx/cx/csv_columns_test.v $(CXD)/vcx/cx/parse_def_head_test.v $(CXD)/vcx/cx/codec_lookup_alloc_test.v $(CXD)/vcx/cx/codec_fill_test.v $(CXD)/vcx/cx/program_run_collapse_test.v $(CXD)/vcx/cx/map_chunked_set_test.v $(CXD)/vcx/cx/map_keyed_set_test.v $(CXD)/vcx/cx/ast_bin_wide_count_test.v $(CXD)/vcx/cx/native_held_test.v $(CXD)/vcx/cx/packed_element_test.v $(CXD)/vcx/cx/packed_array_test.v $(CXD)/vcx/cx/inline_array_test.v $(CXD)/vcx/cx/numeric_exact_bin_kernel_test.v $(CXD)/vcx/cx/node_hash_scratch_test.v $(CXD)/vcx/cx/dict_seal_rule_test.v $(CXD)/vcx/cx/new_attribute_alloc_test.v $(CXD)/vcx/arrow/table_doc_test.v
 CX_INMODULE_TESTS_EXCLUDED := $(CXD)/vcx/cx/parser_multidoc_test.v
 
 # check-build-input-roster (#1065) — forwards to vcx/, where the per-artifact
@@ -4417,10 +4786,14 @@ check-build-input-roster:
 # The selftest runs HERE (10 s), the way check-consolidation-manifests runs its
 # own: a fixture no step executes proves nothing about the tree it was written
 # for, and the selection rules are exactly the kind of thing that rots quietly.
+# The selftest runs with TEST_CHANGED_FORCE_UNION=1 exported, the environment an
+# escalated union's caller hands every step it runs (box-1's card152 union,
+# cx-private#2029): its synthetic worlds must judge the same whatever override
+# the caller carries — case H1 read the caller's override and saw no refusal.
 .PHONY: check-selection-manifest
 check-selection-manifest:
 	@$(TOOL_CX) --allow-read --allow-write scripts/check_selection_manifest.cx
-	@TOOL_CX=$(TOOL_CX) sh scripts/test_changed_selftest.sh
+	@TEST_CHANGED_FORCE_UNION=1 TOOL_CX=$(TOOL_CX) sh scripts/test_changed_selftest.sh
 
 # ── docs-voice-check (RULED: DOCS-43, RS-30) — the docs speak for CX ─────────
 # Counts the word "Python" (any case, whole word) in every served source —
@@ -4430,10 +4803,28 @@ check-selection-manifest:
 # under the allowance fails, naming the new count). The three bridge pages
 # keep their rows; the rows carrying wave= are the floors DOCS-49's voice
 # waves take to zero. In TEST_TARGETS; a row in scripts/test_changed.sh.
-.PHONY: docs-voice-check
-docs-voice-check: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+#
+# Three more rules in the same step and the same file (cx-private 2127), each
+# a ratchet: hedge (no sentence hedges about speed, maturity or parallel
+# work, none sells), claims (a speed, memory or parallel number in prose
+# links a report card row and equals it), tight (no paragraph of 40 words or
+# more repeats another page). The step runs its selftest first: a planted
+# hedge, a planted uncited number and a planted repeated paragraph must each
+# be refused. `make docs-voice-list` prints every finding (rule, page:line,
+# word, sentence); `make docs-tight-report` prints the guide's words per
+# section and total, the repeated paragraphs and each page's first two
+# sentences.
+.PHONY: docs-voice-check docs-voice-selftest docs-voice-list docs-tight-report
+docs-voice-check docs-voice-selftest docs-voice-list docs-tight-report: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
 docs-voice-check: build-vcx
+	@"$(CX_BIN)" --allow-read --allow-write scripts/gen_site/docs_voice_check.cx --selftest
 	@"$(CX_BIN)" --allow-read --allow-write scripts/gen_site/docs_voice_check.cx
+docs-voice-selftest: build-vcx
+	@"$(CX_BIN)" --allow-read --allow-write scripts/gen_site/docs_voice_check.cx --selftest
+docs-voice-list: build-vcx
+	@"$(CX_BIN)" --allow-read --allow-write scripts/gen_site/docs_voice_check.cx --list
+docs-tight-report: build-vcx
+	@"$(CX_BIN)" --allow-read --allow-write scripts/gen_site/docs_voice_check.cx --tight
 
 # ── docs-vocabulary-check (RULED: DOCS-51 §1, PLAY-2) — one vocabulary ──────
 # Counts the words the site does not use — "Ring 2"/"Ring 3", an "ecosystem
@@ -4455,8 +4846,12 @@ docs-vocabulary-check: build-vcx
 # under Reference only, the repositories sub-list equal to the served
 # repository pages, every served page within three links of index.html.
 .PHONY: nav-shape-check
-nav-shape-check: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
-nav-shape-check: site
+nav-shape-check:
+	@$(DOCS_TREE_LOCK) $(MAKE) --no-print-directory nav-shape-check-locked
+
+.PHONY: nav-shape-check-locked
+nav-shape-check-locked: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+nav-shape-check-locked: site
 	@"$(CX_BIN)" --allow-read --allow-write scripts/gen_guide/nav_shape_check.cx
 
 # ── ring-svg (RULED: DOCS-42, CICD-1) — the ring figure as a served file ─────
@@ -4479,13 +4874,19 @@ ring-svg:
 # the picture and the number cannot disagree. The plug-in figure
 # (plugs_svg.cx, one per repository from repos.cxd's pins= column) asserts
 # every pins= name is a row, no row pins itself, and each figure draws exactly
-# 1 + pins + pinned-by + modules nodes. In TEST_TARGETS; both read only the
-# registries and style.css, so the row is theirs.
+# 1 + pins + pinned-by + modules nodes. The pattern figures (pattern_svg.cx,
+# cx-private#2178) assert every shipped Ring 1 library is in exactly one
+# purpose group of registry/library-purposes.cxd, that the "what ships" figure
+# draws one name per library and per shipped platform row, and that the grants
+# the "allowed" figure marks are capability flags of the security spec. In
+# TEST_TARGETS; all three read only the registries, style.css and that spec,
+# so the row is theirs.
 .PHONY: ring-svg-check
 ring-svg-check: CX_BIN ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
 ring-svg-check: build-vcx
 	@"$(CX_BIN)" --allow-read --allow-write scripts/gen_site/ring_svg.cx --check
 	@"$(CX_BIN)" --allow-read --allow-write scripts/gen_site/plugs_svg.cx --check
+	@"$(CX_BIN)" --allow-read --allow-write scripts/gen_site/pattern_svg.cx --check
 
 # ── site-links-external (RULED: DOCS-45) — every external link, fetched ───────
 # Walks the assembled site/ (run `make site` first), collects every http(s)
@@ -4545,6 +4946,19 @@ issue-label-gate:
 	@"$(CX_BIN)" --allow-read --allow-write --allow-env scripts/issue_label_gate.cx --self-test
 	@"$(CX_BIN)" --allow-read --allow-write --allow-env --allow-subprocess scripts/issue_label_gate.cx
 
+# ── issue-text-check — NOVER-1 BEFORE an issue is filed (merge-speed-a, 12-11) ──
+# `make issue-text-check TITLE='<title>' BODY=<body-file>`: the same version
+# test issue-label-gate applies to the live tracker, on the text an agent is
+# about to file — exit 1 and the version named when the title or body names a
+# version of this line, so the refusal is read at filing time and not by a
+# merge gate (a store issue's text reddened issue-label-gate inside TRAIN 478).
+# Offline, no gh. Uses the installed cx when the tree has no build.
+.PHONY: issue-text-check
+issue-text-check: CX_BIN ?= $(firstword $(wildcard $(CURDIR)/deps/cx-core-code/vcx/target/cx) cx)
+issue-text-check:
+	@test -n "$(TITLE)" || { echo "issue-text-check: TITLE='<the issue title>' is required (BODY=<body-file> too, when it has a body)" >&2; exit 2; }
+	@"$(CX_BIN)" --allow-read --allow-write --allow-env scripts/issue_label_gate.cx --text "$(TITLE)" $(BODY)
+
 # ── conformance-suites (#1840; RULED: STREAM-1) — the published corpora ──────
 # JSONTestSuite, toml-test (TOML 1.0.0), the YAML test suite, UCD 16.0.0's case
 # mappings, RE2's search tests and the CSV spectrum, pinned verbatim with their
@@ -4591,6 +5005,22 @@ check-inmodule-test-roster:
 	  echo "  Add it to CX_INMODULE_TESTS, or to CX_INMODULE_TESTS_EXCLUDED with"; \
 	  echo "  the issue that owns the exclusion."; \
 	  exit 1; \
+	fi; \
+	if [ -d deps/cx-platform-connector/vcx/tests ]; then \
+	  cunlisted=""; \
+	  for f in deps/cx-platform-connector/vcx/tests/*_test.v; do \
+	    case " $(CONNECTOR_REAL_TESTS) $(CONNECTOR_TESTS_EXCLUDED) " in \
+	      *" $$f "*) ;; \
+	      *) cunlisted="$$cunlisted $$f" ;; \
+	    esac; \
+	  done; \
+	  if [ -n "$$cunlisted" ]; then \
+	    echo "check-inmodule-test-roster: connector test(s) that NO step runs (cx-private#2182) —"; \
+	    for f in $$cunlisted; do echo "    $$f"; done; \
+	    echo "  add it to CONNECTOR_REAL_TESTS (test-connector-real), or to"; \
+	    echo "  CONNECTOR_TESTS_EXCLUDED with the issue that owns the exclusion."; \
+	    exit 1; \
+	  fi; \
 	fi; \
 	unrun=""; \
 	for m in $$(grep -E "vmodule=[a-z_][a-z0-9_]*" registry/repos.cxd | grep -v "status=extracted" | grep -oE "vmodule=[a-z_][a-z0-9_]*" | cut -d= -f2); do \
@@ -4682,117 +5112,44 @@ test-vcx-cmd: build-vcx-dev
 # (libcx_arrow + libparquet via the C++ shim). It is therefore NOT in the default
 # `make test` gate — that gate stays green Arrow-free, and an ungranted/absent-Arrow
 # caller gets an honest E_STORE_UNRESOLVED_BACKEND (the gated-substrate posture).
-# This DEDICATED target builds the shim and runs the spec §9 acceptance gate
-# (store_columnar_test.v) with BOTH flags + Apache Arrow discovered via pkg-config,
-# so the backend is genuinely exercised (no unconsumed seam). CI runs this target on
-# a runner where Apache Arrow is installed (brew install apache-arrow / apt
-# libarrow-dev libparquet-dev). Mirrors test-python-arrow's build-the-lib-first shape.
-ifeq ($(UNAME_S),Darwin)
-  COLUMNAR_ARROW_PKGCONFIG := /opt/homebrew/opt/apache-arrow/lib/pkgconfig
-else
-  COLUMNAR_ARROW_PKGCONFIG :=
-endif
+# This DEDICATED target runs the spec §9 acceptance gate (store_columnar_test.v,
+# store_columnar_lineage_test.v) with BOTH flags against the PINNED Apache Arrow —
+# columnar-arrow's nix arrow-cpp, the one `make columnar-cx` links — and the shim
+# built over it, so the backend is genuinely exercised (no unconsumed seam).
+#
+# IT NEVER SKIPS. It used to probe pkg-config for a system Arrow (Homebrew /
+# apt, #318) and SELF-SKIP when the probe failed; on a box with no pkg-config
+# binary — box-2, the gate's own box — the probe always failed, so the step
+# printed SKIP and graded nothing while the two files still compiled, without
+# the defines, inside cx-platform-store's own test-v as empty test bodies. The
+# lever cx-platform-store#29 shipped with its schema test red under the defines
+# and no gate saw it. Now an absent Arrow is a failure: no nix, a nix that
+# cannot build the pin, or an arrow-cpp without parquet.pc stops the step
+# non-zero (columnar-arrow's own checks, and the parquet.pc check below). V
+# reads the .pc files itself, so no pkg-config binary is needed.
 .PHONY: test-vcx-columnar
-test-vcx-columnar: build-vcx-dev skip-ledger-reset
+test-vcx-columnar: build-vcx-dev columnar-arrow
 	# THREE lines, and the split is #1476's whole subject. GNU make EXECUTES a
 	# recipe line containing $(MAKE) even under `-n` — documented, and correct
 	# for a recursive make, which inherits -n through MAKEFLAGS and dry-runs in
-	# turn. What is not correct is what this recipe used to be: one `if … then
-	# $(MAKE) … && $(V) … test … ; fi` line, so `make -n test` executed the
-	# whole conditional, COMPILED AND RAN two V tests, aborted the listing
-	# before the serial tail, and did it outside the gate lock (-n skips
-	# check-gate-lock's recipe, which contains no $(MAKE), but not this one).
-	# Measured again on 2026-09-18 by an agent reading the -j goal list.
-	#
-	# So: the skip decision on its own line, the sub-make on its own line, and
-	# the V test on a line that contains no $(MAKE) at all — which is what make
-	# needs in order to honor -n for it. The three lines are sequenced through
-	# the skip ledger rather than through shell control flow, and that ledger is
-	# reset per run by the `skip-ledger-reset` prerequisite above, so the file's
-	# presence means "this run skipped", never "some earlier run did".
-	@$(JS_CLOSE) if ! PKG_CONFIG_PATH="$(COLUMNAR_ARROW_PKGCONFIG):$$PKG_CONFIG_PATH" pkg-config --exists arrow parquet 2>/dev/null; then \
-	  line="SKIP test-vcx-columnar: Apache Arrow/Parquet not discoverable via pkg-config (absent prerequisite, #318 — brew install apache-arrow / apt libarrow-dev libparquet-dev)"; \
-	  echo "$$line"; mkdir -p $(CX_SKIP_DIR); echo "$$line" > $(call CX_SKIP_FILE,test-vcx-columnar); \
-	fi
-	@$(JS_CLOSE) if [ ! -f "$(call CX_SKIP_FILE,test-vcx-columnar)" ]; then $(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx arrow-shim; fi
-	@$(JS_CLOSE) if [ ! -f "$(call CX_SKIP_FILE,test-vcx-columnar)" ]; then \
-	  PKG_CONFIG_PATH="$(COLUMNAR_ARROW_PKGCONFIG):$$PKG_CONFIG_PATH" $(V) -cc cc -enable-globals $(CX_GC) -d cxstore_columnar -d cx_arrow_files test deps/cx-platform-store/vcx/store/store_columnar_test.v deps/cx-platform-store/vcx/store/store_columnar_lineage_test.v; \
-	fi
-	# vcx/store/ RETIRED (RULED: RS-12, RS-8; #1591 item K3) — same fix as
-	# test-vcx-sqlite below: these two files moved with cx-platform-store's
-	# extraction and are read from the pinned checkout.
+	# turn. A recipe that put the sub-make and the V test on one line made
+	# `make -n test` COMPILE AND RUN two V tests outside the gate lock. So: the
+	# prerequisite check, the sub-make on its own line, and the V test on a
+	# line that contains no $(MAKE) at all — which is what make needs in order
+	# to honor -n for it.
+	@test -f '$(COLUMNAR_ARROW)/lib/pkgconfig/parquet.pc' || { echo "test-vcx-columnar: $(COLUMNAR_ARROW)/lib/pkgconfig/parquet.pc is not there — the pinned arrow-cpp (columnar-arrow) is missing or lost Parquet; never a skip" >&2; exit 2; }
+	@$(JS_CLOSE) $(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx arrow-shim ARROW_CXXFLAGS='-I$(COLUMNAR_ARROW)/include'
+	@$(JS_CLOSE) PKG_CONFIG_PATH='$(COLUMNAR_ARROW)/lib/pkgconfig' $(V) -cc cc -enable-globals $(CX_GC) -d cxstore_columnar -d cx_arrow_files test deps/cx-platform-store/vcx/store/store_columnar_test.v deps/cx-platform-store/vcx/store/store_columnar_lineage_test.v deps/cx-core-code/vcx/code/stdlib_parquet_write_test.v
+	# stdlib_parquet_write_test.v (cx pivots, cx-core-code#256): [$parquet:write]'s round trip, graded
+	# here under the same two flags — the plain build grades only its library error.
+	# vcx/store/ RETIRED (RULED: RS-12, RS-8; #1591 item K3): these two files
+	# moved with cx-platform-store's extraction and are read from the pinned
+	# checkout.
 
-# ── sqlite [$store] backend gate — #77 / #220 (concurrent-writer durability) ──
-# The sqlite:// store backend lives behind `-d cxstore_sqlite` (links libsqlite3).
-# It runs the gated in-module suite — the round-trip/dedup/integrity tests plus
-# the #220 concurrent-writer stress (32-wide burst through the daemon dispatch
-# path → no crash, cold reopen intact). On macOS the system libsqlite3 ships no
-# headers, so they come from Homebrew sqlite.
-#
-# IN TEST_TARGETS since #989. It was held out on the reasoning that `make test`
-# must stay green on a box without sqlite headers — but 41f44e97c then landed
-# #891's shared-open protection behind a step no gate ran, so the protection
-# could rot without anything noticing, which is the cost the exclusion was
-# actually buying. The header worry is answered the way #318 answers it for
-# test-vcx-columnar, three targets up: PROBE the prerequisite and SELF-SKIP with
-# a named reason into $(CX_SKIP_DIR) when it is absent (skips are counted
-# separately and printed loudly — never silently, never as failures). A box with
-# sqlite runs the step; a box without says so out loud.
-#
-# GATE-DURATION EVIDENCE (#700 dead-ends register — a step may not join the ring
-# on assertion; ledger/dead_ends_700_test_duration.md). MEASURED on the
-# reference machine, this recipe's own `v test` (the build-vcx-dev prerequisite
-# is shared with every other vcx step, so it is not marginal cost), 3/3 green on
-# every run:
-#
-#   cold caches, contended    231.1 s elapsed | comptime 674.9 CPU-s | runtime 1.6 s
-#   warm, uncontended          38.1 s elapsed | comptime 108.7 CPU-s | runtime 4.4 s
-#   THIS recipe at HEAD,
-#   after a full build-dev      73.7 s elapsed | comptime 218.1 CPU-s | runtime 1.2 s
-#
-# The third row is the one to budget against — the shape a gate run actually
-# sees, and it reproduced within 3% across a rebase (75.8 s / 224.0 CPU-s on the
-# earlier base). Sized the way the register's POST-CLOSE ADDENDUM requires: by
-# CPU, not by serial length. The gate is THROUGHPUT-bound (1,154 s wall x 12
-# cores against 182 CPU-min is ~9.5x parallelism, already near the 15.2-min CPU
-# floor), so a step's own duration is NOT its cost — its CPU-min is. This step
-# adds 3.6 CPU-min (+2.0% of 182), projecting to ~+23 s of gate wall; the warm
-# and cold extremes bracket that at +1.0% and +6.2%.
-#
-# The estimate in #989 ("seconds") was low by 6-60x, and the reason is worth
-# recording: the RUNTIME is milliseconds (1.2-4.4 s for all three suites), but V
-# recompiles the whole platform module once per test FILE, so the step is ~99%
-# compile. A step's runtime is not its gate cost.
-#
-# What it buys: the ONLY gate coverage of the sqlite backend, including #891's
-# shared-open protection and the #220 concurrent-writer durability contract.
-# Before this the alternative was not a cheaper step, it was no coverage.
-ifeq ($(UNAME_S),Darwin)
-  SQLITE_CFLAGS := -I/opt/homebrew/opt/sqlite/include
-  SQLITE_LDFLAGS := -L/opt/homebrew/opt/sqlite/lib
-  SQLITE_PKGCONFIG := /opt/homebrew/opt/sqlite/lib/pkgconfig
-else
-  SQLITE_CFLAGS :=
-  SQLITE_LDFLAGS :=
-  SQLITE_PKGCONFIG :=
-endif
-.PHONY: test-vcx-sqlite
-test-vcx-sqlite: build-vcx-dev skip-ledger-reset
-	@$(JS_CLOSE) if ! PKG_CONFIG_PATH="$(SQLITE_PKGCONFIG):$$PKG_CONFIG_PATH" pkg-config --exists sqlite3 2>/dev/null; then \
-	  line="SKIP test-vcx-sqlite: libsqlite3 development headers not discoverable via pkg-config (absent prerequisite, #318 — brew install sqlite / apt libsqlite3-dev)"; \
-	  echo "$$line"; mkdir -p $(CX_SKIP_DIR); echo "$$line" > $(call CX_SKIP_FILE,test-vcx-sqlite); \
-	else \
-	  $(V) -cc cc $(CX_GC) -d cxstore_sqlite -cflags "$(SQLITE_CFLAGS)" -ldflags "$(SQLITE_LDFLAGS)" test deps/cx-platform-store/vcx/store/store_sqlite_test.v deps/cx-platform-store/vcx/store/store_sqlite_encryption_test.v deps/cx-platform-store/vcx/store/store_concurrent_writer_test.v; \
-	fi
-	# vcx/store/ RETIRED (RULED: RS-12, RS-8; #1591 item K3): the three files
-	# above moved with cx-platform-store's extraction; this recipe reads them
-	# from the pinned checkout deps.cxd fetches (`build-vcx-dev`'s own
-	# `deps-present` prerequisite already refuses a run with no checkout).
-	# Found stale because pkg-config is absent on this box (a DIFFERENT #318
-	# skip masked it): a direct compile against deps/cx-platform-store/vcx/
-	# store/{store_sqlite_test.v,store_sqlite_encryption_test.v,store_
-	# concurrent_writer_test.v} with the same flags, sqlite headers found via
-	# Homebrew directly, passed 3/3.
+# The sqlite [$store] backend gate (test-vcx-sqlite, #77 / #220 / #989) and the
+# sftp:// reader gate (test-vcx-sftp, cx-platform-store#137) went with those store
+# locations: a cx store does not live on sqlite or sftp (cx-platform-store#144,
+# the operator's decisions of 2026-12-05), so the store carries neither backend.
 
 # V module search path. `lang/v/native/` + `lang/v/conformance.v` import
 # `cx` and `code` modules whose source lives under `vcx/`. The historical
@@ -4879,14 +5236,16 @@ release-all: publish-org
 # scripts/publish_packages.cx: one cxlib platform wheel per release tarball
 # (the pinned cx-binding-python's tooling/wheel.cx, the tarball's own libcx
 # inside) uploaded to PyPI, and Formula/cx.rb of cx-home/homebrew-cx from the
-# release's SHA256SUMS.txt. MODE=dry (the default) builds and renders into
-# vcx/target/publish/ and uploads/pushes nothing; MODE=real needs PYPI_TOKEN
-# and HOMEBREW_TAP_TOKEN in the environment (never in a file). Idempotent.
-#   make publish-packages TAG=vX.Y.Z [MODE=dry|real] [ASSETS=<dir>]
+# release's SHA256SUMS.txt, plus the cxlib sdist (cx-private#2043). MODE=dry
+# (the default) builds and renders into vcx/target/publish/ and uploads/pushes
+# nothing; MODE=real needs PYPI_TOKEN and HOMEBREW_TAP_TOKEN in the environment
+# (never in a file). INDEX=testpypi: the rehearsal on test.pypi.org with
+# TESTPYPI_TOKEN alone, cxlib only (release-process.md §2.1). Idempotent.
+#   make publish-packages TAG=vX.Y.Z [MODE=dry|real] [INDEX=pypi|testpypi] [ASSETS=<dir>]
 .PHONY: publish-packages publish-packages-selftest
 publish-packages:
 	@test -n "$(TAG)" || { echo "publish-packages: TAG=vX.Y.Z is required" >&2; exit 2; }
-	@$(TOOL_CX) --allow-all scripts/publish_packages.cx --tag=$(TAG) --mode=$(or $(MODE),dry) $(if $(ASSETS),--assets=$(ASSETS))
+	@$(TOOL_CX) --allow-all scripts/publish_packages.cx --tag=$(TAG) --mode=$(or $(MODE),dry) --index=$(or $(INDEX),pypi) $(if $(ASSETS),--assets=$(ASSETS))
 
 publish-packages-selftest:
 	@$(TOOL_CX) --allow-all scripts/publish_packages_selftest.cx
@@ -5231,6 +5590,53 @@ test-vcx-resilience-matrix: build-vcx
 .PHONY: test-vcx-concurrency-soundness
 test-vcx-concurrency-soundness:
 	zsh scripts/concurrency_soundness_gate.sh
+
+# cx-private#2018 (cx-private#1923 §2 row 4): cx-examples' stress corpus (16 programs; goroutines, many-workers and async-futures
+# at widths 64 and 128) and the §1 [par] rows (csv-aggregate, json-codec, template-render, sql-roundtrips at k = 1, 8, 28)
+# (scripts/sanitize_corpus.cx), after the concurrency-soundness gate's stressors — HTTP, churn,
+# main loop, workers, vthread returns and the [par] stressor (vcx/tests/soundness/par_churn.cx) — run on
+# an AddressSanitizer + UndefinedBehaviorSanitizer cli of this tree (TSan is blind to the residual
+# object-level use-after-free of the cx-private#57 lineage; these see heap misuse). The cli is
+# cx-core-code's `cli` recipe at -O1 with the sanitizers, to its own path; the collector's own functions
+# are left uninstrumented for ASan (scripts/sanitize_ignorelist.txt says why). A sanitizer report aborts
+# the run (abort_on_error), which the gate counts as a crash, so any report is red. Apple clang 21 on
+# macOS 26.5 runs ASan (the abi-c-test note below predates it).
+# PORTABLE=true (cx-private#2072): under devbox `cc` is the Nix clang, whose ASan runtime is a Nix-store
+# dylib — portable_links.cx refuses that for a SHIPPED binary, and it refused this one at the `cli` recipe's
+# last line on every post-merge run from 11-16, so no sanitizer ran. cx_sanitize is this box's test
+# artifact at its own path, never shipped (as test-db-real's and the columnar kit's clis); the shipped
+# cx is never relinked by this step and check-portable-links still grades every shipped artifact.
+# cx-examples at a recorded commit: the stress corpus and the §1 [par] programs scripts/sanitize_corpus.cx runs on the cli
+# (7c6768fe, cx-private#2038: scaling.cx reads the box per OS and the workload stack is locked per platform, so the same
+# commit's [par] rows run in the Linux step too; the tz-transitions snapshot from tzdata 2026f). efc62090 (cx-examples#427,
+# cx-private#2084): python-check asks the interpreter for its build isolated (python -I), so devbox's PYTHONPATH no longer
+# makes the PGO+LTO 3.12 read as unoptimized and the [par] rows run under devbox
+SANITIZE_EXAMPLES := efc620903e38ce3a70bced4deac097ca07bb2a33
+SANITIZE_CLI := deps/cx-core-code/vcx/target/cx_sanitize
+SANITIZE_CFLAGS := -O1 -g -fno-omit-frame-pointer -fsanitize=address,undefined -fsanitize-ignorelist=$(CURDIR)/scripts/sanitize_ignorelist.txt -fno-sanitize-recover=undefined -DNDEBUG -fwrapv
+# cx-private#2084: the sanitizer runtime of the compiler the cli is built with is probed first (a C hello world
+# with the same sanitizers, under a 15 s limit); one that hangs at start-up stops the step naming the compiler.
+# On macOS that compiler is the system toolchain's clang (xcrun's, with devbox's DEVELOPER_DIR and SDKROOT
+# unset: devbox points both at the Nix apple-sdk, so even /usr/bin/clang resolves to the Nix clang there), not
+# devbox's Nix clang: compiler-rt 21.1.8's ASan runtime deadlocks in its own initializer on macOS 26.6
+# (InitializeShadowMemory -> get_dyld_hdr -> dyld_shared_cache_iterate_text_swift -> _Block_copy -> malloc ->
+# the ASan malloc zone -> AsanInitFromRtl, spinning on the init mutex its caller holds; `sample` of a hello
+# world, 11-21), so no program built with it reaches main; Apple's runtime for the same OS starts. The step
+# writes vcx/target/sanitize-cc/cc, a two-line wrapper that runs that clang with DEVELOPER_DIR unset and
+# SDKROOT the host SDK (xcrun --show-sdk-path), probes it, and puts it first on PATH for the cli's `-cc cc` alone; the sanitizers, the flags, the
+# rows and the corpus are unchanged, and the other binaries the soundness gate builds (no sanitizer) keep
+# devbox's cc. Linux keeps `cc`.
+SANITIZE_HOST_CC ?= $(if $(filter Darwin,$(shell uname -s)),$(shell env -u DEVELOPER_DIR -u SDKROOT /usr/bin/xcrun -f clang 2>/dev/null),$(shell command -v cc))
+SANITIZE_HOST_SDK ?= $(if $(filter Darwin,$(shell uname -s)),$(shell env -u DEVELOPER_DIR -u SDKROOT /usr/bin/xcrun --show-sdk-path 2>/dev/null))
+SANITIZE_CC_DIR := $(CURDIR)/vcx/target/sanitize-cc
+.PHONY: test-vcx-sanitize
+test-vcx-sanitize:
+	@test -n "$(SANITIZE_HOST_CC)" || { echo 'test-vcx-sanitize: no host C compiler (xcrun -f clang / cc) found (cx-private#2084)' >&2; exit 2; }
+	@mkdir -p $(SANITIZE_CC_DIR) && printf '#!/bin/sh\nexec env -u DEVELOPER_DIR -u SDKROOT %s %s "$$@"\n' '$(if $(SANITIZE_HOST_SDK),SDKROOT=$(SANITIZE_HOST_SDK))' '$(SANITIZE_HOST_CC)' > $(SANITIZE_CC_DIR)/cc && chmod +x $(SANITIZE_CC_DIR)/cc
+	$(TOOL_CX) --allow-all scripts/sanitize_runtime_probe.cx $(SANITIZE_CC_DIR)/cc
+	PATH="$(SANITIZE_CC_DIR):$$PATH" $(MAKE) -s -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx TOOL_CX=$(TOOL_CX) cli CLI=$(CURDIR)/$(SANITIZE_CLI) "PROD_CFLAGS=$(SANITIZE_CFLAGS)" PORTABLE=true
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:abort_on_error=1 CX_CRASH_BIN=$(CURDIR)/$(SANITIZE_CLI) zsh scripts/concurrency_soundness_gate.sh
+	ASAN_OPTIONS=detect_leaks=0:abort_on_error=1 UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1:abort_on_error=1 $(TOOL_CX) --allow-all scripts/sanitize_corpus.cx $(CURDIR)/$(SANITIZE_CLI) $(CURDIR)/vcx/target/sanitize-examples $(SANITIZE_EXAMPLES) $(TOOL_CX)
 
 # ── Gate 6 — service + client round-trip ──────────────────────────────────
 # Drives the 21 services + clients fixtures in conformance/code.txt via
@@ -5806,7 +6212,7 @@ test-agent-real: build-vcx
 	  CX_BIN="$(CURDIR)/deps/cx-core-code/vcx/target/cx" CX_NOLIVE_BIN="$(CURDIR)/deps/cx-core-code/vcx/target/profiles/cli/cx" "$(CURDIR)/deps/cx-core-code/vcx/target/cx" --allow-all real/$$t || st=1; \
 	done; exit $$st
 
-## test-connector-real  The connector package's six live tests as
+## test-connector-real  The connector package's V test files as
 ##                  their own step (RULED: RS-12, RS-8, RS-27; #1591 item
 ##                  K3): connector_live_test.v boots `reference/acme/
 ##                  acme.mock.cx` — an in-tree [?http-service] — and drives
@@ -5840,7 +6246,7 @@ test-agent-real: build-vcx
 ##                  RS-16, over a released cx). THE TESTS MOVED AND THE STEP
 ##                  DID NOT (RULED: RS-12, #1591 item 11, the test-sso-
 ##                  interop shape): a `ships=package` repo carries no V
-##                  toolchain of its own (RS-25), so `v test` runs the six
+##                  toolchain of its own (RS-25), so `v test` runs the seven
 ##                  files straight out of the pinned checkout, from THIS
 ##                  tree's root, so every relative path inside them (the
 ##                  mock, the reference deployment) still resolves here.
@@ -5851,7 +6257,60 @@ CONNECTOR_REAL_TESTS := deps/cx-platform-connector/vcx/tests/connector_live_test
                         deps/cx-platform-connector/vcx/tests/connector_bus_test.v \
                         deps/cx-platform-connector/vcx/tests/sync_live_test.v \
                         deps/cx-platform-connector/vcx/tests/connector_mail_test.v \
-                        deps/cx-platform-connector/vcx/tests/connector_mail_login_test.v
+                        deps/cx-platform-connector/vcx/tests/connector_mail_login_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_http_policy_test.v
+# The other test files of the connector's vcx/tests/ (https://github.com/cx-home/cx-private/issues/2182):
+# before it no make step named them, so nothing graded them after a merge. Each read 1 passed
+# on the landed head 10f6972dc (connector 0a79342, box-p 12-14, 0.9-25 s a file); the budget,
+# alloc and instr files count (steps, bytes, instructions), they do not time, so they run here.
+CONNECTOR_REAL_TESTS += deps/cx-platform-connector/vcx/tests/connector_auth_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_bus_lane_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_db_kept_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_db_call_instr_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_adapter_table_bytes_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_kept_facts_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_kept_walk_r7_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_kept_walk_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_lane_instr_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_read_refused_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_resume_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_run_budget_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_styles_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_drain_budget_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_walk_budget_test.v \
+                        deps/cx-platform-connector/vcx/tests/sync_crash_test.v \
+                        deps/cx-platform-connector/vcx/tests/sync_index_seg_test.v \
+                        deps/cx-platform-connector/vcx/tests/sync_page_budget_test.v \
+                        deps/cx-platform-connector/vcx/tests/sync_placed_test.v \
+                        deps/cx-platform-connector/vcx/tests/sync_run_flat_test.v \
+                        deps/cx-platform-connector/vcx/tests/connector_publish_alloc_test.v \
+                        deps/cx-platform-connector/vcx/tests/sync_served_test.v \
+                        deps/cx-platform-connector/vcx/tests/sync_index_flat_test.v
+# connector-61-limits-001: the fixed limits of https://github.com/cx-home/cx-platform-connector/issues/61
+# (RULING dispatcher 17:37 + 18:17 ET 12-19): 100,000 records as 500 page calls, 0 errors, every row
+# present; loose gate bounds 10 us of user CPU a record, 32 MB peak, 16 B a record peak growth
+# 100,000 -> 400,000 (box-p limits 2.5 us wall, 22 MB, 10 B are read at the close). One call a
+# record reads 340 us of user CPU; 1-2 min on a loaded box-2 (2,000 full-flush commits at 400,000).
+CONNECTOR_REAL_TESTS += deps/cx-platform-connector/vcx/tests/connector_db_limits_test.v
+# connector_bus_served_limits_test.v: the fixed limits of https://github.com/cx-home/cx-platform-connector/issues/55
+# (RULING (OPERATOR) APPLES-55B, limits CONFIRMED 17:45 ET 12-19): 10k + 100k x 1 KB at both ack modes over a
+# served fabric, a fresh daemon a size; client growth <= 256 B/msg, peak <= 56 MB at the gate (the quiet box-p bar read,
+# CX_LIM55_BAR=1: 64 B/msg, 40 MB; https://github.com/cx-home/cx-private/issues/2184), daemon growth <= 7,500 B/msg,
+# 0 errors, all delivered; the gate's time limits are CPU (user + system) a message, client <= 1,000 us, daemon <= 1,000 us
+# (wall time at box-2 load is the box's: https://github.com/cx-home/cx-platform-fabric/issues/36; box-p wall limits 85 / 18 us
+# are read at the close). Its 100 x 4 MB case is strict since the fabric pin carrying https://github.com/cx-home/cx-platform-fabric/issues/37.
+CONNECTOR_REAL_TESTS += deps/cx-platform-connector/vcx/tests/connector_bus_served_limits_test.v
+# A *_test.v of that directory that no step runs, each with the issue that owns it;
+# check-inmodule-test-roster refuses a file in neither list (cx-private#2182).
+#   sync_served_test.v came back with connector 98609cc (row d over this tree's own daemon,
+#   connector 5fe172e) and store 2ad06fa: rows a-e 3 of 3 on release 6e51d0f66
+#   (https://github.com/cx-home/cx-platform-connector/issues/90).
+#   sync_index_flat_test.v came back with store 70e55404 (https://github.com/cx-home/cx-platform-store/issues/209:
+#   index-flat 4.51x against 5.3x; https://github.com/cx-home/cx-platform-connector/issues/92).
+#   connector_publish_alloc_test.v came back with connector 98609cc: it meters 1,000 publishes
+#   after 300 warm-up publishes in one process (a module-cache miss in one of two subtracted
+#   processes read 1.87 B a byte cold; https://github.com/cx-home/cx-platform-connector/issues/92).
+CONNECTOR_TESTS_EXCLUDED :=
 .PHONY: test-connector-real
 test-connector-real: build-vcx
 	@for t in $(CONNECTOR_REAL_TESTS); do \
@@ -5886,7 +6345,11 @@ test-connector-real: build-vcx
 ##                  surface-routes joined when cx-platform-xap issue 10 (the
 ##                  quoted printed spelling the serializer prints bare)
 ##                  landed (RULED: STREAM-1).
-XAP_UMBRELLA_TESTS = $(sort $(wildcard deps/cx-platform-xap/vcx/tests/*_test.v))
+##                  cx-platform-xap#29: the module's own white-box file,
+##                  vcx/xap/xap_test.v (module xap), ran on no step either; it
+##                  rides here (the follow's expect-pos arm needs the module's
+##                  internals, and the file's older cases pass with it).
+XAP_UMBRELLA_TESTS = $(sort $(wildcard deps/cx-platform-xap/vcx/tests/*_test.v)) deps/cx-platform-xap/vcx/xap/xap_test.v
 .PHONY: test-xap-umbrella
 test-xap-umbrella: build-vcx-dev
 	@test -f deps/cx-platform-xap/vcx/tests/xap_umbrella_test.v || { \
@@ -6027,23 +6490,141 @@ db-real-cx: check-gate-lock deps-present
 # cx-platform-store's tooling/columnar_check.cx (the db-real driver shape:
 # the program lives in the pinned repository): a parquet and an arrow-ipc store
 # put, reopen and read back, each file the standard format.
+#
+# THE ENGINES (cx-private#2003). A migration's initial load reads a legacy
+# postgres or mysql database and writes the columnar store, so cx-columnar
+# carries db-real-cx's engines too: -d cx_db_pg -d cx_db_mysql, linking the same
+# devbox libpq and libmysqlclient through the same PKG_CONFIG_PATH and
+# PKG_CONFIG_PATH_DEFAULTS (the profile's openssl first). Before it, no front-door
+# binary did both, and cx-platform-reference#15's bulk-load ran its postgres
+# source as two processes joined by a pipe. test-columnar-cx proves the engines
+# are in: an open of a postgres and a mysql url with no server behind it answers
+# CXER1101 (the engine tried to connect), never CXER1100 (no such engine).
+#
+# THE LINK HOLDS ONLY WHAT IS CALLED (cx-private#2022). Every library a binary
+# links loads at every start, called or not: libpq's pkg-config line brought
+# libcurl (and its fifteen dependencies) into cx-columnar, which binds no
+# symbol from it — about 1.5 MB of peak RSS on a program that prints one
+# element. The link drops a library nothing binds (Darwin -dead_strip_dylibs,
+# Linux --as-needed), and test-columnar-cx holds it with
+# scripts/columnar_cx_link_check.cx: every library cx-columnar links is one it
+# binds a symbol from.
+#
+# ARROW ON FIRST USE (cx-private#2022). cx-columnar is built with -d cx_arrow_lazy: it links nothing of
+# Arrow, and cx-core-data's Arrow file module loads the shim — libcx_arrow_shim, a shared library
+# (cx-core-code's arrow-shim-shared) linked to the pinned libarrow and libparquet, built beside
+# cx-columnar in its target directory — on the first Parquet or Arrow IPC file a program reads or
+# writes. A program that never touches one never loads Arrow (about 5 MB of a hello world's peak);
+# test-columnar-cx holds it (columnar_cx_link_check.cx --never libarrow,libparquet) and the
+# store's Parquet put and read-back holds the first-use load working. The shim travels with
+# cx-columnar: an install puts libcx_arrow_shim beside it (or names it in $CX_ARROW_SHIM).
+#
+# THE DATABASE CLIENTS ON FIRST USE (cx-private#2022). cx-columnar is built with -d cx_db_lazy: it
+# links nothing of libpq or libmysqlclient, and cx-platform-db's postgres and mysql engines — the
+# ones $sql-open runs and, since the owner's choice (a), the ones cx-platform-store's SQL-server
+# substrate opens through — load each library on the first open of its scheme, from the path the
+# build names (-d cx_libpq= / -d cx_libmysqlclient=, the devbox libraries the link used to name)
+# or $CX_LIBPQ / $CX_LIBMYSQLCLIENT. A program that opens neither never maps them (about 5 MB of a
+# hello world's peak, with the OpenSSL they pull in); test-columnar-cx holds it (--never libpq,
+# libmysqlclient) and its engine probe (each scheme opened against port 1) holds the first-open
+# load working: a library that does not load fails it, never a CXER1101 that hides it.
+# AN EXECUTABLE BUILT FROM IT LANDS COLUMNAR TOO (cx-private#2025). `cx-columnar build [--native]`
+# links OUT from a kit; from the plain kit (target/native-kit) the build exited 0 and OUT refused
+# every columnar put-docs at run time (CXER1100). test-columnar-cx builds columnar_check.cx both
+# ways with cx-columnar into $(COLUMNAR_BUILD_CHECK), beside it (where cx-columnar's Arrow shim is
+# found), and runs each executable: it must land and read back as cx-columnar does.
 COLUMNAR_CX := $(CURDIR)/deps/cx-core-code/vcx/target/cx-columnar
+COLUMNAR_BUILD_CHECK := $(CURDIR)/deps/cx-core-code/vcx/target/cx-columnar-colcheck
+COLUMNAR_COMMA := ,
+COLUMNAR_LINK_TRIM := -ldflags $(if $(filter Darwin,$(UNAME_S)),-Wl$(COLUMNAR_COMMA)-dead_strip_dylibs,-Wl$(COLUMNAR_COMMA)--as-needed)
 COLUMNAR_NIXPKGS := github:NixOS/nixpkgs/c27cdad491a991b11ed731760aa2ef8db0cb0410
 COLUMNAR_ARROW := $(CURDIR)/deps/cx-core-code/vcx/target/arrow-cpp
-.PHONY: columnar-arrow columnar-cx test-columnar-cx
+# THE LIBRARY-DIRECTORY QUESTION columnar-cx asks of a .pc file (cx-private#2039):
+# $(call COLUMNAR_PCDIR,<package>,<pkg-config path>) answers the directory the lazy
+# build loads libpq / libmysqlclient from. check-columnar-pcdir asks it of
+# tooling/pc-ubuntu-22.04/ (libpq-dev 14's libpq.pc and libmysqlclient-dev's
+# mysqlclient.pc as Ubuntu 22.04 ships them) and expects /usr/lib/aarch64-linux-gnu
+# for both; test-columnar-cx runs it first.
+# The libdir variable first, else the -L of the Libs line: Ubuntu 22.04's libpq.pc
+# defines no libdir, so --variable=libdir alone answered '' in the gate's Linux
+# containers; the devbox files carry libdir and answer as before.
+# tooling/pc-ubuntu-22.04/system-lib/libpq.pc is Ubuntu's file with its Libs -L at
+# /usr/lib: in the container /usr/lib/<triplet> is one of pkg-config's own system
+# library directories, and pkg-config drops a -L naming one unless
+# PKG_CONFIG_ALLOW_SYSTEM_LIBS is set (box-1's Linux run, cx-private#2039
+# issuecomment-6936453542); /usr/lib is one on every build, so any host shows it.
+# COLUMNAR_PCDIR's -L read sets it.
+COLUMNAR_PCDIR = $(shell d=$$(PKG_CONFIG_PATH='$(2)' pkg-config --variable=libdir $(1) 2>/dev/null); [ -n "$$d" ] || d=$$(PKG_CONFIG_ALLOW_SYSTEM_LIBS=1 PKG_CONFIG_PATH='$(2)' pkg-config --libs-only-L $(1) 2>/dev/null | sed -n 's/^.*-L\([^ ]*\).*$$/\1/p'); echo "$$d")
+COLUMNAR_PQ_DIR = $(call COLUMNAR_PCDIR,libpq,$(DB_REAL_PC))
+COLUMNAR_MY_DIR = $(call COLUMNAR_PCDIR,mysqlclient,$(DB_REAL_PC))
+COLUMNAR_PC_FIXTURES := $(CURDIR)/tooling/pc-ubuntu-22.04
+COLUMNAR_DB_LAZY = -d cx_db_lazy -d cx_libpq=$(COLUMNAR_PQ_DIR)/$(if $(filter Darwin,$(UNAME_S)),libpq.5.dylib,libpq.so.5) -d cx_libmysqlclient=$(COLUMNAR_MY_DIR)/$(if $(filter Darwin,$(UNAME_S)),libmysqlclient.dylib,libmysqlclient.so)
+COLUMNAR_DFLAGS = -enable-globals -d cxstore_columnar -d cx_arrow_files -d cx_arrow_lazy -d cx_db_pg -d cx_db_mysql $(COLUMNAR_DB_LAZY)
+# cx-columnar's link kit (cx-private#2025): `cx-columnar build [--native]` links OUT from it, so it
+# is built with cx-columnar's -d flags (the link trim is the binary's own); the kit records them
+# (kit.dflags) and cx build refuses a kit that lacks one of the building cx's backends.
+COLUMNAR_KIT := $(CURDIR)/deps/cx-core-code/vcx/target/native-kit-col
+.PHONY: columnar-arrow columnar-cx test-columnar-cx check-columnar-pcdir
+check-columnar-pcdir:
+	@command -v pkg-config >/dev/null 2>&1 || { echo "check-columnar-pcdir: pkg-config is not on PATH — never a skip" >&2; exit 2; }
+	@pq='$(call COLUMNAR_PCDIR,libpq,$(COLUMNAR_PC_FIXTURES))'; my='$(call COLUMNAR_PCDIR,mysqlclient,$(COLUMNAR_PC_FIXTURES))'; \
+	  if [ "$$pq" = /usr/lib/aarch64-linux-gnu ] && [ "$$my" = /usr/lib/aarch64-linux-gnu ]; then echo "check-columnar-pcdir OK — libpq and mysqlclient both answer /usr/lib/aarch64-linux-gnu on tooling/pc-ubuntu-22.04"; \
+	  else echo "check-columnar-pcdir: columnar-cx's library-directory question answered libpq='$$pq' mysqlclient='$$my' on tooling/pc-ubuntu-22.04 (Ubuntu 22.04's libpq.pc names its directory in Libs only, no libdir) — expected /usr/lib/aarch64-linux-gnu for both (cx-private#2039)" >&2; exit 2; fi
+	@pq='$(call COLUMNAR_PCDIR,libpq,$(COLUMNAR_PC_FIXTURES)/system-lib)'; \
+	  if [ "$$pq" = /usr/lib ]; then echo "check-columnar-pcdir OK — libpq answers /usr/lib on tooling/pc-ubuntu-22.04/system-lib (a Libs -L naming a system directory)"; \
+	  else echo "check-columnar-pcdir: columnar-cx's library-directory question answered libpq='$$pq' on tooling/pc-ubuntu-22.04/system-lib, whose Libs -L names /usr/lib, one of pkg-config's own system library directories — expected /usr/lib (pkg-config drops such a -L unless PKG_CONFIG_ALLOW_SYSTEM_LIBS is set; in the ubuntu:22.04 container /usr/lib/<triplet> is one, cx-private#2039)" >&2; exit 2; fi
 columnar-arrow: deps-present
 	@command -v nix >/dev/null 2>&1 || { echo "columnar-arrow: nix is not on PATH — Apache Arrow is pinned from $(COLUMNAR_NIXPKGS)#arrow-cpp (devbox installs nix); never a skip" >&2; exit 2; }
 	@nix --extra-experimental-features 'nix-command flakes' build --out-link '$(COLUMNAR_ARROW)' '$(COLUMNAR_NIXPKGS)#arrow-cpp'
 	@test -f '$(COLUMNAR_ARROW)/lib/pkgconfig/parquet.pc' || { echo "columnar-arrow: $(COLUMNAR_ARROW) carries no parquet.pc — the pinned arrow-cpp lost Parquet" >&2; exit 2; }
 columnar-cx: check-gate-lock deps-present columnar-arrow
-	@$(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx arrow-shim ARROW_CXXFLAGS='-I$(COLUMNAR_ARROW)/include'
-	@PKG_CONFIG_PATH="$(COLUMNAR_ARROW)/lib/pkgconfig$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}" \
-	  $(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx cli CLI=$(COLUMNAR_CX) CX_DFLAGS='-enable-globals -d cxstore_columnar -d cx_arrow_files' PORTABLE=true
-test-columnar-cx: columnar-cx
+	@test -n '$(COLUMNAR_PQ_DIR)' && test -n '$(COLUMNAR_MY_DIR)' || { echo "columnar-cx: pkg-config under $(DB_REAL_PC) names no libpq or mysqlclient (libpq='$(COLUMNAR_PQ_DIR)' mysqlclient='$(COLUMNAR_MY_DIR)') — the devbox profile carries both; never a skip" >&2; exit 2; }
+	@$(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx arrow-shim-shared ARROW_CXXFLAGS='-I$(COLUMNAR_ARROW)/include' ARROW_LDFLAGS='-L$(COLUMNAR_ARROW)/lib -larrow -lparquet'
+	@PKG_CONFIG_PATH="$(COLUMNAR_ARROW)/lib/pkgconfig:$(DB_REAL_PC)$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}" \
+	  PKG_CONFIG_PATH_DEFAULTS="$(DB_REAL_PC_DEFAULTS)" \
+	  $(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx cli CLI=$(COLUMNAR_CX) CX_DFLAGS='$(COLUMNAR_DFLAGS) $(COLUMNAR_LINK_TRIM)' PORTABLE=true
+	@PKG_CONFIG_PATH="$(COLUMNAR_ARROW)/lib/pkgconfig:$(DB_REAL_PC)$${PKG_CONFIG_PATH:+:$$PKG_CONFIG_PATH}" \
+	  PKG_CONFIG_PATH_DEFAULTS="$(DB_REAL_PC_DEFAULTS)" \
+	  $(MAKE) -C deps/cx-core-code/vcx DEPS_CXD_PATH=$(CURDIR)/deps.cxd DEPS_ROOT_PATH=$(CURDIR)/deps CX_V_PIN=$(CURDIR)/third_party/v/v DEPS_THIRD_PARTY_PATH=$(CURDIR) TOOL_CX=$(VCX_TOOL_CX) CX_STAMP_ROOT=$(CURDIR) DEPS_EXTRA_VPATH=$(CURDIR)/vcx cli-kit CLI_KIT=$(COLUMNAR_KIT) CX_DFLAGS='$(COLUMNAR_DFLAGS)' PORTABLE=true
+test-columnar-cx: check-columnar-pcdir columnar-cx
 	@test -f deps/cx-platform-store/tooling/columnar_check.cx || { \
 	  echo "test-columnar-cx: deps/cx-platform-store/tooling/columnar_check.cx is not there — the check lives in the pinned repository; run \`make deps-sync\`" >&2; \
 	  exit 2; }
+	@'$(VCX_TOOL_CX)' --allow-all scripts/columnar_cx_link_check.cx '$(COLUMNAR_CX)' --never libarrow,libparquet,libpq,libmysqlclient
 	@'$(COLUMNAR_CX)' --allow-all deps/cx-platform-store/tooling/columnar_check.cx
+	@for fl in '' --native; do \
+	  '$(COLUMNAR_CX)' build $$fl --allow-all deps/cx-platform-store/tooling/columnar_check.cx -o '$(COLUMNAR_BUILD_CHECK)' > '$(COLUMNAR_BUILD_CHECK).build.log' 2>&1 || { echo "test-columnar-cx: cx-columnar build $$fl refused (cx-private#2025): $$(tail -3 '$(COLUMNAR_BUILD_CHECK).build.log')" >&2; exit 1; }; \
+	  '$(COLUMNAR_BUILD_CHECK)' > '$(COLUMNAR_BUILD_CHECK).run.log' 2>&1 || { echo "test-columnar-cx: the executable cx-columnar build $$fl wrote does not land columnar (cx-private#2025): $$(tail -3 '$(COLUMNAR_BUILD_CHECK).run.log')" >&2; exit 1; }; \
+	  echo "test-columnar-cx: cx-columnar build $$fl writes an executable that lands columnar"; \
+	done
+	@for e in postgres mysql; do \
+	  out=$$('$(COLUMNAR_CX)' --allow-net=127.0.0.1 -e "[\$$sql-open \"$$e://u:p@127.0.0.1:1/db\"]" 2>&1); \
+	  case "$$out" in *"cannot load"*) echo "test-columnar-cx: the $$e engine's library did not load at its first open (cx-private#2022): $$out" >&2; exit 1;; \
+	    *CXER1101*) echo "test-columnar-cx: the $$e engine is in (CXER1101, no server)";; \
+	    *) echo "test-columnar-cx: cx-columnar carries no $$e engine (cx-private#2003): $$out" >&2; exit 1;; esac; \
+	done
+
+# THE WEB PUSH LIVE KIT (cx-platform-xap#21's third bullet: live deliveries on
+# Chrome, Firefox, Safari and an iOS home-screen install — a person at each
+# browser, so the owner runs it). ONE command from a cx-private checkout:
+#   make push-kit KIT_SUBJECT=mailto:<your address>
+# builds this tree's cx, then serves the pinned xap's push-kit
+# (deps/cx-platform-xap/examples/platform/xap/push-kit, xap.md §29) on
+# http://localhost:8790/ until Ctrl-C. The VAPID key is kept OUTSIDE the
+# pinned checkout ($(PUSH_KIT_KEY), made on the first run and reused after), so
+# a deps-sync never drops it and a browser's subscription stays valid across
+# runs. KIT_HOST, KIT_PORT, KIT_TLS_CERT and KIT_TLS_KEY pass through (the
+# kit's README: an iPhone needs https with a trusted certificate). The first
+# line is the kit's own: cx-xap: serving tenant "kit" on http://… ; a push
+# that still fails after its retries prints a cx-xap: … undelivered: line.
+KIT_SUBJECT ?= mailto:push-kit@example.com
+PUSH_KIT_KEY ?= $(HOME)/.cx-push-kit/vapid-key.cx
+.PHONY: push-kit
+push-kit: build-vcx
+	@mkdir -p '$(dir $(PUSH_KIT_KEY))'
+	@cd deps/cx-platform-xap/examples/platform/xap/push-kit && \
+	  KIT_SUBJECT='$(KIT_SUBJECT)' KIT_KEY_FILE='$(PUSH_KIT_KEY)' \
+	  '$(CURDIR)/deps/cx-core-code/vcx/target/cx' --allow-net --allow-read --allow-write --allow-clock --allow-random --allow-env serve.cx
 
 # THE CI/CD DOGFOOD (cx-private#734's exit; cx-platform-flow flow.md §4.26).
 # The conformance corpus as a CX pipeline: scripts/ci_dogfood.cx makes every
@@ -6065,20 +6646,51 @@ ci-dogfood: build-vcx
 # THE CONNECTOR'S DB CASES (RULED: 1455-a, #1459). kind=db executes every backend
 # the build has, so the connector kit's walk on postgres and mysql is graded
 # HERE, on the same servers by the same driver: DB_REAL_EXTRA names
-# cx-platform-connector's two real-server files as ENGINE=FILE arguments, and
-# cx-platform-store's two — the postgres:// and mysql:// store substrates, the
-# journal over SQL (store.md §3.1; cx-private #1814 section 6, RULED: GAPS-1) —
+# cx-platform-connector's two real-server files as ENGINE=FILE arguments,
 # paths from the db pin's root. A file the pinned connector does not carry
-# refuses with exit 2 — never a skip.
+# refuses with exit 2 — never a skip. (cx-platform-store's two — the postgres://
+# and mysql:// store substrates — went with those store locations,
+# cx-platform-store#144.)
 DB_REAL_EXTRA := postgres=../cx-platform-connector/conformance/platform/connector_db_postgres.cxd \
-                 mysql=../cx-platform-connector/conformance/platform/connector_db_mysql.cxd \
-                 postgres=../cx-platform-store/conformance/platform/store_postgres.cxd \
-                 mysql=../cx-platform-store/conformance/platform/store_mysql.cxd
+                 mysql=../cx-platform-connector/conformance/platform/connector_db_mysql.cxd
 test-db-real: build-vcx db-real-cx
 	@test -f deps/cx-platform-db/tooling/db_real.cx || { \
 	  echo "test-db-real: deps/cx-platform-db/tooling/db_real.cx is not there — the driver lives in the pinned repository (RULED: DBLANE-1); run \`make deps-sync\`" >&2; \
 	  exit 2; }
 	@cd deps/cx-platform-db && CX_BIN="$(DB_REAL_CX)" "$(DB_REAL_CX)" --allow-all tooling/db_real.cx $(DB_REAL_EXTRA)
+
+## test-ortho-files  The io calls against FIVE REAL SERVERS — read / write /
+##                  update x local, http, https, ftp, ftps, sftp, s3 (21 cells)
+##                  + missing / no permission / read-only / refused (27 cells,
+##                  one io code each) + the standing check that no scheme
+##                  answers "not built" (7) — the closing read of
+##                  https://github.com/cx-home/cx-private/issues/2125 (design
+##                  row P5, RULING BAR-2125 (a)). The driver is
+##                  scripts/ortho_files.cx; the servers are ONE Linux
+##                  container built from scripts/ortho_files/ (OpenSSH sftp,
+##                  vsftpd ftp + explicit-TLS ftps, nginx http + https with
+##                  dav PUT / DELETE and a read-only location, MinIO), the
+##                  image tagged by the hash of that directory and built when
+##                  missing, one fresh container per address form, removed on
+##                  every exit path. The runtime is devbox's (colima + docker,
+##                  DOCKER_HOST from devbox.json): run it under `devbox run --`.
+##                  colima is started when it is down and NEVER stopped (shared).
+##                  THE BINARY is ORTHO_CX: by default this tree's build; the
+##                  closing read names the platform tarball `make
+##                  release-profile-gate` stages, extracted as docs/install
+##                  does (ORTHO_CX=<dir>/cx). FTPS_REQUIRE_REUSE=NO only for a
+##                  build without cx-platform-net#30. The grid lands in
+##                  ORTHO_OUT/grid.txt with every cell's program and answer.
+##                  Not in TEST_TARGETS: it needs a container runtime.
+ORTHO_CX ?= $(CURDIR)/deps/cx-core-code/vcx/target/cx
+ORTHO_OUT ?= $(CURDIR)/deps/cx-core-code/vcx/target/ortho-files
+ORTHO_IMAGE ?= cx-ortho-files:$(shell cat scripts/ortho_files/Dockerfile scripts/ortho_files/seed.sh scripts/ortho_files/start.sh | shasum | cut -c1-12)
+.PHONY: test-ortho-files
+test-ortho-files:
+	@test -x "$(ORTHO_CX)" || { \
+	  echo "test-ortho-files: no cx at ORTHO_CX=$(ORTHO_CX) — run \`make build-vcx\`, or name the binary under test (the closing read: the platform tarball \`make release-profile-gate\` stages, extracted)" >&2; \
+	  exit 2; }
+	@ORTHO_CX="$(ORTHO_CX)" ORTHO_IMAGE="$(ORTHO_IMAGE)" "$(TOOL_CX)" --allow-all scripts/ortho_files.cx "$(ORTHO_OUT)"
 
 ## test-sso-interop  Identity-provider interop as its own CI step
 ##                  (#1403): boot the in-tree identity provider at

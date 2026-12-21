@@ -1,0 +1,113 @@
+# reference/connectors/google-workspace/mock/record.cx — the recorder of the
+# recorded-responses lane (cx-platform-connector#34). It listens on loopback,
+# forwards every request to the Google host its path belongs to
+# (exchange.cx's host-of) and answers what Google answered. Each exchange is
+# appended, redacted, to $GW_RECORD_DIR/<program>.jsonl in the order it was
+# sent (exchange.cx has the line's shape and the redaction).
+#
+# scenario/live.sh runs it when GW_RECORD=1: deploy/record.cx points the three
+# API gateways here, the token URL stays Google's (the assertion's audience
+# is that URL), and before each program the lane names it:
+#
+#   GET /__begin__?program=sheets     the next exchanges go to sheets.jsonl (emptied)
+#   GET /__ping__                     readiness
+#
+# What is forwarded: the method, the path and query, the body, and the
+# request's headers but Host, Content-Length, Connection and Accept-Encoding
+# (so Google answers identity bytes). What is kept: exchange.cx's fields
+# only; no request header is written.
+#
+# GW_UPSTREAM=<base URL> forwards every path there instead (scenario/record-mock.sh points it
+# at the mock lane's Google, which proves the recorder and the replayer without a network).
+#
+# Run (live.sh does this):
+#   GW_PORT=8812 GW_STATE=<dir> GW_RECORD_DIR=<dir> cx --allow-read --allow-write \
+#     --allow-env --allow-net=127.0.0.1:8812 --allow-net=sheets.googleapis.com \
+#     --allow-net=www.googleapis.com --allow-net=docs.googleapis.com mock/record.cx
+
+[?lib 'cx-stdlib/io'          as=io]
+[?lib 'cx-stdlib/env'         as=env]
+[?lib 'cx-stdlib/path'        as=path]
+[?lib 'cx-stdlib/json'        as=json]
+[?lib 'cx-stdlib/strings'     as=strings]
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib './exchange.cx'         as=ex]
+
+[?def r-port scope=private impure [effects [env]] [returns int] ()
+  [?let [= $s [?else [$env:var "GW_PORT"] "8812"]]
+    [?match [$str-to-int $s] [case [err] 8812] [else [$str-to-int $s]]]]]
+
+[?def r-state scope=private impure [effects [env]] [returns string] ()
+  [?else [$env:var "GW_STATE"] "/tmp/cx-gw-record"]]
+
+[?def r-dir scope=private impure [effects [env]] [returns string] ()
+  [?else [$env:var "GW_RECORD_DIR"] "./recorded"]]
+
+[?def r-json scope=private pure [returns element] ($status::int $body::string)
+  [response status=$status [headers [header name="Content-Type" value="application/json; charset=UTF-8"]] [body $body]]]
+
+[?def r-program scope=private impure [effects [read] [env]] [returns string] ()
+  [?match [$io:read-file [$path:join [$r-state] "program"]] [case [err] ""] [else [$str-trim [$io:read-file [$path:join [$r-state] "program"]]]]]]
+
+[?def r-next scope=private impure [effects [read] [write] [env]] [returns int] ()
+  [?let [= $f [$path:join [$r-state] "n"]]
+        [= $n [?match [$io:read-file $f] [case [err] 0] [else [?match [$str-to-int [$str-trim [$io:read-file $f]]] [case [err] 0] [else [$str-to-int [$str-trim [$io:read-file $f]]]]]]]]
+        [= $_ [$io:write-file $f [$string [+ $n 1]]]]
+    [+ $n 1]]]
+
+[?def r-begin scope=private impure [effects [read] [write] [env]] [returns element] ($req)
+  [?let [= $p [$str-trim [$string $req/query-params/program]]]
+    [?if [= $p ""] [then [$r-json 400 "{\"error\":\"program= is required\"}"]]
+      [else [?let [= $_d [$io:make-dirs [$r-dir]]]
+                  [= $_p [$io:write-file [$path:join [$r-state] "program"] $p]]
+                  [= $_n [$io:write-file [$path:join [$r-state] "n"] "0"]]
+                  [= $_f [$io:write-file [$path:join [$r-dir] [$concat $p ".jsonl"]] ""]]
+              [$r-json 200 [$json:emit {program: $p}]]]]]]]
+
+# the forwarded request's headers: the caller's, but the hop's own
+[?def r-headers scope=private pure [returns element] ($req)
+  [?element "headers"
+    [?splice [?for [in $h $req/headers/*]
+               [where [not [$exists [?for [in $n ("host", "content-length", "connection", "accept-encoding")]
+                                      [where [= [$strings:lower [$string $h@name]] $n]] [yield $n]]]]]
+               [yield [header name=[$string $h@name] value=[$string $h@value]]]]]]]
+
+[?def r-forward scope=private impure [effects [read] [write] [net] [env]] [returns element] ($req)
+  [?let [= $p [$string $req@path]]
+        [= $host [$ex:host-of $p]]
+        [= $prog [$r-program]]
+    [?if [= $host ""] [then [$r-json 404 [$json:emit {error: [$concat "no Google host for " $p]}]]]
+      [else [?if [= $prog ""] [then [$r-json 409 "{\"error\":\"no program begun (GET /__begin__?program=…)\"}"]]
+        [else [?let [= $raw-q [?to-sequence [?for [in $q $req/query-params/*] [yield [?to-array ([$name $q], [$string $q])]]]]]
+                    [= $qs [$ex:query-string $raw-q]]
+                    [= $up [?else [$env:var "GW_UPSTREAM"] ""]]
+                    [= $url [$concat [?if [= $up ""] [then [$concat "https://" $host]] [else $up]] [$concat $p [?if [= $qs ""] [then ""] [else [$concat "?" $qs]]]]]]
+                    [= $body [$ex:request-body $req]]
+                    [= $out [$http:send [$http:client {}]
+                              [?element "request" [?attr "method" [$string $req@method]] [?attr "url" $url]
+                                [$r-headers $req]
+                                [?splice [?if [= [$string $body] ""] [then ()] [else ([body $body])]]]]]]
+              [?if [?match $out [case [err] true] [else false]]
+                [then [$r-json 502 [$json:emit {error: [$concat "forward failed: " [$string $out]]}]]]
+                [else [?let [= $type-h [$http:headers-named $out "Content-Type"]]
+                            [= $type [?if [$exists $type-h] [then [$string [$first $type-h]@value]] [else ""]]]
+                            [= $resp-bytes [$http:body-bytes $out]]
+                            [= $n [$r-next]]
+                            [= $line [$json:emit [$map-put [$map-put [$map-put [$map-put [$ex:request-of $req] "n" $n]
+                                                   "status" [$http:status $out]] "type" $type] "response" [$ex:body-of $resp-bytes]]]]
+                            [= $_ [$io:append-file [$path:join [$r-dir] [$concat $prog ".jsonl"]] [$concat $line "\n"]]]
+                        [?if [= $type ""]
+                          [then [response status=[$http:status $out] [body $resp-bytes]]]
+                          [else [response status=[$http:status $out] [headers [header name="Content-Type" value=$type]] [body $resp-bytes]]]]]]]]]]]]]]
+
+[?http-service on=http port=[$r-port] name="google-workspace-record"
+  [bind-host "127.0.0.1"]
+  [block true]
+
+  [resource [get "/__ping__"] [$r-json 200 "{\"ok\":true}"]]
+  [resource [get "/__begin__"] [$r-begin $request]]
+  [resource [get "/*"] [$r-forward $request]]
+  [resource [post "/*"] [$r-forward $request]]
+  [resource [patch "/*"] [$r-forward $request]]
+  [resource [put "/*"] [$r-forward $request]]
+  [resource [delete "/*"] [$r-forward $request]]]

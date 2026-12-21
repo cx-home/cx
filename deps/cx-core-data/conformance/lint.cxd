@@ -1,0 +1,1365 @@
+[test-suite name=lint ring=0
+  [doc [#
+# CX Conformance — cx lint
+# Version: 1.0 — 2026-05-08
+# Covers: CX-L001 (comment-style), CX-L003 (unused anchor),
+# CX-L004 (dangling alias/merge), CX-L005 (deprecated
+#         patterns — leading-zero numerics). CX-L002 (long/short type
+# mixing) was removed with a surface reshape — short type
+# aliases no longer exist; type labels are the glued `name::T` form
+# (grammar.ebnf's type-label note records the removal).
+#
+# [Provenance note, recovered 2026-08-05 (corpus audit n27): the two
+#  drained citations above originally pointed at spec/decisions/ ADRs;
+#  ADRs are retired.]
+#
+# Each test runs `cx lint --format=json` on `in_cx` and asserts:
+#   - `expected_check_count` matches the number of findings
+#   - For tests with exactly 1 finding, also asserts `expected_check`
+#     and `expected_severity` match the first finding's check/severity.
+#]]
+
+ [case id=001-clean-no-findings level=core
+  [tags lint clean]
+  [in-cx [#
+[server host=localhost]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=002-clean-with-anchors-and-refs level=core
+  [tags lint l003 clean]
+  [in-cx [#
+[base &b host=localhost]
+[prod *b host=acme.com]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=010-l003-unused-anchor level=core
+  [tags lint l003]
+  [in-cx [#
+[base &b host=localhost]
+[other host=acme.com]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L003
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=020-l004-dangling-alias level=core
+  [tags lint l004]
+  [in-cx [#
+[other host=localhost]
+[prod *base host=acme.com]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L004
+#]]
+  [expected-severity [#
+error
+#]]
+ ]
+
+ [case id=030-l005-leading-zero-bare level=core
+  [tags lint l005 leading-zero]
+  [in-cx [#
+[zip 02134]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L005
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=031-l005-leading-zero-no-warn-on-zero-itself level=core
+  [tags lint l005]
+  [in-cx [#
+[count 0]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=032-l005-leading-zero-no-warn-on-decimal level=core
+  [tags lint l005]
+  [in-cx [#
+[ratio 0.5]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=033-l005-leading-zero-no-warn-on-hex level=core
+  [tags lint l005]
+  [in-cx [#
+[mask 0xCAFE]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=034-l005-leading-zero-no-warn-on-quoted level=core
+  [tags lint l005 quoted]
+  [in-cx [#
+[zip '02134']
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=040-l001-mixed-comment-styles level=core
+  [tags lint l001]
+  [in-cx [#
+# top-level note
+[server [; single-line block ] host=localhost]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L001
+#]]
+  [expected-severity [#
+info
+#]]
+ ]
+
+ [case id=041-l001-only-line-comments-no-warn level=core
+  [tags lint l001 clean]
+  [in-cx [#
+# top
+[server host=localhost]
+# bottom
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=042-l001-only-block-comments-no-warn level=core
+  [tags lint l001 clean]
+  [in-cx [#
+[; top-level note ]
+[server host=localhost]
+[; another single-liner ]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=043-l001-multiline-block-no-warn level=core
+  [tags lint l001 multiline]
+  [in-cx [#
+# header
+[; this is a
+   multi-line block comment ]
+[server host=localhost]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=060-suppression-disable-suppresses-l003 level=core
+  [tags lint suppression directive]
+  [in-cx [#
+[?cx lint-disable=CX-L003]
+[base &b host=localhost]
+[other host=acme.com]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=061-suppression-disable-all-suppresses-everything level=core
+  [tags lint suppression directive]
+  [in-cx [#
+[?cx lint-disable=all]
+[base &b host=localhost]
+[zip 02134]
+[other *missing host=acme.com]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=062-suppression-enable-restores-check level=core
+  [tags lint suppression directive]
+  [in-cx [#
+[?cx lint-disable=CX-L003]
+[silent &s host=localhost]
+[?cx lint-enable=CX-L003]
+[loud &l host=acme.com]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L003
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=063-suppression-targeted-leaves-others level=core
+  [tags lint suppression directive]
+  [in-cx [#
+[?cx lint-disable=CX-L003]
+[unused &u host=localhost]
+[broken *missing host=acme.com]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L004
+#]]
+  [expected-severity [#
+error
+#]]
+ ]
+
+ [case id=070-l009-exhaustive-match-is-silent level=core
+  [tags lint l009 match of enum exhaustive EN-1 1154]
+  [in-cx [#
+[?cx schema-inline
+  [schema of=job]
+  [type status::atom [enum :ok :err :pending]]]
+[?match :ok [of status]
+  [case :ok 'done']
+  [case :err 'failed']
+  [case :pending 'waiting']]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=071-l009-missing-member-by-name level=core
+  [tags lint l009 match of enum P3 EN-1 1154]
+  [in-cx [#
+[?cx schema-inline
+  [schema of=job]
+  [type status::atom [enum :ok :err :pending]]]
+[?match :ok [of status]
+  [case :ok 'done']
+  [case :err 'failed']]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L009
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=072-l009-alien-arm-is-unreachable level=core
+  [tags lint l009 match of enum P3 misspelling EN-1 1154]
+  [in-cx [#
+[?cx schema-inline
+  [schema of=job]
+  [type status::atom [enum :ok :err :pending]]]
+[?match :ok [of status]
+  [case :ok 'done']
+  [case :err 'failed']
+  [case :not-fuond 'typo']
+  [case :pending 'waiting']]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L009
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=073-l009-else-is-a-catch-all level=core
+  [tags lint l009 match of enum P2 else EN-1 1154]
+  [in-cx [#
+[?cx schema-inline
+  [schema of=job]
+  [type status::atom [enum :ok :err :pending]]]
+[?match :ok [of status]
+  [case :ok 'done']
+  [else 'other']]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=074-l009-guarded-arm-does-not-cover level=core
+  [tags lint l009 match of enum P2 where EN-1 1154]
+  [in-cx [#
+[?cx schema-inline
+  [schema of=job]
+  [type status::atom [enum :ok :err]]]
+[?match :ok [of status]
+  [case :ok [where true] 'done']
+  [case :err 'failed']]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L009
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=075-l009-wildcard-is-a-catch-all level=core
+  [tags lint l009 match of enum P2 wildcard EN-1 1154]
+  [in-cx [#
+[?cx schema-inline
+  [schema of=job]
+  [type status::atom [enum :ok :err :pending]]]
+[?match :ok [of status]
+  [case :ok 'done']
+  [case _ 'other']]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=076-l009-unresolvable-degrades-to-info level=core
+  [tags lint l009 match of schema P17 offline EN-1 1154]
+  [in-cx [#
+[?cx schema=./definitely-absent.cxs]
+[?match :ok [of status]
+  [case :ok 'done']]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L009
+#]]
+  [expected-severity [#
+info
+#]]
+ ]
+
+ [case id=077-l009-plain-match-is-not-checked level=core
+  [tags lint l009 match enum EN-1 1154]
+  [in-cx [#
+[?cx schema-inline
+  [schema of=job]
+  [type status::atom [enum :ok :err :pending]]]
+[?match :ok
+  [case :ok 'done']]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [; #1526 (RULED: TRAP-1, CXF-4) — lint parity. A `[?let]` binding clause
+    with no value is refused by the run (`cx-err:CXER0112`, code.md §8.5 — #1565 moved it off `CXER0001`, which §9.4 reserves for `!`)
+    and used to pass lint silently: `cx lint` said 0 findings, exit 0, on a
+    program `cx FILE` could not load. These three pin the refusal, its
+    position, and the two shapes that must stay accepted — a trailing
+    `[= $a $b]` BODY is an equality operator element, not a malformed
+    binding, and lint must not read it as one. `expected-refusal` asserts
+    that cx_text_lint itself fails, which the CLI renders as `cx lint: …`
+    and exit 2 (cli.md §3.5's "2 on error"). ]
+
+ [case id=080-let-binding-without-a-value-is-refused level=core
+  [tags lint let parity refusal CXER0112 1526 issue-1565]
+  [in-cx [#
+[?let [= $x] [+ 1 2]]
+#]]
+  [expected-refusal [#
+1:7: [?let] expected [= $x V] binding clause before the body (cx-err:CXER0112)
+#]]
+ ]
+
+ [case id=081-let-second-binding-without-a-value-is-refused level=core
+  [tags lint let parity refusal CXER0112 1526 issue-1565]
+  [in-cx [#
+[?let [= $x 1] [= $y] [+ $x 2]]
+#]]
+  [expected-refusal [#
+1:16: [?let] expected [= $x V] binding clause before the body (cx-err:CXER0112)
+#]]
+ ]
+
+ [case id=082-let-equality-body-is-not-a-malformed-binding level=core
+  [tags lint let parity clean 1526]
+  [in-cx [#
+[?let [= $a 1] [= $b 1] [= $a $b]]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [; #1546 (RULED: 1521-a, CXF-4) — the OTHER half of lint parity: a document
+    whose DATA reading succeeds. `cx lint` linted the data tree and never
+    asked the program reader at all, so a nested same-quote region — which
+    `cx FILE` and `cx fmt` both refuse — answered 0 findings and exit 0. The
+    dispatch is fmt's own (#391 / RULED: 1391-a): a data reading that carries
+    a registered `[?directive]` is PROGRAM intent, and program intent the
+    program reader refuses is lint's refusal, with the reader's own
+    diagnostic. No second rule and no second scanner. 084 keeps the honest
+    spelling lint-clean, so the refusal cannot be satisfied by refusing
+    everything. ]
+
+ [case id=083-nested-same-quote-is-refused-as-the-run-refuses-it level=core
+  [tags lint parity refusal quote nested CXER0100 1546]
+  [in-cx [#
+[?element "entry" [?attr "path" "door.feature.cxd"] '[feature [want 'to unlock']]']
+#]]
+  [expected-refusal [#
+cx-err:CXER0100: unterminated string literal — write an inner ' as \', or quote the string with "; the unclosed ' is at line 1:82
+  the data reading refuses at 1:81: stray `]` with no matching `[` (cx-err:CXER0100)
+#]]
+ ]
+
+ [case id=084-escaped-inner-quote-is-lint-clean level=core
+  [tags lint parity clean quote nested 1546]
+  [in-cx [#
+[?element "entry" [?attr "path" "door.feature.cxd"] '[feature [want \'to unlock\']]']
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+ [; #1533 (RULED: TRAP-1, CXF-4) — lint parity for the REST of the clause
+    grammars. #1526 closed `[?let]`; `[?if]`, `[?match]`, `[?fn]` and `[?def]`
+    still answered 0 findings and exit 0 on programs `cx FILE` refuses before
+    it runs a step. The rules are not written twice: they live in
+    `vcx/cx/directive_shape.v` (Ring 0) and the EVALUATOR calls the same
+    functions, so lint reports the run's own code and sentence and a drift is
+    impossible rather than merely unlikely. `[?for]`'s clause grammar is the
+    one the program PARSER already refuses, so its rows pin the parity from
+    that side. The clean rows matter as much as the refusals: a check that
+    refuses the accepted spelling is worse than the gap it closed. ]
+
+ [case id=085-if-misspelled-clause-head-is-refused level=core
+  [tags lint if parity refusal CXER0111 1533 issue-1565]
+  [in-cx [#
+[?if true [thn 'a']]
+#]]
+  [expected-refusal [#
+1:11: [?if] expects [then …] / [else …] clause children after the condition — got [thn …]; write [?if cond [then thenExpr] [else elseExpr]?] (cx-err:CXER0111)
+#]]
+ ]
+
+ [case id=086-if-bare-positional-branches-are-refused level=core
+  [tags lint if parity refusal CXER0111 1533 issue-1565]
+  [in-cx [#
+[?if true 'a' 'b']
+#]]
+  [expected-refusal [#
+1:11: [?if] expects [then …] / [else …] clause children after the condition — got a bare positional branch expression; write [?if cond [then thenExpr] [else elseExpr]?] (cx-err:CXER0111)
+#]]
+ ]
+
+ [case id=087-if-clause-children-are-lint-clean level=core
+  [tags lint if parity clean 1533]
+  [in-cx [#
+[?if true [then 'a'] [else 'b']]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=088-match-chain-without-a-pattern-slot-is-refused level=core
+  [tags lint match parity refusal CXER0100 1533]
+  [in-cx [#
+[?match 1]
+#]]
+  [expected-refusal [#
+1:1: [?match] requires value + pattern slots (cx-err:CXER0100)
+#]]
+ ]
+
+ [case id=089-match-chain-without-a-yield-clause-is-refused level=core
+  [tags lint match parity refusal CXER0113 1533 issue-1565]
+  [in-cx [#
+[?match 1 'a']
+#]]
+  [expected-refusal [#
+1:1: [?match] requires a body — the single-arm form is [?match VALUE PATTERN BODY], the body bare or written [yield BODY]: write the body after the pattern, or wrap the body in [yield …] (cx-err:CXER0113)
+#]]
+ ]
+
+ [case id=090-match-multi-arm-and-chain-forms-are-lint-clean level=core
+  [tags lint match parity clean dispatch 1175-b 1533]
+  [; the multi-arm form carries at most ONE positional and needs no
+     [yield] (RULED: 1175-b), so a check spelled as a slot count would
+     refuse this program — which runs. The dispatch is shared with
+     eval_match for exactly that reason. ]
+  [in-cx [#
+[?match 1 [case 1 'a'] [else 'b']]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=091-fn-without-a-body-is-refused level=core
+  [tags lint fn parity refusal CXER0100 1533]
+  [in-cx [#
+[?let [= $f [?fn ($x)]] [$f 2]]
+#]]
+  [expected-refusal [#
+1:13: [?fn]/[?def] requires a body: the form is [?fn (params) body] (code.md §8.6) — the SECOND positional is the body, and there are no :body / :params slots (cx-err:CXER0100)
+#]]
+ ]
+
+ [case id=092-fn-with-its-body-is-lint-clean level=core
+  [tags lint fn parity clean 1533 1558 RULED-1558-b]
+  [; RULED: 1558-b — code.md §8.6's POSITIONAL form is the whole grammar:
+     first positional the parameter list, second the body, no labeled slots.
+     This row used to record the check's deliberate permissiveness about a
+     `:body` slot and cite #1558; the slot is gone, so the citation is too. ]
+  [in-cx [#
+[?let [= $f [?fn ($x) $x]] [$f 2]]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=098-fn-with-two-bodies-is-refused level=core
+  [tags lint fn parity refusal CXER0100 1558 RULED-1558-b]
+  [; the shape that used to answer the ATOM `:body` at exit 0: a writer
+     spelled the slot form the refusal's own text advertised and got a value
+     with nothing to do with the program. A function literal has exactly one
+     body, and lint says so before the run does. ]
+  [in-cx [#
+[?let [= $f [?fn ($x) :body $x]] [$f 2]]
+#]]
+  [expected-refusal [#
+1:13: [?fn]/[?def] takes exactly one body: the form is [?fn (params) body] (code.md §8.6), and a third positional is a second body — a `:body` here is the ATOM :body in body position, not a slot (1558-b, #1558) (cx-err:CXER0100)
+#]]
+ ]
+
+ [case id=099-fn-with-a-non-binding-parameter-list-is-refused level=core
+  [tags lint fn parity refusal CXER0100 1558 RULED-1558-b]
+  [; the other codeless refusal 1558-b gave a code: the parameter-list shape,
+     checked in the order the evaluator checks it (the first positional before
+     the body), so lint reports the same sentence rather than a second opinion
+     about the body count. ]
+  [in-cx [#
+[?let [= $f [?fn :params ($x) :body $x]] [$f 2]]
+#]]
+  [expected-refusal [#
+1:13: [?fn]/[?def] parameter list must be a $binding or a paren-list of $bindings: the form is [?fn (params) body] (code.md §8.6) — write ($x) or ($x, $y), or $x for the one-argument sugar (cx-err:CXER0100)
+#]]
+ ]
+
+ [case id=093-def-unknown-modifier-is-refused level=core
+  [tags lint def parity refusal CXER0100 cxdef-parse 1533]
+  [; the whole `[?def]` header is `parse_def`'s grammar (vcx/cx/def_parser.v),
+     already the sole reader of it, so lint asks that parser the question
+     eval_def asks and reports its sentence verbatim. ]
+  [in-cx [#
+[?def f [returns int] 1]
+#]]
+  [expected-refusal [#
+1:1: [?def] parse: CXDEF_PARSE: expected modifier `scope=…`, `pure`/`impure`, `[returns T]`, or `(` at position 22, got `1` (cx-err:CXER0100)
+#]]
+ ]
+
+ [case id=094-def-without-a-body-is-refused level=core
+  [tags lint def parity refusal CXER0100 cxdef-parse 1533]
+  [in-cx [#
+[?def f ($x)]
+#]]
+  [expected-refusal [#
+1:1: [?def] parse: CXDEF_PARSE: missing body expression (cx-err:CXER0100)
+#]]
+ ]
+
+ [case id=095-def-modifiers-and-body-are-lint-clean level=core
+  [tags lint def parity clean 1533]
+  [in-cx [#
+[?def g scope=public pure [returns int] ($x) [+ $x 1]]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=096-for-without-a-yield-clause-is-refused-by-the-parser level=core
+  [tags lint for parity refusal CXER0100 1533]
+  [; `[?for]`'s clause grammar is the program PARSER's, so lint — which
+     parses the same program — has always answered 2 here. The row pins
+     the parity from that side, so the six directives #1533 names are all
+     measured rather than four measured and two assumed. ]
+  [in-cx [#
+[?for [in $x (1, 2)]]
+#]]
+  [expected-refusal [#
+cx-err:CXER0100: [?for] requires a [yield …] clause at line 1:1
+#]]
+ ]
+
+ [case id=097-for-with-its-yield-clause-is-lint-clean level=core
+  [tags lint for parity clean 1533]
+  [in-cx [#
+[?for [in $x (1, 2)] [yield $x]]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [; #1615 (RULED: CXF-8) — raw text is OPAQUE (the primer, section 2: no
+    escaping, no reinterpretation), so the CX-L005 source scan must not read a
+    quote inside a raw block. It did: an odd apostrophe on a raw block line
+    opened a phantom string that ran to the end of the file, and every finding
+    after it was silently dropped — 45 in conformance/platform/session.cxd.
+    Both leading-zero numerics OUTSIDE the raw block are findings; the one
+    INSIDE it is raw text, not a numeric, and is not. ]
+
+ [case id=100-l005-odd-apostrophe-in-raw-text-hides-no-later-finding level=core
+  [tags lint l005 leading-zero raw-text 1615]
+  [in-cx [#
+[first 0123]
+[note [#
+the kit's raw text 0999
+##][#]]
+[second 0456]
+#]]
+  [expected-check-count [#
+2
+#]]
+ ]
+
+ [; #1618 (RULED: CXF-8) — the same phantom string from two more positions.
+    The reader opens a quoted region only at a TOKEN START (CXF-5), so a
+    mid-word apostrophe in bare prose is text, and a block comment is opaque
+    prose where quotes mean nothing. The lint source scans tested the byte, so
+    either position dropped every later finding. The leading-zero run inside
+    the comment is comment text, not a numeric. ]
+
+ [case id=101-l005-apostrophe-in-a-block-comment-hides-no-later-finding level=core
+  [tags lint l005 leading-zero comment 1618]
+  [in-cx [#
+[first 0123]
+[; the kit's comment 0999 ]
+[second 0456]
+#]]
+  [expected-check-count [#
+2
+#]]
+ ]
+
+ [case id=102-l005-mid-word-apostrophe-in-prose-hides-no-later-finding level=core
+  [tags lint l005 leading-zero prose 1618]
+  [in-cx [#
+[first 0123]
+[note the kit's prose]
+[second 0456]
+#]]
+  [expected-check-count [#
+2
+#]]
+ ]
+
+ [case id=103-l001-mid-word-apostrophe-in-prose-hides-no-later-finding level=core
+  [tags lint l001 prose 1618]
+  [in-cx [#
+[a the kit's prose]
+# a line comment
+[b [; one-line ] x]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L001
+#]]
+  [expected-severity [#
+info
+#]]
+ ]
+
+ [; #1619 and D47a (owner, 2026-09-23 ~10:3xZ):
+    CX-L005 flags a value run only when the WHOLE run is a leading-zero integer —
+    a zero-padded ordinal glued inside a bareword is one bareword, never a
+    numeric — and a SIGNED run counts. ]
+ [case id=104-l005-leading-zero-inside-a-bareword-is-not-flagged level=core
+  [tags lint l005 leading-zero 1619]
+  [in-cx [#
+[s id=session-010-by-id-resolves-attached]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=105-l005-bareword-starting-with-a-leading-zero-is-not-flagged level=core
+  [tags lint l005 leading-zero 1619]
+  [in-cx [#
+[t id=010-l003-unused-anchor]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=106-l005-signed-leading-zero-is-flagged level=core
+  [tags lint l005 leading-zero signed 1619]
+  [in-cx [#
+[offset -0123]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L005
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=107-l005-leading-zero-attribute-value-is-flagged level=core
+  [tags lint l005 leading-zero 1619]
+  [in-cx [#
+[addr zip=02134]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L005
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [; #1686 (RULED: SPREAD-1) — lint parity for a call's arguments. A
+    `[?splice …]` among a call's arguments is refused by the run with
+    `cx-err:CXER0100` and used to pass lint at exit 0 (the kind=db adapter's
+    `[$sql-query $link $sql [?splice $params]]` did, for its whole life). The
+    sentence is the evaluator's own (`call_arg_shape_fault`, directive_shape.v)
+    and names the argument-list idiom, the call spread `*$name` (code.md §6.3),
+    which 109 keeps lint-clean — a builtin and a def, a spread in the middle. ]
+
+ [case id=108-splice-among-call-arguments-is-refused-as-the-run-refuses-it level=core
+  [tags lint parity refusal splice call CXER0100 1686]
+  [in-cx [#
+[?let [= $xs ('b', 'c')] [$concat 'a' [?splice $xs]]]
+#]]
+  [expected-refusal [#
+1:39: [?splice …] is valid only in a multi-sibling slot (an element body, a (…) sequence literal or a [...] array literal — code.md §6.4.3); a call's arguments are not children — spread a sequence into them with *$name (code.md §6.3) (cx-err:CXER0100)
+#]]
+ ]
+
+ [case id=109-call-spread-is-lint-clean level=core
+  [tags lint parity clean spread call 1686]
+  [in-cx [#
+[?def tally ($first *$rest) [tally first=$first rest=[$count $rest]]]
+[?let [= $xs ('b', 'c')] ([$concat 'a' *$xs 'd'], [$tally 1 *$xs])]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [; LINTB-1 (RULED: LINTB-1, BARE-1; #1664) — CX-L011, a bare head that
+    names a callable. Under BARE-1 a bare head is data, namespaced or not, and
+    `$` is the only call sigil, so `[f 1]` beside `[?def f …]` and `[s:upper 'a']`
+    beside `[?lib 'cx-stdlib/strings' as=s]` build elements named `f` and
+    `s:upper` at exit 0 — the writer almost always meant the call, and nothing
+    said so (#1664's `[f--fmt-ns [cast …]]` came to rest as data inside a def
+    body, 40 lines from the refusal it caused). The finding is warn and names
+    the `$` spelling. It reads the program alone: the file's `[?def]` names and
+    the prefixes its `[?lib]` directives bind (`:as`, else the resolver's last
+    segment), `:only` narrowing the members as the evaluator does. Nothing is
+    evaluated; the grader resolves no module, so an import here keeps every
+    local of its namespace, while `cx lint` resolves each import and flags only
+    its module's `scope=public` defs (cx-core-code's lint_lsp_umbrella_test.v
+    pins that half through the binary). A bare head naming neither stays
+    silent (112); a bare head that carries attributes (`x=…`, `[?attr …]`) is
+    data by its own syntax — a call has no attribute form — and stays silent
+    (115, 121, and 109 above), and so is a def body that IS an element of the
+    def's own name (123) — as a call it would recur unconditionally; a quoted
+    template is data (122); a builtin's name
+    is not a def — the 1170-b builtin class is the playground gate's, and
+    `cx lint` stays silent on it (119). ]
+
+ [case id=110-l011-bare-head-naming-a-def-is-flagged level=core
+  [tags lint l011 bare-head def 1664 LINTB-1]
+  [in-cx [#
+[?def f ($n) [got $n]]
+[f 1]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L011
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=111-l011-bare-head-naming-an-imported-member-is-flagged level=core
+  [tags lint l011 bare-head lib qname LINTB-1]
+  [in-cx [#
+[?lib 'cx-stdlib/strings' as=s]
+[s:upper 'a']
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L011
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=112-l011-bare-head-naming-neither-is-silent level=core
+  [tags lint l011 bare-head clean LINTB-1]
+  [in-cx [#
+[?def f ($n) [got $n]]
+[?lib 'cx-stdlib/strings' as=s]
+([$f 1], [g 1], [t:upper 'a'], [$s:upper 'b'], [got 2])
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=113-l011-bare-head-inside-a-def-body-is-flagged level=core
+  [tags lint l011 bare-head def-body cast 1664 LINTB-1]
+  [in-cx [#
+[?def f ($n::int) [got $n]]
+[?def h ($x) [f [cast $x :int]]]
+[$h 3]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L011
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=114-l011-default-bound-name-is-the-last-resolver-segment level=core
+  [tags lint l011 bare-head lib qname LINTB-1]
+  [in-cx [#
+[?lib 'cx-stdlib/strings']
+[strings:upper 'a']
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L011
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=115-l011-attribute-bearing-constructor-in-its-own-body-is-silent level=core
+  [tags lint l011 bare-head def-body clean LINTB-1]
+  [in-cx [#
+[?def point ($x $y) [point x=$x y=$y]]
+[$point 1 2]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=116-l011-only-narrows-the-members level=core
+  [tags lint l011 bare-head lib only LINTB-1]
+  [in-cx [#
+[?lib 'cx-stdlib/strings' as=s :only (upper)]
+([s:lower 'a'], [s:upper 'b'])
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L011
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=117-l011-the-call-spellings-are-lint-clean level=core
+  [tags lint l011 clean LINTB-1]
+  [in-cx [#
+[?def f ($n) [got $n]]
+[?lib 'cx-stdlib/strings' as=s]
+[?let [= $a [$f 1]] [= $b [$s:upper 'x']] [pair $a $b]]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=118-l011-bare-head-in-a-let-body-is-flagged level=core
+  [tags lint l011 bare-head let LINTB-1]
+  [in-cx [#
+[?def f ($n) [got $n]]
+[?let [= $a 1] [f $a]]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L011
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=119-l011-bare-builtin-head-stays-silent level=core
+  [tags lint l011 bare-head builtin clean 1170-b LINTB-1]
+  [in-cx [#
+[concat 'hello' ' world']
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=120-l011-bare-recursion-in-a-def-body-is-flagged level=core
+  [tags lint l011 bare-head def-body recursion LINTB-1]
+  [in-cx [#
+[?def count-down ($n) [?if [<= $n 0] [then 0] [else [count-down [- $n 1]]]]]
+[$count-down 3]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L011
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=121-l011-attribute-bearing-bare-heads-are-silent level=core
+  [tags lint l011 bare-head attributes clean LINTB-1]
+  [in-cx [#
+[?def verdict ($ok) [$string $ok]]
+[?lib 'cx-stdlib/strings' as=s]
+([verdict line='none' why='x'], [s:upper [?attr 'case' 'upper'] 'a'])
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=122-l011-a-quoted-template-is-data-and-its-unquote-is-not level=core
+  [tags lint l011 bare-head quote LINTB-1]
+  [in-cx [#
+[?def f ($n) [got $n]]
+[?let [= $v 5] [?quote [f [?unquote $v] [?unquote [f 2]]]]]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L011
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=123-l011-a-def-body-that-is-its-own-element-is-a-constructor level=core
+  [tags lint l011 bare-head def-body constructor clean LINTB-1]
+  [in-cx [#
+[?def frag ($r $p) [frag [route $r] [path $p]]]
+[$frag 'a' 'b']
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+ [; cx-private#1777 bug 2 (RULED: FIX-1, CXF-4) — lint parity for `[?def]`
+    BODIES. A def's body is captured verbatim and parsed only when the def is
+    evaluated or its module imported, so a body neither the run nor the
+    loader can parse linted clean: exit 0 on a module every `[?lib]` of it
+    refuses (the cx-examples letter-003 module, 126). Lint parses each body
+    where it stands and refuses with the parser's sentence at the FILE's
+    line:column — a top-level def (124), a def nested in another form (125),
+    the module shape (126); a def inside a def body is the run's E_NESTED_DEF
+    (127); a quoted def is data and a clean module lints clean (128). ]
+
+ [case id=124-def-body-that-does-not-parse-is-refused level=core
+  [tags lint parity refusal def body CXER0100 1777]
+  [in-cx [#
+[?def f ($x)
+  [?let [= $y 1]
+        [= $z 2]  ; one, two
+    [+ $x $y $z]]]
+[$f 1]
+#]]
+  [expected-refusal [#
+[?def] `f` body parse: cx-err:CXER0100: unexpected token ',' in expression position at line 3:24
+#]]
+ ]
+
+ [case id=125-nested-def-body-that-does-not-parse-is-refused level=core
+  [tags lint parity refusal def body nested CXER0100 1777]
+  [in-cx [#
+[?let [= $k 1]
+  [?def f ($x)
+    [?let [= $y 1]
+          [= $z 2]  ; one, two
+      [+ $x $y $z]]]]
+[$f 1]
+#]]
+  [expected-refusal [#
+[?def] `f` body parse: cx-err:CXER0100: unexpected token ',' in expression position at line 4:26
+#]]
+ ]
+
+ [case id=126-module-def-body-the-loader-refuses-is-refused level=core
+  [tags lint parity refusal def body module lib CXER0100 1777]
+  [in-cx [#
+[; a def whose body holds a `;` that is not a comment, on line 6 of this
+   module (cx-private#1777) ]
+
+[?def f scope=public ($x)
+  [?let [= $y 1]
+        [= $z 2]  ; one, two
+    [+ $x $y $z]]]
+#]]
+  [expected-refusal [#
+[?def] `f` body parse: cx-err:CXER0100: unexpected token ',' in expression position at line 6:24
+#]]
+ ]
+
+ [case id=127-def-inside-a-def-body-is-refused level=core
+  [tags lint parity refusal def nested CXER0204 1777]
+  [in-cx [#
+[?def g ($x)
+  [?let [= $_ [?def h ($y) [+ $y 1]]]
+    [$h $x]]]
+#]]
+  [expected-refusal [#
+2:15: E_NESTED_DEF: `[?def h]` is not permitted inside a function body (definitions are top/module-level only) (cx-err:CXER0204)
+#]]
+ ]
+
+ [case id=129-def-inside-a-fn-body-is-refused level=core
+  [tags lint parity refusal def nested fn CXER0204 1777 refute]
+  [in-cx [#
+[?let [= $g [?fn ($x) [?let [= $_ [?def h ($y) [+ $y 1]]] [$h $x]]]]
+  [$g 1]]
+#]]
+  [expected-refusal [#
+1:35: E_NESTED_DEF: `[?def h]` is not permitted inside a function body (definitions are top/module-level only) (cx-err:CXER0204)
+#]]
+ ]
+
+ [case id=128-clean-module-and-quoted-def-lint-clean level=core
+  [tags lint parity clean def body module quote 1777]
+  [in-cx [#
+[?def ok scope=public ($x) [+ $x 1]]
+[?def tpl scope=public () [?quote [?def g ($y) [+ $y 1]]]]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [; cx-private#1813 §19 (GAPS-1), mirrors cx-home/cx-examples#8: CX-L006 reports
+    a [?let] whose body is directly another [?let] — two levels, not three — and
+    names `cx fmt --collapse-lets`, the rewrite that flattens it. The primer's
+    ap-nested-let-wrong calls any such nesting the anti-pattern, and 1170-c's
+    cascade is "a [?let] directive that has another [?let] directive as a
+    DIRECT child". A [?let] reached through anything else — a binding's value,
+    an [?fn] body, an [?if] branch — is a different scope and is not nested. ]
+
+ [case id=130-l006-two-level-nested-let-is-flagged level=core
+  [title [#letter #1813 §19: cx lint reports a nested [?let] (two levels) as CX-L006#]]
+  [tags lint l006 let nested gaps-1 issue-1813]
+  [in-cx [#
+[?def f ($x) [?let [= $a 1] [?let [= $b 2] [+ $a $b $x]]]]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L006
+#]]
+  [expected-severity [#
+info
+#]]
+ ]
+
+ [case id=131-l006-flat-let-is-silent level=core
+  [title [#letter #1813 §19: the flat [?let] cx fmt --collapse-lets writes is lint-clean#]]
+  [tags lint l006 let clean gaps-1 issue-1813]
+  [in-cx [#
+[?def f ($x) [?let [= $a 1] [= $b 2] [+ $a $b $x]]]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=132-l006-multi-binding-outer-let-still-nests level=core
+  [title [#letter #1813 §19: an outer [?let] with two bindings whose body is a [?let] is nested#]]
+  [tags lint l006 let nested gaps-1 issue-1813]
+  [in-cx [#
+[?let [= $a 1] [= $b 2] [?let [= $c 3] [+ $a $b $c]]]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L006
+#]]
+  [expected-severity [#
+info
+#]]
+ ]
+
+ [case id=133-l006-let-inside-a-binding-value-is-not-nested level=core
+  [title [#letter #1813 §19: a [?let] inside a binding's [?fn] value is its own scope, not nested#]]
+  [tags lint l006 let clean gaps-1 issue-1813]
+  [in-cx [#
+[?let [= $f [?fn ($x) [?let [= $y [+ $x 1]] $y]]] [$f 1]]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [; cx-private#1813 §25 (GAPS-1), mirrors cx-home/cx-examples#19: imports stay
+    explicit and the tools carry the burden — CX-L015 (the id #1821 §15 gave the same rule;
+    the wave-2 union folds the two, GAPS-2) reports a [?lib] whose
+    prefix the file never spells as `prefix:member` (a call, a value or a bare
+    head; comments and strings do not count, [?def] bodies do). `cx imports
+    --fix` removes it. ]
+
+ [case id=134-l013-unused-import-is-flagged level=core
+  [title [#letter #1813 §25: cx lint reports a [?lib] the file never calls as CX-L015#]]
+  [tags lint l013 lib unused gaps-1 issue-1813]
+  [in-cx [#
+[?lib 'cx-stdlib/strings' as=s]
+[+ 1 2]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L015
+#]]
+  [expected-severity [#
+info
+#]]
+ ]
+
+ [case id=135-l013-import-called-in-a-def-body-is-used level=core
+  [title [#letter #1813 §25: a [?lib] called only inside a [?def] body is used#]]
+  [tags lint l013 lib clean gaps-1 issue-1813]
+  [in-cx [#
+[?lib 'cx-stdlib/strings' as=s]
+[?def up ($x) [$s:upper $x]]
+[$up 'a']
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=136-l013-default-prefix-used-as-a-value-is-used level=core
+  [title [#letter #1813 §25: an import's default prefix referenced as a value ($strings:upper) is used#]]
+  [tags lint l013 lib clean gaps-1 issue-1813]
+  [in-cx [#
+[?lib 'cx-stdlib/strings']
+[?let [= $f $strings:upper] [$f 'a']]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=137-l013-a-name-in-a-string-or-comment-is-not-a-use level=core
+  [title [#letter #1813 §25: s:upper inside a string or a comment does not use the import#]]
+  [tags lint l013 lib unused gaps-1 issue-1813]
+  [in-cx [#
+[?lib 'cx-stdlib/strings' as=s]
+[; s:upper ]
+[$concat 's:upper' 'x']
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L015
+#]]
+  [expected-severity [#
+info
+#]]
+ ]
+
+ [; cx-core-data#39 (routed from cx-core-code#42) — CX-L018: a sigil-free
+    attribute value whose text is a [?const] or [?def] name declared in the
+    program is the STRING (ATTRU-1); the finding says so and names $NAME.
+    A quoted value is never flagged.]
+
+ [case id=138-l018-bare-attr-naming-a-const-is-flagged level=core
+  [tags lint l018 attribute const ATTRU-1 39]
+  [in-cx [#
+[?lib 'cx-stdlib/xml' as=xml]
+[?const BOX-W 168]
+[$xml:emit [rect a=BOX-W b=$BOX-W]]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L018
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=139-l018-bare-attr-naming-a-def-in-a-def-body-is-flagged level=core
+  [tags lint l018 attribute def ATTRU-1 39]
+  [in-cx [#
+[?def scale ($x) [* $x 2]]
+[?def box ($w) [rect w=$w f=scale]]
+[$box 3]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L018
+#]]
+ ]
+
+ [case id=140-l018-quoted-or-undeclared-attr-is-clean level=core
+  [tags lint l018 attribute const clean ATTRU-1 39]
+  [in-cx [#
+[?const BOX-W 168]
+[r a='BOX-W' b="BOX-W" c=BOX-H d=$BOX-W [?quote [t e=BOX-W]]]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=141-l015-an-only-import-used-through-its-referred-names-is-used level=core
+  [tags lint l015 import only alias 40]
+  [; cx-core-data#40 (code.md §12.1.2): an [only …] import is reached through the names it
+     refers, $upper and the alias $mfloor, never through prefix:member — it is used ]
+  [in-cx [#
+[?lib 'cx-stdlib/strings' [only upper]]
+[?lib 'cx-stdlib/math' [only [floor as=mfloor]]]
+[r [$upper 'hi'] [$mfloor 2.5]]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [; cx-private#1843 §2 — CX-L019: a parameter called as a head that a [?def]
+    or a builtin also names. A non-callable binding never captures a call
+    (code.md §6.1, #1135), so the call reaches the def or builtin when the
+    parameter holds a value; the run keeps that parity, lint names it.]
+
+ [case id=142-l019-param-call-head-naming-a-def-is-flagged level=core
+  [tags lint l019 call head parameter def shadow 1843 gap-302]
+  [in-cx [#
+[?def f ($m) [* $m 10]]
+[?def g ($f) ($f, [$f 2])]
+[$g 'x']
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L019
+#]]
+  [expected-severity [#
+warn
+#]]
+ ]
+
+ [case id=143-l019-fn-param-call-head-naming-a-def-is-flagged level=core
+  [tags lint l019 call head parameter fn def 1843 gap-302]
+  [; the builtin half needs the evaluator's names (CX-L012's registration):
+     cx-core-code's cx.cxd cx-200 pins it ]
+  [in-cx [#
+[?def pick ($y) $y]
+[?def h ($xs) [?fn ($pick) [$pick $xs]]]
+#]]
+  [expected-check-count [#
+1
+#]]
+  [expected-check [#
+CX-L019
+#]]
+ ]
+
+ [case id=144-l019-param-call-head-naming-nothing-is-clean level=core
+  [tags lint l019 call head parameter clean 1843 gap-302]
+  [in-cx [#
+[?def f ($m) [* $m 10]]
+[?def apply ($g $x) [$g $x]]
+[?def keep ($f) $f]
+[$apply $f [$keep 2]]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+]

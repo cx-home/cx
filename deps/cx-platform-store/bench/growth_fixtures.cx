@@ -1,0 +1,90 @@
+# growth_fixtures.cx — the inputs of this repository's growth and budget rows (perf/growth.cxd,
+# perf/budget.cxd; checks A and B of https://github.com/cx-home/cx-private/issues/2126, piece 13).
+# A row's prelude imports this file; its body builds the fixture ONCE, outside the count, and
+# answers the [?fn] that is counted. A verb that writes (append, emit, put-doc) gets a fresh
+# mem:// journal or store each call, so the warm call and the counted call read the same work.
+# Run from the repository root (the rows read ./stdlib by path, the code this tree holds).
+# No port, no file: mem:// journals and stores only.
+
+[?lib './stdlib/journal.cx' as=journal]
+[?lib './stdlib/audit.cx'   as=audit]
+[?lib './stdlib/store.cx'   as=store]
+[?lib 'cx-stdlib/uuid'      as=uuid]
+
+[?def attribution scope=public pure () {actor: "p13", authority: "growth"}]
+
+# the i-th event: every other one a [do …], so a /event/do query answers half
+[?def event scope=public pure ($i)
+  [?if [= [$mod $i 2] 0] [then [do :refund n=$i]] [else [note n=$i]]]]
+[?def events scope=public pure ($n) [?for [in $i [$range 1 $n]] [yield [$event $i]]]]
+
+# a fresh mem:// journal of its own (a uuid name: the warm and counted calls never share one)
+[?def fresh-journal scope=public impure ($tag::string)
+  [$journal:open [$concat "mem://p13-" $tag "-" [$uuid:v4]] "p13"]]
+
+# $n appends of one event each onto a fresh journal: the answer is the last entry's seq
+[?def append-n scope=public impure ($tag::string $n)
+  [?let [= $j [$fresh-journal $tag]]
+        [= $es [?for [in $i [$range 1 $n]] [yield [$journal:append $j [$event $i] [$attribution]]]]]
+    [$count $es]]]
+
+# a map from the size (a string) to a journal holding that many entries (one append-all)
+[?def journals-of scope=public impure ($tag::string $sizes)
+  [?to-map [?zip [?for [in $s $sizes] [yield [$string $s]]]
+                 [?for [in $s $sizes] [yield [?let [= $j [$fresh-journal [$concat $tag "-" [$string $s]]]]
+                                                   [= $w [$journal:append-all $j [$events $s] [$attribution]]]
+                                               $j]]]]]]
+
+# the i-th audit record: half of them by principal:dana, the at a second apart
+[?def record scope=public pure ($i)
+  [audit module=sso action=:login actor=[?if [= [$mod $i 2] 0] [then 'principal:dana'] [else 'principal:sam']]
+         authority='d-1' subject=[$concat "/sso/p13/session/" [$string $i]] decision=:permit
+         at=[$concat "2026-09-08T" [?let [= $h [$idiv $i 3600]] [= $m [$mod [$idiv $i 60] 60]] [= $s [$mod $i 60]]
+                                     [$concat [?if [< $h 10] [then "0"] [else ""]] [$string $h] ":"
+                                              [?if [< $m 10] [then "0"] [else ""]] [$string $m] ":"
+                                              [?if [< $s 10] [then "0"] [else ""]] [$string $s]]] "Z"]
+         [detail [login method=:saml]]]]
+
+# the audit sink bound to a journal (the binding is the process's; unbind first)
+[?def bind-to scope=public impure ($j)
+  [?let [= $u [$audit:unbind]] [$audit:bind $j {tenant: "p13"}]]]
+
+# $n emits onto a fresh bound journal: the answer is the count of bound receipts
+[?def emit-n scope=public impure ($tag::string $n)
+  [?let [= $b [$bind-to [$fresh-journal $tag]]]
+        [= $rs [?for [in $i [$range 1 $n]] [yield [$audit:emit [$record $i]]]]]
+    [$count [?for [in $r $rs] [where [= [$string $r@bound] "true"]] [yield 1]]]]]
+
+# a map from the size (a string) to a journal holding that many audit records
+[?def audit-journals-of scope=public impure ($tag::string $sizes)
+  [?to-map [?zip [?for [in $s $sizes] [yield [$string $s]]]
+                 [?for [in $s $sizes] [yield [?let [= $j [$fresh-journal [$concat $tag "-" [$string $s]]]]
+                                                   [= $b [$bind-to $j]]
+                                                   [= $w [?for [in $i [$range 1 $s]] [yield [$audit:emit [$record $i]]]]]
+                                               $j]]]]]]
+
+# the i-th doc
+[?def doc scope=public pure ($i)
+  [order id=[$concat "o-" [$string $i]] customer=[$concat "c-" [$string [$mod $i 97]]] total=[$mod $i 500] [line sku='p13' qty=1]]]
+[?def docs scope=public pure ($n) [?for [in $i [$range 1 $n]] [yield [$doc $i]]]]
+
+# a fresh mem:// store of its own
+[?def fresh-store scope=public impure ($tag::string)
+  [$store:open [$concat "mem://p13-" $tag "-" [$uuid:v4]]]]
+
+# $n put-doc calls onto a fresh store: the answer is the count of hashes
+[?def put-n scope=public impure ($tag::string $n)
+  [?let [= $s [$fresh-store $tag]]
+        [= $hs [?for [in $i [$range 1 $n]] [yield [$store:put-doc $s [$doc $i]]]]]
+    [$count $hs]]]
+
+# a map from the size (a string) to (store, hashes) holding that many docs
+[?def stores-of scope=public impure ($tag::string $sizes)
+  [?to-map [?zip [?for [in $s $sizes] [yield [$string $s]]]
+                 [?for [in $s $sizes] [yield [?let [= $st [$fresh-store [$concat $tag "-" [$string $s]]]]
+                                                [?element "p13-store" $st [?splice [?for [in $h [$store:put-docs $st [$docs $s]]] [yield [h $h]]]]]]]]]]]
+
+# every doc of a stores-of entry read back by its hash: the answer is the count read
+[?def get-all scope=public impure ($fx::element)
+  [?let [= $st [$first $fx/store]]
+    [$count [?for [in $h $fx/h] [yield [$store:get-doc $st [$string [$first $h]]]]]]]]

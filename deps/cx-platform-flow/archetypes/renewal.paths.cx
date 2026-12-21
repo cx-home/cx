@@ -1,0 +1,12 @@
+[paths
+  [path name="done"
+    [args [subscription "sub-3"] [term "12mo"] [owner "principal:lee"]]
+    [results [step name="quote-renewal" status=:done [result [renewal-quoted subscription=sub-3 term=12mo]]]
+             [step name="confirm" status=:done [result [renewal-confirmed subscription=sub-3 decision=renew]]]
+             [step name="renew" status=:done [result [renewed subscription=sub-3 term=12mo]]]
+             [step name="notify" status=:done [result [told to=principal:lee about=sub-3]]]]]
+  [path name="declined"
+    [args [subscription "sub-4"] [term "12mo"] [owner "principal:lee"]]
+    [results [step name="quote-renewal" status=:done [result [renewal-quoted subscription=sub-4 term=12mo]]]
+             [step name="confirm" status=:done [result [renewal-confirmed subscription=sub-4 decision=lapse]]]
+             [step name="notify" status=:done [result [told to=principal:lee about=sub-4]]]]]]

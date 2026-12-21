@@ -1,0 +1,113 @@
+# real/shell_real.cx — what conformance/shell.cxd cannot hold
+# (spec/03-approved/platform/shell.md §9.2): a verb run in a child cx against a file
+# registry (§6.2a), `cx shell serve` over a real socket with zero features and
+# with the fixture (§6.3), and the fixture feature booting under a bare
+# [$xap:host] with no shell in the process (SHELL-8a, §1.3), and `cx shell mcp`
+# over stdio: initialize, tools/list, and a propose-only tools/call (§6.4).
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/shell_real.cx
+# The terminal is tooling/cx-shell.cx until `cx shell` is registered (§6.5); each
+# child is CX_BIN.
+[?lib './real/real_kit.cx'              as=kit]
+[?lib './conformance/fixtures/plant.cx' as=plant]
+[?lib 'cx-stdlib/io'                    as=io]
+[?lib 'cx-stdlib/strings'               as=strings]
+[?lib 'cx-stdlib/process'               as=process]
+[?lib 'cx-stdlib/http-client'           as=hc]
+[?lib 'cx-stdlib/env'                   as=env]
+[?lib 'cx-platform/store'               as=store]
+
+# workspace — a scratch workspace whose shell.xap.cxd pins the fixture,
+# sealed and signed into a file registry beside it: {dir, ws, registry}.
+[?def workspace impure ($tag::string)
+  [?let [= $dir [$kit:scratch $tag]]
+        [= $ws [$kit:cat ($dir, '/ws')]]
+        [= $_m [$io:make-dirs $ws]]
+        [= $regurl [$kit:cat ('file://', $dir, '/registry')]]
+        [= $reg [$plant:registry-at $regurl]]
+        [= $row [$plant:hello $reg]]
+        [= $_w [$io:write-file [$kit:cat ($ws, '/shell.xap.cxd')] [$cx:serialize [$plant:bundle ($row,)]]]]
+        [= $_c [$store:close $reg.store]]
+    {dir: $dir, ws: $ws, registry: $regurl, row: $row}]]
+
+# shell — `cx shell WORDS` in DIR against REGISTRY: the proc-result.
+[?def shell impure ($dir::string $registry::string $words)
+  [$process:run ([$kit:cx], '--allow-all', [$kit:cat ([$here], '/tooling/cx-shell.cx')], [?splice $words])
+     env={'CX_REGISTRY': $registry} cwd=$dir timeout-ms=60000]]
+
+[?def here impure () [$env:cwd]]
+
+[?def case-a-verb-runs-in-a-child impure ()
+  [?let [= $w [$workspace 'verb']]
+        [= $ok [$shell $w.ws $w.registry ('hello', 'greet', 'ada')]]
+        [= $no [$shell $w.ws $w.registry ('hello', 'wave')]]
+        [= $_r [?else [$io:remove-tree $w.dir] null]]
+    [$kit:verdict 'shell: cx shell hello greet ada answers the feature verb, loaded by its pinned pkg: reference in a child cx; an unknown verb answers sh:refusal and exits 1'
+      ([$kit:expect [and [= $ok@exit-code 0] [$strings:contains [$string $ok@stdout] '[hello who=ada]']]
+         [$kit:cat ('the verb did not answer [hello who=ada] with exit 0; exit ', $ok@exit-code, ' out ', $ok@stdout, ' err ', $ok@stderr)]],
+       [$kit:expect [and [= $no@exit-code 1] [$strings:contains [$string $no@stdout] 'reason=unknown-verb']]
+         [$kit:cat ('the unknown verb did not refuse with exit 1; exit ', $no@exit-code, ' out ', $no@stdout)]])]]]
+
+# served — spawn `cx shell serve` in DIR, read GET /features, stop it.
+[?def served impure ($tag::string $dir::string $registry::string $argv0)
+  [?let [= $port [$kit:port 24000]]
+        [= $base [$kit:cat ('http://127.0.0.1:', $port)]]
+        [= $log [$kit:cat ($dir, '/', $tag)]]
+        [= $srv [$process:spawn ([?splice $argv0], '--url', [$kit:cat ('127.0.0.1:', $port)])
+                   stdin=:discard stdout=[$kit:cat ($log, '.out')] stderr=[$kit:cat ($log, '.err')]
+                   env={'CX_REGISTRY': $registry} cwd=$dir]]
+        [= $bound [$kit:up [$kit:cat ($base, '/features')] 80]]
+        [= $body [?if $bound [then [?else [$hc:body-text [$hc:get [$kit:cat ($base, '/features')] {timeout: 5s}]] ''] ] [else '']]]
+        [= $_s [$kit:stop $srv]]
+    {bound: $bound, body: $body, log: [$kit:log-of $log]}]]
+
+[?def case-serve-zero-features impure ()
+  [?let [= $dir [$kit:scratch 'serve0']]
+        [= $r [$served 'serve0' $dir '' ([$kit:cx], '--allow-all', [$kit:cat ([$here], '/tooling/cx-shell.cx')], 'serve')]]
+        [= $_r [?else [$io:remove-tree $dir] null]]
+    [$kit:verdict 'shell: cx shell serve boots the zero-feature edition bundle and GET /features answers an empty feature list'
+      ([$kit:expect $r.bound [$kit:cat ('the shell never bound; log: ', $r.log)]],
+       [$kit:expect [or [not $r.bound] [= [$strings:trim $r.body] '[features]']] [$kit:cat ('GET /features answered ', $r.body)]])]]]
+
+[?def case-serve-the-fixture impure ()
+  [?let [= $w [$workspace 'serve1']]
+        [= $r [$served 'serve1' $w.ws $w.registry ([$kit:cx], '--allow-all', [$kit:cat ([$here], '/tooling/cx-shell.cx')], 'serve')]]
+        [= $_r [?else [$io:remove-tree $w.dir] null]]
+    [$kit:verdict 'shell: cx shell serve boots a bundle pinning the fixture and GET /features lists it'
+      ([$kit:expect $r.bound [$kit:cat ('the shell never bound; log: ', $r.log)]],
+       [$kit:expect [or [not $r.bound] [$strings:contains $r.body 'hello']] [$kit:cat ('GET /features answered ', $r.body, ' log: ', $r.log)]])]]]
+
+[?def case-the-fixture-under-a-bare-host impure ()
+  [?let [= $w [$workspace 'bare']]
+        [= $prog [$kit:cat ($w.dir, '/bare.cx')]]
+        [= $_p [$io:write-file $prog [$kit:cat (
+                 "[?lib 'cx-platform/xap' as=xap]\n[?lib 'cx-platform/store' as=store]\n[?lib 'cx-stdlib/env' as=env]\n",
+                 "[?let [= $argv [$env:argv]] [= $url [$nth $argv [$count $argv]]]\n",
+                 "  [$xap:host ", [$cx:serialize [$plant:bundle ($w.row,)]], " {url: $url, store: [$store:open 'mem://bare']}]]\n")]]]
+        [= $r [$served 'bare' $w.ws $w.registry ([$kit:cx], '--allow-all', $prog)]]
+        [= $_r [?else [$io:remove-tree $w.dir] null]]
+    [$kit:verdict 'shell: the fixture feature boots under a bare [$xap:host] with no shell in the process (SHELL-8a)'
+      ([$kit:expect $r.bound [$kit:cat ('the bare host never bound; log: ', $r.log)]],
+       [$kit:expect [or [not $r.bound] [$strings:contains $r.body 'hello']] [$kit:cat ('GET /features answered ', $r.body, ' log: ', $r.log)]])]]]
+
+[?def case-mcp-over-stdio impure ()
+  [?let [= $w [$workspace 'mcp']]
+        [= $in [$kit:cat (
+                 '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}\n',
+                 '{"jsonrpc":"2.0","method":"notifications/initialized"}\n',
+                 '{"jsonrpc":"2.0","id":2,"method":"tools/list"}\n',
+                 '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"hello.greet","arguments":{"who":"ada"}}}\n',
+                 '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"hello.wave","arguments":{}}}\n')]]
+        [= $r [$process:run ([$kit:cx], '--allow-all', [$kit:cat ([$here], '/tooling/cx-shell.cx')], 'mcp')
+                 env={'CX_REGISTRY': $w.registry} cwd=$w.ws stdin=$in timeout-ms=60000]]
+        [= $lines [$strings:split-lines [$strings:trim [$string $r@stdout]]]]
+        [= $_r [?else [$io:remove-tree $w.dir] null]]
+    [$kit:verdict 'shell: cx shell mcp answers initialize, lists hello.greet, proposes (never runs) a tools/call, and refuses an unknown verb as a tool error'
+      ([$kit:expect [= [$count $lines] 4] [$kit:cat ('expected 4 replies (the notification has none), got ', [$count $lines], ': ', $r@stdout, ' err ', $r@stderr)]],
+       [$kit:expect [and [>= [$count $lines] 1] [$strings:contains [$nth $lines 1] '"protocolVersion"']] 'initialize did not answer a protocolVersion'],
+       [$kit:expect [and [>= [$count $lines] 2] [$strings:contains [$nth $lines 2] '"name":"hello.greet"']] 'tools/list did not list hello.greet'],
+       [$kit:expect [and [>= [$count $lines] 3] [$strings:contains [$nth $lines 3] '[proposal'] [$strings:contains [$nth $lines 3] '"address"']] 'tools/call did not answer a proposal with its address'],
+       [$kit:expect [and [>= [$count $lines] 4] [$strings:contains [$nth $lines 4] '"isError":true'] [$strings:contains [$nth $lines 4] 'unknown-verb']] 'an unknown verb did not answer a tool error naming unknown-verb'])]]]
+
+[?let [= $_ [$kit:require-cx 'shell-real']]
+  [$kit:report 'shell-real' ([$case-a-verb-runs-in-a-child], [$case-serve-zero-features], [$case-serve-the-fixture], [$case-the-fixture-under-a-bare-host], [$case-mcp-over-stdio])]]

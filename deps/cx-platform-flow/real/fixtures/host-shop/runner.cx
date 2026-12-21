@@ -1,0 +1,9 @@
+[runner name="shop-host"
+  [journal url="file://@DIR@/j-serve"]
+  [docs url="file://@DIR@/flows"]
+  [env 'env.cx']
+  [store url="file://@DIR@/serve-store"]
+  [ingress bind="127.0.0.1:@SPORT@"]
+  [on kind=webhook path="/orders" start="@ADDR@" as=@BINDER@]
+  [on kind=intent intent="acts" start="@ADDR@" as=@BINDER@]
+  [courier every=150ms]]

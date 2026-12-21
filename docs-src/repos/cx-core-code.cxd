@@ -4,39 +4,32 @@
 
 [repo name=cx-core-code
   [intro
-    """Ring 1 adds execution and nothing else. `cx-core-code` is
-       the evaluator, CXPath, the directive set, the bundled standard library
-       below, the formatter, the linter and the language server. It adds no
-       servers, no protocol stacks and no databases: a Ring-1 program still
-       cannot open a socket, and it reads nothing until you grant it
-       ([[capabilities]])."""]
+    """Ring 1: the language. `cx-core-code` is the evaluator,
+       CXPath, the directives, the standard library below, the formatter, the
+       linter and the language server. It has no servers, no protocol stacks
+       and no databases. A Ring 1 program cannot open a socket, and reads
+       nothing until you grant it ([[capabilities]])."""]
   [body
-    """The language is the data format with directives: a program is a
-       document whose `[?…]` elements the evaluator runs, a query is a
-       pattern over the document you already have ([[code]]), and every
-       error is a value you match on rather than an exception you catch.
-       Effects are deny-by-default; a refusal names the flag that would allow
-       the effect and is an ordinary value like any other."""]
+    """The language is the data format with directives. A program is a
+       document whose `[?…]` elements the evaluator runs. A query is a
+       pattern over the document you already have ([[code]]). An error is a
+       value you match on. Effects are denied by default, and a refusal
+       names the flag that allows the effect."""]
   [body
-    """It ships `libcx`, the embeddable evaluator the bindings load, and the
-       `cli` and `embed` builds of `cx`: the same binary as the platform
-       build with the servers left out, so a script or an embedded evaluator
-       carries only the two rings. The specification behind every directive
-       is projected into one table on the [directive reference](directives.html);
-       if a directive is not in that table, it does not exist."""]
+    """It ships `libcx`, the evaluator the bindings load, and the `cli` and
+       `embed` builds of `cx`: the platform build with the servers left out.
+       Every directive is one row of the
+       [directive reference](directives.html). A directive not in that table
+       does not exist."""]
   [gives
-    """Every Ring 1 module a program can import without leaving the two rings.
-       Each row below is a `registry/modules.cxd` row read when this page was
-       built, and each links to the reference page the guide projects from
-       that module's own documentation — the same source the conformance
-       corpus grades."""]
+    """Every Ring 1 module a program can import. Each row is read from
+       `registry/modules.cxd` when this page is built, and links to the
+       reference page built from the module's own documentation."""]
   [try
     """A query grouped by an attribute: every `user` by department, counted.
-       There is no object model to build first and no parser to call — the
-       program reads the data in the form you wrote it."""]
+       No object model to build and no parser to call."""]
   [fixture id=program-for-004-group-count]
   [status
-    """The language repository builds on the data core alone and is built on
-       by the platform's storage engine; the front door compiles its
-       evaluator and its bundled modules from the pin, and the `cx` this
-       site's examples were replayed against is that build."""]]
+    """The language builds on the data core alone, and the storage engine
+       builds on it. The front door compiles the evaluator and the bundled
+       modules from the pin; that `cx` replayed this site's examples."""]]

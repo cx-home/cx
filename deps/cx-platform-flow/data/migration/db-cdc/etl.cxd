@@ -1,0 +1,32 @@
+[; db-cdc/etl.cxd — THE DECLARATIONS (cx-platform/flow, flow.md §4.27): what each flow IS in the
+   E/T/L vocabulary. A declaration is data about a flow, named by the flow's content address; the
+   flow runs the same without it. `cx job.cx run` checks every one (`pipeline-check`, `job-check`)
+   before it starts a cycle, and reads the cycle back by the roles declared here (`job-readout`).
+
+     pipeline inventory   pipeline.flow.cx over the sqlite stock table: extract → transform (IN
+                          schemas/inventory.cxs, OUT schemas/change.cxs) → load onto
+                          `cdc/changes`, the stream the load names (its out= a version the
+                          stream records, fabric.md §9.3) → park onto `cdc.dlq`
+     pipeline orders      the same flow over the postgres orders table (IN schemas/orders.cxs)
+     job cdc-cycle        job.flow.cx: its `inventory` and `orders` steps run those pipelines; it
+                          then applies, verifies lineage, reconciles with the sources and closes
+
+   Every address here is a content address: change a flow, a schema or a pipeline declaration and
+   the run refuses, naming what no longer matches. ]
+[pipeline name="inventory" flow=:todo
+  [extract step="extract"]
+  [transform step="transform"
+             in=:todo
+             out=:todo]
+  [load step="publish" stream="cdc/changes"]
+  [park step="park"]]
+[pipeline name="orders" flow=:todo
+  [extract step="extract"]
+  [transform step="transform"
+             in=:todo
+             out=:todo]
+  [load step="publish" stream="cdc/changes"]
+  [park step="park"]]
+[job name="cdc-cycle" flow=:todo
+  [run step="inventory" pipeline=:todo]
+  [run step="orders" pipeline=:todo]]

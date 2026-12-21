@@ -1,0 +1,38 @@
+[; reference/connectors/google-workspace/deploy/replay.cx — the recorded-responses
+   lane's deployment (cx-platform-connector#34): the google-workspace package
+   bound to the replayer on loopback (mock/replay.cx, port 8813), which answers
+   from scenario/recorded/ what Google answered on the recorded live run.
+
+   The rows are deploy/mock.cx's with the replayer's URL: the token URL is the
+   replayer's grant, and the credential is the same per-run fictional key file
+   (GW_KEY_FILE, an `env` provider) — nothing Google issued is needed. The
+   retry rows are the mock lane's, so a 429 Google answered on the recorded run
+   is retried here as it was there. ]
+[deployment name=google-workspace-replay
+ [runtime
+  [secrets
+   [provider name=gw kind=env]]
+  [authz tenant=google-workspace-replay
+   [delegation d-gw-replay [tenant google-workspace-replay] [from [principal gw-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:gw'] [assurance :t1] [signature s]]]
+  [connectors
+   [auth-provider name=google scheme=jwt-bearer token-url='http://127.0.0.1:8813/token'
+     scopes='https://www.googleapis.com/auth/spreadsheets https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/documents'
+     doc='a service account: an RS256 assertion presented as the grant (RFC 7523 §2.1)']
+   [connector feature=google-workspace
+     [gateway name=sheets base-url='http://127.0.0.1:8813' allow-insecure=true
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]
+       [token skew=60s]
+       [budget max=300 per=1m]]
+     [gateway name=drive base-url='http://127.0.0.1:8813' allow-insecure=true
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]]
+     [gateway name=docs base-url='http://127.0.0.1:8813' allow-insecure=true
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]]
+     [tenant name=ci
+       [credential gateway=sheets handle='handle:gw/GW_KEY_FILE']
+       [credential gateway=drive handle='handle:gw/GW_KEY_FILE']
+       [credential gateway=docs handle='handle:gw/GW_KEY_FILE']]]]]]

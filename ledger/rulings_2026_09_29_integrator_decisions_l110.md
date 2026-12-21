@@ -13,7 +13,7 @@ consequences). DBLANE-1, DBNUL-1, CXF-1, RS-36, D17a, RUN-5.**
 ## DBSRV-1 — the container runtime comes from devbox; the step runs the vendors' images (L110 = (b′))
 
 DBLANE-1 rules a real-server step "postgres and mysql in containers, on the shared slot and on a
-runner", and dev2 — the box of the shared slot and of cx-platform-db's self-hosted runner — had no
+runner", and box-2 — the box of the shared slot and of cx-platform-db's self-hosted runner — had no
 container runtime (docker, podman, colima and nerdctl all absent, measured 2026-09-29 21:4xZ), while
 devbox's package index carries `colima`, `docker-client`, `podman` and `lima` for the box. Ruled:
 the runtime ships with `devbox.json` — `colima` and `docker-client` pinned there in cx-private and in

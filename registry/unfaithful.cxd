@@ -1,0 +1,34 @@
+[unfaithful-cases
+  [doc [#
+THE UNFAITHFUL-CASE LIST — the conformance cases a gate host cannot run
+faithfully, one row per case: its id, the host it is listed for, and why
+(cx-private#2038; the owner's ruling of 11-16: the x86-64 suite is read under
+Rosetta, and a case the emulator cannot run faithfully is listed here with the
+reason, stays enforced on every other host, and is re-read when real hardware
+exists; a Rosetta-green suite closes as read).
+
+HOW IT IS READ. scripts/linux_suites_docker.cx (the gate's Linux step) refuses
+to start a container while any row names an id no corpus in this tree carries
+(scripts/unfaithful.cx's check over the tree's [case id=…] ids; `make
+unfaithful-check` runs the same check and the suite that pins it), then hands
+the amd64 container CX_CORPUS_UNFAITHFUL, one line per row of host=linux/amd64:
+'<id> : <why>'. cx-core-data's grader (vcx/grading/document.v) reports each
+listed case SKIP with the reason, counted apart from pass and fail, never
+dropped from the log. A row's why names the evidence; the issue the row is
+quoted on is cx-private#2038.
+
+WHO ADDS A ROW. A seat that reads a red the host cannot run faithfully, with the
+probe that shows it (never a red that is cx's); the row goes on cx-private#2038
+in the same cut.
+#]]
+  [case id=process-102-pipeline-stage-gone-at-exec-is-cxer4005 host=linux/amd64
+        why='Rosetta (amd64 on Apple Silicon): posix_spawn of a script whose #! interpreter is gone reports no error and the child exits 127, so the exec failure the case turns into CXER4005 is lost in the emulator\'s vfork child (the probe on cx-private#2039 issuecomment-6920568808; native glibc reports ENOENT); re-read on native x86-64']
+  [case id=process-103-run-gone-at-exec-is-cxer4001 host=linux/amd64
+        why='Rosetta (amd64 on Apple Silicon): posix_spawn of a script whose #! interpreter is gone reports no error and the child exits 127, so the exec failure the case turns into CXER4001 is lost in the emulator\'s vfork child (the probe on cx-private#2039 issuecomment-6920568808); re-read on native x86-64']
+  [case id=process-104-spawn-gone-at-exec-is-cxer4001 host=linux/amd64
+        why='Rosetta (amd64 on Apple Silicon): posix_spawn of a script whose #! interpreter is gone reports no error and the child exits 127, so the exec failure the case turns into CXER4001 is lost in the emulator\'s vfork child (the probe on cx-private#2039 issuecomment-6920568808); re-read on native x86-64']
+  [case id=process-129-a-child-holds-only-its-own-descriptors host=linux/amd64
+        why='Rosetta (amd64 on Apple Silicon): every child carries the emulator\'s own descriptors (/run/rosetta/rosetta, bash, dash: a fresh ls lists 8 above 4 where native arm64 lists 0; the probe on cx-private#2039 issuecomment-6920568808), so a child cannot hold only its own; re-read on native x86-64']
+  [case id=process-130-limits-below-the-parents-descriptors host=linux/amd64
+        why='Rosetta (amd64 on Apple Silicon): every child carries the emulator\'s own descriptors (8 above 4 from a fresh ls; the probe on cx-private#2039 issuecomment-6920568808), so a $limits child below the parent\'s descriptors still lists them; re-read on native x86-64']
+]

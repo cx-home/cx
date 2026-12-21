@@ -1,0 +1,84 @@
+$ cx tools export ../inbound-webhook.feature.cxd # the agent surface
+tool inbound-webhook/receive-order read-only=false
+  Admit one order event the vendor pushed: its signature verified, a replay deduped by its delivery id, and the event landed once.
+tool inbound-webhook/list-deliveries read-only=true
+  List the deliveries this tenant received.
+exit=0
+
+$ cx secrets put HANDLE --deployment ...        # the verification keys sealed, each from stdin
+[put handle='handle:hooks/sandbox/north-signing' provider=hooks slot=active]
+exit=0
+[put handle='handle:hooks/sandbox/south-signing' provider=hooks slot=active]
+exit=0
+[put handle='handle:hooks/production/north-signing' provider=hooks slot=active]
+exit=0
+
+$ cx secrets list hooks --deployment ../deploy/sandbox.cx   # handles, never a value
+handle:hooks/sandbox/north-signing
+handle:hooks/sandbox/south-signing
+exit=0
+
+$ cx door.cx ../deploy/sandbox.cx tenant-north PORT NONCE   # six pushes at the declared route
+door tenant=tenant-north listening
+push d-0001 /hooks/orders status=200 {"delivery":"d-0001","outcome":"accepted"}
+push d-0001 /hooks/orders status=200 {"delivery":"d-0001","outcome":"duplicate"}
+push d-0002 /hooks/orders status=401 {"code":"cx-err:CXER6328","outcome":"refused"}
+push d-0003 /hooks/payments status=404 not found: POST /hooks/payments
+push d-0004 /hooks/orders status=413 {"code":"cx-err:CXER6323","outcome":"refused"}
+push d-0005 /hooks/orders status=200 {"delivery":"d-0005","outcome":"accepted"}
+
+$ cx door.cx ../deploy/sandbox.cx tenant-south PORT NONCE   # a flood of four against a window of three
+door tenant=tenant-south listening
+push d-0101 /hooks/orders status=200 {"delivery":"d-0101","outcome":"accepted"}
+push d-0102 /hooks/orders status=200 {"delivery":"d-0102","outcome":"accepted"}
+push d-0103 /hooks/orders status=200 {"delivery":"d-0103","outcome":"accepted"}
+push d-0104 /hooks/orders status=429 retry-after=inside-the-window {"code":"cx-err:CXER6307","outcome":"throttled"}
+
+$ cx open.cx ../deploy/production.cx tenant-north  # the production binding, opened: the boot-time checks
+[open deployment=inbound-webhook-production tenant=tenant-north answered=connector]
+exit=0
+
+$ cx audit.cx ../deploy/sandbox.cx TENANT...   # the sandbox journal, read after the doors exited
+[scenario-audit deployment=inbound-webhook-sandbox
+  [tenant name=tenant-north records=5 landed=2
+    [delivery id=d-0001 decision=announced outcome=accepted status='200' events='1']
+    [delivery id=d-0001 decision=announced outcome=duplicate status='200' events='0']
+    [delivery id=d-0002 decision=announced outcome=refused status='401' events='0']
+    [delivery id=d-0004 decision=announced outcome=refused status='413' events='0']
+    [delivery id=d-0005 decision=announced outcome=accepted status='200' events='1']
+    [stream name=receive-order
+      [landed id=d-0001 kind=order.created]
+      [landed id=d-0005 kind=order.cancelled]
+    ]
+  ]
+  [tenant name=tenant-south records=4 landed=3
+    [delivery id=d-0101 decision=announced outcome=accepted status='200' events='1']
+    [delivery id=d-0102 decision=announced outcome=accepted status='200' events='1']
+    [delivery id=d-0103 decision=announced outcome=accepted status='200' events='1']
+    [delivery id=d-0104 decision=announced outcome=throttled status='429' events='0']
+    [stream name=receive-order
+      [landed id=d-0101 kind=order.created]
+      [landed id=d-0102 kind=order.created]
+      [landed id=d-0103 kind=order.created]
+    ]
+  ]
+]
+exit=0
+
+$ cx readout.cx ../deploy/sandbox.cx TENANT    # what an agent reads: the readout and list-deliveries
+[agent-read tenant=tenant-north
+  [readout title='Order deliveries' deliveries='2']
+  [list-deliveries drains=1
+    [drain 'd-0001' 'd-0005']
+  ]
+]
+exit=0
+[agent-read tenant=tenant-south
+  [readout title='Order deliveries' deliveries='3']
+  [list-deliveries drains=1
+    [drain 'd-0101' 'd-0102' 'd-0103']
+  ]
+]
+exit=0
+
+exit=0

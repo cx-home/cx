@@ -1,0 +1,117 @@
+# scripts/release_flow_selftest.cx — the release flow's own scripts on scratch release roots
+# (https://github.com/cx-home/cx-private/issues/2144: the gaps found preparing the 0.18.0 cut from a clean clone).
+#
+#   make release-flow-gate      (cx --allow-all scripts/release_flow_selftest.cx)
+#
+# Each case builds a git root of its own under a temp dir (removed after), holding the real script under test, and
+# reads its exit and its lines. Nothing leaves the machine.
+# version-literal-ok:begin — every v9.9.9 / 9.9.9 / 9.9.8 below is a FIXTURE tag of a scratch root, never a release.
+#   T1  tag_release.cx --dry-run on a root whose core pin does not carry the version (2144 item 1): the dry run used to
+#       print '[dry-run] WARNING: the real tag would REFUSE here' and exit 0 with 'all checks passed', and the flow's
+#       ci/release-tag kept the last two lines only — so `make release-flow MODE=dry` read :done. Now: exit 3, a
+#       'the real tag would REFUSE' summary line naming each refusal, never 'all checks passed'.
+#   T2  the same on a root whose pin carries the version, on its release branch, clean: exit 0, 'all checks passed'.
+#   T3  off the release branch and with a dirty tree: exit 3, both refusals named in the summary.
+#   L8  release_linux.cx --print-release on a root tagged v9.9.9 (VERSION 9.9.9), its deps/cx-core-code a checkout of its
+#       own tagged v9.9.9 holding THIS tree's pinned vcx/Makefile, both clean (2144 item 8): reads 'release'. It read 'dev'
+#       — the probe did not pass DEPS_THIRD_PARTY_PATH, so CX_VERSION fell back to 0.0.0-dev and the tag never matched;
+#       every linux build of a cut was stamped dev and refused by R2.2 an hour later.
+#   L4  release_linux.cx v9.9.9 at that root, with a docker on PATH whose 'run' writes the container's three tarballs to the
+#       /out mount and whose daemon reports 24 GiB (2144 item 4): exit 0 and dist/linux-set.txt names tag v9.9.9, HEAD's full
+#       commit, release, and a sha256 line for each of the three tarballs that `shasum -c` verifies — the record the
+#       release flow's package act requires before it takes a prebuilt linux set.
+#   L7  the same build with NO docker on PATH, the fake docker only in the root's devbox profile
+#       (.devbox/nix/profile/default/bin) (2144 item 7): exit 0 and the record written — release_linux.cx takes docker from
+#       the profile, so nothing starts a second `devbox run` beside a devbox build (two at once race on .devbox/virtenv).
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/path'    as=path]
+
+[?def j scope=private pure [returns string] ($ps) [$strings:join $ps '']]
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def sh scope=private impure ($dir $script) [$process:run ('bash', '-c', $script) cwd=$dir timeout-ms=60000]]
+[?def here scope=private impure [returns string] () [$env:cwd]]
+
+# a release root at VERSION <v>, its core pin stamped <pin>, on branch <br>: scripts/tag_release.cx copied from this tree
+[?def tag-root scope=private impure [returns string] ($v $pin $br)
+  [?let [= $d [$strings:trim [$string [$process:run ('mktemp', '-d', '/tmp/relflow.XXXXXX') timeout-ms=10000]@stdout]]]
+        [= $_a [$io:make-dirs [$j ($d, '/scripts')]]] [= $_b [$io:make-dirs [$j ($d, '/deps/cx-core-code/vcx')]]]
+        [= $_c [$io:write-file [$j ($d, '/scripts/tag_release.cx')] [$io:read-file [$j ([$here], '/scripts/tag_release.cx')]]]]
+        [= $_v [$io:write-file [$j ($d, '/VERSION')] [$j ($v, "\n")]]]
+        [= $_m [$io:write-file [$j ($d, '/Makefile')] "test:\n\t@true\nverify-doc-links:\n\t@true\nperf-ratchet:\n\t@true\n"]]
+        [= $_p [$io:write-file [$j ($d, '/deps/cx-core-code/cx.pc.in')] [$j ('Name: cx\nVersion: ', $pin, "\n")]]]
+        [= $_q [$io:write-file [$j ($d, '/deps/cx-core-code/vcx/v.mod')] [$j ("Module {\n  name: 'cx'\n  version: '", $pin, "'\n}\n")]]]
+        [= $_g [$sh $d [$j ('git init -q -b ', $br, ' . && git -c user.name=t -c user.email=t@t add -A && git -c user.name=t -c user.email=t@t commit -q -m root')]]]
+    $d]]
+[?const FAKE-DOCKER "#!/bin/sh\ncase \"$1\" in\ninfo) echo 25769803776; exit 0;;\nrun) for a in \"$@\"; do case \"$a\" in *:/out) o=${a%:/out};; esac; done\n  mkdir -p \"$o/public\"; for f in public/cx-linux-arm64.tar.gz public/cx-cli-linux-arm64.tar.gz cx-v9.9.9-linux-arm64.tar.gz; do echo \"bytes $f\" > \"$o/$f\"; done; exit 0;;\nesac\nexit 0\n"]
+# a root tagged v<v> whose deps/cx-core-code is a checkout of its own, tagged too, holding this tree's pinned vcx/Makefile
+[?def linux-root scope=private impure [returns string] ($v)
+  [?let [= $d [$strings:trim [$string [$process:run ('mktemp', '-d', '/tmp/relflow.XXXXXX') timeout-ms=10000]@stdout]]]
+        [= $_a [$io:make-dirs [$j ($d, '/scripts')]]] [= $_b [$io:make-dirs [$j ($d, '/deps/cx-core-code/vcx')]]]
+        [= $_c [$io:write-file [$j ($d, '/scripts/release_linux.cx')] [$io:read-file [$j ([$here], '/scripts/release_linux.cx')]]]]
+        [= $_m [$io:write-file [$j ($d, '/deps/cx-core-code/vcx/Makefile')] [$io:read-file [$j ([$here], '/deps/cx-core-code/vcx/Makefile')]]]]
+        [= $_v [$io:write-file [$j ($d, '/VERSION')] [$j ($v, "\n")]]]
+        [= $_i [$io:write-file [$j ($d, '/.gitignore')] "deps/\ndist/\nfakebin/\n"]]
+        [= $_k [$io:write-file [$j ($d, '/Makefile')] "deps-present:\n\t@true\n"]]
+        [= $_x [$io:make-dirs [$j ($d, '/fakebin')]]]
+        [= $_y [$io:write-file [$j ($d, '/fakebin/docker')] FAKE-DOCKER]]
+        [= $_z [$process:run ('chmod', '+x', [$j ($d, '/fakebin/docker')]) timeout-ms=10000]]
+        [= $g 'git -c user.name=t -c user.email=t@t']
+        [= $_g [$sh $d [$j ('cd deps/cx-core-code && git init -q && ', $g, ' add -A && ', $g, ' commit -q -m core && ', $g, ' tag -a v', $v, ' -m t && cd ../.. && ',
+                            'git init -q && ', $g, ' add -A && ', $g, ' commit -q -m root && ', $g, ' tag -a v', $v, ' -m t')]]]
+    $d]]
+[?def dry-tag scope=private impure ($d $tag)
+  [$process:run ([$env:executable-path], '--allow-all', 'scripts/tag_release.cx', '--dry-run', $tag) cwd=$d timeout-ms=120000]]
+[?def facts-of scope=private pure [returns string] ($r)
+  [?let [= $o [$j ([$string $r@stdout], [$string $r@stderr])]]
+    [$j ('exit=', [$string $r@exit-code],
+         ' passed=', [$string [$strings:contains $o 'all checks passed']],
+         ' summary=', [$string [$strings:contains $o 'the real tag would REFUSE: ']],
+         ' pin=', [$string [$strings:contains $o 'does not carry']],
+         ' branch=', [$string [$strings:contains $o 'requires release/']],
+         ' dirty=', [$string [$strings:contains $o 'working tree dirty']])]]]
+[?def check scope=private impure [returns any] ($name $got $want)
+  [?if [= $got $want] [then [?let [= $_ [$say [$j ('ok   ', $name, ': ', $got)]]] ()]]
+    [else [?let [= $_ [$say [$j ('FAIL ', $name, ': ', $got, '  (want ', $want, ')')]]] ([$j ($name, ': ', $got)],)]]]]
+
+[?let [= $d1 [$tag-root '9.9.9' '9.9.8' 'release/9.9']]
+      [= $f1 [$facts-of [$dry-tag $d1 'v9.9.9']]]
+      [= $d2 [$tag-root '9.9.9' '9.9.9' 'release/9.9']]
+      [= $f2 [$facts-of [$dry-tag $d2 'v9.9.9']]]
+      [= $d3 [$tag-root '9.9.9' '9.9.9' 'main']]
+      [= $_dirt [$io:write-file [$j ($d3, '/VERSION')] "9.9.9 \n"]]
+      [= $f3 [$facts-of [$dry-tag $d3 'v9.9.9']]]
+      [= $d4 [$linux-root '9.9.9']]
+      [= $r4 [$process:run ([$env:executable-path], '--allow-all', 'scripts/release_linux.cx', '--print-release', 'v9.9.9') cwd=$d4 timeout-ms=120000]]
+      [= $f4 [$j ('exit=', [$string $r4@exit-code], ' stamp=', [$strings:trim [$string $r4@stdout]])]]
+      [= $d5 [$linux-root '9.9.9']]
+      [= $r5 [$process:run ([$env:executable-path], '--allow-all', 'scripts/release_linux.cx', 'v9.9.9') cwd=$d5
+                           env={PATH: [$j ($d5, '/fakebin:', [$env:var-or-default 'PATH' ''])], HOME: [$env:var-or-default 'HOME' '']} timeout-ms=120000]]
+      [= $rec5 [?else [$io:read-file [$j ($d5, '/dist/linux-set.txt')]] '']]
+      [= $head5 [$strings:trim [$string [$sh $d5 'git rev-parse HEAD']@stdout]]]
+      [= $sum5 [?to-sequence [?for [in $l [$strings:split $rec5 "\n"]] [where [$strings:starts-with $l 'sha256 ']] [yield [$strings:slice $l 7 [$strings:length $l]]]]]]
+      [= $_w5 [$io:write-file [$j ($d5, '/sums.txt')] [$j ([$strings:join $sum5 "\n"], "\n")]]]
+      [= $ck5 [$process:run ('shasum', '-a', '256', '-c', [$j ($d5, '/sums.txt')]) cwd=[$j ($d5, '/dist')] timeout-ms=60000]]
+      [= $f5 [$j ('exit=', [$string $r5@exit-code], ' tag=', [$string [$strings:contains $rec5 "tag v9.9.9\n"]],
+                  ' commit=', [$string [and [not [= $head5 '']] [$strings:contains $rec5 [$j ('commit ', $head5, "\n")]]]],
+                  ' release=', [$string [$strings:contains $rec5 "release release\n"]], ' sums=', [$string [$count $sum5]],
+                  ' verify=', [$string [and [> [$count $sum5] 0] [= [$string $ck5@exit-code] '0']]])]]
+      [= $d6 [$linux-root '9.9.9']]
+      [= $_p6 [$io:make-dirs [$j ($d6, '/.devbox/nix/profile/default/bin')]]]
+      [= $_q6 [$process:run ('mv', [$j ($d6, '/fakebin/docker')], [$j ($d6, '/.devbox/nix/profile/default/bin/docker')]) timeout-ms=10000]]
+      [= $r6 [$process:run ([$env:executable-path], '--allow-all', 'scripts/release_linux.cx', 'v9.9.9') cwd=$d6
+                           env={PATH: '/usr/bin:/bin:/usr/sbin:/sbin', HOME: [$env:var-or-default 'HOME' '']} timeout-ms=120000]]
+      [= $f6 [$j ('exit=', [$string $r6@exit-code], ' record=', [$string [$io:is-file [$j ($d6, '/dist/linux-set.txt')]]])]]
+      [= $_rm [?for [in $d ($d1, $d2, $d3, $d4, $d5, $d6)] [yield [$process:run ('rm', '-rf', $d) timeout-ms=60000]]]]
+      [= $bad [?to-sequence [?concat
+                [$check 'T1 dry run, pin lacks the version' $f1 'exit=3 passed=false summary=true pin=true branch=false dirty=false']
+                [$check 'T2 dry run, clean'                 $f2 'exit=0 passed=true summary=false pin=false branch=false dirty=false']
+                [$check 'T3 dry run, off branch + dirty'    $f3 'exit=3 passed=false summary=true pin=false branch=true dirty=true']
+                [$check 'L8 linux stamp at a tagged root'   $f4 'exit=0 stamp=release']
+                [$check 'L4 the linux set record'           $f5 'exit=0 tag=true commit=true release=true sums=3 verify=true']
+                [$check 'L7 docker from the devbox profile' $f6 'exit=0 record=true']]]]
+  [?if [= [$count $bad] 0] [then [$say [$j ('release-flow-selftest OK — ', '6 cases')]]]
+    [else [?let [= $_ [$say [$j ('release-flow-selftest RED: ', [$strings:join $bad '; '])]]] [$env:exit 1]]]]]
+# version-literal-ok:end

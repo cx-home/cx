@@ -1,0 +1,12 @@
+# real/progs/snapshots.cx JDIR ID [TENANT] — the signed anchors in run ID's home stream
+# over the `file://JDIR` journal (flow.md §4.23; cx-platform-secrets#2): how
+# many `[flow-snapshot …]` entries it holds and whether every one of their
+# snapshots verifies.
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/env'       as=env]
+[?let [= $tn [?if [> [$count [$env:argv]] 3] [then [$nth [$env:argv] 4]] [else "cx-flow"]]]
+      [= $j [$journal:open [$concat "file://" [$nth [$env:argv] 2]] $tn]]
+      [= $id [$nth [$env:argv] 3]]
+      [= $sn [?to-sequence [?for [in $s [$cx:select [$journal:since $j 1 $id] "//flow-snapshot/*"]] [yield $s]]]]
+      [= $ok [?to-sequence [?for [in $s $sn] [where [= [$string [$journal:snapshot-verify $j $s]@valid] "true"]] [yield $s]]]]
+  [anchors n=[$count $sn] all-verify=[= [$count $ok] [$count $sn]]]]

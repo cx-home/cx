@@ -1,0 +1,78 @@
+[; scripts/sqlite_link_check.cx — does the cx a build made carry the SQLite archive the build named
+   (cx-private#1923, the sql-roundtrips row)?
+
+   deps/cx-core-code/vcx links the upstream SQLite archive CX_SQLITE_A names (cx-platform-db#8). A git
+   worktree — every train, gate and measurement tree — has no .devbox of its own, so its build fell
+   through to Homebrew's sqlite keg (3.54.1, built with ENABLE_MEMORY_MANAGEMENT: one page cache shared
+   by every connection behind one mutex), and `[par]` workers on their own connections read one at a
+   time: sql-roundtrips at k = 8, 1,000,000 statements, box-2 — 2.65 s wall and 12.4 s of system CPU on
+   that link against 0.67 s and 1.2 s on the devbox archive the main checkout links. The front door's
+   Makefile now names the main checkout's devbox archive for a worktree; this check reads the archive's
+   SQLITE_SOURCE_ID (the "YYYY-MM-DD HH:MM:SS <hash>" string sqlite_sourceid() answers) and finds it in
+   the built binary, so a build that links another SQLite fails where it is made.
+
+     cx --allow-read --allow-subprocess scripts/sqlite_link_check.cx <cx binary> <libsqlite3.a | none | ''>
+     cx --allow-read --allow-write --allow-subprocess scripts/sqlite_link_check.cx --self-test
+
+   Exit: 0 the binary carries the archive's id, or no archive is named (said); 1 it carries another
+   SQLite (both ids printed); 2 an input is unreadable or the archive carries no id. ]
+
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const id-pattern '20[0-9][0-9]-[0-9][0-9]-[0-9][0-9] [0-9][0-9]:[0-9][0-9]:[0-9][0-9] [0-9a-f]{40,}[0-9a-z]*']
+
+[; the first SQLITE_SOURCE_ID in FILE, or '' ]
+[?def source-id impure ($file)
+  [?let [= $argv ('/usr/bin/grep', '-a', '-o', '-m', '1', '-E', id-pattern, $file)]
+        [= $r [$process:run $argv cwd='/' timeout-ms=60000]]
+    [$str:trim [?else [$first [$str:split-lines [?else $r@stdout '']]] '']]]]
+
+[; does FILE carry the exact text ID ]
+[?def carries impure ($file $id)
+  [?let [= $argv ('/usr/bin/grep', '-a', '-c', '-F', $id, $file)]
+        [= $r [$process:run $argv cwd='/' timeout-ms=60000]]
+    [= [?else $r@exit-code 1] 0]]]
+
+[; the verdict: {code, line} ]
+[?def check impure ($bin $archive)
+  [?match true
+    [when [or [= $archive ''] [= $archive 'none']]
+      {code: 0, line: [?str "sqlite-link: no SQLite archive named for {$bin} (CX_SQLITE_A empty or none): the system link, not checked"]}]
+    [when [not [$io:is-file $bin]] {code: 2, line: [?str "sqlite-link: no cx binary at {$bin}"]}]
+    [when [not [$io:is-file $archive]] {code: 2, line: [?str "sqlite-link: no SQLite archive at {$archive}"]}]
+    [else
+      [?let [= $want [$source-id $archive]]
+        [?match true
+          [when [= $want ''] {code: 2, line: [?str "sqlite-link: {$archive} carries no SQLITE_SOURCE_ID"]}]
+          [when [$carries $bin $want] {code: 0, line: [?str "sqlite-link: OK — {$bin} carries the SQLite of {$archive} ({$want})"]}]
+          [else {code: 1, line: [?str "sqlite-link: {$bin} carries SQLite '{[$source-id $bin]}', not the archive the build named: {$archive} ('{$want}') — a worktree build fell through to another SQLite (cx-private#1923)"]}]]]]]]
+
+[?def plant impure ($dir $name $text) [?let [= $p [?str "{$dir}/{$name}"]] [= $w [$io:write-file $p $text]] $p]]
+[?def case impure ($id $ok $what) [?let [= $_ [$env:write-line [?str "  {$id} {[?if $ok [then 'ok  '] [else 'FAIL']]} {$what}"]]] $ok]]
+
+[?def self-test impure ()
+  [?let [= $d [$io:temp-dir 'sqlite-link-selftest']]
+        [= $a [$plant $d 'libsqlite3.a' "\u0000junk 2026-06-26 20:14:12 d4c0e51e4aeb96955b99185ab9cde75c339e2c29c3f3f12428d364a10d78alt1\u0000more"]]
+        [= $same [$plant $d 'cx-same' "\u0000head 2026-06-26 20:14:12 d4c0e51e4aeb96955b99185ab9cde75c339e2c29c3f3f12428d364a10d78alt1\u0000tail"]]
+        [= $other [$plant $d 'cx-other' "\u0000head 2026-10-16 14:45:20 555e07ef33f69a0957d24d8e555b702464a131d6f1607f4c3c1e4551e8e6ca76\u0000tail"]]
+        [= $noid [$plant $d 'noid.a' "no source id here"]]
+        [= $r1 [$check $same $a]] [= $r2 [$check $other $a]] [= $r3 [$check $same $noid]]
+        [= $r4 [$check $same 'none']] [= $r5 [$check [?str "{$d}/absent"] $a]]
+        [= $oks ([$case 'A' [= $r1.code 0] 'a binary carrying the archive\'s source id passes'],
+                 [$case 'B' [and [= $r2.code 1] [$str:contains $r2.line '2026-10-16 14:45:20']] 'a binary carrying another SQLite (Homebrew 3.54.1\'s id) fails, naming it'],
+                 [$case 'C' [= $r3.code 2] 'an archive with no source id is refused, not passed'],
+                 [$case 'D' [and [= $r4.code 0] [$str:contains $r4.line 'not checked']] 'no archive named (none) is said, not checked'],
+                 [$case 'E' [= $r5.code 2] 'an absent binary is refused'])]
+        [= $n [$count [?for [in $o $oks] [where $o] [yield $o]]]]
+        [= $_ [$env:write-line [?str "sqlite-link self-test: {$n}/5"]]]
+    [$env:exit [?if [= $n 5] [then 0] [else 1]]]]]
+
+[?let [= $argv [$env:argv]]
+  [?if [= [?else [$nth $argv 2] ''] '--self-test']
+    [then [$self-test]]
+    [else [?let [= $r [$check [?else [$nth $argv 2] ''] [?else [$nth $argv 3] '']]]
+                [= $_ [$env:write-line $r.line]]
+            [$env:exit $r.code]]]]]

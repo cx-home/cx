@@ -55,7 +55,7 @@
 [?lib 'cx-stdlib/strings' as=strings]
 
 [?const VOCAB "docs-src/site/vocabulary.cxd"]
-[?const GLOBS ("docs-src/site/*.md", "docs-src/site/tldr.cxd",
+[?const GLOBS ("docs-src/site/*.md", "docs-src/site/tldr.cxd", "docs-src/site/report-card.cxd",
                "docs-src/canonical/sections/*.cxd", "docs-src/canonical/about.html",
                "docs-src/repos/*.cxd",
                "docs-src/canonical/reference/*.cx",

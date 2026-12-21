@@ -1,0 +1,6 @@
+[llm-docs-fragment repo=cx-platform-flow version=1644c24efbd4a4b8eab1d4ba48e9b1c269131304
+  [doc [# The migration primer (cx-private#1990): the newcomer's path through the migration kit, generated from cx-platform/migration's own data (its primer def) so the scaffold's todo rows and the primer say the same words (RULED: RS-9). #]]
+  [output id=migration-primer out='migration-primer.md' section=build title='The migration kit — a primer'
+    [summary [# From an empty directory to an integration at the production rung: cx migration new, the five shapes, the decisions each scaffold leaves as todo rows, the ladder's checks in the order cx migration status names them, the stage and its proof, and the firsts a team meets (refusal, handle, crash and resume, dead-letter, measure row) -- source stdlib/migration.cx's primer, corpus conformance/platform/flow.cxd. #]]]
+  [suites [# conformance/platform/flow.cxd #]]
+]

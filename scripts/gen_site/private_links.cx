@@ -1,0 +1,279 @@
+# scripts/gen_site/private_links.cx — the private-link map at site render
+# (cx-private#2131, its design's link table, rider B).
+#
+# The component repositories stay PRIVATE; the public repository cx-home/cx
+# carries their source at the release pins under deps/<repo>/ (the source
+# snapshot, deps/SNAPSHOT.cxd). Pages link a component by its own address,
+# which answers 404 signed out — 330 such links on the assembled site on
+# 2026-12-06. This pass runs over the assembled site/ right after
+# site_assemble.cx (`make site`, `make site-check`) and rewrites every link
+# into a private repository to its public equivalent:
+#
+#   cx-home/<carried>/(blob|tree)/<ref>/<path>  → cx-home/cx/(blob|tree)/main/deps/<carried>/<path>
+#   cx-home/<carried>                           → cx-home/cx/tree/main/deps/<carried>
+#   cx-home/cx-private/(blob|tree)/<ref>/<path> → cx-home/cx/(blob|tree)/main/<path>
+#   cx-home/cx-private                          → cx-home/cx
+#   an issue, pull, commit (any other) link into a private repository, or any
+#   link into a private repository the snapshot does not carry
+#                                               → the link is removed, its text stays
+#   cx-home/cx/…, cx-home/v/…, every other host → unchanged
+#
+# THE SETS ARE READ, NEVER LISTED HERE. Private = every [repo] row of
+# registry/repos.cxd except `cx` (the one public row). Carried = the private
+# repositories deps.cxd pins whose registry row ships something (ships=none —
+# cx-registry, cx-decisions — is not a build input and is not published; the
+# snapshot assembler omits exactly those). In a source snapshot itself,
+# deps/SNAPSHOT.cxd's [dep] rows are the carried set. cx-private is the
+# snapshot's own root.
+#
+# A mapped deps/ target answers only after the snapshot is pushed to
+# cx-home/cx; until then — in cx-private development, outside a source
+# snapshot — docs-src/site/links.cxd's two deps/ prefix rows accept its 404,
+# and `--self-test` refuses a map whose deps/ targets no row covers (the link
+# is MAPPED, not dead, before the publish). Inside a snapshot no 404 row is in
+# force (check_external_links.cx: strict) and the row is not asked for.
+#
+# Rewritten: every <a href="…"> of every assembled .html (a removed link
+# leaves its inner markup), and every Markdown link [text](…) of every served
+# .md and .txt — the pages check_external_links.cx reads. A URL a page only
+# SHOWS (inside text, not a link) is not a link and stays as written.
+#
+#   cx --allow-read --allow-write scripts/gen_site/private_links.cx              rewrite site/
+#   cx --allow-read --allow-write scripts/gen_site/private_links.cx --self-test  the case table
+#   (or: make site; make site-private-links-selftest)
+# Exit: 0 green; 1 a red case, or a private link left after the pass; 2 no
+# site/ to rewrite, or an input that cannot be read.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/fp'      as=fp]
+
+[?const MANIFEST "docs-src/site/manifest.cxd"]
+[?const REPOS "registry/repos.cxd"]
+[?const DEPS "deps.cxd"]
+[?const SNAPSHOT "deps/SNAPSHOT.cxd"]
+[?const LINKS "docs-src/site/links.cxd"]
+[?const CASES "scripts/gen_site/private_links_cases.cxd"]
+[?const GH "https://github.com/cx-home/"]
+[?const PUBLIC "https://github.com/cx-home/cx"]
+
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+[?def die scope=public impure ($code $s)
+  [?let [= $_ [$cry [$concat "private_links: " $s]]] [$env:exit $code]]]
+
+[?def attr scope=public ($e $k $d)
+  [?let [= $hits [?for [in $a [$attrs $e]] [where [= [$string $a@name] $k]] [yield [$string $a]]]]
+    [?if [$empty $hits] [then $d] [else [$first $hits]]]]]
+
+[?def member scope=public ($seq $x)
+  [> [$count [?for [in $y $seq] [where [= $y $x]] [yield 1]]] 0]]
+
+[?def read-doc scope=public impure ($p)
+  [?match [$io:read-file $p]
+    [case [err$e] [$die 2 [$concat "cannot read " $p ": " [$string $e@message]]]]
+    [else [$cx:parse [$io:read-file $p]]]]]
+
+# ── the sets ─────────────────────────────────────────────────────────────
+
+# private-set: every registry row but the public one.
+[?def private-set scope=public impure ($repos)
+  [?for [in $r $repos//repo]
+    [= $n [$attr $r "name" ""]]
+    [where [and [not [= $n ""]] [not [= $n "cx"]]]]
+    [yield $n]]]
+
+# carried-set: the private repositories deps.cxd pins whose registry row
+# ships something — or, in a source snapshot (deps/SNAPSHOT.cxd present: the
+# public main the Site workflow builds), exactly the [dep] rows the snapshot
+# says it carries, whichever set the publish chose.
+[?def carried-set scope=public impure ($repos $deps)
+  [?let [= $ships-none [?for [in $r $repos//repo] [where [= [$attr $r "ships" ""] "none"]] [yield [$attr $r "name" ""]]]]
+        [= $priv [$private-set $repos]]
+        [= $in-snapshot [$io:exists SNAPSHOT]]
+        [= $src [?if $in-snapshot [then [$read-doc SNAPSHOT]] [else $deps]]]
+    [?for [in $d $src//dep]
+      [= $n [$attr $d "repo" ""]]
+      [where [$member $priv $n]]
+      [where [or $in-snapshot [not [$member $ships-none $n]]]]
+      [yield $n]]]]
+
+# ── the map (pure) ───────────────────────────────────────────────────────
+
+# map-url: [m kind=keep|map|drop url=<the new URL, or the old one>].
+[?def map-url scope=public ($u $priv $carried)
+  [?if [not [$strings:starts-with $u GH]]
+    [then [m kind="keep" url=$u]]
+    [else [?let
+      [= $rest0 [$strings:slice $u [+ [$strings:length GH] 1] [$strings:length $u]]]
+      [= $hashp [$strings:find $rest0 "#"]]
+      [= $frag [?if [$present $hashp] [then [$strings:slice $rest0 $hashp [$strings:length $rest0]]] [else ""]]]
+      [= $rest1 [?if [$present $hashp] [then [$strings:slice $rest0 1 [- $hashp 1]]] [else $rest0]]]
+      [= $rest [$first [$strings:split $rest1 "?"]]]
+      [= $segs [?for [in $s [$strings:split $rest "/"]] [where [not [= $s ""]]] [yield $s]]]
+      [= $repo [?if [$empty $segs] [then ""] [else [$first $segs]]]]
+      [?if [not [$member $priv $repo]]
+        [then [m kind="keep" url=$u]]
+        [else [?let
+          [= $root [?if [= $repo "cx-private"] [then "cx"]
+                     [else [?if [$member $carried $repo] [then [$concat "deps/" $repo]] [else ""]]]]]
+          [= $n [$count $segs]]
+          [= $way [?if [> $n 1] [then [$nth $segs 2]] [else ""]]]
+          [?if [= $root ""]
+            [then [m kind="drop" url=$u]]
+            [else [?if [= $n 1]
+              [then [m kind="map" url=[?if [= $root "cx"] [then PUBLIC] [else [$concat PUBLIC "/tree/main/" $root]]]]]
+              [else [?if [and [>= $n 3] [or [= $way "blob"] [= $way "tree"]]]
+                [then [?let
+                  [= $path [$strings:join [?for [in $i [$range 4 $n]] [yield [$nth $segs $i]]] "/"]]
+                  [= $base [?if [= $root "cx"] [then [$concat PUBLIC "/" $way "/main"]]
+                             [else [$concat PUBLIC "/" $way "/main/" $root]]]]
+                  [m kind="map" url=[$concat $base [?if [= $path ""] [then ""] [else [$concat "/" $path]]] $frag]]]]
+                [else [m kind="drop" url=$u]]]]]]]]]]]]]]
+
+[?def kind-of scope=public ($u $priv $carried) [?let [= $r [$map-url $u $priv $carried]] [$string $r@kind]]]
+[?def url-of scope=public ($u $priv $carried) [?let [= $r [$map-url $u $priv $carried]] [$string $r@url]]]
+
+# ── the rewrite (pure over a page's text) ────────────────────────────────
+
+[?def html-a-rx scope=public impure () [$re:compile "(?s)<a ([^>]*?)href=\"(https://github\\.com/cx-home/[^\"]*)\"([^>]*)>(.*?)</a>"]]
+[?def md-rx scope=public impure () [$re:compile "\\[([^\\]\\n]*)\\]\\((https://github\\.com/cx-home/[^) \\n]*)\\)"]]
+
+[?def rewrite-html scope=public impure ($text $priv $carried)
+  [$re:replace-fn [$html-a-rx] $text
+    [?fn ($m) [?let [= $r [$map-url [$re:group $m 2] $priv $carried]]
+      [?if [= [$string $r@kind] "map"]
+        [then [$concat "<a " [$re:group $m 1] "href=\"" [$string $r@url] "\"" [$re:group $m 3] ">" [$re:group $m 4] "</a>"]]
+        [else [?if [= [$string $r@kind] "drop"] [then [$re:group $m 4]] [else [$re:group $m 0]]]]]]]]]
+
+[?def rewrite-md scope=public impure ($text $priv $carried)
+  [$re:replace-fn [$md-rx] $text
+    [?fn ($m) [?let [= $r [$map-url [$re:group $m 2] $priv $carried]]
+      [?if [= [$string $r@kind] "map"]
+        [then [$concat "[" [$re:group $m 1] "](" [$string $r@url] ")"]]
+        [else [?if [= [$string $r@kind] "drop"] [then [$re:group $m 1]] [else [$re:group $m 0]]]]]]]]]
+
+[?def rewrite scope=public impure ($rel $text $priv $carried)
+  [?if [$strings:ends-with $rel ".html"] [then [$rewrite-html $text $priv $carried]]
+    [else [$rewrite-md $text $priv $carried]]]]
+
+# links-in: every cx-home link target a page makes (an <a href> of an .html,
+# a Markdown link of an .md / .txt).
+[?def links-in scope=public impure ($rel $text)
+  [?if [$strings:ends-with $rel ".html"]
+    [then [?for [in $m [$re:find-all [$html-a-rx] $text]] [yield [$re:group $m 2]]]]
+    [else [?for [in $m [$re:find-all [$md-rx] $text]] [yield [$re:group $m 2]]]]]]
+
+# ── the self-test: the case table, offline ───────────────────────────────
+
+[?def self-test scope=public impure ()
+  [?let
+    [= $doc [$read-doc CASES]]
+    [= $repos [$read-doc REPOS]]
+    [= $deps [$read-doc DEPS]]
+    [= $priv [$private-set $repos]]
+    [= $carried [$carried-set $repos $deps]]
+    [= $ids [?for [in $c $doc//*] [where [or [= [?else [$name $c] ""] "url"] [= [?else [$name $c] ""] "page"]]] [yield [$attr $c "id" ""]]]]
+    [= $_n [?if [$empty $ids] [then [$die 2 [$concat CASES " holds no case; a table that grades nothing vouches for nothing"]]] [else ()]]]
+    [= $dups [$distinct [?for [in $i $ids] [where [> [$count [?for [in $j $ids] [where [= $i $j]] [yield 1]]] 1]] [yield $i]]]]
+    [= $_d [?if [$empty $dups] [then ()] [else [$die 2 [$concat "duplicate case id(s): " [$strings:join $dups " "]]]]]]
+    [= $urows [?for [in $c $doc//url]
+                [= $r [$map-url [$attr $c "in" ""] $priv $carried]]
+                [; if-carried=<repo>: the row holds when the set carries the
+                   repository; when it does not (a snapshot of the build
+                   repositories only), the link must be removed instead ]
+                [= $cond [$attr $c "if-carried" ""]]
+                [= $held [or [= $cond ""] [$member $carried $cond]]]
+                [= $want-kind [?if $held [then [$attr $c "kind" ""]] [else "drop"]]]
+                [= $want-url [?if $held [then [$attr $c "want" [$attr $c "in" ""]]] [else [$attr $c "in" ""]]]]
+                [= $ok [and [= [$string $r@kind] $want-kind] [= [$string $r@url] $want-url]]]
+                [yield [row id=[$attr $c "id" ""] ok=$ok got=[$concat [$string $r@kind] " " [$string $r@url]]
+                            want=[$concat $want-kind " " $want-url]]]]]
+    [= $prows [?for [in $c $doc//page]
+                [= $got [$rewrite [$attr $c "file" ""] [$attr $c "in" ""] $priv $carried]]
+                [yield [row id=[$attr $c "id" ""] ok=[= $got [$attr $c "want" ""]] got=$got want=[$attr $c "want" ""]]]]]
+    [; the sets as the registry states them today: every carried repository
+       is private, cx is never private, and cx-registry / cx-decisions
+       (ships=none) are pinned but not carried ]
+    [= $srows ([row id="set:cx-is-public" ok=[not [$member $priv "cx"]] got="" want="cx not in the private set"],
+               [row id="set:carried-are-private" ok=[$empty [?for [in $c $carried] [where [not [$member $priv $c]]] [yield $c]]] got="" want="carried ⊆ private"],
+               [row id="set:ships-none-not-carried" ok=[and [not [$member $carried "cx-registry"]] [not [$member $carried "cx-decisions"]]] got="" want="cx-registry, cx-decisions not carried"],
+               [row id="set:core-carried" ok=[and [$member $carried "cx-core-code"] [$member $carried "cx-core-data"]] got="" want="cx-core-code, cx-core-data carried"])]
+    [; MAPPED, NOT DEAD BEFORE THE PUBLISH: every deps/ target the map makes
+       answers only once the snapshot is on cx-home/cx — links.cxd must hold
+       an expect row whose prefix covers it, or site-links-external calls the
+       mapped link DEAD before the publish ]
+    [= $links [$read-doc LINKS]]
+    [= $prefixes [?for [in $r $links//expect] [where [not [= [$attr $r "prefix" ""] ""]]] [yield [$attr $r "prefix" ""]]]]
+    [= $probe [?for [in $c $carried] [in $w ("blob", "tree")]
+                [yield [$url-of [$concat GH $c "/" $w "/main/README.md"] $priv $carried]]]]
+    [= $uncovered [?for [in $u $probe] [where [$empty [?for [in $p $prefixes] [where [$strings:starts-with $u $p]] [yield 1]]]] [yield $u]]]
+    [= $in-snapshot [$io:exists SNAPSHOT]]
+    [= $mrow [row id="mapped-deps-targets-accepted-until-publish" ok=[or $in-snapshot [$empty $uncovered]]
+                  got=[$strings:join $uncovered " "] want=[$concat "every deps/ target covered by a " LINKS " prefix row"]]]
+    [= $rows [?for [in $grp ($urows, $prows, $srows, ($mrow,))] [in $r $grp] [yield $r]]]
+    [= $_l [?for [in $r $rows]
+             [yield [$say [$concat "  " [?if $r@ok [then "ok "] [else "RED"]] " " [$string $r@id]
+                                   [?if $r@ok [then ""] [else [$concat " — got «" [$string $r@got] "», want «" [$string $r@want] "»"]]]]]]]]
+    [= $red [$count [?for [in $r $rows] [where [not $r@ok]] [yield 1]]]]
+    [?if [= $red 0]
+      [then [?let [= $_k [$say [$concat "private_links --self-test: " [$string [$count $rows]] " case(s), every one as the table says ("
+                                        [$string [$count $priv]] " private repositories, " [$string [$count $carried]] " carried)"]]]
+              [$env:exit 0]]]
+      [else [?let [= $_k [$cry [$concat "private_links --self-test: " [$string $red] " of " [$string [$count $rows]] " case(s) RED"]]]
+              [$env:exit 1]]]]]]
+
+# ── the pass over site/ ──────────────────────────────────────────────────
+
+[?def files-under scope=public impure ($dir)
+  [?for [in $e [$io:walk $dir]]
+    [where [= [$string $e@is-file] "true"]]
+    [yield [$strings:slice [$string $e@path] [+ [$strings:length $dir] 2] [$strings:length [$string $e@path]]]]]]
+
+[?def pass scope=public impure ($out)
+  [?let
+    [= $repos [$read-doc REPOS]]
+    [= $deps [$read-doc DEPS]]
+    [= $priv [$private-set $repos]]
+    [= $carried [$carried-set $repos $deps]]
+    [= $pages [?for [in $f [$files-under $out]]
+                [where [or [$strings:ends-with $f ".html"] [or [$strings:ends-with $f ".md"] [$strings:ends-with $f ".txt"]]]]
+                [yield $f]]]
+    [= $done [?for [in $p $pages]
+               [= $path [$concat $out "/" $p]]
+               [= $text [$io:read-file $path]]
+               [= $kinds [?for [in $u [$links-in $p $text]] [yield [$kind-of $u $priv $carried]]]]
+               [= $nmap [$count [?for [in $k $kinds] [where [= $k "map"]] [yield 1]]]]
+               [= $ndrop [$count [?for [in $k $kinds] [where [= $k "drop"]] [yield 1]]]]
+               [= $_w [?if [> [+ $nmap $ndrop] 0] [then [$io:write-file $path [$rewrite $p $text $priv $carried]]] [else ()]]]
+               [yield [pg mapped=$nmap dropped=$ndrop]]]]
+    [= $mapped [$fp-sum [?for [in $d $done] [yield $d@mapped]]]]
+    [= $dropped [$fp-sum [?for [in $d $done] [yield $d@dropped]]]]
+    [= $files [$count [?for [in $d $done] [where [> [+ $d@mapped $d@dropped] 0]] [yield 1]]]]
+    [; the pass proves itself: no link into a private repository is left ]
+    [= $left [?for [in $p $pages]
+               [in $u [$links-in $p [$io:read-file [$concat $out "/" $p]]]]
+               [where [not [= [$kind-of $u $priv $carried] "keep"]]]
+               [yield [$concat "  LEFT:    " $p " → " $u]]]]
+    [?if [$empty $left]
+      [then [?let [= $_s [$say [$concat "private_links: " $out "/ — " [$string $mapped] " link(s) into a private repository mapped to cx-home/cx, "
+                                        [$string $dropped] " unlinked (issue, pull, commit or not carried; text kept), in "
+                                        [$string $files] " of " [$string [$count $pages]] " pages; 0 left ("
+                                        [$string [$count $priv]] " private repositories, " [$string [$count $carried]] " carried)"]]]
+              [$env:exit 0]]]
+      [else [?let [= $_c [$cry [$concat "private_links: " [$string [$count $left]] " link(s) into a private repository left after the pass"]]]
+                  [= $_l [?for [in $l $left] [yield [$cry $l]]]]
+              [$env:exit 1]]]]]]
+
+[?def fp-sum scope=public ($xs) [$fp:fold $xs 0 [?fn ($a $x) [+ $a $x]]]]
+
+[?let [= $argv [$env:argv]]
+  [?if [$member $argv "--self-test"]
+    [then [$self-test]]
+    [else [?let [= $out [$string [$first [?for [in $k [$read-doc MANIFEST]/*]
+                                            [where [= [?else [$name $k] ""] "site"]] [yield $k@out]]]]]
+            [?if [$io:is-directory $out] [then [$pass $out]]
+              [else [$die 2 [$concat $out "/ is not there — run `make site` (site_assemble.cx) first"]]]]]]]]

@@ -1,0 +1,59 @@
+[; real/migration_measure_variants.cx — measure-check measures a project's VARIANT (flow.md §4.32.7;
+   cx-platform-reference#18: db-cdc/mysql runs db-cdc's programs on mysql and measures them there).
+   In a fresh project whose pins.cxd names the cx under test (CX_BIN), `orders/measure.cx` and
+   `orders/mysql/measure.cx` each print one row:
+     1  `cx migration measure-check` records both projects under the one [pin]: `orders` and
+        `orders/mysql`, each with its own row
+     2  `cx migration measure-check orders/mysql` measures the variant alone, by its name
+   Run from the repository root (make real):  CX_BIN=<cx> cx --allow-all real/migration_measure_variants.cx ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/path' as=path]
+
+[?def case impure ($tag $ok $line)
+  [?let [= $s [$r:say [?str "  {[?if $ok [then 'ok  '] [else 'FAIL']]} {$tag}: {$line}"]]]
+    $ok]]
+
+[?def write impure ($root $rel $text)
+  [?let [= $p [$path:join $root $rel]]
+        [= $d [$io:make-dirs [$path:dirname $p]]]
+    [$io:write-file $p $text]]]
+
+[?def project impure ($root $sha)
+  [?let [= $w1 [$write $root "orders/grants.cxd" "[grants [program name='measure.cx' allow='env']]\n"]]
+        [= $w2 [$write $root "orders/measure.cx" "[?const measure-size '3']\n[measure ok=yes [row id=pipeline what='three records' unit=s better=lower time='0.01' rss-mb='1.00']]\n"]]
+        [= $w3 [$write $root "orders/mysql/grants.cxd" "[grants [program name='measure.cx' allow='env']]\n"]]
+        [= $w4 [$write $root "orders/mysql/measure.cx" "[?const measure-size '3']\n[measure ok=yes [row id=pipeline what='three records on mysql' unit=s better=lower time='0.02' rss-mb='1.00']]\n"]]
+        [= $w5 [$write $root "measure.cxd" "[measure]\n"]]
+    [$write $root "pins.cxd" [$concat "[pins [cx repo=cx-private sha='" $sha "']]\n"]]]]
+
+[; the projects measure.cxd records under its [pin], and each one's row ids ]
+[?def recorded impure ($root)
+  [$str:join [?for [in $j [$cx:parse [$io:read-file [$path:join $root "measure.cxd"]]]//project]
+               [yield [?str "{[$string $j@name]}:{[$str:join [?for [in $x $j//row] [yield [$string $x@id]]] ','] }"]]] " "]]
+
+[?def measure-check impure ($cx $root $args)
+  [$r:run ($cx, 'migration', 'measure-check', [?splice $args], '--allow-all') {cwd: $root, env: {CX: $cx}}]]
+
+[?let [= $cx [$env:var-or-default "CX_BIN" ""]]
+      [= $none [?if [= $cx ''] [then [$r:say "migration-measure-variants: CX_BIN is not set — the cx under test"]] [else null]]]
+      [= $v [$r:run ($cx, '--version') {}]]
+      [= $line [$first [$str:split-lines $v@out]]]
+      [= $at [$str:find $line "+"]]
+      [= $sha [?if [$present $at] [then [$str:slice $line [+ $at 1] [$str:length $line]]] [else '']]]
+      [= $root [$r:temp-dir 'measure-variants']]
+      [= $p0 [$project $root $sha]]
+      [= $m1 [$measure-check $cx $root ()]]
+      [= $r1 [$recorded $root]]
+      [= $c1 [$case '1 a variant is measured as its own project' [and [= $m1@exit 0] [= $r1 "orders:pipeline orders/mysql:pipeline"]]
+               [?str "exit {$m1@exit}, measure.cxd {$r1}"]]]
+      [= $m2 [$measure-check $cx $root ('orders/mysql',)]]
+      [= $c2 [$case '2 a variant is measured alone, by its name' [and [= $m2@exit 0] [$str:contains $m2@out "orders/mysql run 3 of 3"] [not [$str:contains $m2@out "orders run 1 of 3"]]]
+               [?str "exit {$m2@exit}"]]]
+      [= $rm [$io:remove-tree $root]]
+      [= $ok [and $c1 $c2]]
+      [= $s [$r:say [?if $ok [then "migration-measure-variants OK — 2 case(s)"] [else "migration-measure-variants FAILED"]]]]
+  [$env:exit [?if $ok [then 0] [else 1]]]]

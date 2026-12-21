@@ -1,0 +1,22 @@
+[test-suite name=corpus-verb-other-lane ring=0
+
+ [# A document suite of a KIND `cx corpus` does not grade (#1631, RULED: RS-16;
+    kept by RS-31's D55c): the Arrow shape — [expect-values …] — which its own
+    runner owns (data_bin_arrow_run.v, whose build links libcx_arrow, a C
+    library the binary does not carry). The document-lane core reads none of
+    its sections, so grading this file would print a column of vacuous passes
+    (#1134). The verb REFUSES it by name, exit 2: the file, the case, the
+    sections it cannot judge and the runner that can. #]
+
+ [case id=corpus-verb-other-001 level=core
+  [tags corpus-verb arrow]
+  [in-cx [#
+[t :table=[int]
+  (1)
+]
+#]]
+  [expect-values [#
+1
+#]]
+ ]
+]

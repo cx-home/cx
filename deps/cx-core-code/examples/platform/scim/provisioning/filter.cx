@@ -1,0 +1,29 @@
+# The query half: a SCIM filter arrives as TEXT on a URL and has to become
+# a value before anything can be done with it.
+#
+# `parse-filter` implements the whole of the RFC's filter grammar, not a
+# subset, and its `[scim-filter]` root carries the ORIGINAL SOURCE — which
+# is what makes a downstream refusal quotable, and what lets `match-filter`
+# refuse an element that is not a parsed filter exactly rather than
+# heuristically.
+#
+# The node names deliberately avoid the operator vocabulary: `[logical]`,
+# `[negate]`, `[compare]`, `[present]`. The obvious spelling — `[and …]`,
+# `[or …]`, `[eq …]` — is unusable in a homoiconic language, because those
+# heads ARE operators: a hand-written `[or A B]` evaluates to a boolean
+# instead of building a node.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/io']
+
+[?let
+  [= $resource [$json:parse [$io:read-file 'user.json']]]
+  [= $hit      [$scim:parse-filter 'userName eq "bjensen" and active pr']]
+  [= $miss     [$scim:parse-filter 'userName eq "someone-else"']]
+  [= $bad      [$scim:parse-filter 'userName eq']]
+
+  [report
+    [parsed $hit]
+    [matches-bjensen [$scim:match-filter $resource $hit]]
+    [matches-someone-else [$scim:match-filter $resource $miss]]
+    [malformed-filter-is-a-value code=$bad@code]]]

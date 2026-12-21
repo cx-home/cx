@@ -1,0 +1,6 @@
+flowchart TD
+  prog(["program"])
+  eff_env_keychain_read[["env-keychain-read"]]
+  cap_keychain{{"keychain --allow-keychain"}}
+  prog --> eff_env_keychain_read
+  eff_env_keychain_read --> cap_keychain

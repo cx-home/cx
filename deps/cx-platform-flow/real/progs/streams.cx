@@ -1,0 +1,15 @@
+# real/progs/streams.cx JDIR — the run ids the `file://JDIR` journal holds,
+# one per line: one home stream per run (flow.md §4.11, RULED: 1265-PB-3), so
+# counting them counts RUNS. An optional TENANT names the journal tenant — a
+# deployment host writes under its own (RULED: XAP-1a); `cx flow` under cx-flow.
+[?lib 'cx-platform/store'   as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/env'       as=env]
+[?lib 'cx-stdlib/strings'   as=strings]
+[?let [= $tn [?if [> [$count [$env:argv]] 2] [then [$nth [$env:argv] 3]] [else "cx-flow"]]]
+      [= $j [$journal:open [$concat "file://" [$nth [$env:argv] 2]] $tn]]
+      [= $_w [?to-sequence [?for [in $s [$journal:streams $j]]
+               [where [$strings:starts-with [$string $s] "flow:"]]
+               [yield [$io:write-line [$env:stdout] [$string $s]]]]]]
+  [$env:exit 0]]

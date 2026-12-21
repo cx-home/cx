@@ -1,0 +1,257 @@
+[; cx-fabric — platform-level eventing: durable + transient planes
+   (spec/02-working/fabric.md; band CXER4920-4949). A Ring-2 module imported
+   as `cx-platform/fabric` (its own namespace, `cx-fabric`, is retired —
+   RS-4), NOT a cx-stdlib module: fabric COMPOSES journal (durable
+   plane: a fabric stream IS a journal stream — fabric adds delivery, consumer
+   groups, and store-persisted offsets), bus (the §2.2 subscription pattern
+   vocabulary, reused verbatim), and store (offset persistence through the
+   journal's own store). It adds no storage, digest, ordering, or crypto
+   mechanism of its own, and no capability of its own — a mem:// journal is
+   capability-free; file/remote journals are gated at store's own effect
+   points.
+
+   Two planes, one surface, explicit durability axis: publish/subscribe/
+   receive/ack are the DURABLE plane (ordered per stream, attributed,
+   hash-chained, replayable, at-least-once via cumulative ack + committed
+   offsets); emit/read are the TRANSIENT plane (latest-wins per channel, no
+   history, no replay — the generalized xap Tier-2 coord pattern). receive is
+   the batched pull primitive; the embedded tier never blocks (returns what is
+   committed now; empty node-set when nothing). Pattern forms: a topic atom
+   (:order.placed; trailing .* is a prefix-glob), a head-name string, or an
+   arity-1 boolean predicate fn over the published event.
+
+   The bodies forward to the fabric-* primitives (vcx/code/stdlib_fabric.v);
+   receive dispatches through the env-aware path (predicate patterns apply a
+   CX callable). ]
+
+[; construction / lifecycle — open is DUAL-FORM (spec §15: embedded or
+   remote): a [journal] element composes an embedded fabric over it; an
+   xsp://host:port (or xsps:// TLS) URL string dials a fabric-serve daemon
+   and attaches via XSP-AUTH (opts: tenant required; did+seed for a proven
+   identity, absent = anonymous under a floor-policy daemon; responder pins
+   the daemon DID; net-capability-gated at the dial). ]
+[?def open  scope=public impure [returns element] ($target::any $opts::map {}) [$fabric-open $target $opts]]
+[?def close scope=public impure [returns null]    ($fabric::element)  [$fabric-close $fabric]]
+
+[; durable plane ]
+[?def publish   scope=public impure [returns element] ($fabric::element $stream::string $event::element $attribution::map) [$fabric-publish $fabric $stream $event $attribution]]
+[?def subscribe scope=public impure [returns element] ($fabric::element $stream::string $pattern::any $opts::map {}) [$fabric-subscribe $fabric $stream $pattern $opts]]
+[?def observe   scope=public impure [returns element] ($fabric::element $stream::string $pattern::any $opts::map {}) [$fabric-observe $fabric $stream $pattern $opts]]
+[?def ack       scope=public impure [returns null]    ($sub::element $seq::int) [$fabric-ack $sub $seq]]
+
+[; §9.3 the stream's declared schema (cx-platform-fabric#7, cx-private#1987): declare names a
+   durable stream's schema — its .cxs text, the parsed schema element, or a sha2-256: address the
+   stream already holds; a new address runs the compat verdict (identical: idempotent; derivable:
+   the next version, carrying the derived [schema-lineage] claim; refused: CXER4938 with every
+   missing rule, unless opts.claim is an authored claim of exactly this pair). declared answers the
+   current address and every version row; publish on a declared stream admits a recorded address
+   only (CXER4937), and subscribe/observe take opts.upcast, journal.md §3.9's chain. ]
+[?def declare  scope=public impure [returns element] ($fabric::element $stream::string $schema::any $opts::map {}) [$fabric-declare $fabric $stream $schema $opts]]
+[?def declared scope=public pure   [returns element] ($fabric::element $stream::string) [$fabric-declared $fabric $stream]]
+
+[; transient plane ]
+[?def emit scope=public impure [returns null] ($fabric::element $channel::string $value::any) [$fabric-emit $fabric $channel $value]]
+[?def read scope=public pure   [returns any]  ($fabric::element $channel::string) [$fabric-read $fabric $channel]]
+
+[; request-reply call conventions (spec §12.1) — ride the transient plane:
+   never journaled, never replayed, no offsets. respond registers an arity-1
+   callable answering a channel (sticky-exclusive; the callable never
+   travels); request is a blocking deadline-bounded call (embedded applies
+   the callable synchronously — the degenerate but fully working form);
+   serve is the remote responder's pump (pull stays the primitive: pushed
+   request frames buffer client-side until served). ]
+[?def respond scope=public impure [returns element] ($fabric::element $channel::string $fn::function) [$fabric-respond $fabric $channel $fn]]
+[?def request scope=public impure [returns any] ($fabric::element $channel::string $value::any $opts::map {}) [$fabric-request $fabric $channel $value $opts]]
+[?def serve   scope=public impure [returns int] ($responder::element $opts::map {}) [$fabric-serve $responder $opts]]
+
+[; §9.2 REDRIVE (cx-platform-fabric#4) — a dead-letter put back once its
+   cause is fixed. redrive publishes the envelope's ORIGINAL event afresh to
+   its source stream (a new seq; every group subscribed there receives it,
+   consumers being idempotent by the at-least-once contract), attributed to
+   the operator who redrives, and appends a [redriven …] marker to the DLQ
+   stream naming the dead-letter and the new seq — so a second redrive of the
+   same dead-letter refuses (CXER4920) and `parked` (the dead-letters no
+   marker names) is what is still waiting. Composed of the shipped verbs: no
+   second delivery path, no capability of its own (publish on the source
+   stream and on the DLQ stream is the redriver's). ]
+[?def f--dlq-all impure [returns any] ($fabric::element $dlq::string)
+  [?let [= $o [$fabric-observe $fabric $dlq [?fn ($m) true] {}]]
+    [?receive from=$o max=1000000 deadline=0]]]
+
+[?def f--dl-of pure [returns any] ($e)
+  [?to-sequence [?for [in $x $e/event/*] [where [= [$name $x] "dead-letter"]] [yield $x]]]]
+
+[?def f--redriven-seqs pure [returns any] ($entries)
+  [?to-sequence [?for [in $e $entries] [in $x $e/event/*] [where [= [$name $x] "redriven"]] [yield [$string $x@dlq-seq]]]]]
+
+[?def parked scope=public impure [returns [sequence element]] ($fabric::element $dlq::string)
+  [?let [= $all [$f--dlq-all $fabric $dlq]]
+        [= $done [$f--redriven-seqs $all]]
+    [?to-sequence [?for [in $e $all]
+                        [where [and [> [$count [$f--dl-of $e]] 0]
+                                    [not [$exists [?to-sequence [?for [in $d $done] [where [= $d [$string $e@seq]]] [yield $d]]]]]]]
+                        [yield [parked dlq-seq=$e@seq [?splice [$f--dl-of $e]]]]]]]]
+
+[?def redrive scope=public impure [returns element] ($fabric::element $dlq::string $seq::int $attribution::map)
+  [?let [= $all [$f--dlq-all $fabric $dlq]]
+        [= $hits [?to-sequence [?for [in $e $all] [where [= [$string $e@seq] [$string $seq]]] [yield $e]]]]
+        [= $dls [?if [$exists $hits] [then [$f--dl-of [$first $hits]]] [else ()]]]
+    [?if [not [$exists $dls]]
+      [then [err code='cx-err:CXER4920'
+                 message=[$concat "E_FABRIC_ARG_INVALID: redrive: " $dlq " seq " [$string $seq] " is not a dead-letter (fabric.md §9.2)"]]]
+      [else [?if [$exists [?to-sequence [?for [in $d [$f--redriven-seqs $all]] [where [= $d [$string $seq]]] [yield $d]]]]
+        [then [err code='cx-err:CXER4920'
+                   message=[$concat "E_FABRIC_ARG_INVALID: redrive: " $dlq " seq " [$string $seq] " was already redriven — a dead-letter is put back once (fabric.md §9.2)"]]]
+        [else [?let [= $dl [$first $dls]]
+                    [= $orig [$first [?to-sequence [?for [in $x $dl/*] [yield $x]]]]]
+                    [= $src [$string $dl@stream]]
+                    [= $r [$fabric-publish $fabric $src $orig $attribution]]
+                    [= $m [$fabric-publish $fabric $dlq
+                            [redriven dlq-seq=$seq stream=$src seq=$dl@seq group=$dl@group to-seq=$r@seq]
+                            $attribution]]
+          [redriven dlq-seq=$seq stream=$src seq=$dl@seq group=$dl@group to-seq=$r@seq]]]]]]]]
+
+[; co-located docs. ]
+[module-doc name=fabric
+  [scope """Platform-level eventing over the shipped primitives: one subscribe/emit surface with an explicit durability axis. The durable plane rides journal — publish appends an attributed event to a named stream (per-stream total order, hash-chained), subscribe/receive is a batched pull filtered by the bus pattern vocabulary, and ack commits a consumer group's offset cumulatively as store data, giving at-least-once delivery with redelivery of the uncommitted tail; a group may carry a redelivery policy (max-deliveries + dlq) that dead-letters a poison head-of-tail event to an ordinary stream and unblocks the group. The transient plane is latest-wins in-process channels — no history, no replay, no ack — and carries the request-reply call convention: respond registers an arity-1 callable answering a channel (sticky-exclusive), request is a blocking deadline-bounded call, serve pumps a remote responder. fabric introduces no capability of its own; persistence authority is the underlying journal/store's."""]]
+[fn-doc name=redrive scope=public purity=impure
+  [sig """($fabric::element $dlq::string $seq::int $attribution::map) -> element"""]
+  [summary """Put a dead-letter back once its cause is fixed (fabric.md §9.2): the envelope's original event is published afresh to its source stream under the redriver's attribution, and a [redriven dlq-seq= stream= seq= group= to-seq=] marker is appended to the DLQ stream; a second redrive of the same dead-letter, or a seq that is no dead-letter, refuses CXER4920."""]]
+[fn-doc name=parked scope=public purity=impure
+  [sig """($fabric::element $dlq::string) -> [sequence element]"""]
+  [summary """What is still waiting on a DLQ stream (fabric.md §9.2): one [parked dlq-seq= [dead-letter …]] per dead-letter no [redriven …] marker names, in DLQ order."""]]
+[fn-doc name=open scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Open a fabric, returning a [fabric] handle — dual-form: a [journal] element composes the embedded tier over it (the journal stays caller-owned); an xsp://host:port URL string dials a fabric-serve daemon and attaches via XSP-AUTH (opts.tenant required; opts.did+seed = the proven identity, absent = anonymous; net-gated at the dial)."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  $f@state]"""] [expect """open"""]]
+]
+[fn-doc name=close scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Close the fabric: cancel subscriptions, drop transient channels — idempotent; the journal is untouched."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $c [$fabric:close $f]]
+  [$fabric:read $f "acme/coord/map"]]"""] [expect """cx-err:CXER4921"""]]
+]
+[fn-doc name=publish scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Append an attributed event to a named durable stream, returning a [receipt seq=N stream=…] — the journal append is the sequencing."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "orders" [do :order.placed] {actor: "u" authority: "g"}]]
+  $r@seq]"""] [expect """1"""]]
+]
+[fn-doc name=subscribe scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Register a pull subscription on a durable stream — pattern-filtered; with opts.group it resumes from the group's committed offset. Group subscriptions may declare a redelivery policy (opts.max-deliveries + opts.dlq, together or not at all): the policy persists as group state, later group subscriptions inherit it, a conflicting redeclaration refuses, and a head-of-tail event redelivered past the limit is published to the dlq stream as a [dead-letter] envelope and auto-committed past — the group unblocks, the original entry stays in the source journal."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "orders" [do :order.placed] {actor: "u" authority: "g"}]]
+  [= $s [$fabric:subscribe $f "orders" :order.*]]
+  [$count [?receive from=$s max=9]]]"""] [expect """1"""]]
+]
+[fn-doc name=observe scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Register a read-only subscription — receive works, ack refuses (the wire-tap shape; no offsets, no group)."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "orders" [do :order.placed] {actor: "u" authority: "g"}]]
+  [= $s [$fabric:observe $f "orders" :order.placed]]
+  [$fabric:ack $s 1]]"""] [expect """cx-err:CXER4922"""]]
+]
+[fn-doc name=ack scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Commit the group's offset cumulatively through seq, persisted as store data — a later group subscription resumes past it; the uncommitted tail redelivers."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:publish $f "orders" [do :order.placed] {actor: "u" authority: "g"}]]
+  [= $s1 [$fabric:subscribe $f "orders" :order.placed {group: "g1"}]]
+  [= $e1 [?receive from=$s1 max=9]]
+  [= $a [$fabric:ack $s1 1]]
+  [= $s2 [$fabric:subscribe $f "orders" :order.placed {group: "g1"}]]
+  [$count [?receive from=$s2 max=9]]]"""] [expect """0"""]]
+]
+[fn-doc name=declare scope=public purity=impure
+  [sig """($fabric::element $stream::string $schema::any $opts::map) -> element"""]
+  [summary """Declare a durable stream's schema (fabric.md §9.3): the first declaration is version 1; a new address runs the compat verdict — identical is idempotent, derivable lands the next version carrying the derived [schema-lineage] claim, refused stops CXER4938 naming every missing rule unless opts.claim is an authored claim of exactly this pair; each version is recorded on the stream as a [schema-version …] marker entry. Answers [declared stream= schema= version=N relation=]."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $d [$fabric:declare $f "orders" "[schema of=order]\n[order [attr id::int [req]]]\n"]]
+  $d@version]"""] [expect """1"""]]
+]
+[fn-doc name=declared scope=public purity=pure
+  [sig """($fabric::element $stream::string) -> element"""]
+  [summary """A stream's declared schema (fabric.md §9.3): [declared stream= schema= version=N [version n= schema= relation= [schema-lineage …]?]*], the current address and every version row oldest first — or [empty] for an undeclared stream."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [$fabric:declared $f "orders"]]"""] [expect """[empty]"""]]
+]
+[fn-doc name=emit scope=public purity=impure
+  [sig """-> null"""]
+  [summary """Publish a value on a transient channel — latest-wins, no history, no replay, out of the durable audit."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $e1 [$fabric:emit $f "acme/coord/map" [viewport zoom=12]]]
+  [= $e2 [$fabric:emit $f "acme/coord/map" [viewport zoom=13]]]
+  [$fabric:read $f "acme/coord/map"]]"""] [expect """[viewport zoom=13]"""]]
+]
+[fn-doc name=read scope=public purity=pure
+  [sig """-> any"""]
+  [summary """Read a transient channel's latest value — the empty node-set when the channel was never published (absence, never null)."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $e [$fabric:emit $f "acme/coord/map" [viewport zoom=12]]]
+  [$fabric:read $f "acme/coord/map"]]"""] [expect """[viewport zoom=12]"""]]
+]
+[fn-doc name=respond scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Register an arity-1 callable answering a request-reply channel, returning a [fabric-responder …] — sticky-exclusive per channel (a second respond while the holder lives refuses); the callable never travels: on the remote tier only the registration crosses the wire and the serve pump applies it here."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:respond $f "acme/svc/echo" [?fn ($v) $v]]]
+  $r@channel]"""] [expect """acme/svc/echo"""]]
+]
+[fn-doc name=request scope=public purity=impure
+  [sig """-> any"""]
+  [summary """Blocking request-reply call on a channel: the reply is the responder callable's return value; a responder err (raised or returned) travels verbatim; no live responder refuses immediately; opts.deadline bounds the remote wait (ms, default 10000). Embedded requests are answered synchronously at the call site."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:respond $f "acme/svc/sum" [?fn ($v) [+ $v/a $v/b]]]]
+  [$fabric:request $f "acme/svc/sum" [args [a 2] [b 3]]]]"""] [expect """5"""]]
+]
+[fn-doc name=serve scope=public purity=impure
+  [sig """-> int"""]
+  [summary """The remote responder's pump (pull is the primitive): drain pushed request frames, apply the registered callable, send the replies — returns the count of calls answered (opts: deadline ms, max). Embedded calls are answered at the request site, so the embedded pump reports 0 by construction."""]
+  [example [code """[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $j [$journal:open "mem://t" "acme"]]
+  [= $f [$fabric:open $j]]
+  [= $r [$fabric:respond $f "acme/svc/echo" [?fn ($v) $v]]]
+  [$fabric:serve $r]]"""] [expect """0"""]]
+]

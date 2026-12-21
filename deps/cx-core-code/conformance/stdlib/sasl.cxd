@@ -1,0 +1,1374 @@
+[test-suite name=sasl ring=1
+  [doc [#
+conformance/stdlib/sasl.cxd — cx-stdlib/sasl (spec/03-approved/stdlib/sasl.md §7).
+
+   Auto-run by vcx/tests/code_eval_fixtures_test.v :: test_stdlib_module_fixtures
+   (every conformance/stdlib/*.cxd, no whitelist).
+
+   THE ATTACK CORPUS IS WRITTEN BEFORE THE ENCODER (sasl.md §7, the `zip`
+   hostile-container and `saml` XSW precedent, RULED: S-2). Every expected
+   value below is derived from RFC 4616 §2/§4, RFC 7628 §3.1/§3.2.2/§4 and
+   sasl.md's own rules — never from running the binary, which did not exist
+   when this file was authored.
+
+   Because §4 leaves this module with NO effect point, this corpus is the
+   ENTIRE grading surface for `sasl`: there is no "verified at landing" half
+   the way smtp.md §9.3 and imap.md §9.3 have one. What #1417 adds later is
+   the TRANSPORTS using these octets on a real socket, not a second grading
+   of the octets themselves.
+
+   ── How a byte pin is written here ────────────────────────────────────
+   `initial-response` returns the BASE64 octets. Two projections pin it:
+
+     the wire image   [$bytes:to-string-utf8 [$sasl:initial-response $a]]
+     the cleartext    [$bytes:to-hex [$bytes:from-base64 <the wire image>]]
+
+   The cleartext hex is what pins a NUL, a `%x01` kvsep or an absent-vs-empty
+   `authzid` as DISTINCT BYTE STRINGS — the distinction sasl.md §7.1 says is
+   the bug when it is conflated. Both projections ride a [probe …] child, so
+   the rendered image is a quoted string in every case (element-BODY position
+   always quotes a string scalar) and the pin cannot drift on a quoting rule.
+
+   ── One divergence, recorded rather than hidden ───────────────────────
+   sasl.md §7.1's "base64 padding variants" row expects FIVE malformed
+   challenges to answer `bytes`' CXER2302. Two of the five — padding stripped
+   and padding doubled — are ACCEPTED BY DESIGN: bytes.md §3.4 says in terms
+   that "both decoders auto-detect padded or unpadded input". sasl.md amends
+   no approved specification (its own §-header says so), so bytes.md governs
+   and those two cases pin the DECODE SUCCEEDING and sasl's answer to the
+   decoded challenge (sasl-044, sasl-045).
+
+   The other three — an embedded CRLF, a `-`/`_` URL-alphabet character and a
+   non-alphabet byte — ARE malformed under RFC 4648 §4, and bytes.md §3.4 says
+   they raise CXER2302. It was never sasl's to answer: `step` is handed
+   ALREADY-DECODED octets (§3.2), so the refusal can only ever be the
+   decoder's. It now is — the decoder reads the alphabet it was asked for
+   before it reads the length class (#1419) — and all three are ENFORCED:
+
+     - sasl-046 (embedded CRLF) refuses as it always did, on the LENGTH class
+       (the two extra octets make it 4n+1), and now on the alphabet as well.
+     - sasl-047 (`-`) refuses: `-` is RFC 4648 §5 and this surface is §4. It
+       had answered CXER5902 "not valid UTF-8" — the corruption caught a layer
+       too late and reported as the PEER's fault.
+     - sasl-048 (`!`) refuses: it had decoded to garbage that still parsed as
+       JSON, and the caller received `[server-error status='invalid_toh\u0005n']`
+       — a SILENTLY CORRUPTED peer status, on the one field a caller branches
+       on to choose between refreshing a token and re-consenting a scope.
+
+   sasl-049 pins the propagation itself: what reaches the caller is bytes' OWN
+   CXER2302, never re-coded as a sasl code.
+#]]
+
+# ── §7.2 the published vectors ──────────────────────────────────────────
+# RFC 4616 §4 and RFC 7628 §4 print these exchanges themselves. Each case
+# below reproduces the specification's own octets.
+
+ [case id=sasl-001-plain-rfc4616-tim-vector level=core
+  [tags sasl plain rfc4616 vector byte-pinned]
+  [; RFC 4616 §4, first exchange:
+       C: {21}
+       C: <NUL>tim<NUL>tanstaaftanstaaf
+     21 octets = 1 + 3 + 1 + 16, so the base64 is 7 full groups and carries
+     NO padding. Derived by hand, group by group:
+       00 74 69 -> 000000 000111 010001 101001 -> A H R p
+       6d 00 74 -> 011011 010000 000001 110100 -> b Q B 0
+       61 6e 73 -> 011000 010110 111001 110011 -> Y W 5 z
+       74 61 61 -> 011101 000110 000101 100001 -> d G F h
+       66 74 61 -> 011001 100111 010001 100001 -> Z n R h
+       6e 73 74 -> 011011 100111 001101 110100 -> b n N 0
+       61 61 66 -> 011000 010110 000101 100110 -> Y W F m
+     = AHRpbQB0YW5zdGFhZnRhbnN0YWFm ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:plain authcid="tim" secret="tanstaaftanstaaf"]]
+      [= $ir [$bytes:to-string-utf8 [$sasl:initial-response $a]]]
+  [probe [wire $ir] [clear [$bytes:to-hex [$bytes:from-base64 $ir]]]]]
+#]]
+  [out-text [#
+[probe [wire AHRpbQB0YW5zdGFhZnRhbnN0YWFm] [clear 0074696d0074616e737461616674616e7374616166]]
+#]]
+ ]
+
+ [case id=sasl-002-plain-rfc4616-authzid-vector level=core
+  [tags sasl plain rfc4616 authzid vector byte-pinned]
+  [; RFC 4616 §4, second exchange: `Ursel<NUL>Kurt<NUL>xipj3plmq` ({20+}).
+     authzid=Ursel, authcid=Kurt, passwd=xipj3plmq — the delegated-identity
+     form, and the one the server in the RFC's example rejects on POLICY,
+     which is a decision this module does not make. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:plain authcid="Kurt" authzid="Ursel" secret="xipj3plmq"]]
+      [= $ir [$bytes:to-string-utf8 [$sasl:initial-response $a]]]
+  [probe [wire $ir] [clear [$bytes:to-hex [$bytes:from-base64 $ir]]]]]
+#]]
+  [out-text [#
+[probe [wire 'VXJzZWwAS3VydAB4aXBqM3BsbXE='] [clear 557273656c004b757274007869706a33706c6d71]]
+#]]
+ ]
+
+ [case id=sasl-003-oauthbearer-rfc7628-successful-exchange-vector level=core
+  [tags sasl oauthbearer rfc7628 gs2 vector byte-pinned]
+  [; RFC 7628 §4.1, the IMAP exchange the RFC prints:
+       C: t1 AUTHENTICATE OAUTHBEARER bixhPXVzZXJAZXhhbXBsZS5jb20sAWhv…EB
+     decoding (the RFC's own decode, with %x01 shown as ^A) to
+       n,a=user@example.com,^Ahost=server.example.com^Aport=143^A
+       auth=Bearer vF9dft4qmTc2Nvb3RlckBhbHRhdmlzdGEuY29tCg==^A^A
+     This is simultaneously §7.2's RFC 4.1 vector AND the `a=` authzid form
+     — the delegated-mailbox case #1416 needs, and the one place an
+     implementation most often emits `n,,` by mistake (sasl-011 pins that
+     mistake as its own byte string). The host/port/auth ORDER is §4's. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="user@example.com" authzid="user@example.com" token="vF9dft4qmTc2Nvb3RlckBhbHRhdmlzdGEuY29tCg==" host="server.example.com" port=143]]
+  [$bytes:to-string-utf8 [$sasl:initial-response $a]]]
+#]]
+  [out-text [#
+bixhPXVzZXJAZXhhbXBsZS5jb20sAWhvc3Q9c2VydmVyLmV4YW1wbGUuY29tAXBvcnQ9MTQzAWF1dGg9QmVhcmVyIHZGOWRmdDRxbVRjMk52YjNSbGNrQmhiSFJoZG1semRHRXVZMjl0Q2c9PQEB
+#]]
+ ]
+
+ [case id=sasl-004-oauthbearer-rfc7628-failed-exchange-vector level=core
+  [tags sasl oauthbearer rfc7628 CXER5903 server-error continuation vector]
+  [; RFC 7628 §4.3, the FAILED exchange — the vector that pins §3.2's whole
+     CXER5903 shape against the standard rather than against our reading of
+     it. The server's `+ eyJzdGF0dXMi…In0=` challenge is reproduced here
+     VERBATIM as the RFC prints it, and the client's required answer is the
+     RFC's own `C: AQ==` — "the base64 encoding of the ASCII value 0x01".
+     The error JSON is surfaced, never swallowed: status / scope /
+     openid-configuration reach the caller so "token expired, refresh and
+     retry" and "wrong scope, re-consent" arrive as DIFFERENT facts. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="user@example.com" authzid="user@example.com" token="vF9dft4qmTc2Nvb3RlckBhbHRhdmlzdGEuY29tCg==" host="server.example.com" port=143]]
+      [= $ch [$bytes:from-base64 "eyJzdGF0dXMiOiJpbnZhbGlkX3Rva2VuIiwic2NvcGUiOiJleGFtcGxlX3Njb3BlIiwib3BlbmlkLWNvbmZpZ3VyYXRpb24iOiJodHRwczovL2V4YW1wbGUuY29tLy53ZWxsLWtub3duL29wZW5pZC1jb25maWd1cmF0aW9uIn0="]]
+      [= $r [$sasl:step $a $ch]]
+  [?match $r
+    [case [err] [probe [code [$string $r@code]]
+                       [status [$string [$first $r/server-error]@status]]
+                       [scope [$string [$first $r/server-error]@scope]]
+                       [openid-configuration [$string [$first $r/server-error]@openid-configuration]]
+                       [continuation [$string [$first $r/continuation]]]]]
+    [else [probe [unexpected 'step did not refuse the RFC 7628 §4.3 error JSON']]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5903] [status invalid_token] [scope example_scope] [openid-configuration https://example.com/.well-known/openid-configuration] [continuation 'AQ==']]
+#]]
+ ]
+
+ [case id=sasl-005-xoauth2-status-json-vector level=core
+  [tags sasl xoauth2 CXER5903 server-error continuation schemes vector]
+  [; XOAUTH2's failure has no RFC (§1), but it is not therefore unshaped:
+     the server answers with a base64 challenge carrying a status object and
+     expects an EMPTY continuation line before it writes the outcome. The
+     JSON here is sasl.md §3.2's own printed example. `schemes=` is XOAUTH2's
+     field and is carried verbatim BESIDE status and scope. The continuation
+     is present and EMPTY — sasl-043 pins that against the one-octet
+     OAUTHBEARER one and against an ABSENT continuation. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:xoauth2 authcid="user@example.com" token="tok-1"]]
+      [= $ch [$bytes:from-base64 "eyJzdGF0dXMiOiI0MDAiLCJzY2hlbWVzIjoiQmVhcmVyIiwic2NvcGUiOiJodHRwczovL21haWwuZ29vZ2xlLmNvbS8ifQ=="]]
+      [= $r [$sasl:step $a $ch]]
+  [?match $r
+    [case [err] [probe [code [$string $r@code]]
+                       [status [$string [$first $r/server-error]@status]]
+                       [schemes [$string [$first $r/server-error]@schemes]]
+                       [scope [$string [$first $r/server-error]@scope]]
+                       [continuation [$string [$first $r/continuation]]]]]
+    [else [probe [unexpected 'step did not refuse the XOAUTH2 status JSON']]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5903] [status '400'] [schemes Bearer] [scope https://mail.google.com/] [continuation '']]
+#]]
+ ]
+
+# ── §7.3 byte-pinned emission, one credential per mechanism ─────────────
+# §4's fixed key ordering is what makes these pinnable at all.
+
+ [case id=sasl-006-emit-plain level=core
+  [tags sasl plain emission byte-pinned]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:plain authcid="tim" secret="tanstaaftanstaaf"]]
+  [$bytes:to-hex [$bytes:from-base64 [$bytes:to-string-utf8 [$sasl:initial-response $a]]]]]
+#]]
+  [out-text [#
+'0074696d0074616e737461616674616e7374616166'
+#]]
+ ]
+
+ [case id=sasl-007-emit-login-is-the-absence-channel level=core
+  [tags sasl login absence emission]
+  [; §3.1: LOGIN has NO initial response. `initial-response` yields the
+     ABSENCE channel `()` — not an empty `bytes`, which a transport would
+     dutifully write as an empty initial-response argument and change the
+     exchange. The two are different values and this pins which one. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $a [sasl-auth mechanism=:login authcid="tim" secret="tanstaaftanstaaf"]]
+      [= $ir [$sasl:initial-response $a]]
+  [probe [present [$present $ir]]]]
+#]]
+  [out-text [#
+[probe [present false]]
+#]]
+ ]
+
+ [case id=sasl-008-emit-oauthbearer level=core
+  [tags sasl oauthbearer gs2 emission byte-pinned]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="user@example.com" token="tok-1" host="server.example.com" port=143]]
+      [= $ir [$bytes:to-string-utf8 [$sasl:initial-response $a]]]
+  [probe [wire $ir] [clear [$bytes:to-hex [$bytes:from-base64 $ir]]]]]
+#]]
+  [out-text [#
+[probe [wire 'biwsAWhvc3Q9c2VydmVyLmV4YW1wbGUuY29tAXBvcnQ9MTQzAWF1dGg9QmVhcmVyIHRvay0xAQE='] [clear 6e2c2c01686f73743d7365727665722e6578616d706c652e636f6d01706f72743d31343301617574683d42656172657220746f6b2d310101]]
+#]]
+ ]
+
+ [case id=sasl-009-emit-xoauth2 level=core
+  [tags sasl xoauth2 emission byte-pinned]
+  [; XOAUTH2 has NO gs2 header and NO host/port: `user=<authcid>` %x01
+     `auth=Bearer <token>` %x01 %x01. The cleartext hex below begins 7573…
+     (`user=`), not 6e2c… (`n,`) — the two framings are not interchangeable
+     and this is where a copy-paste between them would show. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:xoauth2 authcid="user@example.com" token="tok-1"]]
+      [= $ir [$bytes:to-string-utf8 [$sasl:initial-response $a]]]
+  [probe [wire $ir] [clear [$bytes:to-hex [$bytes:from-base64 $ir]]]]]
+#]]
+  [out-text [#
+[probe [wire 'dXNlcj11c2VyQGV4YW1wbGUuY29tAWF1dGg9QmVhcmVyIHRvay0xAQE='] [clear 757365723d75736572406578616d706c652e636f6d01617574683d42656172657220746f6b2d310101]]
+#]]
+ ]
+
+# ── §7.1 malformed gs2 header ───────────────────────────────────────────
+
+ [case id=sasl-010-gs2-authzid-containing-comma-refused level=core
+  [tags sasl oauthbearer gs2 authzid CXER5900 attack]
+  [; A `,` in an authzid closes the gs2 header early and everything after it
+     is read as the kvsep run — one credential parsing as a different one on
+     the far side. RFC 5801 §4 escapes it; this module REFUSES rather than
+     escapes, because an escaping encoder is a second place to get the
+     escaping wrong. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth mechanism=:oauthbearer authcid="u@example.com" authzid="a,b" token="tok-1" host="h.example.com" port=143]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-011-gs2-authzid-containing-kvsep-refused level=core
+  [tags sasl oauthbearer gs2 authzid kvsep CXER5900 attack]
+  [; `%x01` is RFC 7628 §3.1's kvsep. Inside an identity it splits the
+     key/value run and lets an attacker-controlled authzid forge an `auth=`
+     pair of its own. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $z [$bytes:to-string-utf8 [$bytes:from-hex "61016201617574683d426561726572206576696c"]]]
+  [$sasl:initial-response [sasl-auth mechanism=:oauthbearer authcid="u@example.com" authzid=$z token="tok-1" host="h.example.com" port=143]]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-012-gs2-authzid-containing-equals-refused level=core
+  [tags sasl oauthbearer gs2 authzid rfc5801 CXER5900 attack]
+  [; RFC 5801 §4 requires `=` inside a gs2 authzid to be escaped as `=3D`.
+     This module refuses it instead — see sasl-010 for why. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth mechanism=:oauthbearer authcid="u@example.com" authzid="a=b" token="tok-1" host="h.example.com" port=143]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-013-gs2-absent-authzid-emits-n-comma-comma level=core
+  [tags sasl oauthbearer gs2 authzid absent byte-pinned]
+  [; An ABSENT authzid emits `n,,` — NO `a=` at all. Pinned as its own byte
+     string beside sasl-014, because conflating absent with empty is THE bug
+     this pair exists to catch. Cleartext begins 6e 2c 2c. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="server.example.com" port=143]]
+  [$bytes:to-hex [$bytes:from-base64 [$bytes:to-string-utf8 [$sasl:initial-response $a]]]]]
+#]]
+  [out-text [#
+'6e2c2c01686f73743d7365727665722e6578616d706c652e636f6d01706f72743d31343301617574683d42656172657220746f6b2d310101'
+#]]
+ ]
+
+ [case id=sasl-014-gs2-empty-authzid-emits-n-a-equals-comma level=core
+  [tags sasl oauthbearer gs2 authzid empty byte-pinned]
+  [; An EMPTY authzid emits `n,a=,` — the `a=` is present and its value is
+     empty. Cleartext begins 6e 2c 61 3d 2c, four octets longer than
+     sasl-013. Absent is not empty. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="u@example.com" authzid="" token="tok-1" host="server.example.com" port=143]]
+  [$bytes:to-hex [$bytes:from-base64 [$bytes:to-string-utf8 [$sasl:initial-response $a]]]]]
+#]]
+  [out-text [#
+'6e2c613d2c01686f73743d7365727665722e6578616d706c652e636f6d01706f72743d31343301617574683d42656172657220746f6b2d310101'
+#]]
+ ]
+
+ [case id=sasl-015-oauthbearer-without-host-refused level=core
+  [tags sasl oauthbearer host CXER5900]
+  [; §2: a bearer token presented with no statement of WHERE is a token an
+     interposed server can replay elsewhere. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" port=143]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-016-oauthbearer-without-port-refused level=core
+  [tags sasl oauthbearer port CXER5900]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com"]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-017-gs2-never-emits-the-channel-binding-flag level=core
+  [tags sasl oauthbearer gs2 channel-binding emission fold]
+  [; §1.1 defers channel binding and §3.1 says the `p=` flag is NEVER
+     emitted — an EMISSION-SIDE assertion over the whole corpus, so it is
+     folded here rather than asserted case by case. A `p=`-carrying gs2
+     header would claim a binding this module does not compute. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a1 [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]
+      [= $a2 [sasl-auth mechanism=:oauthbearer authcid="u@example.com" authzid="" token="tok-1" host="h.example.com" port=143]]
+      [= $a3 [sasl-auth mechanism=:oauthbearer authcid="u@example.com" authzid="z@example.com" token="tok-1" host="h.example.com" port=587]]
+      [= $creds ($a1, $a2, $a3)]
+  [probe [headers [$count $creds]]
+         [with-p-flag [$count [?for [in $c $creds]
+                        [where [$contains [$bytes:to-string-utf8 [$bytes:from-base64 [$bytes:to-string-utf8 [$sasl:initial-response $c]]]] "p="]]
+                        [yield $c]]]]]]
+#]]
+  [out-text [#
+[probe [headers 3] [with-p-flag 0]]
+#]]
+ ]
+
+# ── §7.1 NUL placement in PLAIN ─────────────────────────────────────────
+
+ [case id=sasl-018-plain-nul-inside-authcid-refused level=core
+  [tags sasl plain nul authcid CXER5900 attack field-splitting]
+  [; THE field-splitting case: `a<NUL>b` as an authcid must not parse as two
+     fields on the far side. RFC 4616 §2's grammar forbids NUL in authzid,
+     authcid and passwd for exactly this reason. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $cid [$bytes:to-string-utf8 [$bytes:from-hex "610062"]]]
+  [$sasl:initial-response [sasl-auth mechanism=:plain authcid=$cid secret="pw"]]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-019-plain-nul-inside-secret-refused level=core
+  [tags sasl plain nul secret CXER5900 attack]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $pw [$bytes:to-string-utf8 [$bytes:from-hex "700077"]]]
+  [$sasl:initial-response [sasl-auth mechanism=:plain authcid="tim" secret=$pw]]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-020-plain-nul-inside-authzid-refused level=core
+  [tags sasl plain nul authzid CXER5900 attack]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $z [$bytes:to-string-utf8 [$bytes:from-hex "7a0079"]]]
+  [$sasl:initial-response [sasl-auth mechanism=:plain authcid="tim" authzid=$z secret="pw"]]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-021-plain-absent-authzid-begins-with-exactly-one-nul level=core
+  [tags sasl plain nul authzid absent byte-pinned]
+  [; RFC 4616 §2: `[authzid] UTF8NUL authcid UTF8NUL passwd`. With authzid
+     absent the message begins with EXACTLY ONE NUL — not zero (which drops
+     the field) and not two (which would name an empty authcid). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $clear [$bytes:from-base64 [$bytes:to-string-utf8 [$sasl:initial-response [sasl-auth mechanism=:plain authcid="tim" secret="pw"]]]]]
+  [probe [first-octet [$bytes:at $clear 0]] [second-octet [$bytes:at $clear 1]] [hex [$bytes:to-hex $clear]]]]
+#]]
+  [out-text [#
+[probe [first-octet 0] [second-octet 116] [hex 0074696d007077]]
+#]]
+ ]
+
+ [case id=sasl-022-plain-empty-authzid-agrees-with-absent level=core
+  [tags sasl plain nul authzid empty rfc4616 byte-pinned]
+  [; Where RFC 4616 says absent and empty must AGREE, they agree: PLAIN's
+     first field is empty either way. This is the one place the two spell the
+     same octets — the gs2 header (sasl-013/014) is the place they do not,
+     and keeping both pins is how a shared helper cannot quietly merge them. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $absent [$bytes:to-hex [$bytes:from-base64 [$bytes:to-string-utf8 [$sasl:initial-response [sasl-auth mechanism=:plain authcid="tim" secret="pw"]]]]]]
+      [= $empty [$bytes:to-hex [$bytes:from-base64 [$bytes:to-string-utf8 [$sasl:initial-response [sasl-auth mechanism=:plain authcid="tim" authzid="" secret="pw"]]]]]]
+  [probe [absent $absent] [empty $empty] [agree [= $absent $empty]]]]
+#]]
+  [out-text [#
+[probe [absent 0074696d007077] [empty 0074696d007077] [agree true]]
+#]]
+ ]
+
+ [case id=sasl-023-plain-empty-secret-is-legal-and-pinned level=core
+  [tags sasl plain secret empty byte-pinned]
+  [; An empty password is legal at this layer — whether it is ACCEPTABLE is
+     the server's decision, not the framing codec's. Pinned so nobody
+     "helpfully" refuses it here. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $ir [$bytes:to-string-utf8 [$sasl:initial-response [sasl-auth mechanism=:plain authcid="tim" secret=""]]]]
+  [probe [wire $ir] [clear [$bytes:to-hex [$bytes:from-base64 $ir]]]]]
+#]]
+  [out-text [#
+[probe [wire 'AHRpbQA='] [clear 0074696d00]]
+#]]
+ ]
+
+ [case id=sasl-024-plain-emits-exactly-two-nuls-never-three level=core
+  [tags sasl plain nul count rfc4616]
+  [; Two NULs, three fields. A third NUL would mean a delimiter leaked out of
+     a member, which is what sasl-018..020 refuse; this counts the emitted
+     side of the same claim, over an authzid-bearing credential where the
+     miscount is easiest to make. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $clear [$bytes:from-base64 [$bytes:to-string-utf8 [$sasl:initial-response [sasl-auth mechanism=:plain authcid="Kurt" authzid="Ursel" secret="xipj3plmq"]]]]]
+      [= $fields [$bytes:split $clear [$bytes:from-hex "00"]]]
+  [probe [fields [$count [?for [in $f $fields] [yield $f]]]]
+         [first [$bytes:to-hex [$nth $fields 1]]]
+         [third [$bytes:to-hex [$nth $fields 3]]]]]
+#]]
+  [out-text [#
+[probe [fields 3] [first 557273656c] [third 7869706a33706c6d71]]
+#]]
+ ]
+
+# ── §7.1 mechanism downgrade (§3.3) ─────────────────────────────────────
+
+ [case id=sasl-025-downgrade-token-against-password-only-server level=core
+  [tags sasl mechanisms downgrade CXER5901 attack]
+  [; A client that silently fell back here has just sent NOTHING USABLE, or
+     worse, sent a bearer token into a password field where it lands in a
+     server log. The classes do not mix. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $adv ("PLAIN", "LOGIN")]
+  [$sasl:mechanisms $adv [sasl-auth authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]]
+#]]
+  [out-err [#
+cx-err:CXER5901
+#]]
+ ]
+
+ [case id=sasl-026-downgrade-secret-against-token-only-server level=core
+  [tags sasl mechanisms downgrade CXER5901]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $adv ("OAUTHBEARER")]
+  [$sasl:mechanisms $adv [sasl-auth authcid="tim" secret="tanstaaftanstaaf"]]]
+#]]
+  [out-err [#
+cx-err:CXER5901
+#]]
+ ]
+
+ [case id=sasl-027-pinned-oauthbearer-against-xoauth2-only-server level=core
+  [tags sasl mechanisms pin downgrade CXER5901]
+  [; The strictly-weaker-SIBLING case: both mechanisms are in the token
+     class, so a class check alone would let this through. A pin is a
+     caller's instruction, not a hint. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $adv ("XOAUTH2")]
+  [$sasl:mechanisms $adv [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]]
+#]]
+  [out-err [#
+cx-err:CXER5901
+#]]
+ ]
+
+ [case id=sasl-028-pinned-plain-against-login-only-server level=core
+  [tags sasl mechanisms pin downgrade CXER5901]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $adv ("LOGIN")]
+  [$sasl:mechanisms $adv [sasl-auth mechanism=:plain authcid="tim" secret="tanstaaftanstaaf"]]]
+#]]
+  [out-err [#
+cx-err:CXER5901
+#]]
+ ]
+
+ [case id=sasl-029-only-a-refused-mechanism-advertised level=core
+  [tags sasl mechanisms refused cram-md5 CXER5901]
+  [; §5: CRAM-MD5 requires the SERVER to hold a password-equivalent secret in
+     reversible form — the opposite of everything crypto:password-hash exists
+     for. Refused with a code, never silently unimplemented. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $adv ("CRAM-MD5")]
+  [$sasl:mechanisms $adv [sasl-auth authcid="tim" secret="tanstaaftanstaaf"]]]
+#]]
+  [out-err [#
+cx-err:CXER5901
+#]]
+ ]
+
+ [case id=sasl-030-digest-md5-and-gssapi-and-ntlm-advertised-alone level=core
+  [tags sasl mechanisms refused digest-md5 gssapi ntlm CXER5901]
+  [; RFC 6331 moved DIGEST-MD5 to Historic; GSSAPI/NTLM drag in a credential
+     cache and a realm configuration to reach a server that also takes a
+     bearer token. Three decisions, one code. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $adv ("DIGEST-MD5", "GSSAPI", "NTLM")]
+  [$sasl:mechanisms $adv [sasl-auth authcid="tim" secret="tanstaaftanstaaf"]]]
+#]]
+  [out-err [#
+cx-err:CXER5901
+#]]
+ ]
+
+ [case id=sasl-031-empty-advertised-set-refused level=core
+  [tags sasl mechanisms empty CXER5901]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $adv ()]
+  [$sasl:mechanisms $adv [sasl-auth authcid="tim" secret="tanstaaftanstaaf"]]]
+#]]
+  [out-err [#
+cx-err:CXER5901
+#]]
+ ]
+
+ [case id=sasl-032-positive-control-plain-preferred-over-login level=core
+  [tags sasl mechanisms preference positive-control]
+  [; A refusal corpus with no ACCEPT case proves only that the verb refuses.
+     PLAIN outranks LOGIN because it is specified, carries an authzid and
+     completes in one round trip. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $adv ("PLAIN", "LOGIN")]
+  [$sasl:mechanisms $adv [sasl-auth authcid="tim" secret="tanstaaftanstaaf"]]]
+#]]
+  [out-text [#
+PLAIN
+#]]
+ ]
+
+ [case id=sasl-033-positive-control-oauthbearer-preferred-over-xoauth2 level=core
+  [tags sasl mechanisms preference positive-control]
+  [; Strongest-first WITHIN the class, and the advertised ORDER does not
+     decide it — XOAUTH2 is listed first here and OAUTHBEARER still wins,
+     because it is the standards-track mechanism and carries host/port.
+     PLAIN is advertised too and is never reachable from a token credential. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $adv ("XOAUTH2", "OAUTHBEARER", "PLAIN")]
+  [$sasl:mechanisms $adv [sasl-auth authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]]
+#]]
+  [out-text [#
+OAUTHBEARER
+#]]
+ ]
+
+ [case id=sasl-034-refusal-names-both-lists level=core
+  [tags sasl mechanisms CXER5901 diagnostic]
+  [; §3.3: "no acceptable mechanism" with neither list in it is an error
+     report an operator cannot act on. The refusal names what was OFFERED and
+     what the credential SUPPORTS, and on the downgrade case says which it
+     refused to fall back to. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $adv ("PLAIN", "LOGIN")]
+      [= $r [$sasl:mechanisms $adv [sasl-auth authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]]
+      [= $m [$string $r@message]]
+  [probe [code [$string $r@code]]
+         [names-offered [$contains $m "PLAIN"]]
+         [names-supported [$contains $m "OAUTHBEARER"]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5901] [names-offered true] [names-supported true]]
+#]]
+ ]
+
+# ── §7.1 OAUTHBEARER / XOAUTH2 server error ─────────────────────────────
+
+ [case id=sasl-035-oauthbearer-error-json-is-surfaced-not-swallowed level=core
+  [tags sasl oauthbearer CXER5903 server-error continuation]
+  [; RFC 7628 §3.2.2 REQUIRES the client to answer with a single %x01 so the
+     server can fail the exchange cleanly rather than the client dropping the
+     connection. `step` does both jobs at once: it raises CXER5903 and hands
+     back the continuation the transport must write. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]
+      [= $r [$sasl:step $a [$bytes:from-string-utf8 "{\"status\":\"invalid_token\",\"scope\":\"example_scope\",\"openid-configuration\":\"https://idp.example/.well-known/openid-configuration\"}"]]]
+  [?match $r
+    [case [err] [probe [code [$string $r@code]]
+                       [status [$string [$first $r/server-error]@status]]
+                       [continuation [$string [$first $r/continuation]]]]]
+    [else [probe [unexpected 'step swallowed the OAUTHBEARER error JSON']]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5903] [status invalid_token] [continuation 'AQ==']]
+#]]
+ ]
+
+ [case id=sasl-036-xoauth2-error-json-is-surfaced-not-swallowed level=core
+  [tags sasl xoauth2 CXER5903 server-error continuation]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:xoauth2 authcid="u@example.com" token="tok-1"]]
+      [= $r [$sasl:step $a [$bytes:from-string-utf8 "{\"status\":\"400\",\"schemes\":\"Bearer\",\"scope\":\"https://mail.google.com/\"}"]]]
+  [?match $r
+    [case [err] [probe [code [$string $r@code]]
+                       [status [$string [$first $r/server-error]@status]]
+                       [schemes [$string [$first $r/server-error]@schemes]]
+                       [continuation [$string [$first $r/continuation]]]]]
+    [else [probe [unexpected 'step swallowed the XOAUTH2 status JSON']]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5903] [status '400'] [schemes Bearer] [continuation '']]
+#]]
+ ]
+
+ [case id=sasl-037-the-two-continuations-are-distinct-byte-strings level=core
+  [tags sasl oauthbearer xoauth2 continuation byte-pinned]
+  [; An EMPTY continuation is not the ABSENCE of one. OAUTHBEARER's is one
+     octet (%x01, base64 `AQ==`); XOAUTH2's is ZERO octets (an
+     AUTH/AUTHENTICATE continuation line with no base64 at all). Both are
+     PRESENT. Three states, pinned together in one case so no refactor can
+     collapse two of them. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $ob [$sasl:step [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143] [$bytes:from-string-utf8 "{\"status\":\"invalid_token\"}"]]]
+      [= $xo [$sasl:step [sasl-auth mechanism=:xoauth2 authcid="u@example.com" token="tok-1"] [$bytes:from-string-utf8 "{\"status\":\"400\"}"]]]
+      [= $plain [$sasl:step [sasl-auth mechanism=:plain authcid="tim" secret="pw"] [$bytes:from-string-utf8 "anything"]]]
+  [probe [oauthbearer [$string [$first $ob/continuation]]]
+         [oauthbearer-present [$count $ob/continuation]]
+         [xoauth2 [$string [$first $xo/continuation]]]
+         [xoauth2-present [$count $xo/continuation]]
+         [plain-present [$count $plain/continuation]]]]
+#]]
+  [out-text [#
+[probe [oauthbearer 'AQ=='] [oauthbearer-present 1] [xoauth2 ''] [xoauth2-present 1] [plain-present 0]]
+#]]
+ ]
+
+ [case id=sasl-038-oauthbearer-challenge-that-is-not-a-json-object level=core
+  [tags sasl oauthbearer CXER5902 json]
+  [; JSON, but not an OBJECT. A challenge we cannot read as a status report
+     is not a peer error report — 5902, never 5903. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[$sasl:step [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143] [$bytes:from-string-utf8 "[1, 2]"]]
+#]]
+  [out-err [#
+cx-err:CXER5902
+#]]
+ ]
+
+ [case id=sasl-039-xoauth2-challenge-that-is-not-a-json-object level=core
+  [tags sasl xoauth2 CXER5902 json]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[$sasl:step [sasl-auth mechanism=:xoauth2 authcid="u@example.com" token="tok-1"] [$bytes:from-string-utf8 "[1, 2]"]]
+#]]
+  [out-err [#
+cx-err:CXER5902
+#]]
+ ]
+
+ [case id=sasl-040-oauthbearer-challenge-that-is-not-valid-utf8 level=core
+  [tags sasl oauthbearer CXER5902 utf8]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[$sasl:step [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143] [$bytes:from-hex "ff2261"]]
+#]]
+  [out-err [#
+cx-err:CXER5902
+#]]
+ ]
+
+ [case id=sasl-041-xoauth2-challenge-that-is-not-valid-utf8 level=core
+  [tags sasl xoauth2 CXER5902 utf8]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[$sasl:step [sasl-auth mechanism=:xoauth2 authcid="u@example.com" token="tok-1"] [$bytes:from-hex "ff2261"]]
+#]]
+  [out-err [#
+cx-err:CXER5902
+#]]
+ ]
+
+ [case id=sasl-042-xoauth2-non-json-challenge-is-5902-never-5903 level=core
+  [tags sasl xoauth2 CXER5902 json]
+  [; The non-JSON failure line some servers still send. A challenge we cannot
+     READ is not a peer error report, so it must not arrive at the caller
+     wearing 5903's "the server told us why" meaning. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[$sasl:step [sasl-auth mechanism=:xoauth2 authcid="u@example.com" token="tok-1"] [$bytes:from-string-utf8 "Invalid credentials"]]
+#]]
+  [out-err [#
+cx-err:CXER5902
+#]]
+ ]
+
+ [case id=sasl-043-unknown-status-and-unknown-field-carried-verbatim level=core
+  [tags sasl oauthbearer CXER5903 server-error passthrough]
+  [; A status this module has never heard of, and a FIELD it has never heard
+     of, are carried verbatim rather than normalized or dropped — the peer's
+     own refusal, carried rather than re-worded. A vendor hint dropped here
+     is a debugging session lost downstream. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]
+      [= $r [$sasl:step $a [$bytes:from-base64 "eyJzdGF0dXMiOiJub25lc3VjaF9zdGF0dXMiLCJzY29wZSI6InMiLCJ4LXZlbmRvci1oaW50Ijoicm90YXRlIn0="]]]
+  [probe [code [$string $r@code]]
+         [status [$string [$first $r/server-error]@status]]
+         [scope [$string [$first $r/server-error]@scope]]
+         [x-vendor-hint [$string [$first $r/server-error]@x-vendor-hint]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5903] [status nonesuch_status] [scope s] [x-vendor-hint rotate]]
+#]]
+ ]
+
+# ── §7.1 base64 padding variants (see the suite [doc] on the divergence) ─
+
+ [case id=sasl-044-challenge-base64-with-padding-stripped-decodes level=core
+  [tags sasl oauthbearer base64 padding bytes]
+  [; bytes.md §3.4: "both decoders auto-detect padded or unpadded input". The
+     unpadded challenge therefore DECODES, and what reaches the caller is
+     sasl's answer to the decoded JSON, not a decode refusal. Recorded here
+     because sasl.md §7.1 reads the other way and bytes.md governs. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]
+      [= $r [$sasl:step $a [$bytes:from-base64 "eyJzdGF0dXMiOiJpbnZhbGlkX3Rva2VuIiwic2NvcGUiOiJleGFtcGxlX3Njb3BlIiwib3BlbmlkLWNvbmZpZ3VyYXRpb24iOiJodHRwczovL2V4YW1wbGUuY29tLy53ZWxsLWtub3duL29wZW5pZC1jb25maWd1cmF0aW9uIn0"]]]
+  [probe [code [$string $r@code]] [status [$string [$first $r/server-error]@status]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5903] [status invalid_token]]
+#]]
+ ]
+
+ [case id=sasl-045-challenge-base64-with-doubled-padding-decodes level=core
+  [tags sasl oauthbearer base64 padding bytes]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:xoauth2 authcid="u@example.com" token="tok-1"]]
+      [= $r [$sasl:step $a [$bytes:from-base64 "eyJzdGF0dXMiOiI0MDAiLCJzY2hlbWVzIjoiQmVhcmVyIiwic2NvcGUiOiJodHRwczovL21haWwuZ29vZ2xlLmNvbS8ifQ===="]]]
+  [probe [code [$string $r@code]] [status [$string [$first $r/server-error]@status]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5903] [status '400']]
+#]]
+ ]
+
+ [case id=sasl-046-challenge-base64-with-an-embedded-crlf level=core
+  [tags sasl base64 CXER2302 bytes]
+  [; RFC 4648 §4 has no line-break production, so an embedded CRLF is
+     malformed and bytes.md §3.4 answers CXER2302 — measured, and ENFORCED.
+     Read the reason, though, because it is not the one it looks like: this
+     input is refused TWICE over. CR and LF are outside the alphabet
+     (#1419), and the two extra octets also push the length to 4n+1, which
+     is the class the decoder refused even before it had an alphabet check.
+     The ALPHABET half of the claim is sasl-047's and sasl-048's, and both
+     are now enforced beside this one. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]
+  [$sasl:step $a [$bytes:from-base64 "eyJzdGF0\r\ndXMiOiJpbnZhbGlkX3Rva2VuIn0="]]]
+#]]
+  [out-err [#
+cx-err:CXER2302
+#]]
+ ]
+
+ [case id=sasl-047-challenge-base64-with-a-url-alphabet-character level=core
+  [tags sasl base64 CXER2302 bytes rfc4648 issue-1419]
+  [; ENFORCED since #1419. This surface is RFC 4648 §4, NOT §5: `-` and `_`
+     are not in its alphabet, and accepting them makes a URL-safe encoder's
+     output silently decode against the standard one. bytes.md §3.4 says
+     CXER2302, and the decoder now reads the alphabet it was asked for.
+
+     It was never sasl's to fix: `step` is handed already-DECODED octets
+     (§3.2), so the refusal can only ever be the decoder's. Held under
+     gate=advisory until the decoder had its check; what it had answered was
+     `cx-err:CXER5902 … the OAUTHBEARER challenge is not valid UTF-8`, the
+     corruption caught one layer too late and reported as the PEER's fault
+     rather than as a malformed encoding. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]
+  [$sasl:step $a [$bytes:from-base64 "eyJzdGF0dXMiOiJpbnZhbGlkX3Rva-VuIn0="]]]
+#]]
+  [out-err [#
+cx-err:CXER2302
+#]]
+ ]
+
+ [case id=sasl-048-challenge-base64-with-a-non-alphabet-byte level=core
+  [tags sasl base64 CXER2302 bytes issue-1419]
+  [; ENFORCED since #1419 — and the WORST of the three, which is why it is
+     written out rather than folded into sasl-047. bytes.md §3.4 says a
+     non-alphabet byte is CXER2302, and the decoder now refuses this `!`.
+
+     Without the check it decoded to garbage that was still valid UTF-8 and
+     still parsed as JSON, and what reached the caller was a CXER5903
+     carrying `[server-error status='invalid_toh\u0005n']`. That is not a
+     missing refusal, it is a SILENTLY CORRUPTED peer status: `invalid_token`
+     became `invalid_toh\u0005n`, and a caller branching on `status` to decide
+     between "refresh the token" and "re-consent the scope" would have
+     branched on a value the server never sent. sasl surfaces verbatim what
+     it is handed (§3.2) and is right to; the damage happened in the decode. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]
+  [$sasl:step $a [$bytes:from-base64 "eyJzdGF0dXMiOiJpbnZhbGlkX3Rva!VuIn0="]]]
+#]]
+  [out-err [#
+cx-err:CXER2302
+#]]
+ ]
+
+ [case id=sasl-049-undecodable-challenge-propagates-CXER2302-unchanged level=core
+  [tags sasl base64 CXER2302 bytes propagation]
+  [; THE enforced half of the padding-variant row: a base64 length of
+     4n+1 is never a valid encoding, bytes refuses it, and what reaches the
+     caller is bytes' OWN CXER2302 — not re-coded as a sasl code, because
+     this module adds no second answer for a malformed base64 challenge
+     (§3.4, §6). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]
+  [$sasl:step $a [$bytes:from-base64 "eyJzdGF0dXMiOiJpbnZhbGlkX3Rva2VuIn0=a"]]]
+#]]
+  [out-err [#
+cx-err:CXER2302
+#]]
+ ]
+
+ [case id=sasl-050-every-emitted-initial-response-is-padded-exactly level=core
+  [tags sasl base64 padding emission fold]
+  [; The EMITTED side of the same row: `bytes:to-base64` is RFC 4648 §4,
+     padded, so every initial response this module produces has a length that
+     is a multiple of 4. Folded over one credential per mechanism that HAS an
+     initial response (LOGIN has none — sasl-007). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a1 [sasl-auth mechanism=:plain authcid="tim" secret="tanstaaftanstaaf"]]
+      [= $a2 [sasl-auth mechanism=:plain authcid="Kurt" authzid="Ursel" secret="xipj3plmq"]]
+      [= $a3 [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143]]
+      [= $a4 [sasl-auth mechanism=:xoauth2 authcid="u@example.com" token="tok-1"]]
+      [= $creds ($a1, $a2, $a3, $a4)]
+  [probe [emitted [$count $creds]]
+         [unpadded [$count [?for [in $c $creds]
+                     [where [not [= [$mod [$string-length [$bytes:to-string-utf8 [$sasl:initial-response $c]]] 4] 0]]]
+                     [yield $c]]]]]]
+#]]
+  [out-text [#
+[probe [emitted 4] [unpadded 0]]
+#]]
+ ]
+
+# ── §7.1 sequence ───────────────────────────────────────────────────────
+
+ [case id=sasl-051-login-first-challenge-yields-the-authcid level=core
+  [tags sasl login step sequence byte-pinned]
+  [; §4 forbids state that outlives a call, so LOGIN's position in the
+     exchange is read from the CHALLENGE ITSELF — the `Username:` /
+     `Password:` prompts the mechanism is defined by. That is the only PURE
+     reading available, and it is why a third, unrecognized prompt is 5902
+     (sasl-053) rather than a silent replay of the password. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:login authcid="tim" secret="tanstaaftanstaaf"]]
+      [= $r [$sasl:step $a [$bytes:from-base64 "VXNlcm5hbWU6"]]]
+  [probe [response [$string $r@response]] [done [$string $r@done]]]]
+#]]
+  [out-text [#
+[probe [response dGlt] [done 'false']]
+#]]
+ ]
+
+ [case id=sasl-052-login-second-challenge-yields-the-secret level=core
+  [tags sasl login step sequence byte-pinned]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:login authcid="tim" secret="tanstaaftanstaaf"]]
+      [= $r [$sasl:step $a [$bytes:from-base64 "UGFzc3dvcmQ6"]]]
+  [probe [response [$string $r@response]] [done [$string $r@done]]]]
+#]]
+  [out-text [#
+[probe [response 'dGFuc3RhYWZ0YW5zdGFhZg=='] [done 'false']]
+#]]
+ ]
+
+ [case id=sasl-053-login-third-challenge-refused level=core
+  [tags sasl login step sequence CXER5902]
+  [; LOGIN has exactly two prompts. A third challenge is a position this
+     mechanism cannot be in, and answering it with something would be
+     answering a prompt we did not understand. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[$sasl:step [sasl-auth mechanism=:login authcid="tim" secret="tanstaaftanstaaf"] [$bytes:from-string-utf8 "Domain:"]]
+#]]
+  [out-err [#
+cx-err:CXER5902
+#]]
+ ]
+
+ [case id=sasl-054-plain-challenge-yields-done-true-with-no-response level=core
+  [tags sasl plain step sequence done]
+  [; The initial response completes a PLAIN exchange. A challenge at all means
+     the server is signalling failure and the OUTCOME LINE carries it, so the
+     mechanism has nothing further to say. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$sasl:step [sasl-auth mechanism=:plain authcid="tim" secret="pw"] [$bytes:from-string-utf8 ""]]]
+  [probe [done [$string $r@done]] [has-response [$present $r@response]]]]
+#]]
+  [out-text [#
+[probe [done 'true'] [has-response false]]
+#]]
+ ]
+
+ [case id=sasl-055-xoauth2-challenge-is-5903-not-done-true level=core
+  [tags sasl xoauth2 step sequence CXER5903]
+  [; THE row that changed when XOAUTH2's failure path was given
+     OAUTHBEARER's shape. Treating a status JSON as "nothing further to say"
+     throws away the one field that distinguishes an expired token from a
+     wrong scope. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[$sasl:step [sasl-auth mechanism=:xoauth2 authcid="u@example.com" token="tok-1"] [$bytes:from-string-utf8 "{\"status\":\"400\"}"]]
+#]]
+  [out-err [#
+cx-err:CXER5903
+#]]
+ ]
+
+# ── §7.1 the credential itself (§2, §3.1's refusal list) ────────────────
+
+ [case id=sasl-056-credential-carrying-both-secret-and-token level=core
+  [tags sasl credential CXER5900 class]
+  [; A secret credential and a token credential are DIFFERENT CLASSES and
+     this module never converts between them. A value carrying both leaves
+     the class undecidable, which is the state a downgrade needs. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth authcid="u@example.com" secret="pw" token="tok-1"]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-057-credential-carrying-neither-secret-nor-token level=core
+  [tags sasl credential CXER5900 class]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth authcid="u@example.com"]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-058-token-outside-the-rfc6750-b64token-grammar level=core
+  [tags sasl oauthbearer token rfc6750 CXER5900 attack]
+  [; RFC 6750 §2.1's b64token is `1*( ALPHA / DIGIT / "-" / "." / "_" / "~"
+     / "+" / "/" ) *"="`. A space inside a token ends the `auth=Bearer …`
+     value and starts a forged kvpair — the same field-splitting shape as a
+     NUL in an authcid, one layer up. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok 1" host="h.example.com" port=143]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-059-cr-or-lf-in-any-member-refused level=core
+  [tags sasl credential crlf CXER5900 attack]
+  [; A CR or LF anywhere in any member is command injection into whichever
+     line-oriented transport carries the framing — RFC 4954's `AUTH …` line
+     or RFC 4959's `AUTHENTICATE …`. Refused here, once, for both. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth mechanism=:plain authcid="tim\r\nQUIT" secret="pw"]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-060-mechanism-that-is-not-one-of-the-four level=core
+  [tags sasl credential mechanism CXER5900]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth mechanism=:scram-sha-256 authcid="tim" secret="pw"]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-061-pinning-a-refused-mechanism-is-the-refusal-code level=core
+  [tags sasl credential mechanism refused CXER5901]
+  [; §5 gives CRAM-MD5 its own code and its own reason, so pinning it names
+     the DECISION rather than reading as a typo the way an unknown mechanism
+     does (sasl-060). The two answers are deliberately different. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth mechanism=:cram-md5 authcid="tim" secret="pw"]]
+#]]
+  [out-err [#
+cx-err:CXER5901
+#]]
+ ]
+
+ [case id=sasl-062-credential-whose-pin-contradicts-its-material level=core
+  [tags sasl credential mechanism class CXER5900]
+  [; `mechanism=:plain` over a bearer token has no framing: PLAIN's third
+     field is a password and this module never dresses a token as one. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth mechanism=:plain authcid="u@example.com" token="tok-1"]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-063-credential-without-an-authcid level=core
+  [tags sasl credential authcid CXER5900]
+  [; §2: authcid is required for every mechanism, and RFC 4616 §2's grammar
+     is `authcid = 1*SAFE` — an empty one is not a shorter identity, it is a
+     missing field. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [sasl-auth mechanism=:plain secret="pw"]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+ [case id=sasl-064-a-value-that-is-not-a-sasl-auth-element level=core
+  [tags sasl credential CXER5900 arg]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[$sasl:initial-response [client-auth method=:secret-basic secret="pw"]]
+#]]
+  [out-err [#
+cx-err:CXER5900
+#]]
+ ]
+
+# ── §7.1 secret hygiene — the single fold ───────────────────────────────
+
+ [case id=sasl-065-no-err-ever-carries-the-secret-or-the-token level=core
+  [tags sasl hygiene secret token fold CXER5900 CXER5901 CXER5902 CXER5903]
+  [; §6: "the [err] never echoes `secret` or `token` — it names the member,
+     not the value." A claim asserted in prose is a claim nobody measures, so
+     this is ONE fold over every refusal shape the module can raise, with the
+     credential's secret and token both set to needles no other text in the
+     corpus contains. `cx:serialize` renders the WHOLE err value, attributes
+     and children included, so a leak into a message, a member name or a
+     surfaced server-error child is all in scope.
+
+     Two halves are load-bearing. `errs`/`all-errs` counting up to twelve
+     is the proof the fold ran over twelve ACTUAL refusals rather than an
+     empty list, which would report no leaks while measuring nothing; and
+     `rendered-a-member` is the proof the serialization carries real
+     diagnostic text, so "no needle found" cannot be satisfied by rendering
+     nothing at all.
+
+     The errs are collected as a SEQUENCE and serialized once. That is not a
+     style choice: an err-value handed to a call as an argument, or built
+     into an element, RAILWAY-PROPAGATES (§9.2) and would end the program at
+     the first refusal — a sequence literal does not, so the sequence is the
+     only container that can hold twelve refusals at once. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $sec "Sw0rdf1sh-NEEDLE-secret"]
+      [= $tok "Z9x-NEEDLE-bearer-token"]
+      [= $nulcid [$bytes:to-string-utf8 [$bytes:from-hex "610062"]]]
+      [= $advpw ("PLAIN", "LOGIN")]
+      [= $advcram ("CRAM-MD5")]
+      [= $e1 [$sasl:initial-response [sasl-auth mechanism=:plain authcid=$nulcid secret=$sec]]]
+      [= $e2 [$sasl:initial-response [sasl-auth mechanism=:plain authcid="tim\r\nQUIT" secret=$sec]]]
+      [= $e3 [$sasl:initial-response [sasl-auth authcid="tim" secret=$sec token=$tok]]]
+      [= $e4 [$sasl:initial-response [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token=$tok port=143]]]
+      [= $e5 [$sasl:initial-response [sasl-auth mechanism=:oauthbearer authcid="u@example.com" authzid="a,b" token=$tok host="h.example.com" port=143]]]
+      [= $e6 [$sasl:mechanisms $advpw [sasl-auth authcid="u@example.com" token=$tok host="h.example.com" port=143]]]
+      [= $e7 [$sasl:mechanisms $advcram [sasl-auth authcid="tim" secret=$sec]]]
+      [= $e8 [$sasl:step [sasl-auth mechanism=:login authcid="tim" secret=$sec] [$bytes:from-string-utf8 "Domain:"]]]
+      [= $e9 [$sasl:step [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token=$tok host="h.example.com" port=143] [$bytes:from-string-utf8 "[1, 2]"]]]
+      [= $e10 [$sasl:step [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token=$tok host="h.example.com" port=143] [$bytes:from-string-utf8 "{\"status\":\"invalid_token\"}"]]]
+      [= $e11 [$sasl:step [sasl-auth mechanism=:xoauth2 authcid="u@example.com" token=$tok] [$bytes:from-string-utf8 "{\"status\":\"400\"}"]]]
+      [= $e12 [$sasl:initial-response [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok 1 NEEDLE" host="h.example.com" port=143]]]
+      [= $errs ($e1, $e2, $e3, $e4, $e5, $e6, $e7, $e8, $e9, $e10, $e11, $e12)]
+      [= $rendered [$cx:serialize $errs]]
+  [probe [errs [$count [?for [in $e $errs] [yield $e]]]]
+         [all-errs [$count [?for [in $e $errs] [where [?match $e [case [err] true] [else false]]] [yield $e]]]]
+         [rendered-a-member [$contains $rendered "authcid"]]
+         [secret-in-any-err [$contains $rendered $sec]]
+         [token-in-any-err [$contains $rendered $tok]]]]
+#]]
+  [out-text [#
+[probe [errs 12] [all-errs 12] [rendered-a-member true] [secret-in-any-err false] [token-in-any-err false]]
+#]]
+ ]
+
+# ── §7.3 one case per §6 code, the empty capability set, cross-transport ─
+
+ [case id=sasl-066-code-5900-is-distinguishable level=core
+  [tags sasl codes CXER5900]
+  [; §6's claim is that the four codes are DISTINGUISHABLE. Asserting that
+     needs one case per code reading the code back, not four cases that each
+     happen to fail. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $r [$sasl:initial-response [sasl-auth authcid="u@example.com"]]]
+  [probe [code [$string $r@code]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5900]]
+#]]
+ ]
+
+ [case id=sasl-067-code-5901-is-distinguishable level=core
+  [tags sasl codes CXER5901]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?let [= $adv ("OAUTHBEARER")]
+      [= $r [$sasl:mechanisms $adv [sasl-auth authcid="tim" secret="pw"]]]
+  [probe [code [$string $r@code]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5901]]
+#]]
+ ]
+
+ [case id=sasl-068-code-5902-is-distinguishable level=core
+  [tags sasl codes CXER5902]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$sasl:step [sasl-auth mechanism=:login authcid="tim" secret="pw"] [$bytes:from-string-utf8 "Domain:"]]]
+  [probe [code [$string $r@code]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5902]]
+#]]
+ ]
+
+ [case id=sasl-069-code-5903-is-distinguishable level=core
+  [tags sasl codes CXER5903]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$sasl:step [sasl-auth mechanism=:oauthbearer authcid="u@example.com" token="tok-1" host="h.example.com" port=143] [$bytes:from-string-utf8 "{\"status\":\"invalid_token\"}"]]]
+  [probe [code [$string $r@code]]]]
+#]]
+  [out-text [#
+[probe [code cx-err:CXER5903]]
+#]]
+ ]
+
+ [case id=sasl-070-every-verb-under-an-empty-capability-set level=core grant="none"
+  [tags sasl capabilities purity grant-none]
+  [; §8: NONE. Every verb is pure (§4), so no verb has an effect point and
+     CXER0271 is not reachable from this module at all — the saml v1 posture
+     (RULED: S-6). There is no capability-DENIAL case to write here, because
+     there is nothing to deny; what proves the claim is all three verbs
+     running to a NORMAL answer under the EMPTY set. `grant="none"` is the
+     runner's pin of that set. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [sasl-auth mechanism=:plain authcid="tim" secret="tanstaaftanstaaf"]]
+      [= $l [sasl-auth mechanism=:login authcid="tim" secret="tanstaaftanstaaf"]]
+      [= $adv ("PLAIN", "LOGIN")]
+  [probe [initial-response [$bytes:to-string-utf8 [$sasl:initial-response $a]]]
+         [mechanisms [$sasl:mechanisms $adv $a]]
+         [step [$string [$sasl:step $l [$bytes:from-base64 "VXNlcm5hbWU6"]]@response]]]]
+#]]
+  [out-text [#
+[probe [initial-response AHRpbQB0YW5zdGFhZnRhbnN0YWFm] [mechanisms PLAIN] [step dGlt]]
+#]]
+ ]
+
+ [case id=sasl-071-cross-transport-agreement-one-credential-one-octet-string level=core
+  [tags sasl cross-transport smtp imap agreement byte-pinned]
+  [; THE WHOLE JUSTIFICATION FOR THIS MODULE EXISTING. smtp.md §3.3 puts
+     these octets after `AUTH PLAIN` (RFC 4954) and imap.md §3.2 puts the
+     SAME octets after `AUTHENTICATE PLAIN` (RFC 4959 SASL-IR). Neither
+     transport encodes anything itself, so there is one credential, one call
+     and one byte string — and if the two ever diverged, this fixture is
+     where it would show. A PLAIN credential is used deliberately: it carries
+     no host/port, so nothing in the value can vary with the transport.
+
+     This case can only assert the OCTETS; that the two transports actually
+     send them is #1417's lane, and both cite this id. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/sasl']
+[?lib 'cx-stdlib/bytes']
+[?let [= $shared [sasl-auth mechanism=:plain authcid="tim" authzid="ops@example.com" secret="tanstaaftanstaaf"]]
+      [= $ir [$bytes:to-string-utf8 [$sasl:initial-response $shared]]]
+  [probe [wire $ir] [clear [$bytes:to-hex [$bytes:from-base64 $ir]]]]]
+#]]
+  [out-text [#
+[probe [wire b3BzQGV4YW1wbGUuY29tAHRpbQB0YW5zdGFhZnRhbnN0YWFm] [clear 6f7073406578616d706c652e636f6d0074696d0074616e737461616674616e7374616166]]
+#]]
+ ]
+]

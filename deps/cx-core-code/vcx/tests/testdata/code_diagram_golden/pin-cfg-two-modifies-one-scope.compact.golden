@@ -1,0 +1,8 @@
+flowchart TD
+  start([entry])
+  done([exit])
+  u1["modify @ //a/b | set-attr"]
+  start --> u1
+  u2["modify @ //c/d | set-attr"]
+  u1 --> u2
+  u2 --> done

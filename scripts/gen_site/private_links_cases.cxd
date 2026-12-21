@@ -1,0 +1,90 @@
+[private-link-cases
+  [doc [#
+scripts/gen_site/private_links_cases.cxd — the private-link map's case table
+(cx-private#2131, its design's link table, rider B).
+
+`private_links.cx --self-test` grades each row offline against the sets the
+registry states today (private = registry/repos.cxd's rows but `cx`; carried =
+the private repositories deps.cxd pins whose row does not say ships=none):
+
+  [url id= in=<url> kind=keep|map|drop want=<url>]
+      the map of one URL; want= defaults to in= (keep and drop leave it as
+      it is — drop removes the LINK, its text stays); if-carried=<repo>
+      grades the row only when the carried set holds <repo>, and wants a
+      drop when it does not (a snapshot that carries fewer repositories)
+  [page id= file=<name> in=<text> want=<text>]
+      the rewrite of one page's text: an .html file's <a href>, an .md or
+      .txt file's Markdown link
+
+The self-test adds the set rows and one row that reads
+docs-src/site/links.cxd: every deps/ target the map makes must be covered by
+an expect prefix row there — the target answers only after the snapshot is
+pushed to cx-home/cx, so before the publish it is MAPPED, not dead.
+#]]
+
+  [; a carried build repository: blob and tree, any ref, the fragment kept ]
+  [url id=carried-blob kind=map
+       in='https://github.com/cx-home/cx-core-data/blob/main/spec/03-approved/core/data.cxd'
+       want='https://github.com/cx-home/cx/blob/main/deps/cx-core-data/spec/03-approved/core/data.cxd']
+  [url id=carried-blob-sha-line kind=map
+       in='https://github.com/cx-home/cx-core-code/blob/3ad2bbd8fa1c087bf3ec1072193376e3fde629cc/stdlib/re.cx#L21'
+       want='https://github.com/cx-home/cx/blob/main/deps/cx-core-code/stdlib/re.cx#L21']
+  [url id=carried-tree kind=map
+       in='https://github.com/cx-home/cx-platform-store/tree/main/vcx/store'
+       want='https://github.com/cx-home/cx/tree/main/deps/cx-platform-store/vcx/store']
+  [url id=carried-tree-root kind=map
+       in='https://github.com/cx-home/cx-platform-net/tree/main'
+       want='https://github.com/cx-home/cx/tree/main/deps/cx-platform-net']
+  [url id=carried-bare kind=map
+       in='https://github.com/cx-home/cx-tooling'
+       want='https://github.com/cx-home/cx/tree/main/deps/cx-tooling']
+  [url id=carried-bare-slash kind=map
+       in='https://github.com/cx-home/cx-platform-xsp/'
+       want='https://github.com/cx-home/cx/tree/main/deps/cx-platform-xsp']
+  [url id=binding-carried kind=map if-carried=cx-binding-go
+       in='https://github.com/cx-home/cx-binding-go/blob/main/README.md'
+       want='https://github.com/cx-home/cx/blob/main/deps/cx-binding-go/README.md']
+
+  [; cx-private is the snapshot's own root ]
+  [url id=private-root-tree kind=map
+       in='https://github.com/cx-home/cx-private/tree/main/docs-src/site'
+       want='https://github.com/cx-home/cx/tree/main/docs-src/site']
+  [url id=private-root-blob kind=map
+       in='https://github.com/cx-home/cx-private/blob/main/docs/install'
+       want='https://github.com/cx-home/cx/blob/main/docs/install']
+  [url id=private-bare kind=map
+       in='https://github.com/cx-home/cx-private'
+       want='https://github.com/cx-home/cx']
+
+  [; issues, pulls, commits and the rest: the link goes, the text stays ]
+  [url id=carried-issue kind=drop in='https://github.com/cx-home/cx-core-code/issues/297#issuecomment-7217609240']
+  [url id=carried-pull kind=drop in='https://github.com/cx-home/cx-platform-net/pull/31']
+  [url id=carried-commit kind=drop in='https://github.com/cx-home/cx-tooling/commit/e90f0d0775eeb7196a937a5ed7bda59c3255922a']
+  [url id=private-issue kind=drop in='https://github.com/cx-home/cx-private/issues/2131']
+  [url id=not-carried-blob kind=drop in='https://github.com/cx-home/cx-registry/blob/main/index.cxd']
+  [url id=not-carried-bare kind=drop in='https://github.com/cx-home/cx-decisions']
+  [url id=archived-binding kind=drop in='https://github.com/cx-home/cx-binding-java']
+
+  [; public and foreign links are never touched ]
+  [url id=public-front-door kind=keep in='https://github.com/cx-home/cx/blob/main/README.md']
+  [url id=public-front-door-bare kind=keep in='https://github.com/cx-home/cx']
+  [url id=public-v kind=keep in='https://github.com/cx-home/v/tree/cx-patches-0.18']
+  [url id=unregistered-repo kind=keep in='https://github.com/cx-home/cx-v']
+  [url id=other-host kind=keep in='https://cxhome.org/guide.html']
+
+  [page id=html-map file=repo-cx-core-data.html
+        in='<p>See <a href="https://github.com/cx-home/cx-core-data/blob/main/spec/x.cxd">the spec</a>.</p>'
+        want='<p>See <a href="https://github.com/cx-home/cx/blob/main/deps/cx-core-data/spec/x.cxd">the spec</a>.</p>']
+  [page id=html-drop-keeps-inner file=store-tier.html
+        in='<li><a href="https://github.com/cx-home/cx-platform-store/issues/29"><code>store#29</code></a> fixed</li>'
+        want='<li><code>store#29</code> fixed</li>']
+  [page id=html-keep-public file=index.html
+        in='<a href="https://github.com/cx-home/cx">cx</a> and <a href="https://github.com/cx-home/cx-private/issues/1">#1</a>'
+        want='<a href="https://github.com/cx-home/cx">cx</a> and #1']
+  [page id=html-text-mention-stays file=report-card.html
+        in='<td>cold round 16.48 s; https://github.com/cx-home/cx-core-code/issues/297</td>'
+        want='<td>cold round 16.48 s; https://github.com/cx-home/cx-core-code/issues/297</td>']
+  [page id=md-map-and-drop file=llm/connector-reference.md
+        in='[spec](https://github.com/cx-home/cx-platform-connector/blob/main/spec/c.cxd) and [#9](https://github.com/cx-home/cx-platform-connector/issues/9)'
+        want='[spec](https://github.com/cx-home/cx/blob/main/deps/cx-platform-connector/spec/c.cxd) and #9']
+]

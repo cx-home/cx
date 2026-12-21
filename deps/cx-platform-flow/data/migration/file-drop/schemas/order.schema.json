@@ -1,0 +1,13 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "order",
+  "type": "object",
+  "required": ["id", "customer", "total", "currency"],
+  "properties": {
+    "id":       {"type": "string", "pattern": "^o-[0-9]+$"},
+    "customer": {"type": "string", "minLength": 1},
+    "total":    {"type": "number", "minimum": 0},
+    "currency": {"type": "string", "pattern": "^[A-Z]{3}$"}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,5 @@
+Usage: cx store-serve (--config PATH [--init | --join xsp://host:port [--join-token-env NAME]] | --k8s-pod | --operator) [--allow-net[=host:port]] [--allow-*]
+
+Runs the single-node CX store service daemon: loads + validates the
+cxstore.service.cx config, opens the store mount, and serves until
+SIGTERM/SIGINT, then drains gracefully.

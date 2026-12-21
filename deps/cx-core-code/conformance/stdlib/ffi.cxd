@@ -1,0 +1,156 @@
+[test-suite name=ffi ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/ffi (spec/03-approved/stdlib/ffi.md §7; cx-core-code#185).
+
+   Every case names the ffi pack (packs=ffi): the embed profile compiles it
+   out and skips them by name; the profile gate's ffi probe is that
+   profile's refusal. Calls go into the C library (macOS libSystem, Linux
+   libm and the libc it depends on); vcx/tests/ffi_call_test.v builds its
+   own C library for the array kinds.
+#]]
+
+ [case id=ffi-001-open-refused-without-the-grant level=core gate=enforced packs=ffi
+  [tags ffi capability CXER0271 core185]
+  [title [#ffi.md §4 — without the ffi grant, ffi:open refuses CXER0271 naming ffi; nothing is loaded#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/ffi' as=ffi]
+[$ffi:open "libm.so.6"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=ffi-002-common-grant-does-not-carry-ffi level=core gate=enforced packs=ffi grant='read write net env clock random subprocess eval'
+  [tags ffi capability allow-common CXER0271 core185]
+  [title [#ffi.md §4 — the common working set does not carry ffi: a run granted read, write, net, env, clock, random, subprocess and eval still refuses ffi:open#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/ffi' as=ffi]
+[$ffi:open "libm.so.6"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=ffi-003-calls-into-the-c-library level=core gate=enforced packs=ffi grant='ffi env'
+  [tags ffi open fn call f64 i64 string granted core185]
+  [title [#ffi.md §2/§3 — cos (:f64, :f64), labs (:i64, :i64) and strlen (:i64, :string) from the C library, each kind round tripping#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/ffi' as=ffi]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $libc [?if [= [$env:os-name] "macos"] [then "/usr/lib/libSystem.B.dylib"] [else "libm.so.6"]]]
+      [= $lib [$ffi:open $libc]]
+  ([$ffi:call [$ffi:fn $lib "cos" (:f64, :f64)] 0.0e0], [$ffi:call [$ffi:fn $lib "labs" (:i64, :i64)] -5], [$ffi:call [$ffi:fn $lib "strlen" (:i64, :string)] "hello"], [$ffi:call [$ffi:fn $lib "cos" (:f64, :f64)] 0])]
+#]]
+  [out-text [#
+(1.0e0, 5, 5, 1.0e0)
+#]]
+ ]
+
+ [case id=ffi-004-refusals-name-their-cause level=core gate=enforced packs=ffi grant='ffi env'
+  [tags ffi refusal symbol signature arity load closed core185]
+  [title [#ffi.md §2/§6 — a library that does not load CXER7800, a missing symbol CXER7801, a kind outside the set or past the counts CXER7802, a wrong arity or kind CXER0100, a closed library CXER7803#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/ffi' as=ffi]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $libc [?if [= [$env:os-name] "macos"] [then "/usr/lib/libSystem.B.dylib"] [else "libm.so.6"]]]
+      [= $lib [$ffi:open $libc]]
+      [= $cos [$ffi:fn $lib "cos" (:f64, :f64)]]
+  ([$ffi:open "/no/such/lib.so"]@code, [$ffi:fn $lib "no_such_symbol_cx" (:void)]@code, [$ffi:fn $lib "cos" (:f32, :f32)]@code,
+   [$ffi:fn $lib "cos" (:f64, :f64, :f64, :f64, :f64, :f64, :f64, :f64)]@code, [$ffi:fn $lib "cos" (:void, :i64-array, :i64-array, :i64-array, :i64-array, :i64)]@code,
+   [$ffi:call $cos]@code, [$ffi:call $cos "x"]@code, [?let [= $c [$ffi:close $lib]] [$ffi:call $cos 0.0e0]@code])]
+#]]
+  [out-text [#
+('cx-err:CXER7800', 'cx-err:CXER7801', 'cx-err:CXER7802', 'cx-err:CXER7802', 'cx-err:CXER7802', 'cx-err:CXER0100', 'cx-err:CXER0100', 'cx-err:CXER7803')
+#]]
+ ]
+
+ [case id=ffi-005-close-needs-no-grant level=core gate=enforced packs=ffi
+  [tags ffi close capability core185]
+  [title [#ffi.md §4 — ffi:close releases a handle and takes no capability#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/ffi' as=ffi]
+[$ffi:close [ffi-lib id=0 path=none]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=ffi-doc-open-example level=core gate=enforced packs=ffi
+  [tags ffi open fn-doc-example guide-check core185]
+  [title [#the fn-doc example of ffi:open, verbatim#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/ffi']
+[$ffi:open "libm.so.6"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=ffi-doc-fn-example level=core gate=enforced packs=ffi
+  [tags ffi fn fn-doc-example guide-check core185]
+  [title [#the fn-doc example of ffi:fn, verbatim#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/ffi']
+[$ffi:fn [$ffi:open "libm.so.6"] "cos" (:f64, :f64)]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=ffi-doc-call-example level=core gate=enforced packs=ffi
+  [tags ffi call fn-doc-example guide-check core185]
+  [title [#the fn-doc example of ffi:call, verbatim#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/ffi']
+[$ffi:call [$ffi:fn [$ffi:open "libm.so.6"] "cos" (:f64, :f64)] 0.0e0]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=ffi-doc-close-example level=core gate=enforced packs=ffi
+  [tags ffi close fn-doc-example guide-check core185]
+  [title [#the fn-doc example of ffi:close, verbatim#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/ffi']
+[$ffi:close [ffi-lib id=0 path=none]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+]

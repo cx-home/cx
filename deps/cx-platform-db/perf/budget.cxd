@@ -1,0 +1,10 @@
+# budget rows: check B of https://github.com/cx-home/cx-private/issues/2126 (cx-tooling
+# tooling/budget_check.cx, make budget). A row runs a verb on a fixed input in a child cx and
+# records its steps, bytes, flushes and refusals; a read above a row by more than its band (steps,
+# flushes, refusals 5 %; bytes 1 %) fails the merge, below it by more demands the row lowered in
+# the same merge (make budget BUDGET_WRITE=1). One row a line, file= then def= first; the counts
+# are written by the tool. Piece 13 row: the builtin $sql-exec (vcx/cxdb/sql.v), the growth row's
+# input at n = 1,000 (1,000 parameterised INSERT calls onto a fresh sqlite table).
+[budget-rows
+  [row file='vcx/cxdb/sql.v' def='sql-exec' steps=8023 bytes=569094 flushes=0 refusals=0 allow='--allow-read --allow-write --allow-random --allow-env' prelude="[?lib './bench/growth_fixtures.cx' as=gf]" body="[?let [= $db [$gf:db-fixture 'b-exec']] [?fn () [$gf:exec-n $db 1000]]]"]
+]

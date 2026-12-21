@@ -1,0 +1,271 @@
+[test-suite name=xml ring=0
+  [doc [#
+Conformance fixtures for the SYNTHESIZED `xml` codec module surface
+(spec/03-approved/core/codec.md §3 / §3.2).
+
+`xml` is a CODEC, not a stdlib module: it has no `stdlib/*.cx` bundle file and
+no `std-lib/*.md` page, and the `[?lib 'cx-stdlib/xml']` surface is synthesized
+from the codec registry (vcx/code/stdlib_bundle.v). The corpus lives under
+conformance/stdlib/ because that is where the code-evaluator fixture runner
+looks — exactly as conformance/stdlib/cx.cxd does for the `cx:` codec module.
+
+  xml-001..002  the mandatory contract (codec.md §3)
+  xml-010..012  emit-with-opts — the lossless `<cx:T>` image, reachable
+                IN-PROGRAM for the first time. audit F16 / orthogonality
+                finding 6: the registry's lossless capability existed only
+                behind the CLI's `--lossless`, which is a registry capability
+                trapped in one consumer — the inversion of codec.md §6.
+  xml-020..023  parse-with-opts — whitespace and entity policy (RULED: TF-3)
+  xml-030..032  the key set is CLOSED. An unknown option, or an out-of-range
+                value, REFUSES naming what the codec accepts. A silently
+                ignored option is a promise the caller believes and the codec
+                did not keep.
+#]]
+
+ [case id=xml-001-parse level=core
+  [tags xml codec parse]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:parse "<r a=\"1\">t</r>"]
+#]]
+  [out-text [#
+[r a=1 t]
+#]]
+ ]
+
+ [case id=xml-002-emit level=core
+  [tags xml codec emit]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:emit [r a=1 t]]
+#]]
+  [out-text [#
+'<r a="1">t</r>'
+#]]
+ ]
+
+ [case id=xml-010-emit-with-opts-lossless level=core
+  [tags xml codec emit-with-opts lossless issue-1115 issue-1121]
+  [title the lossless `<cx:T>` image is reachable from a CX program, not only from the CLI --lossless flag]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:emit-with-opts [item count::u16=7 [when 2024-01-15T10:00:00Z]] {lossless: true}]
+#]]
+  [out-text [#
+'<item count="7" cx:attr-types="count=u16">\n  <when><cx:datetime>2024-01-15T10:00:00Z</cx:datetime></when>\n</item>'
+#]]
+ ]
+
+ [case id=xml-011-emit-with-opts-empty-is-plain-emit level=core
+  [tags xml codec emit-with-opts issue-1121]
+  [title an EMPTY opts map is exactly the option-less verb — every default is the plain verb (codec.md §3.2 rule 1)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:emit-with-opts [item count::u16=7 [when 2024-01-15T10:00:00Z]] {}]
+#]]
+  [out-text [#
+'<item count="7" cx:attr-types="count=u16">\n  <when>2024-01-15T10:00:00Z</when>\n</item>'
+#]]
+ ]
+
+ [case id=xml-020-parse-with-opts-whitespace-preserve level=core
+  [tags xml codec parse-with-opts whitespace mixed-content issue-1121 issue-1122]
+  [title `whitespace: :preserve` keeps the significant space between two inline elements — audit F6's motivating document]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$cx:serialize [$xml:parse-with-opts "<p><b>x</b> <i>y</i></p>" {whitespace: :preserve}]]
+#]]
+  [out-text [#
+"[p [b x] ' ' [i y]]\n"
+#]]
+ ]
+
+ [case id=xml-021-parse-with-opts-whitespace-default level=core
+  [tags xml codec parse-with-opts whitespace issue-1121]
+  [title the DEFAULT is unchanged — layout whitespace still strips at import (W-6 stands, RULED: TF-4)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$cx:serialize [$xml:parse-with-opts "<p><b>x</b> <i>y</i></p>" {}]]
+#]]
+  [out-text [#
+'[p\n  [b x]\n  [i y]\n]\n'
+#]]
+ ]
+
+ [case id=xml-022-parse-with-opts-entities-preserve level=core
+  [tags xml codec parse-with-opts entities issue-1121]
+  [title the DEFAULT entity policy is non-expansion — a custom reference stays a node (limits.md §3, the billion-laughs immunity)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:parse-with-opts "<r>a&custom;b</r>" {}]
+#]]
+  [out-text [#
+[r 'a' &custom; 'b']
+#]]
+ ]
+
+ [case id=xml-023-parse-with-opts-entities-refuse level=core
+  [tags xml codec parse-with-opts entities refusal issue-1121]
+  [title `entities: :refuse` gives element text the ATTRIBUTE lane's answer — an undeclared reference is ill-formed]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:parse-with-opts "<r>a&custom;b</r>" {entities: :refuse}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=xml-030-opts-key-set-is-closed level=core
+  [tags xml codec parse-with-opts refusal issue-1121]
+  [title an option this codec does not define REFUSES, naming what it does accept — never a silent no-op]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:parse-with-opts "<r/>" {lossless: true}]
+#]]
+  [out-err [#
+does not accept the option `lossless`
+#]]
+ ]
+
+ [case id=xml-031-opts-value-is-checked level=core
+  [tags xml codec parse-with-opts refusal issue-1121]
+  [title an out-of-range option VALUE refuses too — the vocabulary is closed in both directions]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:parse-with-opts "<r/>" {whitespace: :sometimes}]
+#]]
+  [out-err [#
+takes :default or :preserve
+#]]
+ ]
+
+ [; #1104: the XML 1.0 §3.1 duplicate-attribute refusal reaches the
+    IN-PROGRAM lane identically. Both entry points are pinned because they
+    are different functions (`parse_xml_cx` and `parse_xml_cx_opts`): a fix
+    that landed on only one would leave the opts lane tolerant, and the opts
+    lane is the one a caller reaches for when it wants a POLICY — exactly
+    where "surely there is a flag for this" would otherwise take root.
+    There is no such flag: a duplicate attribute is MALFORMED (#1100), not
+    an unsupported feature, so no option turns it on. ]
+
+ [case id=xml-040-duplicate-attribute-refused level=core
+  [tags xml codec parse refusal well-formedness issue-1104]
+  [title `[$xml:parse]` refuses a repeated attribute name with the reader's one refusal shape]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:parse "<r a=\"1\" a=\"2\"/>"]
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: XML — 1:10: duplicate attribute `a` on <r> (XML 1.0 §3.1 WFC: Unique Att Spec — an attribute name may appear at most once per tag)
+#]]
+ ]
+
+ [case id=xml-041-duplicate-attribute-refused-under-opts level=core
+  [tags xml codec parse-with-opts refusal well-formedness issue-1104]
+  [title the opts lane refuses identically — no policy admits ill-formed input]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:parse-with-opts "<r a=\"1\" a=\"2\"/>" {whitespace: :preserve}]
+#]]
+  [out-err [#
+cx-err:CXER0100 PARSE_ERROR: XML — 1:10: duplicate attribute `a` on <r> (XML 1.0 §3.1 WFC: Unique Att Spec — an attribute name may appear at most once per tag)
+#]]
+ ]
+
+ # xml-040..043 — a string scalar's text is CHARACTER DATA (cx-core-code#40;
+ # conversions.md "Text and scalar content"): escaped in element content as a
+ # TextNode's is, so the emitted XML reads back to the document it came from.
+
+ [case id=xml-040-emit-escapes-a-string-scalar level=core
+  [tags xml codec emit escape issue-40]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:emit [r 'a < b & c > d']]
+#]]
+  [out-text [#
+'<r>a &lt; b &amp; c &gt; d</r>'
+#]]
+ ]
+
+ [case id=xml-041-emit-markup-in-a-string-stays-text level=core
+  [tags xml codec emit escape security issue-40]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[$xml:emit [r 'x <script>alert(1)</script> & y']]
+#]]
+  [out-text [#
+'<r>x &lt;script&gt;alert(1)&lt;/script&gt; &amp; y</r>'
+#]]
+ ]
+
+ [case id=xml-042-emit-then-parse-is-the-same-document level=core
+  [tags xml codec emit parse round-trip issue-40]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+[?let [= $x [$xml:emit [r k='q "x" & <y>' 'x <b>c</b> & y']]] ($x, [$xml:parse $x], [= [$xml:emit [$xml:parse $x]] $x])]
+#]]
+  [out-text [#
+('<r k="q &quot;x&quot; &amp; &lt;y>">x &lt;b&gt;c&lt;/b&gt; &amp; y</r>', [r k='q "x" & <y>' 'x <b>c</b> & y'], true)
+#]]
+ ]
+
+ [case id=xml-043-emit-escapes-strings-in-mixed-content-and-carriers level=core
+  [tags xml codec emit escape issue-40]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/xml']
+([$xml:emit [p 'a < b' [i x] ' & c']], [$xml:emit [r ['a<b', 'c&d'] {k: 'e>f'}]])
+#]]
+  [out-text [#
+('<p>a &lt; b<i>x</i> &amp; c</p>', '<r><cx:arr><cx:item>a&lt;b</cx:item><cx:item>c&amp;d</cx:item></cx:arr><cx:map><cx:entry cx:key="k">e&gt;f</cx:entry></cx:map></r>')
+#]]
+ ]
+]

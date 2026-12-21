@@ -1,0 +1,1 @@
+[?fallback body=[?http-client get="https://a.example/x"] recover-with=[?http-client get="https://b.example/y"]]

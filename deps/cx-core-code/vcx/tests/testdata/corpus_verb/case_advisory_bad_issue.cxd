@@ -1,0 +1,17 @@
+[test-suite name=corpus-verb-case-advisory-bad-issue ring=1
+
+ [# issue= is an issue REFERENCE, '<owner>/<repo>#<n>' (RULED: QUAL-1 (b),
+    ADVIS-1): an advisory case carrying a bare number, a URL or a word is
+    refused with exit 2, naming the case and the value — a reference nobody
+    can resolve is not a tracked issue. #]
+
+ [case id=corpus-verb-adv-issue-003-advisory-bare-number level=core gate=advisory issue='1497'
+  [tags corpus-verb advisory-issue]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+]

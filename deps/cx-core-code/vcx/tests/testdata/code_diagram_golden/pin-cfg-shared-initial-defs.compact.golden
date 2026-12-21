@@ -1,0 +1,22 @@
+flowchart TD
+  subgraph sum-a
+    d1_sum_as[/"def sum-a"/]
+    d1_sum_ae([exit])
+    d1_sum_ab1["[+ $x 1]"]
+  d1_sum_as --> d1_sum_ab1
+  d1_sum_ab1 --> d1_sum_ae
+  end
+  subgraph sum-b
+    d2_sum_bs[/"def sum-b"/]
+    d2_sum_be([exit])
+    d2_sum_bb1["[+ $x 2]"]
+  d2_sum_bs --> d2_sum_bb1
+  d2_sum_bb1 --> d2_sum_be
+  end
+  subgraph scale
+    d3_scales[/"def scale"/]
+    d3_scalee([exit])
+    d3_scaleb1["[* $x 3]"]
+  d3_scales --> d3_scaleb1
+  d3_scaleb1 --> d3_scalee
+  end

@@ -1,0 +1,39 @@
+[; reference/connectors/legacy-soap/deploy/sandbox.cx — THE SANDBOX
+   DEPLOYMENT of the legacy-soap package: a `[deployment]` document spelled as
+   connector.md §4.6 spells a binding (RULED: 1466-a, 1430-f).
+
+   Every row is a fact about THIS deployment and none is a fact about the
+   service: the endpoint's origin (the in-tree mock on loopback), the
+   UsernameToken's credential HANDLE, the two budgets of §4.3 and the retry
+   envelope. The feature document is byte-identical under
+   deploy/production.cx (I-2).
+
+   THE WSDL'S TEXT is bound beside `base-url=` as the gateway's `wsdl=`
+   (§3.12.6): the gateway names `mock/service.wsdl`, a file of the package,
+   and the host that boots this deployment reads it and binds its text.
+   mock/soap-host.cx is that host for the scenario.
+
+   A CREDENTIAL VALUE IS IN NO DOCUMENT (I-5). The `sealed` provider `orders`
+   holds the UsernameToken's pair `user:password` under
+   `handle:orders/sandbox/svc` (§3.12.6: one handle for the username and the
+   password), sealed AES-256-GCM under the key CX_SANDBOX_MASTER_KEY names; the
+   `[authz]` row grants the connector module `secrets:resolve` over
+   `handle:orders/sandbox` and nothing else. The password reaches the codec at
+   the digest and nowhere else (SEC-1). ]
+[deployment name=legacy-soap-sandbox
+ [runtime
+  [journal url='mem://legacy-soap-sandbox/acts' stream=acts]
+  [secrets
+   [provider name=orders kind=sealed path='./var/orders-sandbox.sealed' key-from='env:CX_SANDBOX_MASTER_KEY']]
+  [authz tenant=legacy-soap-sandbox
+   [delegation d-orders-sandbox [tenant legacy-soap-sandbox] [from [principal orders-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+  [connectors
+   [connector feature=legacy-soap
+     [gateway name=orders-svc base-url='http://127.0.0.1:8841'
+       [retry max=3 delay=100ms backoff=exponential jitter=full]
+       [budget max=600 per=1m]]
+     [tenant name=tenant-north
+       [credential gateway=orders-svc handle='handle:orders/sandbox/svc']
+       [budget gateway=orders-svc max=120 per=1m]]]]]]

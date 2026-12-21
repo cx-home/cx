@@ -133,8 +133,8 @@
 ]
 
 [directive-doc name='?lib' category="Module — module import" spec="§12.1"
-  [sig """[?lib 'cx-stdlib/MODULE' [as=ALIAS]?]"""]
-  [summary """Module import: bind a module (bundled or local) so its public functions are callable as `[$module:fn …]`."""]
+  [sig """[?lib 'cx-stdlib/MODULE' | 'cx-platform/MODULE' | './FILE.cx' | 'https://HOST/FILE.cx' | 'OWNER/NAME' | 'pkg:NAME@VERSION' | 'pkg:NAME@VERSION#HASH'  [as=ALIAS]? [only NAME…]?]"""]
+  [summary """Module import: bind a module so its public functions are callable as `[$module:fn …]`. The quoted name picks where it comes from: `cx-stdlib/…` and `cx-platform/…` come with cx; a path that starts `./`, `../` or `/` is a file, relative to the file that writes the `[?lib]` (needs the read permission); `https://…` is a `.cx` file at that address, loaded only when `cx.lock` pins its hash (needs the net permission until it is cached; `http://` is refused); any other name, such as `acme/shapes`, is one a `cx.lock` row maps to an https address, loaded the same way; `pkg:NAME@VERSION` is a signed package in the registry `CX_REGISTRY` names, `#HASH` holds it to one exact package (platform build; needs `as=`). `as=ALIAS` sets the bound name, which is otherwise the last part of the path. `[only a b]` also makes the listed functions callable without the prefix, and `[only [a as=b]]` renames one."""]
   [example [code """[?lib 'cx-stdlib/math']
 [$math:abs -3]"""] [expect """3"""]]
 ]

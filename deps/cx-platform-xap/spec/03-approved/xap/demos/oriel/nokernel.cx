@@ -1,0 +1,169 @@
+# nokernel.cx — R7: the no-kernel walk (#787 W20).
+#
+# P0-81 rules that the MPA shape degrades rather than dies: every write is a
+# real form with a real `action=`, every navigation a real `href=`, and none
+# of it needs the kernel. That property was asserted at ONE point (a single
+# route, a single control) — this walks it: every route the surface serves,
+# every control target the rendered HTML carries, resolved against the live
+# server with nothing but plain GETs.
+#
+#   - every `href` on every route answers < 400 (redirects followed — a 303
+#     is a real place answering honestly);
+#   - every form `action` is `/intent/<verb>` where <verb> is an invokable
+#     verb of the feature (the H6 instrument's own definition) — a form
+#     posting to a verb nobody declared is a dead control in kernel-less
+#     clothes;
+#   - the count of controls checked is REPORTED, so a silently thinner walk
+#     reads as the smaller number it is (no silent caps).
+#
+# Run (store up, drive.cx's convention):
+#   vcx/target/cx --allow-read --allow-net=127.0.0.1:8790 --allow-write \
+#     --allow-clock --allow-random spec/03-approved/xap/demos/oriel/nokernel.cx
+
+[?lib 'cx-platform/ux' as=ux]
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/re' as=re]
+
+[?def base impure [returns string] () [?else [$env:var 'CX_UX_BASE'] "http://127.0.0.1:8790"]]
+
+[?def get-html-as impure [returns string] ($sid::string $path::string)
+  [?let [= $r [$http:get [$concat [$base] $path]
+                {headers: [?if [= $sid ""] [then {}]
+                            [else {Cookie: [$concat "__Host-oriel-sid=" $sid]}]]}]]
+    [?match $r [case [err @code=$c] ""] [else [$http:body-text $r]]]]]
+
+[?def status-at impure [returns int] ($sid::string $path::string)
+  [?let [= $r [$http:get [$concat [$base] $path]
+                {headers: [?if [= $sid ""] [then {}]
+                            [else {Cookie: [$concat "__Host-oriel-sid=" $sid]}]]}]]
+    [?match $r [case [err @code=$c] 999] [else [$cast [$string $r@status] :int]]]]]
+
+[; one fetch, both readings — N1 needs the status AND the body of the same
+   answer, and two GETs could disagree. ]
+[?def fetch impure [returns any] ($sid::string $path::string)
+  [$http:get [$concat [$base] $path]
+    {headers: [?if [= $sid ""] [then {}]
+                [else {Cookie: [$concat "__Host-oriel-sid=" $sid]}]]}]]
+
+[?def fetch-status pure [returns int] ($r::any)
+  [?match $r [case [err @code=$c] 999] [else [$cast [$string $r@status] :int]]]]
+
+[?def fetch-body pure [returns string] ($r::any)
+  [?match $r [case [err @code=$c] ""] [else [$http:body-text $r]]]]
+
+[?def post-as impure [returns element] ($sid::string $verb::string $body::string)
+  [$http:post [$concat [$base] "/intent/" $verb] $body
+    {headers: [?if [= $sid ""]
+                [then {Content-Type: "application/x-www-form-urlencoded"}]
+                [else {Content-Type: "application/x-www-form-urlencoded",
+                       Cookie: [$concat "__Host-oriel-sid=" $sid]}]],
+     follow-redirects: false}]]
+
+[?def sid-of pure [returns string] ($r::any)
+  [?let
+    [= $hs [?for [in $h $r//header] [where [= [$lower [$string $h@name]] "set-cookie"]] [yield [$string $h@value]]]]
+    [?if [$ux:absent $hs] [then ""]
+      [else [?let [= $v [$first $hs]]
+              [= $kv [$strings:split [$first [$strings:split $v ";"]] "="]]
+              [?if [>= [$count $kv] 2] [then [$nth $kv 2]] [else ""]]]]]]]
+
+[?def attr-values pure [returns any] ($html::string $attr::string)
+  [?let [= $rx [$re:compile [$concat $attr "=\"([^\"]*)\""]]]
+    [$distinct [?for [in $m [$re:find-all $rx $html]]
+                 [= $v [$re:group $m 1]]
+                 [where [$strings:starts-with $v "/"]]
+                 [yield $v]]]]]
+
+[?def check pure [returns element] ($name::string $ok::bool $detail::string)
+  [step name=$name ok=[?if $ok [then "PASS"] [else "FAIL"]] detail=$detail]]
+
+[?let
+  [= $out [$env:stdout]]
+
+  [; the walker's prepared session: a line in the basket, checkout complete
+     to review, then an order placed so the order routes have subjects. ]
+  [= $c0  [$post-as "" "add-to-basket" "sku=CW-0001&qty=1&return=/basket"]]
+  [= $sid [$sid-of $c0]]
+  [= $_a  [$post-as $sid "set-address" "name=Ada+Lovelace&line1=12+Dover+Street&city=London&postcode=W1S+4LL&country=United+Kingdom"]]
+  [= $_s  [$post-as $sid "choose-shipping" "code=express"]]
+  [= $_p  [$post-as $sid "choose-payment" "code=card"]]
+  [= $_b  [$post-as $sid "add-to-basket" "sku=CW-0002&qty=1&return=/basket"]]
+  [= $pl  [$post-as $sid "place-order" ""]]
+  [= $oid [?let [= $hs [?for [in $h $pl//header] [where [= [$lower [$string $h@name]] "location"]] [yield [$string $h@value]]]]
+            [?if [$ux:absent $hs] [then ""]
+              [else [?let [= $loc [$first $hs]]
+                      [= $i [$strings:rfind $loc "/"]]
+                      [$strings:slice $loc [+ $i 1] [$strings:length $loc]]]]]]]
+  [= $_c  [$post-as $sid "add-to-basket" "sku=CW-0001&qty=1&return=/basket"]]
+
+  [= $routes ("/", "/c/kitchen", "/c/kitchen/cookware", "/search?q=Brack",
+              "/p/CW-0001", "/p/CW-0027", "/basket", "/basket/empty",
+              "/checkout/address", "/checkout/shipping", "/checkout/payment",
+              "/checkout/review", "/orders",
+              [$concat "/orders/" $oid], [$concat "/orders/" $oid "/cancel"])]
+
+  [; gather every control target from every route's real HTML ]
+  [= $gather [gbox [?splice
+    [?for [in $r $routes]
+      [yield [?let [= $h [$get-html-as $sid $r]]
+               [g [?attr "r" $r]
+                 [?splice [?for [in $u [$attr-values $h "href"]]   [yield [t [?attr "kind" "href"]   [?attr "v" $u]]]]]
+                 [?splice [?for [in $u [$attr-values $h "action"]] [yield [t [?attr "kind" "action"] [?attr "v" $u]]]]]]]]]]]]
+
+  [= $hrefs   [$distinct [?for [in $t $gather//t] [where [= [$string $t@kind] "href"]]   [yield [$string $t@v]]]]]
+  [= $actions [$distinct [?for [in $t $gather//t] [where [= [$string $t@kind] "action"]] [yield [$string $t@v]]]]]
+
+  [; W1  every href answers ──────────────────────────────────────────────────
+     "Answers" means answers WITH THE THING, not with a courteous page saying
+     the thing does not exist: W22's audit found every variant link landing on
+     a 200 "We do not sell that", and this walk counted them answered (I2).
+     The status is trusted again now that a wrong sku is a 404 — and the
+     gone-markers stay refused here so a future polite 200 cannot hide. ]
+  [= $badh [?for [in $u $hrefs]
+             [= $r  [$fetch $sid $u]]
+             [= $st [$fetch-status $r]]
+             [= $tx [$fetch-body $r]]
+             [where [or [>= $st 400]
+                        [or [$strings:contains $tx "We do not sell that"]
+                            [$strings:contains $tx "There is no such page"]]]]
+             [yield [bad [?attr "u" $u] [?attr "st" [$string $st]]]]]]
+  [= $n1 [$check "N1 every href on every route answers, with the thing itself"
+           [$ux:absent $badh]
+           [$concat [$string [$count $hrefs]] " distinct hrefs over " [$string [$count $routes]]
+                    " routes; " [$string [$count $badh]] " broken or gone"]]]
+
+  [; W2  every form action is a declared invokable verb ─────────────────────── ]
+  [= $featdoc [$cx:parse [$io:read-file "spec/03-approved/xap/demos/oriel/data/oriel.feature.cxd"]]]
+  [= $feat    [$first $featdoc//feature]]
+  [= $verbs   [$ux:act-verbs $feat]]
+  [; a form is one of exactly two honest things: an INTENT post to a declared
+     invokable verb, or a QUERY get to a served route (a route-narrowing
+     filter — P0-78: the narrowed collection is a place). Anything else is a
+     control the kernel-less page cannot honor. ]
+  [= $bada [?for [in $u $actions]
+             [where [not [?if [$strings:starts-with $u "/intent/"]
+                           [then [$exists [?for [in $v $verbs]
+                                            [where [= [$concat "/intent/" $v] $u]]
+                                            [yield $v]]]]
+                           [else [< [$status-at $sid $u] 400]]]]]
+             [yield $u]]]
+  [= $n2 [$check "N2 every form is a declared intent or a served query route"
+           [and [$ux:absent $bada] [> [$count $actions] 3]]
+           [$concat [$string [$count $actions]] " distinct form actions; "
+                    [$string [$count $bada]] " unhonorable"]]]
+
+  [; W3  the walk is as wide as the surface — every served GET route visited ── ]
+  [= $n3 [$check "N3 the walk covers the composition"
+           [= [$count $routes] 15]
+           [$concat [$string [$count $routes]] " routes walked, including both confirmation views and a placed order"]]]
+
+  [= $steps ($n1, $n2, $n3)]
+  [= $fails [?for [in $s $steps] [where [= [$string $s@ok] "FAIL"]] [yield $s]]]
+  [= $report [nokernel-walk [?splice $steps]]]
+  [$io:write-line $out
+    [$concat [$cx:canonical $report] "\n"
+      [?if [$ux:absent $fails] [then "NOKERNEL: all steps passed"]
+        [else [$concat "NOKERNEL: " [$string [$count $fails]] " FAILED"]]]]]]

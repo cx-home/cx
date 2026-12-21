@@ -1,0 +1,9 @@
+{
+  "name": "cx push kit",
+  "short_name": "cx push",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#ffffff",
+  "theme_color": "#222222"
+}

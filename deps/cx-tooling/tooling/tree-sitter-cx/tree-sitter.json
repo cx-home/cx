@@ -1,0 +1,20 @@
+{
+  "grammars": [
+    {
+      "name": "cx",
+      "scope": "source.cx",
+      "file-types": [
+        "cx",
+        "cxd",
+        "cxs"
+      ],
+      "highlights": "queries/cx/highlights.scm",
+      "injections": "queries/cx/injections.scm"
+    }
+  ],
+  "metadata": {
+    "version": "0.1.0",
+    "description": "Tree-sitter grammar for the CX markup language",
+    "license": "MIT"
+  }
+}

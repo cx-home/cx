@@ -1,0 +1,481 @@
+# tooling/operator_kind.cx — one kind scenario of the cx store operator
+# (cx-private#2036 row O3, slice S7 piece 6; the design note
+# issuecomment-6952659281). Run on a host whose kubectl talks to a kind
+# cluster where the Helm chart (tooling/cxstore/chart) is installed as release
+# OK_RELEASE in namespace OK_NS with operator.enabled=true; the box-1 queue file
+# queue-a36-w3-an-kind.cx builds the image, the cluster and the release.
+#
+#   OK_SCENARIO=node-loss|upgrade|scale-up|scale-down|cert-rotation \
+#   OK_RELEASE=cxs OK_NS=cxs-kind OK_IMAGE=cxstore OK_NEW_VERSION=2 OK_OUT=DIR \
+#   cx --allow-all tooling/operator_kind.cx
+#     -> DIR/<scenario>.run.cx   the [kind-run …] (tooling/operator_kind_verdict.cx's input)
+#     -> stdout: the [kind-verdict …] line
+#
+# A writer pod appends to group g through the cluster's service names for the
+# whole scenario; the scenario acts through the API (or, for a node loss,
+# stops the kind node the pod runs on); the run waits for the operator to
+# converge (the spec's node count, every pod Ready on the spec's version, no
+# operator action for three intervals), stops the writer, reads the group's
+# final values through pod 0, and each pod's own chain (read-only, verified).
+#
+# Under the chart's TLS (tls.enabled: the <release>-tls Secret exists) every
+# store dial is cx-store:// / xsps:// against the Secret's ca.crt
+# (CX_STORE_TLS_CA): the writer pod mounts the Secret, a program run in a store
+# pod exports it. cert-rotation (cx-private#2036 S7 piece 7) moves tls.rotation
+# with `helm upgrade --reuse-values` (OK_CHART, default
+# <OK_STORE>/tooling/cxstore/chart): the chart issues a new certificate under
+# the same CA and names its fingerprint as the CxStoreCluster's certSerial; the
+# operator reloads each node until it serves it. The run carries certSerial
+# before and after and each member's fingerprint as pod 0's placement journal
+# records it.
+
+[?lib 'cx-stdlib/process' as=p]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/cx'      as=cx]
+
+[?def ev scope=private impure ($k::string $d::string) [$env:var-or-default $k $d]]
+[?def run scope=private impure ($argv) [$p:run [?to-sequence [?for [in $a $argv] [yield [$string $a]]]] cwd="/" capture=:both]]
+[?def out scope=private impure ($argv) [$str:trim [$string [$run $argv]@stdout]]]
+[?def nap scope=private impure ($s::int) [$run ("sleep", [$string $s])]]
+[?def say scope=private impure ($m::string) [$io:write-line [$env:stderr] [?str "operator_kind: {$m}"]]]
+[?def kc scope=private impure ($ns::string $args) [$out [?concat ("kubectl", "-n", $ns) $args]]]
+
+# a principal minted in the pod (the daemons serve auth OPEN: any DID appends)
+[?def mint-sh scope=private pure ()
+  "cx store-mint-principal --id kindw --seed-file /tmp/kw.seed --for identity --force >/tmp/kw.id 2>&1; export CX_W_SEED=$(cat /tmp/kw.seed); export CX_W_DID=$(grep -o 'did:key:z[1-9A-HJ-NP-Za-km-z]*' /tmp/kw.id | head -1);"]
+
+# the writer pod: the release's image, the writer program from a ConfigMap
+[?def writer-yaml scope=private pure ($image::string $rel::string $tls::bool)
+  [$str:join [?concat (
+    "apiVersion: v1",
+    "kind: Pod",
+    "metadata:",
+    "  name: okw",
+    "spec:",
+    "  restartPolicy: Never",
+    "  containers:",
+    "    - name: okw",
+    [?str "      image: {$image}"],
+    "      command: [\"sh\", \"-c\"]",
+    "      args:",
+    "        - |",
+    [?str "          {[$mint-sh]} cx --allow-all /w/writer.cx >/tmp/w.log 2>/tmp/w.err; sleep 86400"])
+    [?if $tls [then ("      env:", "        - name: CX_STORE_TLS_CA", "          value: /etc/cxstore/tls/ca.crt")] [else ()]]
+    ("      volumeMounts:",
+    "        - name: w",
+    "          mountPath: /w")
+    [?if $tls [then ("        - name: tls", "          mountPath: /etc/cxstore/tls", "          readOnly: true")] [else ()]]
+    ("  volumes:",
+    "    - name: w",
+    "      configMap:",
+    "        name: okw")
+    [?if $tls [then ("    - name: tls", "      secret:", [?str "        secretName: {$rel}-tls"])] [else ()]]] "\n"]]
+
+# the journal open of group g through the service names (a cx line; braces kept
+# out of ?str); `urls` are host:port, each named xsps:// under TLS
+[?def open-line scope=private pure ($urls::string $tls::bool)
+  [?let [= $vs [$str:join [?for [in $u [$str:split $urls " "]] [yield [?if $tls [then [$concat "xsps://" $u]] [else $u]]]] " "]]
+    [$concat "[?let [= $j [$journal:open \"" [?if $tls [then "cx-store://"] [else "cx-store+xsp://"]] [$nth [$str:split $urls " "] 1] "/m\" \"t\" {group: \"g\" group-voters: \""
+             $vs "\" xsp-did: [$env:var \"CX_W_DID\"] xsp-seed-env: \"CX_W_SEED\"}]]"]]]
+
+# the writer program: w1, w2, … each "val t0 t1 seq" (instants in ns; seq -1 when
+# refused) into /tmp/w.log in its pod, until /tmp/okw.stop appears; then "end N".
+# The history is read back from that file whole (cx-platform-store#86: `kubectl
+# logs` returns only the kubelet's current 10 MiB file, so the 11-21 upgrade
+# judged the last 10449 of 799333 appends, none of them across a restart). A
+# ?loop, so the writer holds no list of its appends.
+[?def writer-cx scope=private pure ($urls::string $tls::bool)
+  [$str:join (
+    "[?lib 'cx-platform/journal']",
+    "[?lib 'cx-stdlib/io']",
+    "[?lib 'cx-stdlib/env']",
+    "[?lib 'cx-stdlib/time' as=time]",
+    [$open-line $urls $tls],
+    "  [?let [= $n [?loop [= $i 1]",
+    "          [?if [$io:exists \"/tmp/okw.stop\"] [then [break [- $i 1]]]",
+    "            [else [?let [= $t0 [$string [$time:instant-now]]]",
+    "                        [= $r [$journal:append $j [like i=[$concat \"w\" [$string $i]]] {actor: \"kind\" authority: \"kind\"}]]",
+    "                        [= $t1 [$string [$time:instant-now]]]",
+    "                    [?let [= $w [?match $r",
+    "                                  [case [err $e] [$io:write-line [$env:stdout] [$concat \"w\" [$string $i] \" \" $t0 \" \" $t1 \" -1\"]]]",
+    "                                  [else [$io:write-line [$env:stdout] [$concat \"w\" [$string $i] \" \" $t0 \" \" $t1 \" \" [$string $r@seq]]]]]]",
+    "                      [continue [+ $i 1]]]]]]]]",
+    "    [$io:write-line [$env:stdout] [$concat \"end \" [$string $n]]]]]"
+  ) "\n"]]
+
+# a pod's own chain, read-only from its volume, a page of 5000 at a time (the
+# 11-21 reader held the whole stream, ~800k entries, in a VM out of memory and
+# printed nothing): "seq val" lines, then "valid=B", then "end B". A page whose
+# verify or slice errs ends the read with that error (cx exits 1).
+[?def chain-cx scope=private pure ()
+  [$str:join (
+    "[?lib 'cx-platform/journal']",
+    "[?lib 'cx-stdlib/io']",
+    "[?lib 'cx-stdlib/env']",
+    "[?let [= $j [$journal:open \"file:///var/lib/cxstore/store\" \"t\" {create: \"false\" read-only: \"true\"}]]",
+    "      [= $h [$journal:head $j]]",
+    "      [= $top [?if [= [$string $h@seq] \"\"] [then 0] [else $h@seq]]]",
+    "      [= $v [?loop [= $from 1]",
+    "              [?if [> $from $top] [then [break true]]",
+    "                [else [?let [= $to [?if [> [+ $from 4999] $top] [then $top] [else [+ $from 4999]]]]",
+    "                            [= $ok [$journal:verify-slice $j $from $to]]",
+    "                            [= $es [$journal:slice $j $from $to]]",
+    "                        [?match $ok [case [err $x] [break $ok]]",
+    "                          [else [?match $es [case [err $y] [break $es]]",
+    "                            [else [?let [= $w [?for [in $e $es] [where [= [$name $e] \"entry\"]] [yield [$io:write-line [$env:stdout] [$concat [$string $e@seq] \" \" [$string $e/event/like/@i]]]]]]",
+    "                              [?if [= [$string $ok@valid] \"true\"] [then [continue [+ $to 1]]] [else [break false]]]]]]]]]]]]]",
+    "      [= $w1 [$io:write-line [$env:stdout] [$concat \"valid=\" [$string $v]]]]",
+    "  [$io:write-line [$env:stdout] [$concat \"end \" [$string $v]]]]"
+  ) "\n"]]
+
+# a pod's own chain tip, read-only from its volume: "tip SEQ HASH" (the
+# journal's head; "tip 0 -" for an empty journal), then "end tip". One head
+# read, no entry: what the voters settle on before their chains are read
+[?def tip-cx scope=private pure ()
+  [$str:join (
+    "[?lib 'cx-platform/journal']",
+    "[?lib 'cx-stdlib/io']",
+    "[?lib 'cx-stdlib/env']",
+    "[?let [= $j [$journal:open \"file:///var/lib/cxstore/store\" \"t\" {create: \"false\" read-only: \"true\"}]]",
+    "      [= $h [$journal:head $j]]",
+    "      [= $w [$io:write-line [$env:stdout] [$concat \"tip \" [?if [= [$string $h@seq] \"\"] [then \"0 -\"] [else [$concat [$string $h@seq] \" \" [$string $h@hash]]]]]]]",
+    "  [$io:write-line [$env:stdout] \"end tip\"]]"
+  ) "\n"]]
+
+# the group's values through the cluster (pod 0's view of group g), seq 1 to
+# `top` (the highest acknowledged seq) a page of 5000 at a time: "seq val"
+# lines, then "end N"
+[?def final-cx scope=private pure ($urls::string $tls::bool $top::int)
+  [$str:join (
+    "[?lib 'cx-platform/journal']",
+    "[?lib 'cx-stdlib/io']",
+    "[?lib 'cx-stdlib/env']",
+    [$open-line $urls $tls],
+    [?str "  [?let [= $top {$top}]"],
+    "        [= $n [?loop [= $from 1]",
+    "                [?if [> $from $top] [then [break $top]]",
+    "                  [else [?let [= $to [?if [> [+ $from 4999] $top] [then $top] [else [+ $from 4999]]]]",
+    "                              [= $es [$journal:slice $j $from $to]]",
+    "                          [?match $es [case [err $y] [break $es]]",
+    "                            [else [?let [= $w [?for [in $e $es] [where [= [$name $e] \"entry\"]] [yield [$io:write-line [$env:stdout] [$concat [$string $e@seq] \" \" [$string $e/event/like/@i]]]]]]",
+    "                              [continue [+ $to 1]]]]]]]]]]",
+    "    [$io:write-line [$env:stdout] [$concat \"end \" [$string $n]]]]]"
+  ) "\n"]]
+
+# run a cx program inside a pod (the image carries cx): written over stdin to /tmp
+# the placement journal in pod 0's volume: "op id cert" per [node] entry
+[?def place-cx scope=private pure ()
+  [$str:join (
+    "[?lib 'cx-platform/journal']",
+    "[?lib 'cx-stdlib/io']",
+    "[?lib 'cx-stdlib/env']",
+    "[?let [= $j [$journal:open \"file:///var/lib/cxstore/store\" \"system\" {create: \"false\" read-only: \"true\"}]]",
+    "  [?for [in $e [$journal:since $j 1 \"cx:placement\"]] [where [= [$name $e] \"entry\"]] [yield [$io:write-line [$env:stdout] [$concat \"node \" [$string $e/event/node/@op] \" \" [$string $e/event/node/@id] \" \" [$string $e/event/node/@cert]]]]]]"
+  ) "\n"]]
+
+# each member's fingerprint from "node op id cert" lines: the last entry of each
+# id, unless that id left
+[?def member-certs scope=private pure ($lines)
+  [?let [= $ns [?for [in $l $lines] [= $f [$str:split [$str:trim $l] " "]] [where [and [= [$count $f] 4] [= [$nth $f 1] "node"]]] [yield $f]]]
+        [= $ids [$distinct [?for [in $f $ns] [yield [$nth $f 3]]]]]
+    [?for [in $id $ids]
+          [= $mine [?for [in $f $ns] [where [= [$nth $f 3] $id]] [yield $f]]]
+          [= $last [$nth $mine [$count $mine]]]
+          [where [not [= [$nth $last 2] "leave"]]]
+          [yield [$nth $last 4]]]]]
+
+[?def pod-cx scope=private impure ($ns::string $pod::string $prog::string $extra::string)
+  [?let [= $f [?str "{[$ev 'OK_OUT' '/tmp']}/prog-{$pod}.cx"]]
+        [= $w [$io:write-file $f $prog]]
+        [= $cp [$run ("kubectl", "-n", $ns, "cp", $f, [?str "{$pod}:/tmp/prog.cx"], "-c", "cx-store")]]
+    [$string [$run ("kubectl", "-n", $ns, "exec", $pod, "-c", "cx-store", "--", "sh", "-c", [?str "{$extra} cx --allow-all /tmp/prog.cx"])]@stdout]]]
+
+# `ls` (an array of lines) without a last line "null": cx prints the value a
+# program ends on, with no line break, after the program's own last line
+[?def drop-null scope=private pure ($ls)
+  [?if [and [> [$count $ls] 0] [= [$nth $ls [$count $ls]] "null"]]
+    [then [?if [= [$count $ls] 1] [then [?to-array ()]] [else [?to-array [?for [in $i [$range 1 [- [$count $ls] 1]]] [yield [$nth $ls $i]]]]]]]
+    [else $ls]]]
+
+# the last `n` non-blank lines of `s`, joined with " | "
+[?def tail-of scope=private pure ($s::string $n::int)
+  [?let [= $ls [?to-array [?for [in $l [$str:split-lines $s]] [where [not [= [$str:trim $l] ""]]] [yield [$str:trim $l]]]]]
+        [= $k [$count $ls]]
+    [$str:join [?for [in $i [$range [?if [> $k $n] [then [+ [- $k $n] 1]] [else 1]] $k]] [yield [$nth $ls $i]]] " | "]]]
+
+# a reader run in a pod: (finished, its non-blank stdout lines, why it did not
+# finish). It finished only when cx exited 0 and its last line is its "end …"
+# marker carrying no error value; otherwise the why names the exit code and the
+# tail of stderr (an OOM kill is "exit 137: no output"). The 11-21 driver kept
+# stdout alone, so a reader killed in a VM out of memory read as an empty chain.
+[?def pod-read scope=private impure ($ns::string $pod::string $prog::string $extra::string)
+  [?let [= $f [?str "{[$ev 'OK_OUT' '/tmp']}/prog-{$pod}.cx"]]
+        [= $w [$io:write-file $f $prog]]
+        [= $cp [$run ("kubectl", "-n", $ns, "cp", $f, [?str "{$pod}:/tmp/prog.cx"], "-c", "cx-store")]]
+        [= $r [$run ("kubectl", "-n", $ns, "exec", $pod, "-c", "cx-store", "--", "sh", "-c", [?str "{$extra} cx --allow-all /tmp/prog.cx"])]]
+        [; cx prints the program's value last ("null", with no line break): not a line of the reader's ]
+        [= $all [?to-array [?for [in $l [$str:split-lines [$string $r@stdout]]] [where [not [= [$str:trim $l] ""]]] [yield [$str:trim $l]]]]]
+        [= $lines [$drop-null $all]]
+        [= $last [?if [$empty $lines] [then ""] [else [$nth $lines [$count $lines]]]]]
+        [= $ok [and [= $r@exit-code 0] [and [$str:starts-with $last "end "] [not [$str:contains $last "[err"]]]]]
+        [= $why [?if $ok [then ""]
+                  [else [?let [= $et [$tail-of [$string $r@stderr] 2]]
+                              [= $ct [?if [= $cp@exit-code 0] [then ""] [else [?str "copy failed ({[$tail-of [$string $cp@stderr] 1]}); "]]]]
+                          [$str:slice [?str "{$ct}exit {$r@exit-code}: {[?if [= $et ''] [then [?if [= $last ''] [then 'no output'] [else $last]]] [else $et]]}"] 1 400]]]]]
+    ($ok, $lines, $why)]]
+
+[?def urls-of scope=private pure ($rel::string $ns::string $n::int)
+  [$str:join [?for [in $i [$range 0 [- $n 1]]] [yield [?str "{$rel}-{$i}.{$rel}-hl.{$ns}.svc.cluster.local:7443"]]] " "]]
+
+# the pods Ready, and the version tags they run, as "name image" lines: a pod
+# whose Ready condition is True and that is not being deleted. A pod on a lost
+# kind node keeps its container status ready=true (the dead kubelet's last
+# word; the node controller sets only the pod's Ready condition False), so the
+# chain read dialled the lost node's kubelet (cx-private#2036 kind5l node-loss:
+# 'voter cxs-1 of group g: its chain was not read: copy failed (dial tcp
+# 172.18.0.3:10250: no route to host)'); the survivors are the voters compared
+[?def ready-pods scope=private impure ($ns::string $rel::string)
+  [?to-array [?for [in $l [$str:split-lines [$kc $ns ("get", "pods", "-l", [?str "app.kubernetes.io/instance={$rel},app.kubernetes.io/name=cxstore"], "-o",
+                                                     "jsonpath={range .items[*]}{.metadata.name} {.spec.containers[0].image} {.status.conditions[?(@.type==\"Ready\")].status} {.metadata.deletionTimestamp}{\"\\n\"}{end}")]]]
+                   [= $f [$str:split [$str:trim $l] " "]]
+                   [where [and [= [$count $f] 3] [= [$nth $f 3] "True"]]]
+                   [yield [?str "{[$nth $f 1]} {[$nth $f 2]}"]]]]]
+
+[?def tag-of scope=private pure ($image::string) [?let [= $ps [$str:split $image ":"]] [$nth $ps [$count $ps]]]]
+
+# converged: the spec's count Ready on the spec's version, and the operator quiet for three intervals
+[?def converged scope=private impure ($ns::string $rel::string $nodes::int $version::string)
+  [?let [= $rp [?for [in $l [$ready-pods $ns $rel]] [where [not [= [$str:trim $l] ""]]] [yield $l]]]
+        [= $on [?for [in $l $rp] [where [= [$tag-of [$nth [$str:split $l " "] 2]] $version]] [yield $l]]]
+        [= $log [$kc $ns ("logs", [?str "deploy/{$rel}-operator"], "--since=30s")]]
+        [= $acts [?for [in $l [$str:split-lines $log]] [where [and [$str:contains $l "cx store-operator: "] [not [$str:contains $l " every "]]]] [yield $l]]]
+    [and [= [$count $rp] $nodes] [= [$count $on] $nodes] [= [$count $acts] 0]]]]
+
+# the seconds on the clock: every wait below is bounded by the time that has
+# passed, not by its naps alone — a read inside the loop takes time too
+# (cx-private#2036 ks 1127T2327: settled-voters' 300 s took ~2 h of chain reads)
+[?def secs-now scope=private impure () [$str:to-int [$out ("date", "+%s")]]]
+
+[?def wait-converged scope=private impure ($ns::string $rel::string $nodes::int $version::string $secs::int)
+  [?let [= $t0 [$secs-now]]
+    [?loop [= $i 0]
+      [?if [$converged $ns $rel $nodes $version] [then [break true]]
+        [else [?if [>= [- [$secs-now] $t0] $secs] [then [break false]] [else [?let [= $z [$nap 10]] [continue [+ $i 1]]]]]]]]]]
+
+# node-loss: the stopped kind node's pod read not Ready (fewer than `nodes`
+# Ready pods), or `secs` pass. Right after 'docker stop' the lost pod still
+# reads Ready (the node controller marks it only after its grace) and the
+# operator is quiet (it waits its graceMs), so wait-converged read converged
+# at once and the verdict came 80 s after the act with 2 nodes for a spec of 3
+# (cx-private#2036 box-1 ks 1126T1229 node-loss on store f380006)
+[?def wait-lost scope=private impure ($ns::string $rel::string $nodes::int $secs::int)
+  [?let [= $t0 [$secs-now]]
+    [?loop [= $i 0]
+      [?let [= $rp [?for [in $l [$ready-pods $ns $rel]] [where [not [= [$str:trim $l] ""]]] [yield $l]]]
+        [?if [< [$count $rp] $nodes] [then [break true]]
+          [else [?if [>= [- [$secs-now] $t0] $secs] [then [break false]] [else [?let [= $z [$nap 5]] [continue [+ $i 1]]]]]]]]]]]
+
+# cert-rotation: every member's placement record names the spec's certSerial
+# (or `secs` pass). The operator reads a new serial at its next round, so right
+# after the helm upgrade the Ready pods and a quiet operator log read converged
+# before any reload began, and the chain and cert reads raced the reloads
+# (cx-private#2036 kind5j: certs=not-rotated, chains=differ, 8 min after the act)
+[?def wait-rotated scope=private impure ($ns::string $rel::string $tlsx::string $secs::int)
+  [?let [= $t0 [$secs-now]]
+    [?loop [= $i 0]
+      [?let [= $want [$kc $ns ("get", "cxstorecluster", $rel, "-o", "jsonpath={.spec.certSerial}")]]
+            [= $cs [$member-certs [$str:split-lines [$pod-cx $ns [?str "{$rel}-0"] [$place-cx] $tlsx]]]]
+            [= $off [?for [in $c $cs] [where [not [= $c $want]]] [yield $c]]]
+        [?if [and [> [$count $cs] 0] [= [$count $off] 0]] [then [break true]]
+          [else [?if [>= [- [$secs-now] $t0] $secs] [then [break false]] [else [?let [= $z [$nap 10]] [continue [+ $i 1]]]]]]]]]]]
+
+# every Ready pod's own chain as [voter …] elements (head = valid:count:last value)
+[?def voters-of scope=private impure ($ns::string $rel::string)
+  [?let [= $rp [?for [in $l [$ready-pods $ns $rel]] [where [not [= [$str:trim $l] ""]]] [yield $l]]]
+    [?to-array [?for [in $l $rp]
+                     [= $pn [$nth [$str:split $l " "] 1]]
+                     [= $vr [$pod-read $ns $pn [$chain-cx] ""]]
+                     [= $ch [$nth $vr 2]]
+                     [= $es [?for [in $c $ch] [where [and [not [$str:starts-with $c "valid="]] [$str:contains $c " w"]]] [yield [$str:trim $c]]]]
+                     [= $valid [?for [in $c $ch] [where [$str:starts-with $c "valid="]] [yield $c]]]
+                     [yield [voter group="g" node=$pn len=[$count $es]
+                                   valid=[?if [$empty $valid] [then "unknown"] [else [$str:trim [$str:replace [$nth $valid 1] "valid=" ""]]]]
+                                   head=[?str "{[?if [$empty $valid] [then 'valid=?'] [else [$nth $valid 1]]]}:{[$count $es]}:{[?if [$empty $es] [then ''] [else [$nth $es [$count $es]]]]}"]
+                                   read=[?if [$nth $vr 1] [then "ok"] [else "failed"]] err=[$nth $vr 3]]]]]]]
+
+# every Ready pod's chain tip as "POD SEQ HASH" ("POD ?" when its head was not read)
+[?def tips-of scope=private impure ($ns::string $rel::string)
+  [?let [= $rp [?for [in $l [$ready-pods $ns $rel]] [where [not [= [$str:trim $l] ""]]] [yield $l]]]
+    [?to-array [?for [in $l $rp]
+                     [= $pn [$nth [$str:split $l " "] 1]]
+                     [= $tr [$pod-read $ns $pn [$tip-cx] ""]]
+                     [= $ts [?for [in $c [$nth $tr 2]] [where [$str:starts-with $c "tip "]] [yield [$str:trim [$str:replace $c "tip " ""]]]]]
+                     [yield [?str "{$pn} {[?if [and [$nth $tr 1] [> [$count $ts] 0]] [then [$nth $ts 1]] [else '?']]}"]]]]]]
+
+# the tips without their pod names: one value when every voter names one tip
+[?def tip-values scope=private pure ($tips)
+  [$distinct [?for [in $t $tips] [= $f [$str:split $t " "]] [yield [$str:join [?for [in $i [$range 2 [$count $f]]] [yield [$nth $f $i]]] " "]]]]]
+
+# the voters' tips once the writer has stopped: one head read a pod, every 5 s,
+# until every voter's head was read and they name one tip, or `secs` pass on
+# the clock from `t0`. A voter still applying the writer's last entries is
+# behind for a moment; a round of whole chain reads (~2 min a pod at ~900k
+# entries) taken the moment the writer stops called that a split, and a bound
+# of 300 s on the clock left no second round (cx-private#2036 ks 1127T2327)
+[?def settled-tips scope=private impure ($ns::string $rel::string $t0::int $secs::int)
+  [?loop [= $i 0]
+    [?let [= $tips [$tips-of $ns $rel]]
+          [= $vals [$tip-values $tips]]
+          [= $same [and [= [$count $vals] 1] [not [= [$nth [?concat $vals ("?",)] 1] "?"]]]]
+      [?if [or $same [>= [- [$secs-now] $t0] $secs]] [then [break $tips]]
+        [else [?let [= $z [$nap 5]] [continue [+ $i 1]]]]]]]]
+
+# the voters once the writer has stopped: their tips first (settled-tips), then
+# their whole chains, re-read every 15 s until every voter
+# was read to its end marker and names the same head, or `secs` pass on the
+# clock (a voter still applying the writer's last entries is replication lag,
+# not a split; one that stays apart or unread is reported). A round reads
+# every voter's whole chain — ~2 min a pod for ~900k entries in the kind VM —
+# so a bound that counted only the naps (OK_SETTLE_S 300 = 20 rounds) read
+# for ~2 h past the converge and the 6,600 s cap ended the run with no
+# verdict (cx-private#2036 ks 1127T2327, all four of upgrade, scale-up,
+# scale-down, node-loss)
+[?def settled-voters scope=private impure ($ns::string $rel::string $secs::int)
+  [?let [= $t0 [$secs-now]]
+        [; the tips first (one head read a pod), then the chains: read once when the tips agree ]
+        [= $tips [$settled-tips $ns $rel $t0 $secs]]
+        [= $s0 [$say [?str "voters: tips after {[- [$secs-now] $t0]} s: {[$str:join $tips ' | ']}"]]]
+    [?loop [= $i 0]
+      [?let [= $vs [$voters-of $ns $rel]]
+            [= $hs [$distinct [?for [in $v $vs] [yield [$string $v/@head]]]]]
+        [= $unread [?for [in $v $vs] [where [not [= [$string $v/@read] "ok"]]] [yield $v]]]
+        [?if [or [and [= [$count $hs] 1] [= [$count $unread] 0]] [>= [- [$secs-now] $t0] $secs]] [then [break $vs]]
+          [else [?let [= $z [$nap 15]] [continue [+ $i 1]]]]]]]]]
+
+[?def patch-spec scope=private impure ($ns::string $rel::string $json::string)
+  [$kc $ns ("patch", "cxstorecluster", $rel, "--type", "merge", "-p", $json)]]
+
+[; ── main ── ]
+[?let [= $sc [$ev "OK_SCENARIO" ""]]
+      [= $tls [= [$run ("kubectl", "-n", [$ev "OK_NS" "cxs-kind"], "get", "secret", [?str "{[$ev 'OK_RELEASE' 'cxs']}-tls"])]@exit-code 0]]
+      [= $tlsx [?if $tls [then "export CX_STORE_TLS_CA=/etc/cxstore/tls/ca.crt;"] [else ""]]]
+      [= $chart [$ev "OK_CHART" [?str "{[$ev 'OK_STORE' '.']}/tooling/cxstore/chart"]]]
+      [= $rel [$ev "OK_RELEASE" "cxs"]]
+      [= $ns [$ev "OK_NS" "cxs-kind"]]
+      [= $image [$ev "OK_IMAGE" "cxstore"]]
+      [= $newv [$ev "OK_NEW_VERSION" "2"]]
+      [= $outd [$ev "OK_OUT" "/tmp"]]
+      [= $tmo [$str:to-int [$ev "OK_TIMEOUT_S" "900"]]]
+      [; the spec read first: an API that does not answer (a full disk, a dead control plane) is the verdict, not an
+         arithmetic error on an empty read (box-1 kind5 on store 8d7c2987, 11-24: scale-up stopped on CXER0100 here) ]
+      [= $specr [$run ("kubectl", "-n", $ns, "get", "cxstorecluster", $rel, "-o", "jsonpath={.spec.nodes}")]]
+      [= $spec0s [$str:trim [$string $specr@stdout]]]
+      [= $specok [and [= $specr@exit-code 0] [not [= $spec0s ""]] [= [$string [$str:to-int $spec0s]] $spec0s]]]
+      [= $spec0 [?if $specok [then [$str:to-int $spec0s]] [else 0]]]
+      [= $ver0 [$kc $ns ("get", "cxstorecluster", $rel, "-o", "jsonpath={.spec.version}")]]
+      [= $maxn [?if [= $sc "scale-up"] [then [+ $spec0 1]] [else [?if [= $sc "scale-down"] [then [+ $spec0 1]] [else $spec0]]]]]
+      [= $urls [$urls-of $rel $ns $maxn]]
+  [?if [not $specok]
+    [then [kind-verdict scenario=$sc ok=false
+            [why text=[?str "not run: the cluster's spec was not read (kubectl get cxstorecluster {$rel} exit {$specr@exit-code}: {[$str:trim [$string $specr@stderr]]}{$spec0s})"]]]]
+    [else
+  [?if [and [= $sc "cert-rotation"] [not $tls]]
+    [then [kind-verdict scenario="cert-rotation" ok=false [why text="not runnable: the release serves no TLS (install the chart with tls.enabled=true), so a node reports no certificate serial to rotate"]]]
+    [else
+      [?let [= $pre [$wait-converged $ns $rel $spec0 $ver0 $tmo]]
+            [= $cert0 [$kc $ns ("get", "cxstorecluster", $rel, "-o", "jsonpath={.spec.certSerial}")]]
+            [= $s0 [$say [?str "{$sc}: start converged={$pre} nodes={$spec0} version={$ver0} tls={$tls} certSerial={$cert0}"]]]
+            [; the writer pod: the same image, group g through the service names ]
+            [= $wf [?str "{$outd}/writer.cx"]]
+            [= $w1 [$io:write-file $wf [$writer-cx $urls $tls]]]
+            [= $cm [$run ("kubectl", "-n", $ns, "create", "configmap", "okw", [?str "--from-file=writer.cx={$wf}"])]]
+            [= $yf [?str "{$outd}/writer.yaml"]]
+            [= $w0 [$io:write-file $yf [$writer-yaml [?str "{$image}:{$ver0}"] $rel $tls]]]
+            [= $pod [$run ("kubectl", "-n", $ns, "apply", "-f", $yf)]]
+            [= $z0 [$nap 20]]
+            [; the scenario's act ]
+            [= $act [?match $sc
+                      [; the kind node of a pod other than pod 0 (the final read runs there) that does not also run the writer ]
+                      [case "node-loss"
+                        [?let [= $wn [$kc $ns ("get", "pod", "okw", "-o", "jsonpath={.spec.nodeName}")]]
+                              [= $n0 [$kc $ns ("get", "pod", [?str "{$rel}-0"], "-o", "jsonpath={.spec.nodeName}")]]
+                              [= $cands [?for [in $i [$range 1 [- $spec0 1]]]
+                                              [= $nd [$kc $ns ("get", "pod", [?str "{$rel}-{$i}"], "-o", "jsonpath={.spec.nodeName}")]]
+                                              [where [and [not [= $nd $wn]] [not [= $nd $n0]]]]
+                                              [yield $nd]]]
+                          [?if [$empty $cands] [then "no kind node to stop apart from the writer's and pod 0's"]
+                            [else [$out ("docker", "stop", [$nth $cands 1])]]]]]
+                      [case "upgrade" [$patch-spec $ns $rel [$concat "{\"spec\":{\"version\":\"" $newv "\"}}"]]]
+                      [case "scale-up" [$patch-spec $ns $rel [$concat "{\"spec\":{\"nodes\":" [$string [+ $spec0 1]] "}}"]]]
+                      [case "scale-down"
+                        [?let [= $u [$patch-spec $ns $rel [$concat "{\"spec\":{\"nodes\":" [$string [+ $spec0 1]] "}}"]]]
+                              [= $c [$wait-converged $ns $rel [+ $spec0 1] $ver0 $tmo]]
+                          [$patch-spec $ns $rel [$concat "{\"spec\":{\"nodes\":" [$string $spec0] "}}"]]]]
+                      [case "cert-rotation"
+                        [$out ("helm", "upgrade", $rel, $chart, "-n", $ns, "--reuse-values", "--set", [?str "tls.rotation={[$out ('date', '+%s')]}"])]]
+                      [else "unknown scenario"]]]
+            [= $wantn [?if [= $sc "scale-up"] [then [+ $spec0 1]] [else $spec0]]]
+            [= $wantv [?if [= $sc "upgrade"] [then $newv] [else $ver0]]]
+            [; cert-rotation: the reloads first (wait-rotated); node-loss: the pod read lost first (wait-lost); then the quiet operator ]
+            [= $rotd [?match $sc
+                       [case "cert-rotation" [$wait-rotated $ns $rel $tlsx $tmo]]
+                       [case "node-loss" [$wait-lost $ns $rel $spec0 $tmo]]
+                       [else true]]]
+            [= $conv [and $rotd [$wait-converged $ns $rel $wantn $wantv $tmo]]]
+            [= $s1 [$say [?str "{$sc}: act={$act} converged={$conv}"]]]
+            [= $z1 [$nap 10]]
+            [; the writer stopped by its stop file, then its whole history read from its file ]
+            [= $st [$run ("kubectl", "-n", $ns, "exec", "okw", "--", "touch", "/tmp/okw.stop")]]
+            [= $wend [?loop [= $t 0]
+                       [?let [= $tl [$out ("kubectl", "-n", $ns, "exec", "okw", "--", "tail", "-n", "2", "/tmp/w.log")]]
+                             [= $e [> [$count [?for [in $l [$str:split-lines $tl]] [where [$str:starts-with [$str:trim $l] "end "]] [yield $l]]] 0]]
+                         [?if [or $e [>= $t 120]] [then [break $e]]
+                           [else [?let [= $z [$nap 2]] [continue [+ $t 2]]]]]]]]
+            [= $wr [$run ("kubectl", "-n", $ns, "exec", "okw", "--", "cat", "/tmp/w.log")]]
+            [= $we [$run ("kubectl", "-n", $ns, "exec", "okw", "--", "cat", "/tmp/w.err")]]
+            [= $wok [and $wend [= $wr@exit-code 0]]]
+            [= $wall [?to-array [$str:split-lines [$string $wr@stdout]]]]
+            [; a history that did not end may stop inside its last line: that line is dropped ]
+            [= $wlines [?if [or $wok [< [$count $wall] 2]] [then [?if $wok [then $wall] [else ()]]]
+                         [else [?to-array [?for [in $i [$range 1 [- [$count $wall] 1]]] [yield [$nth $wall $i]]]]]]]
+            [= $wwhy [?if $wok [then ""]
+                       [else [$concat "the writer did not reach its end marker in 120 s (read exit " [$string $wr@exit-code] "; "
+                                      [$tail-of [$concat [$string $wr@stderr] "\n" [$string $we@stdout]] 2] ")"]]]]
+            [= $d1 [$run ("kubectl", "-n", $ns, "delete", "pod", "okw", "--wait=false")]]
+            [= $d2 [$run ("kubectl", "-n", $ns, "delete", "configmap", "okw")]]
+            [= $appends [?for [in $l $wlines]
+                              [= $f [$str:split [$str:trim $l] " "]]
+                              [where [and [= [$count $f] 4] [$str:starts-with [$nth $f 1] "w"]]]
+                              [yield [append val=[$nth $f 1]
+                                             ms=[$floor [/ [- [$str:to-int [$nth $f 3]] [$str:to-int [$nth $f 2]]] 1000000]]
+                                             seq=[$str:to-int [$nth $f 4]]]]]]
+            [; every Ready pod's own chain once the voters agree and every one was read (or OK_SETTLE_S passes), then the final values through pod 0 up to the highest acknowledged seq ]
+            [= $voters [$settled-voters $ns $rel [$str:to-int [$ev "OK_SETTLE_S" "300"]]]]
+            [= $top [?reduce [?for [in $a $appends] [yield $a/@seq]] [using [?fn ($x $y) [?if [> $x $y] [then $x] [else $y]]]] [init 0]]]
+            [= $fr [$pod-read $ns [?str "{$rel}-0"] [$final-cx $urls $tls $top] [$concat $tlsx [$mint-sh]]]]
+            [= $flines [?to-array [?for [in $l [$nth $fr 2]] [where [not [$str:starts-with $l "end "]]] [yield $l]]]]
+            [; "seq val" lines: each value goes to the verdict with its seq (seqs=), which judges loss by seq,
+               so a read whose seqs are out of order or hold a hole is judged, not called unfinished (cx-private#2095) ]
+            [= $fok [$nth $fr 1]]
+            [= $fwhy [?if $fok [then ""] [else [$nth $fr 3]]]]
+            [= $fseqs [$str:join [?for [in $l $flines] [yield [$nth [$str:split $l " "] 1]]] " "]]
+            [= $certw [$kc $ns ("get", "cxstorecluster", $rel, "-o", "jsonpath={.spec.certSerial}")]]
+            [= $certs [?if [= $sc "cert-rotation"] [then [$member-certs [$str:split-lines [$pod-cx $ns [?str "{$rel}-0"] [$place-cx] $tlsx]]]] [else ()]]]
+            [= $vals [$str:join [?for [in $l $flines] [= $f [$str:split $l " "]] [yield [?if [or [< [$count $f] 2] [= [$nth $f 2] ""]] [then "-"] [else [$nth $f 2]]]]] " "]]
+            [= $rp [?for [in $l [$ready-pods $ns $rel]] [where [not [= [$str:trim $l] ""]]] [yield $l]]]
+            [= $tags [$distinct [?for [in $l $rp] [yield [$tag-of [$nth [$str:split $l " "] 2]]]]]]
+            [= $doc [kind-run scenario=$sc bound-ms=1000 want-nodes=$wantn want-version=$wantv
+                      [?splice $appends]
+                      [final read=[?if $fok [then "ok"] [else "failed"]] from=1 seqs=$fseqs vals=$vals err=$fwhy]
+                      [writer read=[?if $wok [then "ok"] [else "failed"]] err=$wwhy]
+                      [?splice $voters]
+                      [?if [= $sc "cert-rotation"]
+                        [then [cluster nodes=[$count $rp] version=[?if [= [$count $tags] 1] [then [$nth $tags 1]] [else "mixed"]]
+                                       cert-before=$cert0 cert-want=$certw certs=[$str:join $certs " "]]]
+                        [else [cluster nodes=[$count $rp] version=[?if [= [$count $tags] 1] [then [$nth $tags 1]] [else "mixed"]]]]]]]
+            [= $rf [?str "{$outd}/{$sc}.run.cx"]]
+            [= $w2 [$io:write-file $rf [$cx:serialize $doc]]]
+            [= $vf [?str "{[$ev 'OK_STORE' '.']}/tooling/operator_kind_verdict.cx"]]
+        [$out ([$env:executable-path], [?str "--data={$rf}"], $vf)]]]]]]]

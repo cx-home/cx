@@ -1,0 +1,182 @@
+# scripts/sso_interop/proxy.cx — THE FORWARD PROXY, over a real socket.
+#
+# The third process of the #1403 interop lane, added by #1396 (RULED:
+# 1396-a §4). scripts/sso_interop/idp.cx is a real identity provider and
+# scripts/sso_interop/rp_drive.cx a real relying party; this sits between
+# them, so `transport.proxy` is graded against something that actually
+# forwards rather than against a mock.
+#
+# WHAT IT IMPLEMENTS, AND WHAT IT DOES NOT. A forward proxy has two
+# halves. The PLAINTEXT half — an `http` target forwarded with an
+# absolute-form request line, RFC 9112 §3.2.2 — is here, and is what the
+# lane exercises, because the in-tree identity provider serves http on
+# 127.0.0.1. The CONNECT half — an `https` target tunnelled by splicing
+# two sockets byte for byte — is NOT here: `[?http-service]` cannot speak
+# CONNECT at all, and splicing needs two directions moving at once
+# against a blocking read, which the raw `cx-platform/net` surface cannot
+# express today without inventing a deadline-driven pump. The client's
+# CONNECT path is graded instead by
+# vcx/tests/http_client_tls_transport_test.v, which has V threads to
+# splice with and a real TLS listener to tunnel to. Faking a tunnel here
+# would have graded nothing, so this file refuses CONNECT with a 501 that
+# says where the real grade lives.
+#
+# WHY IT LOGS EVERY FORWARD. Two of the lane's proxy rows would pass
+# just as well with the proxy bypassed — the identity provider is inside
+# the relying party's grant either way — so the rows alone cannot tell a
+# proxied request from a direct one. The lane script therefore requires
+# this log to carry at least one `forwarded` line, which only a request
+# that actually arrived here can produce.
+#
+# WHY THE FORWARD LEG USES `[$http:request]`. The proxy is not the
+# subject of the test — the CLIENT's proxy support is. Forwarding through
+# the public http verb keeps this file short enough to read whole, and a
+# bug in it shows up as a failed row rather than as a silent pass.
+#
+# Run (from the repo root):
+#   vcx/target/cx --allow-net --allow-env scripts/sso_interop/proxy.cx --port 8794
+
+[?lib 'cx-platform/net']
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/env']
+
+[?const crlf '\r\n']
+
+# ── reading one request off the wire ───────────────────────────────────
+
+# The header block, up to (and consuming) the blank line that ends it.
+[?def head-lines impure [returns [sequence string]] ($sock::element)
+  [?for [in $ln [$net:line-iter $sock]]
+        [take-while [not [= [$strings:trim $ln] '']]]
+    [yield $ln]]]
+
+# The 1-based codepoint index of the name/value colon, or 0 when the line
+# carries none. `find` answers -1 for absent, which is not an index.
+[?def colon-at [returns int] ($line::string)
+  [?let [= $i [$strings:find $line ':']] [?if [> $i 0] [then $i] [else 0]]]]
+
+[?def header-of [returns string] ($lines::any $name::string)
+  [?let [= $want [$concat [$strings:lower $name] ':']]
+        [= $hits [?for [in $l $lines]
+                       [where [$strings:starts-with [$strings:lower $l] $want]]
+                   [yield [$strings:trim
+                            [$strings:slice $l [+ [$strings:length $want] 1]
+                              [$strings:length $l]]]]]]
+    [?if [> [$count $hits] 0] [then [$string [$first $hits]]] [else '']]]]
+
+# A hop-by-hop header is the connection's, not the message's (RFC 9110
+# §7.6.1). Forwarding one is how a proxy corrupts keep-alive framing.
+# Three more names ride the same list for reasons of THIS proxy rather
+# than of the RFC: `content-length` because both directions recompute
+# it; `host`, because the forward leg's own client writes it from the
+# target URL and two Host headers is a smuggling shape; and
+# `accept-encoding`/`content-encoding`, because the forward leg decodes
+# the body — echoing the origin's coding over a decoded body would hand
+# the client a lie about its own bytes.
+[?def drop-header [returns bool] ($name::string)
+  [?let [= $n [$strings:lower [$strings:trim $name]]]
+    [or [= $n 'connection']
+      [or [= $n 'keep-alive']
+        [or [= $n 'proxy-connection']
+          [or [= $n 'proxy-authorization']
+            [or [= $n 'transfer-encoding']
+              [or [= $n 'content-length']
+                [or [= $n 'host']
+                  [or [= $n 'accept-encoding']
+                    [or [= $n 'content-encoding']
+                      [or [= $n 'upgrade'] [= $n 'te']]]]]]]]]]]]]
+
+# The request headers as a map for [$http:request]'s `headers` option,
+# hop-by-hop names dropped.
+[?def forward-headers [returns map] ($lines::any)
+  [?for-map [in $l $lines]
+            [= $ci [$colon-at $l]]
+            [where [> $ci 1]]
+            [= $n [$strings:slice $l 1 [- $ci 1]]]
+            [where [not [$drop-header $n]]]
+    [yield-map $n [$strings:trim
+                    [$strings:slice $l [+ $ci 1] [$strings:length $l]]]]]]
+
+# ── writing the answer back ────────────────────────────────────────────
+
+[?def status-head [returns string] ($resp::element $blen::int)
+  [?let [= $hs [?for [in $h [$http:headers $resp]]
+                     [= $n [$string $h@name]]
+                     [where [not [$drop-header $n]]]
+                 [yield [$concat $n ': ' [$string $h@value] $crlf]]]]
+    [$concat 'HTTP/1.1 ' [$string [$http:status $resp]] ' proxied' $crlf
+             [$strings:join $hs '']
+             'Content-Length: ' [$string $blen] $crlf
+             'Connection: close' $crlf $crlf]]]
+
+[?def refuse impure [returns null] ($sock::element $code::int $why::string)
+  [$net:write-string $sock
+    [$concat 'HTTP/1.1 ' [$string $code] ' proxy-refused' $crlf
+             'Content-Type: text/plain' $crlf
+             'Content-Length: ' [$string [$strings:length-bytes $why]] $crlf
+             'Connection: close' $crlf $crlf $why]]]
+
+# ── one exchange ───────────────────────────────────────────────────────
+
+[?def forward impure [returns null] ($sock::element $method::string $target::string $lines::any)
+  [?fallback
+    [?let [= $clen [$header-of $lines 'Content-Length']]
+          [= $n    [?if [= $clen ''] [then 0] [else [cast $clen :int]]]]
+          [= $body [?if [> $n 0]
+                     [then [$bytes:to-string-utf8 [$net:read-exact $sock $n]]]
+                     [else '']]]
+          [= $_l   [$env:write-line [$concat 'sso-proxy: forwarded ' $method ' ' $target]]]
+          [= $resp [$http:request $method $target
+                     {headers: [$forward-headers $lines],
+                      body: $body,
+                      follow-redirects: false}]]
+          [= $rb   [$http:body-bytes $resp]]
+          [= $_h   [$net:write-string $sock [$status-head $resp [$bytes:length $rb]]]]
+      [?if [> [$bytes:length $rb] 0]
+        [then [$net:write-bytes $sock $rb]]
+        [else [$net:flush $sock]]]]
+    [recover-with [$refuse $sock 502
+                    [$concat 'the proxy could not reach ' $target ': '
+                             [$string $err/@code] ' ' [$string $err/@message]]]]]]
+
+[?def serve-one impure [returns null] ($sock::element)
+  [?fallback
+    [?let [= $reqline [$net:read-line $sock]]
+          [= $lines   [$head-lines $sock]]
+          [= $parts   [$strings:split-whitespace $reqline]]
+      [?if [< [$count $parts] 2]
+        [then [$refuse $sock 400 'the proxy read no request line']]
+        [else [?let [= $method [$strings:upper [$string [$nth $parts 1]]]]
+                    [= $target [$string [$nth $parts 2]]]
+          [?if [= $method 'CONNECT']
+            [then [$refuse $sock 501
+                    'CONNECT tunnelling is out of scope for this lane proxy — the in-tree identity provider serves http, and the client CONNECT path is graded in vcx/tests/http_client_tls_transport_test.v']]
+            [else [?if [not [$strings:starts-with [$strings:lower $target] 'http://']]
+              [then [$refuse $sock 400
+                      [$concat 'a forward proxy needs an absolute-form request target, got "'
+                               $target '"']]]
+              [else [$forward $sock $method $target $lines]]]]]]]]]
+    [recover-with [$env:write-line
+                    [$concat 'sso-proxy: exchange failed ' [$string $err/@code] ' '
+                             [$string $err/@message]]]]]]
+
+# ── the accept loop ────────────────────────────────────────────────────
+#
+# The connection budget is explicit: an unbounded accept iterator is one
+# this evaluator will not materialise, and a lane that needs more than
+# 400 connections has a leak worth failing on.
+
+[?let
+  [= $args [$env:parse-args [argspec [flag name=port type=int default=8794]]]]
+  [= $port [$env:flag $args 'port']]
+  [= $bind [$concat 'tcp://127.0.0.1:' [$string $port]]]
+  [= $l    [$net:listen-tcp $bind {}]]
+  [= $_b   [$env:write-line [$concat 'sso-proxy: forwarding on ' $bind]]]
+  [= $served [?for [in $c [$net:accept-iter $l]]
+                   [limit 400]
+                   [= $_s [$serve-one $c]]
+                   [= $_c [$net:close $c]]
+               [yield 1]]]
+  [$env:write-line [$concat 'sso-proxy: ' [$string [$count $served]] ' connection(s) served']]]

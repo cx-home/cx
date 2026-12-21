@@ -1,0 +1,446 @@
+[test-suite name=inbound-webhook
+  [doc [#
+Acceptance fixtures for the inbound-webhook reference connector — "requirements
+are the tests" (reference/connectors/README.md §2.7, §5.3; connector.md §3.10;
+RULED: 1430-f, 1430-e).
+
+Every case reads the PACKAGE's own documents — the feature declaration, the two
+deployment documents and the two defs — from the repository root, the working
+directory both graders pin: this repository's `make corpus`, and the front
+door's acceptance-fixture runner (the `connectors` suite of conformance/gates.cxd).
+
+The kit's own decisions are graded by connector.cxd's kind=webhook band
+(connector-400 … 449); these cases grade what THIS package declares and does
+with them. They are HERMETIC — no port, no socket, no wall clock where an
+instant matters — and where a case needs the kit's whole admission path
+(`connector:run`, op=receive), the verification key is resolved through the
+secrets seam from an `env` provider standing in for the sandbox's sealed one
+(HOME, the variable every grader carries — crm-rest-012's shape), and each case
+opens its own deployment name, so no two cases share a sender window. The same
+six deliveries over a real socket, against the door the sandbox binding
+mounts, are the scenario (scenario/run.sh + expected.txt).
+
+  001  a forged signature is refused CXER6328, 401, BEFORE the body is decoded
+       — the body is not even JSON — and nothing lands
+  002  a replayed delivery id is accepted ONCE and counted TWICE: two audit
+       records (:accepted, :duplicate), one journal entry, both answered 200
+  003  a body over the bound refuses CXER6323 and the door answers 413 — the
+       production binding's tightened body bound, measured before decoding
+  004  a delivery on a route the feature never declared refuses CXER6327, and
+       the door answers the 404 the kind's row names
+  005  a sender flooding its window is answered 429 with a Retry-After that is
+       `budget`'s own answer over tenant-south's window — the one function
+       the outbound side is refused by — and tenant-north's window is untouched
+  006  every accepted delivery is in the journal EXACTLY ONCE, and the readout
+       and list-deliveries (one short drain of the landed queue) read exactly those
+  007  the package validates; its walk is the queue, and a style the kind
+       never registered refuses CXER6301
+  008  the audit detail is §3.10.4's [webhook direction=inbound …] under
+       [outbound], its subject= the DECLARED route and never the request URL
+#]]
+
+  [case id=inbound-webhook-001-a-forged-signature-is-refused-before-the-body-decodes level=core ring=1 packs='time platform' grant='read write env clock'
+   [tags inbound-webhook connector webhook signature forgery verify door 1430-f 1430-e]
+   [; §3.10.1's verify direction through the kit's WHOLE admission path: the
+      door's `delivery-of` reads the push by the headers the gateway declares,
+      and `apply` hands it to `connector:run` (op=receive), which verifies the
+      MAC by re-signing the received bytes with the bound key. The carried MAC
+      is a well-formed 64-hex HMAC made with another key, and the body is not
+      even JSON — a door that decoded before it verified would answer a parse
+      failure, and this one answers CXER6328, not retryable, and the 401 the
+      kind's row names. Nothing lands on the stream. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/inbound-webhook/inbound-webhook.cx' as=hook]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://inbound-webhook-001" "tenant-north-001"]]
+      [= $b [$audit:bind $j {tenant: "tenant-north-001"}]]
+      [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/inbound-webhook/inbound-webhook.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $d [deployment name=inbound-webhook-001
+              [runtime [secrets [provider name=os kind=env]]
+                [authz tenant=inbound-webhook-001
+                  [delegation d-hooks [tenant inbound-webhook-001] [from [principal hooks-operator]]
+                    [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+                    [over 'handle:os'] [assurance :t1] [signature s]]]
+                [connectors [connector feature=inbound-webhook
+                  [gateway name=hook service='hooks-sandbox']
+                  [tenant name=tenant-north-001 [credential gateway=hook handle='handle:os/home']]]]]]]
+      [= $host [?element "host" [?attr "tenant" "tenant-north-001"] [features $f] $d $j]]
+      [= $req [request method=POST path='/hooks/orders'
+                [headers [header name='x-delivery-id' value='d-0002']
+                         [header name='x-timestamp' value='']
+                         [header name='x-signature' value='09253dfd84e45341dc6c2cf6b126217f5068aa3dfab84c5f3fe27569eec33a52']]
+                [body 'this is { not json']]]
+      [= $out [$hook:apply 'inbound-webhook/receive-order' [?element "do" 'inbound-webhook/receive-order' [$hook:delivery-of $g $req]] $host]]
+      [= $ans [$hook:door $g $req $host]]
+  [forged
+    [refused [?match $out [case [err @code=$c @retryable=$r] [refusal code=[$string $c] retryable=[$string $r]]] [else [admitted]]]]
+    [door status=$ans@status body=[$string [$first [?for [in $x $ans/body] [yield $x]]]]]
+    [landed [$count [$hook:landed-of $j]]]]]
+#]]
+   [out-text [#
+[forged [refused [refusal code=cx-err:CXER6328 retryable='false']] [door status=401 body='{"code":"cx-err:CXER6328","outcome":"refused"}'] [landed 0]]
+#]]
+  ]
+
+  [case id=inbound-webhook-002-a-replayed-delivery-is-accepted-once-and-counted-twice level=core ring=1 packs='time platform' grant='read write env clock'
+   [tags inbound-webhook connector webhook replay dedup journal audit door 1430-f 1430-e]
+   [; §3.10.2's dedup through the door: the same delivery id pushed twice — the
+      at-least-once a sender that never saw the 200 is entitled to — is
+      ACCEPTED ONCE and COUNTED TWICE. Both pushes are answered 200 and both
+      leave one audit record, :accepted then :duplicate (events=1, then 0);
+      ONE entry lands. The index the kit's dedup reads is the landed stream
+      itself (`indexed`), so it cannot disagree with what was recorded. The
+      sender's MAC is made with the key the seam resolves for the connector,
+      inside the seam's one operation — the fixture plays the sender. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/inbound-webhook/inbound-webhook.cx' as=hook]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://inbound-webhook-002" "tenant-north-002"]]
+      [= $b [$audit:bind $j {tenant: "tenant-north-002"}]]
+      [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/inbound-webhook/inbound-webhook.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $d [deployment name=inbound-webhook-002
+              [runtime [secrets [provider name=os kind=env]]
+                [authz tenant=inbound-webhook-002
+                  [delegation d-hooks [tenant inbound-webhook-002] [from [principal hooks-operator]]
+                    [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+                    [over 'handle:os'] [assurance :t1] [signature s]]]
+                [connectors [connector feature=inbound-webhook
+                  [gateway name=hook service='hooks-sandbox']
+                  [tenant name=tenant-north-002 [credential gateway=hook handle='handle:os/home']]]]]]]
+      [= $host [?element "host" [?attr "tenant" "tenant-north-002"] [features $f] $d $j]]
+      [= $body '{"type":"order.created","order":"o-77"}']
+      [= $mac [$secrets:with-resolved [$secrets:open $d] 'handle:os/home' 'cx-platform/connector'
+                [?fn ($s) [$bytes:to-hex [$crypto:hmac-sha256 $s [$bytes:from-string-utf8 $body]]]]]]
+      [= $req [request method=POST path='/hooks/orders'
+                [headers [header name='x-delivery-id' value='d-0001'] [header name='x-signature' value=$mac]]
+                [body $body]]]
+      [= $first-push [$hook:door $g $req $host]]
+      [= $replay [$hook:door $g $req $host]]
+      [= $recs [?to-sequence [?for [in $r [$audit:query {module: 'connector'} {}]/audit] [yield $r]]]]
+  [replayed
+    [push status=$first-push@status body=[$string [$first [?for [in $x $first-push/body] [yield $x]]]]]
+    [push status=$replay@status body=[$string [$first [?for [in $x $replay/body] [yield $x]]]]]
+    [records [?splice [?for [in $r $recs] [in $w $r/detail/outbound/webhook]
+               [yield [record delivery=[$string $w@delivery] outcome=$w@outcome events=$w@events]]]]]
+    [landed [?splice [?for [in $x [$hook:landed-of $j]] [yield [$string $x@id]]]]]]]
+#]]
+   [out-text [#
+[replayed [push status=200 body='{"delivery":"d-0001","outcome":"accepted"}'] [push status=200 body='{"delivery":"d-0001","outcome":"duplicate"}'] [records [record delivery=d-0001 outcome=:accepted events=1] [record delivery=d-0001 outcome=:duplicate events=0]] [landed d-0001]]
+#]]
+  ]
+
+  [case id=inbound-webhook-003-a-body-over-the-bound-refuses level=core ring=1 packs='time platform' grant='read write env clock'
+   [tags inbound-webhook connector webhook bound body bytes door 1430-f 1430-e]
+   [; §3.10.7: §8's payload ceiling is the REQUEST body's bytes here, and a
+      deployment may lower it — the sandbox binding's `[bounds body-bytes=]`
+      does, to 16 KiB. A push one byte over it is refused CXER6323 and the door
+      answers the 413 the kind's row names, measured BEFORE the body is
+      decoded and before its MAC is looked at: the MAC it carries is forged,
+      and the answer is still the bound's, not the signature's. The drain half
+      reads the PRODUCTION binding's tightened bound the same way: a queued
+      delivery over it stops the walk CXER6323. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/inbound-webhook/inbound-webhook.cx' as=hook]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://inbound-webhook-003" "tenant-north-003"]]
+      [= $b [$audit:bind $j {tenant: "tenant-north-003"}]]
+      [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/inbound-webhook/inbound-webhook.feature.cxd']]//feature] [yield $x]]]]
+      [= $sb [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/inbound-webhook/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+      [= $pd [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/inbound-webhook/deploy/production.cx']]//deployment] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $sandbox-bound [$str-to-int [$string [$first [?for [in $x $sb//connector/gateway/bounds] [yield $x]]]@body-bytes]]]
+      [= $production-bound [$str-to-int [$string [$first [?for [in $x $pd//connector/gateway/bounds] [yield $x]]]@body-bytes]]]
+      [= $d [deployment name=inbound-webhook-003
+              [runtime [secrets [provider name=os kind=env]]
+                [authz tenant=inbound-webhook-003
+                  [delegation d-hooks [tenant inbound-webhook-003] [from [principal hooks-operator]]
+                    [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+                    [over 'handle:os'] [assurance :t1] [signature s]]]
+                [connectors [connector feature=inbound-webhook
+                  [gateway name=hook service='hooks-sandbox' [$first [?for [in $x $sb//connector/gateway/bounds] [yield $x]]]]
+                  [tenant name=tenant-north-003 [credential gateway=hook handle='handle:os/home']]]]]]]
+      [= $host [?element "host" [?attr "tenant" "tenant-north-003"] [features $f] $d $j]]
+      [= $big [$str-join [?to-sequence [?for [in $i [$range 0 $sandbox-bound]] [yield 'a']]] '']]
+      [= $ans [$hook:door $g [request method=POST path='/hooks/orders'
+                               [headers [header name='x-delivery-id' value='d-0004']
+                                        [header name='x-signature' value='09253dfd84e45341dc6c2cf6b126217f5068aa3dfab84c5f3fe27569eec33a52']]
+                               [body $big]] $host]]
+      [= $p [$connector:paginate-of $g [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-deliveries']] [yield $x]]]]]
+      [= $st [$connector:walk-begin $p [call route='/hooks/orders' method=POST op=drain]]]
+      [= $o [outcome [queue [delivery id='d-0009' bytes=[+ $production-bound 1] address='sha2-256:00']]]]
+  [bound
+    [door bound=$sandbox-bound pushed=[$str-length-bytes $big] status=$ans@status body=[$string [$first [?for [in $x $ans/body] [yield $x]]]]]
+    [drain bound=$production-bound
+           walk=[?match [$connector:walk-step $p $st $o {bounds: {body-bytes: $production-bound}}] [case [err @code=$c] [$string $c]] [else 'admitted']]]
+    [landed [$count [$hook:landed-of $j]]]]]
+#]]
+   [out-text [#
+[bound [door bound=16384 pushed=16385 status=413 body='{"code":"cx-err:CXER6323","outcome":"refused"}'] [drain bound=1048576 walk=cx-err:CXER6323] [landed 0]]
+#]]
+  ]
+
+  [case id=inbound-webhook-004-a-route-the-feature-never-declared-refuses level=core ring=1 packs=time grant='read'
+   [tags inbound-webhook connector webhook route confine reach 1430-f 1430-e]
+   [; §3.10.7's reach for a kind that dials nothing is the declared ROUTE: a
+      delivery on another — `/hooks/payments`, which no gateway of this
+      feature declares — is CXER6327 and not a host escape, and the kind's
+      row names the 404 the door answers (the scenario's door, which mounts
+      only the declared route, answers it before any gateway is reached). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/inbound-webhook/inbound-webhook.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $p [$connector:paginate-of $g [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-deliveries']] [yield $x]]]]]
+      [= $st [walk-state page=1 cursor='' [call route=[$string $g@path] method=POST op=drain] [seen]]]
+      [= $size [$str-to-int [$string [$first [?for [in $x $g/paginate] [yield $x]]]@size]]]
+      [= $o [outcome next-route='/hooks/payments'
+              [queue [?splice [?for [in $i [$range 1 $size]] [yield [delivery id=[$concat 'd-' [$string $i]] address='sha2-256:01']]]]]]]
+      [= $e [$connector:classify [outcome route='/hooks/payments' delivery='d-0004' fail='route'] [$time:datetime 2026 9 30 10 0 0]]]
+  [route
+    [declared [$string $g@path]]
+    [undeclared [?match [$connector:walk-step $p $st $o] [case [err @code=$c] [$string $c]] [else 'reached']]]
+    [door [?match $e [case [err @code=$c @status=$s] [refusal code=[$string $c] status=[$string $s]]] [else [reached]]]]]]
+#]]
+   [out-text [#
+[route [declared /hooks/orders] [undeclared cx-err:CXER6327] [door [refusal code=cx-err:CXER6327 status='404']]]
+#]]
+  ]
+
+  [case id=inbound-webhook-005-a-flooding-sender-is-answered-429-by-the-budget-function level=core ring=1 packs='time platform' grant='read write env clock'
+   [tags inbound-webhook connector webhook budget window reverse 429 retry-after tenant door 1430-f 1430-e]
+   [; §3.4's window READ IN REVERSE (§3.10.7): outbound, `budget` answers
+      whether this connector may spend a vendor's window; inbound, whether a
+      SENDER may spend the deployment's. It is ONE function. Over tenant-south's
+      own window, read from the sandbox binding (three a minute), three spends
+      in the last 50 s refuse the fourth: CXER6307, scope=:tenant, retry-after
+      the time until the oldest spend leaves the window — and the door writes
+      it as a 429 with that Retry-After in delta-seconds. The same ledger
+      under tenant-north's window (sixty a minute) is admitted: one tenant's
+      flood spends only its own window. Through the kit's whole admission
+      path, the fourth push of a flood is answered 429 by the SAME function —
+      its wait read, not pinned, because the ledger there is the wall clock's. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/inbound-webhook/inbound-webhook.cx' as=hook]
+[?let [= $sb [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/inbound-webhook/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+      [= $window [?fn ($t) [$first [?for [in $x $sb//connector/tenant] [where [= [$string $x@name] $t]] [in $w $x/budget] [yield $w]]]]]
+      [= $limits [?fn ($w) [limits max=[$str-to-int [$string $w@max]] per=[$string $w@per] scope=tenant]]]
+      [= $now [$time:datetime 2026 9 30 10 0 0]]
+      [= $ledger [ledger [at '2026-09-30T09:59:10Z'] [at '2026-09-30T09:59:30Z'] [at '2026-09-30T09:59:50Z']]]
+      [= $south [$connector:budget [$limits [$window 'tenant-south']] $ledger $now]]
+      [= $north [$connector:budget [$limits [$window 'tenant-north']] $ledger $now]]
+      [= $r [$hook:refused 'cx-err:CXER6307' [$string $south@retry-after] 0]]
+      [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://inbound-webhook-005" "tenant-south"]]
+      [= $b [$audit:bind $j {tenant: "tenant-south"}]]
+      [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/inbound-webhook/inbound-webhook.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $d [deployment name=inbound-webhook-005
+              [runtime [secrets [provider name=os kind=env]]
+                [authz tenant=inbound-webhook-005
+                  [delegation d-hooks [tenant inbound-webhook-005] [from [principal hooks-operator]]
+                    [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+                    [over 'handle:os'] [assurance :t1] [signature s]]]
+                [connectors [connector feature=inbound-webhook
+                  [gateway name=hook service='hooks-sandbox']
+                  [tenant name=tenant-south [credential gateway=hook handle='handle:os/home'] [$window 'tenant-south']]]]]]]
+      [= $host [?element "host" [?attr "tenant" "tenant-south"] [features $f] $d $j]]
+      [= $body '{"type":"order.created","order":"o-78"}']
+      [= $mac [$secrets:with-resolved [$secrets:open $d] 'handle:os/home' 'cx-platform/connector'
+                [?fn ($s) [$bytes:to-hex [$crypto:hmac-sha256 $s [$bytes:from-string-utf8 $body]]]]]]
+      [= $push [?fn ($id) [$hook:door $g [request method=POST path='/hooks/orders'
+                                           [headers [header name='x-delivery-id' value=$id] [header name='x-signature' value=$mac]]
+                                           [body $body]] $host]]]
+      [= $flood [?to-sequence [?for [in $id ('d-0101', 'd-0102', 'd-0103', 'd-0104')] [yield [$push $id]]]]]
+      [= $last [$nth $flood 4]]
+      [= $ra [$str-to-int [$string [$first [?for [in $h $last/headers/header] [where [= [$string $h@name] 'Retry-After']] [yield $h@value]]]]]]
+  [flood
+    [south window=[$string [$window 'tenant-south']@max] allow=$south@allow scope=$south@scope retry-after=[$string $south@retry-after]]
+    [north window=[$string [$window 'tenant-north']@max] allow=$north@allow]
+    [door status=$r@status retry-after=[$string [$first [?for [in $h $r/headers/header] [where [= [$string $h@name] 'Retry-After']] [yield $h@value]]]]]
+    [pushes [?splice [?for [in $x $flood] [yield $x@status]]]]
+    [fourth retry-after-in-window=[and [> $ra 0] [<= $ra 60]]]
+    [landed [$count [$hook:landed-of $j]]]]]
+#]]
+   [out-text [#
+[flood [south window='3' allow=false scope=:tenant retry-after='10s'] [north window='60' allow=true] [door status=429 retry-after='10'] [pushes 200 200 200 429] [fourth retry-after-in-window=true] [landed 3]]
+#]]
+  ]
+
+  [case id=inbound-webhook-006-every-accepted-delivery-lands-exactly-once level=core ring=1 packs='time platform' grant='read write env clock'
+   [tags inbound-webhook connector webhook journal landing readout drain walk queue 1430-f 1430-e WALK-1]
+   [; §3.10.2's landing: ONE journal append per accepted delivery, on the
+      stream the kit's own outcome names (the act verb's, `receive-order`),
+      under the gateway's rung — and none for a refusal or a replay. Three
+      accepted, one replayed and one forged push land exactly the three; the
+      readout folds exactly those, and list-deliveries — the kit's walk over
+      the landed QUEUE, up to `size=100` to a drain — answers ONE drain of the
+      three ids in landing order, and stops :absent on it, a drain shorter
+      than `size=` being the last (§3.10.2). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/inbound-webhook/inbound-webhook.cx' as=hook]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://inbound-webhook-006" "tenant-north-006"]]
+      [= $b [$audit:bind $j {tenant: "tenant-north-006"}]]
+      [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/inbound-webhook/inbound-webhook.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $d [deployment name=inbound-webhook-006
+              [runtime [secrets [provider name=os kind=env]]
+                [authz tenant=inbound-webhook-006
+                  [delegation d-hooks [tenant inbound-webhook-006] [from [principal hooks-operator]]
+                    [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+                    [over 'handle:os'] [assurance :t1] [signature s]]]
+                [connectors [connector feature=inbound-webhook
+                  [gateway name=hook service='hooks-sandbox']
+                  [tenant name=tenant-north-006 [credential gateway=hook handle='handle:os/home']]]]]]]
+      [= $host [?element "host" [?attr "tenant" "tenant-north-006"] [features $f] $d $j]]
+      [= $body '{"type":"order.created","order":"o-79"}']
+      [= $mac [$secrets:with-resolved [$secrets:open $d] 'handle:os/home' 'cx-platform/connector'
+                [?fn ($s) [$bytes:to-hex [$crypto:hmac-sha256 $s [$bytes:from-string-utf8 $body]]]]]]
+      [= $push [?fn ($id $sig) [$hook:door $g [request method=POST path='/hooks/orders'
+                                               [headers [header name='x-delivery-id' value=$id] [header name='x-signature' value=$sig]]
+                                               [body $body]] $host]]]
+      [= $pushed [?to-sequence [?for [in $p (('d-0001', $mac), ('d-0002', $mac), ('d-0002', $mac), ('d-0003', '00'), ('d-0004', $mac))]
+                                 [yield [$push [$nth $p 1] [$nth $p 2]]@status]]]]
+      [= $ro [$hook:readout $host [$time:now]]]
+      [= $walk [$hook:apply 'inbound-webhook/list-deliveries' [do 'inbound-webhook/list-deliveries'] $host]]
+  [landing
+    [pushes [?splice $pushed]]
+    [landed [?splice [?for [in $x [$hook:landed-of $j]] [yield [$string $x@id]]]]]
+    [kinds [?splice [$distinct [?to-sequence [?for [in $x [$hook:landed-of $j]] [yield [$string $x@kind]]]]]]]
+    [readout [$string [$first [?for [in $k $ro/kv] [yield $k]]]@v]]
+    [drains [?match $walk [case [err @code=$c] [refused [$string $c]]]
+              [else [walked [?splice [?for [in $o $walk] [yield [drain [?splice [?for [in $x $o/queue/delivery] [yield [$string $x@id]]]]]]]]]]]]]]
+#]]
+   [out-text [#
+[landing [pushes 200 200 200 401 200] [landed 'd-0001' 'd-0002' 'd-0004'] [kinds order.created] [readout '3'] [drains [walked [drain 'd-0001' 'd-0002' 'd-0004']]]]
+#]]
+  ]
+
+  [case id=inbound-webhook-007-the-package-validates-and-its-walk-is-the-queue packs=io level=core ring=1 grant='read'
+   [tags inbound-webhook connector webhook validate paginate queue style CXER6301 1430-f 1430-e]
+   [; §6.1 validate, the checker an author reads: the package's own feature
+      validates with NO finding. Its one walk is §3.10.2's `queue` — the
+      inbound queue of deliveries the door already landed, `size=` to a drain
+      — and a gateway of this kind declaring a vendor-style walk (`cursor`, a
+      style `http` registers and this kind never did) is refused CXER6301,
+      naming the kind and the style: nothing is asked for a second page. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/inbound-webhook/inbound-webhook.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $ok [$connector:validate $f]]
+      [= $cursor [$connector:validate
+                   [feature name=inbound-webhook-cursor version="1"
+                     [verbs [verb name=list-deliveries effect=observe via=hook [summary 'List.'] [intent [do :list-deliveries]]]]
+                     [source [gateway name=hook kind=webhook signing=hmac-sha256-header path='/hooks/orders'
+                               signature-header='x-signature' delivery-id='header:x-delivery-id' replay-window='5m'
+                               [paginate style=cursor max-pages=50 path='/next' param=cursor]]]]]]
+  [validate
+    [package findings=[$count [?for [in $x $ok/finding] [yield $x]]]]
+    [walk style=[$string [$first [?for [in $x $g/paginate] [yield $x]]]@style]
+          size=[$string [$first [?for [in $x $g/paginate] [yield $x]]]@size]]
+    [cursor [?splice [?for [in $x $cursor/finding] [yield [$string $x@code]]]]]]]
+#]]
+   [out-text [#
+[validate [package findings=0] [walk style=queue size='100'] [cursor cx-err:CXER6301]]
+#]]
+  ]
+
+  [case id=inbound-webhook-008-the-record-is-the-kinds-inbound-detail level=core ring=1 packs='time platform' grant='read write env clock'
+   [tags inbound-webhook connector webhook audit record subject detail i5 1430-f 1430-e]
+   [; §3.10.4: ONE record per delivery, under the core's `[outbound]` head
+      (the harness pins that word for every kind), carrying the kind's own
+      `[webhook direction=inbound …]` — the DECLARED route, the method, the
+      scheme that admitted it, the delivery id, the content address, the
+      outcome, the status the door answered, the stream it landed on and how
+      many events. `subject=` is the declared route and never the request URL:
+      the push below arrives with a query string the sender wrote, and neither
+      it nor the body nor the signature reaches the record. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/format']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/inbound-webhook/inbound-webhook.cx' as=hook]
+[?let [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://inbound-webhook-008" "tenant-north-008"]]
+      [= $b [$audit:bind $j {tenant: "tenant-north-008"}]]
+      [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/inbound-webhook/inbound-webhook.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $d [deployment name=inbound-webhook-008
+              [runtime [secrets [provider name=os kind=env]]
+                [authz tenant=inbound-webhook-008
+                  [delegation d-hooks [tenant inbound-webhook-008] [from [principal hooks-operator]]
+                    [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+                    [over 'handle:os'] [assurance :t1] [signature s]]]
+                [connectors [connector feature=inbound-webhook
+                  [gateway name=hook service='hooks-sandbox']
+                  [tenant name=tenant-north-008 [credential gateway=hook handle='handle:os/home']]]]]]]
+      [= $host [?element "host" [?attr "tenant" "tenant-north-008"] [features $f] $d $j]]
+      [= $body '{"type":"order.created","order":"o-80"}']
+      [= $mac [$secrets:with-resolved [$secrets:open $d] 'handle:os/home' 'cx-platform/connector'
+                [?fn ($s) [$bytes:to-hex [$crypto:hmac-sha256 $s [$bytes:from-string-utf8 $body]]]]]]
+      [= $ans [$hook:door $g [request method=POST path='/hooks/orders?token=sender-wrote-this'
+                               [headers [header name='x-delivery-id' value='d-0001'] [header name='x-signature' value=$mac]]
+                               [body $body]] $host]]
+      [= $q [$audit:query {module: 'connector'} {}]]
+      [= $text [$format:canonical $q]]
+  [records [?splice [?for [in $r $q/audit] [in $w $r/detail/outbound/webhook] [yield
+  [record status=$ans@status
+    [core action=$r@action decision=$r@decision subject=[$string $r@subject]]
+    [outbound gateway=[$string $r/detail/outbound@gateway] verb=[$string $r/detail/outbound@verb] tenant=[$string $r/detail/outbound@tenant]]
+    [webhook direction=$w@direction route=[$string $w@route] method=[$string $w@method] scheme=$w@scheme
+             delivery=[$string $w@delivery] outcome=$w@outcome status=$w@status stream=[$string $w@stream] events=$w@events
+             address=[$str-starts-with [$string $w@address] 'sha2-256:']]
+    [absent query=[not [$str-contains $text 'sender-wrote-this']] body=[not [$str-contains $text 'o-80']]
+            signature=[not [$str-contains $text $mac]]]]]]]]]
+#]]
+   [out-text [#
+[records [record status=200 [core action=:outbound decision=:announced subject='/hooks/orders'] [outbound gateway=hook verb=receive-order tenant=tenant-north-008] [webhook direction=:inbound route='/hooks/orders' method=POST scheme=:hmac-sha256-header delivery=d-0001 outcome=:accepted status=200 stream=receive-order events=1 address=true] [absent query=true body=true signature=true]]]
+#]]
+  ]
+]

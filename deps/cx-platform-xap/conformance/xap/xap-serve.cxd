@@ -1,0 +1,631 @@
+[test-suite name=xap-serve ring=2
+  [doc [#
+Conformance fixtures for the `[$xap:serve]` OPTION SET — spec/03-approved/xap/xap.md
+§3 (RULED: 1221-b-1a, 1221-b-2a; ledger/rulings_2026_09_08_xap_serve_option_set_1221.md).
+
+`serve` binds a socket to a runtime; it does not build one. It takes a CLOSED
+set of nine keys — {runtime, tenant, shell, auth, session, block, tls, limits, push} — and refuses
+anything else with the key NAMED. Before #1221 half b, xap.md:236 promised that every
+[$xap:run] option "is also accepted by serve" and nine of them were read by
+nobody: a deployment that wrote {surfaces: (…)} on serve booted a server with no
+surfaces registered and no diagnostic. That promise is deleted; this suite is
+the executable pin that it stays deleted.
+
+READ THIS BEFORE ADDING A CASE — every case here uses a PORTLESS URL, and that
+is load-bearing, not cosmetic. The stdlib fixture runner grants the FULL
+capability set to any case whose out-err does not name CXER0271
+(vcx/tests/code_eval_fixtures_test.v — the `caps_set_all()` branch), so a serve
+case that reached start_xap_listener would bind a REAL socket and, with `block`
+defaulting to true, park the gate forever. A portless URL refuses at
+xap_serve_authority — before cap_guard and before the bind — whatever the grant
+is. Keep it portless.
+#]]
+
+  [case id=xap-serve-001-refuses-run-option level=core
+   [tags xap-serve serve options closed-set CXER4852]
+   [; RULED: 1221-b-1a — `surfaces:` is a genuine [$xap:run] key, and it was
+      the exact call the spec's own D3 example and the verb's docstring taught.
+      It used to be accepted and dropped: the server came up with no surfaces
+      registered. Now it is refused, by name, and the message says where the
+      key belongs. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:serve 'https://acme.example' {surfaces: ()}]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: serve does not take option "surfaces" — serve takes {runtime, tenant, shell, auth, session, block, tls, limits, limits-share, push}; run options belong to [$xap:run]; pass the runtime via runtime:' at='2:1']
+#]]
+  ]
+
+  [case id=xap-serve-002-refuses-unknown-option level=core
+   [tags xap-serve serve options unknown CXER4852]
+   [; A key that belongs to NEITHER verb — a plausible misspelling of `block`
+      — is refused identically. The guard is a closed set, not a run-key
+      blacklist: an option surface that only rejects the keys someone thought
+      of is the same silent acceptance one layer down. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:serve 'https://acme.example' {blocking: false}]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: serve does not take option "blocking" — serve takes {runtime, tenant, shell, auth, session, block, tls, limits, limits-share, push}; run options belong to [$xap:run]; pass the runtime via runtime:' at='2:1']
+#]]
+  ]
+
+  [case id=xap-serve-003-accepts-its-option-set level=core
+   [tags xap-serve serve options accepted auth CXER4852]
+   [; RULED: 1221-b-1a — all SIX keys pass the guard. The proof is that the
+      call reaches the `auth:` validator, which is the first check AFTER the
+      guard: the guard walks every entry and refuses on the first one outside
+      the closed set, so an [host-auth] complaint is only reachable once
+      `runtime`, `tenant`, `shell`, `auth`, `session` and `block` have all been
+      found in it. A bare [host-auth] with no [identity …] is the cheapest way to stand
+      at that validator without a seed env-var or a keypair. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: 'acme'}]]
+  [$xap:serve 'https://acme.example'
+    {runtime: $rt tenant: 'acme' shell: '/nonexistent' auth: [host-auth]
+     session: {store: 'mem://xap-serve-003'} block: false}]]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: serve auth: [host-auth] needs [identity did=… seed-env=…] — there is no anonymous responder (N-IDENT-2)' at='3:3']
+#]]
+  ]
+
+  [case id=xap-serve-004-portless-url-refused level=core
+   [tags xap-serve serve url port CXER4852]
+   [; The four non-`auth` keys pass the guard and the call reaches the port
+      check. Two things are pinned at once: the option set is genuinely open to
+      these keys (no refusal names any of them), and a serve URL without an
+      explicit port binds NOTHING — the property every case in this suite
+      leans on to stay out of the socket engine. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: 'acme'}]]
+  [$xap:serve 'https://acme.example' {runtime: $rt tenant: 'acme' shell: '/nonexistent' block: false}]]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: serve URL needs an explicit port: https://acme.example' at='3:3']
+#]]
+  ]
+
+  [case id=xap-serve-005-bound-runtime-without-attribution-refuses-at-boot level=core
+   [tags xap-serve serve session journal attribution CXER4902 issue-1292]
+   [; RULED: 1292-a — the guard, adopted as the issue's third ask. A runtime
+      bound to a durable journal commits nothing anonymously (journal's own
+      invariant, N-IMPL-1), so serving one with neither `session:` nor `auth:`
+      is a deployment that boots clean and then answers every click with a 403
+      nobody can act on — #1292 measured exactly that. It refuses HERE, before
+      the socket is bound, and the message names both ways through.
+
+      It refuses BEFORE the port check, which is why this case can state a
+      portless URL and still be the one arm in this suite that would otherwise
+      have reached the listener. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: 'acme' journal: {url: 'mem://xap-serve-005', stream: 'acts'}}]]
+  [$xap:serve 'https://acme.example' {runtime: $rt block: false}]]
+#]]
+   [out-err [#
+cx-err:CXER4902
+#]]
+  ]
+
+  [case id=xap-serve-006-session-configuration-satisfies-the-boot-guard level=core
+   [tags xap-serve serve session journal attribution issue-1292]
+   [; The same bound runtime, served WITH `session:`, passes the boot guard
+      and goes on to the port check — so the refusal above is about the
+      missing attribution and not about the journal binding itself. The
+      distinction matters: a guard that refused every bound runtime would
+      make the durable plane unservable, which is the defect, not the fix. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: 'acme' journal: {url: 'mem://xap-serve-006', stream: 'acts'}}]]
+  [$xap:serve 'https://acme.example'
+    {runtime: $rt session: {store: 'mem://xap-serve-006-sessions', login: '/auth/login'} block: false}]]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: serve URL needs an explicit port: https://acme.example' at='3:3']
+#]]
+  ]
+
+  [case id=xap-serve-007-session-must-be-a-configuration-map level=core
+   [tags xap-serve serve session CXER4852 issue-1292]
+   [; `session:` is the session module's own configuration map, not a handle
+      and not a boolean. A string here would read as "sessions, please" and
+      configure no store, so it is refused by shape with the shape named —
+      the same posture the option-set guard takes one line earlier. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: 'acme'}]]
+  [$xap:serve 'https://acme.example' {runtime: $rt session: 'on' block: false}]]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: serve session: expects the cx-platform/session configuration map — e.g. {store: "cx-store+xsp://…/t/", login: "/auth/login"}' at='3:3']
+#]]
+  ]
+
+  [case id=xap-serve-008-an-unbound-runtime-still-needs-no-session level=core
+   [tags xap-serve serve session dev-floor issue-1292]
+   [; RULED: 1292-a — the §22.1 localhost dev floor stays, for UNBOUND
+      runtimes only. Nothing an unbound runtime commits is durable, so there
+      is no journal entry to be honest about and no reason to make a demo
+      log in. The boot guard reads `journal:`, not `serve`. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $rt [$xap:run {tenant: 'acme'}]]
+  [$xap:serve 'https://acme.example' {runtime: $rt block: false}]]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: serve URL needs an explicit port: https://acme.example' at='3:3']
+#]]
+  ]
+
+  [case id=xap-serve-009-an-err-runtime-does-not-serve level=core gate=enforced
+   [tags xap-serve serve runtime err-propagation CXER4873 issue-1220 gap1814]
+   [; #1220 item 3 (RULED: INT-13). The measured chain: `[$xap:compose]`
+      refuses a non-`[feature]` document, the err BINDS, `[$xap:run {…
+      grammar: $g}]` answers that compose refusal as-is (`CXER4873`, since
+      xap-compose-gap1814-028, cx-private#1814; it answered `CXER4852` "run
+      grammar must be a composed [grammar …] document" before; RULED: STREAM-1,
+      GAPS-1) — and serve took that err as its
+      `runtime:` and bound a socket anyway. On a ported URL it printed
+      `cx-xap: serving tenant "" on http://…` and answered `GET /` with HTTP
+      200 over an empty panel, because `runtime:` arrives as a MAP VALUE and
+      collection construction does not propagate (code.md §9.2), so
+      `xap_runtime_of` failed silently and serve FABRICATED a fresh anonymous
+      runtime. "An operation cannot proceed on a failed operand" (code.md
+      §9.2, Implicit operand propagation): the err is serve's answer and
+      nothing binds.
+
+      The refusal is serve's act BEFORE the URL is parsed — the same place the
+      closed-key guard stands (RULED: 1221-b-1a) — which is what this portless
+      case reads. PRE-FIX this program answered, verbatim:
+        [err code=cx-err:CXER4852 message='E_XAP: serve URL needs an explicit port: https://acme.example']
+      i.e. the err runtime was not noticed at all and the call walked on to the
+      port check. The code is the same either way, so the MESSAGE is the
+      discriminator here and the twin below pins a distinct code as well.
+      The socket half (a ported URL binding nothing) rides
+      vcx/tests/xap_umbrella_test.v — this suite stays portless on purpose. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $g [$xap:compose [not-a-feature]]]
+      [= $rt [$xap:run {tenant: 'acme' grammar: $g}]]
+  [$xap:serve 'https://acme.example' {runtime: $rt block: false}]]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4873 message='E_XAP_FEATURE_INVALID: argument 1: [not-a-feature …] is not a [feature …] document']
+#]]
+  ]
+
+  [case id=xap-serve-010-the-runtime-err-is-propagated-not-relabelled level=core gate=enforced
+   [tags xap-serve serve runtime err-propagation CXER4873 issue-1220]
+   [; #1220 item 3, the twin that moves the CODE. The `runtime:` here is the
+      compose refusal itself (`CXER4873 E_XAP_FEATURE_INVALID`), so serve's
+      answer must be that err — not serve's own arg-shape code, and not the
+      portless-URL refusal a step later. Propagating rather than relabelling is
+      the point: the operator's problem is the feature document, and a serve
+      that answered `CXER4852` about its own option would send them to the
+      wrong file.
+      PRE-FIX this answered the portless-URL `CXER4852` — the err in
+      `runtime:` was dropped on the floor. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:serve 'https://acme.example' {runtime: [$xap:compose [not-a-feature]] block: false}]
+#]]
+   [out-err [#
+cx-err:CXER4873
+#]]
+  ]
+
+  [case id=xap-serve-011-retired-bare-namespace-refuses level=core gate=enforced
+   [tags xap namespace retired loader CXER0213 RS-4]
+   [; RULED: RS-4 — `cx-xap` gave up its own namespace and imports as
+      `cx-platform/xap`. The bare name is not an alias kept for comfort: it
+      refuses, with code.md §12.1's code for a resolver that matches no module,
+      so a program written against the retired spelling fails at load rather
+      than resolving to a surface whose namespace the tree no longer declares. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-xap' as=xap] [; migrate-namespace: keep -- the retired spelling IS this case ]
+[$xap:component counter]
+#]]
+   [out-err [#
+cx-err:CXER0213
+#]]
+  ]
+
+  [case id=xap-serve-012-retired-bare-namespace-names-the-new-spelling level=core gate=enforced
+   [tags xap namespace retired loader sentence RS-4]
+   [; The twin of 011 that pins the SENTENCE: the refusal names the spelling
+      that replaced the retired one, so the person reading it knows the one
+      edit to make — and the tool that makes it everywhere. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-xap' as=xap] [; migrate-namespace: keep -- the retired spelling IS this case ]
+[$xap:component counter]
+#]]
+   [out-err [#
+the namespace `cx-xap` was retired (RS-4) — import `cx-platform/xap` instead
+#]]
+  ]
+
+  [case id=xap-serve-013-a-map-runtime-is-refused-by-shape level=core gate=enforced
+   [tags xap-serve serve runtime shape CXER4852 issue-1510]
+   [; #1510: `runtime:` is the `[xap-runtime]` handle `[$xap:run]` answers
+      (xap.md §3, serve's option table). A value that is neither that handle
+      nor an `[err]` used to be read by `xap_runtime_of`, resolve to nothing,
+      and fall through to the "no runtime handed in" branch — serve FABRICATED
+      a fresh anonymous runtime around it and, on a ported URL, printed
+      `cx-xap: serving tenant ""` and bound the socket. Here the map is a run
+      option set handed to the wrong verb. It is refused by shape, CXER4852
+      (the code serve's option guard and its `session:` shape check already
+      answer), where #1220's err propagation stands: before the URL is parsed.
+      PRE-FIX this answered the portless-URL refusal a step later:
+        [err code=cx-err:CXER4852 message='E_XAP: serve URL needs an explicit port: https://acme.example'] ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:serve 'https://acme.example' {runtime: {tenant: 'acme'} block: false}]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: serve runtime: expects the [xap-runtime] handle [$xap:run] answers — got a map' at='2:1']
+#]]
+  ]
+
+  [case id=xap-serve-014-a-string-runtime-is-refused-by-shape level=core gate=enforced
+   [tags xap-serve serve runtime shape CXER4852 issue-1510]
+   [; The twin of 013 for a scalar: a tenant NAME where the runtime belongs.
+      It used to serve an empty runtime whose tenant was not even the string
+      written (`serving tenant ""`); it is refused by shape and names what it
+      got. PRE-FIX: the portless-URL refusal, as in 013. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:serve 'https://acme.example' {runtime: 'acme' block: false}]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: serve runtime: expects the [xap-runtime] handle [$xap:run] answers — got a string' at='2:1']
+#]]
+  ]
+
+  [case id=xap-serve-015-a-handle-naming-no-live-runtime-is-refused level=core gate=enforced
+   [tags xap-serve serve runtime closed CXER4859 issue-1510]
+   [; A value SHAPED like the handle but naming no runtime this process holds
+      is the §4.7 refusal every other runtime verb answers for it —
+      `cx-err:CXER4859 E_XAP_RUNTIME_CLOSED` — and never a fabricated runtime
+      with a fresh id. PRE-FIX: the portless-URL refusal, as in 013. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:serve 'https://acme.example' {runtime: [xap-runtime id=999] block: false}]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4859 message='E_XAP_RUNTIME_CLOSED: unknown runtime handle' at='2:1']
+#]]
+  ]
+
+  [case id=xap-serve-016-a-malformed-limit-refuses-the-serve level=core
+   [tags xap-serve serve options limits CXER4852]
+   [; cx-platform-xap#22 slice 3: `limits:` takes the [limit …] buckets
+      http.md §14.4 declares. A limit the bridge cannot honour refuses the
+      serve before anything binds — never an unlimited bridge its author meant
+      to bound. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:serve 'https://acme.example' {limits: [limit key=everyone rate=1]}]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: serve limits: cx-err:CXER0001: [$xap:serve] limits: [limit] key= must be ip, route, ip-route, principal or principal-route (got `everyone`)' at='2:1']
+#]]
+  ]
+
+  [; ── the runtime's closeable contract (xap.md §2.1, §4.7, §8; #1727) ───────
+     These cases sit beside xap-serve-015 because they are its other half: 015
+     grades the refusal a handle naming no live runtime gets, and these grade
+     how a live runtime STOPS being one. [?with-open] is the only spelling of
+     close the spec gives (no new verb): its close fires the runtime's
+     registered `xap/close` contract on scope exit. PRE-FIX, every case here
+     refused at the binding — `cx-err:CXER0108 [?with-open] binding … is not
+     a closeable resource` — the error §4.7 and §8 say the runtime never
+     raises. ]
+
+  [case id=xap-runtime-close-001-with-open-takes-and-closes-a-runtime level=core gate=enforced
+   [tags xap runtime close with-open closeable CXER0108 issue-1727]
+   [; §4.7: "[xap-runtime] carries the closeable contract (§2.1):
+      [?with-open]-able … never raises CXER0108". The body sees the live
+      runtime; the scope exit fires its close exactly once. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $t [?with-open [= $r [$xap:run {tenant: 'acme'}]] [$concat '' $r@tenant]]]
+  [closed tenant=$t log=[?test-close-log]]]
+#]]
+   [out-text [#
+[closed tenant=acme log='xap/close']
+#]]
+  ]
+
+  [case id=xap-runtime-close-002-a-second-close-is-a-no-op level=core gate=enforced
+   [tags xap runtime close idempotent with-open issue-1727]
+   [; §4.7: "idempotent close". The handle a first [?with-open] closed is
+      bound by a second one: the second scope exit closes nothing, raises
+      nothing, and the close log holds ONE `xap/close`. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $h [?with-open [= $r [$xap:run {tenant: 'acme'}]] $r]]
+  [= $again [?with-open [= $r2 $h] [done]]]
+  [closed log=[?test-close-log] [again $again]]]
+#]]
+   [out-text [#
+[closed log='xap/close' [again [done]]]
+#]]
+  ]
+
+  [case id=xap-runtime-close-003-an-op-on-a-closed-runtime-is-cxer4859 level=core gate=enforced
+   [tags xap runtime close closed CXER4859 issue-1727]
+   [; §4.7: "an op on a closed runtime → cx-err:CXER4859
+      E_XAP_RUNTIME_CLOSED". The handle outlives its scope as a value; the
+      runtime it named does not — the same refusal xap-serve-015's forged
+      handle gets, now reachable by an ordinary program. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $h [?with-open [= $r [$xap:run {tenant: 'acme'}]] $r]]
+  [$xap:emit $h [do :ping] {actor: 'u' authority: 'g'}]]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4859 message='E_XAP_RUNTIME_CLOSED: unknown runtime handle' at='3:3']
+#]]
+  ]
+
+  [case id=xap-runtime-close-004-close-flushes-the-bound-journal level=core gate=enforced
+   [tags xap runtime close journal flush refold issue-1727]
+   [; §4.7: "Close drains the bus + flushes the journal". Every act the
+      runtime acknowledged inside the scope is on the bound journal after
+      it closes: a second runtime over the same journal re-folds both
+      (§3.1.1 restart = re-fold). The journal is the CALLER's handle, so
+      the close leaves it open — the second runtime binds it unchanged. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/journal']
+[?let [= $rates
+  [feature name=rates
+   [nouns [noun name=rate [field name=v type=int]]]
+   [verbs [verb name=post effect=act scope=shared consequence=reversible [intent [do :post]] [writes rate]]]
+   [requirements [requirement kind=functional as=user traces=post [want 'to post'] [so 'posted']]]]]
+ [= $g [$xap:compose $rates]]
+ [= $j [$journal:open "mem://x1727-flush" "demo"]]
+ [= $done [?with-open [= $rt [$xap:run {tenant: "demo" grammar: $g journal: $j}]]
+   [$xap:emit $rt [do :post [v 5]] {actor: "u" authority: "g"}]
+   [$xap:emit $rt [do :post [v 7]] {actor: "u" authority: "g"}]
+   [done]]]
+ [= $rt2 [$xap:run {tenant: "demo" grammar: $g journal: $j}]]
+  [refolded [?for [in $s [$xap:state $rt2 '/rate']] [yield [r [?splice $s]]]]]]
+#]]
+   [out-text [#
+[refolded [r {actor: u, v: 5}] [r {actor: u, v: 7}]]
+#]]
+  ]
+
+  [case id=xap-runtime-close-005-close-releases-only-what-the-runtime-owns level=core gate=enforced
+   [tags xap runtime close sibling ownership fabric issue-1727]
+   [; §4.7: close "releases the sibling handles IT OWNS". A [fabric] handle
+      the caller opened and passed as the journal binding is the caller's:
+      after the runtime closes, the caller's fabric is still open and
+      still publishes onto the same journal (seq 2 follows the runtime's
+      seq 1). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/fabric' as=fabric]
+[?let [= $rates
+  [feature name=rates
+   [nouns [noun name=rate [field name=v type=int]]]
+   [verbs [verb name=post effect=act scope=shared consequence=reversible [intent [do :post]] [writes rate]]]
+   [requirements [requirement kind=functional as=user traces=post [want 'to post'] [so 'posted']]]]]
+ [= $g [$xap:compose $rates]]
+ [= $j [$journal:open "mem://x1727-own" "demo"]]
+ [= $f [$fabric:open $j]]
+ [= $done [?with-open [= $rt [$xap:run {tenant: "demo" grammar: $g journal: $f}]]
+   [$xap:emit $rt [do :post [v 5]] {actor: "u" authority: "g"}]
+   [done]]]
+ [= $p [$fabric:publish $f "acts" [note] {actor: "u" authority: "g"}]]
+  [kept seq=[$concat '' $p@seq]]]
+#]]
+   [out-text [#
+[kept seq='2']
+#]]
+  ]
+
+  [case id=xap-runtime-close-006-resolve-on-a-closed-runtime-is-cxer4859 level=core gate=enforced
+   [tags xap runtime close resolve CXER4859 issue-1772]
+   [; §4.7: an op on a closed runtime → CXER4859. The context→composition
+      entry of [$xap:resolve] dispatches on the runtime-handle SHAPE, so a
+      closed handle falls to the term-resolution branch and answers CXER4852
+      ("got neither") — the adversarial reader's X1, red at 05e10599e;
+      enforced with #1772's one entry check. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?let [= $h [?with-open [= $r [$xap:run {tenant: 'acme'}]] $r]]
+  [$string [$xap:resolve $h [context] {}]@code]]
+#]]
+   [out-text [#
+'cx-err:CXER4859'
+#]]
+  ]
+
+  [case id=xap-runtime-close-007-render-with-a-closed-context-is-cxer4859 level=core gate=enforced
+   [tags xap runtime close render CXER4859 issue-1772]
+   [; §4.7: an op on a closed runtime → CXER4859. [$xap:render] with
+      {context: $closed} renders the surface over an EMPTY fold silently
+      ([list [item]]) instead of refusing — the adversarial reader's X2,
+      red at 05e10599e; enforced with #1772's one entry check. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:component guestbook {bind: "/guestbook" emits: ([do :sign [name :string]])
+   view: [?fn ($gs) [panel [list [?for [in $g $gs] [yield [item $g/name]]]]]] working-panel: :none}]
+[?let [= $h [?with-open [= $rt [$xap:run {tenant: "demo" components: (guestbook)}]] [?let [= $e [$xap:emit $rt [do :sign [name "Ada"]]]] $rt]]]
+  [$string [$xap:render [$xap:surface "guestbook" [$xap:panel guestbook {}]] {accept: "application/cx" context: $h}]@code]]
+#]]
+   [out-text [#
+'cx-err:CXER4859'
+#]]
+  ]
+
+  [case id=xap-runtime-close-008-an-idless-runtime-context-is-cxer4859 level=core gate=enforced
+   [tags xap runtime close render CXER4859 issue-1772]
+   [; §4.7 / §3.1 serve's rule: an [xap-runtime] naming no runtime this
+      process holds refuses CXER4859. The runtime-taking option keys
+      (context:, runtime:) read an id-less [xap-runtime] as such a handle —
+      render must not draw the surface over an unbound fold for it. The
+      #1772 round's adversarial reader's x3a, red on its first fix. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:component guestbook {bind: "/guestbook" emits: ([do :sign [name :string]])
+   view: [?fn ($gs) [panel [list [?for [in $g $gs] [yield [item $g/name]]]]]] working-panel: :none}]
+[$string [$xap:render [$xap:surface "guestbook" [$xap:panel guestbook {}]] {accept: "application/cx" context: [xap-runtime tenant=demo]}]@code]
+#]]
+   [out-text [#
+'cx-err:CXER4859'
+#]]
+  ]
+
+  [case id=xap-runtime-close-009-a-closed-handle-as-panel-data-is-not-an-op level=core gate=enforced
+   [tags xap runtime close panel data issue-1772]
+   [; §2.4: components and surfaces are pure data. A closed runtime handle
+      carried as a VALUE in a panel's props is data, not an op on the runtime,
+      so the CXER4859 entry check reads only the runtime-taking option keys
+      (context:, runtime:) and the verb's positional arguments. The #1772
+      round's adversarial reader's x3c (an over-refusal of its first fix). ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:component guestbook {bind: "/guestbook" emits: ([do :sign [name :string]])
+   view: [?fn ($gs) [panel [list [?for [in $g $gs] [yield [item $g/name]]]]]] working-panel: :none}]
+[?let [= $h [?with-open [= $rt [$xap:run {tenant: "demo" components: (guestbook)}]] $rt]]
+  [$name [$xap:panel guestbook {note: $h}]]]
+#]]
+   [out-text [#
+xap-panel
+#]]
+  ]
+
+  [; ── Web Push, the server half (xap.md §29; cx-platform-xap#21) ───────────
+     RFC 8291 encryption is graded byte for byte against the RFC's own example
+     (its sender key and salt pinned through the two options that exist for
+     exactly this); the refusals grade a malformed subscription, the closed
+     option set, the clock grant VAPID's exp reads, and a VAPID subject that is
+     not a URI. Delivery itself is graded by vcx/tests/xap_push_test.v against
+     a local push service. ]
+  [case id=xap-serve-017-push-encrypt-is-the-rfc-8291-example level=core
+   [tags xap-serve push web-push rfc8291]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[$bytes:to-base64-url
+  [$xap:push-encrypt
+    {endpoint: 'https://push.example.net/p/1'
+     keys: {p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4' auth: 'BTBZMqHH6r4Tts7J_aSIgg'}}
+    'When I grow up, I want to be a watermelon'
+    {sender-key: [ec-private-key crv='P-256' d='yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw']
+     salt: [$bytes:from-base64-url 'DGv6ra1nlYgDCS1FRnbzlw']}]]
+#]]
+   [out-text [#
+DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A_yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN
+#]]
+  ]
+
+  [case id=xap-serve-018-push-a-malformed-subscription-refuses level=core
+   [tags xap-serve push web-push CXER4852]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:push-encrypt {endpoint: 'https://push.example.net/p/1' keys: {p256dh: 'AAAA' auth: 'BTBZMqHH6r4Tts7J_aSIgg'}} 'x']
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: push-encrypt: the subscription p256dh is the 65-byte P-256 point, base64url (got 3 bytes)' at='2:1']
+#]]
+  ]
+
+  [case id=xap-serve-019-push-options-are-a-closed-set level=core
+   [tags xap-serve push web-push options closed-set CXER0100]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:push-encrypt [push-subscription endpoint='https://push.example.net/p/1' p256dh='BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4' auth='BTBZMqHH6r4Tts7J_aSIgg'] 'x' {padding: 16}]
+#]]
+   [out-text [#
+[err code=cx-err:CXER0100 message='E_XAP: push-encrypt does not take option "padding" — it takes {sender-key, salt, record-size}' at='2:1']
+#]]
+  ]
+
+  [case id=xap-serve-020-push-vapid-reads-the-clock-grant level=core
+   [tags xap-serve push web-push vapid CXER0271]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:push-vapid 'https://push.example.net/p/1' {vapid-key: [ec-private-key crv='P-256' d='yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw'] subject: 'mailto:ops@example.com'}]
+#]]
+   [out-text [#
+[err code=cx-err:CXER0271 message='E_CAP_DENIED: clock capability required for xap-push-vapid; none granted (grant via --allow-clock)' at='2:1']
+#]]
+  ]
+
+  [case id=xap-serve-021-push-vapid-subject-is-a-uri level=core
+   [tags xap-serve push web-push vapid CXER4852]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:push-vapid 'https://push.example.net/p/1' {vapid-key: [ec-private-key crv='P-256' d='yfWPiYE-n46HLnH0KqZOF1fJJU3MYrct3AELtAQ-oRw'] subject: 'ops@example.com'}]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: push-vapid needs subject: a mailto: or https: URI the push service can reach the sender at (RFC 8292 §2.1)' at='2:1']
+#]]
+  ]
+
+  [case id=xap-serve-022-push-a-malformed-push-option-refuses-the-serve level=core
+   [tags xap-serve push web-push serve options CXER4852]
+   [; xap.md §29.1: serve's `push:` is read at boot; a push configuration the
+      bridge cannot sign with refuses before anything binds. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:serve 'https://acme.example' {push: {subject: 'mailto:ops@example.com'}}]
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: serve push: needs vapid-key: (an [ec-private-key], [$xap:push-keypair])' at='2:1']
+#]]
+  ]
+
+  [case id=xap-serve-023-push-notify-needs-a-runtime-served-with-push level=core
+   [tags xap-serve push web-push CXER4852]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:push-notify [$xap:run {tenant: "demo"}] 'anonymous' 'goal']
+#]]
+   [out-text [#
+[err code=cx-err:CXER4852 message='E_XAP: push-notify: the runtime is not served with push: (xap.md §29.1)' at='2:1']
+#]]
+  ]
+]

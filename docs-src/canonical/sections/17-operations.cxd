@@ -320,8 +320,8 @@ $ cx store-serve --config cxstore.service.cx \\
               out, trace id), CX or JSON, with the health and ready
               probes suppressed as noise. The record carries no
               credential material, and the startup banner redacts the
-              userinfo of any mount URL that has one (an
-              `ftp://user:pass@…` substrate) rather than printing
+              userinfo of any mount URL that has one
+              rather than printing
               it."""]
       [item """**Backpressure, on by default.** The bootstrap surface
               and the gRPC edge run a token-bucket rate limit plus a
@@ -450,7 +450,7 @@ $ make check   # the drift gate — specs against the implementation, fails on d
       [tr [th 'variable'] [th 'default'] [th 'meaning']]
       [tr [td 'CX_HTTP_N'] [td 'min(4, cores)'] [td 'HTTP reactor (socket-owner) count. An integer is honored as-is; `max` means one per core. Fan-out past 4 rarely helps — the default scales from laptop to server.']]
       [tr [td 'CX_HTTP_EXEC'] [td '16'] [td 'HTTP executor threads running handlers — deliberately above the reactor count so a handler parked on an upstream call never freezes the serve plane.']]
-      [tr [td 'CX_HTTP_QUEUE'] [td '1024'] [td 'Pending-request queue bound: at most N requests wait for an executor and the next answers 503 at once — under overload a fast refusal keeps latency low for the requests served. `conns` lifts the bound to the open connections (a connection queues at most one request): no 503 until the connection capacity, at the price of every queued request waiting its turn.']]
+      [tr [td 'CX_HTTP_QUEUE'] [td 'conns'] [td 'Pending-request queue bound. The default, `conns`, is the open connections (a connection queues at most one request): no 503 until the connection capacity, every queued request answered in its turn. An integer N is at most N waiting requests and the next answers 503 at once — under overload a fast refusal keeps latency low for the requests served.']]
       [tr [td 'CX_WORKER_THREADS'] [td '(unset)'] [td 'Sizes the worker thread pool — sizing only, never a semantics dial. [?worker] and [?async] bodies always spawn concurrently; the old =0 synchronous-fallback semantics are retired and non-conforming.']]
       [tr [td 'CX_REGISTRY'] [td '(unset)'] [td 'Store URL binding the feature registry for `pkg:` module references; unset, a `pkg:` resolution fails closed (CXER4889).']]
       [tr [td 'CX_STORE_KEK_<id>'] [td '(unset)'] [td 'Key-encryption-key material for encrypted stores, injected by id — key material never lives in config files.']]
@@ -477,7 +477,7 @@ cx vX.Y.Z             [# a RELEASE build — see below #]
   commit   3ed9ade5
   built    2026-08-20T05:52:49Z
   gc       e — Perceus RC front line + precise STW vgc backstop
-  V fork   b3d0da670
+  V fork   b3d0da670 (compiler src e6fd67752730 bin 189af4402650)
   engines  sqlite redis
   features (none)"""]
     [body

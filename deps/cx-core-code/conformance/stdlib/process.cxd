@@ -1,0 +1,2291 @@
+[test-suite name=process ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/process (spec/03-approved/stdlib/process.md §6).
+
+   Each program imports the bundled module via [?lib 'cx-stdlib/process']
+   (resolver MUST be quoted) then calls [$process:fn args]. The LAST
+   expression is the rendered result.
+
+   DETERMINISM / EFFECTFUL MODULE: cx-stdlib/process is impure Tier-B
+   runtime (§1). EVERY public function is `impure` (§3) and operates on a
+   spawned child process, so EVERY one requires the `subprocess`
+   capability — both the spawn-family entry points AND the operations on
+   an already-spawned child (§7: "Every function in this module operates
+   on a spawned child process and therefore requires the `subprocess`
+   capability"). The stdlib eval runner evaluates each case under
+   `code.new_env()`, which grants NO capabilities (deny-by-default per
+   spec/03-approved/core/security.md §2). At the effect point the active set is
+   checked FIRST; with the `subprocess` grant absent the function raises
+   E_CAP_DENIED = `cx-err:CXER0271` (security.md §4: "a denied effect at
+   the effect point raises CXER0271"; process.md §7: effectful functions
+   "raise cx-err:CXER0271 when the grant is absent").
+
+   Consequently the deterministic, runner-faithful, spec-grounded
+   assertion for the happy-path call of every process function is the
+   capability-denied error CXER0271 — real subprocess side effects
+   (spawning binaries, signalling, allocating ptys) are neither
+   reproducible nor safe inside the conformance harness, and AUTHORING.md
+   ("Capability-gated / effectful") directs us to fixture the
+   capability-denied error rather than real side effects. Each public
+   function therefore gets a CXER0271 case exercising its real call shape
+   (correct arity / arg kinds per the §3 [?def] signature). Several
+   functions additionally get distinct call-shape cases for spec-called-out
+   behaviors (argv-injection literal, empty-argv, env augment/clear, cwd,
+   timeout, $check, pipeline stages, signal atoms) — all still gated to
+   CXER0271 under the runner's empty capability set.
+
+   PROCESS-SPECIFIC ERROR CODES (CXER4000–CXER4013, §5): these are
+   documented behaviors that fire only AFTER the capability check passes
+   (a granted spawn that then hits empty-argv, missing-cwd, not-found,
+   timeout, pipefail+check, closed-handle, non-group-leader, pty-unsupported,
+   encoding-invalid, etc.). Under the runner's empty capability set the
+   capability check short-circuits FIRST, so a correct implementation
+   raises CXER0271 — NOT the CXER4xxx code — for a program with no
+   `grant`. Asserting CXER4001/4003/4006/4007/4009/4011/4012 on a
+   NO-GRANT case would therefore FAIL a correct implementation (a wrong
+   fixture is worse than a missing one, AUTHORING.md "Grounding").
+
+   A DENY-ONLY SUITE HIDES DEFECTS — the #1028 lesson, recorded here
+   because this header is what licensed the gap. Every case below
+   028 is a no-grant CXER0271 case, and several were written to
+   exercise a specific CALL SHAPE (env augment/clear, cwd, stage
+   `[opts …]`). A deny case cannot do that: the guard raises before the
+   body runs, so the shape it names is never reached. process-019
+   asserted a pipeline stage `[opts cwd="/tmp"]` for months while
+   `proc_pipeline` dropped `[opts …]` on the floor entirely — the
+   fixture was green throughout, because CXER0271 is all it ever
+   tested. That is the vacuous-gate shape: a fixture whose subject is
+   unreachable is coverage of the capability guard, not of the feature
+   in the program text.
+
+   So the rule for this suite is now: a deny case pins the CXER0271
+   contract and NOTHING else, and any option or element whose behavior
+   is worth asserting gets a `grant='subprocess'` TWIN that actually
+   runs it (028-064). The deny cases stay — process-019 included — as
+   the capability-contract half of each pair.
+
+   THE ENCODING CASES (060-064), §4.7. `$encoding` was declared on all
+   three entry points and read by NONE until #1028 wired `pipeline`;
+   060-064 close the other two (#1035). 060 pins `:bytes` on `run` —
+   the `::bytes` type ascription on the captured attributes is the
+   observable difference, since the byte count is identical either way.
+   061 and 063 pin the accepted-set refusal (CXER0100) at `run` and
+   `spawn`: a misspelled encoding must not silently mean the default,
+   because the default is a DECODE. 062 pins CXER4008 on an invalid
+   UTF-8 sequence under the default encoding. 064 is the other half of
+   063 — a VALID `$encoding` on `spawn` is accepted and the child
+   spawns — because a refusal case alone cannot show that the new
+   validation admits what it should.
+
+   THE TWO RESOURCE CASES (058, 059), §4.4. Both assert that `run` has
+   STOPPED OWNING the child by the time it returns, and neither can be
+   written as a deny case for the reason above.
+
+   058 — the child counts the PARENT's open fds, by the parent's pid
+   (/proc/$PPID/fd, else lsof): since cx-core-code#174 a child holds
+   only 0-2, so its own /dev/fd no longer shows them. §4.4 requires
+   `run` to close the parent ends of the pipes it opened, so that count
+   must be FLAT across captured runs (and not 0: the count is read). Pre-
+   #1034 nothing closed a parent-side capture fd anywhere in the module —
+   `wait` is a bare `waitpid` and `fd_slurp` reads to EOF and returns the
+   bytes — so this read `false` and the raw counts climbed 5, 7, 9, 11,
+   two per call, for the life of the interpreter.
+
+   059 — §4.5's FORCED phase, reached only by a child that ignores
+   SIGTERM, plus §2.3's "when `signaled` is true, `exit-code` carries the
+   platform's signal-encoded status (128 + signum)": 128 + SIGKILL(9) =
+   137. The exit code is what makes the reap observable. Pre-#1034 the
+   forced kill went through V's `signal_kill()`, whose last act is
+   `status = .aborted`, and V's `wait()` returns without a syscall for
+   any status outside running/stopped — so the killer disqualified its
+   own victim from ever being waited on. The child stayed a zombie and
+   `exit-code` kept the stale 0 from the last liveness poll: this case
+   read `exit-code=0` for a process killed by a signal. A child that
+   DIES on SIGTERM never showed any of it, because the grace loop polls
+   `is_alive()` and V implements that as a `waitpid(WNOHANG)` that reaps
+   as a side effect — which is why every well-behaved fixture was green.
+   Bounded: a 2,000 ms budget plus §4.5's fixed grace. That budget is the
+   CASE's, not a spec bound — §3.1 leaves `$timeout-ms` entirely to the
+   caller and §4.5 bounds nothing but the escalation's ORDER — and it is
+   sized so the deadline cannot beat the child to `trap '' TERM`: the
+   ignore-disposition is installed by a shell that must first be
+   scheduled, exec'd and parsed, so a budget near that start-up cost
+   pins the DEFAULT disposition instead and the child exits 143 /
+   SIGTERM. At 100 ms that is what a loaded box measured (#1423) — a
+   fixture race, not a `run` defect. Measured 2026-09-15 in this
+   worktree: the child's fork→exec→`trap`→exit→reap ran 9-21 ms on an
+   idle box and up to 77 ms at load 180, so the old budget's margin was
+   thinner than the jitter it had to absorb; 20 runs at 2,000 ms under
+   that same load pinned SIGKILL every time.
+
+   NOTE: no inter-fixture comment blocks appear between cases (a comment
+   between sections risks capture into the preceding section payload);
+   all explanatory prose lives in this doc header or in tags.
+#]]
+
+ [case id=process-001-run-cap-denied level=core
+  [tags process run capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hello")]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-002-run-argv-injection-literal level=core
+  [tags process run injection argv CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "a; rm b")]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-003-run-stdin-feed level=core
+  [tags process run stdin capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("cat") stdin="piped input"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-004-run-env-augment level=core
+  [tags process run env augment capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("printenv", "FOO") env=[map FOO="bar"]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-005-run-env-clear level=core
+  [tags process run env env-clear hermetic capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("env") env-clear=true env=[map ONLY="x"]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-006-run-cwd level=core
+  [tags process run cwd capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("pwd") cwd="/tmp"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-007-run-timeout-kill level=core
+  [tags process run timeout kill-on-timeout capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("sleep", "10") timeout-ms=100 kill-on-timeout=true]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-008-run-check-nonzero level=core
+  [tags process run check capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("false") check=true]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-009-spawn-cap-denied level=core
+  [tags process spawn capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:spawn ("tail", "-f", "/var/log/app.log") stderr=:inherit]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-010-stdin-cap-denied level=core
+  [tags process stdin handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:stdin [$process:spawn ("cat")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-011-stdout-cap-denied level=core
+  [tags process stdout handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:stdout [$process:spawn ("echo", "hi")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-012-stderr-cap-denied level=core
+  [tags process stderr handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:stderr [$process:spawn ("echo", "hi")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-013-pid-cap-denied level=core
+  [tags process pid handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pid [$process:spawn ("sleep", "30")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-014-wait-cap-denied level=core
+  [tags process wait handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:wait [$process:spawn ("echo", "hi")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-015-wait-timeout-cap-denied level=core
+  [tags process wait-timeout handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:wait-timeout [$process:spawn ("sleep", "30")] 100]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-016-poll-cap-denied level=core
+  [tags process poll handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:poll [$process:spawn ("sleep", "30")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-017-close-cap-denied level=core
+  [tags process close handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:close [$process:spawn ("echo", "hi")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-018-pipeline-pipefail level=core
+  [tags process pipeline pipefail stage capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "printf" "a\nb\nERR\n"]], [stage [argv "grep" "ERR"]])]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-019-pipeline-stage-opts level=core
+  [tags process pipeline stage opts cwd capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "grep" "-h" "ERROR"]], [stage [argv "sort" "-u"] [opts cwd="/tmp"]]) stdin="ERROR\n"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-020-send-signal-cap-denied level=core
+  [tags process send-signal handle atom capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:send-signal [$process:spawn ("sleep", "30")] :hup]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-021-terminate-cap-denied level=core
+  [tags process terminate handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:terminate [$process:spawn ("sleep", "30")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-022-kill-cap-denied level=core
+  [tags process kill handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:kill [$process:spawn ("sleep", "30")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-023-kill-group-cap-denied level=core
+  [tags process kill-group handle atom group capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:kill-group [$process:spawn ("./serve.sh") new-process-group=true] :term]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-024-spawn-pty-cap-denied level=core
+  [tags process spawn-pty pty capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:spawn-pty ("vi", "notes.txt")]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-025-pty-cap-denied level=core
+  [tags process pty handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pty [$process:spawn-pty ("vi", "notes.txt")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-026-window-size-cap-denied level=core
+  [tags process window-size pty handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:window-size [$process:spawn-pty ("vi", "notes.txt")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-027-set-window-size-cap-denied level=core
+  [tags process set-window-size pty handle capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:set-window-size [$process:spawn-pty ("vi", "notes.txt")] 40 120]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+ [case id=process-028-run-echo-exit-granted level=core gate=enforced grant='subprocess'
+  [tags process run exit-code granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $r [$process:run ("echo", "hi")]] $r@exit-code]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=process-029-run-stdout-granted level=core gate=enforced grant='subprocess'
+  [tags process run stdout granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$process:run ("echo", "hi")]] [$strings:contains $r@stdout "hi"]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=process-030-run-false-nonzero-granted level=core gate=enforced grant='subprocess'
+  [tags process run exit-code nonzero granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $r [$process:run ("false",)]] $r@exit-code]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=process-031-spawn-pid-positive-granted level=core gate=enforced grant='subprocess'
+  [tags process spawn pid granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("echo", "x")]] [= $p [> [$process:pid $h] 0]] [= $w [$process:wait $h]] $p]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=process-032-wait-exit-granted level=core gate=enforced grant='subprocess'
+  [tags process spawn wait granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("echo", "x")]] [$process:wait $h]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=process-033-wait-timeout-granted level=core gate=enforced grant='subprocess'
+  [tags process wait-timeout granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("sleep", "0.05")]] [$process:wait-timeout $h 5000]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=process-034-poll-after-exit-granted level=core gate=enforced grant='subprocess'
+  [tags process poll granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("echo", "x")]] [= $w [$process:wait $h]] [$process:poll $h]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=process-035-close-returns-null-granted level=core gate=enforced grant='subprocess'
+  [tags process close granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("echo", "x")]] [= $w [$process:wait $h]] [$process:close $h]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=process-036-stdin-stream-granted level=core gate=enforced grant='subprocess'
+  [tags process stdin granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("echo", "x")]] [= $si [$process:stdin $h]] [= $w [$process:wait $h]] [$process:close $h]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=process-037-stdout-stream-granted level=core gate=enforced grant='subprocess'
+  [tags process stdout granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("echo", "x")]] [= $so [$process:stdout $h]] [= $w [$process:wait $h]] [$process:close $h]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=process-038-stderr-stream-granted level=core gate=enforced grant='subprocess'
+  [tags process stderr granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("echo", "x")]] [= $se [$process:stderr $h]] [= $w [$process:wait $h]] [$process:close $h]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=process-039-pipeline-exit-granted level=core gate=enforced grant='subprocess'
+  [tags process pipeline exit-code granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $p [$process:pipeline ([stage [argv "echo" "hi"]])]] $p@exit-code]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=process-040-send-signal-term-granted level=core gate=enforced grant='subprocess'
+  [tags process send-signal wait granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("sleep", "5")]] [= $s [$process:send-signal $h :term]] [$process:wait $h]]
+#]]
+  [out-text [#
+143
+#]]
+ ]
+
+ [case id=process-041-terminate-wait-granted level=core gate=enforced grant='subprocess'
+  [tags process terminate wait granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("sleep", "5")]] [= $t [$process:terminate $h]] [$process:wait $h]]
+#]]
+  [out-text [#
+143
+#]]
+ ]
+
+ [case id=process-042-kill-wait-granted level=core gate=enforced grant='subprocess'
+  [tags process kill wait granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("sleep", "5")]] [= $k [$process:kill $h]] [$process:wait $h]]
+#]]
+  [out-text [#
+137
+#]]
+ ]
+
+ [case id=process-043-kill-group-granted level=core gate=enforced grant='subprocess'
+  [tags process kill-group wait granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("sleep", "5")]] [= $k [?else [$process:kill-group $h :kill] [not-a-group-leader]]] [>= [$process:wait $h] 0]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=process-044-spawn-pty-pid-granted level=core gate=enforced grant='subprocess'
+  [tags process spawn-pty pid granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn-pty ("echo", "hi")]] [= $p [> [$process:pid $h] 0]] [= $w [$process:wait $h]] $p]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=process-045-window-size-rows-granted level=core gate=enforced grant='subprocess'
+  [tags process window-size spawn-pty granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn-pty ("sleep", "0.3")]] [= $ws [$process:window-size $h]] [= $r $ws@rows] [= $w [$process:wait $h]] $r]
+#]]
+  [out-text [#
+24
+#]]
+ ]
+
+ [case id=process-046-pty-set-window-size-granted level=core gate=enforced grant='subprocess'
+  [tags process pty set-window-size granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn-pty ("sleep", "0.3")]] [= $sw [$process:set-window-size $h 30 100]] [= $pt [$process:pty $h]] [= $w [$process:wait $h]] [$process:close $h]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=process-047-pipeline-cwd-granted level=core gate=enforced grant='subprocess'
+  [tags process pipeline cwd granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$process:pipeline ([stage [argv "pwd"]]) cwd="/"]] [$strings:trim $p@stdout]]
+#]]
+  [out-text [#
+'/'
+#]]
+ ]
+
+ [case id=process-048-pipeline-stage-opts-cwd-granted level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts cwd override granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$process:pipeline ([stage [argv "pwd"] [opts cwd="/usr"]]) cwd="/"]] [$strings:trim $p@stdout]]
+#]]
+  [out-text [#
+'/usr'
+#]]
+ ]
+
+ [case id=process-049-pipeline-env-granted level=core gate=enforced grant='subprocess'
+  [tags process pipeline env augment granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$process:pipeline ([stage [argv "printenv" "CXPROBE1028"]]) env=[map CXPROBE1028="reached"]]] [$strings:trim $p@stdout]]
+#]]
+  [out-text [#
+reached
+#]]
+ ]
+
+ [case id=process-050-pipeline-env-clear-granted level=core gate=enforced grant='subprocess'
+  [tags process pipeline env-clear hermetic granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$process:pipeline ([stage [argv "env"]]) env-clear=true env=[map ONLY="x"]]] [$strings:trim $p@stdout]]
+#]]
+  [out-text [#
+'ONLY=x'
+#]]
+ ]
+
+ [case id=process-051-pipeline-stage-opts-env-clear-granted level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts env-clear override granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$process:pipeline ([stage [argv "env"] [opts env-clear=true]]) env=[map ONLY="x"]]] [$strings:trim $p@stdout]]
+#]]
+  [out-text [#
+'ONLY=x'
+#]]
+ ]
+
+ [case id=process-052-pipeline-stage-opts-search-path-granted level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts search-path granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$process:pipeline ([stage [argv "/bin/echo" "hi"] [opts search-path=false]])]] [$strings:trim $p@stdout]]
+#]]
+  [out-text [#
+hi
+#]]
+ ]
+
+ [case id=process-053-pipeline-encoding-bytes-granted level=core gate=enforced grant='subprocess'
+  [tags process pipeline encoding bytes granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/bytes']
+[?let [= $p [$process:pipeline ([stage [argv "printf" "hi"]]) encoding=:bytes]] [$bytes:length $p@stdout]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=process-054-pipeline-stage-opts-refused-key level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "echo" "hi"] [opts timeout-ms=50]])]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-055-pipeline-stage-opts-unknown-key level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts unknown-key CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "echo" "hi"] [opts nonsense=1]])]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-056-pipeline-unknown-encoding-refused level=core gate=enforced grant='subprocess'
+  [tags process pipeline encoding refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "echo" "hi"]]) encoding="latin-1"]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-057-pipeline-missing-cwd-granted level=core gate=enforced grant='subprocess'
+  [tags process pipeline cwd CXER4001 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "pwd"]]) cwd="/definitely-not-a-real-dir-xyz"]
+#]]
+  [out-err [#
+cx-err:CXER4001
+#]]
+ ]
+
+ [case id=process-058-run-descriptor-release-granted level=core gate=enforced grant='subprocess'
+  [tags process run reap descriptors fd-leak granted effort-b]
+  [; ── The child counts only once its stdin reaches EOF (`cat >/dev/null`). `run`
+     closes its stdin write end (no payload: §3.1 immediate-EOF) after the start
+     has returned, and the start closes the child's three pipe ends before it
+     returns, so at EOF the parent holds this run's stdout and stderr read ends
+     and nothing else of it. Counting at once raced the start: on a loaded box
+     the child's `ls` can run between the exec and the parent's close of the
+     child ends, and then sees all six ends of this run's three pipes — 39
+     against 35 on linux/arm64 under `make fixtures`, every other descriptor
+     the same (cx-home/cx-private#2039). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $count 'cat >/dev/null; if [ -d /proc/$PPID/fd ]; then ls /proc/$PPID/fd; else lsof -a -p $PPID -d 0-1000000 -Ff | grep "^f"; fi | wc -l']
+      [= $a [$process:run ("sh", "-c", $count)]] [= $b [$process:run ("sh", "-c", $count)]]
+  ([$eq [$strings:trim $a@stdout] [$strings:trim $b@stdout]], [$eq [$strings:trim $a@stdout] "0"])]
+#]]
+  [out-text [#
+(true, false)
+#]]
+ ]
+
+ [case id=process-059-run-forced-kill-reaps-granted level=core gate=enforced grant='subprocess'
+  [tags process run timeout kill-on-timeout signaled reap exit-code granted budget-not-a-spec-bound effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("sh", "-c", "trap '' TERM; sleep 30") timeout-ms=2000 kill-on-timeout=true]
+#]]
+  [out-text [#
+[proc-result exit-code=137 signaled=true signal=SIGKILL timed-out=true stdout='' stderr='']
+#]]
+ ]
+
+ [case id=process-060-run-encoding-bytes-granted level=core gate=enforced grant='subprocess'
+  [tags process run encoding bytes granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("printf", "hi") encoding=:bytes]
+#]]
+  [out-text [#
+[proc-result exit-code=0 signaled=false signal=null timed-out=false stdout::bytes=0x6869 stderr::bytes=0x]
+#]]
+ ]
+
+ [case id=process-061-run-unknown-encoding-refused level=core gate=enforced grant='subprocess'
+  [tags process run encoding refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hi") encoding="latin-1"]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-062-run-encoding-invalid-utf8 level=core gate=enforced grant='subprocess'
+  [tags process run encoding CXER4008 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("sh", "-c", "printf '\377'")]
+#]]
+  [out-err [#
+cx-err:CXER4008
+#]]
+ ]
+
+ [case id=process-063-spawn-unknown-encoding-refused level=core gate=enforced grant='subprocess'
+  [tags process spawn encoding refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:spawn ("echo", "hi") encoding="latin-1"]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-064-spawn-encoding-accepted-granted level=core gate=enforced grant='subprocess'
+  [tags process spawn encoding bytes granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("echo", "x") encoding=:bytes]] [= $w [$process:wait $h]] [$process:close $h]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [; §3.3's FOURTH stage key — per-stage [env {…}] (#1047, RULED: CO-15).
+    Granted-path twins: `env` was refused by name until CO-15 ruled the
+    child-element spelling, so every case below was RED on the pre-fix
+    binary with the same "no child-element spelling" message. The
+    positive four pin the RULED semantics (POSIX shape, per-KEY overlay,
+    env-clear in both orders); the negative four pin that only the
+    MALFORMED shapes refuse now. ]
+
+ [case id=process-065-pipeline-stage-opts-env-granted level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts env granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$process:pipeline ([stage [argv "sh" "-c" "printenv CXPROBE1047A"] [opts [env {CXPROBE1047A: "one"}]]], [stage [argv "sh" "-c" "cat; printenv CXPROBE1047B"] [opts [env {CXPROBE1047B: "two"}]]])]] [$strings:trim $p@stdout]]
+#]]
+  [out-text [#
+'one\ntwo'
+#]]
+ ]
+
+ [case id=process-066-pipeline-stage-opts-env-overlay-per-key level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts env override granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$process:pipeline ([stage [argv "sh" "-c" "printenv CXPROBE1047A; printenv CXPROBE1047B"] [opts [env {CXPROBE1047A: "stage"}]]]) env=[map CXPROBE1047A="pipe" CXPROBE1047B="pipe"]]] [$strings:trim $p@stdout]]
+#]]
+  [out-text [#
+'stage\npipe'
+#]]
+ ]
+
+ [case id=process-067-pipeline-stage-opts-env-with-stage-env-clear level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts env env-clear hermetic granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$process:pipeline ([stage [argv "env"] [opts env-clear=true [env {CXPROBE1047ONLY: "x"}]]])]] [$strings:trim $p@stdout]]
+#]]
+  [out-text [#
+'CXPROBE1047ONLY=x'
+#]]
+ ]
+
+ [; #1051 — this case reads the child environment with the `echo` BUILTIN,
+    and every hermetic case must. §4.2 is explicit that `env-clear=true`
+    hands the child EXACTLY the declared set, so the child has no `PATH`;
+    a stage body that shells out to `printenv` is then asking the CHILD
+    SHELL to resolve an external command with nothing to resolve it
+    against, and what happens next belongs to whichever `sh` §4.1
+    resolved from the PARENT's PATH — not to cx. Measured both ways on
+    one binary: macOS /bin/sh substitutes a default PATH of
+    `/usr/gnu/bin:/usr/local/bin:/bin:/usr/bin:.` and finds printenv
+    (green), while the nix bash the devbox/make PATH puts first
+    substitutes `/no-such-path` and does not (exit 127, `printenv:
+    command not found` on stderr, stdout EMPTY). Same binary, same
+    fixture, opposite verdicts — which is exactly how this read as a
+    "deterministic under the runner, green standalone" impl bug for two
+    grading passes. A builtin needs no PATH, so the case now grades the
+    RULED CO-15 layering and nothing else. Its siblings 065/066 keep
+    `printenv` legitimately: they run under §4.2's augment default, where
+    the child inherits PATH. ]
+
+ [case id=process-068-pipeline-stage-opts-env-with-pipeline-env-clear level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts env env-clear order granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$process:pipeline ([stage [argv "sh" "-c" 'echo $CXPROBE1047A; echo $CXPROBE1047B'] [opts [env {CXPROBE1047B: "stage"}]]]) env-clear=true env=[map CXPROBE1047A="pipe" CXPROBE1047B="pipe"]]] [$strings:trim $p@stdout]]
+#]]
+  [out-text [#
+'pipe\nstage'
+#]]
+ ]
+
+ [case id=process-069-pipeline-stage-opts-env-nonmap-body-refused level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts env refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "echo" "hi"] [opts [env "notamap"]]])]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-070-pipeline-stage-opts-env-nonscalar-value-refused level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts env refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "echo" "hi"] [opts [env {K: {N: "1"}}]]])]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-071-pipeline-stage-opts-env-duplicate-refused level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts env refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "echo" "hi"] [opts [env {A: "1"}] [env {B: "2"}]]])]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-072-pipeline-stage-opts-env-attribute-refused level=core gate=enforced grant='subprocess'
+  [tags process pipeline stage opts env refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "echo" "hi"] [opts env="x"]])]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [; §3.1 $capture carries §3.2's FULL disposition vocabulary (#1023,
+    RULED: CO-16). Granted path only: a deny-only fixture raises CXER0271 at
+    the guard, so the disposition it names is never reached. ]
+
+ [case id=process-073-run-capture-file-target-granted level=core gate=enforced grant='subprocess write'
+  [tags process run capture disposition file granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "to-a-file") capture={stdout: "/tmp/cx-conf-1023-out.log"}]
+#]]
+  [out-text [#
+[proc-result exit-code=0 signaled=false signal=null timed-out=false stderr='']
+#]]
+ ]
+
+ [case id=process-074-run-capture-file-target-holds-the-bytes level=core gate=enforced grant='subprocess write'
+  [tags process run capture disposition file granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $a [$process:run ("echo", "to-a-file") capture={stdout: "/tmp/cx-conf-1023-round.log"}]] [= $b [$process:run ("cat", "/tmp/cx-conf-1023-round.log")]] $b@stdout]
+#]]
+  [out-text [#
+'to-a-file\n'
+#]]
+ ]
+
+ [case id=process-075-run-capture-discard-granted level=core gate=enforced grant='subprocess'
+  [tags process run capture disposition discard granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("sh", "-c", "echo OUT; echo ERR 1>&2") capture=:discard]
+#]]
+  [out-text [#
+[proc-result exit-code=0 signaled=false signal=null timed-out=false]
+#]]
+ ]
+
+ [case id=process-076-run-capture-per-key-keeps-the-default level=core gate=enforced grant='subprocess write'
+  [tags process run capture disposition per-key granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("sh", "-c", "echo OUT; echo ERR 1>&2") capture={stderr: "/tmp/cx-conf-1023-err.log"}]
+#]]
+  [out-text [#
+[proc-result exit-code=0 signaled=false signal=null timed-out=false stdout='OUT\n']
+#]]
+ ]
+
+ [case id=process-077-run-capture-pipe-is-both level=core gate=enforced grant='subprocess'
+  [tags process run capture disposition pipe granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("sh", "-c", "echo OUT; echo ERR 1>&2") capture=:pipe]
+#]]
+  [out-text [#
+[proc-result exit-code=0 signaled=false signal=null timed-out=false stdout='OUT\n' stderr='ERR\n']
+#]]
+ ]
+
+ [case id=process-078-run-capture-inherit-captures-nothing level=core gate=enforced grant='subprocess'
+  [tags process run capture disposition inherit granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("true") capture=:inherit]
+#]]
+  [out-text [#
+[proc-result exit-code=0 signaled=false signal=null timed-out=false]
+#]]
+ ]
+
+ [case id=process-079-run-capture-encoding-scopes-to-captured level=core gate=enforced grant='subprocess write'
+  [tags process run capture disposition encoding CXER4008 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("sh", "-c", "printf '\377'") capture={stdout: "/tmp/cx-conf-1023-raw.bin"}]
+#]]
+  [out-text [#
+[proc-result exit-code=0 signaled=false signal=null timed-out=false stderr='']
+#]]
+ ]
+
+ [case id=process-080-run-capture-bare-path-refused level=core gate=enforced grant='subprocess'
+  [tags process run capture disposition refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hi") capture="/tmp/cx-conf-1023-bare.log"]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-081-run-capture-stdin-key-refused level=core gate=enforced grant='subprocess'
+  [tags process run capture disposition refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("cat") capture={stdin: :discard}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-082-run-capture-unknown-key-refused level=core gate=enforced grant='subprocess'
+  [tags process run capture disposition refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hi") capture={stdrr: :discard}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-083-run-capture-unknown-disposition-refused level=core gate=enforced grant='subprocess'
+  [tags process run capture disposition refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hi") capture={stdout: :swallow}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-084-run-capture-unopenable-target-refused level=core gate=enforced grant='subprocess write'
+  [tags process run capture disposition refusal CXER4001 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hi") capture={stdout: "/tmp/cx-conf-1023-no-such-dir/out.log"}]
+#]]
+  [out-err [#
+cx-err:CXER4001
+#]]
+ ]
+
+ [; §4.9 the parent-side disposition open is charged to a CAPABILITY
+    (#1074, RULED: 1074-a). The open happens in OUR process, before the
+    fork, on a path the program named, and `w` TRUNCATES. It used to be
+    charged to nothing, so `subprocess` alone emptied any reachable file
+    and did so inside `[?with-caps [deny write] …]` too — while
+    `io:write-file` on the same path in the same scope refused. The
+    by-proxy argument ("the child can write anyway") is about the CHILD;
+    this truncation lands whether or not the child ever runs.
+
+    Charged by stream DIRECTION: an output redirect writes, a `spawn`
+    stdin redirect reads. `:discard` is NOT charged — it names /dev/null,
+    not a path the program chose, and destroys nothing. ]
+
+ [case id=process-092-run-capture-file-write-denied level=core gate=enforced grant='subprocess'
+  [tags process run capture disposition caps CXER0271 issue-1074]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hi") capture={stdout: "/tmp/cx-conf-1074-denied.log"}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+ [; The refusal is PRE-SPAWN and pre-OPEN: a denied run must leave the
+    target UNTOUCHED, not merely fail. The `?match` reads the refusal and
+    `io:is-file` proves the absence — an `[?if [$is-err …]]` cannot do this
+    job, because an err in a `[?let]` binding propagates and runs NEITHER
+    branch. Without the pre-pass this would still pass for a SINGLE
+    stream, which is why process-094 checks the two-stream ordering too. ]
+ [case id=process-093-run-capture-denied-leaves-target-untouched level=core gate=enforced grant='subprocess read'
+  [tags process run capture disposition caps untouched issue-1074]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?let [= $r [?match [$process:run ("echo", "hi") capture={stdout: "/tmp/cx-conf-1074-untouched.log"}]
+              [case [err$e] "refused"]
+              [else "ran"]]]
+  [$concat $r "/" [$string [$io:is-file "/tmp/cx-conf-1074-untouched.log"]]]]
+#]]
+  [out-text [#
+refused/false
+#]]
+ ]
+
+ [; Two streams, the SECOND one denied. Staging is a loop over fds, so an
+    in-loop check would open and TRUNCATE stdout before discovering that
+    stderr is refused. The capability pass runs over all three streams
+    BEFORE any open for exactly this case: `first.log` must not appear. ]
+ [case id=process-094-run-capture-second-stream-denial-truncates-nothing level=core gate=enforced grant='subprocess read'
+  [tags process run capture disposition caps ordering issue-1074]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?let [= $r [?match [$process:run ("echo", "hi")
+                      capture={stdout: "/tmp/cx-conf-1074-first.log",
+                               stderr: "/tmp/cx-conf-1074-second.log"}]
+              [case [err$e] "refused"]
+              [else "ran"]]]
+  [$concat $r "/" [$string [$io:is-file "/tmp/cx-conf-1074-first.log"]]]]
+#]]
+  [out-text [#
+refused/false
+#]]
+ ]
+
+ [; `[?with-caps [deny write] …]` is the divergence that made this a bug
+    rather than a policy: io refused inside it and the disposition wrote.
+    One scope, one answer. ]
+ [case id=process-095-run-capture-file-denied-under-with-caps level=core gate=enforced grant='subprocess write'
+  [tags process run capture disposition caps with-caps CXER0271 issue-1074]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?with-caps [deny write]
+  [$process:run ("echo", "hi") capture={stdout: "/tmp/cx-conf-1074-withcaps.log"}]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; `:discard` keeps working with write DENIED — the charge attaches to a
+    named path, not to throwing output away. ]
+ [case id=process-096-run-capture-discard-needs-no-write level=core gate=enforced grant='subprocess'
+  [tags process run capture disposition discard caps issue-1074]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("sh", "-c", "echo OUT; echo ERR 1>&2") capture=:discard]
+#]]
+  [out-text [#
+[proc-result exit-code=0 signaled=false signal=null timed-out=false]
+#]]
+ ]
+
+ [; §4.1's argv[0] resolution against the CHILD's PATH (#1052). §4.1:
+    "resolved against `PATH` (the child's when `$env` overrides it, else
+    the parent's)". The pronoun is `PATH`, so the child's PATH governs
+    exactly when an `$env` LAYER NAMES the key — which is why the granted
+    hermetic cases above (050 / 051 / 067) still resolve `env` on the
+    PARENT's PATH: `env-clear=true` alone names nothing. That is coherent
+    rather than a contradiction — resolution yields an ABSOLUTE path and
+    the child execs that, so a child with no PATH never needed one to
+    start; §4.1 is describing where the PARENT's resolver looks.
+
+    proc_resolve_exec took no environment at all before this and always
+    called os.find_abs_path_of_executable — i.e. always the PARENT's
+    PATH — so the first half of that clause was unimplemented and no
+    fixture named the cell. Measured on the pre-fix binary: 085 / 089 /
+    090 / 091 were CXER4001 / CXER4005 (the stub is on no parent PATH),
+    and 087 was GREEN with `stdout='hi\n'` — the same bug seen from the
+    other side, since a child PATH naming nothing must find nothing.
+    086 and 088 are the negatives and were green pre-fix; they pin that
+    this changed only the cell it was supposed to.
+
+    Hermetic per the #1051 lesson: the stub dir is the case's OWN fresh
+    `[$io:temp-dir]`, named by the ABSOLUTE path that call returns, the
+    stub is `/bin/echo` behind a symlink the case creates inside it, and
+    no child shell is ever asked to resolve anything against a PATH it
+    does not have. Each case removes its directory before it answers.
+
+    Self-contained per #1603, and that is not decoration. Until then all
+    five of these cases built one FIXED directory,
+    `/tmp/cx-conf-1052-bin`, and each began by tearing down whatever it
+    found there. Sequentially that was fine; the profile gate's sharded
+    walk (#1590) runs K worker processes over the corpus, so a sibling's
+    teardown lands between this case's symlink and its resolution and the
+    stage the fixture provides is simply gone. Measured on box-2 at 14
+    concurrent copies of case 090's body, ten rounds: 42 of 140 answered
+    something other than `PIPE-HIT` — `''`, CXER4005 for the stage that
+    no longer resolves, CXER3401 / CXER3403 for the teardown and rebuild
+    themselves. A fresh temp directory per case removes the class by
+    construction: no two readings of this corpus, in any lane, at any
+    shard count, on any box, can name the same directory. ]
+
+ [case id=process-085-run-argv0-resolves-against-child-path level=core gate=enforced grant='subprocess read write'
+  [tags process run env search-path resolution child-path granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $bin [$io:temp-dir "cx-conf-1052-bin-"]]
+      [= $stub [$io:symlink "/bin/echo" [$path:join $bin "cxstub1052"]]]
+      [= $r [$process:run ("cxstub1052", "STUB-HIT") env=[map PATH=$bin]]]
+      [= $out [$strings:trim $r@stdout]]
+      [= $gone [$io:remove-tree $bin]]
+      $out]
+#]]
+  [out-text [#
+STUB-HIT
+#]]
+ ]
+
+ [case id=process-086-run-no-path-override-keeps-parent-path level=core gate=enforced grant='subprocess'
+  [tags process run env env-clear hermetic resolution parent-path granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$process:run ("echo", "parent-ok") env-clear=true env=[map CXPROBE1052="x"]]] [$strings:trim $r@stdout]]
+#]]
+  [out-text [#
+parent-ok
+#]]
+ ]
+
+ [case id=process-087-run-child-path-names-nothing-not-found level=core gate=enforced grant='subprocess'
+  [tags process run env search-path resolution refusal CXER4001 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hi") env=[map PATH="/tmp/cx-conf-1052-nowhere"]]
+#]]
+  [out-err [#
+cx-err:CXER4001
+#]]
+ ]
+
+ [case id=process-088-run-search-path-false-beats-child-path level=core gate=enforced grant='subprocess read write'
+  [tags process run env search-path precedence refusal CXER4001 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $bin [$io:temp-dir "cx-conf-1052-bin-"]]
+      [= $stub [$io:symlink "/bin/echo" [$path:join $bin "cxstub1052"]]]
+      [= $r [$process:run ("cxstub1052") search-path=false env=[map PATH=$bin]]]
+      [= $gone [$io:remove-tree $bin]]
+      $r]
+#]]
+  [out-err [#
+cx-err:CXER4001
+#]]
+ ]
+
+ [case id=process-089-pipeline-stage-env-path-resolves-that-stage level=core gate=enforced grant='subprocess read write'
+  [tags process pipeline stage opts env search-path resolution child-path granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $bin [$io:temp-dir "cx-conf-1052-bin-"]]
+      [= $stub [$io:symlink "/bin/echo" [$path:join $bin "cxstub1052"]]]
+      [= $p [$process:pipeline ([stage [argv "cxstub1052" "STAGE-HIT"] [opts [env {PATH: $bin}]]])]]
+      [= $out [$strings:trim $p@stdout]]
+      [= $gone [$io:remove-tree $bin]]
+      $out]
+#]]
+  [out-text [#
+STAGE-HIT
+#]]
+ ]
+
+ [case id=process-090-pipeline-env-path-reaches-a-stage-that-names-none level=core gate=enforced grant='subprocess read write'
+  [tags process pipeline env search-path resolution child-path granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $bin [$io:temp-dir "cx-conf-1052-bin-"]]
+      [= $stub [$io:symlink "/bin/echo" [$path:join $bin "cxstub1052"]]]
+      [= $p [$process:pipeline ([stage [argv "cxstub1052" "PIPE-HIT"]]) env=[map PATH=$bin]]]
+      [= $out [$strings:trim $p@stdout]]
+      [= $gone [$io:remove-tree $bin]]
+      $out]
+#]]
+  [out-text [#
+PIPE-HIT
+#]]
+ ]
+
+ [case id=process-091-spawn-argv0-resolves-against-child-path level=core gate=enforced grant='subprocess read write'
+  [tags process spawn env search-path resolution child-path granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $bin [$io:temp-dir "cx-conf-1052-bin-"]]
+      [= $stub [$io:symlink "/bin/echo" [$path:join $bin "cxstub1052"]]]
+      [= $h [$process:spawn ("cxstub1052", "SPAWN-HIT") env=[map PATH=$bin]]]
+      [= $o [$io:read-all [$process:stdout $h]]]
+      [= $w [$process:wait $h]]
+      [= $c [$process:close $h]]
+      [= $gone [$io:remove-tree $bin]]
+      [$strings:trim $o]]
+#]]
+  [out-text [#
+SPAWN-HIT
+#]]
+ ]
+
+ [case id=process-098-normal-exit-above-128-is-not-signaled level=core gate=enforced grant='subprocess'
+  [tags process run signaled signal exit-code wait-status 1073]
+  [meta [#
+note: #1073 — `signaled` reads the REAL wait status (WIFSIGNALED), not
+note: `exit-code > 128`: a child that exits normally with 143 is not signaled,
+note: and `signal` (§2.3) is null. The old inference reported signaled=true here.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("sh", "-c", "exit 143")]
+#]]
+  [out-text [#
+[proc-result exit-code=143 signaled=false signal=null timed-out=false stdout='' stderr='']
+#]]
+ ]
+
+ [case id=process-099-terminating-signal-is-named level=core gate=enforced grant='subprocess'
+  [tags process run signaled signal SIGTERM 1073]
+  [meta [#
+note: A child killed by SIGTERM reports signaled=true, exit-code 128+15 and
+note: `signal=SIGTERM` — the §2.3 attribute the builder never emitted before #1073.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("sh", "-c", "kill -TERM $$")]
+#]]
+  [out-text [#
+[proc-result exit-code=143 signaled=true signal=SIGTERM timed-out=false stdout='' stderr='']
+#]]
+ ]
+
+ [case id=process-100-pipeline-timeout-keeps-every-stage-row level=core gate=enforced grant='subprocess'
+  [tags process pipeline timeout stage rows 1075]
+  [meta [#
+note: #1075 (RULED: 1075-Q1a) — a 3-stage pipeline killed at stage 1 still
+note: reports THREE §2.3 rows, in order: the killed stage (signaled, SIGTERM,
+note: timed-out) and two never-started stages reading exit-code=null
+note: signaled=false signal=null timed-out=true stderr=''. `exit-codes` keeps one
+note: entry per stage that produced a status. The old result had one row.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "sh" "-c" "sleep 30"]], [stage [argv "cat"]], [stage [argv "cat"]]) timeout-ms=100 kill-on-timeout=true]
+#]]
+  [out-text [#
+[pipeline-result stdout='' exit-code=143 [stages [proc-result exit-code=143 signaled=true signal=SIGTERM timed-out=true stderr='' [argv 'sh' '-c' 'sleep 30']] [proc-result exit-code=null signaled=false signal=null timed-out=true stderr='' [argv cat]] [proc-result exit-code=null signaled=false signal=null timed-out=true stderr='' [argv cat]]] [exit-codes 143]]
+#]]
+ ]
+
+ [case id=process-101-pipeline-stage-dangling-path-symlink-is-cxer4005 level=core gate=enforced grant='subprocess read write'
+  [tags process pipeline stage resolution vanished refusal CXER4005 granted 1611]
+  [meta [#
+note: #1611 (RULED: RS-26, D43a) — a stage whose program is GONE answers ONE
+note: way: the refusal CXER4005 (§5: "A pipeline stage failed to spawn"),
+note: never a result with an empty or absent stdout. This case pins the
+note: resolution half: the stage name is a PATH entry whose target was
+note: removed (a dangling symlink, what a vanished stub leaves behind), so
+note: the §4.1 walk finds nothing to run. Hermetic per #1603: the case's own
+note: fresh [$io:temp-dir], removed before it answers.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $bin [$io:temp-dir "cx-conf-1611-bin-"]]
+      [= $stub [$io:symlink [$path:join $bin "cxgone1611"] [$path:join $bin "cxstub1611"]]]
+      [= $p [$process:pipeline ([stage [argv "cxstub1611" "STAGE-RAN"]]) env=[map PATH=$bin]]]
+      [= $gone [$io:remove-tree $bin]]
+      $p]
+#]]
+  [out-err [#
+cx-err:CXER4005
+#]]
+ ]
+
+ [case id=process-102-pipeline-stage-gone-at-exec-is-cxer4005 level=core gate=enforced grant='subprocess read write'
+  [tags process pipeline stage exec vanished refusal CXER4005 granted 1611]
+  [meta [#
+note: #1611 (RULED: RS-26, D43a) — the EXEC half, deterministically. The
+note: stage resolves (the stub is a regular executable file on the stage's
+note: PATH), but what the kernel must load at exec is not there: the stub's
+note: #! line names an interpreter that does not exist, so execve fails
+note: with ENOENT exactly as it does when the stub itself vanishes between
+note: the §4.1 walk and the exec. Before the fix the forked child reported
+note: that failure as its own exit status and the pipeline answered
+note: stdout='' exit-code=1, as if the program had run and said nothing. The
+note: one answer is CXER4005. The racing form (a sibling removing the stub
+note: inside that window) is vcx/tests/process_stdio_streaming_test.v's
+note: test_pipeline_stage_vanishing_at_exec_answers_cxer4005_only.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $bin [$io:temp-dir "cx-conf-1611-bin-"]]
+      [= $stub [$path:join $bin "cxstub1611"]]
+      [= $interp [$path:join $bin "cxgone1611"]]
+      [= $w [$io:write-file $stub [?str "#!{$interp}\necho STAGE-RAN\n"]]]
+      [= $x [$process:run ("chmod", "755", $stub)]]
+      [= $p [$process:pipeline ([stage [argv "cxstub1611"]]) env=[map PATH=$bin]]]
+      [= $gone [$io:remove-tree $bin]]
+      $p]
+#]]
+  [out-err [#
+cx-err:CXER4005
+#]]
+ ]
+
+ [case id=process-103-run-gone-at-exec-is-cxer4001 level=core gate=enforced grant='subprocess read write'
+  [tags process run exec vanished refusal CXER4001 granted 1630 SHIP-1]
+  [meta [#
+note: #1630 (RULED: SHIP-1) — process-102's exec half on `run`. The stub
+note: resolves on the child's PATH; what execve must load is not there (the
+note: #! interpreter does not exist), so the exec fails with ENOENT. `run`
+note: forked and exec'd in the child, which reported that failure as its own
+note: exit status: [proc-result exit-code=1 stdout=''] — a result that reads
+note: as a program that ran and exited 1. The child now starts through
+note: posix_spawn, which hands the failed exec to the caller, and §4.1/§5 map
+note: ENOENT to CXER4001 E_PROC_NOT_FOUND as for every other spawn failure.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $bin [$io:temp-dir "cx-conf-1630-run-"]]
+      [= $stub [$path:join $bin "cxstub1630"]]
+      [= $interp [$path:join $bin "cxgone1630"]]
+      [= $w [$io:write-file $stub [?str "#!{$interp}\necho RUN-RAN\n"]]]
+      [= $x [$process:run ("chmod", "755", $stub)]]
+      [= $p [$process:run ("cxstub1630",) env=[map PATH=$bin]]]
+      [= $gone [$io:remove-tree $bin]]
+      $p]
+#]]
+  [out-err [#
+cx-err:CXER4001
+#]]
+ ]
+
+ [case id=process-104-spawn-gone-at-exec-is-cxer4001 level=core gate=enforced grant='subprocess read write'
+  [tags process spawn exec vanished refusal CXER4001 granted 1630 SHIP-1]
+  [meta [#
+note: #1630 (RULED: SHIP-1) — the same exec failure on `spawn`, which
+note: answered a live [proc] handle for a child that could only exit 1 with
+note: the errno on its stderr. It refuses CXER4001 and leaves no child.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?let [= $bin [$io:temp-dir "cx-conf-1630-spawn-"]]
+      [= $stub [$path:join $bin "cxstub1630"]]
+      [= $interp [$path:join $bin "cxgone1630"]]
+      [= $w [$io:write-file $stub [?str "#!{$interp}\necho SPAWN-RAN\n"]]]
+      [= $x [$process:run ("chmod", "755", $stub)]]
+      [= $p [$process:spawn ("cxstub1630",) env=[map PATH=$bin]]]
+      [= $gone [$io:remove-tree $bin]]
+      $p]
+#]]
+  [out-err [#
+cx-err:CXER4001
+#]]
+ ]
+
+ [case id=process-105-relative-argv0-resolves-per-cwd level=core gate=enforced grant='subprocess read write'
+  [tags process run spawn argv0 relative cwd 1630 SHIP-1]
+  [meta [#
+note: §4.1 — "When argv[0] contains a separator it is a path literal
+note: (relative paths resolve per $cwd)". The resolver judged a relative
+note: argv[0] against the PARENT's directory, so a `./tool` beside the
+note: child's $cwd refused CXER4001 (and a `./tool` beside the parent ran
+note: in its place). Found by the round's refutation reading (REFUTE-1)
+note: of the #1630 start path, the one function both share (FIX-1).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/strings']
+[?let [= $dir [$io:temp-dir "cx-conf-105-"]]
+      [= $tool [$path:join $dir "cxtool105"]]
+      [= $w [$io:write-file $tool "#!/bin/sh\necho RAN-IN-CWD\n"]]
+      [= $x [$process:run ("chmod", "755", $tool)]]
+      [= $r [$process:run ("./cxtool105",) cwd=$dir]]
+      [= $s [$process:spawn ("./cxtool105",) cwd=$dir]]
+      [= $sw [$process:wait $s]]
+      [= $gone [$io:remove-tree $dir]]
+      ([$strings:trim $r@stdout], $r@exit-code, $sw)]
+#]]
+  [out-text [#
+(RAN-IN-CWD, 0, 0)
+#]]
+ ]
+
+ [case id=process-106-pipeline-stage-new-process-group level=core grant='subprocess'
+  [tags process pipeline stage process-group refused CXER0100 REFUTE-1]
+  [meta [#
+note: cx-home/cx-core-code#7 — §3.5 named "a pipeline stage" among the forms
+note: that take $new-process-group while §3.3's stage table and §4.5 give
+note: pipeline none. §3.5 moved (RULED: STREAM-1): a stage refuses the key
+note: CXER0100, and §4.5's timeout escalation signals each stage leader.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pipeline ([stage [argv "/bin/sh" "-c" "exit 0"] [opts new-process-group=true]],)]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-107-pty-output-outlives-a-reaped-child level=core gate=enforced grant='subprocess read'
+  [tags process spawn-pty pty wait eof granted]
+  [meta [#
+note: cx-private#1125, process.md section 3.6: the pty master is readable as
+note: the child's combined stdout+stderr, and when the child exits the master
+note: reaches EOF on reads. A child that wrote and exited before the parent
+note: read must still be read: here the parent reaps the child FIRST, then
+note: reads the master to EOF. On macOS the queue was discarded once the
+note: child's exit completed (about half a second after its write), so a
+note: reader that came late (a parent under load) read an empty string.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/strings']
+[?let [= $h [$process:spawn-pty ("echo", "pty-late")]] [= $w [$process:wait $h]]
+  ($w, [$strings:trim [$io:read-all [$process:pty $h]]])]
+#]]
+  [out-text [#
+(0, pty-late)
+#]]
+ ]
+
+ [; cx-private#1712 — `2>&1 >>`: an output stream may APPEND to a file
+    ({append: PATH}, O_APPEND|O_CREAT, never truncated) and stderr may be
+    MERGED onto stdout's descriptor (stderr: :stdout), so a run log that
+    already holds a header takes both streams in arrival order (§3.1.1/§3.2). ]
+ [case id=process-108-run-capture-append-keeps-the-file level=core gate=enforced grant='subprocess read write' issue='cx-home/cx-private#1712'
+  [tags process run capture disposition append granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $a [$process:run ("echo", "header") capture={stdout: "/tmp/cx-conf-1712-append.log"}]] [= $b [$process:run ("echo", "one") capture={stdout: {append: "/tmp/cx-conf-1712-append.log"}}]] [= $c [$process:run ("echo", "two") capture={stdout: {append: "/tmp/cx-conf-1712-append.log"}}]] [= $d [$process:run ("cat", "/tmp/cx-conf-1712-append.log")]] $d@stdout]
+#]]
+  [out-text [#
+'header\none\ntwo\n'
+#]]
+ ]
+
+ [case id=process-109-run-capture-stderr-merges-onto-stdout level=core gate=enforced grant='subprocess read write' issue='cx-home/cx-private#1712'
+  [tags process run capture disposition append merge granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $a [$process:run ("echo", "header") capture={stdout: "/tmp/cx-conf-1712-merge.log"}]] [= $b [$process:run ("sh", "-c", "echo OUT; echo ERR 1>&2; echo OUT2") capture={stdout: {append: "/tmp/cx-conf-1712-merge.log"}, stderr: :stdout}]] [= $d [$process:run ("cat", "/tmp/cx-conf-1712-merge.log")]] ($b, $d@stdout)]
+#]]
+  [out-text [#
+([proc-result exit-code=0 signaled=false signal=null timed-out=false], 'header\nOUT\nERR\nOUT2\n')
+#]]
+ ]
+
+ [case id=process-110-run-capture-merge-into-a-captured-stdout-refused level=core gate=enforced grant='subprocess' issue='cx-home/cx-private#1712'
+  [tags process run capture disposition merge refusal CXER0100 granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hi") capture={stderr: :stdout}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-111-spawn-stdout-merge-refused level=core gate=enforced grant='subprocess' issue='cx-home/cx-private#1712'
+  [tags process spawn disposition merge refusal CXER0100 granted effort-b]
+  [title only stderr merges onto stdout — `stdout=:stdout` and a stdin append are refused by name]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hi") capture={stdout: :stdout}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-112-run-capture-append-needs-write-grant level=core gate=enforced grant='subprocess' issue='cx-home/cx-private#1712'
+  [tags process run capture disposition append capability refusal granted effort-b]
+  [title an append target is a named path, charged to write as a truncating one is (#1074)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("echo", "hi") capture={stdout: {append: "/tmp/cx-conf-1712-denied.log"}}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; cx-private#1706 — §3.7 a pid this program did not spawn. ]
+ [case id=process-113-pid-alive-own-and-gone level=core gate=enforced grant='subprocess' issue='cx-home/cx-private#1706'
+  [tags process pid-alive foreign-pid granted effort-b]
+  [title a spawned child's pid reads alive while it runs and not alive once reaped — a pid the program holds only as an int]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("sleep", "30") stdin=:discard stdout=:discard stderr=:discard]] [= $pid [$process:pid $h]] [= $before [$process:pid-alive $pid]] [= $k [$process:kill $h]] [= $w [$process:wait $h]] [= $c [$process:close $h]] ($before, [$process:pid-alive $pid])]
+#]]
+  [out-text [#
+(true, false)
+#]]
+ ]
+
+ [case id=process-114-pid-alive-another-users-process level=core gate=enforced grant='subprocess' issue='cx-home/cx-private#1706'
+  [tags process pid-alive foreign-pid eperm granted effort-b]
+  [title pid 1 (init/launchd, another user's) is alive — EPERM is existence, as kill -0 reads it]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pid-alive 1]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=process-115-pid-command-reads-the-command-line level=core gate=enforced grant='subprocess' issue='cx-home/cx-private#1706'
+  [tags process pid-command foreign-pid granted effort-b]
+  [title pid-command answers a running process's command line, and absence once it is gone]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings' as=str]
+[?let [= $h [$process:spawn ("sleep", "31") stdin=:discard stdout=:discard stderr=:discard]] [= $pid [$process:pid $h]] [= $cmd [$process:pid-command $pid]] [= $k [$process:kill $h]] [= $w [$process:wait $h]] [= $c [$process:close $h]] ([$str:ends-with $cmd 'sleep 31'], [$present [$process:pid-command $pid]])]
+#]]
+  [out-text [#
+(true, false)
+#]]
+ ]
+
+ [case id=process-116-pid-alive-group-pid-refused level=core gate=enforced grant='subprocess' issue='cx-home/cx-private#1706'
+  [tags process pid-alive foreign-pid refusal CXER0100 granted effort-b]
+  [title pid 0 and negative pids name process groups to kill(2) and are refused by name]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pid-alive 0]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=process-117-pid-alive-needs-subprocess level=core gate=enforced issue='cx-home/cx-private#1706'
+  [tags process pid-alive capability deny]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pid-alive 1]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=process-1832-signal-atoms-are-the-platforms-numbers level=core gate=enforced grant='subprocess read'
+  [tags process send-signal usr1 platform signal-number 1832]
+  [title "'cx-private#1832: :usr1 delivers SIGUSR1 on every platform — a child trapping USR1 runs its trap (on macOS the table sent 10, SIGBUS, and the child died 138)'"]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?let [= $s [$process:spawn ("sh", "-c", "trap 'echo got-usr1; exit 7' USR1; echo ready; while :; do sleep 0.05; done") stdin=:discard stderr=:discard]]
+      [= $r [$io:read-line [$process:stdout $s]]]
+      [= $k [$process:send-signal $s :usr1]]
+      [= $o [$io:read-line [$process:stdout $s]]]
+      [= $c [$process:wait $s]]
+      ($r, $o, $c)]
+#]]
+  [out-text [#
+(ready, got-usr1, 7)
+#]]
+ ]
+ [case id=process-118-pid-command-without-a-grant-refuses level=core
+  [tags process pid-command capability CXER0271 fn-doc-example issue-76]
+  [title the fn-doc example of process:pid-command — with no subprocess grant it refuses CXER0271 (cx-core-code#76: every stdlib/process.cx example is backed by a case here)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:pid-command 1]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+ [case id=process-119-limits-without-a-grant-refuses level=core
+  [tags process limits capability CXER0271 fn-doc-example issue-143]
+  [title the fn-doc example of process:limits — with no subprocess grant it refuses CXER0271 (cx-core-code#143; every stdlib/process.cx example is backed by a case here)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:limits]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+ [case id=process-120-set-limit-without-a-grant-refuses level=core
+  [tags process set-limit capability CXER0271 fn-doc-example issue-143]
+  [title the fn-doc example of process:set-limit — with no subprocess grant it refuses CXER0271 and sets nothing (cx-core-code#143; every stdlib/process.cx example is backed by a case here)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:set-limit :nofile 4096]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+ [case id=process-121-run-limits-sets-the-childs-own level=core gate=enforced grant='subprocess' issue='cx-home/cx-core-code#143'
+  [tags process run limits nofile issue-143]
+  [title run's $limits sets the child's own nofile between fork and exec — the child reads 123 and this process's own limit has not moved (cx-core-code#143, process.md §3.8)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/strings']
+[?let [= $before [$process:limits]]
+      [= $c [$process:run ("/bin/sh", "-c", "ulimit -n") limits={nofile: 123}]]
+      [= $after [$process:limits]]
+      ([$strings:trim $c@stdout], [$eq $before.nofile $after.nofile])]
+#]]
+  [out-text [#
+('123', true)
+#]]
+ ]
+ [case id=process-122-pipeline-limits-and-a-stage-override level=core gate=enforced grant='subprocess' issue='cx-home/cx-core-code#143'
+  [tags process pipeline limits stage-opts issue-143]
+  [title pipeline's $limits reaches every stage and a stage's own [opts [limits {…}]] overrides it per limit name — the first stage reads 211, the second 222, soft and hard as given (cx-core-code#143, process.md §3.3 / §3.8)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $r [$process:pipeline ([stage [argv "/bin/sh" "-c" "ulimit -n; cat"]],
+                                [stage [argv "/bin/sh" "-c" "cat; ulimit -Sn; ulimit -Hn"] [opts [limits {nofile: {soft: 222, hard: 300}}]]])
+                               limits={nofile: 211}]]
+  $r@stdout]
+#]]
+  [out-text [#
+'211\n222\n300\n'
+#]]
+ ]
+ [case id=process-123-limits-soft-above-hard-refused-before-the-spawn level=core gate=enforced grant='subprocess' issue='cx-home/cx-core-code#143'
+  [tags process spawn limits CXER4010 issue-143]
+  [title a $limits entry whose soft value is above its hard one raises CXER4010 naming the limit before anything is spawned (cx-core-code#143, process.md §3.8 / §5)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:spawn ("/bin/sh", "-c", "exit 0") limits={nofile: {soft: 300, hard: 200}}]
+#]]
+  [out-err [#
+cx-err:CXER4010
+#]]
+ ]
+ [case id=process-124-limits-unknown-name-refused level=core gate=enforced grant='subprocess' issue='cx-home/cx-core-code#143'
+  [tags process run limits CXER0100 issue-143]
+  [title a $limits name not in §3.8's list raises CXER0100 — a misspelled limit is never silently dropped (cx-core-code#143)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:run ("/bin/sh", "-c", "exit 0") limits={files: 10}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+ [case id=process-125-usage-needs-subprocess level=core gate=enforced issue='cx-home/cx-private#1949'
+  [tags process usage capability deny issue-1949]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:usage [$process:spawn ("echo", "hi")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+ [case id=process-126-rss-needs-subprocess level=core gate=enforced issue='cx-home/cx-private#1949'
+  [tags process rss capability deny issue-1949]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[$process:rss [$process:spawn ("sleep", "30")]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+ [case id=process-127-usage-after-wait-granted level=core gate=enforced grant='subprocess' issue='cx-home/cx-private#1949'
+  [tags process usage spawn wait granted issue-1949]
+  [title a reaped child's usage is {user-ns, sys-ns, peak-rss, wall-ns}; absence while it runs; rss of an exited child is absence (cx-private#1949)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $h [$process:spawn ("sleep", "0.2") stdin=:discard stdout=:discard stderr=:discard]]
+      [= $running [$count [$process:usage $h]]]
+      [= $w [$process:wait $h]]
+      [= $u [$process:usage $h]]
+      [= $gone [$count [$process:rss $h]]]
+  ($running, $w, [>= $u.user-ns 0], [>= $u.sys-ns 0], [> $u.peak-rss 0], [>= $u.wall-ns 100000000], $gone)]
+#]]
+  [out-text [#
+(0, 0, true, true, true, true, 0)
+#]]
+ ]
+ [case id=process-128-run-usage-true-granted level=core gate=enforced grant='subprocess' issue='cx-home/cx-private#1949'
+  [tags process run usage granted issue-1949]
+  [title run with usage=true carries the child's cost from its reap; without it the result reads as before (cx-private#1949)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?let [= $r [$process:run ("/bin/sh", "-c", "exit 0") usage=true]]
+      [= $q [$process:run ("/bin/sh", "-c", "exit 0")]]
+  ([> $r@peak-rss 0], [>= $r@wall-ns $r@user-ns], [$present $q@user-ns])]
+#]]
+  [out-text [#
+(true, true, false)
+#]]
+ ]
+ [case id=process-129-a-child-holds-only-its-own-descriptors level=core gate=enforced grant='subprocess read' issue='cx-home/cx-core-code#174'
+  [tags process run pipeline limits descriptors cloexec granted issue-174]
+  [title a child holds descriptors 0-2 and nothing this process opened, on both starts (posix_spawn, and the fork a $limits child takes) and in a pipeline stage — with 230 handles open here, no child lists a descriptor above the ones `ls` opens itself (cx-core-code#174, process.md §4.4)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?let [= $before [$process:limits]]
+      [= $raised [$process:set-limit :nofile 1024]]
+      [= $hs [?to-array [?for [in $i [$range 1 230]] [yield [$io:open "/dev/null" "r"]]]]]
+      [= $probe 'ls /dev/fd | grep -c -v -x -E "[0-4]"']
+      [= $run [$process:run ("/bin/sh", "-c", $probe)]]
+      [= $lim [$process:run ("/bin/sh", "-c", $probe) limits={nofile: 211}]]
+      [= $pipe [$process:pipeline ([stage [argv "/bin/sh" "-c" $probe]])]]
+      [= $closed [?to-array [?for [in $h $hs] [yield [$io:close $h]]]]]
+      [= $restored [$process:set-limit :nofile $before.nofile.soft]]
+  ([$count $hs], $run@stdout, $lim@stdout, $pipe@stdout)]
+#]]
+  [out-text [#
+(230, '0\n', '0\n', '0\n')
+#]]
+ ]
+ [case id=process-130-limits-below-the-parents-descriptors level=core gate=enforced grant='subprocess read' issue='cx-home/cx-core-code#174'
+  [tags process pipeline limits nofile descriptors granted issue-174]
+  [title process-122's pipeline from a process holding more than 211 descriptors still reads 211, 222 and 300, and its first stage lists none of them: a $limits child below this process's descriptors starts and carries none of them (macOS /bin/sh aborted at start with SIGABRT, the stage reading '') (cx-core-code#174, process.md §3.8 / §4.4)]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/process']
+[?lib 'cx-stdlib/io']
+[?let [= $before [$process:limits]]
+      [= $raised [$process:set-limit :nofile 1024]]
+      [= $hs [?to-array [?for [in $i [$range 1 230]] [yield [$io:open "/dev/null" "r"]]]]]
+      [= $r [$process:pipeline ([stage [argv "/bin/sh" "-c" 'ulimit -n; ls /dev/fd | grep -c -v -x -E "[0-4]"; cat']],
+                                [stage [argv "/bin/sh" "-c" "cat; ulimit -Sn; ulimit -Hn"] [opts [limits {nofile: {soft: 222, hard: 300}}]]])
+                               limits={nofile: 211}]]
+      [= $closed [?to-array [?for [in $h $hs] [yield [$io:close $h]]]]]
+      [= $restored [$process:set-limit :nofile $before.nofile.soft]]
+  ([$count $hs], $r@stdout)]
+#]]
+  [out-text [#
+(230, '211\n0\n222\n300\n')
+#]]
+ ]
+]

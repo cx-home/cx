@@ -1,0 +1,263 @@
+[schema of=xap mode=open]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# XAP-spec schema (DRAFT).
+#
+# One `*.xap.cxd` = one `[xap …]` document: it ENABLES features into a runtime,
+# names the PRINCIPALS/roles + the agent, declares the DEPLOYMENT/packaging model
+# (in-process CX packages by default — see the composition model §11.2), the
+# SURFACING policy (Radar/context), and XAP-level GOVERNANCE defaults (who drives).
+# Per-verb governance lives in the feature specs; this is the wiring layer above them.
+# Open mode; destined to ship with the cx toolchain.
+# ─────────────────────────────────────────────────────────────────────────────
+
+[xap
+ [attr name::string [req]]
+ [attr version::string [opt]]
+ [elem summary    [card "0..1"]]
+ [elem features   [card "1..1"]]
+ # INSTALL-WRITTEN (RULED: 1196-a): `[$xap:pkg-install …]` creates these two
+ # sections for kind=library / kind=client packages as it enables them. An
+ # authored document has neither; the document a host boots may have both.
+ [elem libraries  [card "0..1"]]
+ [elem clients    [card "0..1"]]
+ # INSTALL-WRITTEN like [libraries] (composition spec §4.14; RULED: STREAM-1,
+ # cx-private#1199): the declared key vocabularies a host hands compose, and
+ # the policy an undeclared key meets. An author may write the section to set
+ # policy=; pkg-install merges the pinned [vocabulary] rows into it.
+ [elem vocabularies [card "0..1"]]
+ # The publishers this deployment accepts packages from, by package name
+ # (distribution spec §3): pkg-install by name@version refuses (CXER4888) a
+ # package whose publisher no row here (and no OPTS.publishers entry) names.
+ [elem publishers [card "0..1"]]
+ [elem principals [card "0..1"]]
+ [elem runtime    [card "0..1"]]
+ [elem deployment [card "0..1"]]
+ [elem surfacing  [card "0..1"]]
+ [elem governance [card "0..1"]]
+ [elem requirements [card "0..1"]]]
+[type summary::string]
+
+# ── XAP-level requirements — cross-cutting requirements that belong to the XAP,
+# not a single feature (surface/media, agent-parity, journaling, per-verb
+# authority). Same shape as feature requirements: kind (functional: as/want/so |
+# quality | domain: statement), level (RFC-2119), status (authored lifecycle),
+# acceptance criteria. ──
+[requirements [elem requirement [card "1..*"]]]
+[requirement
+ [attr kind::string   [req] [enum functional quality domain]]
+ [attr level::string  [default must] [enum must must-not should should-not may]]
+ [attr status::string [default proposed] [enum proposed accepted deferred rejected obsolete]]
+ [attr as::string     [opt]]
+ [attr traces::string [opt]]
+ [elem want       [card "0..1"]]
+ [elem so         [card "0..1"]]
+ [elem statement  [card "0..1"]]
+ [elem acceptance [card "0..*"]]]
+[type want::string]
+[type so::string]
+[type statement::string]
+[type acceptance::string]
+
+# ── features enabled. A DEPLOYMENT DOCUMENT HAS TWO STAGES and this element
+# describes both (RULED: 1196-a, ledger/rulings_2026_09_07_deployment_doc_two_stages_1196.md):
+#
+#   stage 0 — AUTHORED. A human writes `name=` + `package=` (a cross-file ref to
+#             a *.feature.cxd, or a local CX package). This is the form
+#             reference/shop/shop.xap.cxd is committed in, and it is complete
+#             and valid as it stands.
+#   stage 1 — INSTALLED. `[$xap:pkg-install XAP STORE REF]` returns the document
+#             with `version=`, `manifest=`, `hash=` and the [requires] closure
+#             MERGED INTO the same row — `package=` and `status=` are preserved,
+#             not replaced. This is the §7 lockfile view.
+#
+# The pin attributes are therefore `[opt]` in the SCHEMA and REQUIRED BY THE
+# HOST: `[$xap:host]` boots stage 1 only and refuses a stage-0 row (CXER4880),
+# because acquisition fetches BY manifest hash and cross-checks the row against
+# the fetched manifest — that is the verify chain, not a formality. The schema
+# cannot express "must be stage 1": both stages are legitimate documents, the
+# stage is not carried as data, and the .cxs clause vocabulary is closed
+# (req/opt/default/min/max/min-length/max-length/pattern/enum/card/ref/len/
+# range/open/closed/keys) with no conditional constraint. An author who sees a
+# host refusal has not mis-written the document — they have not installed it. ──
+[features
+ [elem feature     [card "1..*"]]
+ [elem fulfilment  [card "0..*"]]]
+[feature
+ [attr name::string    [req]]
+ [attr package::string [opt]]   # AUTHORED: path/package ref to the feature; survives install
+ [attr status::string  [default ready] [enum ready planned deprecated]]
+ # INSTALL-WRITTEN — all three, by pkg-install's enable step. Never hand-written:
+ # hash= is a Tier-1 content address and manifest= the address of the manifest
+ # object that pins it.
+ [attr version::string [opt]]   # cross-checked against the fetched manifest (CXER4888)
+ [attr manifest::string [opt]]  # address of the [package …] manifest object
+ [attr hash::string    [opt]]   # Tier-1 pin of the package's content tree
+ [elem requires [card "0..1"]]]
+
+# ── the hash-pinned dependency closure a pin carries (distribution spec §7).
+# INSTALL-WRITTEN, on [feature] and [library] rows alike. ──
+[requires [elem require [card "1..*"]]]
+[require
+ [attr name::string     [req]]
+ [attr version::string  [opt]]
+ [attr manifest::string [opt]]
+ [attr hash::string     [opt]]]
+
+# ── the FULFILMENT SELECTION (RULED: 1359-a). A kit's [feature] documents are
+# the contract; a FULFILMENT is an ordinary feature package whose document
+# carries [fulfils feature= revision=] rows (feature.cxs). The DEPLOYMENT — not
+# the kit, not the package — decides which package stands behind which
+# contract, and it says so here, beside the [feature] rows it sits with.
+# `features` is the space-separated set of KIT FEATURE NAMES this package
+# stands behind; `*` means every feature the package declares it fulfils.
+#
+# The SAME TWO STAGES as [feature] (RULED: 1196-a), for the same reason:
+#   stage 0 — AUTHORED. A human writes `package` + `features`, exactly as they
+#             write a [feature] row's `package`. Complete and valid as it stands.
+#   stage 1 — INSTALLED. [$xap:pkg-install]'s enable step MERGES `version`,
+#             `manifest` and `hash` into the same row, preserving `package` — a
+#             fulfilment is hash-pinned by install exactly as [feature package=]
+#             is, or it is not pinned at all. [$xap:host] boots stage 1 only.
+#
+# Compose refuses a selection no [fulfils] row backs, a fulfilment that does not
+# cover the kit feature's verbs, a second fulfilment for one kit feature, and a
+# kit feature left with neither a runtime module of its own nor a selected
+# fulfilment (composition spec §4.3b — four checks, four codes). ──
+[fulfilment
+ [attr package::string  [req]]   # AUTHORED: package ref to the fulfilment; survives install
+ [attr features::string [req]]   # AUTHORED: space-separated kit feature names, or `*`
+ # INSTALL-WRITTEN — all three, by pkg-install's enable step, exactly as on a
+ # [feature] row. Never hand-written: hash= is a Tier-1 content address and
+ # manifest= the address of the manifest object that pins it.
+ [attr version::string  [opt]]   # cross-checked against the fetched manifest (CXER4888)
+ [attr manifest::string [opt]]   # address of the [package …] manifest object
+ [attr hash::string     [opt]]]  # Tier-1 pin of the package's content tree
+
+# ── libraries and clients: INSTALL-WRITTEN sections (RULED: 1196-a). A
+# kind=library or kind=client package enables into its own section rather than
+# [features]; a library holds no authority and receives no grants (N-DIST-2).
+# There is no stage-0 form of these rows — an author does not write them. ──
+[libraries [elem library [card "1..*"]]]
+[library
+ [attr name::string     [req]]
+ [attr version::string  [opt]]
+ [attr manifest::string [opt]]
+ [attr hash::string     [opt]]
+ [elem requires [card "0..1"]]]
+[vocabularies
+ [attr policy::string [default warn] [enum warn fail]]   # §4.14 item 6: an undeclared key is a note (warn) or a :w16 conflict (fail)
+ [elem vocabulary [card "0..*"]]]
+[vocabulary
+ [attr name::string     [req]]
+ [attr version::string  [opt]]
+ [attr manifest::string [opt]]
+ [attr hash::string     [opt]]]
+[clients [elem client [card "1..*"]]]
+[client
+ [attr name::string     [req]]
+ [attr version::string  [opt]]
+ [attr manifest::string [opt]]
+ [attr hash::string     [opt]]
+ [elem requires [card "0..1"]]]
+
+# ── principals, roles, the agent, and the deriver ──
+# A deriver is a principal (composition spec §4.2, R8.1/R8.2 + wave ruling
+# RW65.2): an accountable journal actor (`actor: deriver:<name>`) bound as the
+# sole producer of one derived=true noun. produces= is the qualified
+# '<feature>/<noun>'; package= the component implementing it.
+[principals
+ [elem role    [card "0..*"]]
+ [elem agent   [card "0..*"]]
+ [elem deriver [card "0..*"]]]
+[role
+ [attr name::string      [req]]
+ [attr authority::string [opt]]
+ [attr features::string  [opt]]   # space-separated feature set this role may surface ("*" = all)
+ [attr doc::string       [opt]]]
+[agent
+ [attr name::string [req]]
+ [attr doc::string  [opt]]]
+[deriver
+ [attr name::string     [req]]
+ [attr produces::string [req]]   # qualified '<feature>/<noun>', derived=true in the composed grammar
+ [attr reads::string    [opt]]   # space-separated read set; MUST resolve inside produces=' [from …] envelope (§4.2 rule 3)
+ [attr package::string  [opt]]   # ADVISORY (RULED: 1196-a): documentation for a reader
+                                # and for tooling. Run assembly binds name↔noun and
+                                # reads neither package= nor doc= — see
+                                # xap_host_doc_derivers. Not a pin, not a binding.
+ [attr doc::string      [opt]]]
+
+# ── runtime bindings — the durable plane is deployment DATA (RULED: CO-9,
+# distribution spec §6.3.1). One child per [$xap:run] option (xap.md §3.1),
+# each named for its option key verbatim; the host COMPILES these into the run
+# opts [$xap:run] already validates — one validator, never two. The four have
+# no OPTS spelling on a hosted XAP. Attributes are carried through
+# attribute-for-attribute, so the fabric client opts (tenant/did/seed/…) ride
+# on [journal]/[source] exactly as §3.1.1/§3.1.2's "remaining keys" say. ──
+[runtime
+ [elem journal    [card "0..1"]]
+ [elem sources    [card "0..1"]]
+ [elem resolver   [card "0..1"]]
+ [elem log-reduce [card "0..1"]]]
+[journal
+ [attr url::string              [req]]           # a journal url, or an xsp:// fabric daemon
+ [attr stream::string           [default acts]]
+ [attr checkpoint::string       [opt]]           # §3.1.1 fold-checkpoint store url (#595)
+ [attr checkpoint-every::int    [opt]]]          # default 256
+[sources [elem source [card "1..*"]]]            # a block that binds nothing is a refusal
+[source
+ [attr fabric::string  [req]]                    # xsp:// daemon, a journal url, or a named remote
+ [attr stream::string  [req]]
+ [attr verb::string    [req]]                    # the cascade verb entries enter as
+ [attr group::string   [req]]                    # consumer group — offsets commit server-side
+ [attr pattern::string [opt]]                    # bus pattern; default = the verb head-name
+ [attr actor::string   [opt]]]                   # committing actor; default = the entry's proven actor
+[resolver
+ [attr kind::string [default scripted] [enum scripted]]  # a CLOSURE resolver is code, not data
+ [elem affinity [card "0..*"]]]                  # the [$xap:resolver-default] rule set, verbatim
+[affinity
+ [attr component::string [req]]
+ [attr when::string      [req]]
+ [attr class::string     [req]]
+ [attr rank::int         [opt]]]
+[log-reduce
+ [attr window::int  [req]]                       # >= 1; absent binding = unbounded (today's behavior)
+ [attr fn::string   [req]]]                      # '<feature>:<def>' — a pinned feature's §1.2 contract def
+
+# ── deployment / packaging (in-process default; federation = the escape hatch).
+# `remote` entries name the CX stores feature packages are acquired from
+# (ordered; the store's named-remotes model — distribution spec §4). NOT `source`:
+# that name is taken twice already (a feature's adapter stack in feature.cxs; the
+# XAP-level shared data providers in real instances). ──
+[deployment
+ [attr model::string [req] [enum in-process federated hybrid]]
+ [attr role::string  [opt] [enum tooling app]]
+ [attr doc::string   [opt]]
+ [elem remote [card "0..*"]]]
+[publishers [elem publisher [card "1..*"]]]
+[publisher
+ [attr name::string [req]]     # a package name, or '*' for every name
+ [attr did::string  [req]]]    # the publisher DID accepted for it
+[remote
+ [attr name::string     [req]]
+ [attr uri::string      [req]]    # cx-store:// (the store HTTP plane) or any passive store substrate
+ [attr priority::int    [opt]]]   # lower = preferred
+
+# ── surfacing policy (Radar / context) ──
+[surfacing
+ [attr default::string        [opt] [enum peripheral foreground]]
+ [attr context-inputs::string [opt]]   # space-separated context signals the Radar reads
+ [attr doc::string            [opt]]]
+
+# ── XAP-level governance defaults — who drives (per-verb grants live in features) ──
+[governance
+ [elem authority     [card "0..*"]]
+ [elem agent-default [card "0..*"]]]
+[authority
+ [attr role::string [req]]
+ [attr doc::string  [opt]]]
+[agent-default
+ [attr name::string [req]]
+ [attr dial::string [opt]]   # floor | manual | turn-by-turn | semi-auto | full-auto | guardian (open, no enum)
+ [attr doc::string  [opt]]]

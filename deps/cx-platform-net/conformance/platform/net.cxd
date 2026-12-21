@@ -1,0 +1,1503 @@
+[test-suite name=net ring=2
+  [doc [#
+conformance fixtures for cx-platform/net (spec/02-inprogress/stdlib_net.md §10).
+
+   Each program imports the bundled module via [?lib 'cx-platform/net']
+   (resolver MUST be quoted) then calls [$net:fn args]. The LAST
+   expression is the rendered result.
+
+   DETERMINISM / EFFECTFUL MODULE: cx-platform/net is a Tier-B, necessarily
+   impure module. Every SOCKET/RESOLVER function is `impure` (§3) and every
+   one of its effect points is gated on the `net` capability (§5). The
+   stdlib eval runner evaluates each case under `code.new_env()`, which
+   grants NO capabilities (deny-by-default per spec/core/security.md §2). At
+   the effect point the active set is checked FIRST; with the grant absent
+   the function raises E_CAP_DENIED = `cx-err:CXER0271` (security.md §4).
+
+   Consequently the deterministic, runner-faithful, spec-grounded assertion
+   for the happy-path call of every GATED net function is the capability-
+   denied error CXER0271 — real socket I/O (connect/bind/accept) is neither
+   reproducible nor safe inside the conformance harness, and AUTHORING.md
+   ("Capability lanes") directs us to fixture the capability-denied error
+   rather than real effects. Each gated function therefore gets a CXER0271
+   case exercising its real call shape (correct arity / arg kinds per the
+   §3 [?def] signature). The capability-GRANTED behavior (real round-trips,
+   TLS handshake, accept-iter, SSRF deny) belongs in a capability-granted
+   harness (implementation-phase task) and is gate=pending here.
+
+   CAPABILITY-FREE FUNCTIONS (§5): parse-addr and addr-to-string are PURE
+   (no `net` grant, real output even under the empty set); close / is-open /
+   local-addr / remote-addr inspect already-known local handle state (no
+   I/O), so they too run capability-free. These get real-output cases.
+
+   NET ERROR CODES (CXER4500–CXER4524, §8): net owns CXER4500–4524. The
+   rev-7 draft's CXER44xx band collided with cx-stdlib/fp (CXER4400–4409,
+   governance §9.6); net was reallocated the next free 25-code block. The
+   restricted-transport-URL errors (CXER4500 E_NET_ADDR_INVALID, CXER4501
+   E_NET_SCHEME_UNSUPPORTED) fire inside the PURE parse, ahead of any cap
+   check, so they are asserted directly. The connection/TLS codes
+   (CXER4502+) fire only AFTER the cap check passes, so under the empty set
+   a correct impl raises CXER0271 — NOT the net-specific code — for those
+   scenarios; they belong in the granted harness (gate=pending).
+#]]
+
+ [; §3.1 resolution & addresses — parse-addr / addr-to-string PURE ]
+
+ [case id=net-001-parse-addr-tcp level=core
+  [tags net parse-addr address pure]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'tcp://example.com:443']
+#]]
+  [out-text [#
+[addr host='example.com' port=443 family=ipv4]
+#]]
+ ]
+
+ [case id=net-002-parse-addr-tls level=core
+  [tags net parse-addr tls pure]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'tls://example.com:443']
+#]]
+  [out-text [#
+[addr host='example.com' port=443 family=ipv4]
+#]]
+ ]
+
+ [case id=net-003-parse-addr-ipv6-bracketed level=core
+  [tags net parse-addr ipv6 pure]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'tcp://[::1]:8080']
+#]]
+  [out-text [#
+[addr host='::1' port=8080 family=ipv6]
+#]]
+ ]
+
+ [case id=net-004-parse-addr-udp-wildcard level=core
+  [tags net parse-addr udp pure]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'udp://0.0.0.0:9000']
+#]]
+  [out-text [#
+[addr host='0.0.0.0' port=9000 family=ipv4]
+#]]
+ ]
+
+ [case id=net-005-parse-addr-unix level=core
+  [tags net parse-addr unix pure]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'unix:/run/db.sock']
+#]]
+  [out-text [#
+[addr path='/run/db.sock' family=unix]
+#]]
+ ]
+
+ [case id=net-006-parse-addr-bare-hostport level=core
+  [tags net parse-addr bare pure]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr '127.0.0.1:5432']
+#]]
+  [out-text [#
+[addr host='127.0.0.1' port=5432 family=ipv4]
+#]]
+ ]
+
+ [case id=net-007-addr-to-string-roundtrip-tcp level=core
+  [tags net addr-to-string roundtrip pure]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:addr-to-string [$net:parse-addr 'tcp://example.com:443']]
+#]]
+  [out-text [#
+'example.com:443'
+#]]
+ ]
+
+ [case id=net-008-addr-to-string-roundtrip-ipv6 level=core
+  [tags net addr-to-string ipv6 pure]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:addr-to-string [$net:parse-addr 'tcp://[::1]:8080']]
+#]]
+  [out-text [#
+'[::1]:8080'
+#]]
+ ]
+
+ [case id=net-009-addr-to-string-unix level=core
+  [tags net addr-to-string unix pure]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:addr-to-string [$net:parse-addr 'unix:/run/db.sock']]
+#]]
+  [out-text [#
+'unix:/run/db.sock'
+#]]
+ ]
+
+ [; §2.2 restricted-transport-URL violations — PURE parse, ahead of any cap ]
+
+ [case id=net-010-parse-addr-missing-port level=core
+  [tags net parse-addr CXER4500 error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'tcp://example.com']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [case id=net-011-parse-addr-userinfo-rejected level=core
+  [tags net parse-addr CXER4500 userinfo error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'tcp://user:pass@example.com:443']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [case id=net-012-parse-addr-query-rejected level=core
+  [tags net parse-addr CXER4500 query error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'tcp://example.com:443?foo=bar']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [case id=net-013-parse-addr-path-on-tcp-rejected level=core
+  [tags net parse-addr CXER4500 path error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'tcp://example.com:443/path']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [case id=net-014-parse-addr-ipv6-unbracketed-rejected level=core
+  [tags net parse-addr CXER4500 ipv6 error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'tcp://::1:443']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [case id=net-015-parse-addr-empty-host-dial-rejected level=core
+  [tags net parse-addr CXER4500 empty-host error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'tcp://:443']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [case id=net-016-parse-addr-unsupported-scheme level=core
+  [tags net parse-addr CXER4501 scheme error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:parse-addr 'ftp://example.com:21']
+#]]
+  [out-err [#
+cx-err:CXER4501
+#]]
+ ]
+
+ [; §3.1 resolve — gated on `net` → CXER0271 under the empty set ]
+
+ [case id=net-017-resolve-cap-denied level=core
+  [tags net resolve capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:resolve 'example.com' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; §3.2 dial (client) — every dial is gated → CXER0271 ]
+
+ [case id=net-018-dial-cap-denied level=core
+  [tags net dial capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:dial 'tcp://example.com:443' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-019-dial-tcp-cap-denied level=core
+  [tags net dial-tcp capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:dial-tcp 'tcp://example.com:443' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-020-dial-tls-cap-denied level=core
+  [tags net dial-tls capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:dial-tls 'tls://example.com:443' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-021-dial-udp-cap-denied level=core
+  [tags net dial-udp capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:dial-udp 'udp://example.com:9000' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-022-dial-dtls-cap-denied level=core
+  [tags net dial-dtls capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:dial-dtls 'dtls://example.com:8443' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-023-dial-unix-cap-denied level=core
+  [tags net dial-unix capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:dial-unix '/run/db.sock' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; §3.3 listen / accept (server) — gated → CXER0271 ]
+
+ [case id=net-024-listen-cap-denied level=core
+  [tags net listen capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:listen 'tcp://0.0.0.0:8080' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-025-listen-tcp-cap-denied level=core
+  [tags net listen-tcp capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:listen-tcp 'tcp://0.0.0.0:8080' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-026-listen-tls-cap-denied level=core
+  [tags net listen-tls capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:listen-tls 'tls://0.0.0.0:8443' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-027-listen-udp-cap-denied level=core
+  [tags net listen-udp capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:listen-udp 'udp://0.0.0.0:9000' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-028-listen-dtls-cap-denied level=core
+  [tags net listen-dtls capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:listen-dtls 'dtls://0.0.0.0:8443' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-029-listen-unix-cap-denied level=core
+  [tags net listen-unix capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:listen-unix '/run/srv.sock' {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-030-accept-cap-denied level=core
+  [tags net accept capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:accept [listener fd=6 transport='tcp' state='listening']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-031-accept-iter-cap-denied level=core
+  [tags net accept-iter capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:accept-iter [listener fd=6 transport='tcp' state='listening']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; §3.4 stream I/O — gated → CXER0271 ]
+
+ [case id=net-032-read-bytes-cap-denied level=core
+  [tags net read-bytes capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:read-bytes [socket fd=7 transport='tcp' state='open'] 4096]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-033-read-exact-cap-denied level=core
+  [tags net read-exact capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:read-exact [socket fd=7 transport='tcp' state='open'] 16]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-034-read-line-cap-denied level=core
+  [tags net read-line capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:read-line [socket fd=7 transport='tcp' state='open']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-035-read-all-cap-denied level=core
+  [tags net read-all capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:read-all [socket fd=7 transport='tcp' state='open'] {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-036-read-all-bytes-cap-denied level=core
+  [tags net read-all-bytes capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:read-all-bytes [socket fd=7 transport='tcp' state='open'] {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-037-write-bytes-cap-denied level=core
+  [tags net write-bytes capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[?lib 'cx-stdlib/bytes']
+[$net:write-bytes [socket fd=7 transport='tcp' state='open'] [$bytes:from-string-utf8 'ping']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-038-write-string-cap-denied level=core
+  [tags net write-string capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:write-string [socket fd=7 transport='tcp' state='open'] 'hello']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-039-write-line-cap-denied level=core
+  [tags net write-line capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:write-line [socket fd=7 transport='tcp' state='open'] 'GET / HTTP/1.0']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-040-flush-cap-denied level=core
+  [tags net flush capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:flush [socket fd=7 transport='tcp' state='open']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-041-is-eof-cap-denied level=core
+  [tags net is-eof capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:is-eof [socket fd=7 transport='tcp' state='open']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-042-line-iter-cap-denied level=core
+  [tags net line-iter capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:line-iter [socket fd=7 transport='tcp' state='open']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-043-chunk-iter-cap-denied level=core
+  [tags net chunk-iter capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:chunk-iter [socket fd=7 transport='tcp' state='open'] 4096]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; §3.5 datagram I/O — gated → CXER0271 ]
+
+ [case id=net-044-send-to-cap-denied level=core
+  [tags net send-to capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:send-to [socket fd=9 transport='udp' state='bound'] 'ping' [addr host='10.0.0.5' port=9000 family='ipv4']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-045-recv-from-cap-denied level=core
+  [tags net recv-from capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:recv-from [socket fd=9 transport='udp' state='bound'] 2048]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-046-send-cap-denied level=core
+  [tags net send capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:send [socket fd=9 transport='udp' state='connected'] 'ping']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-047-recv-cap-denied level=core
+  [tags net recv capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:recv [socket fd=9 transport='udp' state='connected'] 2048]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; §3.6 TLS — gated → CXER0271 ]
+
+ [case id=net-048-tls-wrap-cap-denied level=core
+  [tags net tls-wrap capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:tls-wrap [socket fd=7 transport='tcp' state='open'] {server-name: 'example.com'}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-049-tls-accept-cap-denied level=core
+  [tags net tls-accept capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:tls-accept [socket fd=7 transport='tcp' state='open'] {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; §3.6 server-role upgrade (`tls-accept`) — the §4.1 fail-closed ORDER.
+    The `net` guard runs BEFORE the `tls::map` is read and BEFORE the
+    socket's transport is looked at, so an ungranted caller learns only
+    CXER0271 — never whether its cert parsed, and never whether the socket
+    it named was already secure. The refusals themselves (CXER4514 no
+    cert/key, CXER4522 already-TLS / wrong socket kind, CXER4512 handshake,
+    CXER4515 consumed) need the grant AND a live socket, so they are
+    measured in `vcx/tests/net_real_socket_test.v` (RULED: 1421-a). ]
+
+ [case id=net-049a-tls-accept-cap-denied-before-the-config-is-read level=core
+  [tags net tls-accept capability server-role CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:tls-accept [socket fd=7 transport='tcp' state='open'] {cert: '/etc/cx/server.pem' key: '/etc/cx/server.key'}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-049b-tls-accept-cap-denied-on-an-already-tls-socket level=core
+  [tags net tls-accept capability server-role CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:tls-accept [socket fd=7 transport='tls' state='open' secure=true] {cert: '/etc/cx/server.pem' key: '/etc/cx/server.key'}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-050-peer-cert-cap-denied level=core
+  [tags net peer-cert capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:peer-cert [socket fd=7 transport='tls' state='open']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-051-tls-info-cap-denied level=core
+  [tags net tls-info capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:tls-info [socket fd=7 transport='tls' state='open']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; §3.7 lifecycle — gated effect points → CXER0271 ]
+
+ [case id=net-052-shutdown-cap-denied level=core
+  [tags net shutdown capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:shutdown [socket fd=7 transport='tcp' state='open'] 'write']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-053-set-deadline-cap-denied level=core
+  [tags net set-deadline capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:set-deadline [socket fd=7 transport='tcp' state='open'] {both: 30}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-054-set-opt-cap-denied level=core
+  [tags net set-opt capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:set-opt [socket fd=7 transport='tcp' state='open'] {nodelay: true}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; §5/§3.7 capability-FREE introspection — real output under the empty set ]
+
+ [case id=net-055-close-no-cap level=core
+  [tags net close capability-free null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:close [socket fd=7 transport='tcp' state='open']]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=net-056-is-open-unknown-handle level=core
+  [tags net is-open capability-free bool]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:is-open [socket fd=999 transport='tcp' state='closed']]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=net-057-remote-addr-empty-nodeset level=core
+  [tags net remote-addr capability-free empty-nodeset]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:remote-addr [socket fd=999 transport='udp' state='bound']]
+#]]
+  [out-text [#
+()
+#]]
+ ]
+
+ [; §3.1.1 IP and CIDR — the PURE value-level helpers (#1087, RULED: 1087-a).
+    No capability appears in any of these: they are functions from text to
+    text, an int or a bool, so they are graded exactly like parse-addr above
+    and under no grant at all.
+
+    The canonicalization vectors are RFC 5952's own: §4.1 no leading zeros,
+    §4.2.1 a run of two or more zero groups is compressed, §4.2.2 a run of ONE
+    is written out, §4.2.3 the LONGEST run wins and a tie takes the leftmost,
+    §4.3 lowercase hex, and §5 a v4-mapped address keeps mixed notation. ]
+
+ [case id=net-058-ip-parse-v6-canonical-rfc5952 level=core
+  [tags net ip-parse ipv6 rfc5952 canonical pure 1087]
+  [; §4.1 + §4.2.1 + §4.3 at once: leading zeros dropped, the six zero groups
+     compressed, hex lowercased. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:ip-parse '2001:0DB8:0000:0000:0000:0000:0000:0001']
+#]]
+  [out-text [#
+'2001:db8::1'
+#]]
+ ]
+
+ [case id=net-059-ip-parse-v6-longest-run-wins level=core
+  [tags net ip-parse ipv6 rfc5952 pure 1087]
+  [; §4.2.3: TWO runs of zeros, lengths 2 and 3 — the longer one is the
+     compressed one, so the answer is not simply "compress the first". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:ip-parse '1:0:0:2:0:0:0:3']
+#]]
+  [out-text [#
+'1:0:0:2::3'
+#]]
+ ]
+
+ [case id=net-060-ip-parse-v6-tie-takes-leftmost level=core
+  [tags net ip-parse ipv6 rfc5952 pure 1087]
+  [; §4.2.3's tiebreak: two runs of equal length, the LEFTMOST is compressed.
+     Without the rule both answers render the same address and two tools
+     disagree about its canonical text. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:ip-parse '2001:db8:0:0:1:0:0:1']
+#]]
+  [out-text [#
+'2001:db8::1:0:0:1'
+#]]
+ ]
+
+ [case id=net-061-ip-parse-v4-mapped-keeps-mixed-notation level=core
+  [tags net ip-parse ipv6 v4-mapped rfc5952 pure 1087]
+  [; §5: a v4-mapped address is written in MIXED notation. Rendering it as
+     `::ffff:c000:201` is the same address in the form nobody recognises. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:ip-parse '::ffff:192.0.2.1']
+#]]
+  [out-text [#
+'::ffff:192.0.2.1'
+#]]
+ ]
+
+ [case id=net-062-ip-parse-unspecified-and-loopback level=core
+  [tags net ip-parse ipv6 pure 1087]
+  [; The two degenerate spellings: all zeros compresses to `::`, and `::1`
+     round-trips. A renderer that appended separators as it went produced
+     `2001:db8:1` for `2001:db8::1` and passed a test that only used these. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[probe unspecified=[$net:ip-parse '0:0:0:0:0:0:0:0'] loopback=[$net:ip-parse '::1']]
+#]]
+  [out-text [#
+[probe unspecified='::' loopback='::1']
+#]]
+ ]
+
+ [case id=net-063-ip-parse-refuses-leading-zero-octet level=core
+  [tags net ip-parse ipv4 refusal CXER4500 pure 1087]
+  [; `010.0.0.1` is read as octal by some resolvers and as decimal by others,
+     which is a documented allowlist-bypass shape. It is REFUSED here rather
+     than resolved to either reading. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:ip-parse '010.0.0.1']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [case id=net-064-ip-parse-refuses-out-of-range-octet level=core
+  [tags net ip-parse ipv4 refusal CXER4500 pure 1087]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:ip-parse '192.0.2.256']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [case id=net-065-ip-parse-refuses-double-gap level=core
+  [tags net ip-parse ipv6 refusal CXER4500 pure 1087]
+  [; Two `::` runs are ambiguous — the reader cannot know how many zero groups
+     belong to each — so the literal is refused, never guessed. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:ip-parse '2001:db8::1::2']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [case id=net-066-ip-parse-refuses-zone-id level=core
+  [tags net ip-parse ipv6 zone refusal CXER4500 pure 1087]
+  [; A zone id is a property of an INTERFACE, not of an address. Accepting one
+     here would let `fe80::1%en0` and `fe80::1%en1` compare equal inside a
+     containment test. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:ip-parse 'fe80::1%en0']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [case id=net-067-cidr-parse-masks-the-host-bits level=core
+  [tags net cidr-parse canonical pure 1087]
+  [; An author's host bits do not survive into an allowlist: the block is
+     answered as its network address. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:cidr-parse '192.168.5.130/24']
+#]]
+  [out-text [#
+'192.168.5.0/24'
+#]]
+ ]
+
+ [case id=net-068-cidr-prefix-edges level=core
+  [tags net cidr-parse cidr-prefix edge pure 1087]
+  [; The three edges the ruling names: /0, /32 on v4 and /128 on v6. A prefix
+     is measured in its own FAMILY's width, not in the 128 bits the value is
+     carried in. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[probe zero=[$net:cidr-parse '10.1.2.3/0']
+       host32=[$net:cidr-parse '10.1.2.3/32']
+       host128=[$net:cidr-parse '2001:db8::1/128']
+       p=[$net:cidr-prefix '2001:db8::/32']]
+#]]
+  [out-text [#
+[probe zero='0.0.0.0/0' host32='10.1.2.3/32' host128='2001:db8::1/128' p=32]
+#]]
+ ]
+
+ [case id=net-069-cidr-network-and-broadcast level=core
+  [tags net cidr-network cidr-broadcast pure 1087]
+  [; The first and last address of a block. For v6 `cidr-broadcast` is the
+     last address of the range and claims no broadcast semantics — the name
+     is the arithmetic. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[probe net4=[$net:cidr-network '198.51.100.77/26']
+       bcast4=[$net:cidr-broadcast '198.51.100.64/26']
+       last6=[$net:cidr-broadcast '2001:db8::/126']]
+#]]
+  [out-text [#
+[probe net4='198.51.100.64' bcast4='198.51.100.127' last6='2001:db8::3']
+#]]
+ ]
+
+ [case id=net-070-cidr-contains-requires-agreeing-families level=core
+  [tags net cidr-contains family security pure 1087]
+  [; THE security row. Both families are carried in the same sixteen bytes, so
+     a containment test that ignored the family would make `::/0` contain
+     every IPv4 address — an allowlist of `::/0` would then admit the whole
+     v4 internet. A v4 address is inside `0.0.0.0/0` and NOT inside `::/0`. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[probe inside=[$net:cidr-contains '10.0.0.0/8' '10.1.2.3']
+       outside=[$net:cidr-contains '10.0.0.0/8' '11.1.2.3']
+       v6-any-over-v4=[$net:cidr-contains '::/0' '192.0.2.1']
+       v4-any-over-v4=[$net:cidr-contains '0.0.0.0/0' '192.0.2.1']
+       v6-block=[$net:cidr-contains '2001:db8::/32' '2001:db8:1::1']]
+#]]
+  [out-text [#
+[probe inside=true outside=false v6-any-over-v4=false v4-any-over-v4=true v6-block=true]
+#]]
+ ]
+
+ [case id=net-071-classification-table-boundaries level=core
+  [tags net ip-is-private ip-is-loopback classification table pure 1087]
+  [; ONE table (net.md §3.1.1), read by both verbs, so they cannot disagree.
+     172.16.0.1 is inside RFC 1918's /12 and 172.32.0.1 is just outside it —
+     the boundary a hand-written `if` chain gets wrong. Loopback is a COLUMN
+     of the same table, so every loopback address is also private. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[probe rfc1918-in=[$net:ip-is-private '172.16.0.1']
+       rfc1918-out=[$net:ip-is-private '172.32.0.1']
+       shared=[$net:ip-is-private '100.64.0.1']
+       link-local=[$net:ip-is-private '169.254.1.1']
+       unique-local=[$net:ip-is-private 'fd00::1']
+       loop4=[$net:ip-is-loopback '127.0.0.1']
+       loop6=[$net:ip-is-loopback '::1']
+       loop4-is-private=[$net:ip-is-private '127.0.0.1']
+       public-not-private=[$net:ip-is-private '198.51.100.1']
+       public-not-loopback=[$net:ip-is-loopback '10.0.0.1']]
+#]]
+  [out-text [#
+[probe rfc1918-in=true rfc1918-out=false shared=true link-local=true unique-local=true loop4=true loop6=true loop4-is-private=true public-not-private=false public-not-loopback=false]
+#]]
+ ]
+
+ [case id=net-072-cidr-parse-refuses-oversized-prefix level=core
+  [tags net cidr-parse refusal CXER4500 pure 1087]
+  [; A prefix wider than its family refuses rather than saturating: /33 on v4
+     and /129 on v6 are both CXER4500, and so is a block with no prefix. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:cidr-parse '10.0.0.0/33']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [case id=net-073-cidr-parse-refuses-missing-prefix level=core
+  [tags net cidr-parse refusal CXER4500 pure 1087]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:cidr-parse '10.0.0.0']
+#]]
+  [out-err [#
+cx-err:CXER4500
+#]]
+ ]
+
+ [; The six cases below BACK the fn-doc examples of §3.1.1 verbatim
+    (guide-check: an example in stdlib/net.cx that no case runs is drift). The
+    behaviour they assert is also covered by the probe cases above; what these
+    add is that the documentation is executable, one case per example. ]
+
+ [case id=net-074-cidr-contains-fn-doc level=core
+  [tags net cidr-contains fn-doc pure 1087]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:cidr-contains '10.0.0.0/8' '10.1.2.3']
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=net-075-cidr-network-fn-doc level=core
+  [tags net cidr-network fn-doc pure 1087]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:cidr-network '198.51.100.77/26']
+#]]
+  [out-text [#
+'198.51.100.64'
+#]]
+ ]
+
+ [case id=net-076-cidr-broadcast-fn-doc level=core
+  [tags net cidr-broadcast fn-doc pure 1087]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:cidr-broadcast '198.51.100.64/26']
+#]]
+  [out-text [#
+'198.51.100.127'
+#]]
+ ]
+
+ [case id=net-077-cidr-prefix-fn-doc level=core
+  [tags net cidr-prefix fn-doc pure 1087]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:cidr-prefix '2001:db8::/32']
+#]]
+  [out-text [#
+32
+#]]
+ ]
+
+ [case id=net-078-ip-is-private-fn-doc level=core
+  [tags net ip-is-private fn-doc pure 1087]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:ip-is-private '172.16.0.1']
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=net-079-ip-is-loopback-fn-doc level=core
+  [tags net ip-is-loopback fn-doc pure 1087]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[$net:ip-is-loopback '127.0.0.1']
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [; ── $flight-sql-query, the Arrow Flight SQL client (vcx/cxnet/flight_sql.v;
+    cx-private#1096, RULED: 1096-1). Its OFFLINE surface — arity, operand
+    kinds, the capability denial and the URL — answered before any dial, so
+    no case here opens a socket. The round trips (the Handshake's bearer, the
+    two record batches as typed rows, a server status, a column outside
+    arrow.v's set, a batch five h2 windows long) are
+    vcx/tests/flight_sql_live_test.v's, against its loopback Flight
+    endpoint. ── ]
+
+ [case id=net-080-flight-sql-query-arity level=core ring=2
+  [tags net flight flight-sql arity CXER0108 1096]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-query 'grpc://flight.example.test:32010']
+#]]
+  [out-err [#
+cx-err:CXER0108
+#]]
+ ]
+
+ [case id=net-081-flight-sql-query-url-is-a-string level=core ring=2
+  [tags net flight flight-sql operand-kind CXER0100 1096]
+  [; an operand of the wrong kind is refused before the capability is read:
+     a malformed call is the program's, not the network's ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-query 32010 'SELECT 1']
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=net-082-flight-sql-query-options-are-a-map level=core ring=2
+  [tags net flight flight-sql operand-kind CXER0100 1096]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-query 'grpc://flight.example.test:32010' 'SELECT 1' 'dana']
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=net-083-flight-sql-query-charges-net-before-any-dial level=core ring=2
+  [tags net flight flight-sql capability denial CXER0271 1096]
+  [; the capability is charged on the URL at the effect point, before the
+     URL is even parsed (security.md §2.1, as $sql-open charges a networked
+     URL) ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-query 'grpc://flight.example.test:32010' 'SELECT 1']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-084-flight-sql-query-a-scheme-that-is-not-flight level=core ring=2 grant='net'
+  [tags net flight flight-sql url scheme CXER1101 1096]
+  [; grpc, grpc+tcp and grpc+tls are Flight's location schemes; anything
+     else is db_access.md §6's connect failure, before any socket ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-query 'http://flight.example.test:32010' 'SELECT 1']
+#]]
+  [out-err [#
+cx-err:CXER1101
+#]]
+ ]
+
+ [case id=net-085-flight-sql-query-a-url-with-no-port level=core ring=2 grant='net'
+  [tags net flight flight-sql url port CXER1101 1096]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-query 'grpc+tls://flight.example.test' 'SELECT 1']
+#]]
+  [out-err [#
+cx-err:CXER1101
+#]]
+ ]
+
+ [; ── $flight-sql-exec and $flight-sql-catalog (#1096 piece two): the same
+    offline surface — answered before any dial. ── ]
+
+ [case id=net-086-flight-sql-exec-arity level=core ring=2
+  [tags net flight flight-sql exec arity CXER0108 1096]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-exec 'grpc://flight.example.test:32010']
+#]]
+  [out-err [#
+cx-err:CXER0108
+#]]
+ ]
+
+ [case id=net-087-flight-sql-exec-charges-net-before-any-dial level=core ring=2
+  [tags net flight flight-sql exec capability denial CXER0271 1096]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-exec 'grpc://flight.example.test:32010' 'UPDATE t SET a = 1']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-088-flight-sql-catalog-what-is-a-closed-set level=core ring=2
+  [tags net flight flight-sql catalog operand-kind CXER0100 1096]
+  [; catalogs, schemas or tables — refused before the capability, as a
+     malformed call is the program's ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-catalog 'grpc://flight.example.test:32010' 'sql-info']
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=net-089-flight-sql-catalog-charges-net-before-any-dial level=core ring=2
+  [tags net flight flight-sql catalog capability denial CXER0271 1096]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-catalog 'grpc://flight.example.test:32010' 'tables']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; ── flight-sql sessions (#1096 piece three): the session verbs take no
+    capability of their own — the authority was taken at connect — so an
+    operand that is not a session is the program's error, and connect charges
+    net on its URL before any dial. ── ]
+
+ [case id=net-090-flight-sql-connect-charges-net-before-any-dial level=core ring=2
+  [tags net flight flight-sql session connect capability denial CXER0271 1096]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-connect 'grpc://flight.example.test:32010']
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=net-091-flight-sql-begin-takes-a-session level=core ring=2
+  [tags net flight flight-sql session transaction operand-kind CXER0100 1096]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-begin 'grpc://flight.example.test:32010']
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=net-092-flight-sql-commit-on-an-unknown-session level=core ring=2
+  [tags net flight flight-sql session transaction unknown-handle CXER1120 1096]
+  [; a session element no connect answered — closed, or never opened ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[$flight-sql-commit [flight-sql handle=999999 url='grpc://flight.example.test:32010']]
+#]]
+  [out-err [#
+cx-err:CXER1120
+#]]
+ ]
+
+ [# cx-platform-net#7 (cx-core-code#74): net.md §3.7's relative deadline is a DURATION —
+    `{read: 200ms}` lapses at its own length, as the int 200 (milliseconds) does; before,
+    a duration value was read as nothing and the read blocked on to the 10 s default.
+    A value that is neither a duration, a number of milliseconds nor `:none` is refused
+    CXER4522, never dropped. A live loopback pair: the listener never writes. #]
+ [case id=net-093-set-deadline-a-duration-lapses-at-its-length grant='net=127.0.0.1 clock' level=core gate=enforced
+  [tags net set-deadline duration deadline CXER4522 7]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[?lib 'cx-stdlib/time']
+[?let [= $l [$net:listen-tcp "tcp://127.0.0.1:0" {}]]
+      [= $port [$string [$first [$net:local-addr $l]]@port]]
+      [= $u [$net:dial-tcp [$concat "tcp://127.0.0.1:" $port] {}]]
+      [= $_ [$net:set-deadline $u {read: 200ms}]]
+      [= $t0 [$time:monotonic-now]]
+      [= $b [$net:read-bytes $u 16]]
+      [= $ms [/ [- [$time:monotonic-now] $t0] 1000000]]
+  [probe [lapses-under-a-second [< $ms 1000]] [not-before-its-length [>= $ms 150]]
+         [unreadable [?match [$net:set-deadline $u {read: "soon"}] [case [err @code=$c] [refused $c]] [else [armed]]]]
+         [none-clears [?match [$net:set-deadline $u {read: :none}] [case [err @code=$c] [refused $c]] [else [cleared]]]]]]
+#]]
+  [out-text [#
+[probe [lapses-under-a-second true] [not-before-its-length true] [unreadable [refused cx-err:CXER4522]] [none-clears [cleared]]]
+#]]
+ ]
+ [case id=net-094-set-deadline-applies-or-refuses-every-key grant='net=127.0.0.1 clock' level=core gate=enforced
+  [tags net set-deadline deadline CXER4522 10]
+  [; cx-platform-net#10, net.md §3.7: every key set-deadline takes either
+     APPLIES or REFUSES (CXER4522), as set-opt's do (#548) — an unreadable
+     `write` / `read-at` value, an unknown key and a relative + absolute
+     deadline for one direction are refused, nothing armed; `write` with a
+     duration, `write-at :none` and a `read-at` instant apply (the read path
+     lapses an absolute deadline too since cx-core-code#97 — net-095). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[?lib 'cx-stdlib/time']
+[?let [= $l [$net:listen-tcp "tcp://127.0.0.1:0" {}]]
+      [= $port [$string [$first [$net:local-addr $l]]@port]]
+      [= $u [$net:dial-tcp [$concat "tcp://127.0.0.1:" $port] {}]]
+      [= $try [?fn ($o) [?match [$net:set-deadline $u $o] [case [err @code=$c] [refused $c]] [else [armed]]]]]
+  [probe [write-unreadable [$try {write: "soon"}]]
+         [both-unreadable [$try {both: "soon"}]]
+         [typo-key [$try {raed: 200ms}]]
+         [rel-and-abs [$try {read: 200ms read-at: [$time:now]}]]
+         [read-at-unreadable [$try {read-at: "soon"}]]
+         [write-applies [$try {write: 500ms}]]
+         [write-at-clears [$try {write-at: :none}]]
+         [read-at-instant [$try {read-at: [$time:now]}]]
+         [read-at-clears [$try {read-at: :none}]]]]
+#]]
+  [out-text [#
+[probe [write-unreadable [refused cx-err:CXER4522]] [both-unreadable [refused cx-err:CXER4522]] [typo-key [refused cx-err:CXER4522]] [rel-and-abs [refused cx-err:CXER4522]] [read-at-unreadable [refused cx-err:CXER4522]] [write-applies [armed]] [write-at-clears [armed]] [read-at-instant [armed]] [read-at-clears [armed]]]
+#]]
+ ]
+
+ [# cx-core-code#97 (net.md §3.7): `read-at` is the instant every later read lapses at. A past
+    one lapses the next read-until-EOF read at once with CXER4507; a future one lapses it at
+    the instant (not before), and the read after it lapses at once — the same instant; the
+    bounded `read-bytes` answers its short read on the lapse, as under a relative deadline
+    (§3.4). Before, the read path armed only a relative deadline, so a lapse under an instant
+    read as EOF: read-line answered an empty line. A live loopback pair: the listener never
+    writes. #]
+ [case id=net-095-read-at-lapses-at-its-instant grant='net=127.0.0.1 clock' level=core gate=enforced
+  [tags net set-deadline read-at deadline CXER4507]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-platform/net']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/bytes']
+[?let [= $l [$net:listen-tcp "tcp://127.0.0.1:0" {}]]
+      [= $port [$string [$first [$net:local-addr $l]]@port]]
+      [= $u [$net:dial-tcp [$concat "tcp://127.0.0.1:" $port] {}]]
+      [= $_ [$net:set-deadline $u {read-at: [$time:now]}]]
+      [= $past [?match [$net:read-line $u] [case [err @code=$c] $c] [else [read]]]]
+      [= $_2 [$net:set-deadline $u {read-at: [$time:add [$time:now] 300ms]}]]
+      [= $t0 [$time:monotonic-now]]
+      [= $future [?match [$net:read-all $u {}] [case [err @code=$c] $c] [else [read]]]]
+      [= $ms [/ [- [$time:monotonic-now] $t0] 1000000]]
+      [= $t1 [$time:monotonic-now]]
+      [= $again [?match [$net:read-line $u] [case [err @code=$c] $c] [else [read]]]]
+      [= $ms2 [/ [- [$time:monotonic-now] $t1] 1000000]]
+      [= $short [$bytes:length [$net:read-bytes $u 16]]]
+      [= $_3 [$net:set-deadline $u {read-at: :none}]]
+  [probe [past $past] [future $future] [not-before-its-instant [>= $ms 200]] [at-its-instant [< $ms 2000]]
+         [again $again] [again-at-once [< $ms2 200]] [bounded-short $short]]]
+#]]
+  [out-text [#
+[probe [past cx-err:CXER4507] [future cx-err:CXER4507] [not-before-its-instant true] [at-its-instant true] [again cx-err:CXER4507] [again-at-once true] [bounded-short 0]]
+#]]
+ ]
+]

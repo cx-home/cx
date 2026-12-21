@@ -1,0 +1,1 @@
+Fixture issues 15, 16 and 17: operator GRADE-B-1 B1 — a row behind by at most 1.15x with a backlog= issue closes at B grade; without the link, or past 1.15x, it refuses.

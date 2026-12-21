@@ -1,0 +1,27 @@
+[library-purposes name=cx-library-purposes
+  [doc [#
+THE LIBRARY PURPOSES — what each Ring 1 library is for, in eight groups
+(cx-private#2178; the operator's choice of 12-20: the libraries are shown
+grouped by purpose, and these eight groups are the ones he approved).
+
+registry/modules.cxd declares each library's RING; it does not say what a
+library is for. This file says that, and nothing else: one `[purpose]` row a
+group, its `libs=` the names of the modules.cxd rows in it, in the order a
+reader sees them. The "what ships" figure (scripts/gen_site/pattern_svg.cx)
+draws these rows, and its self-test (`make ring-svg-check`) refuses a tree
+where a shipped Ring 1 library is in no group, is in two groups, or a group
+names a library modules.cxd does not ship. So a new library needs a purpose
+before the figure draws, and the figure cannot disagree with the registry.
+
+The groups are a reading aid for the documentation. They carry no import
+rule and no build meaning.
+#]]
+
+  [purpose name='Core values'           libs='strings math map array set heap bytes time re fp uuid random cx']
+  [purpose name='Data formats'          libs='json csv xlsx parquet pdf image html zip tar email mime format']
+  [purpose name='Security and identity' libs='crypto openpgp authz did vc oidc saml scim sasl']
+  [purpose name='Web and protocols'     libs='url http-client ws graphql soap jsonrpc xsp']
+  [purpose name='Search and analysis'   libs='table graph ft similar geo']
+  [purpose name='Checking and rules'    libs='validate jsonschema decision hash test']
+  [purpose name='System'                libs='io path env process term log locale i18n ffi']
+  [purpose name='Running and observing' libs='sched bus supervise prof perf diagram']]

@@ -1,0 +1,8 @@
+# The GRANT case's one act: a command declaring exactly the effect it performs
+# — it dials the loopback service and answers the status and body it read.
+[?lib 'cx-stdlib/http-client' as=hc]
+[?def ping scope=public impure [effects [net]] [returns element] ($url='')
+  [?let [= $r [$hc:get [$string $url] {timeout: 10s}]]
+    [?match $r
+      [case [err] $r]
+      [else [pong status=[$string [$hc:status $r]] body=[$hc:body-text $r]]]]]]

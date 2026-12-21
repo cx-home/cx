@@ -1,0 +1,261 @@
+# scripts/ortho_files.cx <out-dir> — `make test-ortho-files`: the io calls against FIVE REAL SERVERS
+# (https://github.com/cx-home/cx-private/issues/2125, DESIGN-2125 row P5 + addendum 1, RULING BAR-2125 (a)).
+#
+# THE GRIDS (the bar as written):
+#   S  read / write / update x 7 address forms (local, http, https, ftp, ftps, sftp, s3) = 21 cells. Each cell is
+#      ONE cx program; a remote column must answer exactly what the local column answers for the SAME call text
+#      (only the root of the address differs), with no error value. read reads a text cx data file AND arbitrary
+#      bytes; write writes bytes then text over them; update replaces an existing file at the version it stat-ed.
+#   E  missing file, no permission, read-only source x the same 7 + refused on the 6 remote forms (a local path has
+#      no peer to refuse) = 27 cells, each answering the ONE io code of io.md: CXER3401 / CXER3402 / CXER3415 / CXER3416.
+#   N  the standing check of row P5: the binary under test answers "not built" (CXER3412 '… this build carries no
+#      <scheme>') for NO scheme — 7 of 7 (file://, http, https, ftp, ftps, sftp, s3): a read of each scheme at a port
+#      where nothing listens must answer an io error code that is not CXER3412 (it reached its carrier). No server.
+#   Two EXTRA rows, printed, never the bar: X a stale update (another writer moved the file after the stat) must be
+#   refused with the code local answers and must not overwrite; D a cx data file read and written back.
+#
+# THE SERVERS: scripts/ortho_files/ (Dockerfile + start.sh + seed.sh) — OpenSSH sftp, vsftpd ftp + explicit-TLS ftps,
+# nginx http + https (dav PUT / DELETE, one read-only location), MinIO s3 — one Linux container, built here when the
+# image is missing, created FRESH for each address form (the cells write) and removed with `docker rm -f -v` on every
+# exit path. "refused" dials a port on 127.0.0.1 where nothing listens. The container runtime is devbox's (colima's VM
+# + the docker client, DOCKER_HOST from devbox.json): a VM that is not running is started with devbox.json's
+# `containers` arguments; it is NEVER stopped here — the VM is shared by every seat on the box.
+#
+# THE LOCAL COLUMN lives in a fresh temp dir seeded by seed.sh (the servers' trees use the same file); its read-only
+# source is a read-only disk image (hdiutil, EROFS) on macOS — on another OS that cell reads FAIL, never skipped.
+#
+# env: ORTHO_CX            the cx binary under test (required) — for the closing read, the platform tarball that
+#                          `make release-profile-gate` stages, extracted as docs/install does
+#      ORTHO_IMAGE         the server image tag (make passes cx-ortho-files:<hash of scripts/ortho_files/>)
+#      ORTHO_FORMS         the address forms (default: local http https ftp ftps sftp s3)
+#      FTPS_REQUIRE_REUSE  vsftpd require_ssl_reuse for ftps (default YES = vsftpd's own default, ORDERS 00:33 ET 12-06;
+#                          NO only for a build without cx-platform-net#30's session reuse)
+# Output: <out-dir>/grid.txt (the head lines then one line a cell), each cell's program + answer beside it, the
+# servers' logs per form. Exit 0 = every cell of S, E and N reads ok; 1 = a cell failed; 2 = usage / no servers.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/path'    as=path]
+
+[?const container 'cx-ortho-files']
+[?const colima-start ('colima', 'start', '--vm-type', 'vz', '--arch', 'aarch64',
+                      '--cpu', '4', '--memory', '8', '--disk', '20', '--activate=false')]
+[?const all-forms ('local', 'http', 'https', 'ftp', 'ftps', 'sftp', 's3')]
+[?const host '127.0.0.1']
+
+[?def cat scope=private pure ($parts) [$strings:join [?to-sequence [?for [in $p $parts] [yield [$string $p]]]] '']]
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] [$string $s]]]
+[?def flat scope=private pure ($xs) [?to-array [?for [in $x $xs] [in $y $x] [yield $y]]]]
+
+# run — one command, both streams captured; a spawn failure reads as exit 127 (db_real.cx's shape)
+[?def run scope=private impure ($argv $ms::int)
+  [?let [= $r [$process:run [?to-sequence [?for [in $x $argv] [yield $x]]] timeout-ms=$ms]]
+    [?match $r
+      [case [err] [r exit=127 out='' err=[$cat ($r@code, ' ', $r@message)]]]
+      [else [r exit=$r@exit-code out=[?else $r@stdout ''] err=[?else $r@stderr '']]]]]]
+[?def docker scope=private impure ($args $ms::int) [$run [$flat (('docker'), $args)] $ms]]
+
+[?def port-of scope=private pure ($f::string)
+  [?match $f [case 'sftp' 2322] [case 'ftp' 2321] [case 'ftps' 2390] [case 'http' 8480] [case 'https' 8483] [else 9300]]]
+# nothing listens on these (refused)
+[?def dead-of scope=private pure ($f::string)
+  [?match $f [case 'sftp' 2329] [case 'ftp' 2329] [case 'ftps' 2399] [case 'http' 8489] [case 'https' 8489] [else 9309]]]
+
+# ── the cells (the call text of cx-platform-net vcx/tests/io_address_surface_test.v; R = the form's root) ──
+[?const s-cells (
+  ('read',   "[probe [t [$io:read-file 'R/in/orders-1.csv']] [b [$io:read-file-bytes 'R/in/blob.bin']]]"),
+  ('write',  "[?let [= $w [$io:write-file-bytes 'R/out/new.bin' [$io:read-file-bytes 'R/in/blob.bin']]] [= $w2 [$io:write-file 'R/out/new.bin' 'second']] [probe [w $w] [w2 $w2] [after [$io:read-file 'R/out/new.bin']]]]"),
+  ('update', "[?let [= $st [$io:stat 'R/in/orders-2.csv']] [= $u [$io:update-file 'R/in/orders-2.csv' 'id,qty\n3,5\n' {if-version: $st@version}]] [probe [u $u] [after [$io:read-file 'R/in/orders-2.csv']]]]"))]
+[?const e-cells (
+  ('missing',       "[$io:read-file 'R/in/none.csv']",        'CXER3401'),
+  ('no-permission', "[$io:read-file 'R/secret/keys.txt']",    'CXER3402'),
+  ('read-only',     "[$io:write-file 'RO/ro/x.csv' 'x']",     'CXER3415'),
+  ('refused',       "[$io:read-file 'DEAD/in/orders-1.csv']", 'CXER3416'))]
+[?const x-body "[?let [= $st [$io:stat 'R/in/orders-1.csv']] [= $w [$io:write-file 'R/in/orders-1.csv' 'changed-by-another\n']] [$io:update-file 'R/in/orders-1.csv' 'mine\n' {if-version: $st@version}]]"]
+[?const x-after "[$io:read-file 'R/in/orders-1.csv']"]
+[?const d-body "[?let [= $d [$io:read-file 'R/in/users.cx']] [= $w [$io:write-file 'R/out/users.cx' $d]] [probe [d $d] [w $w] [back [$io:read-file 'R/out/users.cx']]]]"]
+
+# ── the binds a form needs (said once, so the call text never changes; io.md 'Addresses') ──
+[?def binds scope=private pure ($f::string $fp::string $ca::string)
+  [?let [= $p [$port-of $f]] [= $d [$dead-of $f]]
+        [= $pre [$cat ($f, '://', $host, ':', $p, '/srv/drop')]]
+        [= $dead [$cat ($f, '://', $host, ':', $d, '/srv/drop')]]
+        [= $tls [$cat (", ca: '", $ca, "', server-name: 'localhost'")]]
+        [= $sftp-row [?fn ($root $port) [$cat ("[$io:bind '", $root, "/' {user: 'drop', auth: [?secret pw], known-hosts: '", $host, ' ', $port, ' ssh-ed25519 ', $fp, "'}]\n")]]]
+        [= $ftp-row [?fn ($root $user $t) [$cat ("[$io:bind '", $root, "/' {user: '", $user, "', auth: [?secret 'pw']", $t, "}]\n")]]]
+        [= $https-row [?fn ($root) [$cat ("[$io:bind '", $root, "/' {ca: '", $ca, "', server-name: 'localhost'}]\n")]]]
+        [= $s3-row [?fn ($b $user $key $port) [$cat ("[$io:bind 's3://", $b, "/' {user: '", $user, "', auth: [?secret '", $key, "'], region: 'us-east-1', endpoint: 'http://", $host, ':', $port, "'}]\n")]]]
+    [?match $f
+      [case 'local' [form root='' bind='' ro='' dead='']]
+      [case 'sftp' [form root=$pre ro=$pre dead=$dead bind=[$cat ([$sftp-row $pre $p], [$sftp-row $dead $d])]]]
+      [case 'ftp' [form root=$pre ro=$pre dead=$dead bind=[$cat ([$ftp-row $pre 'drop' ''], [$ftp-row [$cat ($pre, '/ro')] 'viewer' ''], [$ftp-row $dead 'drop' ''])]]]
+      [case 'ftps' [form root=$pre ro=$pre dead=$dead bind=[$cat ([$ftp-row $pre 'drop' $tls], [$ftp-row [$cat ($pre, '/ro')] 'viewer' $tls], [$ftp-row $dead 'drop' $tls])]]]
+      [case 'http' [form root=$pre ro=$pre dead=$dead bind='']]
+      [case 'https' [form root=$pre ro=$pre dead=$dead bind=[$cat ([$https-row $pre], [$https-row $dead])]]]
+      [else [form root='s3://drop' ro='s3://drop' dead='s3://dead'
+                  bind=[$cat ([$s3-row 'drop' 'AKIARW' 'rw-secret/key+1' $p], [$s3-row 'drop/ro' 'AKIARO' 'ro-secret' $p],
+                              [$s3-row 'dead' 'AKIARW' 'rw-secret/key+1' $d])]]]]]]
+
+[?def count-of scope=private pure ($s::string $needle::string) [- [$count [$strings:split $s $needle]] 1]]
+
+# cell — write the program, run it under the binary with a net grant for 127.0.0.1 and read/write on the work dir
+# only, answer its output with the binds' leading nulls taken off
+[?def cell scope=private impure ($o $form $name::string $body::string)
+  [?let [= $b [$strings:replace [$strings:replace [$strings:replace $body 'RO/' [$cat ($form@ro, '/')]]
+                                                  'DEAD/' [$cat ($form@dead, '/')]]
+                                'R/' [$cat ($form@root, '/')]]]
+        [= $prog [$cat ("[?lib 'cx-stdlib/io']\n", $form@bind, $b, "\n")]]
+        [= $file [$cat ($o@out, '/', $o@tag, '-', $name, '.cx')]]
+        [= $_w [$io:write-file $file $prog]]
+        [= $r [$run ($o@cx, '--allow-net=127.0.0.1', [$cat ('--allow-read=', $o@work)], [$cat ('--allow-write=', $o@work)], $file) 120000]]
+        [= $text [$strings:trim [$cat ($r@out, $r@err)]]]
+        [= $_a [$io:write-file [$cat ($o@out, '/', $o@tag, '-', $name, '.out')] [$cat ($text, "\n")]]]
+    [$drop-nulls [$strings:split-lines $text] [$count-of $form@bind '[$io:bind ']]]]
+[?def drop-nulls scope=private pure ($ls $n::int)
+  [?if [and [> $n 0] [and [> [$count $ls] 0] [= [$strings:trim [$first $ls]] 'null']]]
+    [then [$drop-nulls [$tail $ls] [- $n 1]]]
+    [else [$strings:join $ls "\n"]]]]
+
+[?def one-line scope=private pure ($t::string $n::int)
+  [?let [= $s [$strings:replace $t "\n" "\\n"]]
+    [?if [> [$strings:length $s] $n] [then [$strings:slice $s 0 $n]] [else $s]]]]
+[?def first-code scope=private pure ($t::string)
+  [?let [= $i [$strings:find $t 'CXER']]
+    [?if [$present $i] [then [$strings:slice $t $i [+ $i 8]]] [else '?']]]]
+[?def mark scope=private pure ($ok) [?if $ok [then 'ok  '] [else 'FAIL']]]
+[?def pad scope=private pure ($s::string $n::int) [$strings:pad-end $s $n ' ']]
+
+# ── the servers ──
+[?def wait-ready scope=private impure ($n::int)
+  [?let [= $l [$docker ('logs', $container) 20000]]
+    [?if [$strings:contains $l@out 'P5X-RIG READY'] [then $l@out]
+      [else [?if [<= $n 0] [then $l@out] [else [?let [= $_ [?sleep 500ms]] [$wait-ready [- $n 1]]]]]]]]]
+
+[?def fresh-servers scope=private impure ($o $tag::string)
+  [?let [= $_rm [$docker ('rm', '-f', '-v', $container) 60000]]
+        [= $ports [?to-array [?for [in $p [$flat ((2322, 2321, 2390, 8480, 8483, 9300), [?to-array [?for [in $i [$range 31200 31219]] [yield $i]]])]]
+                    [in $x ('-p', [$cat ($host, ':', $p, ':', $p)])] [yield $x]]]]
+        [= $r [$docker [$flat (('run', '-d', '--name', $container, '--tmpfs', '/srv/drop/ro:ro,size=1m',
+                                '-e', [$cat ('FTPS_REQUIRE_REUSE=', $o@reuse)]), $ports, ($o@image))] 120000]]
+    [?if [not [= $r@exit 0]]
+      [then [servers up=0 fp='' ca='' why=[$cat ('docker run exited ', $r@exit, ': ', [$strings:trim $r@err])]]]
+      [else [?let [= $lg [$wait-ready 120]]
+                  [= $_s [$io:write-file [$cat ($o@out, '/servers-start-', $tag, '.log')] $lg]]
+                  [= $up [$count [?to-array [?for [in $k ('sshd', 'vsftpd-ftp.conf', 'vsftpd-ftps.conf', 'nginx: master', 'minio server')]
+                                              [where [$strings:contains $lg $k]] [yield $k]]]]]
+                  # the carrier reads the host key as 'sha2-256:<hex of the key blob>' (#2125 FINDING F1)
+                  [= $fp [$docker ('exec', $container, 'sh', '-c', "cut -d' ' -f2 /etc/ssh/p5x_host_ed25519_key.pub | base64 -d | sha256sum | cut -c1-64") 20000]]
+                  [= $ca [$docker ('exec', $container, 'cat', '/certs/cert.pem') 20000]]
+              [servers up=$up fp=[$cat ('sha2-256:', [$strings:trim $fp@out])] ca=$ca@out why='']]]]]]
+
+[?def save-logs scope=private impure ($o $tag::string)
+  [?to-array [?for [in $lf ('sshd.log', 'vsftpd-ftp.log', 'vsftpd-ftps.log', 'nginx-access.log', 'nginx-error.log', 'minio.log')]
+    [yield [?let [= $r [$docker ('exec', $container, 'cat', [$cat ('/logs/', $lf)]) 20000]]
+             [?if [= $r@out ''] [then null] [else [$io:write-file [$cat ($o@out, '/server-', $tag, '-', $lf)] $r@out]]]]]]]]
+
+[?def runtime-up scope=private impure ()
+  [?let [= $i [$docker ('info', '--format', '{{.ServerVersion}}') 30000]]
+    [?if [= $i@exit 0] [then true]
+      [else [?let [= $_s [$say 'ortho-files: no docker daemon — starting colima with devbox.json`s `containers` arguments (never stopped here: shared)']]
+                  [= $up [$run $colima-start 900000]]
+              [= $up@exit 0]]]]]]
+
+[?def image-ready scope=private impure ($image::string $rig::string)
+  [?let [= $i [$docker ('image', 'inspect', '--format', '{{.Id}}', $image) 30000]]
+    [?if [= $i@exit 0] [then true]
+      [else [?let [= $_s [$say [$cat ('ortho-files: building ', $image, ' from ', $rig, ' (MinIO from source: several minutes, once)')]]]
+                  [= $b [$docker ('build', '-q', '-t', $image, $rig) 3600000]]
+              [?if [= $b@exit 0] [then true] [else [?let [= $_e [$say [$cat ('ortho-files: docker build exited ', $b@exit, ': ', [$strings:trim $b@err])]]] false]]]]]]]]
+
+# ── one address form: its S, E, X and D rows ──
+[?def form-rows scope=private impure ($o $f::string $want $local-x)
+  [?let [= $sv [?if [= $f 'local'] [then [servers up=5 fp='' ca='' why='']] [else [$fresh-servers $o $f]]]]
+        [= $fm [?if [= $f 'local'] [then [form root=$o@local bind='' ro=$o@ro dead=$o@local]] [else [$binds $f $sv@fp $sv@ca]]]]
+        [= $oc [ctx out=$o@out cx=$o@cx work=$o@work tag=$f]]
+        [= $s [?to-array [?for [in $c $s-cells]
+                [yield [?let [= $name [$first $c]] [= $w [$nth $want [$index-of-cell $name]]]
+                             [= $got [?if [= $f 'local'] [then $w] [else [$cell $oc $fm $name [$nth $c 2]]]]]
+                             [= $ok [and [= $got $w] [and [$strings:starts-with $got '[probe '] [not [$strings:contains $got 'CXER']]]]]
+                         [row kind='S' ok=$ok line=[$cat ('S ', [$pad $f 5], ' ', [$pad $name 13], ' ', [$mark $ok], ' got ', [$one-line $got 400], ' | local ', [$one-line $w 200])]]]]]]]
+        [= $e [?to-array [?for [in $c $e-cells] [where [not [and [= $f 'local'] [= [$first $c] 'refused']]]]
+                [yield [?let [= $name [$first $c]] [= $code [$nth $c 3]]
+                             [= $got [$cell $oc $fm [$cat ('E', $name)] [$nth $c 2]]]
+                             [= $ok [$strings:contains $got [$cat ('code=cx-err:', $code)]]]
+                         [row kind='E' ok=$ok line=[$cat ('E ', [$pad $f 5], ' ', [$pad $name 13], ' ', [$mark $ok], ' want ', $code, ' got ', [$one-line $got 400])]]]]]]]
+        [= $xg [$cell $oc $fm 'Xstale' $x-body]]
+        [= $xa [$cell $oc $fm 'Xafter' $x-after]]
+        [= $lx [?if [= $f 'local'] [then [lx code=[$first-code $xg] after=$xa]] [else $local-x]]]
+        [= $xok [and [not [= $lx@code '?']] [and [$strings:contains $xg [$cat ('code=cx-err:', $lx@code)]] [= $xa $lx@after]]]]
+        [= $dg [$cell $oc $fm 'Ddata' $d-body]]
+        [= $_l [?if [= $f 'local'] [then null] [else [$save-logs $o $f]]]]
+    {f: $f, up: $sv@up, why: $sv@why, lx: $lx, d: $dg, s: $s, e: $e,
+     x: [row kind='X' ok=$xok line=[$cat ('X ', [$pad $f 5], ' stale-update  ', [$mark $xok], ' want ', $lx@code, ' + after ', [$one-line $lx@after 60], ' got ', [$one-line $xg 300], ' | after ', [$one-line $xa 80])]]}]]
+[?def index-of-cell scope=private pure ($name::string) [?match $name [case 'read' 1] [case 'write' 2] [else 3]]]
+
+# ── N: the standing check — no scheme answers 'not built' ──
+[?def not-built scope=private impure ($o)
+  [?to-array [?for [in $s ('file', 'http', 'https', 'ftp', 'ftps', 'sftp', 's3')]
+    [yield [?let [= $a [?match $s [case 'file' [$cat ('file://', $o@work, '/none.csv')]] [case 's3' 's3://nobucket/none.csv']
+                                  [else [$cat ($s, '://', $host, ':', [$dead-of $s], '/none.csv')]]]]
+                 [= $got [$cell [ctx out=$o@out cx=$o@cx work=$o@work tag='N'] [form root='' bind='' ro='' dead=''] $s [$cat ("[$io:read-file '", $a, "']")]]]
+                 [= $ok [and [$strings:contains $got 'code=cx-err:CXER'] [not [$strings:contains $got 'CXER3412']]]]
+             [row kind='N' ok=$ok line=[$cat ('N ', [$pad $s 5], ' not-built     ', [$mark $ok], ' got ', [$one-line $got 300])]]]]]]]
+
+[?def oks scope=private pure ($rows) [$count [?to-array [?for [in $r $rows] [where $r@ok] [yield $r]]]]]
+
+[?let [= $args [$env:argv]]
+      [= $_u [?if [< [$count $args] 2] [then [?do [$say 'usage: ORTHO_CX=<cx> cx --allow-all scripts/ortho_files.cx <out-dir>'] [$env:exit 2]]] [else null]]]
+      [= $cx [$env:var-or-default 'ORTHO_CX' '']]
+      [= $_c [?if [= $cx ''] [then [?do [$say 'ortho-files: ORTHO_CX (the cx binary under test) is not set'] [$env:exit 2]]] [else null]]]
+      [= $out [$path:absolute [$nth $args 2]]]
+      [= $rig [$cat ([$path:dirname [$path:absolute [$nth $args 1]]], '/ortho_files')]]
+      [= $image [$env:var-or-default 'ORTHO_IMAGE' 'cx-ortho-files:local']]
+      [= $forms [?to-array [?for [in $f [$strings:split-whitespace [$env:var-or-default 'ORTHO_FORMS' [$strings:join $all-forms ' ']]]] [yield $f]]]]
+      [= $reuse [$env:var-or-default 'FTPS_REQUIRE_REUSE' 'YES']]
+      [= $_o [$io:make-dirs $out]]
+      [= $work [$strings:trim [$run ('mktemp', '-d', '/tmp/ortho-files.XXXXXX') 10000]@out]]
+      [= $local [$cat ($work, '/local')]]
+      [= $_seed [$run ('sh', [$cat ($rig, '/seed.sh')], $local) 20000]]
+      [= $_perm [$run ('chmod', '000', [$cat ($local, '/secret/keys.txt')]) 10000]]
+      # the local read-only source: a read-only disk image holding ro/ (EROFS)
+      [= $_ro1 [$run ('mkdir', '-p', [$cat ($work, '/rosrc/ro')], [$cat ($work, '/romnt')]) 10000]]
+      [= $mk [$run ('hdiutil', 'create', '-quiet', '-srcfolder', [$cat ($work, '/rosrc')], '-format', 'UDRO', '-volname', 'orthoro', [$cat ($work, '/ro.dmg')]) 60000]]
+      [= $at [?if [= $mk@exit 0] [then [$run ('hdiutil', 'attach', '-quiet', '-readonly', '-nobrowse', '-mountpoint', [$cat ($work, '/romnt')], [$cat ($work, '/ro.dmg')]) 60000]] [else $mk]]]
+      [= $ro [?if [= $at@exit 0] [then [$cat ($work, '/romnt')]] [else $local]]]
+      [= $o [ctx out=$out cx=$cx work=$work local=$local ro=$ro image=$image reuse=$reuse tag='local']]
+      [= $remote [?to-array [?for [in $f $forms] [where [not [= $f 'local']]] [yield $f]]]]
+      [= $ready [?if [= [$count $remote] 0] [then true] [else [and [$runtime-up] [$image-ready $image $rig]]]]]
+      [= $nrows [$not-built $o]]
+      [= $want [?to-array [?for [in $c $s-cells] [yield [$cell [ctx out=$out cx=$cx work=$work tag='local'] [form root=$local bind='' ro=$ro dead=$local] [$first $c] [$nth $c 2]]]]]]
+      [= $lrows [$form-rows $o 'local' $want null]]
+      [= $per [?if $ready [then [?to-array [?for [in $f $remote] [yield [$form-rows $o $f $want $lrows.lx]]]]] [else ()]]]
+      [= $all [?to-array [?for [in $x [?if [> [$count [?to-array [?for [in $f $forms] [where [= $f 'local']] [yield $f]]]] 0] [then [$flat (($lrows), $per)]] [else $per]]] [yield $x]]]]
+      # every exit path from here removes the container and the image mount
+      [= $_rm [?if [> [$count $remote] 0] [then [$docker ('rm', '-f', '-v', $container) 60000]] [else null]]]
+      [= $_dt [?if [= $at@exit 0] [then [$run ('hdiutil', 'detach', '-quiet', [$cat ($work, '/romnt')]) 60000]] [else null]]]
+      [= $_p2 [$run ('chmod', '600', [$cat ($local, '/secret/keys.txt')]) 10000]]
+      [= $s-rows [$flat [?to-array [?for [in $r $all] [yield $r.s]]]]]
+      [= $e-rows [$flat [?to-array [?for [in $r $all] [yield $r.e]]]]]
+      [= $x-rows [?to-array [?for [in $r $all] [yield $r.x]]]]
+      [= $d-rows [?to-array [?for [in $r $all] [yield [?let [= $ok [and [= $r.d $lrows.d] [and [not [$strings:contains $r.d 'cx-err:']] [$strings:contains $r.d 'Alice']]]]
+                                                     [row kind='D' ok=$ok line=[$cat ('D ', [$pad $r.f 5], ' cx-data-file  ', [$mark $ok], ' got ', [$one-line $r.d 300], ' | local ', [$one-line $lrows.d 200])]]]]]]]
+      [= $up [?if [> [$count $per] 0] [then [$first $per].up] [else 0]]]
+      [= $why [?if $ready [then [?to-array [?for [in $r $per] [where [not [= $r.why '']]] [yield $r.why]]]] [else ('the container runtime or the image is not ready')]]]
+      [= $ver [$run ($cx, '--version') 20000]]
+      [= $head ([$cat ('CX ', $cx)], [$cat ('VERSION ', [$one-line [$strings:trim $ver@out] 600])],
+                [$cat ('IMAGE ', $image, '  FTPS_REQUIRE_REUSE=', $reuse, '  FORMS ', [$strings:join $forms ' '])],
+                [$cat ('SERVERS UP ', $up, ' of 5 (sshd, vsftpd ftp, vsftpd ftps, nginx, minio; bar 5)', [?if [= [$count $why] 0] [then ''] [else [$cat (' — ', [$strings:join $why '; '])]]])],
+                [$cat ('CELLS read/write/update ', [$oks $s-rows], ' of ', [$count $s-rows], ' (bar 21 of 21)')],
+                [$cat ('ERRORS ', [$oks $e-rows], ' of ', [$count $e-rows], ' (bar 27 of 27)')],
+                [$cat ('NOT-BUILT every scheme reaches a carrier (no CXER3412 not built) ', [$oks $nrows], ' of ', [$count $nrows], ' (bar 7 of 7)')],
+                [$cat ('EXTRA stale update refused ', [$oks $x-rows], ' of ', [$count $x-rows], ' (not the bar)')],
+                [$cat ('EXTRA cx data file read + written back ', [$oks $d-rows], ' of ', [$count $d-rows], ' (not the bar)')])]
+      [= $lines [$flat ($head, [?to-array [?for [in $r [$flat ($s-rows, $e-rows, $nrows, $x-rows, $d-rows)]] [yield $r@line]]])]]
+      [= $_g [$io:write-file [$cat ($out, '/grid.txt')] [$cat ([$strings:join $lines "\n"], "\n")]]]
+      [= $_h [?to-array [?for [in $l $head] [yield [$say $l]]]]]
+      [= $_gp [$say [$cat ('ortho-files: grid ', $out, '/grid.txt')]]]
+      [= $pass [and [> [$count $s-rows] 0]
+                    [and [= [$oks $s-rows] [$count $s-rows]] [and [= [$oks $e-rows] [$count $e-rows]] [= [$oks $nrows] [$count $nrows]]]]]]
+  [$env:exit [?if $pass [then 0] [else [?if $ready [then 1] [else 2]]]]]]

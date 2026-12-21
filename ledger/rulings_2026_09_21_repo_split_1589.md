@@ -11,7 +11,7 @@ approved state on 2026-09-21) and
 [#1591](https://github.com/cx-home/cx-private/issues/1591) (the board; its last comment is
 the resume point on every machine). The owner's words that this page rests on, verbatim:
 "recommendations accepted" (the stdlib-membership round), "1a" (the break policy), "that
-looks right. shape approved" (the final table), "a" on every item of the dev1 retirement
+looks right. shape approved" (the final table), "a" on every item of the box-1 retirement
 list, and, on sequencing, "why doesn't the split begin now, before v0.18 cut?" followed by
 the go-ahead to start. Nothing on this page is the integrator's inference presented as the
 owner's; where the integrator recommended and the owner accepted, the row says so.
@@ -61,7 +61,7 @@ Which daemon, if any, becomes its own executable first is RS-10's trigger, not a
 per-machine runner model (self-hosted GitHub runners per box, one label per role) is #1591's
 runner item and is operational, not a decision of this page.
 
-## Measured basis (dev1, tree at `22175ebaf`, 2026-09-19 – 21)
+## Measured basis (box-1, tree at `22175ebaf`, 2026-09-19 – 21)
 
 A one-line change to `vcx/platform/stdlib_store.v` selects 58 of 89 post-merge steps because
 every V step compiles one tree; a one-line change to `stdlib/flow.cx` selects 38, including

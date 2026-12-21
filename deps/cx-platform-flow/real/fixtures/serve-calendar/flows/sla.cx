@@ -1,0 +1,3 @@
+[flow name="sla" calendar="@CAL@"
+  [args [order::string]]
+  [step name="pick" deadline=4h [do 'wh-pick' [order $args/order]]]]

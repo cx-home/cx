@@ -95,7 +95,7 @@
         "compact": {
           "placeholder": "",
           "rows": 13,
-          "chips": 7,
+          "chips": 6,
           "overflow": [],
           "names": [
             "?let",
@@ -117,7 +117,7 @@
         "full": {
           "placeholder": "",
           "rows": 13,
-          "chips": 7,
+          "chips": 6,
           "overflow": [],
           "names": [
             "?let",
@@ -216,7 +216,7 @@
       "rungs": {
         "min": {
           "placeholder": "",
-          "rows": 13,
+          "rows": 20,
           "chips": 0,
           "overflow": [],
           "names": [
@@ -228,17 +228,21 @@
             "?for",
             "in",
             "yield",
-            "?element"
+            "?element",
+            "?if",
+            ">=",
+            "then",
+            "else"
           ],
           "inlineScalars": 0,
-          "leafRows": 4,
+          "leafRows": 7,
           "rawWalkLabels": [],
           "arrayRows": []
         },
         "compact": {
           "placeholder": "",
-          "rows": 12,
-          "chips": 5,
+          "rows": 17,
+          "chips": 4,
           "overflow": [],
           "names": [
             "?let",
@@ -249,17 +253,21 @@
             "?for",
             "in",
             "yield",
-            "?element"
+            "?element",
+            "?if",
+            ">=",
+            "then",
+            "else"
           ],
-          "inlineScalars": 1,
-          "leafRows": 3,
+          "inlineScalars": 3,
+          "leafRows": 4,
           "rawWalkLabels": [],
           "arrayRows": []
         },
         "full": {
           "placeholder": "",
-          "rows": 12,
-          "chips": 5,
+          "rows": 17,
+          "chips": 4,
           "overflow": [],
           "names": [
             "?let",
@@ -270,10 +278,14 @@
             "?for",
             "in",
             "yield",
-            "?element"
+            "?element",
+            "?if",
+            ">=",
+            "then",
+            "else"
           ],
-          "inlineScalars": 1,
-          "leafRows": 3,
+          "inlineScalars": 3,
+          "leafRows": 4,
           "rawWalkLabels": [],
           "arrayRows": []
         }
@@ -285,7 +297,7 @@
       "rungs": {
         "min": {
           "placeholder": "",
-          "rows": 23,
+          "rows": 21,
           "chips": 0,
           "overflow": [],
           "names": [
@@ -303,17 +315,16 @@
             "in",
             "yield",
             "joined",
-            "?splice",
-            "="
+            "?splice"
           ],
           "inlineScalars": 0,
-          "leafRows": 7,
+          "leafRows": 6,
           "rawWalkLabels": [],
           "arrayRows": []
         },
         "compact": {
           "placeholder": "",
-          "rows": 22,
+          "rows": 20,
           "chips": 12,
           "overflow": [
             "(+1 more attr)",
@@ -335,17 +346,16 @@
             "in",
             "yield",
             "joined",
-            "?splice",
-            "="
+            "?splice"
           ],
           "inlineScalars": 1,
-          "leafRows": 6,
+          "leafRows": 5,
           "rawWalkLabels": [],
           "arrayRows": []
         },
         "full": {
           "placeholder": "",
-          "rows": 22,
+          "rows": 20,
           "chips": 15,
           "overflow": [],
           "names": [
@@ -363,11 +373,10 @@
             "in",
             "yield",
             "joined",
-            "?splice",
-            "="
+            "?splice"
           ],
           "inlineScalars": 1,
-          "leafRows": 6,
+          "leafRows": 5,
           "rawWalkLabels": [],
           "arrayRows": []
         }

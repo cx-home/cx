@@ -1,0 +1,15 @@
+# real/progs/mcp_client.cx URL TOOL [KEY VALUE] — [$mcp:call-tool] composed
+# as a Runnable and invoked through cx-platform/run: [$run:invoke] → a
+# lib-qualified closure → [$mcp:call-tool] → rpc-call → http post → json
+# parse → result-text. The tool's arguments are {KEY: VALUE}, or {} when no
+# pair is given.
+[?lib 'cx-platform/mcp' as=mcp]
+[?lib 'cx-platform/run' as=run]
+[?lib 'cx-stdlib/env'   as=env]
+[?let [= $argv [$env:argv]]
+      [= $url  [$nth $argv 2]]
+      [= $tool [$nth $argv 3]]
+      [= $args [?if [> [$count $argv] 4]
+                 [then {[?entry [$nth $argv 4] [$nth $argv 5]]}]
+                 [else {}]]]
+  [$run:invoke [?fn ($a) [$mcp:call-tool $url $tool $a]] $args]]

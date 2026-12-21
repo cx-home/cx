@@ -1,0 +1,42 @@
+[; reference/connectors/crm-rest/deploy/production.cx — THE PRODUCTION
+   DEPLOYMENT of the same crm-rest package (connector.md §4.6; RULED: 1466-a,
+   1430-f).
+
+   It differs from deploy/sandbox.cx in exactly the facts §4.6 says are
+   deployment facts: a different `base-url=` per gateway, different credential
+   handles, a larger vendor budget and per-tenant budget, a longer retry
+   envelope — and a TIGHTENED bound. `[bounds max-pages=20]` lowers the
+   feature's own `max-pages=50` on crm-api, which a deployment may do; a
+   document RAISING it refuses CXER6300 at open, naming the bound, and never
+   at the first call (§4.6, §8).
+
+   Nothing here is booted by the graded scenario: `https://crm.example.test`
+   is a reserved name that resolves nowhere (§5.6 of the design document: no
+   network). The scenario OPENS this document — every boot-time check runs,
+   the resolution of each bound handle through the secrets seam among them
+   (its own sealed store, under its own master key), and none of them dials —
+   and reads what it binds. ]
+[deployment name=crm-rest-production
+ [runtime
+  [journal url='file://./var/production/acts' stream=acts]
+  [secrets
+   [provider name=crm kind=sealed path='./var/crm-production.sealed' key-from='env:CX_PRODUCTION_MASTER_KEY']]
+  [authz tenant=crm-rest-production
+   [delegation d-crm-production [tenant crm-rest-production] [from [principal crm-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:crm/production'] [assurance :t1] [signature s]]]
+  [connectors
+   [auth-provider name=crm-oauth scheme=client-credentials token-url='https://crm.example.test/oauth/token'
+     doc='the CRM machine grant: client-credentials at the vendor token endpoint (connector.md §2.5a)']
+   [connector feature=crm-rest
+     [gateway name=crm-api base-url='https://crm.example.test'
+       schema-path='/v3/schema'
+       [retry max=6 delay=500ms backoff=exponential jitter=decorrelated]
+       [timeout per-attempt=20s]
+       [budget max=6000 per=1m]
+       [bounds max-pages=20 body-bytes=8388608]]
+     [gateway name=crm-events base-url='https://events.example.test']
+     [tenant name=tenant-north
+       [credential gateway=crm-api handle='handle:crm/production/north-client' client-id='crm-north']
+       [credential gateway=crm-events handle='handle:crm/production/north-bearer']
+       [budget gateway=crm-api max=1200 per=1m]]]]]]

@@ -1,0 +1,5 @@
+# reference/connectors/orders-db/scenario/change.cx — THE SOURCE CHANGES: one
+# order is edited in the order book the way the vendor's own system would, a
+# new total and a new modification stamp (mock/orders-host.cx's `change`).
+[?lib '../mock/orders-host.cx' as=oh]
+[$oh:change 'sqlite://./var/orders.db' 'o-2' '13.00' '2026-09-13T10:00:00Z']

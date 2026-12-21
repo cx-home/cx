@@ -1,0 +1,27 @@
+[; db-cdc/measure_store.cx SOURCE FROM TO — the warehouse side of the reconciliation measurement
+   (measure.cx): the rows `FILL=N cx apps.cx fill` writes to SOURCE's table, ids FROM..TO, landed
+   straight into the store at $STORE_DIR as the job's `land` lands a row — one document a row,
+   `[row source= id= op= version= change= …]` with its fields as children, sorted by name (an
+   order's `stage=` conformed from its status) — and the `<source>/<id>` alias naming it. Not
+   captured, so no row names a journal entry (`change=` is a placeholder) and the per-row log is
+   not written: the reconciliation reads neither. One process lands at most a few hundred
+   thousand rows; measure.cx runs it in slices. The store opens with durability "none"
+   (store.md §10.1): the landing is setup, not measured, and the store is power-loss durable by
+   default since cx-platform-store 93b900ee (W1-DUR), an fsync a put — 2 000 rows 37 s at "full",
+   20 s at "barrier", 3.3 s at "none" on box-2 at edc6971e4, so 2 000 000 rows would take hours.
+   Run from db-cdc/:  STORE_DIR=… cx --allow-env --allow-read --allow-write measure_store.cx inventory 1 200000 ]
+
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/env' as=env]
+
+[?const change 'sha2-256:0000000000000000000000000000000000000000000000000000000000000000']
+[?const at '2026-10-03T00:00:00Z']
+
+[; the row apps.cx fill writes for key number K, as land would land it ]
+[?def row-of ($source $k)
+  [todo about=row-of why="the row apps.cx fill writes for key number K, as land would land it" like=db-cdc]]
+
+[?def main impure ()
+  [todo about=main why="what `main` answers in the reference app" like=db-cdc]]
+
+[$main]

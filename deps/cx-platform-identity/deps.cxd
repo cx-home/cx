@@ -1,0 +1,58 @@
+[deps
+  [doc [#
+The repositories cx-platform-identity builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+NOTE (this repository): the five .cx files carry ZERO genuine top-level
+[?lib] imports -- every `[?lib …]` line `import_homes.cx` finds is inside a
+[fn-doc […] [example [code """…"""]]] doc-example string, confirmed by
+grep context, same as extract-identity/REPORT.md S3.1. module= below is
+therefore empty at the CX layer; the repository's real build dependency is
+V-level and NOT expressible by this row -- see the REPORT-REPO.md flag.
+
+cx-platform-xsp (RULED: D65d): cx-platform/xsp-auth -- its source, spec,
+corpus and registration, and the pure calculus that sat in cx-private's
+vcx/code as its declared half -- left this repository for cx-platform-xsp's
+V module vcx/xsp/ (`module xsp`). vcx/identity/stdlib_session.v imports
+xsp_auth_stdlib_builtin from `xsp` for the session attach's M4 (it came from
+`code` before), so that repository is pinned here with its v-fork. The dead
+copy of vcx/code/stdlib_xsp_auth.v this repository carried since its filter
+left with the rest.
+
+Re-pinned 2026-10-04 (cx-private#1768; RULED: RS-7, RS-36): the cx-private
+row named no module -- it was the V layer's pin, and it IS expressible by
+repository name, as cx-platform-mail and cx-platform-xsp cite theirs. The V
+modules vcx/identity/ and its tests import from outside this repository ship
+from: `code` and `testenv` -- cx-core-code; `cx` -- cx-core-data; `store` --
+cx-platform-store (its vmodule, cited by its namespace `cx-platform/store`);
+`xsp` -- cx-platform-xsp. So those four rows replace it: cx-core-code and
+cx-core-data at their mains, cx-platform-store and cx-platform-xsp at the
+commits that re-pin them the same way; each v-fork is the one cx's own row
+records for that repository.
+#]]
+
+  [dep repo=cx-core-code sha=b2dea89f8e6d4a5907b67bde6aef3352db07cd0b module='cx-core-code' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-core-data sha=7b507e9ce4f90b40af36dd27cea9f9a43f308f1d module=cx-core-data v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-store sha=c6e2e34263712faa49253ff1dcaad91f1ec6bbe2 module='cx-platform/store' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-xsp sha=7a82049eb8789be0a40c0951fda341e26450be27 module='cx-platform/xsp-auth' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+]

@@ -1,0 +1,51 @@
+[test-suite name=corpus-verb-pass ring=1
+
+ [# The `cx corpus` verb's PASS case (#1591 D13a). A module corpus file in the
+    shape the verb grades: `[case …]` carrying an [in-code …] program, judged
+    on [out-text …] and on [out-err …], with one `grant=` case so the verb's
+    capability-set injection is exercised too. Deliberately tiny and pure —
+    this file pins the VERB, not the stdlib. #]
+
+ [case id=corpus-verb-001-out-text level=core
+  [tags corpus-verb out-text]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=corpus-verb-002-out-err-cap-denied level=core packs=io
+  [tags corpus-verb out-err capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[$io:read-file "/var/log/app.log"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=corpus-verb-003-grant-none level=core grant='none'
+  [tags corpus-verb grant]
+  [# grant='none' pins the EMPTY capability set (PYE-3): a pure surface must
+     answer with no grant at all. #]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/strings']
+[$strings:upper "ok"]
+#]]
+  [out-text [#
+OK
+#]]
+ ]
+]

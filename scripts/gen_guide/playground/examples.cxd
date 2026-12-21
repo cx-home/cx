@@ -805,7 +805,7 @@ line 3''']
   [par 2]]
 #]]
   [note [#
-**Introduces:** `[par N]` — the width bound. Since #94 **`[par]` owns its own concurrency**: `[par 2]` runs a two-worker pool over the eight shards (bare `[par]` defaults to `min(4, ncpu)`, `[par max]` uses `ncpu`). `[?bulkhead]` is *not* the fan-out limiter — that lint was retired — so the compartment here is sized to the whole batch (`max-concurrent=8`) and never sheds.
+**Introduces:** `[par N]` — the width bound. Since #94 **`[par]` owns its own concurrency**: `[par 2]` runs a two-worker pool over the eight shards (bare `[par]` uses the box's cores, `ncpu`, as `[par max]` does). `[?bulkhead]` is *not* the fan-out limiter — that lint was retired — so the compartment here is sized to the whole batch (`max-concurrent=8`) and never sheds.
 
 What it *does* do is **isolate**: shard 5 is offline and returns an `[err]`, and that failure stays in shard 5's own slot. The other seven still return their squares and the batch completes — a failed compartment does not sink the ship. Output is always source order (§7.3), so the result is the same every run and in the browser.
 
@@ -1943,14 +1943,17 @@ Same as 62: `[name "Alice"]` is the document's name field, not the `[$name]` bui
   [label [#[136] Graph — RDF triple shape#]]
   [section [# code/queries #]]
   [src [#
-[triples
-  [t s=Alice p=knows o=Bob]
-  [t s=Bob   p=knows o=Carol]
-  [t s=Alice p=likes o=pizza]
-  [t s=Carol p=likes o=tea]]
+[?lib 'cx-stdlib/graph']
+
+[?let [= $g [triples
+              [t s=Alice p=knows o=Bob]
+              [t s=Bob   p=knows o=Carol]
+              [t s=Alice p=likes o=pizza]
+              [t s=Carol p=likes o=tea]]]
+  [$graph:match $g [t]]]
 #]]
   [note [#
-**Pattern:** model an RDF graph as triple records. **Uses:** flat element shape with `s` / `p` / `o` attributes. Queries are CXPath predicates against this shape.
+**Pattern:** model an RDF graph as triple records. **Uses:** `cx-stdlib/graph` — a triple is the element `[t s= p= o=]` (subject, predicate, object); the graph verbs read the triples of any value, at any depth, in document order. The pattern `[t]` binds no position, so `[$graph:match]` answers every triple. Across a store, `[$graph:match-store]` answers the same from the store's triple index.
 #]]
  ]
 
@@ -1958,14 +1961,16 @@ Same as 62: `[name "Alice"]` is the document's name field, not the `[$name]` bui
   [label [#[137] Graph — query by subject#]]
   [section [# code/queries #]]
   [src [#
+[?lib 'cx-stdlib/graph']
+
 [?let [= $g [triples
               [t s=Alice p=knows o=Bob]
               [t s=Alice p=likes o=pizza]
               [t s=Bob   p=likes o=tea]]]
-  $g//t[= $_@s "Alice"]]
+  [$graph:match $g [t s=Alice]]]
 #]]
   [note [#
-**Pattern:** find all statements about a subject. **Uses:** `[= $_@s "Alice"]` inline predicate against the triples graph. Returns every triple where the subject is `Alice`.
+**Pattern:** find all statements about a subject. **Uses:** `[$graph:match $g [t s=Alice]]` — the pattern binds the subject and leaves the predicate and object free. Returns every triple whose subject is `Alice`, as the triple elements themselves.
 #]]
  ]
 
@@ -1973,14 +1978,16 @@ Same as 62: `[name "Alice"]` is the document's name field, not the `[$name]` bui
   [label [#[138] Graph — query by predicate (relation)#]]
   [section [# code/queries #]]
   [src [#
+[?lib 'cx-stdlib/graph']
+
 [?let [= $g [triples
               [t s=A p=knows o=B]
               [t s=B p=knows o=C]
               [t s=A p=likes o=X]]]
-  $g//t[= $_@p "knows"]]
+  [$graph:match $g [t p=knows]]]
 #]]
   [note [#
-**Pattern:** find all statements of a given relation. **Uses:** `[= $_@p "knows"]` inline predicate. Returns the `knows` edges of the graph; flip the predicate for any other relation.
+**Pattern:** find all statements of a given relation. **Uses:** `[$graph:match $g [t p=knows]]` — the pattern binds the predicate. Returns the `knows` edges of the graph; bind `p` to any other relation, or bind two positions (`[t s=A p=knows]`) to narrow further.
 #]]
  ]
 
@@ -1988,15 +1995,17 @@ Same as 62: `[name "Alice"]` is the document's name field, not the `[$name]` bui
   [label [#[139] Graph — out-edges from a node#]]
   [section [# code/queries #]]
   [src [#
+[?lib 'cx-stdlib/graph']
+
 [?let [= $g [triples
               [t s=A p=r1 o=B]
               [t s=A p=r2 o=C]
               [t s=B p=r1 o=D]]]
-  [?for [in $t $g//t[= $_@s "A"]]
+  [?for [in $t [$graph:match $g [t s=A]]]
     [yield [edge to=$t/@o via=$t/@p]]]]
 #]]
   [note [#
-**Pattern:** all edges leaving a node. **Uses:** `[= $_@s "A"]` predicate, `[?for]` reshape. Each output records the destination and the relation.
+**Pattern:** all edges leaving a node. **Uses:** `[$graph:match $g [t s=A]]`, then a `[?for]` reshape. Each output records the destination and the relation.
 #]]
  ]
 
@@ -2004,31 +2013,39 @@ Same as 62: `[name "Alice"]` is the document's name field, not the `[$name]` bui
   [label [#[140] Graph — in-edges to a node#]]
   [section [# code/queries #]]
   [src [#
+[?lib 'cx-stdlib/graph']
+
 [?let [= $g [triples
               [t s=A p=r1 o=B]
               [t s=C p=r1 o=B]
               [t s=A p=r2 o=D]]]
-  [?for [in $t $g//t[= $_@o "B"]]
+  [?for [in $t [$graph:match $g [t o=B]]]
     [yield [edge from=$t/@s via=$t/@p]]]]
 #]]
   [note [#
-**Pattern:** all edges arriving at a node. **Uses:** `[= $_@o "B"]` predicate against the triples. Each output records the source and relation.
+**Pattern:** all edges arriving at a node. **Uses:** `[$graph:match $g [t o=B]]` — the pattern binds the object. Each output records the source and relation.
 #]]
  ]
 
- [ex key=141-reachability-1hop
-  [label [#[141] Graph — one-hop reachability#]]
+ [ex key=141-reachability
+  [label [#[141] Graph — joins and reachability#]]
   [section [# code/queries #]]
   [src [#
+[?lib 'cx-stdlib/graph']
+
 [?let [= $g [triples
               [t s=A p=knows o=B]
               [t s=A p=knows o=C]
-              [t s=B p=knows o=D]]]
-  [?for [in $t $g//t[and [= $_@s "A"] [= $_@p "knows"]]]
-    [yield $t/@o]]]
+              [t s=B p=knows o=D]
+              [t s=D p=knows o=A]
+              [t s=C p=likes o=tea]]]
+  [result
+    [two-hop [?splice [$graph:join $g ([t s=A p=knows], [t p=knows])]]]
+    [likes-of-friends [?splice [$graph:join $g ([t s=A p=knows], [t p=likes])]]]
+    [reach [?splice [$graph:reach $g "A" [t p=knows] 3]]]]]
 #]]
   [note [#
-**Pattern:** who can `A` reach in one hop via `knows`? **Uses:** `[and [= $_@s "A"] [= $_@p "knows"]]` compound predicate. The right-hand literals are quoted here (`"A"` / `"knows"`); a bare `A` / `knows` reads the same. Multi-hop reachability needs recursion; this example stays at one hop.
+**Pattern:** who can `A` reach, and how? **Uses:** `[$graph:join]` — chains of triples where each object is the next subject, one pattern per hop, answered as `[chain t1 t2]`; `[$graph:reach $g "A" [t p=knows] 3]` — every node reachable from `A` in one to three `knows` hops, each once at its least depth, as `[node id= depth=]`, breadth-first. The cycle back to `A` adds nothing. Across a store, `[$graph:join-store]` and `[$graph:reach-store]` answer the same from the store's triple index.
 #]]
  ]
 
@@ -2506,7 +2523,7 @@ Same as 62: `[name "Alice"]` is the document's name field, not the `[$name]` bui
                       [?close $jobs]]]]]
       [= $w [?worker name="worker"
               [body [?for [in $j [$range 1 4]]
-                      [yield [?send [processed value=[?receive from=$jobs]]
+                      [yield [?send [processed [?receive from=$jobs]]
                                to=$results]]]]]]
       [= $_ [?wait-for worker=$d]]
       [= $_w [?wait-for worker=$w]]
@@ -3429,9 +3446,9 @@ Diagnostics render values in canonical spelling everywhere, so the message and t
 [$concat [1, 2] (3, 4)]
 #]]
   [note [#
-**Introduces:** the construct side of the split. `$concat` builds text from scalars; handed a two-item sequence as an argument it refuses and says what it needed — bind or `[?else]` the value first. Reading is permissive, constructing is strict, and the boundary between them is where CX's shape guarantees live.
+**Introduces:** the construct side of the split. `$concat` joins arrays only with arrays and sequences only with sequences (code.md §6.5); handed an array and a two-item sequence it refuses and says what it needed — make both arrays, or both sequences. Reading is permissive, constructing is strict, and the boundary between them is where CX's shape guarantees live.
 #]]
-  [expect [# argument 2 is a 2-item sequence #]]
+  [expect [# argument 2 is a 2-item sequence — an array joins only with arrays #]]
  ]
 
  [ex key=241-json-in-and-out
@@ -4263,7 +4280,7 @@ Diagnostics render values in canonical spelling everywhere, so the message and t
                   [yield [?let [= $field [$first $r]]
                                [= $raw [$nth $r 2]]
                                [= $got [?fallback [$time:parse-date $raw]
-                                         [recover-with [refused code=[$string $err@code]]]]]
+                                         [recover-with [?let [= $c [$string $err@code]] [refused code=$c]]]]]
                            [?match $got
                              [case [refused] [?str "{$field}: '{$raw}' is not a date — cx reads ISO 8601 (yyyy-mm-dd) and refused with {$got@code}"]]
                              [else [?str "{$field}: read as a date"]]]]]]]

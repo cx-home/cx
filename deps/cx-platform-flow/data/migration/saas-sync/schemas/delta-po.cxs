@@ -1,0 +1,23 @@
+[; saas-sync/schemas/delta-po.cxs — THE DELTA SCHEMA AFTER THE VENDOR'S DAY: Ledgerly's invoice
+   gains an optional purchase-order reference `po`. The one change from delta.cxs; cx:schema-compat
+   delta.cxs -> delta-po.cxs is derivable (additive-optional invoice/po), so `cx job.cx adopt`
+   moves the pipeline's in= to this address and nothing else in the declaration. ]
+[schema of=delta mode=closed]
+[delta
+ [attr op::string [req] [enum create change]]
+ [attr address::string [req] [pattern '^sha2-256:[0-9a-f]{64}$']]
+ [elem customer [card "0..1"]]
+ [elem invoice [card "0..1"]]]
+[customer
+ [attr id::string [req]]
+ [attr name::string [req]]
+ [attr country::string [req]]
+ [attr updated_at::string [req]]]
+[invoice
+ [attr id::string [req]]
+ [attr customer::string [req]]
+ [attr amount::string [req]]
+ [attr currency::string [req]]
+ [attr status::string [req]]
+ [attr updated_at::string [req]]
+ [attr po::string [opt]]]

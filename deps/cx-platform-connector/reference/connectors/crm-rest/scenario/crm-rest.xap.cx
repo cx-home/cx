@@ -1,0 +1,18 @@
+[; reference/connectors/crm-rest/scenario/crm-rest.xap.cx — THE AUTHORED
+   DEPLOYMENT the scenario's host boots (distribution spec §6, stage 0;
+   RULED: KIT-4, 1430-f).
+
+   One feature, named by package, and who may act through the host's PEP: the
+   scenario's operator agent holds every one of the six verbs — five observe
+   verbs by their effect class, and create-contact, the one act, by name. That
+   is the whole of what this document says. The deployment's name and its
+   `[runtime …]` block — the journal, the keystore's provider, the seam's
+   grants and the connector binding — are the BINDING's (../deploy/*.cx),
+   spliced in by install.cx, so the sandbox and the production deployments are
+   one authored document under two bindings (I-2). ]
+[xap
+ [features [feature name=crm-rest package=crm-rest]]
+ [agents
+  [agent name=crm-operator
+   [capability feature='*' verb=observe]
+   [capability feature=crm-rest verb=create-contact]]]]

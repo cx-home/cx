@@ -1,0 +1,5 @@
+# R1 TAIL-WALK: the def passes [$tail $xs] to itself, so each step copies the rest.
+[?def total ($xs $acc)
+  [?if [$empty $xs] [then $acc]
+    [else [$total [$tail $xs] [+ $acc [$first $xs]]]]]]
+[$total (1, 2, 3) 0]

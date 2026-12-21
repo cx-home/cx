@@ -1,0 +1,36 @@
+# reference/connectors/crm-rest/scenario/install.cx BINDING REGISTRY OUT — the
+# consumer side of the distribution pipeline (distribution spec §6, stage 0 →
+# stage 1; RULED: KIT-4, 1430-f, 1466-a): the AUTHORED deployment a host boots,
+# installed.
+#
+# The authored document is crm-rest.xap.cx — the one feature, and who may act
+# through the host's PEP — plus the deployment BINDING named on the command
+# line (../deploy/sandbox.cx, ../deploy/production.cx, or the raised copy
+# beside this file): its `[runtime …]` block is the xap document's, verbatim,
+# and its name is the deployment's. Nothing is re-spelled — the journal, the
+# `[secrets]` provider, the seam's `[authz]` grants and the `[connectors]`
+# binding connector.md §4.6 spells are one block, read by the host at boot
+# (RULED: KIT-4). `[$xap:pkg-install]` fetches crm-rest@1.0.0 from the
+# registry, runs the §3 verification chain and writes the pins onto the
+# feature row; OUT is the installed document.
+[?lib 'cx-platform/xap'   as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+# accepted — the publishers this install accepts: the [publishers] document in
+# the file CX_PKG_PUBLISHERS names (written by publish.cx; cx-platform-xap#33,
+# DESIGN-33 §2). A by-name install with none is refused CXER4888.
+[?def accepted scope=private impure [effects [read] [env]] [returns any] ()
+  [$first [$cx:select [$cx:parse [$io:read-file [$env:var-or-default 'CX_PKG_PUBLISHERS' '']]] "//publishers"]]]
+
+[?let [= $argv [$env:argv]]
+      [= $d [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//deployment"]]]
+      [= $t [$first [$cx:select [$cx:parse [$io:read-file "crm-rest.xap.cx"]] "//xap"]]]
+      [= $authored [?element "xap" [?attr "name" [$string $d@name]] [?splice [?for [in $c $t/*] [yield $c]]] [?splice [?for [in $r $d/runtime] [yield $r]]]]]
+      [= $s [$store:open [$concat "file://" [$nth $argv 3]]]]
+      [= $i [$xap:pkg-install $authored $s "crm-rest@1.0.0" {publishers: [$accepted]}]]
+      [= $x [$first [$cx:select $i "//xap"]]]
+      [= $w [$io:write-file [$nth $argv 4] [$cx:emit $x]]]
+  [?match $i
+    [case [err] $i]
+    [else [installed deployment=[$string $x@name] features=[$count [?for [in $f $x/features/feature] [yield $f]]]]]]]

@@ -1,0 +1,427 @@
+[# Section 18d — the store's top tier: one logical store across N nodes,
+   with automatic placement, routing without a directory, replication
+   groups with hot failover, budgeted moves and rebalancing, a cold tier,
+   offline replicas, and a shred that reaches every substrate. The design
+   document of https://github.com/cx-home/cx-private/issues/784 (approved
+   by the owner, decisions D1-D6 all (a)) as the reader's page, with the
+   reference table of https://github.com/cx-home/cx-private/issues/2037 and
+   the state of each row. Spec home: the store repository's
+   spec/03-approved/platform/store/distributed_store.md §5.1-§5.5. #]
+
+[section id=store-tier group='The platform group' n='18d' title='The store top tier'
+
+  [child id=tier-goals n=18d.1 title='One logical store across many nodes'
+    [intro
+      """[[store]] describes one store: a content-addressed object
+         store and a journal of per-aggregate streams behind one
+         document API. This page describes the tier above it, the one
+         that makes many such stores one: **one logical store across N
+         nodes**, with no coordinator, no sequencer and no daemon
+         besides the store itself. Its standard is world class on every
+         axis that has a reference, and each axis is held to a measured
+         row against the market peer that sets it: RocksDB for the
+         write floor, Kafka for partitioned append, FoundationDB for
+         point reads and recovery, DuckDB for the aggregate fold,
+         CockroachDB for movement and day-two operations, Git for
+         offline sync, and Kafka tiered storage for the cold tier."""]
+
+    [body
+      """The tier is an operational product **on** the store's existing
+         primitives, never a change to them. A journal stream is an
+         aggregate: it has its own dense `seq`, its own hash chain and
+         its own compare-and-set (`expect-pos`), and no order exists
+         across streams. Stores that own disjoint aggregates compose
+         with no sequencer, and any boundary move is recorded as a
+         merge entry. Massive scale falls out of that independence; the
+         tier's work is to place, replicate, move and erase aggregates
+         without breaking any of it."""]
+
+    [table
+      [tr [th 'Capability'] [th 'What it is']]
+      [tr [td 'Placement'] [td 'every aggregate hashes to a slot, every slot to a replication group; placement is a replicated aggregate every node holds']]
+      [tr [td 'Routing'] [td 'hash, slot, cached leaseholder, one correcting redirect; nothing is looked up per request']]
+      [tr [td 'Replication'] [td 'three voters per group, quorum acknowledgement, a leader lease, failover under one second']]
+      [tr [td 'Movement'] [td 'replica moves by membership change; ownership moves by freeze, ingest, join entry and a compare-and-set flip']]
+      [tr [td 'Rebalancing'] [td 'a budgeted, attributed, idempotent command with a dry run, never a background daemon']]
+      [tr [td 'Cold tier'] [td 'sealed segments on S3-compatible storage as a cold replica; ownership stays on nodes']]
+      [tr [td 'Offline replicas'] [td 'fetch, pull and register, as today, with each replica known to placement']]
+      [tr [td 'Erasure'] [td 'a shred reaches every substrate an aggregate touched within 24 hours; a legal hold blocks it']]
+      [tr [td 'Operations'] [td 'one binary; a node joins by naming a peer; a Kubernetes operator built into the same binary']]]
+
+    [body
+      """**Consistency.** Reads and writes are linearizable within one
+         aggregate, at its leaseholder. Reads across aggregates are
+         causal snapshots at a head-set ([[consistency]]). Transactions
+         across aggregates are opt-in and run on the same groups (the
+         spec's §5.3); a write outside one keeps the one-group path.
+
+         **Ruled out by design.** Three shortcuts are refused, and the
+         rest of this page shows how each part holds to that:
+         - no representation whose cost at ten times the scale has not
+           been written down first (the ledger in [[tier-ledger]]);
+         - no dual write and no copy-then-reconcile: no aggregate ever
+           has two writers;
+         - no central directory: nothing on the write path is looked
+           up."""]
+
+    [table
+      [tr [th 'Scale input'] [th 'Per node'] [th 'Cluster']]
+      [tr [td 'Tenants'] [td '1,000'] [td '—']]
+      [tr [td 'Aggregates'] [td '10 M'] [td '—']]
+      [tr [td 'Entries'] [td '1 B (about 1 KB each)'] [td '—']]
+      [tr [td 'Disk'] [td '1 TB physical, including the copies the node holds for its groups'] [td 'about 5.3 TB logical']]
+      [tr [td 'Nodes'] [td '—'] [td '16']]]]
+
+  [child id=tier-terms n=18d.2 title='Terms, and routing without a directory'
+    [table
+      [tr [th 'Term'] [th 'Meaning']]
+      [tr [td '**node**'] [td 'one `cx store serve` process and its disk; it holds a separate store root for each tenant placed on it, so tenants stay isolated one store per tenant']]
+      [tr [td '**aggregate**'] [td 'a journal stream (tenant, stream key): the unit of order and of contention']]
+      [tr [td '**slot**'] [td 'the first 8 bytes of SHA-256 over the tenant, a zero byte and the stream key, read big-endian, modulo 2^b. Computed, never stored: stream keys and content addresses carry no placement']]
+      [tr [td '**group**'] [td 'a slot range''s replication group: three voters on three distinct nodes, one of them the **leaseholder**']]
+      [tr [td '**placement journal**'] [td 'the stream `cx:placement` of the system tenant, an ordinary replicated aggregate']]
+      [tr [td '**override**'] [td 'a placement entry that pins one aggregate to a group other than its slot''s; rare and capped']]
+      [tr [td '**head-set**'] [td '`{(tenant, stream): seq}`, the existing status and resume vocabulary, used as the causal token']]]
+
+    [body
+      """A cluster is created with `2^14 = 16,384` slots. `b` only grows:
+         a **split** raises it by one, every slot `s` becoming `s` and
+         `s + 2^b`, both still in `s`'s group. A split changes no data;
+         the rebalancer moves one child later."""]
+
+    [body
+      """**Routing** a request for (tenant, stream) takes five steps:
+         1. compute the slot from the key;
+         2. if the local placement copy holds an override for the
+            aggregate, use its group, otherwise the slot's group;
+         3. send to the cached leaseholder;
+         4. a node that is not the leaseholder answers
+            `not-leaseholder` with its placement position and a
+            leaseholder hint; the client refreshes and retries once;
+         5. every node holds the whole placement journal, so a client
+            may route through any node.
+
+         There is no lookup service. A stale copy of placement costs
+         one redirect, never a wrong answer: the leaseholder alone
+         accepts a write, and it checks the aggregate's `expect-pos`
+         and declared writer before it assigns the next `seq`."""]]
+
+  [child id=tier-groups n=18d.3 title='Replication groups and failover'
+    [intro
+      """A group per aggregate would cost 1-2 KB of consensus state
+         each, 10-20 GB of memory per node at 10 M aggregates, and 20 M
+         lease messages a second. So aggregates hash into slots and
+         each slot range is one Raft-shaped group, the multi-group shape
+         CockroachDB (ranges) and TiKV (regions) use for the same
+         reason. Ordering stays per aggregate: the group's log index is
+         replication plumbing only, never exposed, never a consistency
+         token, never an order between two aggregates."""]
+
+    [body
+      """**Writing.** The leaseholder checks the aggregate's
+         `expect-pos` and declared writer, assigns the next `seq` and
+         proposes the entry. An append is **acknowledged once two of
+         three voters hold it durably**. Each voter applies committed
+         entries in log order to its own tenant store root through the
+         single-node append, so every voter holds the same chain, byte
+         for byte: the same entry hash at the same `seq`.
+
+         **Group commit.** Each node keeps **one write-ahead log shared
+         by all its slot replicas**, the way TiKV's raft-engine and
+         CockroachDB's per-store log work. One device flush covers every
+         group's entries in a batch, so the flush count follows batches,
+         not appends; this is the lever for the write-floor rows. The
+         log is length- and CRC-framed, and a torn tail is dropped at
+         open. Membership changes pass through joint consensus, one at
+         a time, so two disjoint majorities never exist.
+
+         **Lease.** The leader lease runs on monotonic clocks from each
+         heartbeat's send time, so it needs a bounded clock *rate*, not
+         synchronized wall clocks. The lease is 500 ms, heartbeats go
+         every 100 ms, and elections start after a randomized wait
+         between 300 and 450 ms. Heartbeats are coalesced per node pair,
+         so their cost follows the peer count, not the slot count. The
+         worst case is the lease, plus the election, plus one apply
+         round: under one second."""]
+
+    [table
+      [tr [th 'Read at'] [th 'Guarantee']]
+      [tr [td 'the leaseholder, under a valid lease'] [td 'linearizable']]
+      [tr [td 'any voter or learner'] [td 'the replica profile: `:prefix-consistent :at-seq-pinned :monotonic-reads`']]
+      [tr [td 'a head-set'] [td 'any replica that has applied every named stream at or past the token, after a bounded wait; otherwise `not-caught-up` with a leaseholder hint']]]
+
+    [body
+      """**Stated as checkable properties.** For one aggregate, a
+         history checker written in cx shows that acknowledged appends
+         and leaseholder reads are linearizable, under leaseholder
+         kills, partitions and clock-rate skew within the bound. Across
+         aggregates, a read at head-set H sees, for every stream in H, a
+         prefix at least as long as H's position, from any replica. No
+         order between writes to different aggregates is promised.
+
+         The replication group is built and its two bars are met: a
+         killed leaseholder is replaced at p99 under 1 s with no
+         acknowledged append lost, under simulation and with real
+         daemons killed with `kill -9`, and every acknowledged append
+         survives a simulated power cut mid-append
+         ([the measured rows](https://github.com/cx-home/cx-private/issues/2034))."""]]
+
+  [child id=tier-placement n=18d.4 title='Placement, moves and the rebalancer'
+    [intro
+      """`cx:placement` is an ordinary aggregate, replicated by a group
+         every node of the cluster holds as a voter or a learner, so
+         every node has a full copy and placement fails over like any
+         other aggregate. Every fact the tier acts on is one attributed
+         entry, appended under `expect-pos`; the live state is a fold of
+         the journal, and the journal replays to it byte for byte."""]
+
+    [table
+      [tr [th 'Entry'] [th 'Records']]
+      [tr [td 'node'] [td 'a join, leave or certificate rotation, with the node''s identity and certificate fingerprint; `--init` writes entry 0']]
+      [tr [td 'slot map'] [td 'the whole map: every slot in exactly one range, and each group''s voters']]
+      [tr [td 'override'] [td 'one aggregate pinned to another group, and its removal']]
+      [tr [td 'move'] [td 'the intent, every step and the result of a move, so an interrupted move resumes from its last step']]
+      [tr [td 'tenant'] [td 'placement constraints: allowed node sets, residency']]
+      [tr [td 'substrate'] [td 'every substrate an aggregate touched: nodes, cold objects, registered offline replicas']]
+      [tr [td 'shred'] [td 'each substrate''s shred report']]]
+
+    [body
+      """**Two kinds of move.** A *replica move* sends a group's copy to
+         another node (rebalancing, node loss, scale-out). It is a
+         membership change inside the group: add a learner, snapshot
+         the group's objects under the move's byte budget, catch up on
+         the log, promote by joint consensus, move the lease, remove the
+         old voter. Writes continue throughout, and nothing is frozen.
+
+         An *ownership move* takes one aggregate out of its slot's group
+         (a hot aggregate isolated, a tenant relocated):
+         1. **pre-copy**: the target group ingests the aggregate as a
+            replica, the bulk of the bytes, with nothing frozen;
+         2. **freeze**: the source leaseholder refuses appends loudly,
+            naming when to retry;
+         3. **tail**: ingest up to the frozen head;
+         4. **join entry**: both tips and the base, as a merge entry;
+         5. **flip**: the override, compare-and-set on `cx:placement`;
+         6. **unfreeze** at the target; the source keeps a redirect
+            until its retention ends.
+
+         The freeze lasts only for the tail, the join and the flip. It
+         reads 79 ms with 1 k entries pre-copied, 211 ms with 100 k and
+         950 ms with 10 M under 64 writers, against a bar of 1,000 ms,
+         with no write lost
+         ([the measured rows](https://github.com/cx-home/cx-private/issues/2033))."""]
+
+    [body
+      """**The rebalancer** is a command, `[$store:rebalance $store
+         $opts]`. It reads each node's load (the size of the groups it
+         holds a voter of) and plans replica moves while the heaviest
+         node is above the mean by more than the tolerance (default a
+         tenth of it), each move to the lightest node that does not
+         already hold the group, within its zone and region when the
+         group names a survival goal. Its budget names `bytes`, `moves`
+         and `time-s`. Without `apply` it prints the plan and its cost;
+         with it, it runs the moves one at a time, each recorded, and a
+         run that stopped finishes its moves in flight before it plans
+         again. Node loss is the same command with re-replication of
+         under-replicated groups first."""]]
+
+  [child id=tier-erasure n=18d.5 title='Cold tier, offline replicas and erasure'
+    [body
+      """**Cold tier.** A leaseholder ships a group's sealed log
+         segments and tenant packs to S3-compatible storage as a **cold
+         replica only**: ownership stays on nodes that hold the subject
+         keys, and a cold object is ciphertext under keys whose custody
+         is the group's. Reads past the warm horizon fetch a segment and
+         cache it. Each node writes only its own prefix, so object
+         storage's single writer per root holds.
+
+         **Offline replicas.** The existing `fetch`, `pull` and
+         `register-replica` carry over unchanged, and the replica
+         consumer composes them into one verb, so a replica that syncs
+         while it is offline is a program line, not a hand-written loop.
+         Registering at any node writes a substrate entry, so a shred
+         can find the replica."""]
+
+    [body
+      """**Erasure across substrates.** Erasing a subject commits on its
+         aggregate's group, and then:
+         1. each voter runs the local walk and destroys its custody of
+            the subject key; a moved-from node destroys its copy at the
+            move's cleanup, or at the shred if that comes first;
+         2. cold objects are crypto-shredded when the last custody is
+            destroyed, and then deleted;
+         3. registered offline replicas receive the shred on the change
+            feed;
+         4. the shred report is a placement entry naming **every
+            substrate the aggregate touched** and each one's report;
+         5. a substrate unreported after 24 hours raises a loud alert
+            and is driven again by the scheduled check;
+         6. a legal hold blocks every step (`CXER4621`).
+
+         Placement replaying byte for byte and the shred reaching every
+         substrate within 24 hours are both met
+         ([the measured rows](https://github.com/cx-home/cx-private/issues/2035))."""]]
+
+  [child id=tier-operations n=18d.6 title='Operations: one binary, joining, the operator'
+    [body
+      """**Starting a cluster.** `cx store serve --data <dir> --join
+         <peer>` starts a node; the first node bootstraps with `--init`.
+         There are no coordinators and no cluster file. Each node has an
+         mTLS certificate; a join is admitted by a join token and
+         recorded as a node entry, and a certificate rotation is a
+         reload, recorded the same way.
+
+         **The operator** is a mode of the same binary, `cx store
+         operator`, built on cx's own HTTP client and data model and
+         tested in cx's own checks: one artifact and one supply chain.
+         Its resources are `CxStoreCluster` (version, node count,
+         storage class, cold tier, budgets) and `CxStoreRebalance` (a
+         scheduled rebalance). Its reconciler is a pure step from the
+         resource and the observed nodes to the next actions: calling it
+         again on an unchanged observation yields the same actions, and
+         a steady cluster yields none. Every branch keeps one invariant:
+         **at most one node is out of service at a time**, so every
+         three-voter group keeps its quorum."""]
+
+    [table
+      [tr [th 'Event'] [th 'The operator''s answer']]
+      [tr [td 'node loss'] [td 'past the grace period: a leave entry, then re-replication']]
+      [tr [td 'rolling upgrade'] [td 'drain the leases off one node, restart it, wait until it has caught up, then the next node']]
+      [tr [td 'scaling'] [td 'a join or a decommission, one node at a time']]
+      [tr [td 'certificate rotation'] [td 'cert-manager secrets or the built-in CA, applied as a reload']]]
+
+    [body
+      """A Helm chart serves the self-joining cluster without the
+         operator. The deployment matrix is macOS and Linux, bare or in
+         a VM, on local disk with S3-compatible storage for the cold
+         tier, and Kubernetes through the operator; a kind cluster runs
+         the operator scenarios. The rolling upgrade under load and the
+         operator scenarios are the open bar of
+         [the operations issue](https://github.com/cx-home/cx-private/issues/2036)."""]]
+
+  [child id=tier-ledger n=18d.7 title='The scaling ledger'
+    [intro
+      """Every representation the tier adds is costed at the stated
+         scale and at ten times it before it is built. At ten times, a
+         node holds 100 M aggregates and 10 B entries, slots split three
+         times to `2^17`, and 10 TB a node is only sensible as 160
+         nodes."""]
+
+    [table
+      [tr [th '#'] [th 'Item'] [th 'Stated scale'] [th 'Ten times'] [th 'Bound']]
+      [tr [td '1'] [td 'slots per cluster'] [td '16,384'] [td '131,072'] [td 'metadata only']]
+      [tr [td '2'] [td 'slot replicas per node (three copies, 16 nodes)'] [td '3,072 (about 1,024 leases)'] [td '24,576 (about 8,192)'] [td 'slots times three over nodes']]
+      [tr [td '3'] [td 'heartbeats per node, coalesced per peer pair at 10 a second'] [td '150 a second'] [td '150 (16 nodes) or 1,590 (160 nodes)'] [td 'follows peers, not slots']]
+      [tr [td '4'] [td 'group state, slot design (about 2 KB a replica)'] [td '6 MB'] [td '50 MB'] [td 'memory']]
+      [tr [td '4′'] [td 'group state, one group per aggregate'] [td '20 GB'] [td '200 GB'] [td 'memory: infeasible, not proposed']]
+      [tr [td '5'] [td 'per-aggregate head index (seq, hash, offset, about 64 B)'] [td '640 MB'] [td '6.4 GB'] [td 'on disk, with a bounded hot cache']]
+      [tr [td '6'] [td 'placement: slot map (about 48 B a slot)'] [td '0.8 MB'] [td '6.3 MB'] [td 'on every node']]
+      [tr [td '7'] [td 'placement: overrides (10 k pins plus moves in flight)'] [td 'at most 1 MB'] [td 'at most 1 MB'] [td 'the cap is enforced; past it, refuse']]
+      [tr [td '8'] [td 'data per slot'] [td 'about 330 MB'] [td 'about 330 MB after splits'] [td 'the snapshot size of a replica move']]
+      [tr [td '9'] [td 're-replication after one node is lost (1 TB, 15 peers at 200 MB/s each)'] [td 'about 5.5 min'] [td 'the same per node'] [td 'the move budget']]
+      [tr [td '10'] [td 'failover'] [td 'lease 0.5 s plus election at most 0.45 s'] [td 'unchanged'] [td 'per slot']]]
+
+    [note
+      """What an aggregate *contains* is the journal's existing layout:
+         the tier adds no per-entry state. The 16-node figures come from
+         this ledger and from a cloud run, never from a silent
+         extrapolation of a one-node measurement."""]]
+
+  [child id=tier-bars n=18d.8 title='The reference table'
+    [intro
+      """Each axis of the tier has a row, and each row names the market
+         peer it is measured against. **The bar** is the owner's bar for
+         the platform category: the store measured running native only
+         (`cx build --native`), against the row's primary reference on
+         the same workload and the same box, with **time within 2 % and
+         peak memory within 5 %** of that reference. There is no
+         interpreted row and no stand-in for the reference. The rows
+         wait for the native path
+         ([cx native](https://github.com/cx-home/cx-private/issues/1934));
+         a reading taken before then is a tracked number, not the bar.
+         The reference rows are the deliverable of
+         [the top-tier issue](https://github.com/cx-home/cx-private/issues/2037)."""]
+
+    [body
+      """**Every row follows one discipline.** Run on the box where the
+         reference runs locally; interleaved three times, medians
+         reported, load stated, versions recorded in the row. The
+         reference uses its own best client or its own benchmark tool
+         (`db_bench`, `kafka-producer-perf-test`, FoundationDB's `mako`,
+         `cockroach workload`, the DuckDB CLI), so the comparison is
+         never against a slow driver; cx uses a native load tool with
+         the same workload shape. Values are 1 KB and keys follow the
+         scale inputs."""]
+
+    [table
+      [tr [th 'Row'] [th 'What is measured'] [th 'Primary reference (secondary)'] [th 'Box'] [th 'State']]
+      [tr [td 'W1'] [td 'per-aggregate append p50 / p99, one copy, a flush per acknowledgement; 1, 16 and 64 writers on distinct aggregates'] [td 'RocksDB with a synced WAL (SQLite WAL, synchronous FULL)'] [td 'one node'] [td 'not measured against the bar']]
+      [tr [td 'W2'] [td 'sustained writes a second per node, 64 writers, 10 M aggregates loaded'] [td 'RocksDB (SQLite WAL)'] [td 'one node'] [td 'not measured against the bar']]
+      [tr [td 'W3'] [td 'linear scaling: writes a second per node at 1 and 3 nodes (16 in the cloud run), within 10 % of linear'] [td 'Kafka, three brokers, `acks=all` (NATS JetStream)'] [td 'two boxes and a cloud node'] [td 'not measured against the bar']]
+      [tr [td 'W4'] [td 'quorum on, three copies: append p50 / p99 and writes a second on three nodes'] [td 'FoundationDB triple redundancy and CockroachDB three nodes, `kv` workload'] [td 'the three-node run'] [td 'not measured against the bar']]
+      [tr [td 'P1'] [td 'writes a second against the stream count (1 k, 10 k, 100 k; cx alone also 1 M and 10 M) at fixed writers'] [td 'Kafka, one broker, one partition per stream (JetStream subjects)'] [td 'one node'] [td 'not measured against the bar; exception E1 below']]
+      [tr [td 'R1'] [td 'point read p50 / p99 (one entry by stream and seq; one head) with a tenant at 1, 10 and 100 M entries'] [td 'FoundationDB `get` (TiKV)'] [td 'one node'] [td 'not measured against the bar']]
+      [tr [td 'R2'] [td 'per-aggregate fold p50 / p99 for 100-entry and 10 k-entry aggregates'] [td 'FoundationDB range read with a client fold'] [td 'one node'] [td 'not measured against the bar']]
+      [tr [td 'R3'] [td 'tenant scan and fold, fanned out over the tenant''s slots'] [td 'DuckDB over Arrow and Parquet (ClickHouse for the fan-out)'] [td 'one node'] [td 'not measured against the bar']]
+      [tr [td 'R4'] [td 'head-set causal read: wait p99 at a follower after a write'] [td 'CockroachDB follower reads'] [td 'the three-node run'] [td 'not measured against the bar']]
+      [tr [td 'M1'] [td 'a group replica moves under W2''s load: the p99 of the groups not moving rises at most 10 %; the mover runs at its budget'] [td 'CockroachDB rebalancing after a node is added (Vitess MoveTables)'] [td 'the three-node run'] [td 'not measured against the bar']]
+      [tr [td 'F1'] [td 'replica fetch and pull: bytes and time per delta on an equal history'] [td 'Git `fetch` (Automerge sync, Ditto)'] [td 'one node'] [td 'not measured against the bar']]
+      [tr [td 'C1'] [td 'cold tier: write-through cost and cold-read p50 / p99'] [td 'Kafka tiered storage, WarpStream (Neon)'] [td 'MinIO locally, then a cloud bucket'] [td 'not measured against the bar']]
+      [tr [td 'O1'] [td 'from install to first write, and joining a node: steps, files, processes, time'] [td 'FoundationDB and CockroachDB (SQLite for one node)'] [td 'one node and the three-node run'] [td 'not measured against the bar']]]
+
+    [body
+      """The rows that carry a property rather than a reference have
+         their own bars and are graded in their own issues:"""]
+
+    [table
+      [tr [th 'Row'] [th 'Property'] [th 'State']]
+      [tr [td 'M2'] [td 'an ownership move''s freeze under 1,000 ms at 1 k, 100 k and 10 M entries pre-copied, nothing lost'] [td '[met](https://github.com/cx-home/cx-private/issues/2033): 79, 211 and 950 ms']]
+      [tr [td 'M3'] [td 'a killed leaseholder replaced at p99 under 1 s, no acknowledged append lost'] [td '[met](https://github.com/cx-home/cx-private/issues/2034): p99 709 ms with real daemons']]
+      [tr [td 'D1'] [td 'every acknowledged append durable at quorum through `kill -9` and a simulated power cut'] [td '[met](https://github.com/cx-home/cx-private/issues/2034)']]
+      [tr [td 'D2'] [td '`cx:placement` replays to the live slot map, overrides and substrates byte for byte'] [td '[met](https://github.com/cx-home/cx-private/issues/2035)']]
+      [tr [td 'D3'] [td 'a shred reaches every substrate within 24 hours; a legal hold blocks it'] [td '[met](https://github.com/cx-home/cx-private/issues/2035)']]
+      [tr [td 'O2'] [td 'a rolling upgrade of three nodes under load fails no write'] [td '[open](https://github.com/cx-home/cx-private/issues/2036)']]
+      [tr [td 'O3'] [td 'the operator scenarios pass on kind: node loss, upgrade, scale up and down, certificate rotation'] [td '[open](https://github.com/cx-home/cx-private/issues/2036)']]]
+
+    [note
+      """**Exception E1.** Kafka's practical partition ceiling is far
+         below 10 M, so P1's rows past it have no like-for-like
+         reference and are cx-only. The cut is named here for the
+         owner's decision, never taken silently. **The three-node run**
+         is the two development boxes plus one small cloud node;
+         CockroachDB and object storage are measured there."""]]
+
+  [child id=tier-order n=18d.9 title='Order of work and risks'
+    [table
+      [tr [th 'Slice'] [th 'Content'] [th 'Rows']]
+      [tr [td 'S0'] [td 'the per-stream write lock the journal spec already states, so disjoint streams commit in parallel'] [td 'W1, W2']]
+      [tr [td 'S1'] [td 'the replica consumer: the change feed into `ingest-stream` as one registered command'] [td 'F1']]
+      [tr [td 'S2'] [td 'the replication group: the shared log, slot groups, the lease, failover, the history checker'] [td 'W4, M3, D1, R4']]
+      [tr [td 'S3'] [td 'the ownership move'] [td 'M2']]
+      [tr [td 'S4'] [td 'placement and routing: `cx:placement`, the slot map, overrides, `not-leaseholder`'] [td 'D2, P1, R1, R2, R3 and ledger rows 5, 6 and 7']]
+      [tr [td 'S5'] [td 'the rebalancer and its advisor: dry run, budget, resume'] [td 'M1']]
+      [tr [td 'S6'] [td 'the cold tier'] [td 'C1']]
+      [tr [td 'S7'] [td 'joining, the Helm chart, the operator'] [td 'O1, O2, O3']]
+      [tr [td 'S8'] [td 'shred reach across substrates'] [td 'D3']]]
+
+    [body
+      """Each slice merges with its rows measured on the merged code,
+         and a missed bar comes to the owner as a decision with options,
+         never a quiet close. The code of S1 and of every slice after it
+         is in the store repository, and their property rows are graded
+         in their own issues; the reference rows of [[tier-bars]] are
+         what remains, and they open with the native path."""]
+
+    [list
+      [item """**The lease assumes a bounded clock rate.** A VM whose
+              monotonic clock pauses (live migration) is the known
+              hazard; a lease lapses on a detected pause, as
+              CockroachDB's does."""]
+      [item """**Snapshot cost under small writes.** A replica move
+              snapshots about 330 MB; M1 bounds it, and splits shrink
+              it."""]
+      [item """**Kafka at high partition counts** cannot serve as a
+              like-for-like reference past its ceiling (exception
+              E1)."""]
+      [item """**Per-node rows at 1 TB** are measured on one node; the
+              16-node figure comes from the ledger and the cloud run."""]]]]

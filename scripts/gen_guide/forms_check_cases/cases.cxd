@@ -1,0 +1,83 @@
+[test-suite name=forms-check-planted ring=1
+  [doc [#
+# The planted cases of scripts/gen_guide/forms_check.cx (cx-private#2117)
+
+Four cases the two-forms step is held to before it reads the guide page: it must pass the first
+and name the other three, each for its own reason. No other step reads this file.
+
+    forms-planted-same           the same answer in both forms, as recorded
+    forms-planted-differs        prints whether its own first argument ends in ".cx": true for
+                                 `cx prog.cx`, false for the built executable, whose first
+                                 argument is its own path — the forms differ
+    forms-planted-wrong-output   the same answer in both forms, and not the recorded one
+    forms-planted-no-def         no def at all: the native build links no native function
+#]]
+
+ [case id=forms-planted-same level=core
+  [title [#the same in both forms#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def tri ($n)
+  [?loop [= $i 1] [= $s 0]
+    [?if [> $i $n] [then [break $s]] [else [continue [+ $i 1] [+ $s $i]]]]]]
+[$sum [?for [in $n [$range 1 2000]] [yield [$tri $n]]]]
+#]]
+  [out-text [#
+1335334000
+#]]
+  [exit-code [#0#]]
+ ]
+
+ [case id=forms-planted-differs level=core grant=env
+  [title [#differs: the first argument is the source file in one form and the executable in the other#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?def tri ($n)
+  [?loop [= $i 1] [= $s 0]
+    [?if [> $i $n] [then [break $s]] [else [continue [+ $i 1] [+ $s $i]]]]]]
+[?let [= $t [$sum [?for [in $n [$range 1 2000]] [yield [$tri $n]]]]]
+  {total: $t, source: [$str:ends-with [$nth [$env:argv] 1] ".cx"]}]
+#]]
+  [out-text [#
+{total: 1335334000, source: true}
+#]]
+  [exit-code [#0#]]
+ ]
+
+ [case id=forms-planted-wrong-output level=core
+  [title [#the same in both forms, and not what the case records#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def tri ($n)
+  [?loop [= $i 1] [= $s 0]
+    [?if [> $i $n] [then [break $s]] [else [continue [+ $i 1] [+ $s $i]]]]]]
+[$sum [?for [in $n [$range 1 2000]] [yield [$tri $n]]]]
+#]]
+  [out-text [#
+1335334001
+#]]
+  [exit-code [#0#]]
+ ]
+
+ [case id=forms-planted-no-def level=core
+  [title [#no def: nothing for the native build to compile#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+  [exit-code [#0#]]
+ ]
+]

@@ -1,0 +1,43 @@
+# site_tree_lock_check.cx — every make target that rebuilds site/ or reads the rebuilt site/
+# runs its recipe under the docs-tree lock ($(DOCS_TREE_LOCK), scripts/tree_lock.cx).
+# Why: site_assemble.cx removes site/ and writes it again. The gate runs nav-shape-check and
+# test-site-phone-width side by side; each made `site` unlocked, so one removed site/ while the
+# other assembled or read it ('E_IO_NOT_FOUND: remove-tree site') — a red in TRAINs 472 and 473
+# that read green alone. The lock is re-entrant (CX_TREE_LOCKS_HELD), so a locked reader that
+# makes `site` takes it once.
+# Usage: cx --allow-read scripts/gen_site/site_tree_lock_check.cx [makefile ...]
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def cat scope=public ($parts) [$strings:join $parts '']]
+[?def say scope=public impure ($s) [$env:write-line $s]]
+[?def cry scope=public impure ($s) [$env:write-line $s]]
+
+[?def targets scope=public () ('site', 'nav-shape-check', 'test-site-phone-width')]
+
+[?def rule-at scope=public ($lines $t)
+  [?for [in $i [$range 1 [$count $lines]]]
+    [where [and [$strings:starts-with [$nth $lines $i] [$cat ($t, ':')]]
+                [not [$strings:contains [$nth $lines $i] '?=']]
+                [not [$strings:contains [$nth $lines $i] ':=']]]]
+    [yield $i]]]
+
+[?def locked scope=public ($lines $i)
+  [and [<= [+ $i 1] [$count $lines]]
+       [$strings:contains [$nth $lines [+ $i 1]] '$(DOCS_TREE_LOCK)']]]
+
+[?do
+  [?let [= $argv [$env:argv]]
+        [= $files [?if [> [$count $argv] 2] [then [$drop $argv 2]] [else ('Makefile', 'scripts/gen_site/site.mk')]]]
+        [= $lines [?for [in $f $files] [in $l [$strings:split-lines [?else [$io:read-file $f] '']]] [yield $l]]]
+        [= $rows [?for [in $t [$targets]]
+                   [yield [?let [= $at [$rule-at $lines $t]]
+                            [?if [= [$count $at] 0] [then [r t=$t ok=false why='no rule found']]
+                              [else [?if [$locked $lines [$nth $at 1]] [then [r t=$t ok=true why='locked']]
+                                      [else [r t=$t ok=false why='recipe runs without $(DOCS_TREE_LOCK)']]]]]]]]]
+        [= $_p [?for [in $x $rows] [yield [$say [$cat ([?if $x@ok [then '  ok   '] [else '  RED  ']], $x@t, ' — ', $x@why)]]]]]
+        [= $bad [$count [?for [in $x $rows] [where [not $x@ok]] [yield 1]]]]
+    [?if [> $bad 0]
+      [then [?let [= $_ [$cry [$cat ('site-tree-lock-check FAILED: ', [$string $bad], ' target(s) touch site/ outside the docs-tree lock')]]] [$env:exit 1]]]
+      [else [?let [= $_ [$say 'site-tree-lock-check OK — site/ is rebuilt and read only under the docs-tree lock']] [$env:exit 0]]]]]]

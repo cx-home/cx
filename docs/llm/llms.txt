@@ -1,8 +1,8 @@
-# CX 0.18.0-pre.1
+# CX 0.18.0
 
-> CX starts from a single axiom: computing is data transformation, nothing more. Languages, frameworks and processes are ceremony around that fact. CX is the principle made a language: transform. CX is a homoiconic data-and-code language: one bracketed element syntax for documents, queries, programs and its own AST. It post-dates every model's training data, so this layer is the context an assistant needs to write it correctly.
+> CX began from a single axiom: computing is data transformation, nothing more. Languages, frameworks and processes across time and space are ceremony around that fact. CX is the principle made a language: transform. CX is a homoiconic data-and-code language: one bracketed element syntax for documents, queries, programs and its own AST. It post-dates every model's training data, so this layer is the context an assistant needs to write it correctly.
 
-Generated from the CX conformance corpus at the v0.18.0-pre.1 cut by scripts/gen_docs/primer_build.cx. Every code example in every file below is a conformance fixture whose output was re-recorded from the v0.18.0-pre.1 binary.
+Generated from the CX conformance corpus at the v0.18.0 cut by scripts/gen_docs/primer_build.cx. Every code example in every file below is a conformance fixture whose output was re-recorded from the v0.18.0 binary.
 
 ## Start here
 
@@ -12,6 +12,7 @@ Generated from the CX conformance corpus at the v0.18.0-pre.1 cut by scripts/gen
 
 - [Playbook: building a production XAP](https://cxhome.org/llm/playbook-xap.md): The full arc for a production feature deployment: authoring and composing feature grammars, derived nouns and deriver principals, the authority model, the *.xap.cxd deployment document and its [runtime] bindings, offline identity bootstrap, the deployment host, and the ux-web hypermedia surface — with what the rulings forbid stated as plainly as what they require.
 - [The customization model: what one tenant may change](https://cxhome.org/llm/model-customization.md): The question an adopter asks first and the layer answers in seven places: what a tenant may change, what must change for everyone, how a change reaches a fleet on both the surface and the grammar plane, and why behaviour is not tenant-customizable — the refusals stated as the promise they enforce rather than as friction.
+- [The migration kit — a primer](https://cxhome.org/llm/migration-primer.md): From an empty directory to an integration at the production rung: cx migration new, the five shapes, the decisions each scaffold leaves as todo rows, the ladder's checks in the order cx migration status names them, the stage and its proof, and the firsts a team meets (refusal, handle, crash and resume, dead-letter, measure row) -- source stdlib/migration.cx's primer, corpus conformance/platform/flow.cxd.
 
 ## Contributing to CX
 

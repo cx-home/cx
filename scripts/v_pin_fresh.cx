@@ -1,5 +1,5 @@
-# scripts/v_pin_fresh.cx [<v-dir>] — rebuild the pinned V compiler when its binary is older
-# than the compiler sources it sits beside.
+# scripts/v_pin_fresh.cx [<v-dir>] — rebuild the pinned V compiler unless its binary is the one
+# built from the compiler sources it sits beside.
 #
 # third_party/v/v is a BUILT artifact (untracked) of the third_party/v gitlink. A checkout
 # that moves the gitlink (a fork bump merged into release/0.18) updates the SOURCES and
@@ -9,46 +9,95 @@
 # 2c38b21acf on 2026-10-08, so cx-home/v#9's cgen fix (map[voidptr] key width on wasm32)
 # was in the pinned source and absent from every wasm bundle the loop built (#1899).
 #
-# Staleness: a compiler source (cmd/v, vlib/v; *.v, not *_test.v, not under testdata/)
-# modified after the binary. A checkout writes changed files with the checkout's mtime, so
-# a gitlink move that touches the compiler is always seen; one that touches only other vlib
-# modules needs no rebuild (user programs compile vlib from source). The rebuild is the
-# fork's own `v self` into a side file, then an atomic rename over the binary, so a recipe
-# already running keeps its inode and one starting mid-rebuild never finds the binary
-# absent. The previous binary is kept as v_old. Callers serialize through
-# scripts/tree_lock.cx (v-pin) and this program re-checks after the lock, so concurrent
-# steps rebuild once.
+# Staleness is decided by CONTENT (https://github.com/cx-home/cx-private/issues/2175). The
+# rule before it — a compiler source modified after the binary — was defeated by a door
+# made by copying: the copy stamped an 11-25 binary 12 s newer than the K1 compiler sources
+# beside it, the rule read it fresh, and cx built by it emitted the pre-K1 store gate against
+# the K1 runtime and lost live data (cx-home/v#120; 21 of 29 K1 V trees on box-2). Now each
+# rebuild writes vstamp beside the binary:
+#   src <sha256 of the compiler-source manifest>   (cmd/v + vlib/v; *.v, not *_test.v, not
+#                                                   under testdata/; manifest = one
+#                                                   '<sha256 of the file> <path>' line a file,
+#                                                   paths sorted bytewise)
+#   bin <sha256 of the binary it built>
+#   rev <the V tree's HEAD, short>                 (information only)
+# The binary is fresh only when the stamp exists and both its src and bin lines match the
+# tree as it is now; no stamp, other sources, or another binary copied over = rebuild. A
+# source touched with the same content needs none. The manifest is reproducible in a shell:
+#   find cmd/v vlib/v -name '*.v' ! -name '*_test.v' ! -path '*/testdata/*' | LC_ALL=C sort \
+#     | while read f; do printf '%s %s\n' "$(shasum -a 256 "$f" | cut -c1-64)" "$f"; done \
+#     | shasum -a 256
+# A gitlink move that touches only other vlib modules needs no rebuild (user programs compile
+# vlib from source). The rebuild is the fork's own `v self -cc cc` into a side file, then an atomic
+# rename over the binary, so a recipe already running keeps its inode and one starting
+# mid-rebuild never finds the binary absent; the stamp is written after the rename (a stamp
+# left from before names the old binary's hash, so a crash between reads stale). The previous
+# binary is kept as v_old. vstamp is added to the V tree's own info/exclude, so the rebuild
+# leaves the submodule's status clean; the name has no dot because the fork's .gitignore
+# re-includes every dotted name (!*.*), which info/exclude cannot override. Callers serialize through scripts/tree_lock.cx (v-pin)
+# and this program re-checks after the lock, so concurrent steps rebuild once.
 #
 # No binary, or no compiler sources beside it (a bare PATH v): nothing to do — the cx
 # build's own guard (deps/cx-core-code/vcx/Makefile, P4) refuses or warns there.
 # CXMACH-1 (owner 2026-10-16, (a)): the cx rewrite of v_pin_fresh.sh. It runs before V is
 # built, on the Makefile's TOOL_CX (a released cx serves). Exit 0 fresh or rebuilt; 1 failed.
+# Test: scripts/v_pin_fresh_selftest.cx (make check-v-pin-fresh).
 
 [?lib 'cx-stdlib/io'      as=io]
 [?lib 'cx-stdlib/env'     as=env]
-[?lib 'cx-stdlib/time'    as=time]
 [?lib 'cx-stdlib/process' as=process]
 [?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/hash'    as=hash]
 
 [?def cat scope=public ($parts) [$strings:join $parts '']]
 [?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
 [?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
-[?def mtime scope=public impure ($p) [$time:to-unix [$io:modified-time $p]]]
 [?def out scope=public impure ($argv $cwd)
   [?let [= $r [$process:run $argv cwd=$cwd]]
     [?match $r [case [err$e] ''] [else [?if [= $r@exit-code 0] [then [$strings:trim [$string $r@stdout]]] [else '']]]]]]
 
 # String positions are not used here: the released cx counts them from 0 and the current line
 # from 1, and this program runs on either (argv[0] is absolute for the same reason, #1630).
-# newer — the compiler sources modified after the binary (paths relative to $vd).
-[?def newer scope=public impure ($vd $t)
-  [?for [in $root ([$cat ($vd, '/cmd/v')], [$cat ($vd, '/vlib/v')])]
-        [in $e [$io:walk $root]]
-        [where [and [= $e@is-file true]
-                    [$strings:ends-with $e@path '.v'] [not [$strings:ends-with $e@path '_test.v']]
-                    [not [$strings:contains $e@path '/testdata/']]
-                    [> [$mtime $e@path] $t]]]
-    [yield [$strings:replace-first $e@path [$cat ($vd, '/')] '']]]]
+# sources — the compiler sources (paths relative to $vd), sorted bytewise.
+[?def sources scope=public impure ($vd)
+  [$sort [?for [in $root ([$cat ($vd, '/cmd/v')], [$cat ($vd, '/vlib/v')])]
+               [in $e [$io:walk $root]]
+               [where [and [= $e@is-file true]
+                           [$strings:ends-with $e@path '.v'] [not [$strings:ends-with $e@path '_test.v']]
+                           [not [$strings:contains $e@path '/testdata/']]]]
+           [yield [$strings:replace-first $e@path [$cat ($vd, '/')] '']]]]]
+
+[?def file-hash scope=public impure ($p) [$hash:sha256-hex [$io:read-file-bytes $p]]]
+
+# src-hash — sha256 of the manifest '<sha256 of the file> <path>\n', one line a source.
+[?def src-hash scope=public impure ($vd)
+  [$hash:format-hex [$hash:sha256-string
+    [$cat [?for [in $p [$sources $vd]] [yield [$cat ([$file-hash [$cat ($vd, '/', $p)]], ' ', $p, '\n')]]]]]]]
+
+# stamp-field — the value of the '<key> <value>' line of the stamp text, else ''.
+[?def stamp-field scope=public ($text $key)
+  [?let [= $hits [?for [in $l [$strings:split-lines $text]]
+                       [where [$strings:starts-with $l [$cat ($key, ' ')]]]
+                   [yield [$strings:trim [$strings:replace-first $l [$cat ($key, ' ')] '']]]]]
+    [?if [> [$count $hits] 0] [then [$nth $hits 1]] [else '']]]]
+
+# exclude-stamp — add /vstamp to the V tree's own info/exclude when the tree is a git
+# checkout of its own and git does not ignore it already.
+# own-git — the V tree is a git checkout of its own (a .git file or dir), not a copy without
+# .git inside another repository (whose git would answer for the wrong tree).
+[?def own-git scope=public impure ($vd)
+  [or [$io:is-file [$cat ($vd, '/.git')]] [$io:is-directory [$cat ($vd, '/.git')]]]]
+
+[?def exclude-stamp scope=public impure ($vd)
+  [?if [and [$own-git $vd]
+            [not [= [$out ('git', 'check-ignore', 'vstamp') $vd] 'vstamp']]]
+    [then [?let [= $ex [$out ('git', 'rev-parse', '--git-path', 'info/exclude') $vd]]
+                [= $path [?if [$strings:starts-with $ex '/'] [then $ex] [else [$cat ($vd, '/', $ex)]]]]
+                [= $_d [?else [$io:make-dirs [$strings:replace-first $path '/exclude' '']] null]]
+                [= $old [?if [$io:is-file $path] [then [?else [$io:read-file $path] '']] [else '']]]
+                [= $sep [?if [or [= $old ''] [$strings:ends-with $old '\n']] [then ''] [else '\n']]]
+            [?if [= $ex ''] [then null] [else [?else [$io:write-file $path [$cat ($old, $sep, '/vstamp\n')]] null]]]]]
+    [else null]]]
 
 [?let
   [= $argv [$env:argv]]
@@ -56,11 +105,21 @@
            [else [?let [= $r [$process:run ('git', 'rev-parse', '--show-toplevel')]]
                    [$cat ([$strings:trim [$string $r@stdout]], '/third_party/v')]]]]]
   [= $v [$cat ($vd, '/v')]]
+  [= $stamp [$cat ($vd, '/vstamp')]]
   [= $_p [?if [and [$io:is-file $v] [$io:is-directory [$cat ($vd, '/cmd/v')]] [$io:is-directory [$cat ($vd, '/vlib/v')]]]
            [then null] [else [$env:exit 0]]]]
-  [= $new [$newer $vd [$mtime $v]]]
-  [= $_n [?if [= [$count $new] 0] [then [$env:exit 0]] [else null]]]
-  [= $_s [$say [$cat ('v-pin-fresh: rebuilding ', $v, ' (compiler source newer than the binary: ', [$nth $new 1], ')')]]]
+  [= $src [$src-hash $vd]]
+  [= $st [?if [$io:is-file $stamp] [then [?else [$io:read-file $stamp] '']] [else '']]]
+  [= $why [?if [= $st ''] [then 'no stamp of the sources it was built from']
+            [else [?if [not [= [$stamp-field $st 'src'] $src]]
+                    [then [$cat ('compiler sources differ from the stamp: ', [$stamp-field $st 'src'], ' -> ', $src)]]
+                    [else [?if [not [= [$stamp-field $st 'bin'] [$file-hash $v]]]
+                            [then 'binary is not the one the stamp names (copied over?)']
+                            [else '']]]]]]]
+  # (a stamp that came with a copy, or from before this tree's exclude: kept out of status too)
+  [= $_x0 [?if [$io:is-file $stamp] [then [$exclude-stamp $vd]] [else null]]]
+  [= $_n [?if [= $why ''] [then [$env:exit 0]] [else null]]]
+  [= $_s [$say [$cat ('v-pin-fresh: rebuilding ', $v, ' (', $why, ')')]]]
   # vnew / v_old: names the fork's .gitignore already ignores (v self's own backup is
   # v_old), so the rebuild leaves the submodule's status clean.
   [= $tf [$io:temp-file 'v-pin-fresh.' '.log']]
@@ -68,7 +127,11 @@
   [= $_c [$io:close $tf]]
   [= $vnew [$cat ($vd, '/vnew')]]
   [= $_r [?else [$io:remove $vnew] null]]
-  [= $h [$process:spawn ($v, 'self', '-o', 'vnew') cwd=$vd stdin=:discard stdout=$log stderr=[$cat ($log, '.err')]]]
+  # '-cc cc' (https://github.com/cx-home/cx-private/issues/2175, RULING (DISPATCHER, DECIDE-1) 21:33 ET 12-09): on an
+  # Apple-silicon Mac a bare `v self` compiles with the bundled tcc, and on box-p the vnew it made died with SIGBUS on
+  # `./vnew version` — the guard then refused every box-p build of a tree with no stamp. The system C compiler is the
+  # one `make` builds V with; VFLAGS does not reach `v self`, so it is named here.
+  [= $h [$process:spawn ($v, 'self', '-cc', 'cc', '-o', 'vnew') cwd=$vd stdin=:discard stdout=$log stderr=[$cat ($log, '.err')]]]
   # (stderr in its own file: the released cx has no stderr=:stdout merge)
   [= $rc [?else [$process:wait $h] 127]]
   [= $works [and [= $rc 0] [$io:is-file $vnew] [not [= [$out ($vnew, 'version') $vd] '']]]]
@@ -76,8 +139,10 @@
     [then [?let [= $_o [$process:run ('cp', '-p', 'v', 'v_old') cwd=$vd]]
                 [= $_m [$io:rename $vnew $v]]
                 [= $_l [?do [?else [$io:remove $log] null] [?else [$io:remove [$cat ($log, '.err')]] null]]]
-                [= $sha [$out ('git', 'rev-parse', '--short=10', 'HEAD') $vd]]
-                [= $_k [$say [$cat ('v-pin-fresh: OK — ', [$out ($v, 'version') $vd], ' rebuilt at ', [?if [= $sha ''] [then '?'] [else $sha]])]]]
+                [= $sha [?if [$own-git $vd] [then [$out ('git', 'rev-parse', '--short=10', 'HEAD') $vd]] [else '']]]
+                [= $_x [$exclude-stamp $vd]]
+                [= $_w [$io:write-file $stamp [$cat ('src ', $src, '\nbin ', [$file-hash $v], '\nrev ', [?if [= $sha ''] [then '?'] [else $sha]], '\n')]]]
+                [= $_k [$say [$cat ('v-pin-fresh: OK — ', [$out ($v, 'version') $vd], ' rebuilt at ', [?if [= $sha ''] [then '?'] [else $sha]], ', stamp src ', $src)]]]
             [$env:exit 0]]]
     [else [?let [= $lines [$strings:split-lines [$cat ([?else [$io:read-file $log] ''], [?else [$io:read-file [$cat ($log, '.err')]] ''])]]]
                 [= $n [$count $lines]]

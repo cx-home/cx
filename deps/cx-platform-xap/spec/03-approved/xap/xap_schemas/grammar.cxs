@@ -1,0 +1,157 @@
+[schema of=grammar mode=open]
+
+# ─────────────────────────────────────────────────────────────────────────────
+# Composed-grammar schema (DRAFT).
+#
+# One `*.grammar.cxd` = one `[grammar …]` document: the OUTPUT of composing the
+# grammars of every feature enabled in a XAP into ONE grammar (the single
+# interaction language). It is a deterministic PROJECTION of the feature specs —
+# recomputed, never hand-edited — and content-addressable (same feature set ⇒
+# same document ⇒ same Tier-1 hash). Every member carries `feature=` provenance.
+# Spec: spec/03-approved/xap/xap_grammar_composition.md. Open mode; destined to ship
+# with the cx toolchain alongside feature/xap/surface.cxs.
+# ─────────────────────────────────────────────────────────────────────────────
+
+[grammar
+ [attr xap::string     [opt]]    # the XAP this grammar was composed for (absent for a
+                                 # bare [$xap:compose] projection outside a XAP context)
+ [attr version::string [opt]]
+ [elem features   [card "1..1"]]   # the input feature set (name + version + hash)
+ [elem verbs      [card "1..1"]]
+ [elem nouns      [card "1..1"]]
+ [elem rules      [card "0..1"]]
+ [elem frames     [card "0..1"]]
+ [elem keys       [card "0..1"]]
+ [elem bare-terms [card "1..1"]]   # the precomputed ρ index
+ [elem governance [card "0..1"]]]  # the features' grants, ATTACHED (not a component —
+                                   # [$xap:grammar-hash] reads the grammar without it)
+
+# ── the composed-over feature set (provenance root). 0..* so the EMPTY grammar
+# (the compose identity, spec §3.1/§8.1) validates. ──
+[features [elem feature [card "0..*"]]]
+[feature
+ [attr name::string    [req]]
+ [attr version::string [opt]]
+ [attr hash::string    [opt]]]   # Tier-1 content hash of the feature package (distribution)
+
+# ── verbs — fully qualified, with provenance + effect signature (0..* for the
+# empty grammar) ──
+[verbs [elem verb [card "0..*"]]]
+[verb
+ [attr name::string        [req]]   # qualified: <feature>/<verb>
+ [attr feature::string     [req]]   # provenance (owning feature)
+ [attr effect::string      [req] [enum observe act arrange]]
+ [attr scope::string       [req] [enum shared local]]
+ [attr consequence::string [req] [enum none reversible irreversible]]
+ [attr derived::bool       [opt]]   # true = a composite's verb; signature per §6 derivation
+ # The command-def face of a verb, carried through composition unchanged (RULED: PW-1
+ # 2026-09-04 for compensates=; #728 CK-3 for idempotent=). flow's XAP-face resolver reads
+ # both off the composed grammar; a feature package loaded as a module projects them as the
+ # def's [compensates NAME] / [idempotent] clauses (distribution spec §1.2).
+ [attr idempotent::bool    [opt]]   # absent = retry-unsafe (commands_effects.md deny-by-default; flow attempts= refuses, WF-26)
+                                    #   NAMED LANDING: the attempts= gate that consumes it lands with the round-2 vocabulary packet.
+ [attr compensates::string [opt]]   # the qualified compensating verb.
+                                    #   NAMED LANDING: PW-1's compose-gate refusal (target must be an act verb of the same
+                                    #   composition) lands with W3 — carried through composition but UNCHECKED until then.
+ # §4.3a (RULED: AD-1) — a binding's SELECT withdrew this verb from THIS
+ # deployment. The entry stays (provenance, the W-gate, the grammar hash);
+ # ρ refuses it with CXER4864 carrying `why=`, and [bare-terms] omits it.
+ [attr offered::bool       [opt]]   # absent = offered; false = not offered here
+ [attr why::string         [opt]]   # required when offered=false: the authored reason
+ [attr answers::string     [opt] [enum law]]   # §4.8 — the feature's law readout (RULED: 1308-CG-7)
+ [elem writes       [card "0..1"]]   # §4.9 — the QUALIFIED nouns this verb writes: the
+                                     # enforcement point's only way to know which noun an
+                                     # intent's fields belong to (space-separated)
+ [elem transition   [card "0..*"]]   # §4.11 (RULED: 1308-CG-4) — as authored
+ [elem constituents [card "0..1"]]] # derived verbs: the qualified verbs they invoke (N-COMPOSE-2 set)
+[type constituents::string]         # space-separated qualified verb names
+[type writes::string]               # space-separated qualified noun names
+
+# ── nouns — fully qualified, with provenance (0..* for the empty grammar) ──
+[nouns [elem noun [card "0..*"]]]
+[noun
+ [attr name::string    [req]]   # qualified: <feature>/<noun>
+ [attr feature::string [req]]
+ [attr derived::bool   [opt]]
+ # §4.8 (RULED: 1308-CG-7) — what a surface needs: identity= (defaulted from
+ # the sole key registration onto this noun when it can be) and known-by=
+ # (the ONE field a surface shows when it can show one). NOT label=, which is
+ # the noun's display name (§4.3 [rename noun=…]).
+ [attr identity::string    [opt]]
+ [attr known-by::string [opt]]
+ # §4.8 — the noun's OWN fields ride the composed grammar, so a served grammar
+ # is sufficient for a surface without re-reading the feature documents it is
+ # the projection of. Name, type, and repeats/label/axis/doc as authored.
+ [elem field [card "0..*"]]
+ # §4.6 (RULED: 1308-CG-3) — the owning feature's named types, verbatim, so the
+ # noun entry is self-contained: its fields resolve through the types beside them.
+ [elem types [card "0..1"]]
+ [elem from  [card "0..1"]]      # a derived noun's source list (§4.1), as authored
+ [elem fold  [card "0..1"]]      # §4.12 (RULED: 1308-CG-5) — the noun's own producer,
+                                 # as authored: run assembly reads it to know the noun
+                                 # needs no deriver, and the read evaluates it
+ [elem views [card "0..1"]]]     # the noun's view declaration (§4.5), verbatim — what may be sorted/faceted/hidden
+[field
+ [attr name::string    [req]]
+ [attr type::string    [req]]    # §4.6: a closed-set scalar, a sibling noun, or a [types] name
+ [attr repeats::bool   [opt]]
+ [attr label::string   [opt]]
+ [attr axis::string    [opt] [enum valid-from valid-to]]   # §4.7 (RULED: 1308-CG-6)
+ [attr doc::string     [opt]]]
+[types [elem type [card "0..*"]]]
+
+# ── rules — scoped to their owning feature ──
+[rules [elem rule [card "0..*"]]]
+[rule
+ [attr name::string    [req]]   # qualified: <feature>/<rule>
+ [attr feature::string [req]]
+ [attr kind::string    [req] [enum validity mandate exclusion ordering cardinality dependency]]
+ # §4.9a/§4.10 (RULED: 1308-CG-2 / CG-1) — a rule the runtime EVALUATES rides
+ # the grammar with everything needed to evaluate it: the nouns it runs over,
+ # its scope, its predicate source, its [statement] (which the refusal
+ # carries), and — for a cardinality rule — its group and bounds. A prose-only
+ # rule carries none of these and enforces nothing, exactly as before.
+ [attr nouns::string   [opt]]
+ [attr scope::string   [opt] [enum row fold]]
+ [attr of::string      [opt]]
+ [attr min::int        [opt]]
+ [attr max::int        [opt]]
+ [elem check     [card "0..1"]]
+ [elem statement [card "0..1"]]]
+
+# ── frames & keys — the shared rulers, every registration listed (the join seams) ──
+[frames [elem frame [card "0..*"]]]
+[frame
+ [attr family::string [req] [enum geo time value]]
+ [elem registration [card "1..*"]]]
+[keys [elem key [card "0..*"]]]
+[key
+ [attr name::string [req]]
+ [attr type::string [req]]     # the W2-agreed value type/shape
+ [elem registration [card "1..*"]]]
+[registration
+ [attr feature::string [req]]
+ [attr noun::string    [req]]  # qualified noun
+ [attr via::string     [req]]  # the registered noun-field
+ [attr from::string    [opt]]] # a key registration's cited vocabulary, verbatim (§4.14)
+
+# ── bare-terms — the ρ index: every SPEAKABLE bare term → its candidate set.
+# Not-offered verbs (§4.3a) are excluded: the index answers "what can be said
+# here", and a withdrawn verb cannot be said here. ──
+[bare-terms [elem term [card "0..*"]]]
+[term
+ [attr name::string       [req]]   # the bare verb term
+ [attr candidates::string [req]]]  # space-separated qualified verbs defining it
+
+# ── governance — the features' [governance] grants carried through composition
+# unchanged (xap_grammar_composition.md §1, §6; RULED: STREAM-1, GAPS-1,
+# cx-private#1814 gap-027): every feature that declares a [governance] block is
+# named in features=, and each of its grants is one row, the verb qualified by
+# the declaring feature. Absent when no feature declares governance. An
+# attachment, not a component: the grammar's Tier-1 hash excludes it. ──
+[governance
+ [attr features::string [req]]   # space-separated governed feature names
+ [elem grant [card "0..*"]]]
+[grant
+ [attr verb::string [req]]       # qualified verb the grant names
+ [attr to::string   [req]]]      # the role it is granted to, or `any`

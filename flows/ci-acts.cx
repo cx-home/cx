@@ -498,8 +498,9 @@
 #   - the merge to main is reset to the main it had;
 #   - dist/ is removed;
 #   - the local tag is deleted, and the bump commit reset.
-# Everything after it is forward-only: the GitHub release, the org page, and
-# the editor extension. A red one lands the run :incomplete with the count.
+# Everything after it is forward-only: the public source snapshot
+# (cx-private#2131), the GitHub release, the org page, and the editor
+# extension. A red one lands the run :incomplete with the count.
 
 [?def rel-sh scope=private impure [returns element] ($args $env $ms)
   [$process:run [$cat2 ('bash', '-c') $args] env=$env timeout-ms=$ms]]
@@ -566,7 +567,8 @@
                    [?if [not [$c-member [$string $publish] ('yes', 'no')]] [then ([$concat '--publish=`' [$string $publish] '` is neither yes nor no'])] [else ()]]]]]]
         [= $bad2 [$cat2 $bad
           [$cat2 [?if [not [$c-member [$string $linux] ('yes', 'no')]] [then ([$concat '--linux=`' [$string $linux] '` is neither yes nor no'])] [else ()]]
-                 [?if [not [$c-member [$string $mode] ('real', 'dry')]] [then ([$concat '--mode=`' [$string $mode] '` is neither real nor dry'])] [else ()]]]]]
+                 [$cat2 [?if [not [$c-member [$string $mode] ('real', 'dry')]] [then ([$concat '--mode=`' [$string $mode] '` is neither real nor dry'])] [else ()]]
+                        [$cat2 [$rel-docker-defects $linux] [?if [$rel-bump $fb] [then [$rel-gate-record-defects 'HEAD']] [else ()]]]]]]]
         [= $pins [?if [or [$dry $mode] [> [$count $bad2] 0]] [then [skipped-pins exit-code='0']]
                    [else [$process:run ('devbox', 'run', '--', 'make', '-s', 'deps-check') timeout-ms=[$net-ms]]]]]
         [= $all [$cat2 $bad2 [?if [$ok $pins] [then ()] [else ('the pins are stale or a deps/ checkout drifted — make deps-sync (RS-7)')]]]]
@@ -577,19 +579,99 @@
 
 [?def c-member scope=private pure [returns bool] ($x $xs) [$member $x $xs]]
 
+# THE GATE RECORD UNDER --from-bump (cx-private#2152). The tag act runs no gate
+# there ('the gate and the bump already happened in cx-private'), so the
+# preflight asks for the proof: the whole run's record on the commit it tags,
+# a git note in refs/notes/cx-gate written by scripts/gate_record.cx (fetched
+# from origin first). Every TEST_TARGETS step of the tagged tree's own
+# Makefile, verify-doc-links and perf-ratchet must be in it at rc 0 — what
+# tag_release.cx runs itself without --from-bump — and no step of it red.
+[?const GATE-NOTES 'refs/notes/cx-gate']
+[?def rel-gate-record-defects scope=public impure [returns any] ($rev)
+  [?let [= $_f [$git '.' ('fetch', '-q', 'origin', [$concat GATE-NOTES ':' GATE-NOTES]) [$net-ms]]]
+        [= $rv [$git '.' ('rev-parse', '-q', '--verify', [$concat $rev '^{commit}']) [$git-ms]]]
+        [= $sha [?if [$ok $rv] [then [$out $rv]] [else $rev]]]
+        [= $n [$git '.' ('notes', [$concat '--ref=' GATE-NOTES], 'show', $sha) [$git-ms]]]
+        [= $tt [?to-sequence [?for [in $l [$strings:split [$string [$process:run ('make', '-pn') timeout-ms=[$net-ms]]@stdout] "\n"]]
+                 [where [$strings:starts-with [$string $l] 'TEST_TARGETS :=']] [yield [$str-trim [$strings:slice [$string $l] 16 [$strings:length [$string $l]]]]]]]]
+        [= $need [$cat2 [?if [= [$count $tt] 0] [then ()] [else [?to-sequence [?for [in $w [$strings:split [$first $tt] ' ']] [where [not [= [$str-trim $w] '']]] [yield [$str-trim $w]]]]]]
+                        ('verify-doc-links', 'perf-ratchet')]]
+        [= $rows [?to-sequence [?for [in $l [$nonblank-lines [$string $n@stdout]]] [where [not [$strings:starts-with $l 'gate-record ']]] [yield $l]]]]
+        [= $rc-of [?fn ($s) [?let [= $hs [?to-sequence [?for [in $l $rows] [where [$strings:starts-with $l [$concat $s ' ']]] [yield [$last-of-seq [$strings:split $l ' ']]]]]]
+                              [?if [= [$count $hs] 0] [then ''] [else [$last-of-seq $hs]]]]]]
+        [= $fix [$concat ' — run the whole test run on ' $sha ' and write its record: scripts/gate_record.cx --sha=' $sha ' --steps=<its steps.rc> --push (cx-private#2152)']]
+    [?if [not [$ok $n]] [then ([$concat '--from-bump: no gate record on ' $sha ' (' GATE-NOTES ')' $fix],)]
+      [else [$cat2
+        [?if [= [$count $tt] 0] [then ('--from-bump: the Makefile names no TEST_TARGETS, so the gate record cannot be read against it',)] [else ()]]
+        [?to-sequence [?concat
+          [?to-sequence [?for [in $s $need] [where [= [$rc-of $s] '']] [yield [$concat '--from-bump: the gate record on ' $sha ': ' $s ' absent' $fix]]]]
+          [?to-sequence [?for [in $l $rows] [= $s [$first [$strings:split $l ' ']]] [= $c [$last-of-seq [$strings:split $l ' ']]] [where [not [= $c '0']]]
+                           [yield [$concat '--from-bump: the gate record on ' $sha ': ' $s ' rc=' $c]]]]]]]]]]]
+
+# THE LINUX BUILD'S RUNTIME, BEFORE THE TAG (cx-private#2126 item 7). Unless
+# --linux=no, phase 2 builds the linux tarballs in a container
+# (scripts/release_linux.cx), so a shell with no docker, or a docker with no
+# daemon (colima not started), passed the gate, bumped and tagged, and only
+# then failed at packaging. The preflight asks `docker info` of the daemon the
+# linux build will use — release_linux.cx's own DOCKER_HOST: the Desktop
+# socket when ~/.docker/config.json names a credsStore and DOCKER_HOST is
+# unset — and refuses with the fix named. Real in both modes, as the rest of
+# the preflight is.
+[?def rel-docker-env scope=private impure [returns any] ()
+  [?let [= $home [$env:var-or-default 'HOME' '']]
+        [= $creds [$strings:contains [?else [$io:read-file [$concat $home '/.docker/config.json']] ''] '"credsStore"']]
+    [?if [and $creds [= [$env:var-or-default 'DOCKER_HOST' ''] '']]
+      [then {DOCKER_HOST: [$concat 'unix://' $home '/.docker/run/docker.sock']}]
+      [else {}]]]]
+
+# THE DOCKER VM'S MEMORY (cx-private#2144 item 5): colima's default VM (8 GiB)
+# killed the linux cli compile (exit 137) after the tag; the cut ran on a
+# 24 GiB colima profile. The daemon's MemTotal is read here and by
+# release_linux.cx itself; under REL-LINUX-MIN-GIB (a VM reports a little less
+# than its setting, so 20 for a 24 GiB VM) the preflight refuses.
+[?const REL-LINUX-MIN-GIB 20]
+[?def rel-docker-mem-why scope=public pure [returns string] ($memtotal)
+  [?let [= $b [?else [$strings:to-int [$str-trim [$string $memtotal]]] 0]]
+        [= $gib [/ $b 1073741824]]
+    [?if [<= $b 0] [then [$concat 'docker reports no MemTotal (`docker info --format {{.MemTotal}}` read `' [$str-trim [$string $memtotal]] '`): the linux build needs ' [$string REL-LINUX-MIN-GIB] ' GiB of memory in the docker VM and its size cannot be read']]
+      [else [?if [>= $gib REL-LINUX-MIN-GIB] [then '']
+        [else [$concat 'the docker VM has ' [$string $gib] ' GiB of memory; the linux cli compile needs ' [$string REL-LINUX-MIN-GIB]
+                       ' GiB or more (8 GiB was killed, exit 137; the 0.18.0 cut built on 24 GiB) — e.g. `colima start --profile rel --memory 24 --cpu 8`, then DOCKER_HOST=unix://$HOME/.colima/rel/docker.sock; or cut with LINUX=no']]]]]]]
+# rel-docker (cx-private#2144 item 7): PATH's docker, else the devbox
+# profile's (devbox.json carries docker-client), so neither this preflight
+# nor release_linux.cx needs a `devbox run` of its own beside a devbox build.
+[?def rel-docker scope=public impure [returns string] ()
+  [?if [$ok [?else [$process:run ('sh', '-c', 'command -v docker') timeout-ms=10000] [none exit-code='1']]] [then 'docker']
+    [else [?if [$io:is-file '.devbox/nix/profile/default/bin/docker'] [then [$concat [$env:cwd] '/.devbox/nix/profile/default/bin/docker']] [else 'docker']]]]]
+[?def rel-docker-defects scope=public impure [returns any] ($linux)
+  [?if [= [$str-trim [$string $linux]] 'no'] [then ()]
+    [else [?let [= $dk [$rel-docker]]
+                [= $r [?else [$process:run ($dk, 'info') env=[$rel-docker-env] timeout-ms=60000]
+                             [not-found exit-code='127' stderr='docker: not found']]]
+            [?if [$ok $r]
+              [then [?let [= $m [?else [$process:run ($dk, 'info', '--format', '{{.MemTotal}}') env=[$rel-docker-env] timeout-ms=60000] [none stdout='']]]
+                          [= $w [$rel-docker-mem-why [$string $m@stdout]]]
+                      [?if [= $w ''] [then ()] [else ($w,)]]]]
+              [else [?if [= [$string $r@exit-code] '127']
+                [then ('no docker on PATH: the linux tarballs are built in a container (scripts/release_linux.cx) — install docker and colima (brew install docker colima), run `colima start`, then cut again; or cut with LINUX=no to ship no linux tarballs')]
+                [else ([$concat 'docker reaches no daemon (`docker info` exited ' [$string $r@exit-code] ': ' [$strings:slice [$str-trim [$string $r@stderr]] 0 200]
+                                '): the linux tarballs are built in a container (scripts/release_linux.cx) — run `colima start`, then cut again; or cut with LINUX=no to ship no linux tarballs'])]]]]]]]]
+
 # ── ci/release-tag — phase 1: gate + bump + tag (+ the build at the tag) ─────
 # tag_release.cx runs make test and verify-doc-links, bumps VERSION through
 # bump_version.cx, commits the bump, TAGS it, and builds at the tag (#979,
 # CO-4). Under --from-bump the gate and the bump already happened in
-# cx-private, so the tag alone is made here, signed when a key is configured.
-# Undone by release-untag.
+# cx-private, so the tag is made here, signed when a key is configured, and
+# then the build at the tag: make build-vcx-pgo and the provenance stamp read
+# back (cx-private#2144 item 2); a failed build or a wrong stamp deletes the
+# tag again. Undone by release-untag.
 [?def release-tag scope=public impure [effects [read] [write] [subprocess] [env]] [compensates release-untag]
   [returns element] ($tag='' $from-bump='' $mode='' $publish='' $linux='' $preflight='')
   [?let [= $t [$str-trim [$string $tag]]] [= $before [$string $preflight@head]]
         [= $fb [$rel-bump $from-bump]]
     [?if [$dry $mode]
       [then [?if $fb
-        [then [would-tag tag=$t on=[$string $from-bump] how='an annotated tag, signed if a key is configured; no gate, no bump (D83a)']]
+        [then [would-tag tag=$t on=[$string $from-bump] how='an annotated tag, signed if a key is configured, then make build-vcx-pgo at the tag and its provenance stamp read; no gate, no bump (D83a)']]
         [else [?let [= $r [$process:run ('devbox', 'run', '--', 'deps/cx-core-code/vcx/target/cx', '--allow-all', 'scripts/tag_release.cx', '--dry-run', $t) timeout-ms=[$net-ms]]]
           [?if [not [$ok $r]] [then [$fail [$concat 'ci/release-tag: tag_release.cx --dry-run ' $t ' — ' [$why $r]]]]
             [else [would-tag tag=$t on=$before how='scripts/tag_release.cx: make test + verify-doc-links, the bump, the tag, the build at the tag'
@@ -600,9 +682,32 @@
         [= $r [?if $fb
                 [then [$git '.' ('tag', [?if $signed [then '-s'] [else '-a']], $t, '-m', $msg) [$git-ms]]]
                 [else [$process:run ('devbox', 'run', '--', 'deps/cx-core-code/vcx/target/cx', '--allow-all', 'scripts/tag_release.cx', $t) timeout-ms=28800000]]]]
+        [; https://github.com/cx-home/cx-private/issues/2144 item 2: under --from-bump the build happens HERE, at the tag, as
+           tag_release.cx does it (CO-4) — the package act collects deps/cx-core-code/vcx/target/cx, and one built before the tag
+           stamps -dev+<sha>; a failed build or a stamp that is not 'cx v<version>' at the tagged commit deletes the tag again ]
+        [= $bwhy [?if [or [not $fb] [not [$ok $r]]] [then '']
+                   [else [?let [= $b [$process:run ('devbox', 'run', '--', 'make', 'build-vcx-pgo') timeout-ms=[$make-ms]]]
+                     [?if [not [$ok $b]] [then [$concat 'make build-vcx-pgo at the tag — ' [$why $b]]]
+                       [else [?let [= $s0 [$process:run ('deps/cx-core-code/vcx/target/cx', 'version') timeout-ms=60000]]
+                                   [= $s1 [?if [$ok $s0] [then $s0] [else [$process:run ('deps/cx-core-code/vcx/target/cx', '-v') timeout-ms=60000]]]]
+                               [$rel-provenance-why [$string $s1@stdout] [$rel-version $t] [$out [$git '.' ('rev-parse', '--short', 'HEAD') [$git-ms]]] $t]]]]]]]]
+        [= $_u [?if [= $bwhy ''] [then null] [else [$git '.' ('tag', '-d', $t) [$git-ms]]]]]
         [?if [not [$ok $r]] [then [$fail [$concat 'ci/release-tag: ' [?if $fb [then 'git tag'] [else 'scripts/tag_release.cx']] ' — ' [$why $r]]]]
+          [else [?if [not [= $bwhy '']] [then [$fail [$concat 'ci/release-tag: ' $bwhy ' (the tag ' $t ' is deleted again)']]]
           [else [tagged tag=$t sha=[$out [$git '.' ('rev-parse', [$concat $t '^{commit}']) [$git-ms]]]
-                        before=$before bumped=[$string [not $fb]]]]]]]]]]
+                        before=$before bumped=[$string [not $fb]]
+                        built=[?if $fb [then 'make build-vcx-pgo at the tag, its cx version read back: the release headline at HEAD'] [else 'scripts/tag_release.cx']]]]]]]]]]]]
+
+# rel-provenance-why (the binary's 'cx version' text, version, HEAD's short sha, tag) -> '' when the headline is exactly
+# 'cx v<version>' and a 'commit <sha>' line names HEAD (#666, #979 / CO-4, tag_release.cx's own gate), else the reason.
+[?def rel-provenance-why scope=public pure [returns string] ($stamp $version $sha $t)
+  [?let [= $ls [$strings:split [$string $stamp] "\n"]]
+        [= $head [$str-trim [?if [= [$count $ls] 0] [then ''] [else [$first $ls]]]]]
+        [= $com [> [$count [?to-sequence [?for [in $l $ls] [where [$found [$re:compile [$concat 'commit[[:space:]]+' $sha '$']] [$str-trim $l]]] [yield 1]]]] 0]]
+    [?if [not [= $head [$concat 'cx v' $version]]]
+      [then [$concat "provenance stamp: the binary built at " $t " reports '" $head "', not 'cx v" $version "' (a -dev+ headline: the build did not see HEAD at an annotated " $t ' with a clean tree — CO-4)']]
+      [else [?if $com [then '']
+        [else [$concat 'provenance stamp: the binary built at ' $t ' names no clean commit ' $sha]]]]]]]
 
 # release-untag — the local tag deleted and, when this run bumped, the bump
 # commit reset to the head preflight measured. Nothing had left the machine.
@@ -624,6 +729,42 @@
   [$rel-sh ([$concat 'cd dist && { shasum -a 256 cx-"$0"-*.tar.gz "cx-conformance-$0.zip" "$@"; '
                      '( cd public && shasum -a 256 cx-*.tar.gz ); } > SHA256SUMS.txt'], $tag, [?splice $extra]) {} 60000]]
 
+# A PREBUILT LINUX SET (cx-private#2144 item 4). The linux container build (V,
+# cx with PGO, the four profiles, serially) is most of a cut, so it can run
+# before GO, at the same commit and a local tag, and the package act takes its
+# output: RELEASE_LINUX_PREBUILT=<dir> holds what release_linux.cx wrote —
+# public/cx-*linux*.tar.gz, cx-<tag>-linux-*.tar.gz and linux-set.txt ('tag',
+# 'commit', 'release' lines and one 'sha256 <hex>  <path>' line per tarball).
+# The set is taken only when its record names this tag, HEAD's full commit and
+# the release stamp, and every tarball's bytes match its sum; else the act
+# refuses and copies nothing.
+[?def rel-linux-set-why scope=public pure [returns string] ($record $t $head $actual)
+  [?let [= $ls [$nonblank-lines $record]]
+        [= $field [?fn ($k) [?let [= $hs [?to-sequence [?for [in $l $ls] [where [$strings:starts-with $l [$concat $k ' ']]] [yield [$str-trim [$strings:slice $l [+ [$strings:length $k] 1] [$strings:length $l]]]]]]]
+                              [?if [= [$count $hs] 0] [then ''] [else [$first $hs]]]]]]
+        [= $want [?to-sequence [?for [in $l $ls] [where [$strings:starts-with $l 'sha256 ']] [yield [$str-trim [$strings:slice $l 7 [$strings:length $l]]]]]]]
+        [= $bad [?to-sequence [?for [in $w $want] [where [not [$member $w $actual]]] [yield $w]]]]
+    [?if [= [$count $ls] 0] [then 'the set has no linux-set.txt record (release_linux.cx writes it beside the tarballs)']
+      [else [?if [not [= [$field 'tag'] $t]] [then [$concat 'the set was built for tag ' [$field 'tag'] ', not ' $t]]
+        [else [?if [not [= [$field 'commit'] $head]] [then [$concat 'the set was built at commit ' [$field 'commit'] ', not the tagged ' $head]]
+          [else [?if [not [= [$field 'release'] 'release']] [then [$concat 'the set is stamped ' [$field 'release'] ', not release']]
+            [else [?if [= [$count $want] 0] [then 'the set record lists no tarball']
+              [else [?if [> [$count $bad] 0] [then [$concat 'a tarball of the set does not match the sha256 its record names: ' [$strings:join $bad '; ']]]
+                [else '']]]]]]]]]]]]]]
+[?def rel-linux-prebuilt scope=public impure [returns element] ($dir $t)
+  [?let [= $record [?else [$io:read-file [$concat $dir '/linux-set.txt']] '']]
+        [= $files [?to-sequence [?for [in $l [$nonblank-lines $record]] [where [$strings:starts-with $l 'sha256 ']]
+                    [yield [$last-of-seq [$strings:split [$str-trim $l] ' ']]]]]]
+        [= $actual [$nonblank-lines [$string [?else [$process:run [$cat2 ('shasum', '-a', '256') [?if [= [$count $files] 0] [then ('/dev/null',)] [else $files]]] cwd=$dir timeout-ms=600000]
+                                                    [none stdout='']]@stdout]]]
+        [= $rv [$git '.' ('rev-parse', '-q', '--verify', [$concat $t '^{commit}']) [$git-ms]]]
+        [= $head1 [?if [$ok $rv] [then [$out $rv]] [else '']]]
+        [= $w [?if [= $head1 ''] [then [$concat 'the tag ' $t ' does not resolve here (the tag act makes it first)']] [else [$rel-linux-set-why $record $t $head1 $actual]]]]
+    [?if [not [= $w '']] [then [$fail [$concat 'ci/release-package: RELEASE_LINUX_PREBUILT=' $dir ': ' $w]]]
+      [else [?let [= $_m [$io:make-dirs 'dist/public']]
+                  [= $cp [?to-sequence [?for [in $f $files] [yield [$io:copy [$concat $dir '/' $f] [$concat 'dist/' $f]]]]]]
+              [linux-prebuilt exit-code='0' dir=$dir tag=$t commit=$head1 files=[$string [$count $files]]]]]]]]
+
 [?def release-package scope=public impure [effects [read] [write] [subprocess] [env]] [compensates release-unpackage]
   [returns element] ($tag='' $from-bump='' $mode='' $publish='' $linux='' $tagged='')
   [?let [= $t [$str-trim [$string $tag]]] [= $p [$platforms]]
@@ -639,31 +780,34 @@
         [= $env {R22_EXPECT_HEADLINE: [$concat 'cx v' [$rel-version $t]]}]
         [= $_c [?if [$io:exists [$concat 'dist/' $tg]] [then [$io:remove-tree [$concat 'dist/' $tg]]] [else null]]]
         [= $_m [$io:make-dirs [$concat 'dist/' $tg]]]
-        [= $steps ([step what='collect' r=[$r22 'r22_collect_platform_files' ([$concat 'dist/' $tg]) $env]],
-                   [step what='tar' r=[$process:run ('tar', 'czf', [$concat 'cx-' $t '-' $tg '.tar.gz'], [$concat $tg '/']) cwd='dist' timeout-ms=600000]],
-                   [step what='conformance bundle' r=[$process:run ('zip', '-qr', [$concat 'dist/cx-conformance-' $t '.zip'], 'conformance', 'deps.cxd', '-x', '*.bak') timeout-ms=600000]])]
+        [= $steps ([step what='collect' [r [$r22 'r22_collect_platform_files' ([$concat 'dist/' $tg]) $env]]],
+                   [step what='tar' [r [$process:run ('tar', 'czf', [$concat 'cx-' $t '-' $tg '.tar.gz'], [$concat $tg '/']) cwd='dist' timeout-ms=600000]]],
+                   [step what='conformance bundle' [r [$process:run ('zip', '-qr', [$concat 'dist/cx-conformance-' $t '.zip'], 'conformance', 'deps.cxd', '-x', '*.bak') timeout-ms=600000]]])]
         [= $bad0 [?to-sequence [?for [in $s $steps] [where [not [$ok $s/r]]] [yield [$concat [$string $s@what] ' — ' [$why $s/r]]]]]]
         [?if [> [$count $bad0] 0] [then [$fail [$concat 'ci/release-package: ' [$strings:join $bad0 '; ']]]]
           [else [?let
             [= $_pub [?if [$io:exists 'dist/public'] [then [$io:remove-tree 'dist/public']] [else null]]]
             [= $_pm [$io:make-dirs 'dist/public']]
             [= $cxdir [$out [$r22 'r22_vcx_target' () $env]]]
-            [= $more ([step what='flat public tarball' r=[$r22 'r22_tar_platform' ([$concat 'dist/' $tg], [$concat [$env:cwd] '/dist/public'], $pp) $env]],
-                      [step what='make build-profiles' r=[$process:run ('devbox', 'run', '--', 'make', '-o', 'build-vcx', 'build-profiles') timeout-ms=[$make-ms]]],
-                      [step what='the profile tarballs' r=[$r22 'r22_stage_profiles' ('dist/public', $pp) $env]],
-                      [step what='SHA256SUMS' r=[$write-sums $t ()]],
+            [= $more ([step what='flat public tarball' [r [$r22 'r22_tar_platform' ([$concat 'dist/' $tg], [$concat [$env:cwd] '/dist/public'], $pp) $env]]],
+                      [step what='make build-profiles' [r [$process:run ('devbox', 'run', '--', 'make', '-o', 'build-vcx', 'build-profiles') timeout-ms=[$make-ms]]]],
+                      [step what='the profile tarballs' [r [$r22 'r22_stage_profiles' ('dist/public', $pp) $env]]],
+                      [step what='SHA256SUMS' [r [$write-sums $t ()]]],
                       [step what='the asset-links gate (#1670)'
-                            r=[$process:run ('devbox', 'run', '--', [$concat $cxdir '/cx'], '--allow-all', 'scripts/release_asset_links_gate.cx', '--dir', 'dist/public')
-                                            timeout-ms=[$net-ms]]],
+                            [r [$process:run ('devbox', 'run', '--', [$concat $cxdir '/cx'], '--allow-all', 'scripts/release_asset_links_gate.cx', '--dir', 'dist/public')
+                                            timeout-ms=[$net-ms]]]],
                       [step what='make build-extraction-probe (the R2.2 loading probe, RLOAD-1)'
-                            r=[$process:run ('devbox', 'run', '--', 'make', 'build-extraction-probe') timeout-ms=[$make-ms]]],
-                      [step what='R2.2, the per-profile install gate' r=[$r22 'r22_profile_gate' ('dist/public', $pp) $env]],
+                            [r [$process:run ('devbox', 'run', '--', 'make', 'build-extraction-probe') timeout-ms=[$make-ms]]]],
+                      [step what='R2.2, the per-profile install gate' [r [$r22 'r22_profile_gate' ('dist/public', $pp) $env]]],
                       [step what='the linux build'
-                            r=[?if $lin [then [$process:run [$cat2 ('deps/cx-core-code/vcx/target/cx', '--allow-all', 'scripts/release_linux.cx')
+                            [r [?if [and $lin [not [= [$env:var-or-default 'RELEASE_LINUX_PREBUILT' ''] '']]]
+                                 [then [?let [= $p [$rel-linux-prebuilt [$env:var-or-default 'RELEASE_LINUX_PREBUILT' ''] $t]]
+                                         [?if [= [$string $p@exit-code] '0'] [then $p] [else [refused exit-code='1' stderr=[$string $p@message]]]]]]
+                               [else [?if $lin [then [$process:run [$cat2 ('deps/cx-core-code/vcx/target/cx', '--allow-all', 'scripts/release_linux.cx')
                                                                    [$cat2 [?if [= [$env:var-or-default 'RELEASE_LINUX_AMD64' ''] ''] [then ()] [else ('--amd64')]] ($t)]]
                                                             env=$env timeout-ms=28800000]]
-                                 [else [skipped exit-code='0']]]],
-                      [step what='SHA256SUMS over every platform' r=[$write-sums $t ()]])]
+                                 [else [skipped exit-code='0']]]]]]],
+                      [step what='SHA256SUMS over every platform' [r [$write-sums $t ()]]])]
             [= $bad [?to-sequence [?for [in $s $more] [where [not [$ok $s/r]]] [yield [$concat [$string $s@what] ' — ' [$why $s/r]]]]]]
             [?if [> [$count $bad] 0] [then [$fail [$concat 'ci/release-package: ' [$strings:join $bad '; ']]]]
               [else [packaged tag=$t target=$tg public=$pp linux=[$string $lin]
@@ -715,6 +859,28 @@
         [?if [$ok $r] [then [pushed to='origin' refs=[$strings:join $refs ' ']]]
           [else [$fail [$concat 'ci/release-push: ' [$why $r]]]]]]]]]]
 
+# ── ci/release-public-snapshot — phase 3b: the source, public (#2131) ───────
+# scripts/public_snapshot.cx --rev=<the tag> (cx-private#2131; merge-main has
+# moved HEAD to main by now, so the tag names the release commit): its tree less
+# the paths registry/repos.cxd allots to cx-private, each pinned repository
+# carried under deps/ with deps/SNAPSHOT.cxd, box names and home paths
+# rewritten and the secret scan gated (both by the rows of
+# scripts/public_snapshot.cxd), then main fast-forwarded and the tag pushed to
+# the public cx-home/cx (never forced) and read back signed out. No flag skips
+# it (--publish=no does not), and gh-release needs it: no release is announced
+# whose source the public repository does not carry. After the pivot, so a red
+# one lands the run :incomplete: re-run the script at the tag, then the rest.
+[?def release-public-snapshot scope=public impure [effects [read] [write] [subprocess] [env]] [returns element]
+  ($tag='' $from-bump='' $mode='' $publish='' $linux='')
+  [?let [= $t [$str-trim [$string $tag]]]
+    [?if [$dry $mode] [then [would-snapshot to='cx-home/cx' tag=$t how='scripts/public_snapshot.cx --mode=real']]
+      [else [?let [= $_l [$log-line [$concat 'public snapshot of ' $t ' to cx-home/cx']]]
+                  [= $out [$concat [$string [$io:temp-dir 'cx-public-snapshot-']] '/snapshot']]
+                  [= $r [$process:run ([$env:executable-path], '--allow-all', 'scripts/public_snapshot.cx', '--src=.',
+                                       [$concat '--out=' $out], [$concat '--tag=' $t], [$concat '--rev=' $t], '--mode=real') timeout-ms=[$make-ms]]]
+        [?if [$ok $r] [then [snapshot status='published' to='cx-home/cx' tag=$t said=[$tail-of $r@stdout 1]]]
+          [else [$fail [$concat 'ci/release-public-snapshot: ' [$why $r]]]]]]]]]]
+
 # ── ci/release-gh — phase 4: the ONE GitHub release (RS-11) ──────────────────
 [?def release-gh scope=public impure [effects [read] [write] [subprocess]] [returns element]
   ($tag='' $from-bump='' $mode='' $publish='' $linux='' $preflight='')
@@ -735,6 +901,38 @@
         [?if [not [and [$ok $a] [$ok $b] [$ok $c]]]
           [then [$fail [$concat 'ci/release-gh: ' [$why [?if [not [$ok $a]] [then $a] [else [?if [not [$ok $b]] [then $b] [else $c]]]]]]]]
           [else [released tag=$t assets=[$string [+ [$count $versioned] [$count $flat]]] existed=[$string $exists]]]]]]]]]
+
+# ── ci/release-public-gh — phase 4b: the PUBLIC release (cx-private#2144) ──────
+# scripts/publish_packages.cx downloads the flat tarballs and SHA256SUMS.txt
+# from the release of the PUBLIC cx-home/cx (the URLs the formula names), and
+# gh-release makes the release on origin only — so the cut made this one by
+# hand. Here: every dist/public/cx-*.tar.gz and dist/SHA256SUMS.txt on the
+# public release of the tag, created --latest with the release notes, or (a
+# re-run) uploaded with --clobber; then the assets are read back and each
+# must be named. Not skipped by --publish=no: like gh-release and the public
+# snapshot it is the release itself. After the pivot: a red one lands the run
+# :incomplete, and packages waits.
+[?const PUBLIC-RELEASE-REPO 'cx-home/cx']
+[?def release-public-gh scope=public impure [effects [read] [write] [subprocess]] [returns element]
+  ($tag='' $from-bump='' $mode='' $publish='' $linux='' $preflight='')
+  [?let [= $t [$str-trim [$string $tag]]] [= $notes [$string $preflight@notes]] [= $repo PUBLIC-RELEASE-REPO]
+        [= $flat [$sort [?to-sequence [?for [in $f [?else [$io:list-dir 'dist/public'] ()]] [where [$re:matches [$re:compile '^cx-.*\.tar\.gz$'] [$string $f]]]
+                          [yield [$concat 'dist/public/' [$string $f]]]]]]]
+        [= $assets [$cat2 $flat ('dist/SHA256SUMS.txt')]]
+    [?if [$dry $mode] [then [would-release-public tag=$t repo=$repo what=[$concat 'the flat tarballs + SHA256SUMS.txt on the ' $repo ' release ' $t ' (created --latest, or uploaded --clobber), read back']]]
+      [else [?if [or [= [$count $flat] 0] [not [$io:is-file 'dist/SHA256SUMS.txt']]]
+        [then [$fail [$concat 'ci/release-public-gh: no dist/public/cx-*.tar.gz or no dist/SHA256SUMS.txt — the package act makes them']]]
+        [else [?let
+          [= $exists [$ok [$process:run ('gh', 'release', 'view', $t, '--repo', $repo) timeout-ms=[$net-ms]]]]
+          [= $a [?if $exists
+                  [then [$process:run [$cat2 ('gh', 'release', 'upload', $t, '--repo', $repo) [$cat2 $assets ('--clobber')]] timeout-ms=[$make-ms]]]
+                  [else [$process:run [$cat2 ('gh', 'release', 'create', $t, '--repo', $repo, '--title', [$concat 'CX ' $t], '--notes-file', $notes, '--latest') $assets]
+                                      timeout-ms=[$make-ms]]]]]
+          [= $back [?if [$ok $a] [then [$nonblank-lines [$string [$process:run ('gh', 'release', 'view', $t, '--repo', $repo, '--json', 'assets', '-q', '.assets[].name') timeout-ms=[$net-ms]]@stdout]]] [else ()]]]
+          [= $miss [?to-sequence [?for [in $x $assets] [= $b [$last-of-seq [$strings:split $x '/']]] [where [not [$member $b $back]]] [yield $b]]]]
+          [?if [not [$ok $a]] [then [$fail [$concat 'ci/release-public-gh: gh release ' [?if $exists [then 'upload'] [else 'create']] ' --repo ' $repo ' — ' [$why $a]]]]
+            [else [?if [> [$count $miss] 0] [then [$fail [$concat 'ci/release-public-gh: the ' $repo ' release ' $t ' does not list ' [$strings:join $miss ', '] ' after the upload']]]
+              [else [public-released tag=$t repo=$repo assets=[$string [$count $assets]] existed=[$string $exists]]]]]]]]]]]]]
 
 # ── ci/release-packages — phase 5b: PyPI + Homebrew (cx-private#1947) ───────
 # scripts/publish_packages.cx over the release just made: it downloads the

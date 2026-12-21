@@ -1,0 +1,60 @@
+[; reference/connectors/bulk-export/bulk-export.feature.cxd ⊢ feature.cxs — THE
+   ASYNC BULK EXPORT example's declaration (composition.md §3.3; connector.md
+   §12.3, inventory row 23; RULED: COMP-1, WF-18, 728-CK-1, CK-6, 1430-f).
+
+   A fictional CRM's export job, served by crm-rest's in-tree mock
+   (`../crm-rest/mock/crm.cx`, the /v3/exports routes). No vendor is named and
+   none is reached (1085-e, I-9).
+
+   THREE VERBS AND NO ORDERING. `submit-export` accepts a job and answers its
+   id; `export-status` reads the job's state; `download-export` walks the
+   finished file, page by page, under §8's bounds. Nothing here says that
+   status follows submit or that download waits for `ready` — that ordering is
+   the CONSUMER's (§12.3, CK-6): `scenario/export.flow.cx` supplies it with an
+   `until` step, which `scenario/run.sh` runs over the socket (a consumer
+   without flow would supply it from a script or a surface). Each
+   verb stands alone without either.
+
+   `submit-export` declares `consequence=irreversible` and `idempotent=false`
+   because the vendor documents neither a way to withdraw a job nor an
+   idempotency key (§5.4, CK-4b): a second submission is a second job. That is
+   why the flow makes it the run's pivot rather than a compensable step.
+
+   THE SHAPE IS HERE, THE BINDING IS IN THE DEPLOYMENT (I-2): no base URL, no
+   credential, no budget. `max-pages=10` on the download is the ceiling a
+   deployment may lower and never raise (§4.6, §8). ]
+[feature name=bulk-export version="1"
+ [summary 'A fictional CRM export job over REST: submit, poll, download.']
+
+ [nouns
+  [noun name=export-job
+   [summary 'One export job the CRM accepted.']
+   [field name=id type=text]
+   [field name=state type=text]]
+  [noun name=export-row
+   [summary 'One contact row of a finished export file.']
+   [field name=id type=text]
+   [field name=email type=text]]]
+
+ [verbs
+  [; The vendor documents no idempotency key and no way to withdraw a job, so
+     a submission is an irreversible act that is not safe to repeat (§5.4). ]
+  [verb name=submit-export effect=act scope=shared consequence=irreversible
+        via=crm-exports idempotent=false path='/v3/exports'
+   [summary 'Submit one export job. The CRM answers its id at once and builds the file later; a second submission is a second job.']
+   [intent [do :submit-export [kind]]]
+   [writes export-job]]
+  [verb name=export-status effect=observe via=crm-exports path='/v3/exports/status'
+   [summary 'Read the state of one export job: queued, running or ready.']
+   [intent [do :export-status [job]]]
+   [reads export-job]]
+  [verb name=download-export effect=observe via=crm-exports path='/v3/exports/file'
+   [summary 'Download the rows of one finished export job, walked page by page.']
+   [intent [do :download-export [job]]]
+   [reads export-row]
+   [paginate style=page max-pages=10 param=page start=1 size-param=per-page size=2]]]
+
+ [; ONE gateway: the export routes carry the CRM's bound bearer. ]
+ [source
+  [gateway name=crm-exports kind=http priority=1 auth=bearer rung=snapshot-diff
+    doc='the CRM export channel']]]

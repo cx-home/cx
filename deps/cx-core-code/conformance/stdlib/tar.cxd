@@ -1,0 +1,337 @@
+[test-suite name=tar ring=1
+  [doc [#
+conformance/stdlib/tar.cxd — cx-stdlib/tar (spec/03-approved/stdlib/tar.md §7).
+
+   Auto-run by vcx/tests/code_eval_fixtures_test.v :: test_stdlib_module_fixtures.
+
+   Raw bytes render non-deterministically, so results are projected through
+   cx-stdlib/bytes (length / equals / to-string-utf8) or asserted as counts
+   and fields — the zip corpus convention.
+
+   The UNSUPPORTED side of the §5 refusal rule (device entries, sparse,
+   global pax) needs a header with a VALID checksum, which byte surgery in
+   this lane cannot produce; those live in the V unit lane where the
+   header writer is reachable. The MALFORMED side is expressible here,
+   because breaking a checksum is exactly what byte surgery does.
+#]]
+
+ [case id=tar-001-roundtrip-count level=core
+  [tags tar pack unpack roundtrip]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[$count [$tar:unpack [$tar:pack ({name: 'docs/a.txt', data: 'alpha'},
+                                 {name: 'docs/b.txt', data: 'beta'})]]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=tar-002-roundtrip-payload level=core
+  [tags tar pack unpack payload]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$tar:extract [$tar:pack ({name: 'a.txt', data: 'hello tar'})] "a.txt"]]
+#]]
+  [out-text [#
+'hello tar'
+#]]
+ ]
+
+ [case id=tar-003-pack-deterministic level=core
+  [tags tar pack determinism]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[?lib 'cx-stdlib/bytes']
+[$bytes:equals
+  [$tar:pack ({name: 'x/one.txt', data: 'payload'}, {name: 'x/two.txt', data: 'second'})]
+  [$tar:pack ({name: 'x/one.txt', data: 'payload'}, {name: 'x/two.txt', data: 'second'})]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=tar-004-empty-archive-is-two-zero-blocks level=core
+  [tags tar pack empty]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4: end-of-archive is exactly two 512-byte zero blocks, with no padding
+# to a 10240-byte record boundary. GNU tar pads by default; the format
+# does not require it and every reader accepts its absence.
+[?lib 'cx-stdlib/tar']
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$tar:pack ()]]
+#]]
+  [out-text [#
+1024
+#]]
+ ]
+
+ [case id=tar-005-empty-archive-roundtrip level=core
+  [tags tar unpack empty]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[$count [$tar:unpack [$tar:pack ()]]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=tar-006-mode-word-roundtrip level=core
+  [tags tar pack unpack mode]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# 33261 = 0o100755 — the full mode WORD, file-type bits included, stored
+# verbatim. Carried over from zip's Z-8.2 ruling unchanged.
+[?lib 'cx-stdlib/tar']
+[?let [= $a [$tar:pack ({name: 'bin/run', data: 'x', mode: 33261})]]
+  [$nth [$tar:unpack $a] 1]/mode]
+#]]
+  [out-text [#
+33261
+#]]
+ ]
+
+ [case id=tar-007-mode-absent-stays-absent level=core
+  [tags tar pack unpack mode absence]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[?let [= $a [$tar:pack ({name: 'a.txt', data: 'x'})]]
+  [$present [$nth [$tar:unpack $a] 1]/mode]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=tar-008-directory-type-roundtrip level=core
+  [tags tar pack unpack type directory]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# tar has a typeflag, so the entry model says :directory outright rather
+# than encoding it in a trailing slash the way the zip container forces.
+[?lib 'cx-stdlib/tar']
+[?let [= $a [$tar:pack ({name: 'docs', type: :directory, mode: 493})]]
+  [$nth [$tar:unpack $a] 1]/type]
+#]]
+  [out-text [#
+directory
+#]]
+ ]
+
+ [case id=tar-009-symlink-roundtrip level=core
+  [tags tar pack unpack type symlink]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[?let [= $a [$tar:pack ({name: 'link', type: :symlink, 'link-target': 'docs/a.txt'})]]
+      [= $e [$nth [$tar:unpack $a] 1]]
+  ($e/type, $e/link-target)]
+#]]
+  [out-text [#
+(symlink, 'docs/a.txt')
+#]]
+ ]
+
+ [case id=tar-010-link-without-target-refused level=core
+  [tags tar pack type symlink error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[$tar:pack ({name: 'link', type: :symlink})]
+#]]
+  [out-err [#
+cx-err:CXER5503
+#]]
+ ]
+
+ [case id=tar-011-link-target-on-a-file-refused level=core
+  [tags tar pack type error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A link-target on a :file is meaningless, and accepting it silently would
+# leave the caller believing something was recorded.
+[?lib 'cx-stdlib/tar']
+[$tar:pack ({name: 'a.txt', data: 'x', 'link-target': 'elsewhere'})]
+#]]
+  [out-err [#
+cx-err:CXER5503
+#]]
+ ]
+
+ [case id=tar-012-long-name-forces-pax-and-roundtrips level=core
+  [tags tar pack unpack pax long-name]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4 (T-3): ustar when it fits, pax ONLY when it cannot. A 130-character
+# single component cannot use the ustar prefix/name split.
+[?lib 'cx-stdlib/tar']
+[?let [= $n "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.txt"]
+      [= $a [$tar:pack ({name: $n, data: 'pax payload'})]]
+  [= [$nth [$tar:unpack $a] 1]/name $n]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=tar-013-pax-output-is-deterministic level=core
+  [tags tar pack pax determinism]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The pax records are emitted in a FIXED order with fixed content, and the
+# extended header's own name is fixed rather than pid-derived — which is
+# what keeps §4 determinism true in the pax case.
+[?lib 'cx-stdlib/tar']
+[?lib 'cx-stdlib/bytes']
+[?let [= $n "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.txt"]
+  [$bytes:equals [$tar:pack ({name: $n, data: 'p'})] [$tar:pack ({name: $n, data: 'p'})]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=tar-014-entries-lists-without-materializing level=core
+  [tags tar entries metadata]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[?let [= $a [$tar:pack ({name: 'a.txt', data: 'hello'})]]
+      [= $e [$nth [$tar:entries $a] 1]]
+  ($e/name, $e/size, $e/type)]
+#]]
+  [out-text [#
+('a.txt', 5, file)
+#]]
+ ]
+
+ [case id=tar-015-extract-absent-name level=core
+  [tags tar extract error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[$tar:extract [$tar:pack ({name: 'a.txt', data: 'x'})] "nope.txt"]
+#]]
+  [out-err [#
+cx-err:CXER5502
+#]]
+ ]
+
+ [case id=tar-016-name-hygiene-absolute level=core
+  [tags tar pack hygiene error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[$tar:pack ({name: '/etc/passwd', data: 'x'})]
+#]]
+  [out-err [#
+cx-err:CXER5503
+#]]
+ ]
+
+ [case id=tar-017-name-hygiene-dotdot level=core
+  [tags tar pack hygiene error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[$tar:pack ({name: 'a/../../b', data: 'x'})]
+#]]
+  [out-err [#
+cx-err:CXER5503
+#]]
+ ]
+
+ [case id=tar-018-duplicate-name-refused level=core
+  [tags tar pack hygiene error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[$tar:pack ({name: 'a.txt', data: 'one'}, {name: 'a.txt', data: 'two'})]
+#]]
+  [out-err [#
+cx-err:CXER5503
+#]]
+ ]
+
+ [case id=tar-019-corrupt-header-is-malformed level=core
+  [tags tar unpack checksum malformed error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The MALFORMED side of the §5 rule: a header whose checksum does not
+# verify is a BROKEN file, not a feature this codec declines. The name
+# field starts at offset 0, so flipping a byte there breaks the sum.
+[?lib 'cx-stdlib/tar']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [$tar:pack ({name: 'a.txt', data: 'x'})]]
+      [= $len [$bytes:length $a]]
+      [= $mut [$bytes:concat ([$bytes:from-hex 'ff'], [$bytes:slice $a 1 $len])]]
+  [$tar:unpack $mut]]
+#]]
+  [out-err [#
+cx-err:CXER5500
+#]]
+ ]
+
+ [case id=tar-020-truncated-payload-is-malformed level=core
+  [tags tar unpack truncation malformed error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A payload that runs past the end of the archive is broken input.
+[?lib 'cx-stdlib/tar']
+[?lib 'cx-stdlib/bytes']
+[?let [= $big [$bytes:repeat [$bytes:from-string-utf8 "x"] 600]]
+  [$tar:unpack [$bytes:head [$tar:pack ({name: 'a.txt', data: $big})] 700]]]
+#]]
+  [out-err [#
+cx-err:CXER5500
+#]]
+ ]
+
+ [case id=tar-021-targz-composes-with-bytes-gzip level=core
+  [tags tar bytes gzip composition]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §1 (T-2): there are no tar.gz verbs. This is what tar.gz IS.
+[?lib 'cx-stdlib/tar']
+[?lib 'cx-stdlib/bytes']
+[?let [= $gz [$bytes:gzip-compress [$tar:pack ({name: 'a.txt', data: 'alpha'})]]]
+  [$bytes:to-string-utf8 [$tar:extract [$bytes:gzip-decompress $gz] "a.txt"]]]
+#]]
+  [out-text [#
+alpha
+#]]
+ ]
+
+ # ── SPECINV-1 ──
+ [case id=tar-022-stored-names-are-reported-as-is level=core
+  [tags tar entries unpack traversal untrusted names specinv]
+  [; §2: pack refuses a .. name (tar-017), but an archive from elsewhere can
+     carry one. The codec is pure and reports the stored name as-is; the
+     io-layer consumer is the one that must treat it as untrusted. The
+     archive is a packed one with its name bytes rewritten so the ustar
+     header checksum is unchanged: aa to .. and 00 to cc sum to the same. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/tar']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $t [$tar:pack ({name: 'docs/aa/00.txt', data: 'x'})]]
+      [= $t2 [$bytes:from-hex [$strings:replace [$bytes:to-hex $t]
+                [$bytes:to-hex [$bytes:from-string-utf8 'docs/aa/00.txt']]
+                [$bytes:to-hex [$bytes:from-string-utf8 'docs/../cc.txt']]]]]
+  ([?for [in $e [$tar:entries $t2]] [yield $e.name]], [?for [in $e [$tar:unpack $t2]] [yield $e.name]])]
+#]]
+  [out-text [#
+('docs/../cc.txt', 'docs/../cc.txt')
+#]]
+ ]
+]

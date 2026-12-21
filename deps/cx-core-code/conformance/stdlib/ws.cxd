@@ -1,0 +1,1144 @@
+[test-suite name=ws ring=1
+  [doc [#
+Conformance fixtures for cx-stdlib/ws — the Ring 1 PURE WebSocket frame codec
+(spec/03-approved/stdlib/ws.md; issue #1086, RULED: INT-17, INT-19).
+
+EVERY CASE IN THIS FILE IS gate=enforced. The corpus was written BEFORE the
+implementation on purpose — the audit #1422, connector #1430, sync #1434,
+graphql #1429 and soap #1456 precedent (RULED: S-2) — and its red list WAS the
+implementation worklist; stdlib/ws.cx and vcx/code/stdlib_ws.v land with this
+flip (#1086/#1461), and the module row in conformance/gates.cxd is enforced
+with them. No expectation was re-derived from the implementation.
+
+WHAT THIS MODULE IS. A frame codec: octets and values in, octets and values
+out. It encodes one RFC 6455 frame, decodes one back with the octet count it
+consumed, decodes a buffer into the frames it carries and the remainder it does
+not, applies the masking transform, splits a message into fragments at a bound
+and assembles a fragment sequence back into a message, builds and reads the
+three control frames, reads a close frame into its code and reason, answers a
+text message's payload as a string only when it is valid UTF-8, and derives the
+handshake's Sec-WebSocket-Accept from the client's key. It is PURE and Ring 1 —
+no socket, no clock, no capability, no handle.
+
+IT IS NOT THE HANDSHAKE AND IT IS NOT A CONNECTION. The upgrade EXCHANGE — the
+client's GET with its four headers, the server's 101, the subprotocol
+negotiation, the redirect refusal — is cx-platform/http §3.7's, over the net
+TCP/TLS surface http already dials and binds. What lives here is the one value
+that exchange computes and nothing else about it: accept, over crypto's SHA-1
+and bytes' base64, never a second digest. The self-describing, self-delimiting
+frame separated from its carriers is the precedent cx-platform-xsp:spec/03-approved/xap/xsp.md
+§2 set for this tree, and this file is that shape for RFC 6455's frame.
+
+HERMETIC. No case carries a grant=, a port, a store URL or --manual-clock, and
+none reaches cx-platform/net or cx-platform/http: every decision this module
+makes is a function of its arguments. A ring=1 case is graded at EVERY profile,
+the embed profile included, which is the second reason no case here touches a
+transport.
+
+THE BAND, and why the attack family is FIRST. This is a codec for a framing
+protocol whose hostile surface is the frame header itself, so the attack corpus
+was written first and is placed first: ws-001 … 015 are the fifteen attack
+classes of the spec's §5.1. Then ws-020 … 029 the framing and the three length
+forms, ws-030 … 034 the masking transform, ws-040 … 046 fragmentation and
+assembly, ws-050 … 056 the three control frames and the close codes,
+ws-060 … 063 the UTF-8 rule a TEXT message carries and a BINARY one does not,
+ws-070 … 072 the accept derivation, and ws-080 … 082 the bounds at their edges.
+(conformance/stdlib/soap.cxd puts its attack family first for the same reason
+and states the convention the same way.)
+
+THE IN-TREE FIXTURE, stated once and never restated. Every expectation below is
+derived from it, and every octet string is REAL — the frames are RFC 6455 §5.7's
+own worked examples, so a reader checks this file against the standard rather
+than against its author:
+
+  A single-frame unmasked text message "Hello"
+      81 05 48 65 6c 6c 6f                                810548656c6c6f
+  The same message masked with the key 37 fa 21 3d
+      81 85 37 fa 21 3d 7f 9f 4d 51 58          818537fa213d7f9f4d5158
+  The same message fragmented as "Hel" then "lo"
+      01 03 48 65 6c                                          010348656c
+      80 02 6c 6f                                               80026c6f
+  An unmasked Ping carrying "Hello"
+      89 05 48 65 6c 6c 6f                                890548656c6c6f
+  A masked Pong carrying "Hello"
+      8a 85 37 fa 21 3d 7f 9f 4d 51 58          8a8537fa213d7f9f4d5158
+  A Close carrying 1000 and no reason
+      88 02 03 e8                                               880203e8
+
+  THE MASK is XOR with the four-octet key repeating, and it is its own
+  inverse — 48^37=7f, 65^fa=9f, 6c^21=4d, 6c^3d=51, 6f^37=58, which is the
+  §5.7 masked frame above octet for octet.
+
+  THE HANDSHAKE VALUE is RFC 6455 §1.3's worked example, byte for byte:
+      key       dGhlIHNhbXBsZSBub25jZQ==
+      accept    s3pPLMBiTxaQ9kYGzzhZRbK+xOo=
+
+THE CX SURFACE. One frame is one element, and decode produces exactly what
+encode consumes plus a `consumed` attribute — the symmetry invariant this file
+grades in both directions:
+
+  [frame fin=true rsv=0 opcode=:text masked=false [payload 'Hello']]
+
+`opcode=` is a closed set of six atoms — :continuation :text :binary :close
+:ping :pong — and an unassigned wire opcode is a refusal, never a seventh atom.
+`masked=` says whether the WIRE frame carried a mask; the [payload] child is
+always the UNMASKED octets, because a caller that had to unmask is a caller
+that can forget to.
+#]]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE FIFTEEN ATTACK CLASSES (§5.1) — first in the file because they were
+    written first. A framing protocol's hostile surface is its header: two
+    length fields, a reserved-bit field, an opcode field and a mask bit,
+    each of which decides how many octets the reader will take next.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ws-001-a-payload-over-the-frame-bound-refuses level=core gate=enforced ring=1
+  [tags ws attack bound length payload CXER6903 pure 1086 int-19]
+  [; §5.1 class 1. A frame header may DECLARE a payload of 2^63-1 octets;
+     a reader that believed it would allocate before it counted. The bound
+     is checked against the DECLARED length and before the buffer is read,
+     which is the only order that makes the bound worth having.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:decode [$bytes:from-hex "827f0000000010000000"] {max-payload-bytes: 1048576}]
+#]]
+  [out-err [#
+cx-err:CXER6903
+#]]
+ ]
+
+ [case id=ws-002-an-unmasked-client-frame-refuses level=core gate=enforced ring=1
+  [tags ws attack mask role client CXER6904 pure 1086 int-19]
+  [; §5.1 class 2, first half. RFC 6455 §5.1 makes masking a CLIENT
+     obligation, and the reason is not confidentiality — an unmasked client
+     frame is what lets a hostile page steer an intermediary's cache. The
+     rule is about the SENDER, so `from=` names who sent the frame and the
+     refusal is the same code in both directions.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:decode [$bytes:from-hex "810548656c6c6f"] {from: :client}]
+#]]
+  [out-err [#
+cx-err:CXER6904
+#]]
+ ]
+
+ [case id=ws-003-a-masked-server-frame-refuses level=core gate=enforced ring=1
+  [tags ws attack mask role server CXER6904 pure 1086 int-19]
+  [; §5.1 class 2, second half, and it is a refusal rather than a shrug: a
+     server that masks is a server whose framing nobody has read, and
+     tolerating it is how the client half of an estate ends up with two
+     readers.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:decode [$bytes:from-hex "818537fa213d7f9f4d5158"] {from: :server}]
+#]]
+  [out-err [#
+cx-err:CXER6904
+#]]
+ ]
+
+ [case id=ws-004-a-reserved-bit-with-no-extension-refuses level=core gate=enforced ring=1
+  [tags ws attack reserved rsv extension CXER6909 pure 1086 int-19]
+  [; §5.1 class 3, and the xsp.md §2 posture applied to this frame: a
+     decoder that TOLERATED an unknown bit would make the extension
+     negotiation it belongs to unenforceable. RSV1 set with no negotiated
+     extension is refused, not ignored.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:decode [$bytes:from-hex "c10548656c6c6f"]]
+#]]
+  [out-err [#
+cx-err:CXER6909
+#]]
+ ]
+
+ [case id=ws-005-an-unassigned-opcode-refuses level=core gate=enforced ring=1
+  [tags ws attack opcode unassigned CXER6901 pure 1086 int-19]
+  [; §5.1 class 4. RFC 6455 assigns six opcodes and reserves the rest; 0x3
+     is one of the reserved DATA opcodes. A codec that guessed whether a
+     reserved opcode was data or control would be guessing how many octets
+     follow, which is the whole of the framing.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:decode [$bytes:from-hex "8300"]]
+#]]
+  [out-err [#
+cx-err:CXER6901
+#]]
+ ]
+
+ [case id=ws-006-invalid-utf8-in-a-text-frame-refuses level=core gate=enforced ring=1
+  [tags ws attack utf8 text validity CXER6907 pure 1086 int-19]
+  [; §5.1 class 5. A TEXT frame's payload is UTF-8 by the standard, and an
+     octet that begins no sequence is refused at the point the text is
+     asked for rather than carried onwards as a string nobody can render.
+     A BINARY frame with the same octet is admitted (ws-029).
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:text-of [$ws:decode [$bytes:from-hex "8101ff"]]]
+#]]
+  [out-err [#
+cx-err:CXER6907
+#]]
+ ]
+
+ [case id=ws-007-a-fragmented-control-frame-refuses level=core gate=enforced ring=1
+  [tags ws attack control fragment fin CXER6905 pure 1086 int-19]
+  [; §5.1 class 6. RFC 6455 §5.5: a control frame is never fragmented,
+     because a liveness frame that arrives in pieces is a liveness frame
+     that can be withheld halfway. FIN clear on a Ping is refused.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:decode [$bytes:from-hex "090548656c6c6f"]]
+#]]
+  [out-err [#
+cx-err:CXER6905
+#]]
+ ]
+
+ [case id=ws-008-a-control-payload-over-125-octets-refuses level=core gate=enforced ring=1
+  [tags ws attack control bound close payload CXER6905 pure 1086 int-19]
+  [; §5.1 class 7. A control frame's payload is at most 125 octets, which
+     is why it needs no extended length field at all. A close frame that
+     declared 126 has already asked the reader to take a length field the
+     control form does not carry.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[$ws:encode [frame fin=true opcode=:close [payload [$strings:repeat "x" 200]]]]
+#]]
+  [out-err [#
+cx-err:CXER6905
+#]]
+ ]
+
+ [case id=ws-009-a-close-body-of-one-octet-refuses level=core gate=enforced ring=1
+  [tags ws attack close body length CXER6908 pure 1086 int-19]
+  [; §5.1 class 8. A close body is either empty or at least two octets: the
+     code is a 16-bit integer. One octet is a truncation, and reading it as
+     half a code is how one peer closes with a status the other invented.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:close-of [$ws:decode [$bytes:from-hex "880103"]]]
+#]]
+  [out-err [#
+cx-err:CXER6908
+#]]
+ ]
+
+ [case id=ws-010-a-close-code-outside-the-admitted-set-refuses level=core gate=enforced ring=1
+  [tags ws attack close code reserved CXER6908 pure 1086 int-19]
+  [; §5.1 class 9. 1005 is the code an API reports when NO code arrived; it
+     is not a code a peer may put on the wire, and a codec that admitted it
+     would make "the peer said nothing" and "the peer said 1005"
+     indistinguishable to everything above.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:close-of [$ws:decode [$bytes:from-hex "880203ed"]]]
+#]]
+  [out-err [#
+cx-err:CXER6908
+#]]
+ ]
+
+ [case id=ws-011-a-continuation-with-no-start-refuses level=core gate=enforced ring=1
+  [tags ws attack fragment continuation orphan CXER6906 pure 1086 int-19]
+  [; §5.1 class 10. A continuation frame names no opcode of its own, so a
+     continuation with nothing before it is a message whose TYPE nobody
+     stated — and a reader that defaulted it to text would be choosing the
+     UTF-8 rule on the sender's behalf.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:assemble [$ws:decode-all [$bytes:from-hex "80026c6f"]]]
+#]]
+  [out-err [#
+cx-err:CXER6906
+#]]
+ ]
+
+ [case id=ws-012-a-data-frame-inside-a-fragmented-message-refuses level=core gate=enforced ring=1
+  [tags ws attack fragment interleave data CXER6906 pure 1086 int-19]
+  [; §5.1 class 11. Control frames may be interleaved between fragments
+     (ws-044); DATA frames may not, because two messages interleaved on one
+     connection have no field that says which fragment belongs to which.
+     A text frame arriving between "Hel" and its continuation is refused.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:assemble [$ws:decode-all [$bytes:from-hex "010348656c810548656c6c6f80026c6f"]]]
+#]]
+  [out-err [#
+cx-err:CXER6906
+#]]
+ ]
+
+ [case id=ws-013-an-assembled-message-over-the-bound-refuses level=core gate=enforced ring=1
+  [tags ws attack fragment bound message amplification CXER6910 pure 1086 int-19]
+  [; §5.1 class 12, and the class the per-FRAME bound does not catch: every
+     fragment is beneath the frame bound and their sum is not. A reader
+     that bounded only the frame would accept an unbounded message one
+     legal piece at a time, which is the amplification the message bound
+     exists for. The count is kept as the assembly runs, never after it.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/strings']
+[?let [= $big [$strings:repeat "x" 4096]]
+      [= $fs [frames
+               [frame fin=false opcode=:binary [payload $big]]
+               [frame fin=false opcode=:continuation [payload $big]]
+               [frame fin=true opcode=:continuation [payload $big]]]]
+  [$ws:assemble $fs {max-message-bytes: 8192}]]
+#]]
+  [out-err [#
+cx-err:CXER6910
+#]]
+ ]
+
+ [case id=ws-014-a-non-minimal-length-form-refuses level=core gate=enforced ring=1
+  [tags ws attack length minimal canonical CXER6900 pure 1086 int-19]
+  [; §5.1 class 13. RFC 6455 §5.2 requires the SHORTEST length form that
+     will carry the payload. The 126 form declaring five octets decodes to
+     the same payload as the 7-bit form, which is exactly why it is
+     refused: two encodings of one frame are two content addresses, two
+     signatures and two dedup keys for one message.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:decode [$bytes:from-hex "817e000548656c6c6f"]]
+#]]
+  [out-err [#
+cx-err:CXER6900
+#]]
+ ]
+
+ [case id=ws-015-a-buffer-shorter-than-the-frame-declares-refuses level=core gate=enforced ring=1
+  [tags ws attack truncated length CXER6902 pure 1086 int-19]
+  [; §5.1 class 14, and the one a byte-stream carrier meets on every read:
+     the frame is self-delimiting, so a buffer holding less than the header
+     declares is TRUNCATED and says so, rather than being decoded into a
+     short payload the caller would treat as complete. decode-all's
+     [remainder] is the same fact reported differently (ws-028).
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:decode [$bytes:from-hex "81054865"]]
+#]]
+  [out-err [#
+cx-err:CXER6902
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE FRAMING (§2.1, §2.2) — the frame's two directions and its three
+    length forms. Every octet string below is RFC 6455 §5.7's.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ws-020-an-unmasked-text-frame-decodes level=core gate=enforced ring=1
+  [tags ws frame decode text consumed pure 1086 int-19]
+  [; §2.1. The §5.7 unmasked "Hello" frame: seven octets, all of them
+     consumed, FIN set, no mask. `consumed` is what lets a byte-stream
+     reader take the next frame at BYTES[consumed..] — the xsp.md §2
+     property, carried here.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $f [$ws:decode [$bytes:from-hex "810548656c6c6f"]]]
+  [seq [$text $f/@opcode] [$text $f/@fin] [$text $f/@masked] [$text $f/@consumed] [$bytes:to-string-utf8 $f/payload]]]
+#]]
+  [out-text [#
+[seq 'text' 'true' 'false' '7' 'Hello']
+#]]
+ ]
+
+ [case id=ws-021-encode-answers-the-standards-octets level=core gate=enforced ring=1
+  [tags ws frame encode text symmetry pure 1086 int-19]
+  [; §2.1, the other direction, and the reason this case states a HEX
+     string rather than a round trip: a codec graded only by its own
+     round trip agrees with itself. These are the standard's octets.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$ws:encode [frame fin=true opcode=:text [payload 'Hello']]]]
+#]]
+  [out-text [#
+'810548656c6c6f'
+#]]
+ ]
+
+ [case id=ws-022-a-masked-frame-decodes-to-the-unmasked-payload level=core gate=enforced ring=1
+  [tags ws frame decode mask payload pure 1086 int-19]
+  [; §2.2. The [payload] child is ALWAYS the unmasked octets. A codec that
+     handed back masked bytes with the key beside them would be a codec
+     whose every caller re-implements the transform, and one of them would
+     forget.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $f [$ws:decode [$bytes:from-hex "818537fa213d7f9f4d5158"]]]
+  [seq [$text $f/@masked] [$text $f/@key] [$bytes:to-string-utf8 $f/payload] [$text $f/@consumed]]]
+#]]
+  [out-text [#
+[seq 'true' '37fa213d' 'Hello' '11']
+#]]
+ ]
+
+ [case id=ws-023-encode-with-a-key-answers-the-masked-octets level=core gate=enforced ring=1
+  [tags ws frame encode mask key symmetry pure 1086 int-19]
+  [; §2.2, the encode direction of ws-022, against the standard's own
+     masked frame. The key is an ARGUMENT here and never generated inside
+     the codec: a pure module that minted a nonce would not be pure, and
+     the nonce is the caller's (http.md §3.7 for a dialed connection).
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$ws:encode [frame fin=true opcode=:text key='37fa213d' [payload 'Hello']]]]
+#]]
+  [out-text [#
+'818537fa213d7f9f4d5158'
+#]]
+ ]
+
+ [case id=ws-024-the-sixteen-bit-length-form level=core gate=enforced ring=1
+  [tags ws frame length extended sixteen pure 1086 int-19]
+  [; §2.1's second length form. 256 octets needs the 126 form, and the
+     header is four octets rather than two. The case asserts the header
+     SHAPE through `consumed`, so it stays readable without printing 256
+     octets of payload.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$strings:repeat "a" 256]]
+      [= $b [$ws:encode [frame fin=true opcode=:binary [payload $p]]]]
+      [= $f [$ws:decode $b]]
+  [seq [$text $f/@consumed] [$text [$bytes:to-hex [$bytes:head $b 4]]]]]
+#]]
+  [out-text [#
+[seq '260' '827e0100']
+#]]
+ ]
+
+ [case id=ws-025-the-sixty-four-bit-length-form level=core gate=enforced ring=1
+  [tags ws frame length extended sixtyfour pure 1086 int-19]
+  [; §2.1's third length form. 65536 octets needs the 127 form and a ten
+     octet header. The three forms are the whole of the length field, and
+     each one is graded at the smallest payload that requires it — which is
+     also the boundary a non-minimal encoding attacks (ws-014).
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$strings:repeat "a" 65536]]
+      [= $b [$ws:encode [frame fin=true opcode=:binary [payload $p]] {max-payload-bytes: 1048576}]]
+      [= $f [$ws:decode $b {max-payload-bytes: 1048576}]]
+  [seq [$text $f/@consumed] [$text [$bytes:to-hex [$bytes:head $b 10]]]]]
+#]]
+  [out-text [#
+[seq '65546' '827f0000000000010000']
+#]]
+ ]
+
+ [case id=ws-026-an-empty-payload-is-a-payload level=core gate=enforced ring=1
+  [tags ws frame empty absence payload pure 1086 int-19]
+  [; §2.1, and the absence/present-empty distinction this tree draws
+     everywhere (net.md §2.5): a zero-length payload is a PAYLOAD, not a
+     missing one. The xsp codec was corrected for exactly this reading —
+     a payload-less frame mis-refused as a parse failure — and this case is
+     that guard for RFC 6455's frame.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $f [$ws:decode [$bytes:from-hex "8200"]]]
+  [seq [$text $f/@opcode] [$text $f/@consumed] [$count $f/payload]]]
+#]]
+  [out-text [#
+[seq 'binary' '2' 1]
+#]]
+ ]
+
+ [case id=ws-027-decode-all-reads-a-buffer-of-frames level=core gate=enforced ring=1
+  [tags ws decode-all buffer stream pure 1086 int-19]
+  [; §2.3. A byte-stream carrier has no message boundaries, so the reader
+     that matters is the one over a BUFFER. Three §5.7 frames concatenated
+     read back as three frames in order.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $fs [$ws:decode-all [$bytes:from-hex "810548656c6c6f890548656c6c6f880203e8"]]]
+  [seq [$count $fs//frame] [$text [$first $fs//frame]/@opcode] [$text [$last $fs//frame]/@opcode]]]
+#]]
+  [out-text [#
+[seq 3 'text' 'close']
+#]]
+ ]
+
+ [case id=ws-028-decode-all-leaves-a-partial-frame-as-a-remainder level=core gate=enforced ring=1
+  [tags ws decode-all remainder partial stream pure 1086 int-19]
+  [; §2.3, and the reason decode-all is not decode in a loop: a stream read
+     ends mid-frame most of the time, and the trailing octets are a
+     REMAINDER the caller carries to the next read — never a truncation
+     error, which is what the same octets are when they are all there is
+     (ws-015).
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $fs [$ws:decode-all [$bytes:from-hex "810548656c6c6f81054865"]]]
+  [seq [$count $fs//frame] [$text [$first $fs//remainder]/@bytes]]]
+#]]
+  [out-text [#
+[seq 1 '4']
+#]]
+ ]
+
+ [case id=ws-029-a-binary-frame-carries-arbitrary-octets level=core gate=enforced ring=1
+  [tags ws frame binary octets utf8 pure 1086 int-19]
+  [; §2.1 and §3.4. The UTF-8 rule is the TEXT opcode's and nothing else's.
+     The same octet that refuses as text (ws-006) round-trips as binary,
+     and a codec that validated both would make it impossible to carry a
+     compressed or encrypted payload at all.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $f [$ws:decode [$bytes:from-hex "8201ff"]]]
+  [seq [$text $f/@opcode] [$text [$bytes:to-hex $f/payload]]]]
+#]]
+  [out-text [#
+[seq 'binary' 'ff']
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE MASKING TRANSFORM (§2.2) — one function, its own inverse, and the
+    reason it is exposed rather than hidden inside encode.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ws-030-mask-is-its-own-inverse level=core gate=enforced ring=1
+  [tags ws mask involution xor pure 1086 int-19]
+  [; §2.2. XOR with a repeating key is an involution, and stating it as a
+     graded property is what keeps a later optimization from breaking it.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $p [$bytes:from-hex "48656c6c6f"]]
+      [= $k [$bytes:from-hex "37fa213d"]]
+  [$bytes:to-hex [$ws:mask [$ws:mask $p $k] $k]]]
+#]]
+  [out-text [#
+'48656c6c6f'
+#]]
+ ]
+
+ [case id=ws-031-mask-answers-the-standards-masked-octets level=core gate=enforced ring=1
+  [tags ws mask xor key standard pure 1086 int-19]
+  [; §2.2, pinned against RFC 6455 §5.7's own masked payload rather than
+     against the codec's other direction.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$ws:mask [$bytes:from-hex "48656c6c6f"] [$bytes:from-hex "37fa213d"]]]
+#]]
+  [out-text [#
+'7f9f4d5158'
+#]]
+ ]
+
+ [case id=ws-032-an-all-zero-key-is-the-identity level=core gate=enforced ring=1
+  [tags ws mask key zero identity pure 1086 int-19]
+  [; §2.2. An all-zero key is a LEGAL key that masks nothing, and the codec
+     says so rather than refusing it: whether a key has enough entropy is
+     the caller's question, and a codec that judged it would be a codec
+     with an opinion about a nonce it did not generate.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$ws:mask [$bytes:from-hex "48656c6c6f"] [$bytes:from-hex "00000000"]]]
+#]]
+  [out-text [#
+'48656c6c6f'
+#]]
+ ]
+
+ [case id=ws-033-a-key-that-is-not-four-octets-refuses level=core gate=enforced ring=1
+  [tags ws mask key length CXER6904 pure 1086 int-19]
+  [; §2.2. The key is exactly four octets. A shorter one would change the
+     repeat period and a longer one would be silently truncated, and both
+     are ways for two peers to compute a different payload from the same
+     frame.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:mask [$bytes:from-hex "48656c6c6f"] [$bytes:from-hex "37fa21"]]
+#]]
+  [out-err [#
+cx-err:CXER6904
+#]]
+ ]
+
+ [case id=ws-034-the-key-rides-the-frame-and-the-payload-does-not level=core gate=enforced ring=1
+  [tags ws mask key frame carried pure 1086 int-19]
+  [; §2.2. Two frames carrying one payload under two keys are two different
+     octet strings and ONE decoded value — which is what makes a masked
+     frame and an unmasked one comparable at all, and is why the dedup key
+     a connector computes is over the payload and never over the frame.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [$ws:decode [$ws:encode [frame fin=true opcode=:text key='37fa213d' [payload 'Hello']]]]]
+      [= $b [$ws:decode [$ws:encode [frame fin=true opcode=:text key='00112233' [payload 'Hello']]]]]
+  [seq [$bytes:to-string-utf8 $a/payload] [$bytes:to-string-utf8 $b/payload] [$text $a/@key] [$text $b/@key]]]
+#]]
+  [out-text [#
+[seq 'Hello' 'Hello' '37fa213d' '00112233']
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    FRAGMENTATION AND ASSEMBLY (§2.4) — a message is a sequence of frames,
+    and the sequence has exactly one shape.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ws-040-fragment-splits-at-the-bound level=core gate=enforced ring=1
+  [tags ws fragment split bound fin pure 1086 int-19]
+  [; §2.4. Ten octets at a four-octet bound are three frames, and FIN is
+     set on the LAST one only — the field that says the message is over.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?let [= $fs [$ws:fragment [message opcode=:text [payload '0123456789']] 4]]
+  [seq [$count $fs//frame] [$text [$first $fs//frame]/@fin] [$text [$last $fs//frame]/@fin]]]
+#]]
+  [out-text [#
+[seq 3 'false' 'true']
+#]]
+ ]
+
+ [case id=ws-041-every-continuation-carries-the-continuation-opcode level=core gate=enforced ring=1
+  [tags ws fragment continuation opcode pure 1086 int-19]
+  [; §2.4. The FIRST fragment carries the message's opcode and every
+     later one carries :continuation. A sequence that repeated the opcode
+     would be a sequence in which two messages cannot be told apart.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?let [= $fs [$ws:fragment [message opcode=:text [payload '0123456789']] 4]]
+  [?for [in $f $fs//frame] [yield [$text $f/@opcode]]]]
+#]]
+  [out-text [#
+text
+continuation
+continuation
+#]]
+ ]
+
+ [case id=ws-042-assemble-round-trips-a-fragmented-message level=core gate=enforced ring=1
+  [tags ws fragment assemble roundtrip symmetry pure 1086 int-19]
+  [; §2.4, the symmetry invariant for the message layer: what fragment
+     splits, assemble joins, and the opcode survives the trip.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $m [$ws:assemble [$ws:fragment [message opcode=:text [payload '0123456789']] 4]]]
+  [seq [$text $m/@opcode] [$bytes:to-string-utf8 $m/payload]]]
+#]]
+  [out-text [#
+[seq 'text' '0123456789']
+#]]
+ ]
+
+ [case id=ws-043-the-standards-fragmented-hello-assembles level=core gate=enforced ring=1
+  [tags ws fragment assemble standard wire pure 1086 int-19]
+  [; §2.4, pinned against RFC 6455 §5.7's fragmented "Hel"/"lo" example on
+     the wire rather than against this codec's own split.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $m [$ws:assemble [$ws:decode-all [$bytes:from-hex "010348656c80026c6f"]]]]
+  [seq [$text $m/@opcode] [$bytes:to-string-utf8 $m/payload]]]
+#]]
+  [out-text [#
+[seq 'text' 'Hello']
+#]]
+ ]
+
+ [case id=ws-044-a-control-frame-between-fragments-is-admitted level=core gate=enforced ring=1
+  [tags ws fragment control interleave ping pure 1086 int-19]
+  [; §2.4, and the rule that makes liveness possible at all: a Ping may
+     arrive between two fragments of a long message, because a peer that
+     had to wait for a 9 GB message before answering a Ping would be
+     declared dead by its own partner. The control frame does NOT join the
+     message — the mirror of ws-012, where a data frame may not.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $fs [$ws:decode-all [$bytes:from-hex "010348656c890548656c6c6f80026c6f"]]]
+      [= $m [$ws:assemble $fs]]
+  [seq [$count $fs//frame] [$bytes:to-string-utf8 $m/payload]]]
+#]]
+  [out-text [#
+[seq 3 'Hello']
+#]]
+ ]
+
+ [case id=ws-045-assemble-of-one-unfragmented-frame level=core gate=enforced ring=1
+  [tags ws assemble single unfragmented pure 1086 int-19]
+  [; §2.4. One frame with FIN set is a complete message, and assemble over
+     it is the identity rather than a special case the caller must avoid.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $m [$ws:assemble [$ws:decode-all [$bytes:from-hex "810548656c6c6f"]]]]
+  [seq [$text $m/@opcode] [$bytes:to-string-utf8 $m/payload]]]
+#]]
+  [out-text [#
+[seq 'text' 'Hello']
+#]]
+ ]
+
+ [case id=ws-046-a-message-under-the-bound-is-one-frame level=core gate=enforced ring=1
+  [tags ws fragment bound single fin pure 1086 int-19]
+  [; §2.4. Fragmenting at a bound the message does not reach yields ONE
+     frame with FIN set — not one frame plus an empty terminator, which is
+     the shape a naive splitter produces and which every reader then has to
+     tolerate.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?let [= $fs [$ws:fragment [message opcode=:text [payload 'Hello']] 4096]]
+  [seq [$count $fs//frame] [$text [$first $fs//frame]/@fin] [$text [$first $fs//frame]/@opcode]]]
+#]]
+  [out-text [#
+[seq 1 'true' 'text']
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE CONTROL FRAMES (§2.5) — ping, pong, close, and the close code as a
+    value rather than as a number the caller looks up.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ws-050-ping-builds-the-standards-octets level=core gate=enforced ring=1
+  [tags ws control ping encode standard pure 1086 int-19]
+  [; §2.5, against RFC 6455 §5.7's unmasked Ping.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$ws:encode [$ws:control :ping 'Hello']]]
+#]]
+  [out-text [#
+'890548656c6c6f'
+#]]
+ ]
+
+ [case id=ws-051-a-pong-carries-the-pings-payload level=core gate=enforced ring=1
+  [tags ws control pong echo liveness pure 1086 int-19]
+  [; §2.5. RFC 6455 §5.5.3: a Pong carries the Ping's application data
+     UNCHANGED, which is what makes a heartbeat measurable rather than
+     merely present — a peer that answered a constant could be answering a
+     Ping it never received.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $ping [$ws:decode [$bytes:from-hex "890548656c6c6f"]]]
+      [= $pong [$ws:control :pong $ping/payload]]
+  [seq [$text $pong/@opcode] [$bytes:to-string-utf8 $pong/payload]]]
+#]]
+  [out-text [#
+[seq 'pong' 'Hello']
+#]]
+ ]
+
+ [case id=ws-052-close-builds-the-standards-octets level=core gate=enforced ring=1
+  [tags ws control close encode code standard pure 1086 int-19]
+  [; §2.5. A Close carrying 1000 and no reason is four octets, and 1000 is
+     0x03e8 in network byte order.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$ws:encode [$ws:close 1000 '']]]
+#]]
+  [out-text [#
+'880203e8'
+#]]
+ ]
+
+ [case id=ws-053-close-of-reads-the-code-and-the-reason level=core gate=enforced ring=1
+  [tags ws control close read code reason pure 1086 int-19]
+  [; §2.5. The reason is UTF-8 text after the two code octets, and it is
+     read as text rather than carried as bytes because the one thing anyone
+     does with it is print it.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $c [$ws:close-of [$ws:decode [$bytes:from-hex "880503e8627965"]]]]
+  [seq [$text $c/@code] [$text $c/@reason]]]
+#]]
+  [out-text [#
+[seq '1000' 'bye']
+#]]
+ ]
+
+ [case id=ws-054-a-close-with-no-body-reads-as-absent level=core gate=enforced ring=1
+  [tags ws control close absence empty pure 1086 int-19]
+  [; §2.5, and the absence channel rather than an invented number: a Close
+     with no body says NOTHING about why, and the reading is :absent. 1005
+     is what an API reports for this and is refused on the wire (ws-010) —
+     one fact, one spelling, in the direction it belongs.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[?let [= $c [$ws:close-of [$ws:decode [$bytes:from-hex "8800"]]]]
+  [$text $c/@code]]
+#]]
+  [out-text [#
+absent
+#]]
+ ]
+
+ [case id=ws-055-the-admitted-close-codes-read-back level=core gate=enforced ring=1
+  [tags ws control close codes admitted set pure 1086 int-19]
+  [; §2.5's admitted set: RFC 6455 §7.4.1's seven that may be sent, plus
+     the private range 3000–4999. The set is CLOSED and the refusal names
+     the code (ws-010), so an operator reading a close never has to decide
+     whether a number is a status or a typo.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?for [in $c (1000, 1001, 1002, 1003, 1007, 1008, 1009, 1010, 1011, 3000, 4999)]
+  [yield [$text [$ws:close-of [$ws:close $c '']]/@code]]]
+#]]
+  [out-text [#
+'1000'
+'1001'
+'1002'
+'1003'
+'1007'
+'1008'
+'1009'
+'1010'
+'1011'
+'3000'
+'4999'
+#]]
+ ]
+
+ [case id=ws-056-a-close-reason-that-is-not-utf8-refuses level=core gate=enforced ring=1
+  [tags ws control close reason utf8 CXER6908 pure 1086 int-19]
+  [; §2.5. The reason is text by the standard, so an octet that begins no
+     UTF-8 sequence refuses with the CLOSE code rather than the text one:
+     the frame is malformed, not the message.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:close-of [$ws:decode [$bytes:from-hex "880303e8ff"]]]
+#]]
+  [out-err [#
+cx-err:CXER6908
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE UTF-8 RULE (§3.4) — it belongs to the MESSAGE and not to the
+    frame, which is the half of it a per-frame reader gets wrong.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ws-060-a-multi-byte-text-message-round-trips level=core gate=enforced ring=1
+  [tags ws text utf8 roundtrip multibyte pure 1086 int-19]
+  [; §3.4. The payload is octets on the wire and a string to the caller,
+     and a multi-byte sequence survives both directions unchanged.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[$ws:text-of [$ws:decode [$ws:encode [frame fin=true opcode=:text [payload 'naïve — 日本']]]]]
+#]]
+  [out-text [#
+'naïve — 日本'
+#]]
+ ]
+
+ [case id=ws-061-a-sequence-split-across-fragments-is-valid level=core gate=enforced ring=1
+  [tags ws text utf8 fragment boundary pure 1086 int-19]
+  [; §3.4, and the case a per-FRAME validator fails: a three-octet sequence
+     may be split across two fragments, so each fragment is invalid UTF-8
+     on its own and the MESSAGE is valid. Validating per frame here would
+     refuse a conforming peer, which is worse than the attack it would
+     catch. 日 is e6 97 a5, split after e6.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:text-of [$ws:assemble [$ws:decode-all [$bytes:from-hex "0101e6800297a5"]]]]
+#]]
+  [out-text [#
+'日'
+#]]
+ ]
+
+ [case id=ws-062-an-invalid-sequence-only-visible-once-assembled-refuses level=core gate=enforced ring=1
+  [tags ws text utf8 fragment assemble CXER6907 pure 1086 int-19]
+  [; §3.4, the mirror of ws-061 and the reason the rule is stated at the
+     message: two fragments each of which could BEGIN a valid sequence
+     join into one that is not, and the refusal happens where the whole
+     message is — never earlier, and never not at all.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:text-of [$ws:assemble [$ws:decode-all [$bytes:from-hex "0101e6800141"]]]]
+#]]
+  [out-err [#
+cx-err:CXER6907
+#]]
+ ]
+
+ [case id=ws-063-a-lone-surrogate-refuses level=core gate=enforced ring=1
+  [tags ws text utf8 surrogate CXER6907 pure 1086 int-19]
+  [; §3.4. ed a0 80 is a well-FORMED three-octet sequence encoding a
+     surrogate code point, which UTF-8 does not admit. A decoder that
+     accepted it would be accepting a string half this tree's consumers
+     cannot re-encode, and the refusal is the same code as any other
+     invalid text.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:text-of [$ws:decode [$bytes:from-hex "8103eda080"]]]
+#]]
+  [out-err [#
+cx-err:CXER6907
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE ACCEPT DERIVATION (§3.5) — the one pure value the upgrade exchange
+    computes. The exchange itself is http.md §3.7's.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ws-070-the-standards-worked-accept level=core gate=enforced ring=1
+  [tags ws handshake accept sha1 base64 standard pure 1086 int-19]
+  [; §3.5, pinned byte-exact against RFC 6455 §1.3's own worked example.
+     The GUID is the standard's constant and is stated in the spec once;
+     the SHA-1 is crypto's and the base64 is bytes' — this module
+     assembles and computes neither, the soap.md §1.1 posture.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[$ws:accept "dGhlIHNhbXBsZSBub25jZQ=="]
+#]]
+  [out-text [#
+'s3pPLMBiTxaQ9kYGzzhZRbK+xOo='
+#]]
+ ]
+
+ [case id=ws-071-a-key-that-is-not-sixteen-octets-refuses level=core gate=enforced ring=1
+  [tags ws handshake accept key length CXER6911 pure 1086 int-19]
+  [; §3.5. RFC 6455 §4.1: the key is a base64-encoded 16-octet nonce. A
+     key of another length is refused rather than hashed anyway — a server
+     that accepted any string would be a server whose handshake proves the
+     peer read the response, not that it speaks the protocol.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[$ws:accept "c2hvcnQ="]
+#]]
+  [out-err [#
+cx-err:CXER6911
+#]]
+ ]
+
+ [case id=ws-072-the-accept-is-a-function-of-the-key-alone level=core gate=enforced ring=1
+  [tags ws handshake accept determinism pure 1086 int-19]
+  [; §3.1. Purity, stated as a graded property: the same key answers the
+     same accept, with no clock, no nonce and no connection anywhere in the
+     computation. This is what lets the whole handshake decision be graded
+     from a fixture while the connection stays http's.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?let [= $a [$ws:accept "dGhlIHNhbXBsZSBub25jZQ=="]]
+      [= $b [$ws:accept "dGhlIHNhbXBsZSBub25jZQ=="]]
+  [= $a $b]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [; ─────────────────────────────────────────────────────────────────────
+    THE BOUNDS AT THEIR EDGES (§5) — a ceiling nobody grades at the
+    boundary is a ceiling that is off by one.
+    ───────────────────────────────────────────────────────────────────── ]
+
+ [case id=ws-080-a-payload-exactly-at-the-bound-is-admitted level=core gate=enforced ring=1
+  [tags ws bounds payload edge admitted pure 1086 int-19]
+  [; §5. The bound is inclusive, and the case at the bound is the one that
+     distinguishes a correct comparison from a plausible one.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$strings:repeat "a" 1024]]
+      [= $f [$ws:decode [$ws:encode [frame fin=true opcode=:binary [payload $p]]] {max-payload-bytes: 1024}]]
+  [$text $f/@consumed]]
+#]]
+  [out-text [#
+'1028'
+#]]
+ ]
+
+ [case id=ws-081-a-control-payload-of-125-octets-is-admitted level=core gate=enforced ring=1
+  [tags ws bounds control edge 125 pure 1086 int-19]
+  [; §5. 125 is the largest control payload the 7-bit length field can
+     carry, and it is admitted; 126 is the refusal of ws-008. The pair is
+     the boundary stated from both sides.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [$strings:repeat "x" 125]]
+      [= $f [$ws:decode [$ws:encode [$ws:control :ping $p]]]]
+  [seq [$text $f/@opcode] [$text $f/@consumed]]]
+#]]
+  [out-text [#
+[seq 'ping' '127']
+#]]
+ ]
+
+ [case id=ws-082-a-fragment-count-over-the-bound-refuses level=core gate=enforced ring=1
+  [tags ws bounds fragment count CXER6906 pure 1086 int-19]
+  [; §5, and the third shape of the same denial the byte bounds catch: a
+     message delivered as a million one-octet fragments is beneath every
+     byte bound and is still an attack, because the cost is per frame. The
+     fragment count is bounded on its own and the refusal names it.
+     ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[$ws:fragment [message opcode=:binary [payload 'abcdefghij']] 1 {max-fragments: 4}]
+#]]
+  [out-err [#
+cx-err:CXER6906
+#]]
+ ]
+
+ [case id=ws-083-unknown-option-key-refused level=core gate=enforced ring=1
+  [tags ws options unknown-key 1812 gap-172 pure]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [; README §4.1 (RULED: GAPS-1): §4.3's key set is closed per def — a key
+     the def does not read is refused by name, never ignored. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/ws']
+[?lib 'cx-stdlib/bytes']
+[$ws:decode [$bytes:from-hex "810548656c6c6f"] {max-payload-bytes: 1024, nonsense: 1}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+]

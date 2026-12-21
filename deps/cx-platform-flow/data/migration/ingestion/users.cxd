@@ -1,0 +1,10 @@
+[users
+  [doc [#
+The scenario's people. The mock identity provider issues no roles (sso §3.10 claims->grants is not
+built), so mint.cx puts each person's groups in their ID token, and the server reads them.
+#]]
+  [user sub=ivan   name='Ivan Ingest'     [group ingest] [group reader]]
+  [user sub=rhea   name='Rhea Reader'     [group reader]]
+  [user sub=stella name='Stella Steward'  [group steward] [group reader]]
+  [user sub=noah   name='Noah Nobody'     [group staff]]
+]

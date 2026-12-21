@@ -1,0 +1,1244 @@
+[test-suite name=prof ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/prof (spec/03-approved/stdlib/prof.md §6).
+
+   Each program imports the bundled module via [?lib 'cx-stdlib/prof']
+   (resolver MUST be quoted) then calls [$prof:fn args]. The LAST
+   expression is the rendered result. String results render double-quoted
+   by the runner; null as `null`; int bare; bool bare; elements as
+   `[head attr=… …]`; maps in their canonical render.
+
+   CAPABILITY MODEL (spec §7). The stdlib eval runner evaluates each case
+   under code.new_env(), which grants NO capabilities (deny-by-default
+   per spec/03-approved/core/security.md §2). prof splits cleanly:
+
+     - clock-gated (§7): now-ns, now-cpu-ns, time-fn, time-and-trace,
+       trace. The effect point checks the active set FIRST; with the
+       `clock` grant absent these raise E_CAP_DENIED = cx-err:CXER0271
+       (security.md §4). That capability-denied error is therefore the
+       deterministic, spec-faithful happy-path assertion for every
+       clock-gated function — real clock reads are non-reproducible and
+       AUTHORING.md ("Capability-gated / effectful") directs us to
+       fixture the capability-denied error rather than real effects.
+
+     - no-capability (§7): counter-*, histogram-*, mem-snapshot,
+       gc-trigger, flamegraph-emit, trace-flush, prof-configure. These
+       run in-process and produce real values under the empty grant set,
+       so their behavior is asserted directly.
+
+   CXER2102 (time-fn non-callable thunk) is NOT asserted here. time-fn is
+   clock-gated; under the empty grant set the capability check
+   short-circuits FIRST, so a correct impl raises CXER0271 — not
+   CXER2102 — for a no-cap call regardless of thunk callability.
+   Asserting CXER2102 would FAIL a correct impl (AUTHORING.md
+   "Grounding": a wrong fixture is worse than a missing one). Its
+   scenario belongs in a capability-granted harness (conformance/stdlib/prof.cxd)
+   once the host-grant fixture surface exists. See the report's
+   `ambiguous` list.
+
+   DETERMINISM: counter / histogram / trace state is process-global
+   (§3.3/§3.4); each case composes its own setup via [?let] and reads
+   back a stable derived value (a counter total, a count, a null return)
+   rather than a volatile measurement. mem-snapshot's field values
+   (rss-bytes, timestamp, …) are inherently volatile (§2.2), so its happy
+   path asserts only the stable invariant the spec guarantees — the
+   required `rss-bytes` field is present and positive — via a comparison
+   that renders the deterministic `true`.
+
+   NOTE: no inter-fixture comment blocks appear between cases — a comment
+   between sections risks capture into the preceding section payload; all
+   explanatory prose lives in this doc header or in tags.
+#]]
+
+ [case id=prof-001-now-ns-cap-denied level=core
+  [tags prof now-ns clock capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:now-ns]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=prof-002-now-cpu-ns-cap-denied level=core
+  [tags prof now-cpu-ns clock capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:now-cpu-ns]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=prof-003-time-fn-cap-denied level=core
+  [tags prof time-fn clock capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:time-fn "work" [?fn () 42]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=prof-004-time-fn-opts-cpu-cap-denied level=core
+  [tags prof time-fn clock cpu opts capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:time-fn "work" [?fn () 42] opts={clock: "cpu"}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=prof-005-time-and-trace-cap-denied level=core
+  [tags prof time-and-trace clock capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:time-and-trace "work" [?fn () 42]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=prof-006-trace-cap-denied level=core
+  [tags prof trace clock capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:trace "request" {request-id: "abc"}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=prof-007-counter-inc-returns-null level=core
+  [tags prof counter-inc null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:counter-inc "prof-007-hits"]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=prof-008-counter-inc-then-get level=core
+  [tags prof counter-inc counter-get]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $_ [$prof:counter-inc "prof-008-hits"]]
+  [$prof:counter-get "prof-008-hits"]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=prof-009-counter-add-then-get level=core
+  [tags prof counter-add counter-get delta]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $_ [$prof:counter-add "prof-009-bytes" 5]]
+  [$prof:counter-get "prof-009-bytes"]]
+#]]
+  [out-text [#
+5
+#]]
+ ]
+
+ [case id=prof-010-counter-get-unset-zero level=core
+  [tags prof counter-get unset zero]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:counter-get "prof-010-never-touched"]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=prof-011-counter-reset-then-get level=core
+  [tags prof counter-reset counter-get]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $_ [$prof:counter-add "prof-011-x" 9]] [= $__ [$prof:counter-reset "prof-011-x"]]
+  [$prof:counter-get "prof-011-x"]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=prof-012-counter-all-single-key level=core
+  [tags prof counter-all map]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $_ [$prof:counter-add "prof-012-only" 3]]
+  [$prof:counter-all]]
+#]]
+  [out-text [#
+{prof-012-only: 3}
+#]]
+ ]
+
+ [case id=prof-013-histogram-observe-returns-null level=core
+  [tags prof histogram-observe null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:histogram-observe "prof-013-lat" 8.1e0]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=prof-014-histogram-stats-count level=core
+  [tags prof histogram-observe histogram-stats count]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $a [$prof:histogram-observe "prof-014-lat" 1.0e0]] [= $b [$prof:histogram-observe "prof-014-lat" 2.0e0]] [= $c [$prof:histogram-observe "prof-014-lat" 3.0e0]] [= $s [$prof:histogram-stats "prof-014-lat"]]
+  $s@count]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=prof-015-histogram-stats-unobserved-zero level=core
+  [tags prof histogram-stats unobserved zero]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:histogram-stats "prof-015-never-observed"]
+#]]
+  [out-text [#
+[histogram-stats name=prof-015-never-observed count=0 p50=0.0e0 p95=0.0e0 p99=0.0e0 min=0.0e0 max=0.0e0 mean=0.0e0]
+#]]
+ ]
+
+ [case id=prof-016-histogram-reset-returns-null level=core
+  [tags prof histogram-reset null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $_ [$prof:histogram-observe "prof-016-lat" 5.0e0]]
+  [$prof:histogram-reset "prof-016-lat"]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=prof-017-histogram-reset-clears-count level=core
+  [tags prof histogram-reset histogram-stats count]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $a [$prof:histogram-observe "prof-017-lat" 5.0e0]] [= $b [$prof:histogram-observe "prof-017-lat" 6.0e0]] [= $c [$prof:histogram-reset "prof-017-lat"]] [= $s [$prof:histogram-stats "prof-017-lat"]]
+  $s@count]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+# non-finite unconstructible from pure CX (finite-only, code.md §6.5);
+# CXER2103/CXER3104 are FFI-boundary guards — real coverage is a
+# binding-level NaN-injection test (TODO). [/ 1.0 0.0] raises CXER0101
+# (division by zero), never yields +Inf, so this case cannot exercise
+# CXER2103 from pure CX.
+ [case id=prof-018-histogram-observe-non-finite level=core gate=skip
+  [tags prof histogram-observe non-finite CXER2103]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:histogram-observe "prof-018-lat" [/ 1.0e0 0.0e0]]
+#]]
+  [out-err [#
+cx-err:CXER2103
+#]]
+ ]
+
+ [case id=prof-019-mem-snapshot-rss-positive level=core
+  [tags prof mem-snapshot rss-bytes required]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $s [$prof:mem-snapshot]]
+  [> $s@rss-bytes 0]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=prof-020-gc-trigger-returns-null level=core
+  [tags prof gc-trigger null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:gc-trigger]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=prof-021-prof-configure-returns-null level=core
+  [tags prof prof-configure null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:prof-configure {trace-sink: "none"}]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=prof-022-prof-configure-counters-disabled-noop level=core
+  [tags prof prof-configure counters-enabled noop counter-get]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $_ [$prof:prof-configure {counters-enabled: false}]] [= $__ [$prof:counter-inc "prof-022-x"]]
+  [$prof:counter-get "prof-022-x"]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=prof-023-prof-configure-bad-sink level=core
+  [tags prof prof-configure trace-sink CXER2100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:prof-configure {trace-sink: "carrier-pigeon"}]
+#]]
+  [out-err [#
+cx-err:CXER2100
+#]]
+ ]
+
+ [case id=prof-024-trace-flush-returns-null level=core
+  [tags prof trace-flush null]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $_ [$prof:prof-configure {trace-sink: "none"}]]
+  [$prof:trace-flush]]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=prof-025-trace-flush-file-unwritable level=core
+  [tags prof trace-flush file CXER2101]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $_ [$prof:prof-configure {trace-sink: "file", trace-file-path: "/nonexistent-dir-xyz/trace.jsonl"}]]
+  [$prof:trace-flush]]
+#]]
+  [out-err [#
+cx-err:CXER2101
+#]]
+ ]
+
+ [case id=prof-026-flamegraph-emit-empty-buffer grant='write' level=core
+  [tags prof flamegraph-emit folded-stack empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:flamegraph-emit]
+#]]
+  [out-text [#
+''
+#]]
+ ]
+ [case id=prof-027-now-ns-positive-granted level=core gate=enforced grant='clock'
+  [tags prof now-ns granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[> [$prof:now-ns] 0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=prof-028-now-cpu-ns-positive-granted level=core gate=enforced grant='clock'
+  [tags prof now-cpu-ns granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[> [$prof:now-cpu-ns] 0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=prof-028b-now-cpu-ns-is-cpu-time level=core gate=enforced grant='clock'
+  [tags prof now-cpu-ns cpu-clock issue-cx-core-code-105]
+  [title [#cx-core-code#105 (prof.md): now-cpu-ns is the CPU-time clock — a 300 ms sleep advances now-ns by its length and now-cpu-ns by almost nothing#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?let [= $c0 [$prof:now-cpu-ns]] [= $w0 [$prof:now-ns]] [= $_ [?sleep 300ms]]
+      [= $c1 [$prof:now-cpu-ns]] [= $w1 [$prof:now-ns]]
+  ([>= [- $w1 $w0] 250000000], [< [- $c1 $c0] 100000000])]
+#]]
+  [out-text [#
+(true, true)
+#]]
+ ]
+ [case id=prof-029-time-fn-result-granted level=core gate=enforced grant='clock'
+  [tags prof time-fn result granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $t [$prof:time-fn "work" [?fn () 42]]] $t/result]
+#]]
+  [out-text [#
+42
+#]]
+ ]
+
+ [case id=prof-030-time-and-trace-result-granted level=core gate=enforced grant='clock'
+  [tags prof time-and-trace result granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?let [= $t [$prof:time-and-trace "work" [?fn () 42]]] $t/result]
+#]]
+  [out-text [#
+42
+#]]
+ ]
+
+ [case id=prof-031-trace-returns-null-granted level=core gate=enforced grant='clock'
+  [tags prof trace null granted effort-b]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:trace "request" {request-id: "abc"}]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ # ── SPECINV-1 ──
+ [case id=prof-032-trace-json-lines-is-logs-formatter level=core grant='clock read write' packs=io
+  [tags prof trace trace-flush file json-lines shared-sink log specinv]
+  [; §3.5: prof emits through log's ONE sink and format layer — no divergent
+     copy — so a json-lines trace record is parseable JSON whatever the event
+     name holds, a double quote included, as log.md §4 requires of json-lines. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/strings']
+[?let [= $d [$io:temp-dir "cxprof"]] [= $p [$path:join $d "trace.jsonl"]]
+      [= $_c [$prof:prof-configure {trace-sink: "file", trace-file-path: $p}]]
+      [= $_t [$prof:trace 'say "hi"' {caller: "main"}]]
+      [= $_f [$prof:trace-flush]]
+  [?match [$json:parse [$strings:trim [$io:read-file $p]]]
+    [case _::map true]
+    [else false]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=prof-033-unknown-option-key-refused level=core
+  [tags prof prof-configure options unknown-key CXER0100 1812 gap-172]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:prof-configure {trace-sink: "none", nonsense: 1}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+ [case id=prof-034-flamegraph-emit-to-a-path-charges-write level=core
+  [tags prof flamegraph-emit capability write CXER0271 issue-54]
+  [title "'cx-core-code#54: flamegraph-emit with a path WRITES that file, so with no grant it refuses CXER0271 and nothing is written'"]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+[$prof:flamegraph-emit path="/tmp/cx-prof-034-flame.txt"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=prof-043-module-member-call-step-cost level=core gate=enforced grant='clock'
+  [tags prof performance call module interpreter issue-examples-249]
+  [title [#cx-examples#249 (fannkuch-redux interpreted, past 600 s against Python 3.12's 468 s): a compiled [?loop] step that calls a module member, `[$array:get $a 2]`, costs at most 260 ns a step, or 10.5 calibration items, whichever is more (the calibration is a native [$sum] over the same 20,000-item range, ~25 ns an item on the release build). Every call resolved the member by name — a miss in the defining scope's table, the alias table, the module's def head, the module scope's table — ~320 ns, ~12.7 items on the release build (box-1, M2 Max); the resolved closure kept on the call site while each table it was read from stands (Scope.gen and the table's size), ~196 ns, ~7.8 items. Timed on the CPU clock, the least of five runs, each beside its calibration, a collection before every timed run#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[?lib 'cx-stdlib/prof' as=prof]
+[?def run ($a) [?loop [= $k 0] [= $s 0]
+  [?if [= $k 20000] [then [break $s]] [else [continue [+ $k 1] [+ $s [$array:get $a 2]]]]]]]
+[?let [= $a [?for-array [in $i [$range 1 8]] [yield $i]]]
+      [= $g0 [$prof:gc-trigger]]
+      [= $x0 [$prof:now-cpu-ns]]
+      [= $s0 [$run $a]]
+      [= $x1 [$prof:now-cpu-ns]]
+      [= $g1 [$prof:gc-trigger]]
+      [= $x2 [$prof:now-cpu-ns]]
+      [= $c0 [$sum [$range 1 20000]]]
+      [= $x3 [$prof:now-cpu-ns]]
+      [= $g2 [$prof:gc-trigger]]
+      [= $x4 [$prof:now-cpu-ns]]
+      [= $s1 [$run $a]]
+      [= $x5 [$prof:now-cpu-ns]]
+      [= $g3 [$prof:gc-trigger]]
+      [= $x6 [$prof:now-cpu-ns]]
+      [= $c1 [$sum [$range 1 20000]]]
+      [= $x7 [$prof:now-cpu-ns]]
+      [= $g4 [$prof:gc-trigger]]
+      [= $x8 [$prof:now-cpu-ns]]
+      [= $s2 [$run $a]]
+      [= $x9 [$prof:now-cpu-ns]]
+      [= $g5 [$prof:gc-trigger]]
+      [= $x10 [$prof:now-cpu-ns]]
+      [= $c2 [$sum [$range 1 20000]]]
+      [= $x11 [$prof:now-cpu-ns]]
+      [= $g6 [$prof:gc-trigger]]
+      [= $x12 [$prof:now-cpu-ns]]
+      [= $s3 [$run $a]]
+      [= $x13 [$prof:now-cpu-ns]]
+      [= $g7 [$prof:gc-trigger]]
+      [= $x14 [$prof:now-cpu-ns]]
+      [= $c3 [$sum [$range 1 20000]]]
+      [= $x15 [$prof:now-cpu-ns]]
+      [= $g8 [$prof:gc-trigger]]
+      [= $x16 [$prof:now-cpu-ns]]
+      [= $s4 [$run $a]]
+      [= $x17 [$prof:now-cpu-ns]]
+      [= $g9 [$prof:gc-trigger]]
+      [= $x18 [$prof:now-cpu-ns]]
+      [= $c4 [$sum [$range 1 20000]]]
+      [= $x19 [$prof:now-cpu-ns]]
+      [= $step [$div [$min ([- $x1 $x0], [- $x5 $x4], [- $x9 $x8], [- $x13 $x12], [- $x17 $x16])] 20000]]
+      [= $cal [$div [$min ([- $x3 $x2], [- $x7 $x6], [- $x11 $x10], [- $x15 $x14], [- $x19 $x18])] 20000]]
+  ($s0, [= $s0 $s1 $s2 $s3 $s4], [<= $step [$max (260, [$div [* 105 $cal] 10])]])]
+#]]
+  [out-text [#
+(40000, true, true)
+#]]
+ ]
+
+ [case id=prof-047-array-forwarder-call-allocates-nothing level=core gate=enforced
+  [tags prof performance memory call module interpreter issue-examples-249]
+  [title [#cx-examples#249 (n-body 50,000,000 and fannkuch-redux 12 interpreted, both past 600 s against Python 3.12's 131-150 s and 454-470 s): a compiled call of a cx-stdlib/array verb that forwards to its native — `[$array:get $a 2]` in a compiled [?loop] — allocates nothing a call beyond what the native answers, at most 8 bytes a call over 100,000 calls (gc-bytes-allocated-total between two mem-snapshots), and answers as before. Every such call copied its arguments to the heap first (exec_call_d_small's args.clone() for call_d_run, then compiled_call_closure's dead-stack scrub) before the forward the strings and set verbs already take in place: 56 bytes a call on box-1's release build of core 4c282533 (M2 Max), about a ninth of n-body's interpreted samples and a seventh of fannkuch-redux's workers' with the detour. [$array:put] of the loop's own array answers its last write#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[?lib 'cx-stdlib/prof' as=prof]
+[?def gets ($a) [?loop [= $k 0] [= $s 0]
+  [?if [= $k 100000] [then [break $s]] [else [continue [+ $k 1] [+ $s [$array:get $a 2]]]]]]]
+[?def puts ($a) [?loop [= $k 0] [= $b $a]
+  [?if [= $k 1000] [then [break ([$array:get $b 3], [$array:size $b])]] [else [continue [+ $k 1] [$array:put $b 3 $k]]]]]]
+[?let [= $a [?for-array [in $i [$range 1 8]] [yield $i]]]
+      [= $g0 [$prof:gc-trigger]]
+      [= $s0 [$prof:mem-snapshot]]
+      [= $r [$gets $a]]
+      [= $s1 [$prof:mem-snapshot]]
+  ($r, [<= [$div [- $s1@gc-bytes-allocated-total $s0@gc-bytes-allocated-total] 100000] 8], [$puts $a], $a)]
+#]]
+  [out-text [#
+(200000, true, (999, 8), [1, 2, 3, 4, 5, 6, 7, 8])
+#]]
+ ]
+
+ [case id=prof-048-record-literal-is-one-block level=core gate=enforced
+  [tags prof performance memory record map-shape interpreter issue-examples-249]
+  [title [#cx-examples#249 (n-body 50,000,000 interpreted, about 1,000 s against Python 3.12's 131-150 s; its record builds 39 % of its interpreted samples on core 7b4d7526): a compiled seven-key record literal of plain string keys over float values allocates at most 184 bytes a literal (gc-bytes-allocated-total between two mem-snapshots over 100,000 literals) — the record and its seven values one block (mk_shaped_map_block) — and reads back as before. It built a values array (168 bytes) and then a ShapedMap (24 bytes) apart, 192 bytes in two allocations, each value stored through V's checked array.set and its memmove: ~237 ns a record step on box-1's release build of 7b4d7526 (M2 Max), ~191 ns as one block#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/prof' as=prof]
+[?def recs ($b) [?loop [= $k 0] [= $r $b]
+  [?if [= $k 100000] [then [break $r]]
+    [else [continue [+ $k 1] {x: [+ $r.x 1.0e0], y: $r.y, z: $r.z, vx: $r.vx, vy: $r.vy, vz: $r.vz, mass: $r.mass}]]]]]
+[?let [= $b {x: 0.0e0, y: 1.0e0, z: 2.0e0, vx: 3.0e0, vy: 4.0e0, vz: 5.0e0, mass: 6.0e0}]
+      [= $g0 [$prof:gc-trigger]]
+      [= $s0 [$prof:mem-snapshot]]
+      [= $r [$recs $b]]
+      [= $s1 [$prof:mem-snapshot]]
+  ([<= [$div [- $s1@gc-bytes-allocated-total $s0@gc-bytes-allocated-total] 100000] 184], $r.x, $r.mass, [$count [$map:keys $r]], [= $r {x: 100000.0e0, y: 1.0e0, z: 2.0e0, vx: 3.0e0, vy: 4.0e0, vz: 5.0e0, mass: 6.0e0}])]
+#]]
+  [out-text [#
+(true, 1.0e5, 6.0e0, 7, true)
+#]]
+ ]
+
+ [case id=prof-049-float-field-step-cost level=core gate=enforced grant='clock'
+  [tags prof performance record map-shape float interpreter issue-examples-249 issue-core-code-278]
+  [title [#cx-examples#249 (n-body interpreted; its step is float arithmetic over record fields): a compiled [?loop] step of float arithmetic over eight one-name fields of two shaped records — four binary operations under a five-way sum, n-body's shape — costs at most three quarters of the same step over two records of int fields, read in the same lap: the float operands are read inline through each field site's cached shape (CRun.fexpr), the int ones each take the compiled tree's walk. The median over seven laps of the per-lap ratio of the two thread-CPU times (prof:now-cpu-ns), each lap a gc-trigger then the float run then the int run, each def its own. Both halves of a ratio are this interpreter's work on one thread a few milliseconds apart, so a loaded box (another core class, a slower clock, neighbours) moves both alike (cx-core-code#278); the row read the float step against an absolute 110 ns floor and a native calibration's minimum taken apart from the step's, and went red under the landing gate's load. box-1 (M2 Max): 0.43 on the release build, 0.55 on the cli and embed profiles' builds, 0.91 without the inline read (core cbd86cfb)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?def mk ($x) {x: $x, y: 1.0e0, z: 2.0e0, vx: 3.0e0, vy: 4.0e0, vz: 5.0e0, mass: 6.0e0}]
+[?def mki ($x) {x: $x, y: 1, z: 2, vx: 3, vy: 4, vz: 5, mass: 6}]
+[?def runf ($a $b) [?loop [= $k 0] [= $s 0.0e0]
+  [?if [= $k 20000] [then [break $s]]
+    [else [continue [+ $k 1] [+ $s [- $a.x $b.x] [- $a.vy $b.vy] [* $a.mass $b.z] [* $a.vz $b.vx]]]]]]]
+[?def runi ($a $b) [?loop [= $k 0] [= $s 0]
+  [?if [= $k 20000] [then [break $s]]
+    [else [continue [+ $k 1] [+ $s [- $a.x $b.x] [- $a.vy $b.vy] [* $a.mass $b.z] [* $a.vz $b.vx]]]]]]]
+[?def lap impure ($a $b $ai $bi) [?let [= $g [$prof:gc-trigger]]
+                     [= $x0 [$prof:now-cpu-ns]] [= $s [$runf $a $b]] [= $x1 [$prof:now-cpu-ns]]
+                     [= $y0 [$prof:now-cpu-ns]] [= $t [$runi $ai $bi]] [= $y1 [$prof:now-cpu-ns]]
+  ([/ [* 1.0e0 [- $x1 $x0]] [- $y1 $y0]], $s, $t)]]
+[?let [= $a [$mk 1.5e0]] [= $b [$mk 0.5e0]] [= $ai [$mki 3]] [= $bi [$mki 1]]
+      [= $l ([$lap $a $b $ai $bi], [$lap $a $b $ai $bi], [$lap $a $b $ai $bi], [$lap $a $b $ai $bi],
+             [$lap $a $b $ai $bi], [$lap $a $b $ai $bi], [$lap $a $b $ai $bi])]
+      [= $r [$sort [?for [in $t $l] [yield [$first $t]]]]]
+  ([$nth [$first $l] 2], [$nth [$first $l] 3], [<= [$nth $r 4] 0.75e0])]
+#]]
+  [out-text [#
+(5.6e5, 580000, true)
+#]]
+ ]
+
+ [case id=prof-053-forwarded-verb-call-costs-near-a-builtin-call level=core gate=enforced grant='clock'
+  [tags prof performance interpreter forwarder module-call issue-examples-249]
+  [title [#cx-examples#249 (n-body interpreted; its pull is a def whose [$array:put] and [$math:sqrt] sites each run once per call of it): a def reached once a step that calls cx-stdlib verbs which forward to their natives — [$array:size A] twice, [$math:abs X] twice — costs at most 1.45 times the same def over the builtins [$count A] and [$abs X], read in the same lap. A compiled run opens per def call, so the run's own first-sight memo (CRun.cok) never saw the site before: each forwarded call asked the defining scope's bindings for the site's name, then asked the module scope's closures and bindings for the native's name (forward_native_fast) — three string-hashed map lookups a call, ~56 ns of a ~60 ns forwarded verb on box-2's release build (2.02 here on core fee7247f; 1.79 on the dev build). The scope answers stand while its write count and table sizes stand (CCallHit's rule), so each is kept with the site's resolved closure (CN.chit) and with the forwarder (Closure.fwd_hit). The median over seven laps of the per-lap ratio of the two thread-CPU times (prof:now-cpu-ns), each lap a gc-trigger then the forwarded run then the builtin run, each def its own, as prof-049#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?lib 'cx-stdlib/math' as=math]
+[?def fw ($a $x) [+ [$array:size $a] [$array:size $a] [$math:abs $x] [$math:abs $x]]]
+[?def bi ($a $x) [+ [$count $a] [$count $a] [$abs $x] [$abs $x]]]
+[?def runf ($a) [?loop [= $k 0] [= $s 0] [?if [= $k 20000] [then [break $s]] [else [continue [+ $k 1] [+ $s [$fw $a $k]]]]]]]
+[?def runb ($a) [?loop [= $k 0] [= $s 0] [?if [= $k 20000] [then [break $s]] [else [continue [+ $k 1] [+ $s [$bi $a $k]]]]]]]
+[?def lap impure ($a) [?let [= $g [$prof:gc-trigger]]
+                     [= $x0 [$prof:now-cpu-ns]] [= $s [$runf $a]] [= $x1 [$prof:now-cpu-ns]]
+                     [= $y0 [$prof:now-cpu-ns]] [= $t [$runb $a]] [= $y1 [$prof:now-cpu-ns]]
+  ([/ [* 1.0e0 [- $x1 $x0]] [- $y1 $y0]], $s, $t)]]
+[?let [= $a [1, 2, 3, 4, 5]]
+      [= $l ([$lap $a], [$lap $a], [$lap $a], [$lap $a], [$lap $a], [$lap $a], [$lap $a])]
+      [= $r [$sort [?for [in $t $l] [yield [$first $t]]]]]
+  ([$nth [$first $l] 2], [$nth [$first $l] 3], [<= [$nth $r 4] 1.45e0])]
+#]]
+  [out-text [#
+(400180000, 400180000, true)
+#]]
+ ]
+
+ [case id=prof-054-bisect-over-numbers-reads-the-payloads level=core gate=enforced grant='clock'
+  [tags prof performance interpreter array bisect issue-examples-249]
+  [title [#cx-examples#249 (fasta interpreted; the game's Python entries draw each letter with bisect over the cumulative probabilities): a def that calls [$array:bisect-right A X] and [$array:bisect-left A X] over a 15-float array costs at most 2.5 times the same def over [$array:size A] twice, read in the same lap. Each probe of the bisect compared through order_value_cmp — sort_num_of rebuilding a ScalarNode for the probe and for X — ~240 ns a probe, four probes a call: 9.18 here on core fee7247f's release build, 7.18 on the dev build, so a bisect draw cost more than the comprehension scan it replaces. Two numbers of one kind (two floats: sort_float_cmp's IEEE order, NaN last; two ints) now compare off their payloads; anything else takes order_value_cmp as before. The median over seven laps of the per-lap ratio of the two thread-CPU times (prof:now-cpu-ns), prof-049's form#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?def bis ($a $x) [+ [$array:bisect-right $a $x] [$array:bisect-left $a $x]]]
+[?def siz ($a $x) [+ [$array:size $a] [$array:size $a]]]
+[?def runb ($a) [?loop [= $k 0] [= $s 0] [?if [= $k 20000] [then [break $s]] [else [continue [+ $k 1] [+ $s [$bis $a [* 0.00005e0 $k]]]]]]]]
+[?def runs ($a) [?loop [= $k 0] [= $s 0] [?if [= $k 20000] [then [break $s]] [else [continue [+ $k 1] [+ $s [$siz $a [* 0.00005e0 $k]]]]]]]]
+[?def lap impure ($a) [?let [= $g [$prof:gc-trigger]]
+                     [= $x0 [$prof:now-cpu-ns]] [= $s [$runb $a]] [= $x1 [$prof:now-cpu-ns]]
+                     [= $y0 [$prof:now-cpu-ns]] [= $t [$runs $a]] [= $y1 [$prof:now-cpu-ns]]
+  ([/ [* 1.0e0 [- $x1 $x0]] [- $y1 $y0]], $s, $t)]]
+[?let [= $a [0.27e0, 0.39e0, 0.51e0, 0.78e0, 0.8e0, 0.82e0, 0.84e0, 0.86e0, 0.88e0, 0.9e0, 0.92e0, 0.94e0, 0.96e0, 0.98e0, 1.0e0]]
+      [= $l ([$lap $a], [$lap $a], [$lap $a], [$lap $a], [$lap $a], [$lap $a], [$lap $a])]
+      [= $r [$sort [?for [in $t $l] [yield [$first $t]]]]]
+  ([$nth [$first $l] 2], [$nth [$first $l] 3], [<= [$nth $r 4] 2.5e0])]
+#]]
+  [out-text [#
+(165991, 600000, true)
+#]]
+ ]
+
+ [case id=prof-055-bisect-over-numbers-answers-as-before level=core
+  [tags prof array bisect issue-examples-249]
+  [title [#cx-examples#249: [$array:bisect-left] / [$array:bisect-right] answer as before over floats, ints, an array of ints and floats mixed, an int X over floats and a float X over ints, ties, X below and above every item, and the empty array — the payload compare (prof-054) takes two numbers of one kind only#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/array' as=array]
+[?let [= $f [0.25e0, 0.5e0, 0.5e0, 0.75e0]] [= $i [1, 3, 3, 7]] [= $m [1, 2.5e0, 3, 4.5e0]]
+      [= $n [1.0e0, 2.0e0, 3.0e0]]
+  ([?for [in $x (0.0e0, 0.25e0, 0.5e0, 0.6e0, 0.75e0, 1.0e0)] [yield ([$array:bisect-left $f $x], [$array:bisect-right $f $x])]],
+   [?for [in $x (0, 1, 3, 5, 7, 9)] [yield ([$array:bisect-left $i $x], [$array:bisect-right $i $x])]],
+   [?for [in $x (1, 2, 2.5e0, 3.0e0, 5)] [yield ([$array:bisect-left $m $x], [$array:bisect-right $m $x])]],
+   [?for [in $x (3, 0.5e0)] [yield ([$array:bisect-left $f $x], [$array:bisect-right $i $x])]],
+   ([$array:bisect-right $n 1.5e0], [$array:bisect-left $n 3.0e0], [$array:bisect-right $n -1.0e0], [$array:bisect-left [] 1.0e0]))]
+#]]
+  [out-text [#
+((1, 1), (1, 2), (2, 4), (4, 4), (4, 5), (5, 5), (1, 1), (1, 2), (2, 4), (4, 4), (4, 5), (5, 5), (1, 2), (2, 2), (2, 3), (3, 4), (5, 5), (5, 4), (2, 1), (2, 3, 1, 1))
+#]]
+ ]
+
+ [case id=prof-050-float-field-operands-answer-as-the-walker level=core
+  [tags prof record map-shape float interpreter issue-examples-249]
+  [title [#cx-examples#249: a compiled operation over one-name record fields answers what the walker answers when its field sites meet records of several shapes in turn — two key orders, a third shape with an extra key, and int fields (the inline float read declines them and the operation runs as before) — over 60 records, the same sum as the same fold at the top level#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def all ($rs) [?reduce $rs [using [?fn ($s $r) [+ $s [- $r.x $r.y] [* $r.x 0.5e0]]]] [init 0.0e0]]]
+[?let [= $rs [?for-array [in $i [$range 1 60]] [yield [?match [$mod $i 4] [case 0 {x: 3.0e0, y: 1.0e0}] [case 1 {y: 1.0e0, x: 5.0e0}] [case 2 {z: 0.0e0, x: 2.0e0, y: 0.5e0}] [else {x: 4, y: 1}]]]]]
+  ([$all $rs], [= [$all $rs] [?reduce $rs [using [?fn ($s $r) [+ $s [- $r.x $r.y] [* $r.x 0.5e0]]]] [init 0.0e0]]])]
+#]]
+  [out-text [#
+(2.625e2, true)
+#]]
+ ]
+
+ [case id=prof-051-float-field-operand-absent-key-refuses level=core
+  [tags prof record map-shape float interpreter issue-examples-249]
+  [title [#cx-examples#249: a compiled operation's field site that has read 39 records of one shape refuses a record without the field as the walker does — no member, CXER0001 — not a value read at the cached position#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def all ($rs) [?reduce $rs [using [?fn ($s $r) [+ $s [- $r.x $r.y]]]] [init 0.0e0]]]
+[$all [?for-array [in $i [$range 1 40]] [yield [?if [= $i 40] [then {y: 1.0e0, z: 2.0e0}] [else {x: 3.0e0, y: 1.0e0}]]]]]
+#]]
+  [out-err [# cx-err:CXER0001 #]]
+ ]
+
+ [case id=prof-035-flamegraph-emit-path-is-judged-under-the-write-roots level=core grant='write=/tmp/cx-prof-035-root'
+  [tags prof flamegraph-emit capability write roots CXER0271 issue-54]
+  [title "'cx-core-code#54: a flamegraph path outside the granted write roots refuses CXER0271; with no path the folded text is answered and nothing is charged'"]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof']
+([?match [$prof:flamegraph-emit path="/tmp/cx-prof-035-outside.txt"] [case [err @code=$c] [$string $c]] [else 'written']],
+ [$prof:flamegraph-emit])
+#]]
+  [out-text [#
+('cx-err:CXER0271', '')
+#]]
+ ]
+
+ [; GAPS-1 (cx-private#1813 §22 §23, mirrors cx-home/cx-examples#15 and #23):
+    the letter's two performance cases, measurements both — advisory on the
+    issues that carry the measurement until the runtime meets them. ]
+ [# prof-036 (letter #1813 §22, gap-015-idle-memory — an empty program holds under 16 MB)
+    left this corpus for vcx/tests/idle_memory_test.v (cx-core-code#99): the figure is the CLI
+    process's, and in the corpus [$prof:mem-snapshot] runs inside the grader after the file's
+    other cases, reading the runner's heap — so the case could only ever be advisory. #]
+
+ [case id=prof-042-sum-of-a-comprehension-in-place level=core gate=enforced grant='clock'
+  [tags prof performance sum comprehension interpreter memory mem-snapshot gc-bytes-allocated-total gc-collections-total issue-examples-249 issue-361]
+  [title [#cx-examples#249 (spectral-norm interpreted, rss 0.32 of Python 3.12's): a [$sum] of a compiled [?for] over 5,000 items is folded as the comprehension runs (fold_for: the sum reads each yield, no sequence is built; the in-place sum over the kept buffer alone reads ~126,000 bytes a pass, over this bound) — one pass of 40 such sums (200,000 items), after a warm pass and a collection, allocates at most 65,536 bytes and runs at most one collection (mem-snapshot's gc-bytes-allocated-total / gc-collections-total; ~1,200 bytes and 0 on 458's cx), and its item costs at most 3 calibration items (a native [$sum] over a 200,000-item range; the least of five runs, each beside its calibration, a collection before every timed run, on the CPU clock). Before the lever (core 90d46789) the comprehension's buffer of 4,096 items or more was handed out as its answer and a fresh one grown for the next, so every such sum built and dropped its whole sequence: 3.2 MB and more a pass. The witness is the bytes, not the time: the old bound (48 ns or 2.05 calibration items) held by 6.7 % on box-1 (M2 Max) and read false there in make check's corpus run, where the native unit is not yet in place and the compiled tree's ~2.2 items is what it times, while x86 and box-p read 0.9-1.4 (cx-core-code#361)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?def rows ($u) [?loop [= $k 0] [= $s 0.0e0]
+  [?if [= $k 40] [then [break $s]] [else [continue [+ $k 1] [+ $s [$sum [?for [in ($j, $x) [?enumerate $u]] [yield [* $x 2.0e0]]]]]]]]]]
+[?let [= $u [?for-array [in $i [$range 1 5000]] [yield 1.5e0]]]
+      [= $g0 [$prof:gc-trigger]]
+      [= $a0 [$prof:now-cpu-ns]]
+      [= $s0 [$rows $u]]
+      [= $a1 [$prof:now-cpu-ns]]
+      [= $g1 [$prof:gc-trigger]]
+      [= $a2 [$prof:now-cpu-ns]]
+      [= $c0 [$sum [$range 1 200000]]]
+      [= $a3 [$prof:now-cpu-ns]]
+      [= $g2 [$prof:gc-trigger]]
+      [= $a4 [$prof:now-cpu-ns]]
+      [= $s1 [$rows $u]]
+      [= $a5 [$prof:now-cpu-ns]]
+      [= $g3 [$prof:gc-trigger]]
+      [= $a6 [$prof:now-cpu-ns]]
+      [= $c1 [$sum [$range 1 200000]]]
+      [= $a7 [$prof:now-cpu-ns]]
+      [= $g4 [$prof:gc-trigger]]
+      [= $a8 [$prof:now-cpu-ns]]
+      [= $s2 [$rows $u]]
+      [= $a9 [$prof:now-cpu-ns]]
+      [= $g5 [$prof:gc-trigger]]
+      [= $a10 [$prof:now-cpu-ns]]
+      [= $c2 [$sum [$range 1 200000]]]
+      [= $a11 [$prof:now-cpu-ns]]
+      [= $g6 [$prof:gc-trigger]]
+      [= $a12 [$prof:now-cpu-ns]]
+      [= $s3 [$rows $u]]
+      [= $a13 [$prof:now-cpu-ns]]
+      [= $g7 [$prof:gc-trigger]]
+      [= $a14 [$prof:now-cpu-ns]]
+      [= $c3 [$sum [$range 1 200000]]]
+      [= $a15 [$prof:now-cpu-ns]]
+      [= $g8 [$prof:gc-trigger]]
+      [= $a16 [$prof:now-cpu-ns]]
+      [= $s4 [$rows $u]]
+      [= $a17 [$prof:now-cpu-ns]]
+      [= $g9 [$prof:gc-trigger]]
+      [= $a18 [$prof:now-cpu-ns]]
+      [= $c4 [$sum [$range 1 200000]]]
+      [= $a19 [$prof:now-cpu-ns]]
+      [= $item [$div [$min ([- $a1 $a0], [- $a5 $a4], [- $a9 $a8], [- $a13 $a12], [- $a17 $a16])] 200000]]
+      [= $cal [$div [$min ([- $a3 $a2], [- $a7 $a6], [- $a11 $a10], [- $a15 $a14], [- $a19 $a18])] 200000]]
+      [= $w [$rows $u]]
+      [= $g10 [$prof:gc-trigger]]
+      [= $m0 [$prof:mem-snapshot]]
+      [= $s5 [$rows $u]]
+      [= $m1 [$prof:mem-snapshot]]
+      [= $bytes [- $m1@gc-bytes-allocated-total $m0@gc-bytes-allocated-total]]
+      [= $colls [- $m1@gc-collections-total $m0@gc-collections-total]]
+  ($s0, [= $s0 $s1 $s2 $s3 $s4 $s5 $w], [and [<= $bytes 65536] [<= $colls 1] [<= $item [* 3 $cal]]])]
+#]]
+  [out-text [#
+(6.0e5, true, true)
+#]]
+ ]
+
+ [case id=prof-037-gap-023-loop-step-cost level=core gate=enforced grant='clock'
+  [tags prof performance loop interpreter gaps-1 issue-1813 issue-core-64]
+  [title [#letter #1813 §23 (gap-023-loop-step-cost) — a tight [?loop] step costs at most 120 ns (CPython 3.12 about 55 ns): a loop the walker meets runs compiled (cx-core-code#64; ~85 ns a step at rest on the release build). Timed on the CPU clock, the least of five runs, each beside a calibration — a native [$sum] over a 100k range, ~38 ns an item on the release build — with a collection before every timed run, so a slower build (the profile gate's dev build: ~330 against ~171) or a loaded box moves both: the step passes at 120 ns or at four calibration items, whichever is more. The compiled step is ~2 calibration items on every build, the walker's ~300 ns release step eight, so four keeps the walker out with twice the margin of a loaded tick (the 98c635961 tick read more than three in the embed lane at load ~100, least of three)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?let [= $g0 [$prof:gc-trigger]]
+      [= $a0 [$prof:now-cpu-ns]]
+      [= $s0 [?loop [= $i 0] [= $s 0] [?if [> $i 99999] [then [break $s]] [else [continue [+ $i 1] [+ $s $i]]]]]]
+      [= $a1 [$prof:now-cpu-ns]]
+      [= $g1 [$prof:gc-trigger]]
+      [= $a2 [$prof:now-cpu-ns]]
+      [= $c0 [$sum [$range 1 100000]]]
+      [= $a3 [$prof:now-cpu-ns]]
+      [= $g2 [$prof:gc-trigger]]
+      [= $a4 [$prof:now-cpu-ns]]
+      [= $s1 [?loop [= $i 0] [= $s 0] [?if [> $i 99999] [then [break $s]] [else [continue [+ $i 1] [+ $s $i]]]]]]
+      [= $a5 [$prof:now-cpu-ns]]
+      [= $g3 [$prof:gc-trigger]]
+      [= $a6 [$prof:now-cpu-ns]]
+      [= $c1 [$sum [$range 1 100000]]]
+      [= $a7 [$prof:now-cpu-ns]]
+      [= $g4 [$prof:gc-trigger]]
+      [= $a8 [$prof:now-cpu-ns]]
+      [= $s2 [?loop [= $i 0] [= $s 0] [?if [> $i 99999] [then [break $s]] [else [continue [+ $i 1] [+ $s $i]]]]]]
+      [= $a9 [$prof:now-cpu-ns]]
+      [= $g5 [$prof:gc-trigger]]
+      [= $a10 [$prof:now-cpu-ns]]
+      [= $c2 [$sum [$range 1 100000]]]
+      [= $a11 [$prof:now-cpu-ns]]
+      [= $g6 [$prof:gc-trigger]]
+      [= $a12 [$prof:now-cpu-ns]]
+      [= $s3 [?loop [= $i 0] [= $s 0] [?if [> $i 99999] [then [break $s]] [else [continue [+ $i 1] [+ $s $i]]]]]]
+      [= $a13 [$prof:now-cpu-ns]]
+      [= $g7 [$prof:gc-trigger]]
+      [= $a14 [$prof:now-cpu-ns]]
+      [= $c3 [$sum [$range 1 100000]]]
+      [= $a15 [$prof:now-cpu-ns]]
+      [= $g8 [$prof:gc-trigger]]
+      [= $a16 [$prof:now-cpu-ns]]
+      [= $s4 [?loop [= $i 0] [= $s 0] [?if [> $i 99999] [then [break $s]] [else [continue [+ $i 1] [+ $s $i]]]]]]
+      [= $a17 [$prof:now-cpu-ns]]
+      [= $g9 [$prof:gc-trigger]]
+      [= $a18 [$prof:now-cpu-ns]]
+      [= $c4 [$sum [$range 1 100000]]]
+      [= $a19 [$prof:now-cpu-ns]]
+      [= $step [$div [$min ([- $a1 $a0], [- $a5 $a4], [- $a9 $a8], [- $a13 $a12], [- $a17 $a16])] 100000]]
+      [= $cal [$div [$min ([- $a3 $a2], [- $a7 $a6], [- $a11 $a10], [- $a15 $a14], [- $a19 $a18])] 100000]]
+  ($s0, [= $s0 $s1 $s2 $s3 $s4], [<= $step [$max (120, [* 4 $cal])]])]
+#]]
+  [out-text [#
+(4999950000, true, true)
+#]]
+ ]
+
+ [case id=prof-041-record-step-cost level=core gate=enforced grant='clock'
+  [tags prof performance loop interpreter map record issue-examples-249]
+  [title [#cx-examples#249 (n-body interpreted, past 600 s against Python 3.12's 145 s): n-body's record step — read the seven fields of a seven-key map literal and build the next one in a compiled [?loop] — costs at most 400 ns a step, or 16 calibration items, whichever is more (the calibration is a native [$sum] over the same 20,000-item range, ~24 ns an item on the release build). The literal built a MapEntry per key per evaluation and each `.name` read scanned the entries comparing images: ~500 ns, ~21 items on the release build (box-1, M2 Max); a literal of plain string keys over one shared MapShape (cx-private#1925) and a read through the shape with the position kept on the site, ~310 ns, ~13 items. Timed on the CPU clock, the least of five runs, each beside its calibration, a collection before every timed run#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?def run () [?loop [= $k 0] [= $b {x: 0.0e0, y: 1.0e0, z: 2.0e0, vx: 3.0e0, vy: 4.0e0, vz: 5.0e0, mass: 6.0e0}]
+  [?if [= $k 20000]
+    [then [break [+ $b.x $b.y $b.z $b.vx $b.vy $b.vz $b.mass]]]
+    [else [continue [+ $k 1] {x: [+ $b.x 1.0e0], y: $b.y, z: $b.z, vx: $b.vx, vy: $b.vy, vz: $b.vz, mass: $b.mass}]]]]]
+[?let [= $g0 [$prof:gc-trigger]]
+      [= $a0 [$prof:now-cpu-ns]]
+      [= $s0 [$run]]
+      [= $a1 [$prof:now-cpu-ns]]
+      [= $g1 [$prof:gc-trigger]]
+      [= $a2 [$prof:now-cpu-ns]]
+      [= $c0 [$sum [$range 1 20000]]]
+      [= $a3 [$prof:now-cpu-ns]]
+      [= $g2 [$prof:gc-trigger]]
+      [= $a4 [$prof:now-cpu-ns]]
+      [= $s1 [$run]]
+      [= $a5 [$prof:now-cpu-ns]]
+      [= $g3 [$prof:gc-trigger]]
+      [= $a6 [$prof:now-cpu-ns]]
+      [= $c1 [$sum [$range 1 20000]]]
+      [= $a7 [$prof:now-cpu-ns]]
+      [= $g4 [$prof:gc-trigger]]
+      [= $a8 [$prof:now-cpu-ns]]
+      [= $s2 [$run]]
+      [= $a9 [$prof:now-cpu-ns]]
+      [= $g5 [$prof:gc-trigger]]
+      [= $a10 [$prof:now-cpu-ns]]
+      [= $c2 [$sum [$range 1 20000]]]
+      [= $a11 [$prof:now-cpu-ns]]
+      [= $g6 [$prof:gc-trigger]]
+      [= $a12 [$prof:now-cpu-ns]]
+      [= $s3 [$run]]
+      [= $a13 [$prof:now-cpu-ns]]
+      [= $g7 [$prof:gc-trigger]]
+      [= $a14 [$prof:now-cpu-ns]]
+      [= $c3 [$sum [$range 1 20000]]]
+      [= $a15 [$prof:now-cpu-ns]]
+      [= $g8 [$prof:gc-trigger]]
+      [= $a16 [$prof:now-cpu-ns]]
+      [= $s4 [$run]]
+      [= $a17 [$prof:now-cpu-ns]]
+      [= $g9 [$prof:gc-trigger]]
+      [= $a18 [$prof:now-cpu-ns]]
+      [= $c4 [$sum [$range 1 20000]]]
+      [= $a19 [$prof:now-cpu-ns]]
+      [= $step [$div [$min ([- $a1 $a0], [- $a5 $a4], [- $a9 $a8], [- $a13 $a12], [- $a17 $a16])] 20000]]
+      [= $cal [$div [$min ([- $a3 $a2], [- $a7 $a6], [- $a11 $a10], [- $a15 $a14], [- $a19 $a18])] 20000]]
+  ($s0, [= $s0 $s1 $s2 $s3 $s4], [<= $step [$max (400, [* 16 $cal])]])]
+#]]
+  [out-text [#
+(2.0021e4, true, true)
+#]]
+ ]
+
+ [case id=prof-038-now-cpu-ns-is-the-cpu-clock level=core gate=enforced grant='clock'
+  [tags prof now-cpu-ns time-fn clock cpu issue-core-106]
+  [title [#prof.md §3.1: now-cpu-ns is the CPU-time clock and time-fn's clock "cpu" times on it — a 300 ms sleep moves the monotonic clock by at least 250 ms and the CPU clock by under 100 ms (cx-core-code#106: both read the monotonic clock)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?let [= $c0 [$prof:now-cpu-ns]]
+      [= $w0 [$prof:now-ns]]
+      [= $_ [?sleep 300ms]]
+      [= $w1 [$prof:now-ns]]
+      [= $c1 [$prof:now-cpu-ns]]
+      [= $t [$prof:time-fn "nap" [?fn () [?sleep 300ms]] opts={"clock": "cpu"}]]
+  ([>= [- $w1 $w0] 250000000], [< [- $c1 $c0] 100000000], [< $t@elapsed-ms 100])]
+#]]
+  [out-text [#
+(true, true, true)
+#]]
+ ]
+
+ [case id=prof-039-def-call-step-cost level=core gate=enforced grant='clock'
+  [tags prof performance call interpreter issue-1836]
+  [title [#cx-private#1836 step 0 (spec/03-approved/core/performance_budget.md §2): a [?def] called from a fold step costs at most 1,200 ns a call, or forty calibration items, whichever is more — the calibration is a native [$sum] over the same 20,000-item range (~32 ns an item on the release PGO build). Today's call is ~617 ns (~19 items; CPython 3.12's lambda-plus-def step ~45 ns), so this is the budget page's regression guard for the walker's call path, not its target: the first evaluator lever tightens it. Timed on the CPU clock, the least of five runs, each beside its calibration, a collection before every timed run#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?def inc ($x) [+ $x 1]]
+[?let [= $g0 [$prof:gc-trigger]]
+      [= $a0 [$prof:now-cpu-ns]]
+      [= $s0 [?reduce [$range 1 20000] [using [?fn ($acc $i) [$inc $acc]]] [init 0]]]
+      [= $a1 [$prof:now-cpu-ns]]
+      [= $g1 [$prof:gc-trigger]]
+      [= $a2 [$prof:now-cpu-ns]]
+      [= $c0 [$sum [$range 1 20000]]]
+      [= $a3 [$prof:now-cpu-ns]]
+      [= $g2 [$prof:gc-trigger]]
+      [= $a4 [$prof:now-cpu-ns]]
+      [= $s1 [?reduce [$range 1 20000] [using [?fn ($acc $i) [$inc $acc]]] [init 0]]]
+      [= $a5 [$prof:now-cpu-ns]]
+      [= $g3 [$prof:gc-trigger]]
+      [= $a6 [$prof:now-cpu-ns]]
+      [= $c1 [$sum [$range 1 20000]]]
+      [= $a7 [$prof:now-cpu-ns]]
+      [= $g4 [$prof:gc-trigger]]
+      [= $a8 [$prof:now-cpu-ns]]
+      [= $s2 [?reduce [$range 1 20000] [using [?fn ($acc $i) [$inc $acc]]] [init 0]]]
+      [= $a9 [$prof:now-cpu-ns]]
+      [= $g5 [$prof:gc-trigger]]
+      [= $a10 [$prof:now-cpu-ns]]
+      [= $c2 [$sum [$range 1 20000]]]
+      [= $a11 [$prof:now-cpu-ns]]
+      [= $g6 [$prof:gc-trigger]]
+      [= $a12 [$prof:now-cpu-ns]]
+      [= $s3 [?reduce [$range 1 20000] [using [?fn ($acc $i) [$inc $acc]]] [init 0]]]
+      [= $a13 [$prof:now-cpu-ns]]
+      [= $g7 [$prof:gc-trigger]]
+      [= $a14 [$prof:now-cpu-ns]]
+      [= $c3 [$sum [$range 1 20000]]]
+      [= $a15 [$prof:now-cpu-ns]]
+      [= $g8 [$prof:gc-trigger]]
+      [= $a16 [$prof:now-cpu-ns]]
+      [= $s4 [?reduce [$range 1 20000] [using [?fn ($acc $i) [$inc $acc]]] [init 0]]]
+      [= $a17 [$prof:now-cpu-ns]]
+      [= $g9 [$prof:gc-trigger]]
+      [= $a18 [$prof:now-cpu-ns]]
+      [= $c4 [$sum [$range 1 20000]]]
+      [= $a19 [$prof:now-cpu-ns]]
+      [= $step [$div [$min ([- $a1 $a0], [- $a5 $a4], [- $a9 $a8], [- $a13 $a12], [- $a17 $a16])] 20000]]
+      [= $cal [$div [$min ([- $a3 $a2], [- $a7 $a6], [- $a11 $a10], [- $a15 $a14], [- $a19 $a18])] 20000]]
+  ($s0, [= $s0 $s1 $s2 $s3 $s4], [<= $step [$max (1200, [* 40 $cal])]])]
+#]]
+  [out-text [#
+(20000, true, true)
+#]]
+ ]
+
+ [case id=prof-040-float-loop-step-cost level=core gate=enforced grant='clock'
+  [tags prof performance loop interpreter float issue-examples-249]
+  [title [#cx-examples#249 (mandelbrot interpreted, 0.96 of Python 3.12's time): mandelbrot's inner [?loop] step — two float bindings, a three-operand float product, a float compare and a [continue] of three — costs at most 190 ns a step, or 7.6 calibration items, whichever is more (the calibration is a native [$sum] over the same 20,000-item range, ~24 ns an item on the release build). The step stored its slots through the generic array store and read every float through float_value()'s checked call, and a float product of three built a ScalarNode per operand: ~205 ns, ~8.4 items on the release build (box-1, M2 Max); read off the payloads and stored in place, ~170 ns, ~6.9 items. Timed on the CPU clock, the least of five runs, each beside its calibration, a collection before every timed run#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?def run () [?loop [= $step 0] [= $zr 0.0e0] [= $zi 0.0e0]
+  [?if [= $step 20000]
+    [then [break $zr]]
+    [else [?let [= $r [+ [- [* $zr $zr] [* $zi $zi]] -0.1e0]]
+                [= $i [+ [* 2.0e0 $zr $zi] 0.1e0]]
+            [?if [>= [+ [* $r $r] [* $i $i]] 4.0e0]
+              [then [break -1.0e0]]
+              [else [continue [+ $step 1] $r $i]]]]]]]]
+[?let [= $g0 [$prof:gc-trigger]]
+      [= $a0 [$prof:now-cpu-ns]]
+      [= $s0 [$run]]
+      [= $a1 [$prof:now-cpu-ns]]
+      [= $g1 [$prof:gc-trigger]]
+      [= $a2 [$prof:now-cpu-ns]]
+      [= $c0 [$sum [$range 1 20000]]]
+      [= $a3 [$prof:now-cpu-ns]]
+      [= $g2 [$prof:gc-trigger]]
+      [= $a4 [$prof:now-cpu-ns]]
+      [= $s1 [$run]]
+      [= $a5 [$prof:now-cpu-ns]]
+      [= $g3 [$prof:gc-trigger]]
+      [= $a6 [$prof:now-cpu-ns]]
+      [= $c1 [$sum [$range 1 20000]]]
+      [= $a7 [$prof:now-cpu-ns]]
+      [= $g4 [$prof:gc-trigger]]
+      [= $a8 [$prof:now-cpu-ns]]
+      [= $s2 [$run]]
+      [= $a9 [$prof:now-cpu-ns]]
+      [= $g5 [$prof:gc-trigger]]
+      [= $a10 [$prof:now-cpu-ns]]
+      [= $c2 [$sum [$range 1 20000]]]
+      [= $a11 [$prof:now-cpu-ns]]
+      [= $g6 [$prof:gc-trigger]]
+      [= $a12 [$prof:now-cpu-ns]]
+      [= $s3 [$run]]
+      [= $a13 [$prof:now-cpu-ns]]
+      [= $g7 [$prof:gc-trigger]]
+      [= $a14 [$prof:now-cpu-ns]]
+      [= $c3 [$sum [$range 1 20000]]]
+      [= $a15 [$prof:now-cpu-ns]]
+      [= $g8 [$prof:gc-trigger]]
+      [= $a16 [$prof:now-cpu-ns]]
+      [= $s4 [$run]]
+      [= $a17 [$prof:now-cpu-ns]]
+      [= $g9 [$prof:gc-trigger]]
+      [= $a18 [$prof:now-cpu-ns]]
+      [= $c4 [$sum [$range 1 20000]]]
+      [= $a19 [$prof:now-cpu-ns]]
+      [= $step [$div [$min ([- $a1 $a0], [- $a5 $a4], [- $a9 $a8], [- $a13 $a12], [- $a17 $a16])] 20000]]
+      [= $cal [$div [$min ([- $a3 $a2], [- $a7 $a6], [- $a11 $a10], [- $a15 $a14], [- $a19 $a18])] 20000]]
+  ($s0, [= $s0 $s1 $s2 $s3 $s4], [<= $step [$max (190, [$div [* 76 $cal] 10])]])]
+#]]
+  [out-text [#
+(-9.749706880621009e-2, true, true)
+#]]
+ ]
+
+ [case id=prof-045-array-join-cost level=core gate=enforced grant='clock'
+  [tags prof performance array join interpreter issue-examples-249]
+  [title [#cx-examples#249 (fannkuch-redux interpreted, 3.9x Python 3.12's time; [$array:join] a quarter of its samples at N=11): [$array:join] of three members of 5, 4 and 3 items costs at most 880 ns a join, or 41 calibration items, whichever is more (the calibration is a native [$sum] over a 20,000-item range). The join grew its answer item by item (array_push and array_ensure_cap were 23 % of fannkuch-redux's samples): ~1,050 ns, ~47 items graded in this file on box-1's build of core 67d86f0c (M2 Max; ~700 ns standalone, the heap the cases before it leave makes it dearer); sized once from its members' counts and copied a member at a time, ~755 ns, ~35 items (~530 ns standalone). Timed on the CPU clock, the least of five runs of 20,000 joins, each beside its calibration, a collection before each#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/array' as=array]
+[?def run ($a $b $c) [?loop [= $k 0] [= $n 0]
+  [?if [= $k 20000] [then [break $n]]
+    [else [continue [+ $k 1] [$count [$array:join ($a, $b, $c)]]]]]]]
+[?def once impure ($a $b $c)
+  [?let [= $g0 [$prof:gc-trigger]] [= $t0 [$prof:now-cpu-ns]] [= $s [$run $a $b $c]] [= $t1 [$prof:now-cpu-ns]]
+        [= $g1 [$prof:gc-trigger]] [= $t2 [$prof:now-cpu-ns]] [= $z [$sum [$range 1 20000]]] [= $t3 [$prof:now-cpu-ns]]
+    ([- $t1 $t0], [- $t3 $t2], $s)]]
+[?let [= $a [4, 3, 2, 1, 0]] [= $b [5, 6, 7, 8]] [= $c [9, 10, 11]]
+      [= $r [?to-sequence [?for [in $i [$range 1 5]] [yield [$once $a $b $c]]]]]
+      [= $step [$div [$min [?for [in $x $r] [yield [$nth $x 1]]]] 20000]]
+      [= $cal [$div [$min [?for [in $x $r] [yield [$nth $x 2]]]] 20000]]
+  ([$nth [$nth $r 1] 3], [$array:join ($a, $b, $c)], [<= $step [$max (880, [* 41 $cal])]])]
+#]]
+  [out-text [#
+(12, [4, 3, 2, 1, 0, 5, 6, 7, 8, 9, 10, 11], true)
+#]]
+ ]
+
+ [case id=prof-044-mem-snapshot-counts-allocated-bytes level=core
+  [tags prof mem-snapshot gc-bytes-allocated-total gc-collections-total standardized-when-present issue-1923]
+  [title [#cx-private#1923 (json-codec 1 KB scaling: the lever is the bytes one parse and emit allocates): the V binding emits mem-snapshot's standardized-when-present gc-bytes-allocated-total (spec §2.2, the collector's monotone count of allocated bytes) and gc-collections-total, so a program meters a unit of its own work by the difference of two snapshots. A 100,000-item array allocates at least its 2,400,000 bytes of 24-byte nodes between the snapshots, neither count ever falls, and the collection a gc-trigger asks for is counted. The binding emitted neither field#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?let [= $s0 [$prof:mem-snapshot]]
+      [= $a [?for-array [in $i [$range 1 100000]] [yield $i]]]
+      [= $s1 [$prof:mem-snapshot]]
+      [= $g [$prof:gc-trigger]]
+      [= $s2 [$prof:mem-snapshot]]
+  ([$count $a],
+   [>= [- $s1@gc-bytes-allocated-total $s0@gc-bytes-allocated-total] 2400000],
+   [<= $s1@gc-bytes-allocated-total $s2@gc-bytes-allocated-total],
+   [<= $s0@gc-collections-total $s1@gc-collections-total],
+   [< $s1@gc-collections-total $s2@gc-collections-total])]
+#]]
+  [out-text [#
+(100000, true, true, true, true)
+#]]
+ ]
+
+ # ── representation (cx-examples#249: the compact array value) ──
+ [case id=prof-046-held-tree-heap-per-leaf level=core gate=enforced
+  [tags prof performance memory array representation binary-trees issue-examples-249]
+  [title [#cx-examples#249 (binary-trees 21 interpreted peaks at 2,308 MB, Python 3.12 at 269 MB): a held binary-trees tree of depth 16 — 65,536 empty arrays under 65,535 pairs, each built by an array literal — costs at most 100 bytes of live collector heap a leaf, measured as the collector's memory in use after a full collection, before and after the tree is built. Each pair and each empty array was a whole __cx_arr__ Element (an empty array a fresh one): 161 bytes a leaf on box-1's train 102 build (M2 Max); an array value with the items only, and one shared empty array, is the guard's aim#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?def tree ($d) [?if [= $d 0] [then []] [else [?let [= $e [- $d 1]] [[$tree $e], [$tree $e]]]]]]
+[?def check ($n) [?match $n [case [$l, $r] [+ 1 [$check $l] [$check $r]]] [else 1]]]
+[?let [= $g0 [$prof:gc-trigger]]
+      [= $h0 [$prof:mem-snapshot]@heap-bytes]
+      [= $t [$tree 16]]
+      [= $g1 [$prof:gc-trigger]]
+      [= $h1 [$prof:mem-snapshot]@heap-bytes]
+      [= $c [$check $t]]
+  ($c, [<= [$div [- $h1 $h0] 65536] 100])]
+#]]
+  [out-text [#
+(131071, true)
+#]]
+ ]
+]

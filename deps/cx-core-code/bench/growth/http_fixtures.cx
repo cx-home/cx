@@ -1,0 +1,32 @@
+# http_fixtures.cx — the inputs of the http-client growth and budget rows (perf/growth.cxd,
+# perf/budget.cxd; checks A and B of https://github.com/cx-home/cx-private/issues/2126, piece 6).
+# A row's prelude imports this file; its body starts the server ONCE, outside the count, and
+# answers the counted [?fn]. The server is cx-platform/http's, in the row's own process, on a
+# loopback port of its own: a random port of 49152-65535 that this process binds (a port another
+# process holds refuses the bind, and the next try draws again), so no other run and no foreign
+# process answers the row. The row grants loopback alone (--allow-net=127.0.0.1) and --allow-random.
+
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-platform/http'  as=hs]
+[?lib 'cx-stdlib/random' as=rnd]
+
+# n JSON lines of about 37 bytes: the body a size reads or sends
+[?def lines scope=public pure ($n)
+  [$str:join [?for [in $i [$range 1 $n]] [yield [$concat "{\"id\":" [$string $i] ",\"total\":\"12.50\",\"ok\":true}"]]] "\n"]]
+
+# a loopback server on a port of its own: GET /<s> answers the s-line body for each size s (built
+# before it serves, so a call counts the client's work, not the body's), any other request a
+# 5-byte 200. Answers [served port=P url='http://127.0.0.1:P'] — the url a row's calls use — after
+# at most $tries draws, else the bind refusal of the last. budget_check evaluates a row's body
+# twice (warm, then counted): each evaluation starts its own server on its own port.
+[?def serve scope=public impure ($sizes $tries::int)
+  [?let [= $port [$rnd:int-range 49152 65535]]
+        [= $bodies [?to-map [?zip [?for [in $s $sizes] [yield [$concat "/" [$string $s]]]] [?for [in $s $sizes] [yield [$lines $s]]]]]]
+        [= $h [?fn ($req::element) [?let [= $p [$string [?else $req@path ""]]]
+                [?if [$map-contains $bodies $p] [then [response status=200 [body [$map-get $bodies $p]]]] [else [response status=200 [body "hello"]]]]]]]
+        [= $up [?fallback [?let [= $srv [$hs:serve [$concat "tcp://127.0.0.1:" [$string $port]] $h]]
+                            [served port=$port url=[$concat "http://127.0.0.1:" [$string $port]]]]
+                 [recover-with [context] [refused port=$port]]]]
+    [?if [= [$name $up] "served"] [then $up]
+      [else [?if [> $tries 1] [then [$serve $sizes [- $tries 1]]]
+              [else [$hs:serve [$concat "tcp://127.0.0.1:" [$string $port]] $h]]]]]]]

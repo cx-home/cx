@@ -1,0 +1,9 @@
+# growth_census fixture: three public verbs — a nested [?for] over every pair of items (its
+# steps and bytes grow ~4x a doubling), a [?for] walk (2x) and one that has no row; the test's
+# rows files name them.
+
+[?def pairs scope=public pure ($xs) [$count [?for-array [in $x $xs] [in $y $xs] [yield [* $x $y]]]]]
+
+[?def for-walk scope=public pure ($xs) [$count [?for-array [in $x $xs] [yield [* $x 2]]]]]
+
+[?def unrowed scope=public pure ($x) [+ $x 1]]

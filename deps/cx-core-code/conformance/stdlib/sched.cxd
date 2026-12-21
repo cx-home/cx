@@ -1,0 +1,1105 @@
+[test-suite name=sched ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/sched (spec/03-approved/stdlib/sched.md
+§3/§6/§10). Each program imports the bundled module via [?lib 'cx-stdlib/sched']
+(resolver MUST be quoted). The LAST expression is the rendered result.
+
+   sched is a durable scheduler: after / at / every (fixed-delay|fixed-rate) /
+   recur (a time [recurrence …] rule) / cron, cancel, durable timers
+   (journal-backed, survive restart via restore), a catch-up policy
+   (on-missed), and a controllable :manual test clock. It COMPOSES three
+   shipped modules (time recurrence math, journal durability, the picoev loop)
+   and adds NO calendar grammar, NO persistence, and NO new capability (§0/§5).
+
+   FOUR-CHANNEL MODEL (code.md §9.1.2): an armed/fired/canceled timer is a
+   present [timer] VALUE; a bad arg/mode/durable is an [err] in CXER4970-4989;
+   COUNT/UNTIL exhaustion is the NORMAL terminal "fired" transition (a value,
+   not a fault); an orphaned durable intent on restore is a present finding in
+   the [restore-report …] VALUE, never silently dropped.
+
+   HERMETIC. ALL fixtures run under the :manual test clock (§3.3) — this
+   evaluator loop is the conformance harness loop and runs :manual by default,
+   so virtual-now starts at the epoch (instant 0). Timers fire only when
+   [$sched:test-clock-advance] moves virtual time past their deadline, in
+   deadline order, deterministically and SLEEP-FREE (§4.2). NO wall-clock
+   sleeps; NO nondeterministic values asserted. `at`/`recur`/`cron` fixtures
+   use EPOCH-anchored datetimes (1970-01-01…) so a small advance crosses them.
+
+   FIRING is one of two effects chosen by $ev's shape (§2.1): a callable is
+   invoked on the loop (its return ignored) — with NO arguments when it is
+   zero-arg ([?fn [] …]), and with the FIRE INSTANT when it declares one
+   parameter (sched-044, RULED: 1358-e), read from the clock that armed the
+   timer so a fired value and its deadline are a consistent pair; a [?channel]
+   value gets a [tick timer=<name>] posted to its queue — the fixtures observe
+   a fire by [?receive]-ing that tick. A raw effect in a fired
+   callback without a live grant hits CXER0271 at the callback's effect point;
+   the fixture surfaces it by [?send]-ing the effect's result to a channel.
+
+   on-missed (§2.5/§4.6): a single test-clock-advance that crosses N occurrences
+   applies the policy exactly as a real fast-forward would — :skip fires once
+   (the latest), :coalesce fires once, :fire-all fires once per crossed
+   occurrence. A continuous occurrence-by-occurrence advance under :fire-all
+   observes every tick (the recur COUNT-3 path).
+
+   Error band CXER4970-4989 (§8): 4970 test-clock-under-wall (UNREACHABLE from
+   this corpus by construction — this corpus IS the :manual clock, and 4970 is
+   raised only under :wall. Its negative, and every other assertion whose
+   subject is the PRODUCTION clock, lives in the wall-clock lane
+   vcx/timing/sched_wall_clock_test.v (#1358, RULED: 1358-d). Before that lane
+   the raise site was dead code and §7 footnote 1 claimed a fixture that did not
+   exist),
+   4971 arg-invalid, 4972 mode/on-missed invalid, 4973 durable-no-name, 4974
+   durable-no-journal, 4975 restore-intent-corrupt. Shared: CXER0271 (effect
+   denial in a fired callback). cron parse faults surface time's CXER33xx
+   unchanged (NOT a sched code).
+
+   Id ranges:
+     001-009  after / at / every / cancel / state / clock-mode / with-open
+     010-016  recur / cron + COUNT/UNTIL terminal + fixed-rate cadence
+     017-021  on-missed catch-up (skip / coalesce / fire-all)
+     022-027  durable / restore (worker-recycle correctness) + orphaned
+     028-036  negatives (CXER4971-4975 + CXER0271 + cron parse fault)
+   #]]
+
+  [# ── 001-009: after / at / every / cancel / state / clock-mode / with-open ── #]
+
+  [case id=sched-001-after-fires-once level=core
+   [tags sched after channel tick state]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="ticks" buffer=4]]
+[= $t [$sched:after [$time:duration-m 10] $ch]]
+[= $s0 [$sched:timer-state $t]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 10]]]
+[seq $s0 [$sched:timer-state $t] [?receive from=$ch]]]
+#]]
+   [out-text [#
+[seq 'armed' 'fired' [tick timer=timer-1]]
+#]]
+  ]
+
+  [case id=sched-002-after-callback-side-effect level=core
+   [tags sched after callable fn fire]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $cb [?fn [] [?send "ding" to=$ch]]]
+[= $t [$sched:after [$time:duration-m 10] $cb]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 10]]]
+[seq [$sched:timer-state $t] [?receive from=$ch]]]
+#]]
+   [out-text [#
+[seq 'fired' 'ding']
+#]]
+  ]
+
+  [case id=sched-003-cancel-before-fire level=core
+   [tags sched cancel armed prevented]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $t [$sched:after [$time:duration-m 10] $ch]]
+[= $c [$sched:cancel $t]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 10]]]
+[seq $c [$sched:timer-state $t]]]
+#]]
+   [out-text [#
+[seq true 'canceled']
+#]]
+  ]
+
+  [case id=sched-004-cancel-after-fire-idempotent level=core
+   [tags sched cancel fired idempotent false]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $t [$sched:after [$time:duration-m 10] $ch]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 10]]]
+[$sched:cancel $t]]
+#]]
+   [out-text [#
+false
+#]]
+  ]
+
+  [case id=sched-005-clock-mode-manual level=core
+   [tags sched clock-mode manual pure]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[$sched:clock-mode]
+#]]
+   [out-text [#
+':manual'
+#]]
+  ]
+
+  [case id=sched-006-at-future-fires level=core
+   [tags sched at absolute one-shot datetime]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $t [$sched:at [$time:datetime 1970 1 1 0 10 0] $ch]]
+[= $s0 [$sched:timer-state $t]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 10]]]
+[seq $s0 [$sched:timer-state $t] [?receive from=$ch]]]
+#]]
+   [out-text [#
+[seq 'armed' 'fired' [tick timer=timer-1]]
+#]]
+  ]
+
+  [case id=sched-007-at-past-fires-next-turn level=core
+   [tags sched at past one-shot]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $t [$sched:at [$time:datetime 1969 12 31 0 0 0] $ch]]
+[= $_ [$sched:test-clock-advance [$time:duration-s 1]]]
+[seq [$sched:timer-state $t] [?receive from=$ch]]]
+#]]
+   [out-text [#
+[seq 'fired' [tick timer=timer-1]]
+#]]
+  ]
+
+  [case id=sched-008-every-fires-n-stays-armed level=core
+   [tags sched every recurring fixed-delay armed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=16]]
+[= $t [$sched:every [$time:duration-m 1] $ch]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 5]]]
+[= $a [?receive from=$ch]]
+[= $b [?receive from=$ch]]
+[= $c [?receive from=$ch]]
+[= $d [?receive from=$ch]]
+[= $e [?receive from=$ch]]
+[seq [$sched:timer-state $t] $a $b $c $d $e]]
+#]]
+   [out-text [#
+[seq 'armed' [tick timer=timer-1] [tick timer=timer-1] [tick timer=timer-1] [tick timer=timer-1] [tick timer=timer-1]]
+#]]
+  ]
+
+  [case id=sched-009-with-open-cancels-on-exit level=core
+   [tags sched with-open closeable cancel]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $saved [?with-open [$sched:after [$time:duration-m 10] $ch] $t $t]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 10]]]
+[$sched:timer-state $saved]]
+#]]
+   [out-text [#
+canceled
+#]]
+  ]
+
+  [# ── 010-016: recur / cron + COUNT/UNTIL terminal + fixed-rate ── #]
+
+  [case id=sched-010-recur-count-3-fires-3-terminal level=core
+   [tags sched recur recurrence count terminal fire-all]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=16]]
+[= $r [$time:recurrence :daily '1970-01-01T00:00:00Z' 'UTC' {count: 3}]]
+[= $t [$sched:recur $r $ch {on-missed: :fire-all}]]
+[= $_ [$sched:test-clock-advance [$time:duration-d 10]]]
+[= $a [?receive from=$ch]]
+[= $b [?receive from=$ch]]
+[= $c [?receive from=$ch]]
+[seq [$sched:timer-state $t] $a $b $c]]
+#]]
+   [out-text [#
+[seq 'fired' [tick timer=timer-1] [tick timer=timer-1] [tick timer=timer-1]]
+#]]
+  ]
+
+  [case id=sched-011-recur-state-armed-between level=core
+   [tags sched recur armed between occurrences]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=16]]
+[= $r [$time:recurrence :daily '1970-01-01T00:00:00Z' 'UTC' {count: 3}]]
+[= $t [$sched:recur $r $ch]]
+[= $_ [$sched:test-clock-advance [$time:duration-h 12]]]
+[$sched:timer-state $t]]
+#]]
+   [out-text [#
+armed
+#]]
+  ]
+
+  [case id=sched-012-recur-no-future-terminal-at-arm level=core
+   [tags sched recur until exhausted terminal arm]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $r [$time:recurrence :daily '1960-01-01T00:00:00Z' 'UTC' {count: 1}]]
+[= $t [$sched:recur $r $ch]]
+[$sched:timer-state $t]]
+#]]
+   [out-text [#
+fired
+#]]
+  ]
+
+  [case id=sched-013-cron-valid-fires level=core
+   [tags sched cron parse fires]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $t [$sched:cron "0 0 * * *" $ch]]
+[= $_ [$sched:test-clock-advance [$time:duration-d 1]]]
+[seq [$sched:timer-state $t] [?receive from=$ch]]]
+#]]
+   [out-text [#
+[seq 'armed' [tick timer=timer-1]]
+#]]
+  ]
+
+  [case id=sched-014-every-fixed-rate-on-grid level=core
+   [tags sched every fixed-rate grid cadence]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=16]]
+[= $t [$sched:every [$time:duration-m 1] $ch {mode: :fixed-rate}]]
+[= $a0 [$sched:test-clock-advance [$time:duration-m 1]]]
+[= $a [?receive from=$ch]]
+[= $b0 [$sched:test-clock-advance [$time:duration-m 1]]]
+[= $b [?receive from=$ch]]
+[= $c0 [$sched:test-clock-advance [$time:duration-m 1]]]
+[= $c [?receive from=$ch]]
+[seq [$sched:timer-state $t] $a $b $c]]
+#]]
+   [out-text [#
+[seq 'armed' [tick timer=timer-1] [tick timer=timer-1] [tick timer=timer-1]]
+#]]
+  ]
+
+  [case id=sched-015-after-zero-advance-no-fire level=core
+   [tags sched after no-advance armed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $t [$sched:after [$time:duration-m 10] $ch]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 5]]]
+[$sched:timer-state $t]]
+#]]
+   [out-text [#
+armed
+#]]
+  ]
+
+  [case id=sched-016-recur-count-1-anchor-future level=core
+   [tags sched recur count one occurrence]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $r [$time:recurrence :daily '1970-01-01T00:00:00Z' 'UTC' {count: 1}]]
+[= $t [$sched:recur $r $ch {on-missed: :fire-all}]]
+[= $_ [$sched:test-clock-advance [$time:duration-d 5]]]
+[seq [$sched:timer-state $t] [?receive from=$ch]]]
+#]]
+   [out-text [#
+[seq 'fired' [tick timer=timer-1]]
+#]]
+  ]
+
+  [# ── 017-021: on-missed catch-up (skip / coalesce / fire-all) ── #]
+
+  [case id=sched-017-on-missed-skip-fires-once level=core
+   [tags sched on-missed skip catch-up fixed-rate]
+  [; #853 (§6.4.1 — construction is operand-consuming) — outcomes are collected in
+     a paren SEQUENCE, not a labelling element. A computed [err] in element CHILD
+     position propagates, so `[r1 $e]` would short-circuit the construction and
+     destroy the evidence this case exists to show. Position carries what the
+     labels carried; the full err VALUE stays asserted, so nothing is weakened. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=16]]
+[= $t [$sched:every [$time:duration-m 1] $ch {mode: :fixed-rate on-missed: :skip}]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 5]]]
+[= $a [?receive from=$ch]]
+[= $b [?receive from=$ch]]
+($a, $b)]
+#]]
+   [out-text [#
+([tick timer=timer-1], [err code=cx-err:CXER0202 message='receive timed out' at='7:7'])
+#]]
+  ]
+
+  [case id=sched-018-on-missed-coalesce-fires-once level=core
+   [tags sched on-missed coalesce catch-up fixed-rate]
+  [; #853 (§6.4.1 — construction is operand-consuming) — outcomes are collected in
+     a paren SEQUENCE, not a labelling element. A computed [err] in element CHILD
+     position propagates, so `[r1 $e]` would short-circuit the construction and
+     destroy the evidence this case exists to show. Position carries what the
+     labels carried; the full err VALUE stays asserted, so nothing is weakened. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=16]]
+[= $t [$sched:every [$time:duration-m 1] $ch {mode: :fixed-rate on-missed: :coalesce}]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 5]]]
+[= $a [?receive from=$ch]]
+[= $b [?receive from=$ch]]
+($a, $b)]
+#]]
+   [out-text [#
+([tick timer=timer-1], [err code=cx-err:CXER0202 message='receive timed out' at='7:7'])
+#]]
+  ]
+
+  [case id=sched-019-on-missed-fire-all-fires-each level=core
+   [tags sched on-missed fire-all catch-up fixed-rate]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=16]]
+[= $t [$sched:every [$time:duration-m 1] $ch {mode: :fixed-rate on-missed: :fire-all}]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 5]]]
+[= $a [?receive from=$ch]]
+[= $b [?receive from=$ch]]
+[= $c [?receive from=$ch]]
+[= $d [?receive from=$ch]]
+[= $e [?receive from=$ch]]
+[seq $a $b $c $d $e]]
+#]]
+   [out-text [#
+[seq [tick timer=timer-1] [tick timer=timer-1] [tick timer=timer-1] [tick timer=timer-1] [tick timer=timer-1]]
+#]]
+  ]
+
+  [case id=sched-020-recur-fire-all-catch-up level=core
+   [tags sched recur on-missed fire-all single-advance]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=16]]
+[= $r [$time:recurrence :daily '1970-01-01T00:00:00Z' 'UTC' {count: 5}]]
+[= $t [$sched:recur $r $ch {on-missed: :fire-all}]]
+[= $_ [$sched:test-clock-advance [$time:duration-d 30]]]
+[= $a [?receive from=$ch]]
+[= $b [?receive from=$ch]]
+[= $c [?receive from=$ch]]
+[= $d [?receive from=$ch]]
+[= $e [?receive from=$ch]]
+[seq [$sched:timer-state $t] $a $b $c $d $e]]
+#]]
+   [out-text [#
+[seq 'fired' [tick timer=timer-1] [tick timer=timer-1] [tick timer=timer-1] [tick timer=timer-1] [tick timer=timer-1]]
+#]]
+  ]
+
+  [case id=sched-021-recur-skip-catch-up-once level=core
+   [tags sched recur on-missed skip single-advance once]
+  [; #853 (§6.4.1 — construction is operand-consuming) — outcomes are collected in
+     a paren SEQUENCE, not a labelling element. A computed [err] in element CHILD
+     position propagates, so `[r1 $e]` would short-circuit the construction and
+     destroy the evidence this case exists to show. Position carries what the
+     labels carried; the full err VALUE stays asserted, so nothing is weakened. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=16]]
+[= $r [$time:recurrence :daily '1970-01-01T00:00:00Z' 'UTC' {count: 5}]]
+[= $t [$sched:recur $r $ch]]
+[= $_ [$sched:test-clock-advance [$time:duration-d 30]]]
+[= $a [?receive from=$ch]]
+[= $b [?receive from=$ch]]
+($a, $b)]
+#]]
+   [out-text [#
+([tick timer=timer-1], [err code=cx-err:CXER0202 message='receive timed out' at='8:7'])
+#]]
+  ]
+
+  [# ── 022-027: durable / restore (worker-recycle correctness) ── #]
+
+  [case id=sched-022-durable-appends-intent level=core ring=2
+   [tags sched durable journal append intent on-missed default one-shot]
+   [doc [#
+Also the ARM-SIDE half of the per-kind `on-missed` default (RULED: 1324-SK-2
+a-i): this `after` names NO policy and the persisted intent records
+`[on-missed 'fire-all']`, not `:skip`. The effective policy is stamped at the
+arm rather than left for a later reader to re-derive, so a journal is
+self-describing and `restore` has nothing kind-specific to remember. The
+restore-side fallback for an intent written before that (no `[on-missed …]`
+child at all) is sched-042.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $jr [$journal:open "mem://sched" "tenant"]]
+[= $t [$sched:after [$time:duration-m 10] $ch {name: 'no-ack' durable: $jr}]]
+[$journal:head $jr]]
+#]]
+   [out-text [#
+[entry seq=1 tenant=tenant actor=sched authority='sched/durable' ts='1970-01-01T00:00:01Z' prev-hash='genesis:' payload=sha2-256:c994115a107f619dc99712159b48d2134ab6647c34d3cd632a20ccda48065508 hash='sha2-256:73a6fd4c9e47ae4f08226c119a7f6ee1ed923fcc0789dc237c601358e761097f' [event [sched-intent [kind after] [name no-ack] [deadline 600000000000] [dur-ns 600000000000] [mode fixed-delay] [on-missed fire-all] [status pending]]]]
+#]]
+  ]
+
+  [case id=sched-023-restore-rearms-bound level=core ring=2
+   [tags sched restore rearmed registry worker-recycle]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $jr [$journal:open "mem://sched" "tenant"]]
+[= $t [$sched:after [$time:duration-m 10] $ch {name: 'win' durable: $jr}]]
+[$sched:restore $jr {'win': $ch}]]
+#]]
+   [out-text [#
+[restore-report rearmed=1 skipped=0 orphaned=0]
+#]]
+  ]
+
+  [case id=sched-024-restore-rearmed-still-fires level=core ring=2
+   [tags sched restore fires remaining-time]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $jr [$journal:open "mem://sched" "tenant"]]
+[= $t [$sched:after [$time:duration-m 10] $ch {name: 'win' durable: $jr}]]
+[= $rep [$sched:restore $jr {'win': $ch}]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 10]]]
+[?receive from=$ch]]
+#]]
+   [out-text [#
+[tick timer=win]
+#]]
+  ]
+
+  [case id=sched-025-restore-orphaned-surfaced level=core ring=2
+   [tags sched restore orphaned finding not-dropped]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $jr [$journal:open "mem://sched" "tenant"]]
+[= $t [$sched:after [$time:duration-m 10] $ch {name: 'no-ack' durable: $jr}]]
+[$sched:restore $jr {}]]
+#]]
+   [out-text [#
+[restore-report rearmed=0 skipped=0 orphaned=1 [orphaned [orphan name=no-ack]]]
+#]]
+  ]
+
+  [case id=sched-026-canceled-durable-not-rearmed level=core ring=2
+   [tags sched durable cancel closed not-rearmed restore]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $jr [$journal:open "mem://sched" "tenant"]]
+[= $t [$sched:after [$time:duration-m 10] $ch {name: 'win' durable: $jr}]]
+[= $c [$sched:cancel $t]]
+[$sched:restore $jr {'win': $ch}]]
+#]]
+   [out-text [#
+[restore-report rearmed=0 skipped=0 orphaned=0]
+#]]
+  ]
+
+  [case id=sched-027-durable-recur-restore level=core ring=2
+   [tags sched durable recur restore rearmed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $jr [$journal:open "mem://sched" "tenant"]]
+[= $r [$time:recurrence :daily '1970-01-01T00:00:00Z' 'UTC' {count: 3}]]
+[= $t [$sched:recur $r $ch {name: 'nightly' durable: $jr}]]
+[$sched:restore $jr {'nightly': $ch}]]
+#]]
+   [out-text [#
+[restore-report rearmed=1 skipped=0 orphaned=0]
+#]]
+  ]
+
+  [# ── 028-036: negatives ── #]
+
+  [case id=sched-028-after-nonpositive-dur-CXER4971 level=core
+   [tags sched negative arg-invalid duration]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[$sched:after [$time:duration-m 0] $ch]]
+#]]
+   [out-err [#
+cx-err:CXER4971
+#]]
+  ]
+
+  [case id=sched-029-after-bad-ev-CXER4971 level=core
+   [tags sched negative arg-invalid ev]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[$sched:after [$time:duration-m 10] 'not-callable']
+#]]
+   [out-err [#
+cx-err:CXER4971
+#]]
+  ]
+
+  [case id=sched-030-at-bad-when-CXER4971 level=core
+   [tags sched negative arg-invalid datetime]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?let [= $ch [?channel name="t" buffer=4]]
+[$sched:at "not-a-datetime" $ch]]
+#]]
+   [out-err [#
+cx-err:CXER4971
+#]]
+  ]
+
+  [case id=sched-031-bad-mode-CXER4972 level=core
+   [tags sched negative mode-invalid]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[$sched:every [$time:duration-m 1] $ch {mode: :bogus}]]
+#]]
+   [out-err [#
+cx-err:CXER4972
+#]]
+  ]
+
+  [case id=sched-032-bad-on-missed-CXER4972 level=core
+   [tags sched negative on-missed-invalid]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[$sched:every [$time:duration-m 1] $ch {on-missed: :nope}]]
+#]]
+   [out-err [#
+cx-err:CXER4972
+#]]
+  ]
+
+  [case id=sched-033-durable-no-name-CXER4973 level=core ring=2
+   [tags sched negative durable-no-name]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[?let [= $jr [$journal:open "mem://s" "t"]]
+[$sched:after [$time:duration-m 10] $ch {durable: $jr}]]]
+#]]
+   [out-err [#
+cx-err:CXER4973
+#]]
+  ]
+
+  [case id=sched-034-durable-true-no-journal-CXER4974 level=core
+   [tags sched negative durable-no-journal]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[$sched:after [$time:duration-m 10] $ch {name: 'x' durable: true}]]
+#]]
+   [out-err [#
+cx-err:CXER4974
+#]]
+  ]
+
+  [case id=sched-035-cron-malformed-time-fault level=core
+   [tags sched cron malformed time-fault composed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?let [= $ch [?channel name="t" buffer=4]]
+[$sched:cron "not a cron" $ch]]
+#]]
+   [out-err [#
+cx-err:CXER3321
+#]]
+  ]
+
+  [case id=sched-036-callback-effect-denied-CXER0271 level=core
+   [tags sched callback effect-denied capability deny-lane]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/io']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $cb [?fn [] [?send [$io:read-file "/etc/hosts"] to=$ch]]]
+[= $t [$sched:after [$time:duration-m 10] $cb]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 10]]]
+[?receive from=$ch]]
+#]]
+   [out-err [#
+cx-err:CXER0271
+#]]
+  ]
+
+  [case id=sched-037-recur-skip-large-advance-fires-once level=core
+   [tags sched recur on-missed skip large-advance perf hostile]
+  [; #853 (§6.4.1 — construction is operand-consuming) — outcomes are collected in
+     a paren SEQUENCE, not a labelling element. A computed [err] in element CHILD
+     position propagates, so `[r1 $e]` would short-circuit the construction and
+     destroy the evidence this case exists to show. Position carries what the
+     labels carried; the full err VALUE stays asserted, so nothing is weakened. ]
+   [doc [#
+HOSTILE (blocker): an unbounded :skip recur advanced across ~50000 occurrences
+must fire EXACTLY ONCE and return immediately. The prior sch_fire_recur walked
+time-next-occurrence once PER crossed occurrence even for :skip/:coalesce
+(which fire once), so this advance took minutes (O(N) in the missed count). It
+now jumps straight to the next occurrence after the target in a single
+fast-forwarding call; if the O(N) walk is reintroduced this case hangs the gate.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=16]]
+[= $r [$time:recurrence :daily '1970-01-01T00:00:00Z' 'UTC' {}]]
+[= $t [$sched:recur $r $ch {on-missed: :skip}]]
+[= $_ [$sched:test-clock-advance [$time:duration-d 50000]]]
+[= $a [?receive from=$ch]]
+[= $b [?receive from=$ch]]
+($a, $b)]
+#]]
+   [out-text [#
+([tick timer=timer-1], [err code=cx-err:CXER0202 message='receive timed out' at='8:7'])
+#]]
+  ]
+
+  [case id=sched-038-restore-no-duplicate-timer level=core ring=2
+   [tags sched restore durable dedup worker-recycle hostile]
+  [; #853 (§6.4.1 — construction is operand-consuming) — outcomes are collected in
+     a paren SEQUENCE, not a labelling element. A computed [err] in element CHILD
+     position propagates, so `[r1 $e]` would short-circuit the construction and
+     destroy the evidence this case exists to show. Position carries what the
+     labels carried; the full err VALUE stays asserted, so nothing is weakened. ]
+   [doc [#
+HOSTILE (major): restore re-arms a durable intent by name, but the registry was
+keyed by a fresh monotonic id, so re-arming a name already live left a
+DUPLICATE timer (both fired, doubling delivery, §2.4 worker-recycle wrong).
+sched-024 only receives once so it never saw the duplicate; here we arm 'win',
+restore it, advance, and receive TWICE: exactly ONE tick must arrive (the
+second receive times out). Name is now the registry identity.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=8]]
+[= $jr [$journal:open "mem://sched" "tenant"]]
+[= $t [$sched:after [$time:duration-m 10] $ch {name: 'win' durable: $jr}]]
+[= $rep [$sched:restore $jr {'win': $ch}]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 10]]]
+[= $a [?receive from=$ch]]
+[= $b [?receive from=$ch]]
+($a, $b)]
+#]]
+   [out-text [#
+([tick timer=win], [err code=cx-err:CXER0202 message='receive timed out' at='10:7'])
+#]]
+  ]
+
+  [case id=sched-039-tick-reaches-a-fan-out-subscriber level=core
+   [tags sched timer channel fan-out regression sup-1e]
+   [doc [#
+REGRESSION (SUP-1e class): a timer armed on a FAN-OUT channel
+(sharing=independent) delivered its tick through the GROUP queue, where no
+subscriber ever looks — a dead wire, invisible because nothing had ever armed
+a timer at a fan-out point until the supervisor module did. The tick must
+reach a subscriber's window like any other fan-out send. Pinned directly at
+the sched layer so the guarantee does not rest on supervise's fixtures alone.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="fanout-tick" sharing=independent retention=window keep=4]]
+[= $sub [?subscribe from=$ch]]
+[= $t [$sched:after [$time:duration-m 5] $ch {name: 'fan'}]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 5]]]
+[= $r [?receive from=$sub]]
+$r]
+#]]
+   [out-text [#
+[tick timer=fan]
+#]]
+  ]
+  [case id=sched-040-restore-skip-past-one-shot-dropped-and-named level=core ring=2
+   [tags sched restore one-shot on-missed skip dropped finding not-silent]
+   [doc [#
+RULED: 1324-SK-2 (a-ii, a-iii). A durable ONE-SHOT whose deadline passed while
+the process was DOWN, under an explicit `:skip`, is NOT re-armed — `:skip`
+keeps meaning skip and sched.md §2.5's parenthetical stands. What SK-2 adds is
+that the drop is never SILENT: it is NAMED in a `[dropped …]` block of the
+`[restore-report …]` (the posture §3.2 already gives an orphan) and the intent
+is CLOSED in the journal with `status 'dropped'`.
+
+The journal close is why this case restores TWICE. Without it the intent stays
+`pending`, so every subsequent boot re-drops and re-reports the same timer and
+the report never converges — the second `[restore-report …]` here is empty,
+which is the assertion that the close happened.
+
+The state is built the way a CRASHED process leaves it: the intent is appended
+by hand, then the clock moves 30 minutes past a 10-minute one-shot with NO live
+timer in this process to fire while it moves.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $jr [$journal:open "mem://sched-drop" "tenant"]]
+[= $intent [sched-intent [kind 'after'] [name 'no-ack'] [deadline 600000000000]
+             [dur-ns 600000000000] [mode 'fixed-delay'] [on-missed 'skip']
+             [status 'pending']]]
+[= $a [$journal:append $jr $intent {actor: 'sched' authority: 'sched/durable'}]]
+[= $down [$sched:test-clock-advance [$time:duration-m 30]]]
+[= $rep [$sched:restore $jr {'no-ack': $ch}]]
+[= $again [$sched:restore $jr {'no-ack': $ch}]]
+[probe [first $rep] [second $again]]]
+#]]
+   [out-text [#
+[probe [first [restore-report rearmed=0 skipped=1 orphaned=0 [dropped [drop name=no-ack kind=after deadline=600000000000]]]] [second [restore-report rearmed=0 skipped=0 orphaned=0]]]
+#]]
+  ]
+
+  [case id=sched-041-restore-fire-all-past-one-shot-fires-once level=core ring=2
+   [tags sched restore one-shot on-missed fire-all late-fire original-instant]
+   [doc [#
+RULED: 1324-SK-2. The same crashed-process state as sched-040 with the policy
+the other way: `:fire-all` re-arms the past one-shot and it fires, ONCE, on the
+next turn of the clock — a zero-duration advance is enough precisely because the
+deadline is already behind virtual-now.
+
+The re-arm keeps the intent's PERSISTED absolute deadline, never the boot
+instant (an SLA must not be a function of operator uptime — platform/flow.md
+§4.15 depends on it). That instant is enforced BY CONSTRUCTION at the single
+site that computes it (`sch_rearm_intent` passes `deadline`, not
+`r.virtual_now`) and is NOT asserted here: sched's public surface exposes no
+observable of a restored timer's arm value, since `restore` answers a report
+rather than a `[timer]` handle. Stated rather than claimed.
+
+THIS CASE IS A REGRESSION GUARD, NOT A DISCRIMINATOR — measured, not assumed:
+it produces the same output on the pre-SK-2 binary, because `:fire-all` already
+took the branch that keeps the persisted deadline. Its job is to prove that
+removing the `:skip` substitution from that expression left `:fire-all`
+untouched. The cases that were RED before SK-2 are sched-040 and sched-022.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $jr [$journal:open "mem://sched-late" "tenant"]]
+[= $intent [sched-intent [kind 'after'] [name 'win'] [deadline 600000000000]
+             [dur-ns 600000000000] [mode 'fixed-delay'] [on-missed 'fire-all']
+             [status 'pending']]]
+[= $a [$journal:append $jr $intent {actor: 'sched' authority: 'sched/durable'}]]
+[= $down [$sched:test-clock-advance [$time:duration-m 30]]]
+[= $rep [$sched:restore $jr {'win': $ch}]]
+[= $turn [$sched:test-clock-advance [$time:duration-s 0]]]
+[probe [report $rep] [fired [?receive from=$ch]]]]
+#]]
+   [out-text [#
+[probe [report [restore-report rearmed=1 skipped=0 orphaned=0]] [fired [tick timer=win]]]
+#]]
+  ]
+
+  [case id=sched-042-one-shot-intent-with-no-policy-defaults-to-fire-all level=core ring=2
+   [tags sched restore one-shot on-missed default fire-all]
+   [doc [#
+RULED: 1324-SK-2 (a-i) — the RESTORE-side half of the per-kind default. An
+intent carrying NO `[on-missed …]` child at all reads as `:fire-all` when its
+kind is a one-shot (`after`/`at`) and as `:skip` otherwise: a recurrence has a
+next occurrence to skip to and a one-shot does not.
+
+This shape only reaches a reader from a journal written before SK-2 stamped the
+effective policy at the arm site, and the fallback has to be the same per-kind
+rule rather than the old uniform `:skip` — otherwise a one-shot that never
+stated anything would be read as a DELIBERATE skip and buried. The ARM-side
+half of the same default is pinned by sched-022, whose persisted intent records
+`fire-all` for an `after` that named no policy — and that one WAS red before
+SK-2.
+
+This case is not a discriminator either, and the reason is worth writing down:
+on the pre-SK-2 binary this intent also fired, but through the OTHER path —
+read as `:skip`, then armed at `r.virtual_now`, which fires and loses the
+original instant. Same observable, wrong mechanism. sched's public surface
+exposes no observable of a restored timer's arm value, so the two are
+indistinguishable from here; sched-040 is what shows that path was a defect.
+Pinned as the RULE a-i states — a policy-less one-shot fires — not as evidence
+the rule is new.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $jr [$journal:open "mem://sched-nopolicy" "tenant"]]
+[= $intent [sched-intent [kind 'after'] [name 'legacy'] [deadline 600000000000]
+             [dur-ns 600000000000] [mode 'fixed-delay'] [status 'pending']]]
+[= $a [$journal:append $jr $intent {actor: 'sched' authority: 'sched/durable'}]]
+[= $down [$sched:test-clock-advance [$time:duration-m 30]]]
+[= $rep [$sched:restore $jr {'legacy': $ch}]]
+[= $turn [$sched:test-clock-advance [$time:duration-s 0]]]
+[probe [report $rep] [fired [?receive from=$ch]]]]
+#]]
+   [out-text [#
+[probe [report [restore-report rearmed=1 skipped=0 orphaned=0]] [fired [tick timer=legacy]]]
+#]]
+  ]
+
+  [case id=sched-043-a-foreign-past-one-shot-stays-orphaned-not-buried level=core ring=2
+   [tags sched restore orphaned one-shot skip ownership not-buried]
+   [doc [#
+RULED: 1324-SK-2 (a-iii), the ownership boundary. The drop decision runs AFTER
+the registry lookup, so a pending intent whose `name` this process does not
+bind stays ORPHANED and is left completely alone — no `[dropped …]` row, and
+NOTHING written to the journal.
+
+The alternative would have a runner write a terminal status onto another
+component's intent, which is the thing #1322's orphan rule exists to prevent: a
+runner never re-arms someone else's timer, and it must not bury one either.
+Restoring twice shows the intent is still pending the second time — the exact
+opposite of sched-040, and the same journal state both times.
+
+A regression guard by construction: it produces the same output on the pre-SK-2
+binary, because the orphan path already left a foreign intent alone. It is here
+because the FIRST draft of SK-2's implementation put the drop check BEFORE the
+registry lookup, which would have closed this intent in the journal. The case
+exists to keep that mistake from coming back.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $jr [$journal:open "mem://sched-foreign" "tenant"]]
+[= $intent [sched-intent [kind 'after'] [name 'not-mine'] [deadline 600000000000]
+             [dur-ns 600000000000] [mode 'fixed-delay'] [on-missed 'skip']
+             [status 'pending']]]
+[= $a [$journal:append $jr $intent {actor: 'sched' authority: 'sched/durable'}]]
+[= $down [$sched:test-clock-advance [$time:duration-m 30]]]
+[= $rep [$sched:restore $jr {}]]
+[= $again [$sched:restore $jr {}]]
+[probe [first $rep] [second $again]]]
+#]]
+   [out-text [#
+[probe [first [restore-report rearmed=0 skipped=0 orphaned=1 [orphaned [orphan name=not-mine]]]] [second [restore-report rearmed=0 skipped=0 orphaned=1 [orphaned [orphan name=not-mine]]]]]
+#]]
+  ]
+
+  [case id=sched-044-fire-instant-bound-into-the-fire-value level=core
+   [tags sched after callable fn fire instant at manual-clock 1358 1358-e]
+   [doc [#
+THE FIRE INSTANT (§2.1, RULED: 1358-e). A callable fire value that DECLARES a
+parameter is invoked with the instant it fired at, read from the clock that
+armed the timer — so a fired value and the deadline it fired against are a
+consistent pair, and a callback needs no clock of its own.
+
+The instant is the timer's OWN deadline, not the instant the advance reached:
+the drain moves virtual-now to each due timer's deadline before firing it (§4.2),
+so a 10-minute timer fires at `00:10:00Z` even though this advance runs the clock
+30 minutes forward. That is the property the defect had inverted — `flow`'s
+`deadline=` callback read `[$time-now]`, stamping a real 2026 instant onto a fire
+whose deadline was a 1970 virtual one, and a replay then read a pair that never
+happened (#1358 question 5).
+
+A ZERO-ARG callable is unmoved, and the second timer here says so: §2.1's zero-arg
+fire value is still invoked with no arguments, which is why no case above this one
+changes. A builtin / operator / partial fire value is likewise invoked with no
+arguments — it does its own arity checking over arguments the CALLER chose.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $wants [?fn ($at) [?send [$string $at] to=$ch]]]
+[= $plain [?fn [] [?send "no-instant" to=$ch]]]
+[= $t1 [$sched:after [$time:duration-m 10] $wants]]
+[= $t0 [$sched:after [$time:duration-m 20] $plain]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 30]]]
+[seq [$sched:timer-state $t1] [$sched:timer-state $t0]
+     [?receive from=$ch] [?receive from=$ch]]]
+#]]
+   [out-text [#
+[seq 'fired' 'fired' '1970-01-01T00:10:00Z' 'no-instant']
+#]]
+  ]
+
+  [case id=sched-045-restored-timer-appends-its-terminal level=core ring=2
+   [tags sched restore durable fired terminal journal core-code-1]
+   [meta [#
+note: cx-core-code#1: a timer re-armed by restore keeps its intent's
+note: durability, so its firing appends the terminal exactly as the original
+note: arm's would (sched.md §2.4, §4.5) and a second restore finds nothing
+note: pending — it re-armed (and re-fired) a fired timer before.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t" buffer=4]]
+[= $jr [$journal:open "mem://sched45" "tenant"]]
+[= $t [$sched:after [$time:duration-m 10] $ch {name: 'win' durable: $jr}]]
+[= $rep [$sched:restore $jr {'win': $ch}]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 10]]]
+[= $tick [?receive from=$ch]]
+($rep, $tick, [$sched:restore $jr {'win': $ch}])]
+#]]
+   [out-text [#
+([restore-report rearmed=1 skipped=0 orphaned=0], [tick timer=win], [restore-report rearmed=0 skipped=0 orphaned=0])
+#]]
+  ]
+
+  [case id=sched-046-a-fire-that-re-arms-its-name-keeps-the-new-intent level=core ring=2
+   [tags sched durable restore re-arm same-name terminal journal core-code-1]
+   [meta [#
+note: A durable one-shot whose callback re-arms its OWN name (a flow until's
+note: every= wait) leaves the new intent pending: restore folds the journal
+note: by name, so the fired timer's terminal must not be written over the
+note: re-arm's pending row. Written after the callback it buried the live
+note: intent and the next restore re-armed nothing (found with core-code#1:
+note: the reference bulk-export scenario stalled thirteen invocations).
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/time']
+[?let [= $jr [$journal:open "mem://sched46" "tenant"]]
+[= $ch [?channel name="t46" buffer=4]]
+[= $again [?fn ($v) [$sched:after [$time:duration-m 10] $ch {name: 'w46' durable: $jr}]]]
+[= $t [$sched:after [$time:duration-m 10] $again {name: 'w46' durable: $jr}]]
+[= $_ [$sched:test-clock-advance [$time:duration-m 10]]]
+[$sched:restore $jr {'w46': $ch}]]
+#]]
+   [out-text [#
+[restore-report rearmed=1 skipped=0 orphaned=0]
+#]]
+  ]
+
+  [case id=sched-core90-a-cron-timer-leaves-sleep-to-return level=core grant='clock'
+   [tags sched cron sleep wall-clock cx-core-code-90 STREAM-1]
+   [title [#cx-core-code#90: with a per-second $sched:cron timer armed, [?sleep] returns after its duration, firing the timer at its safepoints — each re-arm asked time:next-occurrence, which walked from the rule's 1970 anchor one interval at a time (~4 s), so the timer never caught up and the sleep spun#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched' as=sched]
+[?let [= $ch [?channel name="core90" buffer=64]]
+      [= $t [$sched:cron "*/1 * * * * *" $ch {name: "core90"}]]
+      [= $z [?sleep 1200ms]]
+      [= $c [$sched:cancel $t]]
+  ([$name $z], $c)]
+#]]
+   [out-text [#
+(ok, true)
+#]]
+  ]
+  [case id=sched-047-unknown-option-key-refused level=core
+   [tags sched negative options unknown-key 1812 gap-172]
+   [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="t47" buffer=4]]
+[$sched:every [$time:duration-m 1] $ch {mode: :fixed-rate, nonsense: 1}]]
+#]]
+   [out-err [#
+cx-err:CXER0100
+#]]
+  ]
+  [case id=sched-093-a-recurrence-never-fires-for-an-occurrence-before-its-arm level=core
+   [tags sched cron recur first-occurrence cx-core-code-93 STREAM-1]
+   [title [#cx-core-code#93 (sched.md §2.3): a recurrence's first fire is its first occurrence at or after the arm — a seconds cron armed half a second past a boundary does not fire for that boundary (it fired at once, for an occurrence nobody scheduled), and fires at the next one#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?let [= $ch [?channel name="c93" buffer=8]]
+      [= $a [$sched:test-clock-advance [$time:duration-ms 500]]]
+      [= $t [$sched:cron "*/1 * * * * *" $ch {name: "c93"}]]
+      [= $b [$sched:test-clock-advance [$time:duration-ms 400]]]
+      [= $early [?match [?receive from=$ch] [case [err] :none] [else :fired]]]
+      [= $c [$sched:test-clock-advance [$time:duration-ms 200]]]
+      [= $on-time [?match [?receive from=$ch] [case [err] :none] [else :fired]]]
+      [= $x [$sched:cancel $t]]
+  ($early, $on-time)]
+#]]
+   [out-text [#
+(:none, :fired)
+#]]
+  ]
+]

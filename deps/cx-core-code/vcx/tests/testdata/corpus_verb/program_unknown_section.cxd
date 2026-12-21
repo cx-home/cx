@@ -1,0 +1,25 @@
+[test-suite name=corpus-verb-program-unknown-section ring=1
+
+ [# #1636 (RULED: RS-31 — D70a1's interim (b)): a PROGRAM case carrying a
+    section no grader reads. The program lane reads [in-cx …], [in-code …],
+    [out-text …], [out-multiset …], [out-effects …] and [out-err …] and
+    ignores only commentary ([doc]/[desc]/[note]/[why]); anything else is an
+    expectation it would silently never check. The verb REFUSES the file by
+    name, exit 2, naming the case and the section. #]
+
+ [case id=corpus-verb-unknown-section-001 level=core
+  [tags corpus-verb 1636]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+  [out-bogus [#
+anything at all
+#]]
+ ]
+]

@@ -425,7 +425,7 @@ p.lede {
   margin: 0 0 1.1rem;
 }
 
-/* The axiom (AXIOM-1) — the owner's statement of what CX is, verbatim; it
+/* The axiom (AXIOM-1 + AXIOM-2) — the owner's statement of what CX is, verbatim; it
    opens the why page and precedes the lead. Full ink, an accent rule. */
 p.axiom {
   color: var(--ink);
@@ -852,6 +852,27 @@ p.fn-sig code { font-size: 0.82em; color: var(--ink); background: var(--chip); }
 figure.ring-figure { margin: 1rem 0 1.4rem; }
 figure.ring-figure svg { width: 100%; max-width: 640px; height: auto; display: block; margin: 0 auto; }
 figure.ring-figure a { display: block; }
+/* cx-private#2178: the pattern figures (scripts/gen_site/pattern_svg.cx). A
+   drawing keeps a readable width on a phone and scrolls within itself, the
+   way a table does; its title and sentence are page text. */
+figure.pattern-figure { margin: 1.4rem 0 1.8rem; }
+figure.pattern-figure > svg { width: 100%; max-width: 720px; height: auto; display: block; margin: 0 auto; }
+figure.pattern-figure .pf-title { margin: 0 0 0.5rem; font-family: var(--font-mono); font-size: 13px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); }
+figure.pattern-figure .pf-caption { margin: 0.6rem auto 0; max-width: 40rem; text-align: center; font-family: var(--font-body); font-size: 1rem; color: var(--muted); }
+.pf-ships-head { display: flex; align-items: center; gap: 0.7rem; margin: 1.3rem 0 0.6rem; flex-wrap: wrap; }
+.pf-ships-head svg { width: 34px; height: 34px; flex: none; }
+.pf-ships-head h3 { margin: 0; font-family: var(--font-mono); font-size: 14px; letter-spacing: 0.14em; text-transform: uppercase; }
+.pf-ships-head p { margin: 0; color: var(--muted); }
+.pf-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(15rem, 1fr)); gap: 1rem 1.8rem; }
+.pf-grid-components { grid-template-columns: repeat(auto-fill, minmax(11rem, 1fr)); }
+.pf-group h4 { margin: 0 0 0.15rem; font-family: var(--font-mono); font-size: 12px; font-weight: 600; letter-spacing: 0.14em; text-transform: uppercase; color: var(--accent); }
+.pf-group h4 a { color: inherit; }
+.pf-group ul { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 0 1rem; }
+.pf-group li { margin: 0; font-family: var(--font-mono); font-size: 16px; line-height: 1.75; }
+@media (max-width: 640px) {
+  figure.pattern-figure:not(.pattern-transform):not(.pattern-ships) { overflow-x: auto; }
+  figure.pattern-figure:not(.pattern-transform):not(.pattern-ships) > svg { min-width: 620px; }
+}
 .hero-fig svg { max-width: 100%; }
 ul.tldr { margin: 0.4rem 0 1rem; }
 ul.tldr li { margin: 0.25rem 0; }

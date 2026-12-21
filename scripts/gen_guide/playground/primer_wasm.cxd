@@ -11,5 +11,6 @@ answers as its fixture records (a marker nobody needs any more is a lie the
 page tells), and fails an unlisted example that does not. A row naming an id
 the primer does not cite is refused by the generator.
 #]]
-
+ [differs id=program-conc-019-producer-consumer-pattern
+  why='Each [?worker] runs on a thread of its own, and the engine in this page has no threads.']
 ]

@@ -1,0 +1,27 @@
+[; file-drop/orders.field_map.cxd — THE ORDER'S FIELD MAP (cx-platform-flow §4.31; cx-home/cx-platform-reference#16):
+   how a parsed drop record becomes an order — the one source of transform.cx's record shaping.
+   transform.cx's three-format parse (records-of) reads a CSV row or an XML <order> into a [drop …]
+   source record, and the def COMPILED from this map (`cx integration compile`, spliced into
+   transform.cx by `make integration`, never edited there) shapes it: id, customer and currency as
+   strings, total through transform.cx's number-or-text (the code row: a number when the trimmed
+   text is one, else the text as it came, which the contract, schemas/order.schema.json, then
+   refuses). A JSON drop is already shaped and is not mapped.
+   `cx integration field orders.field_map.cxd order total` is the field's page. ]
+[field_map target_domain=order
+  [meta 'The partner\'s nightly order files into the warehouse\'s order rows.']
+  [fields
+    [field target=id source_system=drop source_field=id source_type=string target_type=string required=true nullable=false pk=true fk=false
+      'The partner\'s order id, the warehouse\'s business key.'
+      [lineage [source system=partner-drop field=id 'The id column of a CSV drop, the id attribute of an XML order.']]]
+    [field target=customer source_system=drop source_field=customer source_type=string target_type=string required=true nullable=false pk=false fk=false
+      'The customer\'s handle as the partner keeps it.'
+      [lineage [source system=partner-drop field=customer 'The customer column, the <customer> element.']]]
+    [field target=total source_system=drop source_field=total source_type=string target_type=float required=true nullable=false pk=false fk=false
+      'The order total in its currency: a number when the trimmed text is one, else the text as it came, which the contract then refuses.'
+      [transform type=code fn=number-or-text]
+      [validation type=regex pattern='^-?[0-9]' on_failure=flag
+        'A total that is not a number is flagged and kept: the contract (schemas/order.schema.json) refuses it with its reason.']
+      [lineage [source system=partner-drop field=total 'The total column, the <total> element, as text.']]]
+    [field target=currency source_system=drop source_field=currency source_type=string target_type=string required=true nullable=false pk=false fk=false
+      'The ISO currency code.'
+      [lineage [source system=partner-drop field=currency 'The currency column, the <currency> element.']]]]]

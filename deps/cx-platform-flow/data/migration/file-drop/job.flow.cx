@@ -1,0 +1,31 @@
+[; file-drop/job.flow.cx — THE JOB: one night's drop, as a flow document. STARTED by the cron
+   binding in runner.cx (`cx flow serve`: [on kind=schedule cron=:todo], flow.md §4.24),
+   which delivers the occurrence it serves as the run's one argument (cx-platform-flow#25); an
+   operator starts a night by hand with the same argument (`cx flow run … --occurrence=…`).
+   __name__.job.cxd DECLARES it (flow.md §4.27): its `pipeline` step runs the pipeline
+   __name__.pipeline.cxd declares.
+
+     discover   the declarations checked, then the extractor's listing: every file in the SFTP
+                drop, the FTPS drop and the local drop directory, as `sftp:in/<name>`,
+                `ftps:in/<name>`, `local:<name>`, for the night the occurrence names
+     per-file   FAN-OUT: one child run of the PIPELINE per file (pipeline.flow.cx, pinned by its
+                content address below — editing the pipeline changes the address, and the night
+                is refused when the job pins another). One at a time (`max-parallel=1`), and a
+                file whose pipeline fails does not fail the night (`tolerate=100%`): its run stays
+                in the journal, failed, for the operator. The job composes ONE pipeline, so the
+                run tree holds one pivot, the pipeline's load (flow.md §4.7 counts a map body once).
+
+   No mail step: the job's lifecycle events (flow.md §4.11a: run-started, run-done,
+   run-compensated on `flow-events:file-drop-job`) and every dead-letter are mailed by the
+   deployment's mail sinks (smtp.md §3.9), never by the flow.
+
+   The run id is the content address over (this document, the actor, the nonce = the occurrence),
+   so every tick inside one occurrence, and every restart, re-issues the same start — a live run
+   RESUMES, a finished one answers deduped; it never runs a night twice. ]
+[flow name="file-drop-job"
+  [args [occurrence::string]]
+  [step name="discover"
+        [do 'drop/discover' [occurrence $args/occurrence]]]
+  [map name="per-file" over="$steps/discover/result/files/file" max-parallel=1 tolerate=100%
+    [step name="pipeline" flow=:todo
+          [args [source $item]]]]]

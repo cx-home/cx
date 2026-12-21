@@ -1,0 +1,31 @@
+[; reference/connectors/order-pipeline/scenario/order-pipeline.xap.cx — THE
+   AUTHORED DEPLOYMENT the scenario's host boots (distribution spec §6, stage
+   0; RULED: OPXAP-1, KIT-4, 1430-f).
+
+   Three packages, each row naming one — the two connectors the flow composes
+   and `order-pipeline`, the package this example owns, which carries the bus
+   connector's feature `order-events` (the host dispatches a verb through the
+   feature→package map it builds at boot, so the grants below name the
+   FEATURE and the row its package; RULED: FDISP-1) — and who may act through
+   the host's PEP: the pipeline's operator agent holds every observe verb by
+   its effect class, and each act the flow orders by name. That is the whole
+   of what this document says. The deployment's name and its `[runtime …]`
+   block — the one journal, the two sealed providers, the seam's grants and
+   the three `[connector]` rows — are the BINDING's (../deploy/sandbox.cx),
+   spliced in by install.cx, as crm-rest's scenario splices its own (I-2).
+
+   The order book is not polled: every read is a step the flow orders, so the
+   binding carries no `[sync source=]` row (SYNC-6) — the host arms no timer. ]
+[xap
+ [features
+  [feature name=crm-rest package=crm-rest]
+  [feature name=orders-db package=orders-db]
+  [feature name=order-pipeline package=order-pipeline]]
+ [agents
+  [agent name=pipeline-operator
+   [capability feature='*' verb=observe]
+   [capability feature=order-events verb=approve]
+   [capability feature=order-events verb=withdraw]
+   [capability feature=order-events verb=publish]
+   [capability feature=order-events verb=retract]
+   [capability feature=crm-rest verb=create-contact]]]]

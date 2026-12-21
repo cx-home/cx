@@ -1,0 +1,22 @@
+# archetypes/features/invoices.cx — the `invoices/…` acts the flow archetypes bind (flow.md §4.29).
+# A STAND-IN for the standard feature set's invoices verbs: the set is authored and
+# published elsewhere (xap_feature_distribution_market.md §9 item 10), so the
+# archetypes are graded here against this act surface — the same names, fields
+# and [compensates]/[idempotent] declarations a tenant's composed grammar
+# carries. Each act answers its record; nothing here reaches a real system.
+
+[?def issue scope=public impure [effects [write]] [idempotent] [returns element]
+  ($invoice::string $account::string $amount::decimal)
+  [invoiced invoice=$invoice account=$account amount=$amount]]
+
+[?def mark-paid scope=public impure [effects [write]] [idempotent] [returns element]
+  ($invoice::string)
+  [paid invoice=$invoice]]
+
+[?def write-off scope=public impure [effects [write]] [idempotent] [returns element]
+  ($invoice::string)
+  [written-off invoice=$invoice]]
+
+[fn-doc name=issue scope=public purity=impure [summary """Issue an invoice for amount to an account; idempotent per invoice."""]]
+[fn-doc name=mark-paid scope=public purity=impure [summary """Mark an invoice paid; idempotent per invoice."""]]
+[fn-doc name=write-off scope=public purity=impure [summary """Write an unpaid invoice off to collections; idempotent per invoice."""]]

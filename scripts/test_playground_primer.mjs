@@ -29,6 +29,10 @@
 //   (6) an ERROR IS A VALUE: a program the engine refuses prints an
 //       `[err …]` value in the CX pane, projected to JSON too — never an
 //       empty pane or a crash banner alone;
+//   (8) the DATASET BOX (cx-private#2026): a cx pivots query over each sample
+//       table and a pasted CSV answers its recorded table on the Table tab;
+//       an unbound $data is an error value; a bad CSV names its row; a sample
+//       travels in the share link, a pasted CSV does not;
 //   (7) SHARE-BY-URL round-trips: edited text shared from the Data
 //       reading, from the Code reading, and from a Code example that reads
 //       a document reopens, from the link alone, as the same reading and
@@ -326,6 +330,93 @@ for (const r of READINGS) {
         { prog: '[?for [user [name $n] [email $e]]\n  [yield [mail to=$e name=$n]]]', doc: SHARED_DOC });
     }
   }
+}
+
+// (8) the DATASET BOX (cx pivots, cx-private#2026): a cx pivots query over each sample table and
+// over a pasted CSV, chosen through the box's own controls and run through the Run button, answers
+// the recorded table on the Table tab ([$table:render]; tests/datasets.expect.json, recorded from
+// the native cx over the same prelude); with no dataset $data is the engine's unbound-name error,
+// shown as a value; a bad pasted CSV is the reader's error, shown in the box with its row; a
+// sample travels in a share link by name and a pasted CSV does not; and every primer example over
+// $data carries the page's own prelude for one sample.
+{
+  const DSX = JSON.parse(readFileSync(resolve(PLAYGROUND, 'tests/datasets.expect.json'), 'utf8')).cases;
+  const before = failures.length;
+  const code = EXAMPLES.find(e => e.reading === 'code' && e.runnable !== false && !e.wasmUnsupported && !readsDoc(e));
+  if (!code || !(await open(code))) fail('dataset box: no code example to start from');
+  const runWith = (ds, csv, prog) => evalJs(`(() => {
+    const sel = document.getElementById('cxp-ds-select'), paste = document.getElementById('cxp-ds-paste');
+    const p = document.getElementById('cxp-input');
+    if (!sel || !paste) return 'no-box';
+    p.value = ${JSON.stringify(prog)};
+    p.dispatchEvent(new Event('input', { bubbles: true }));
+    if (${JSON.stringify(csv)} !== null) paste.value = ${JSON.stringify(csv)};
+    sel.value = ${JSON.stringify(ds)};
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+    for (const k of ['cx', 'json', 'xml']) document.getElementById('cxp-out-' + k).querySelector('code').dataset.raw = '';
+    document.getElementById('cxp-table-text').textContent = '';
+    document.getElementById('cxp-run').click();
+    return 'ok';
+  })()`, 20000);
+  const box = () => evalJs(`JSON.stringify({
+    table: document.getElementById('cxp-table-text').textContent,
+    tableTab: document.getElementById('cxp-out-table').classList.contains('is-active'),
+    info: document.getElementById('cxp-ds-info').textContent,
+    infoErr: document.getElementById('cxp-ds-info').classList.contains('is-error'),
+    sel: document.getElementById('cxp-ds-select').value,
+  })`, 20000).then(JSON.parse);
+  for (const c of DSX) {
+    if (await runWith(c.name, c.name === 'paste' ? c.csv : null, c.prog) === 'no-box') { fail('dataset box: the page has no dataset box'); break; }
+    const s = await waitFor(s => s.cx !== '', `the ${c.name} dataset's answer`);
+    let b = await box();
+    for (let i = 0; i < 50 && b.table === ''; i++) { await new Promise(r => setTimeout(r, 100)); b = await box(); }
+    if (/^\s*\[err\b/.test(s.cx)) fail(`dataset ${c.name}: the query answered ${JSON.stringify(s.cx.slice(0, 200))}`);
+    else if (b.table !== c.table) fail(`dataset ${c.name}: the Table tab shows ${JSON.stringify(b.table.slice(0, 200))}, recorded ${JSON.stringify(c.table.slice(0, 200))}`);
+    else if (!b.tableTab) fail(`dataset ${c.name}: a run over $data did not open on the Table tab`);
+    else console.log(`  ok   dataset ${c.name}: ${c.table.split('\n').length - 1} rows on the Table tab, as recorded`);
+  }
+  // with no dataset, $data is unbound — the engine's own error, as a value
+  await runWith('', null, '[?for [in $r $data] [yield $r]]');
+  {
+    const s = await waitFor(s => s.cx !== '', 'the unbound $data answer');
+    if (!/^\s*\[err\b/.test(s.cx) || !/unbound/i.test(s.cx)) fail(`dataset none: a program naming $data answered ${JSON.stringify(s.cx.slice(0, 160))}, not the unbound-name error value`);
+    else console.log(`  ok   dataset none: $data is unbound → ${s.cx.split('\n')[0].slice(0, 80)}`);
+  }
+  // a bad pasted CSV: the reader's error, in the box, naming its row
+  await runWith('paste', 'a,b\n1,"x\n', '[?for [in $r $data] [yield $r]]');
+  {
+    await waitFor(s => s.cx !== '', 'the bad CSV answer');
+    const b = await box();
+    if (!b.infoErr || !/row/i.test(b.info)) fail(`dataset paste (bad CSV): the box says ${JSON.stringify(b.info)}, not the reader's error with its row`);
+    else console.log(`  ok   dataset paste (bad CSV): the box shows ${JSON.stringify(b.info.slice(0, 90))}`);
+  }
+  // share: a sample by name; a pasted CSV never
+  for (const [ds, csv, want] of [['people', null, true], ['paste', DSX.find(c => c.name === 'paste').csv, false]]) {
+    await runWith(ds, csv, '[?for [in $p $data] [yield $p]]');
+    await waitFor(s => s.cx !== '', `the ${ds} answer before sharing`);
+    await evalJs(`document.getElementById('cxp-share').click()`, 20000);
+    const link = (await waitFor(s => /^#r=/.test(s.hash), `the share link (${ds})`)).hash;
+    const has = new RegExp('(^|&)ds=' + ds + '(&|$)').test(link.slice(1));
+    if (has !== want) fail(`dataset ${ds}: the share link ${want ? 'lacks' : 'carries'} the dataset (${link.slice(0, 80)}…)`);
+    else console.log(`  ok   dataset ${ds}: the share link ${want ? 'names the sample' : 'leaves the pasted CSV out'}`);
+  }
+  // every primer example over $data: its recorded prelude is the page's for one sample
+  const withData = EXAMPLES.filter(e => e.prelude);
+  if (withData.length < 2) fail(`dataset box: ${withData.length} primer example(s) use $data — the primer carries at least two`);
+  for (const e of withData) {
+    const hit = await evalJs(`(() => {
+      const d = window.cxPlaygroundDatasets || { samples: [] };
+      const sel = document.getElementById('cxp-ds-select');
+      return JSON.stringify(Array.from(sel.options).map(o => o.value));
+    })()`, 20000).then(JSON.parse);
+    const s = await open(e);
+    if (!s) continue;
+    const b = await box();
+    if (!b.sel || !hit.includes(b.sel) || b.sel === 'paste') fail(`${e.id}: the page found no sample whose prelude the fixture carries (box: ${JSON.stringify(b.sel)})`);
+    else if (s.match !== 'yes') fail(`${e.id}: over the ${b.sel} sample this engine answers differently from its fixture`);
+    else console.log(`  ok   ${e.id}: the box selects ${b.sel}, and the answer is the fixture's`);
+  }
+  if (failures.length === before) console.log('  ok   the dataset box: samples, a pasted CSV, an unbound $data, a bad CSV and the share link');
 }
 
 const restarts = (await state()).restarts;

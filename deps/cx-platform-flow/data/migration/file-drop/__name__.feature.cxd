@@ -1,0 +1,60 @@
+[; file-drop/__name__.feature.cxd — THE EXTRACTOR's declaration: the partner's nightly drop as a
+   connector feature (cx-platform/connector; connector.md §3.13 sftp, §3.14 ftp; RULED: 1430-e).
+
+   ONE FEATURE, TWO GATEWAYS. The partner drops order files on an SFTP server and, for the
+   partners that cannot speak SSH, on an FTPS server; both are the ONE file surface (list, get)
+   under a root no path escapes. The host, port, user, the SFTP known-hosts pin and the credential
+   HANDLES are the deployment's (drop.cx builds it), never this document's. The third source, a
+   local drop directory, is read by the extractor with cx-stdlib/io: the kit has no filesystem
+   kind (connector.md, by design).
+
+   The kit moves octets and never reads them: parsing is the TRANSFORM's (transform.cx). ]
+[feature name=partner-drop version="1"
+ [summary 'The partner order drop, over SFTP and FTPS.']
+
+ [nouns
+  [noun name=drop-file identity=:todo
+   [summary 'One file in the drop directory.']
+   [field name=name type=text]
+   [field name=size type=int]
+   [field name=modified type=instant]]]
+
+ [verbs
+  [verb name=list-sftp effect=observe via=drop-sftp op=list
+   [summary 'List the drop over SFTP — the listing IS the walk.']
+   [intent [do :list-sftp]]
+   [reads drop-file]]
+  [verb name=fetch-sftp effect=observe via=drop-sftp op=get
+   [summary 'Fetch one drop file over SFTP.']
+   [intent [do :fetch-sftp [path]]]
+   [reads drop-file]]
+  [verb name=list-ftps effect=observe via=drop-ftps op=list
+   [summary 'List the drop over FTPS.']
+   [intent [do :list-ftps]]
+   [reads drop-file]]
+  [verb name=fetch-ftps effect=observe via=drop-ftps op=get
+   [summary 'Fetch one drop file over FTPS.']
+   [intent [do :fetch-ftps [path]]]
+   [reads drop-file]]]
+
+ [source
+  [gateway name=drop-sftp kind=:todo priority=1 auth=:todo rung=snapshot-diff
+           root='/drop' known-hosts='drop-known-hosts'
+    doc='the partner SFTP drop'
+    [transfer max-bytes=1048576 max-seconds=60 stall-seconds=10]
+    [paginate style=listing max-pages=20 path='in' page-size=50 max-items=1000]]
+  [gateway name=drop-ftps kind=:todo priority=2 auth=:todo rung=snapshot-diff
+           root='/drop' tls=:explicit mode=:passive
+    doc='the partner FTPS drop'
+    [transfer max-bytes=1048576 max-seconds=60 stall-seconds=10]
+    [paginate style=listing max-pages=20 path='in' page-size=50 max-items=1000]]]
+
+ [requirements
+  [requirement kind=functional as=operator traces=list-sftp
+   [want 'to list the SFTP drop'] [so 'every dropped file is ingested']]
+  [requirement kind=functional as=operator traces=fetch-sftp
+   [want 'to fetch one SFTP drop file'] [so 'its records reach the warehouse']]
+  [requirement kind=functional as=operator traces=list-ftps
+   [want 'to list the FTPS drop'] [so 'every dropped file is ingested']]
+  [requirement kind=functional as=operator traces=fetch-ftps
+   [want 'to fetch one FTPS drop file'] [so 'its records reach the warehouse']]]]

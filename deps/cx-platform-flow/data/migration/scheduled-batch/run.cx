@@ -1,0 +1,45 @@
+[; scheduled-batch — the daily sales report: three sources joined, a PDF written and attached,
+   finance mailed, a provenance record kept — under a deployment whose every credential is a
+   secrets handle, STARTED by its cron binding.
+
+     1. Ratesly (mock/fx.cx, the FX API) and the finance mailbox (tools/mail_sink.cx over TLS, with
+        a login) start on loopback; the catalog and the day's sales export are written (apps.cx seed)
+     2. the declarations: the pipeline (once per source, each transform validated against its
+        source's schema) and the job checked against their flows (flow.md §4.27)
+     3. the schedule as bound: runner.cx's [on kind=schedule cron=:todo] row and the job it starts;
+        with its ingress port taken, `cx flow serve` refuses to start and starts nothing
+     4. `cx flow serve runner.cx`: the cron binding starts the latest occurrence's run; it crashes
+        in the join (exit 3). Served again, the same occurrence's run resumes and finishes; served
+        a third time, it is done — nothing runs twice. The runner ticks on its courier; nothing
+        sleeps on an armed cron
+     5. the report: the join, the DLQ, the provenance record VERIFIED, both journals' hash chains,
+        the mail and its PDF attachment
+     6. the occurrence after it started by hand (`cx flow run --occurrence=…`): done. Then Ratesly
+        goes down; the operator starts the next day by hand (`cx flow run --occurrence=…`,
+        the day worked out from the occurrence): the rates pipeline fails and the day winds back
+        to :compensated
+     7. the job's events — started, records parked, finished, failed — through the declared mail
+        event sinks to the in-process SMTP test server, each once
+     8. the integration record (integration.cxd) against the runs, as `cx integration runs` reads
+        them: three occurrences expected, three runs observed, the wound-back day a failure with its
+        reason and the on-call alarm its notice; `drift` empty, then — pipeline.decl.cx's sales park
+        step renamed in a copy — the record's sales row named [renamed]
+
+   runner.cx keeps its journal in ../.work/scheduled-batch (its [journal url=]); the batch's
+   store, the inputs and the mailbox live beside it. BATCH_DAY is the scenario's business day,
+   fixed so the transcript is the same whatever day the cron runs; a deployment names none and the
+   job's first step takes the UTC day before the occurrence it is started for (the day started by
+   hand below names none, so its occurrence decides).
+   `cx migration scenarios` runs it from scheduled-batch/:  cx --allow-clock --allow-env --allow-read --allow-write --allow-subprocess run.cx ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path' as=path]
+[?lib 'cx-stdlib/map' as=map]
+
+[?const work '../.work/scheduled-batch']
+
+[?def main impure ()
+  [todo about=main why="what `main` answers in the reference app" like=scheduled-batch]]
+
+[$r:finish $main]

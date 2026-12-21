@@ -1,0 +1,112 @@
+[deps
+  [doc [#
+The repositories cx-platform-store builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+NOTE (this repository): extract-store/ carried no REPORT.md at prep time (the
+one gap in the five-repo batch), so the import survey below was derived fresh
+against this filtered tree rather than read from a REPORT S3 -- see the
+REPORT-REPO.md flag. `tools/import_homes.cx` (copied in from another prep)
+plus manual context checks on every hit: stdlib/{store,audit,journal,live}.cx
+carry ZERO genuine top-level imports (audit.cx none at all; the others' every
+[?lib] hit sits inside a [fn-doc […] [example [code """…"""]]] block, the same
+class every other extraction in this batch found); stdlib/ft.cx's only hits
+are likewise example-only. The five genuine imports are all in the example
+PROGRAMS and the bench harness, not the stdlib/ module sources: cx-stdlib/io
+(examples/cxstore/dir-sync/{watch,materialize,ingest}.cx) and
+cx-stdlib/{re,strings,time,math} (bench/rowset/guard.cx). cx-platform/store,
+cx-platform/journal and cx-platform/live are this repo's OWN published
+namespaces (self-imports in the two client.cx examples), not cross-repo.
+
+CATCH-UP (K3, this repository's leave step, RULED: RS-12, RS-8): re-surveyed
+against `origin/release/0.18` at `96a7d2295a2c2bd008cd32dfd4dcf5709d66b1d8` (a
+second pass, after the head moved on: #1652's fix -- a writer killed between
+its first segment install and its manifest write no longer bricks a fresh
+root -- patched into store_cxpack.v and platform_store_pack_umbrella_test.v
+byte-for-byte from the head's own commit 01904eb86/f20d6626d, and audit.md's
+two mail links (smtp.md/imap.md) repointed at cx-platform-mail's pages the
+same way the head's own fix-d57809833 merge did) —
+the same five genuine imports, unchanged; the RS-24 store split (module
+`store`, `vcx/platform/` -> `vcx/store/`) and the net split's HTTP/2 move
+(`store_grpc_{h2,hpack,huffman}.v` retired here, now `cxnet`'s hpack.v /
+hpack_huffman.v, reached transitively through cx-private's own deps.cxd) are
+both already on the pinned commit. `vcx/code/stdlib_ft.v` does NOT come with
+this catch-up: `code`'s `stdlib_dispatch.v` still calls `ft_stdlib_builtin()`
+as a same-module V function call, not an `import` (D71a, the mail leave
+step's LETTER shape) -- it stays cx-private's, moved through the
+registration hook once `impl/cx-F-dispatch-registry` merges; the ft MODULE's
+CX-level surface (stdlib/ft.cx, spec/03-approved/stdlib/ft.md,
+conformance/stdlib/ft.cxd) leaves whole, same as before. (cx-core-code#103,
+2026-10-08: ft is Ring 1, and the three files moved to cx-core-code beside
+its V half, D76c.)
+
+FOUND BUILDING THIS BRANCH (RS-8): `vcx/cmd/store_{serve,rotate,principal}_d_
+cx_platform.v` also do NOT come with this catch-up, the identical wall one
+level up the tree -- `vcx/cmd/platform_verbs_d_cx_platform.v` (module main,
+the platform verb table) calls `run_store_serve`/`run_store_rotate_kek`/
+`run_store_mint_principal` intra-module, not through an import, so none of
+the three can leave without that file importing and qualifying a second
+module. All three stay cx-private's; registry/repos.cxd's rules for them
+(ALLOCATED to cx-platform-store still, tracked there still) carry a LETTER:
+no registration-hook exists yet for a product's own CLI verbs the way
+`impl/cx-F-dispatch-registry` is building one for `stdlib_dispatch.v`.
+
+Re-derived 2026-09-24 for D73a (RULED: D73a, D71a, RS-18): the three verb
+files are here now, in `module store` -- vcx/store/store_{serve,rotate,
+principal}_d_cx_platform.v, bodies byte-identical to cx-private's
+vcx/cmd/ copies but for the module line, the dropped `import store` and its
+`store.` qualifiers, and store-serve's metrics version read as
+code.runtime_version() (cmd's `version` const is module main's) -- and the store's own init() registers store-serve,
+store-health, store-rotate-kek and store-mint-principal through code's CLI
+verb registry (vcx/store/store_cli_verbs_register_d_cx_platform.v, the
+entries cx's verb table carried, byte for byte). The cx-private pin moves to
+the first commit whose `code` carries register_cli_verb, the grant-scope
+helpers the verbs' --allow-* parse calls and code.runtime_version().
+Re-derived 2026-09-24 for D65d (RULED: D65d, RS-31): XSP is a product.
+The pure XSP-AUTH calculus left cx-private's vcx/code for cx-platform-xsp's
+V module vcx/xsp/ (`module xsp`), so vcx/store/store_xsp_{serve,client,
+peer}.v and the in-module store_xsp_auth_test.v import
+xsp_auth_stdlib_builtin from `xsp` instead of `code` -- the import block is
+the only change -- and cx-platform-xsp is pinned here with its
+v-fork. xsp imports `code` and `cx` only, so the pin runs one way.
+
+Re-pinned 2026-10-04 (cx-private#1768; RULED: RS-7, RS-36): the cx-private
+row pinned the pre-split front door for five cx-stdlib modules and `code`,
+every one of which ships from cx-core-code now (cx's registry/modules.cxd,
+repo=); it pins cx-core-code at its main with the module list unchanged.
+cx-platform-xsp's row moves to the commit that re-pins xsp the same way.
+
+Pinned 2026-11-11 (cx-private#2022; the owner's choice (a)): cx-platform-db,
+for its V module `cxdb`. The SQL-server substrate's postgres and mysql engines
+(vcx/store/store_sqlnet_*_d_cx_db_*.v) imported the fork's db.pg and db.mysql,
+which link libpq and libmysqlclient into every process of a build that carries
+the engines, a hello world included; they now open their connections through
+cxdb's pg_open / mysql_open, the engines $sql-open runs, which a lazy build
+(-d cx_db_lazy) loads on the first open. The edge store -> db is new and
+acyclic: cx-platform-db pins cx-core-code only (cx's registry/repos.cxd).
+#]]
+
+  [dep repo=cx-core-code sha=b2dea89f8e6d4a5907b67bde6aef3352db07cd0b module='cx-stdlib/io cx-stdlib/strings cx-stdlib/re cx-stdlib/time cx-stdlib/math cx-core-code' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-xsp sha=7a82049eb8789be0a40c0951fda341e26450be27 module='cx-platform/xsp-auth' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-db sha=9ddb55bd5574d9407f083f3bd37deea44c45abee module='db sql redis' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+]

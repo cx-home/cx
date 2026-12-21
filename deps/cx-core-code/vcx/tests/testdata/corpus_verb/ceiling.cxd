@@ -1,0 +1,34 @@
+[test-suite name=corpus-verb-ceiling ring=1
+
+ [# `cx corpus --ceiling=SPEC` (cx-private#734): every case's grant= is
+    narrowed to the ceiling, so a case granted `read` lists the root under no
+    ceiling and is denied (CXER0271, a FAIL) under `--ceiling=read=/tmp`. The
+    CLI suite runs this file with and without the flag. #]
+
+ [case id=corpus-verb-ceiling-001-read-the-root level=core packs=io grant='read'
+  [tags corpus-verb grant ceiling]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/io']
+[> [$count [$io:list-dir "/"]] 0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=corpus-verb-ceiling-002-pure-under-any-ceiling level=core
+  [tags corpus-verb ceiling]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[* 6 7]
+#]]
+  [out-text [#
+42
+#]]
+ ]
+]

@@ -1,0 +1,107 @@
+# tooling/sdist_check.cx — the cxlib source distribution is whole (cx-private#2043).
+#
+#   cx --allow-all tooling/sdist_check.cx [--libcx=PATH --python=PY>=3.10]
+#
+# Builds the sdist twice with tooling/sdist.cx (--version=0.0.0.dev0) and reads it:
+#   - the file is cxlib-0.0.0.dev0.tar.gz (PEP 625) and both builds are byte-identical
+#     (the release publish step's re-run skips a file PyPI holds with the same sha256);
+#   - every member sits under cxlib-0.0.0.dev0/, and PKG-INFO, pyproject.toml,
+#     cxlib/__init__.py, cxlib/cx.py and cxlib/README.md are there;
+#   - PKG-INFO says Name: cxlib and Version: 0.0.0.dev0, and pyproject.toml's
+#     [project] version is the same version (pip builds the wheel from it);
+#   - no libcx is inside (the native library ships in the platform wheels only).
+# With --libcx and --python it also installs the sdist into a fresh venv (pip
+# builds it with the setuptools backend pyproject.toml names, fetched from the
+# index), and imports cxlib from outside this repository with LIBCX_PATH=PATH:
+# pip must report cxlib 0.0.0.dev0, and cxlib must load from the venv and answer
+# cxlib.version().
+# Exit 0 + `sdist-check OK` on a pass; exit 1 + `sdist-check RED: <why>`.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/bytes'   as=bytes]
+[?lib 'cx-stdlib/tar'     as=tar]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/path'    as=path]
+
+[?def cat scope=public pure ($parts) [$strings:join $parts '']]
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def fail scope=public impure ($why) [?do [$say [$cat ('sdist-check RED: ', $why)]] [$env:exit 1]]]
+
+[?def flag scope=public impure ($name $d)
+  [?let [= $p [$cat ('--', $name, '=')]]
+        [= $hits [?to-sequence [?for [in $a [$env:argv]] [where [$strings:starts-with $a $p]]
+                   [yield [$strings:slice $a [+ [$strings:length $p] 1] [$strings:length $a]]]]]]
+    [?if [= [$count $hits] 0] [then $d] [else [$nth $hits 1]]]]]
+
+[?def here scope=public impure ()
+  [?let [= $d [$path:dirname [$path:dirname [$nth [$env:argv] 1]]]]
+    [?if [= $d ''] [then '.'] [else $d]]]]
+
+[?def run scope=public impure ($argv $cwd $envs)
+  [?let [= $r [$process:run $argv cwd=$cwd env=$envs timeout-ms=600000]]
+    [?match $r
+      [case [err$e] {ok: false, out: '', why: [$string $e]}]
+      [else [?if [= $r@exit-code 0]
+              [then {ok: true, out: [$strings:trim [$string $r@stdout]], why: ''}]
+              [else {ok: false, out: '', why: [$cat ([$strings:join $argv ' '], ': exit ', [$string $r@exit-code], ' ',
+                                                    [$strings:trim [$string $r@stderr]])]}]]]]]]
+
+[?def member scope=public pure ($names $n) [> [$count [?to-sequence [?for [in $x $names] [where [= $x $n]] [yield $x]]]] 0]]
+[?def text-of scope=public pure ($tb $n) [$bytes:to-string-utf8 [$tar:extract $tb $n]]]
+[?def has-line scope=public pure ($text $l) [> [$count [?to-sequence [?for [in $x [$strings:split-lines $text]] [where [= $x $l]] [yield $x]]]] 0]]
+
+[?const VER '0.0.0.dev0']
+
+[?let
+  [= $libcx [$flag 'libcx' '']]
+  [= $py [$flag 'python' '']]
+  [= $root [$here]]
+  [= $tmp [$io:temp-dir 'cxlib-sdist-check']]
+  [= $clean {LIBCX_PATH: null, LIBCX_LIB_DIR: null, PYTHONPATH: null}]
+  [= $build [?fn ($d) [$run ([$env:executable-path], '--allow-all', [$cat ($root, '/tooling/sdist.cx')],
+                             [$cat ('--version=', VER)], [$cat ('--out=', $tmp, '/', $d)]) $root $clean]]]
+  [= $a [$build 'a']] [= $b [$build 'b']]
+  [= $_a [?if [or [not $a.ok] [not $b.ok]] [then [$fail [$cat ('sdist.cx: ', $a.why, ' ', $b.why)]]] [else null]]]
+  [= $want [$cat ('cxlib-', VER, '.tar.gz')]]
+  [= $_n [?if [not [= [$path:basename $a.out] $want]] [then [$fail [$cat ('sdist.cx wrote ', $a.out, ', not ', $want)]]] [else null]]]
+  [= $ab [$io:read-file-bytes $a.out]]
+  [= $_s [?if [not [= [$bytes:to-hex $ab] [$bytes:to-hex [$io:read-file-bytes $b.out]]]]
+           [then [$fail 'two builds of the same version differ (a re-run would refuse at PyPI)']] [else null]]]
+  [= $tb [$bytes:gzip-decompress $ab]]
+  [= $names [?to-sequence [?for [in $e [$tar:entries $tb]] [yield [$string $e.name]]]]]
+  [= $top [$cat ('cxlib-', VER, '/')]]
+  [= $stray [?to-sequence [?for [in $n $names] [where [not [$strings:starts-with $n $top]]] [yield $n]]]]
+  [= $_t [?if [> [$count $stray] 0] [then [$fail [$cat ('members outside ', $top, ': ', [$strings:join $stray ', '])]]] [else null]]]
+  [= $need ('PKG-INFO', 'pyproject.toml', 'cxlib/__init__.py', 'cxlib/cx.py', 'cxlib/README.md')]
+  [= $miss [?to-sequence [?for [in $n $need] [where [not [$member $names [$cat ($top, $n)]]]] [yield $n]]]]
+  [= $_m [?if [> [$count $miss] 0] [then [$fail [$cat ('missing from the sdist: ', [$strings:join $miss ', '])]]] [else null]]]
+  [= $libs [?to-sequence [?for [in $n $names] [where [$strings:contains $n '/libcx.']] [yield $n]]]]
+  [= $_l [?if [> [$count $libs] 0] [then [$fail [$cat ('a libcx is inside the sdist: ', [$strings:join $libs ', '])]]] [else null]]]
+  [= $pkg [$text-of $tb [$cat ($top, 'PKG-INFO')]]]
+  [= $_p [?if [not [and [$has-line $pkg 'Name: cxlib'] [$has-line $pkg [$cat ('Version: ', VER)]]]]
+           [then [$fail [$cat ('PKG-INFO does not say Name: cxlib / Version: ', VER)]]] [else null]]]
+  [= $toml [$text-of $tb [$cat ($top, 'pyproject.toml')]]]
+  [= $_v [?if [not [$has-line $toml [$cat ('version = "', VER, '"')]]]
+           [then [$fail [$cat ('pyproject.toml in the sdist does not say version = "', VER, '"')]]] [else null]]]
+  [= $_i [?if [or [= $libcx ''] [= $py '']]
+    [then [$say [$cat ('sdist-check OK: ', $want, ' (', [$string [$count $names]], ' members, byte-identical re-build; no install: --libcx/--python not given)')]]]
+    [else [?let
+      [= $venv [$cat ($tmp, '/venv')]]
+      [= $vpy [$cat ($venv, '/bin/python')]]
+      [= $mk [$run ($py, '-m', 'venv', $venv) $tmp $clean]]
+      [= $in [?if $mk.ok [then [$run ($vpy, '-m', 'pip', 'install', '-q', '--no-deps', $a.out) $tmp $clean]] [else $mk]]]
+      [= $_in [?if [not $in.ok] [then [$fail [$cat ('the venv install of the sdist: ', $in.why)]]] [else null]]]
+      [= $sv [$run ($vpy, '-c', 'import importlib.metadata as m; print(m.version("cxlib"))') $tmp $clean]]
+      [= $_sv [?if [not [= $sv.out VER]] [then [$fail [$cat ('pip reports cxlib ', $sv.out, ' ', $sv.why, ', not ', VER)]]] [else null]]]
+      [= $im [$run ($vpy, '-c', 'import cxlib; print(cxlib.version()); print(cxlib.__file__)') $tmp
+                   {LIBCX_PATH: $libcx, LIBCX_LIB_DIR: null, PYTHONPATH: null}]]
+      [= $il [$strings:split-lines $im.out]]
+      [= $_im [?if [not $im.ok] [then [$fail [$cat ('import cxlib with LIBCX_PATH: ', $im.why)]]] [else null]]]
+      [= $_f [?if [not [$strings:contains [$nth $il 2] [$cat ('/', [$path:basename $tmp], '/venv/')]]]
+               [then [$fail [$cat ('cxlib imported from ', [$nth $il 2], ', not from ', $venv)]]] [else null]]]
+      [$say [$cat ('sdist-check OK: ', $want, ' (', [$string [$count $names]], ' members, byte-identical re-build) installs in a fresh venv (',
+                   $py, '): cxlib ', $sv.out, ', cxlib.version() = ', [$nth $il 1], ' through LIBCX_PATH')]]]]]]
+  [= $_r [$io:remove-tree $tmp]]
+  [$env:exit 0]]

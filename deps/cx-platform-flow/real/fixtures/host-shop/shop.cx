@@ -1,0 +1,17 @@
+# The §1.2 contract module of the program's feature package: `apply` answers the
+# act it was handed, so a step's recorded result is a pure function of the
+# act — the same bytes whichever face performed it. It declares no effect.
+[?def apply scope=public impure [effects] [returns element] ($verb::string $act::element $host::element)
+  [?let [= $_held [?if [$str-starts-with [$string [$first $act/order]] 'o-hold'] [then [$hold 2500000]] [else 0]]]
+    [applied verb=$verb [?splice $act/*]]]]
+
+# hold: an order `o-hold…` keeps the courier busy for seconds of pure work
+# (no safepoint, so the turn holds what a turn holds) before `apply` answers —
+# HOST ENQUEUE's step that is still running while the case talks to the host
+# (real/flow_host.cx, cx-platform-flow#46). Every other act answers at once,
+# and the answer is the same either way.
+[?def hold scope=private pure [returns int] ($n::int)
+  [?reduce [$range 0 $n] [using [?fn ($a $i) [+ $a [$str-length [$string [$cx:hash [x n=$i]]]]]]] [init 0]]]
+
+[?def readout scope=public impure [effects [read]] [returns element] ($host::element $t)
+  [readout title='shop']]

@@ -1,7 +1,7 @@
-# Reference: the CX data language — v0.18.0-pre.1
+# Reference: the CX data language — v0.18.0
 
 > **GENERATED.** Source: `docs-src/llm/reference-data-language.md.tmpl` + the
-> conformance corpus. Every output was re-recorded from the `cx` v0.18.0-pre.1
+> conformance corpus. Every output was re-recorded from the `cx` v0.18.0
 > binary. Read `primer.md` first.
 
 This is Ring 0: the reading, the canonical form, and the conversions. No
@@ -58,7 +58,7 @@ keeps the exact decimal (`[$avg [0.5, 1.5]]` is `1.00`).
 [$avg [0.5, 1.5]]  decimal
 ```
 
-They do not mix in arithmetic — `[cast]` is the only bridge — and they are
+They do not mix in arithmetic — `[cast]` is the one bridge — and they are
 distinct to identity: the two spell different canonical bytes, hash
 differently, and `[$eq]` says `false`. `primer.md` §2 carries the worked
 refusal.

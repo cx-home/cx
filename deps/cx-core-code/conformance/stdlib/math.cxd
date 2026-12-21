@@ -1,0 +1,3359 @@
+[test-suite name=math ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/math (spec/03-approved/stdlib/math.md §6).
+
+   Each program imports the bundled module via [?lib 'cx-stdlib/math']
+   (resolver MUST be quoted) then calls [$math:fn args]. The LAST
+   expression is the rendered result. Sequence arguments use paren
+   form (a, b, c). Error fixtures use out-err with the bare CXER code.
+
+   Float grounding policy: the runner renders floats at full IEEE-754
+   precision and compares token-by-token, while the spec quotes only
+   approximate (≈) values. So irrational / transcendental results are
+   asserted indirectly — via math/round-to to the spec's stated
+   precision, via exact-identity compositions (e.g. log(e)=1,
+   cos(0)=1), via predicates (is-finite / is-nan), or via the error
+   cases — never by an invented full-precision literal. Exact integral
+   results from §6 (pow(2,10)=1024, log10(100)=2, gcd(12,18)=6, …) are
+   asserted directly.
+
+   Error codes (§5): CXER3000 E_MATH_OVERFLOW, CXER3001
+   E_MATH_EMPTY_SEQUENCE, CXER3002 E_MATH_DECIMAL_NOT_SUPPORTED,
+   CXER3003 E_MATH_DOMAIN_ERROR.
+#]]
+
+ # ── §3.1 Basic ──────────────────────────────────────────────────────────
+ [case id=math-001-abs-negative-int level=core
+  [tags math abs basic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:abs -5]
+#]]
+  [out-text [#
+5
+#]]
+ ]
+
+ [case id=math-002-abs-float-preserves-kind level=core
+  [tags math abs float promotion]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:abs -2.5]
+#]]
+  [out-text [#
+2.5
+#]]
+ ]
+
+ [case id=math-003-sign-negative level=core
+  [tags math sign basic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:sign -7]
+#]]
+  [out-text [#
+-1
+#]]
+ ]
+
+ [case id=math-004-sign-zero level=core
+  [tags math sign zero]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:sign 0]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=math-005-floor level=core
+  [tags math floor rounding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:floor 2.7]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=math-006-floor-negative level=core
+  [tags math floor rounding negative]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:floor -2.1]
+#]]
+  [out-text [#
+-3
+#]]
+ ]
+
+ [case id=math-007-ceiling level=core
+  [tags math ceiling rounding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:ceiling 2.1]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=math-008-round-banker-half-down level=core
+  [tags math round banker half]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round 0.5e0]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=math-009-round-banker-1.5 level=core
+  [tags math round banker half]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round 1.5e0]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=math-010-round-banker-2.5 level=core
+  [tags math round banker half]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round 2.5e0]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=math-011-round-half-up level=core
+  [tags math round-half-up commercial]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-half-up 0.5e0]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=math-012-round-half-up-negative level=core
+  [tags math round-half-up commercial negative]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-half-up -0.5e0]
+#]]
+  [out-text [#
+-1
+#]]
+ ]
+
+ [case id=math-013-round-half-even-alias level=core
+  [tags math round-half-even banker alias]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-half-even 2.5e0]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=math-014-round-to-places level=core
+  [tags math round-to float places]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to 3.14159e0 2]
+#]]
+  [out-text [#
+3.14e0
+#]]
+ ]
+
+ [case id=math-015-truncate-toward-zero level=core
+  [tags math truncate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:truncate -2.9e0]
+#]]
+  [out-text [#
+-2
+#]]
+ ]
+
+ [case id=math-016-max-seq level=core
+  [tags math max sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:max (3, 7, 2, 9, 1)]
+#]]
+  [out-text [#
+9
+#]]
+ ]
+
+ [case id=math-017-min-seq level=core
+  [tags math min sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:min (3, 7, 2, 9, 1)]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=math-018-clamp-within level=core
+  [tags math clamp]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:clamp 5 0 10]
+#]]
+  [out-text [#
+5
+#]]
+ ]
+
+ [case id=math-019-clamp-below level=core
+  [tags math clamp lo]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:clamp -3 0 10]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=math-020-clamp-above level=core
+  [tags math clamp hi]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:clamp 99 0 10]
+#]]
+  [out-text [#
+10
+#]]
+ ]
+
+ # ── §3.2 Powers, logs, roots ────────────────────────────────────────────
+ [case id=math-021-pow level=core
+  [tags math pow powers]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:pow 2.0e0 1.0e1] 0]
+#]]
+  [out-text [#
+1.024e3
+#]]
+ ]
+
+ [case id=math-022-sqrt-perfect level=core
+  [tags math sqrt powers]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:sqrt 1.6e1] 0]
+#]]
+  [out-text [#
+4.0e0
+#]]
+ ]
+
+ [case id=math-023-sqrt-2-approx level=core
+  [tags math sqrt irrational round-to]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:sqrt 2.0e0] 8]
+#]]
+  [out-text [#
+1.41421356e0
+#]]
+ ]
+
+ [case id=math-024-cbrt level=core
+  [tags math cbrt powers]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:cbrt 2.7e1] 0]
+#]]
+  [out-text [#
+3.0e0
+#]]
+ ]
+
+ [case id=math-025-exp-zero level=core
+  [tags math exp identity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:exp 0.0e0] 0]
+#]]
+  [out-text [#
+1.0e0
+#]]
+ ]
+
+ [case id=math-026-log-e-is-1 level=core
+  [tags math log natural identity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:log [$math:e]] 8]
+#]]
+  [out-text [#
+1.0e0
+#]]
+ ]
+
+ [case id=math-027-log2-1024 level=core
+  [tags math log2 powers]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:log2 1.024e3] 0]
+#]]
+  [out-text [#
+1.0e1
+#]]
+ ]
+
+ [case id=math-028-log10-100 level=core
+  [tags math log10 powers]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:log10 1.0e2] 0]
+#]]
+  [out-text [#
+2.0e0
+#]]
+ ]
+
+ [case id=math-029-log-base level=core
+  [tags math log-base powers]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:log-base 8.1e1 3.0e0] 0]
+#]]
+  [out-text [#
+4.0e0
+#]]
+ ]
+
+ # log domain errors return NaN per IEEE 754 (never raise) — §3.2.
+ [case id=math-030-log-negative-is-nan level=core
+  [tags math log domain nan ieee754]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-nan [$math:log -1.0e0]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ # ── §3.3 Trigonometry ───────────────────────────────────────────────────
+ [case id=math-031-sin-zero level=core
+  [tags math sin trig identity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:sin 0.0e0] 0]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ [case id=math-032-cos-zero level=core
+  [tags math cos trig identity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:cos 0.0e0] 0]
+#]]
+  [out-text [#
+1.0e0
+#]]
+ ]
+
+ [case id=math-033-tan-quarter-pi level=core
+  [tags math tan trig identity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:tan [$math:round-to [$math:pi] 15]] 8]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ # tan(pi/4) ≈ 1 (§6). Build pi/4 from the constant to stay spec-grounded.
+ [case id=math-034-tan-pi-over-4 level=core
+  [tags math tan trig quarter-pi]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:tan [/ [$math:pi] 4.0e0]] 8]
+#]]
+  [out-text [#
+1.0e0
+#]]
+ ]
+
+ [case id=math-035-asin-zero level=core
+  [tags math asin trig inverse]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:asin 0.0e0] 0]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ [case id=math-036-acos-one level=core
+  [tags math acos trig inverse]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:acos 1.0e0] 0]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ [case id=math-037-atan-zero level=core
+  [tags math atan trig inverse]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:atan 0.0e0] 0]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ # atan2(1, 1) ≈ π/4 (§6); assert via round-to against pi/4.
+ [case id=math-038-atan2-quarter-pi level=core
+  [tags math atan2 trig quarter-pi]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:atan2 1.0e0 1.0e0] 8]
+#]]
+  [out-text [#
+7.8539816e-1
+#]]
+ ]
+
+ [case id=math-039-sinh-zero level=core
+  [tags math sinh trig hyperbolic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:sinh 0.0e0] 0]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ [case id=math-040-cosh-zero level=core
+  [tags math cosh trig hyperbolic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:cosh 0.0e0] 0]
+#]]
+  [out-text [#
+1.0e0
+#]]
+ ]
+
+ [case id=math-041-tanh-zero level=core
+  [tags math tanh trig hyperbolic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:tanh 0.0e0] 0]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ [case id=math-042-asinh-zero level=core
+  [tags math asinh trig hyperbolic inverse]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:asinh 0.0e0] 0]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ [case id=math-043-acosh-one level=core
+  [tags math acosh trig hyperbolic inverse]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:acosh 1.0e0] 0]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ [case id=math-044-atanh-zero level=core
+  [tags math atanh trig hyperbolic inverse]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:atanh 0.0e0] 0]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ [case id=math-045-deg-to-rad level=core
+  [tags math deg-to-rad conversion]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:deg-to-rad 1.8e2] 8]
+#]]
+  [out-text [#
+3.14159265e0
+#]]
+ ]
+
+ [case id=math-046-rad-to-deg level=core
+  [tags math rad-to-deg conversion]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:rad-to-deg [$math:pi]] 0]
+#]]
+  [out-text [#
+1.8e2
+#]]
+ ]
+
+ # ── §3.4 Statistical ────────────────────────────────────────────────────
+ [case id=math-047-sum level=core
+  [tags math sum statistics sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:sum (1, 2, 3, 4, 5)]
+#]]
+  [out-text [#
+15
+#]]
+ ]
+
+ [case id=math-048-product level=core
+  [tags math product statistics sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:product (1, 2, 3, 4, 5)]
+#]]
+  [out-text [#
+120
+#]]
+ ]
+
+ [case id=math-049-mean level=core
+  [tags math mean statistics sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:mean (2, 4, 6)] 1]
+#]]
+  [out-text [#
+4.0e0
+#]]
+ ]
+
+ [case id=math-050-median-odd level=core
+  [tags math median statistics odd]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:median (3, 1, 2)] 1]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=math-051-median-even level=core
+  [tags math median statistics even]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:median (1, 2, 3, 4)] 1]
+#]]
+  [out-text [#
+2.5e0
+#]]
+ ]
+
+ # mode — most-frequent; ties resolve to smallest tied value (§3.4).
+ [case id=math-052-mode level=core
+  [tags math mode statistics]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:mode (1, 2, 2, 3, 3, 3)]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ # mode tie resolves to smallest tied value (§3.4).
+ [case id=math-053-mode-tie-smallest level=core
+  [tags math mode statistics tie]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:mode (5, 5, 2, 2)]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ # multimode — all values tied at max frequency, sorted ascending (§3.4).
+ [case id=math-054-multimode level=core
+  [tags math multimode statistics sequence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:multimode (5, 5, 2, 2)]
+#]]
+  [out-text [#
+(2, 5)
+#]]
+ ]
+
+ # stddev — sample (N-1). For (2,4,4,4,5,5,7,9): variance=4, stddev=2.
+ [case id=math-055-stddev-sample level=core
+  [tags math stddev statistics sample]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:stddev (2, 4, 4, 4, 5, 5, 7, 9)] 4]
+#]]
+  [out-text [#
+2.1381e0
+#]]
+ ]
+
+ # variance — sample (N-1). For (2,4,4,4,5,5,7,9): sample variance = 4.5714…
+ [case id=math-056-variance-sample level=core
+  [tags math variance statistics sample]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:variance (2, 4, 4, 4, 5, 5, 7, 9)] 4]
+#]]
+  [out-text [#
+4.5714e0
+#]]
+ ]
+
+ # variance-pop — population (N). For (2,4,4,4,5,5,7,9): pop variance = 4.
+ [case id=math-057-variance-pop level=core
+  [tags math variance-pop statistics population]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:variance-pop (2, 4, 4, 4, 5, 5, 7, 9)] 1]
+#]]
+  [out-text [#
+4.0e0
+#]]
+ ]
+
+ # stddev-pop — population (N) = sqrt(4) = 2.
+ [case id=math-058-stddev-pop level=core
+  [tags math stddev-pop statistics population]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:stddev-pop (2, 4, 4, 4, 5, 5, 7, 9)] 1]
+#]]
+  [out-text [#
+2.0e0
+#]]
+ ]
+
+ # percentile(xs, p), p in [0,100]. 50th percentile of (1..5) = median = 3.
+ [case id=math-059-percentile-50 level=core
+  [tags math percentile statistics]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:percentile (1, 2, 3, 4, 5) 5.0e1] 1]
+#]]
+  [out-text [#
+3.0e0
+#]]
+ ]
+
+ # quantile(xs, q), q in [0,1]. 0.5 quantile of (1..5) = median = 3.
+ [case id=math-060-quantile-half level=core
+  [tags math quantile statistics]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:quantile (1, 2, 3, 4, 5) 0.5e0] 1]
+#]]
+  [out-text [#
+3.0e0
+#]]
+ ]
+
+ # correlation — Pearson. [1..10] vs [2..20] is perfectly linear = 1.0 (§6).
+ [case id=math-061-correlation-perfect level=core
+  [tags math correlation statistics pearson]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:correlation (1.0e0, 2.0e0, 3.0e0, 4.0e0, 5.0e0, 6.0e0, 7.0e0, 8.0e0, 9.0e0, 1.0e1) (2.0e0, 4.0e0, 6.0e0, 8.0e0, 1.0e1, 1.2e1, 1.4e1, 1.6e1, 1.8e1, 2.0e1)] 1]
+#]]
+  [out-text [#
+1.0e0
+#]]
+ ]
+
+ # covariance — sample (N-1) per §3.4. cov((1..5),(2..10 step2)) sample = 5.0.
+ [case id=math-062-covariance level=core
+  [tags math covariance statistics]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:covariance (1.0e0, 2.0e0, 3.0e0, 4.0e0, 5.0e0) (2.0e0, 4.0e0, 6.0e0, 8.0e0, 1.0e1)] 1]
+#]]
+  [out-text [#
+5.0e0
+#]]
+ ]
+
+ # Empty sequence raises CXER3001 on stats (§3.4 / §6).
+ [case id=math-063-mean-empty-raises level=core
+  [tags math mean empty CXER3001]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:mean ()]
+#]]
+  [out-err [#
+cx-err:CXER3001
+#]]
+ ]
+
+ [case id=math-064-median-empty-raises level=core
+  [tags math median empty CXER3001]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:median ()]
+#]]
+  [out-err [#
+cx-err:CXER3001
+#]]
+ ]
+
+ [case id=math-065-stddev-empty-raises level=core
+  [tags math stddev empty CXER3001]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:stddev ()]
+#]]
+  [out-err [#
+cx-err:CXER3001
+#]]
+ ]
+
+ # ── §3.5 Bit operations ─────────────────────────────────────────────────
+ [case id=math-066-bit-and level=core
+  [tags math bit-and bits]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:bit-and 255 15]
+#]]
+  [out-text [#
+15
+#]]
+ ]
+
+ [case id=math-067-bit-or level=core
+  [tags math bit-or bits]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:bit-or 240 15]
+#]]
+  [out-text [#
+255
+#]]
+ ]
+
+ [case id=math-068-bit-xor level=core
+  [tags math bit-xor bits]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:bit-xor 255 15]
+#]]
+  [out-text [#
+240
+#]]
+ ]
+
+ [case id=math-069-bit-not level=core
+  [tags math bit-not bits]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:bit-not 0]
+#]]
+  [out-text [#
+-1
+#]]
+ ]
+
+ [case id=math-070-bit-shift-left level=core
+  [tags math bit-shift-left bits]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:bit-shift-left 1 4]
+#]]
+  [out-text [#
+16
+#]]
+ ]
+
+ [case id=math-071-bit-shift-right-arithmetic level=core
+  [tags math bit-shift-right bits arithmetic]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:bit-shift-right -8 1]
+#]]
+  [out-text [#
+-4
+#]]
+ ]
+
+ # Shift count ≥ 64 saturates to 0 for left shift (§3.5 / §6).
+ [case id=math-072-bit-shift-left-saturate level=core
+  [tags math bit-shift-left overflow edge issue-1818]
+  [; re-pinned by GAPS-2 (cx-private#1818 §4): bit-shift-left is checked as * is — 1 << 64 leaves int64 and
+     refuses CXER3000 (it saturated to 0); wrapping-shift-left is the modular shift (math-gap1818-223b). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:bit-shift-left 1 64]
+#]]
+  [out-err [#
+cx-err:CXER3000
+#]]
+ ]
+
+
+ # Arithmetic right shift of negative x by ≥ 64 saturates to -1 (§3.5 / §6).
+ [case id=math-073-bit-shift-right-negative-saturate level=core
+  [tags math bit-shift-right saturate negative edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:bit-shift-right -1 64]
+#]]
+  [out-text [#
+-1
+#]]
+ ]
+
+ # Negative shift count raises CXER3003 (§3.5 / §4.5 / §6).
+ [case id=math-074-bit-shift-negative-count-raises level=core
+  [tags math bit-shift-left CXER3003 domain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:bit-shift-left 1 -1]
+#]]
+  [out-err [#
+cx-err:CXER3003
+#]]
+ ]
+
+ [case id=math-075-bit-shift-right-negative-count-raises level=core
+  [tags math bit-shift-right CXER3003 domain]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:bit-shift-right 8 -1]
+#]]
+  [out-err [#
+cx-err:CXER3003
+#]]
+ ]
+
+ # popcount of 0xFF = 8 (§6).
+ [case id=math-076-popcount level=core
+  [tags math popcount bits]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:popcount 255]
+#]]
+  [out-text [#
+8
+#]]
+ ]
+
+ [case id=math-077-leading-zeros level=core
+  [tags math leading-zeros bits]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:leading-zeros 1]
+#]]
+  [out-text [#
+63
+#]]
+ ]
+
+ [case id=math-078-trailing-zeros level=core
+  [tags math trailing-zeros bits]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:trailing-zeros 8]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ # ── §3.6 Predicates ─────────────────────────────────────────────────────
+ [case id=math-079-is-nan-true level=core
+  [tags math is-nan predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-nan [$math:nan]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-080-is-nan-false level=core
+  [tags math is-nan predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-nan 1.0e0]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=math-081-is-infinite-true level=core
+  [tags math is-infinite predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-infinite [$math:infinity]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-082-is-finite-true level=core
+  [tags math is-finite predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-finite 3.5e0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-083-is-finite-false-on-inf level=core
+  [tags math is-finite predicate infinity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-finite [$math:infinity]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=math-084-is-integer-true level=core
+  [tags math is-integer predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-integer 4.0e0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-085-is-integer-false level=core
+  [tags math is-integer predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-integer 4.5e0]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=math-086-is-positive level=core
+  [tags math is-positive predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-positive 3]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-087-is-negative level=core
+  [tags math is-negative predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-negative -3]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-088-is-zero level=core
+  [tags math is-zero predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-zero 0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ # ── §3.7 Number theory ──────────────────────────────────────────────────
+ [case id=math-089-gcd level=core
+  [tags math gcd number-theory]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:gcd 12 18]
+#]]
+  [out-text [#
+6
+#]]
+ ]
+
+ [case id=math-090-lcm level=core
+  [tags math lcm number-theory]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:lcm 4 6]
+#]]
+  [out-text [#
+12
+#]]
+ ]
+
+ [case id=math-091-is-prime-true level=core
+  [tags math is-prime number-theory miller-rabin]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-prime 97]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-092-is-prime-false level=core
+  [tags math is-prime number-theory composite]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-prime 91]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ # Large Carmichael-resistant check: 2^61-1 (Mersenne prime) is prime under
+ # the deterministic Miller-Rabin witness set (§3.7).
+ [case id=math-093-is-prime-large-mersenne level=core
+  [tags math is-prime number-theory large miller-rabin]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-prime 2305843009213693951]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-094-factorial-zero level=core
+  [tags math factorial number-theory edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:factorial 0]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=math-095-factorial-20 level=core
+  [tags math factorial number-theory boundary]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:factorial 20]
+#]]
+  [out-text [#
+2432902008176640000
+#]]
+ ]
+
+ # factorial(21) overflows int64 → CXER3000 (§3.7 / §6).
+ [case id=math-096-factorial-21-overflow level=core
+  [tags math factorial bigint exact issue-1818]
+  [; re-pinned by GAPS-2 (cx-private#1818 §19): factorial is exact past 20! — 21! is the bigint, no longer a
+     CXER3000 refusal (math-gap1818-238). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:factorial 21]
+#]]
+  [out-text [#
+51090942171709440000
+#]]
+ ]
+
+
+ # ── §3.8 Constants ──────────────────────────────────────────────────────
+ [case id=math-097-pi level=core
+  [tags math pi constant]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:pi] 8]
+#]]
+  [out-text [#
+3.14159265e0
+#]]
+ ]
+
+ [case id=math-098-e level=core
+  [tags math e constant]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:e] 8]
+#]]
+  [out-text [#
+2.71828183e0
+#]]
+ ]
+
+ # tau = 2π (§3.8). tau/pi = 2 exactly.
+ [case id=math-099-tau-is-2pi level=core
+  [tags math tau pi constant identity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [/ [$math:tau] [$math:pi]] 8]
+#]]
+  [out-text [#
+2.0e0
+#]]
+ ]
+
+ [case id=math-100-tau level=core
+  [tags math tau constant]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:tau] 8]
+#]]
+  [out-text [#
+6.28318531e0
+#]]
+ ]
+
+ # golden = (1 + √5)/2 ≈ 1.61803398 (§3.8 / §6).
+ [case id=math-101-golden level=core
+  [tags math golden constant]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-to [$math:golden] 8]
+#]]
+  [out-text [#
+1.61803399e0
+#]]
+ ]
+
+ [case id=math-102-infinity level=core
+  [tags math infinity constant]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-infinite [$math:infinity]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-103-nan level=core
+  [tags math nan constant]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-nan [$math:nan]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ # epsilon = float64 machine epsilon ≈ 2.22e-16 > 0 and finite (§3.8).
+ [case id=math-104-epsilon-positive-finite level=core
+  [tags math epsilon constant]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-finite [$math:epsilon]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ # ── §3.9 Explicit modular arithmetic ────────────────────────────────────
+ # wrapping-add(i64-max, 1) = i64-min (§3.9 / §6).
+ [case id=math-105-wrapping-add-overflow level=core
+  [tags math wrapping-add modular wrap]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:wrapping-add 9223372036854775807 1]
+#]]
+  [out-text [#
+-9223372036854775808
+#]]
+ ]
+
+ [case id=math-106-wrapping-add-normal level=core
+  [tags math wrapping-add modular]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:wrapping-add 2 3]
+#]]
+  [out-text [#
+5
+#]]
+ ]
+
+ # wrapping-sub(i64-min, 1) = i64-max (two's-complement wrap).
+ [case id=math-107-wrapping-sub-underflow level=core
+  [tags math wrapping-sub modular wrap]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:wrapping-sub -9223372036854775808 1]
+#]]
+  [out-text [#
+9223372036854775807
+#]]
+ ]
+
+ [case id=math-108-wrapping-mul level=core
+  [tags math wrapping-mul modular]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:wrapping-mul 6 7]
+#]]
+  [out-text [#
+42
+#]]
+ ]
+
+ [case id=math-109-wrapping-pow level=core
+  [tags math wrapping-pow modular]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:wrapping-pow 2 10]
+#]]
+  [out-text [#
+1024
+#]]
+ ]
+
+ # ── §4.1 Checked overflow on the bare operators ─────────────────────────
+ # i64-max + 1 raises CXER3000 (checked by default, §4.1 / §6).
+ [case id=math-110-checked-add-overflow-raises level=core
+  [tags math overflow CXER3000 checked]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[+ 9223372036854775807 1]
+#]]
+  [out-err [#
+cx-err:CXER3000
+#]]
+ ]
+ [case id=math-111-percentile-out-of-domain-no-crash level=core gate=enforced
+  [tags math percentile CXER3003 domain regression]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:percentile (1, 2, 3, 4, 5) 1.5e2]
+#]]
+  [out-err [#
+cx-err:CXER3003
+#]]
+ ]
+
+ [case id=math-112-quantile-out-of-domain-no-crash level=core gate=enforced
+  [tags math quantile CXER3003 domain regression]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:quantile (1, 2, 3, 4, 5) 2.0e0]
+#]]
+  [out-err [#
+cx-err:CXER3003
+#]]
+ ]
+
+ [case id=math-113-lcm-overflow level=core gate=enforced
+  [tags math lcm CXER3000 overflow regression]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:lcm 9223372036854775807 2]
+#]]
+  [out-err [#
+cx-err:CXER3000
+#]]
+ ]
+
+ [case id=math-114-gcd-i64-min-overflow level=core gate=enforced
+  [tags math gcd CXER3000 overflow regression]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:gcd -9223372036854775808 0]
+#]]
+  [out-err [#
+cx-err:CXER3000
+#]]
+ ]
+
+ [case id=math-115-factorial-negative-domain level=core gate=enforced
+  [tags math factorial CXER3003 domain regression]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:factorial -3]
+#]]
+  [out-err [#
+cx-err:CXER3003
+#]]
+ ]
+
+ [case id=math-116-transcendental-decimal-refuses level=core gate=enforced
+  [tags math sqrt decimal CXER3002 refusal exact-family]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:sqrt 2.25]
+#]]
+  [out-err [#
+cx-err:CXER3002
+#]]
+ ]
+
+ [case id=math-117-div-decimal-rounding-context level=core gate=enforced
+  [tags math div-decimal decimal rounding-context l44 683]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:div-decimal 1.00 3.0 {scale: 4 mode: :half-up}], [$math:div-decimal 1.0 8.0 {scale: 2 mode: :half-even}], [$math:div-decimal -10.0 3.0 {scale: 2 mode: :down}])
+#]]
+  [out-text [#
+(0.3333, 0.12, -3.33)
+#]]
+ ]
+
+ [case id=math-118-div-decimal-negatives level=core gate=enforced
+  [tags math div-decimal negative CXER3002 CXER0101 683]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[?let [= $badmode [$math:div-decimal 1.0 3.0 {precision: 2 mode: :bogus}]]
+[= $divzero [$math:div-decimal 1.0 0.0 {precision: 2 mode: :down}]]
+  ($badmode@code, $divzero@code)]
+#]]
+  [out-text [#
+('cx-err:CXER3002', 'cx-err:CXER0101')
+#]]
+ ]
+
+ [case id=math-119-exact-division-operator-family level=core gate=enforced
+  [tags math decimal division exact non-terminating CXER3002 l44 683]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $exact [/ 1.00 8.0]]
+[= $nt [/ 1.0 3.0]]
+  ($exact, $nt@code)]
+#]]
+  [out-text [#
+(0.125000, 'cx-err:CXER3002')
+#]]
+ ]
+
+ [; ── CO-14 (#1046): the exact-kind refusal reaches inside a sequence ────
+    math-116 pins the refusal for a SCALAR decimal argument, and every
+    $math: verb has refused one since I1. But the statistical verbs take a
+    SEQUENCE, and the guard only ever inspected top-level arguments — so
+    for exactly the family where decimals turn up (a money column), the
+    refusal never fired. What happened instead was worse than a bridge:
+    `math_arg_f64` matches on the V payload (i64 / f64) and a decimal's
+    payload is a `string`, so each decimal item simply failed to read and
+    was SKIPPED. `[$math:sum (19.99, 19.99)]` answered `0.0e0` — a total of
+    two money values, silently zero. These pin the refusal at the item
+    level, in the aggregate family CO-14 names. ]
+ [case id=math-120-sum-decimal-items-refuse level=core gate=enforced
+  [tags math sum decimal sequence exact-family CO-14 issue-1818]
+  [; re-pinned by GAPS-2 (cx-private#1818 §3): a decimal member makes math:sum fold exactly, as the core
+     heads' exact lane does — never the vanished item CO-14 refused, and no longer a refusal either
+     (math-gap1818-222b). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:sum (19.99, 19.99)]
+#]]
+  [out-text [#
+39.98
+#]]
+ ]
+
+
+ [; The NaN row. `[$math:stddev (19.99, 2.0e0)]` dropped the decimal, leaving
+    a 1-element sample whose (N−1) denominator is zero — and answered `nan`.
+    code.md's finite-only rule says no CX float is ever NaN, so the silent
+    skip was manufacturing a value the data model forbids. Refusing the
+    exact operand closes that path at the source. ]
+ [case id=math-121-stddev-decimal-items-refuse level=core gate=enforced
+  [tags math stddev decimal sequence CXER3002 finite-only NaN CO-14]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:stddev (19.99, 2.0e0)]
+#]]
+  [out-err [#
+cx-err:CXER3002
+#]]
+ ]
+
+ [; The unchanged half — the guard reads kinds, not arities, so an ordinary
+    int/float sequence is untouched. Without this row the two above could be
+    "passed" by refusing every sequence. ]
+ [case id=math-122-numeric-sequences-unaffected level=core gate=enforced
+  [tags math sum mean sequence int float unchanged CO-14]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:sum (1, 2, 3)], [$math:mean (1.0e0, 2.0e0)])
+#]]
+  [out-text [#
+(6, 1.5e0)
+#]]
+ ]
+
+ [; ── MEXA-1 (#1070, L128 = (a)): sign, round, truncate, clamp and gcd answer
+    exactly on the exact kinds (decimal / bigint), as abs/floor/ceiling/min/
+    max already did (math.md §4.4). Each verb keeps its own §3 rule on the
+    exact kinds: `round` is half-to-even (§3.1: round(2.5)=2), `truncate`
+    rounds toward zero, `sign` and the integral results are int when they
+    fit int64 and bigint otherwise, a bigint passes through round/truncate
+    unchanged, and `clamp` answers the operand it selects, unchanged, as the
+    core min/max do. Before MEXA-1 each refused CXER3002. ]
+ [case id=math-123-sign-exact level=core gate=enforced
+  [tags math sign decimal bigint exact-family MEXA-1 1070]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:sign -2.5], [$math:sign 0.00], [$math:sign 0.001], [$math:sign 12345678901234567890], [$math:sign -12345678901234567890])
+#]]
+  [out-text [#
+(-1, 0, 1, 1, -1)
+#]]
+ ]
+
+ [case id=math-124-round-exact-half-even level=core gate=enforced
+  [tags math round round-half-even decimal bigint banker exact-family MEXA-1 1070]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:round 2.5], [$math:round 3.5], [$math:round -2.5], [$math:round 2.51], [$math:round -0.4], [$math:round-half-even 0.5], [$math:round 12345678901234567890.5], [$math:round 12345678901234567890])
+#]]
+  [out-text [#
+(2, 4, -2, 3, 0, 0, 12345678901234567890, 12345678901234567890)
+#]]
+ ]
+
+ [case id=math-125-truncate-exact level=core gate=enforced
+  [tags math truncate decimal bigint exact-family MEXA-1 1070]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:truncate -2.7], [$math:truncate 2.7], [$math:truncate -0.5], [$math:truncate 98765432109876543210.99], [$math:truncate 12345678901234567890])
+#]]
+  [out-text [#
+(-2, 2, 0, 98765432109876543210, 12345678901234567890)
+#]]
+ ]
+
+ [case id=math-126-clamp-exact-selects-operand level=core gate=enforced
+  [tags math clamp decimal bigint exact-family MEXA-1 1070]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:clamp 5.5 1 3], [$math:clamp 0.5 1 3], [$math:clamp 2.50 1 3], [$math:clamp 12345678901234567890 0 99], [$math:clamp 2 1.5 3], [$math:clamp 2.0 1 2])
+#]]
+  [out-text [#
+(3, 1, 2.50, 99, 2, 2.0)
+#]]
+ ]
+
+ [; The exact kinds never mix with float (L44): a clamp with a decimal and a
+    float operand refuses as the core min/max do on the same mix. ]
+ [case id=math-127-clamp-exact-float-mix-refuses level=core gate=enforced
+  [tags math clamp decimal float mix CXER0100 l44 MEXA-1 1070]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:clamp 2.5 1.0e0 3]@code, [$min (2.5, 1.0e0)]@code)
+#]]
+  [out-text [#
+('cx-err:CXER0100', 'cx-err:CXER0100')
+#]]
+ ]
+
+ [case id=math-128-gcd-exact level=core gate=enforced
+  [tags math gcd decimal bigint exact-family MEXA-1 1070]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:gcd 12345678901234567890 30], [$math:gcd 12.0 18], [$math:gcd -12345678901234567890 0], [$math:gcd 36893488147419103232 18446744073709551616])
+#]]
+  [out-text [#
+(30, 6, 12345678901234567890, 18446744073709551616)
+#]]
+ ]
+
+ [; gcd is defined over the integers: an integral decimal (12.0) answers, a
+    fractional one refuses as the verb always refused a decimal. ]
+ [case id=math-129-gcd-fractional-decimal-refuses level=core gate=enforced
+  [tags math gcd decimal fractional CXER3002 MEXA-1 1070]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:gcd 2.5 5]
+#]]
+  [out-err [#
+cx-err:CXER3002
+#]]
+ ]
+
+ # cx-private#1812 section 1 (RULED: GAPS-1; stdlib README §4.1): the
+ # div-decimal rounding context's key set is closed — precision:, mode:.
+ [case id=math-130-unknown-option-key-refused level=core gate=enforced
+  [tags math div-decimal options unknown-key CXER0100 1812 gap-172]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[?match [$math:div-decimal 1.0 3.0 {precision: 2, mode: :half-up, nonsense: 1}]
+  [case [err$e] ($e@code, [$contains $e@message 'nonsense'], [$contains $e@message 'precision:'], [$contains $e@message 'mode:'])]
+  [else :no-err]]
+#]]
+  [out-text [# ('cx-err:CXER0100', true, true, true) #]]
+ ]
+
+ [; GAPS-1 (#1810 §16): the rounding context names what it fixes — `scale` the
+    digits after the point (SQL's DECIMAL(p, s), Python decimal's quantize),
+    `precision` the significant digits. math-117 now spells its places
+    `scale`, with the same answers. ]
+ [case id=math-166-gap-div-decimal-precision-counts-significant-digits level=core gate=enforced
+  [tags math div-decimal decimal precision significant-digits gaps-1 issue-1810]
+  [title [#letter #1810 §16 (gap-166-div-decimal-precision): math:div-decimal precision counts significant digits#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=m]
+[$m:div-decimal 1 30000 {precision: 2, mode: :half-up}]
+#]]
+  [out-text [#
+0.000033
+#]]
+ ]
+
+ [case id=math-167-div-decimal-precision-keeps-no-extra-integer-digits level=core gate=enforced
+  [tags math div-decimal decimal precision significant-digits gaps-1 issue-1810]
+  [title [#letter #1810 §16: precision rounds before the point when the quotient has more integer digits, and a carry re-rounds one place coarser#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:div-decimal 12345 7 {precision: 2, mode: :half-up}], [$math:div-decimal 12345 7 {precision: 6, mode: :half-up}], [$math:div-decimal 9996 1000 {precision: 3, mode: :half-up}], [$math:div-decimal -10.0 3.0 {precision: 2, mode: :down}])
+#]]
+  [out-text [#
+(1800::decimal, 1763.57, 10.0, -3.3)
+#]]
+ ]
+
+ [case id=math-168-div-decimal-scale-names-places-after-the-point level=core gate=enforced
+  [tags math div-decimal decimal scale gaps-1 issue-1810]
+  [title [#letter #1810 §16: scale fixes the digits after the point, keeping every integer digit#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:div-decimal 12345 7 {scale: 2, mode: :half-up}], [$math:div-decimal 1 30000 {scale: 2, mode: :half-up}])
+#]]
+  [out-text [#
+(1763.57, 0.00)
+#]]
+ ]
+
+ [case id=math-169-div-decimal-one-rounding-context level=core gate=enforced
+  [tags math div-decimal decimal scale precision refusal CXER0108 gaps-1 issue-1810]
+  [title [#letter #1810 §16: a rounding context names scale or precision, never both, and needs one of them#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:div-decimal 1 3 {scale: 2, precision: 2, mode: :down}]@code, [$math:div-decimal 1 3 {mode: :down}]@code, [$math:div-decimal 1 3 {precision: 0, mode: :down}]@code)
+#]]
+  [out-text [#
+('cx-err:CXER0108', 'cx-err:CXER0108', 'cx-err:CXER0108')
+#]]
+ ]
+
+ [; GAPS-1 (cx-private#1809 §3): an exact integral base (int / bigint) to a
+    non-negative int exponent answers the exact power, an int while it fits
+    int64 and a bigint past it; a negative exponent or a float operand keeps
+    the float answer. math:pow and the builtin $pow answer alike. ]
+ [case id=math-130-pow-exact-int level=core gate=enforced
+  [tags math pow power exact int bigint issue-1809]
+  [title [#gap-103-exact-int-power (cx-private#1809 §3): math:pow of two ints answers an exact int (bigint past int64), not a float#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:pow 3 4], [$math:pow 9 39])
+#]]
+  [out-text [#
+(81, 16423203268260658146231467800709255289)
+#]]
+ ]
+
+ [case id=math-131-pow-exact-int-boundary level=core gate=enforced
+  [tags math pow power exact int bigint float negative-exponent issue-1809]
+  [title [#gap-103-exact-int-power (cx-private#1809 §3): 2^63 promotes to bigint, a negative int exponent keeps the float answer#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:pow 3 4], [$math:pow 2 63], [$math:pow 2 -1])
+#]]
+  [out-text [#
+(81, 9223372036854775808, 5.0e-1)
+#]]
+ ]
+
+ [case id=math-132-pow-exact-builtin-and-bigint level=core gate=enforced
+  [tags math pow power exact int bigint float builtin issue-1809]
+  [title [#gap-103-exact-int-power (cx-private#1809 §3): the builtin $pow is exact over ints, a bigint base to an int power is exact, a float operand keeps the float answer#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$pow 2 10], [$pow 10 19], [$math:pow 12345678901234567890 2], [$math:pow -2 3], [$math:pow 0 0], [$math:pow 2.0e0 3], [$pow 2 3.0e0])
+#]]
+  [out-text [#
+(1024, 10000000000000000000, 152415787532388367501905199875019052100, -8, 1, 8.0e0, 8.0e0)
+#]]
+ ]
+
+ [; GAPS-1 (cx-private#1809 §12): floored integer division and modulo over
+    int and bigint — the quotient rounds toward negative infinity and the
+    remainder takes the divisor's sign (Python's // and %), exactly at any
+    size; int64 MIN floor-div -1 promotes to the bigint 2^63. ]
+ [case id=math-133-floor-div-mod level=core gate=enforced
+  [tags math floor-div floor-mod division modulo exact int bigint issue-1809]
+  [title [#gap-112-floored-div-mod (cx-private#1809 §12): a floored integer division and modulo, exact at any size#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:floor-div -7 2], [$math:floor-mod -1 1440], [$math:floor-div -9007199254740993 2])
+#]]
+  [out-text [#
+(-4, 1439, -4503599627370497)
+#]]
+ ]
+
+ [case id=math-134-floor-div-signs-and-promotion level=core gate=enforced
+  [tags math floor-div division exact int bigint promotion issue-1809]
+  [title [#gap-112-floored-div-mod (cx-private#1809 §12): floor-div rounds toward negative infinity for either sign, and int64 MIN floor-div -1 answers the bigint 2^63#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:floor-div -7 2], [$math:floor-div 7 -2], [$math:floor-div -9223372036854775808 -1], [$math:floor-div 123456789012345678901 -10])
+#]]
+  [out-text [#
+(-4, -4, 9223372036854775808, -12345678901234567891)
+#]]
+ ]
+
+ [case id=math-135-floor-mod-divisor-sign level=core gate=enforced
+  [tags math floor-mod modulo exact int bigint issue-1809]
+  [title [#gap-112-floored-div-mod (cx-private#1809 §12): floor-mod takes the divisor's sign, over int and bigint#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:floor-mod -1 1440], [$math:floor-mod 7 -2], [$math:floor-mod -7 -2], [$math:floor-mod 123456789012345678901 -10])
+#]]
+  [out-text [#
+(1439, -1, -1, -9)
+#]]
+ ]
+
+ [case id=math-136-floor-div-mod-refusals level=core gate=enforced
+  [tags math floor-div floor-mod division-by-zero CXER0101 CXER0100 issue-1809]
+  [title [#gap-112-floored-div-mod (cx-private#1809 §12): a zero divisor refuses CXER0101 as $div and $mod do, a non-number operand refuses CXER0100 (a float or decimal operand is floored since cx-private#1843 §16)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:floor-div 1 0]@code, [$math:floor-mod 12345678901234567890 0]@code, [$math:floor-div 'seven' 2]@code, [$math:floor-mod 7 true]@code)
+#]]
+  [out-text [#
+('cx-err:CXER0101', 'cx-err:CXER0101', 'cx-err:CXER0100', 'cx-err:CXER0100')
+#]]
+ ]
+
+ [case id=math-gap-316-floor-mod-float-and-decimal level=core
+  [tags math floor-div floor-mod float decimal gap-316 STREAM-1 issue-1843]
+  [title [#gap-316 (cx-private#1843 section 16): floor-mod and floor-div floor a float or decimal operand too - the remainder takes the divisor's sign (Python's -90.0 % 360 is 270.0), exact over a decimal; a zero divisor still refuses CXER0101#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:floor-mod -9.0e1 360], [$math:floor-div -9.0e1 360], [$math:floor-mod 7.5e0 -2], [$math:floor-mod -90.5 360], [$math:floor-div -90.5 360], [$math:floor-mod 7 2.5], [$math:floor-mod 1.0e0 0]@code)
+#]]
+  [out-text [#
+(2.7e2, -1.0e0, -5.0e-1, 269.5, -1, 2.0, 'cx-err:CXER0101')
+#]]
+ ]
+
+ [case id=math-core86-factorial-float-refusal-names-the-operand level=core
+  [tags math factorial float refusal message cx-core-code-86 STREAM-1]
+  [title [#cx-core-code#86: an integral float past int64 refuses naming the float given — 1.0e19 overflows CXER3000 as factorial(1.0e19), -1.0e300 is CXER3003 naming -1.0e300 — never the saturated int64 (9223372036854775807 / -9223372036854775808)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[?lib 'cx-stdlib/strings' as=s]
+([$math:factorial 1.0e19]@code, [$s:contains [$math:factorial 1.0e19]@message 'factorial(1.0e19)'], [$math:factorial -1.0e300]@code, [$s:contains [$math:factorial -1.0e300]@message '-1.0e300'], [$s:contains [$math:factorial -1.0e300]@message '9223372036854775808'])
+#]]
+  [out-text [#
+('cx-err:CXER3000', true, 'cx-err:CXER3003', true, false)
+#]]
+ ]
+ [case id=math-gap-315-integer-root level=core
+  [tags math iroot root exact bigint gap-315 STREAM-1 issue-1843]
+  [title [#gap-315 (cx-private#1843 section 15): math:iroot is the floor of the k-th root of a non-negative int or bigint, exact at any size; a negative n refuses CXER3003, a float n or a k below 1 CXER0100#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:iroot 27 3], [$math:iroot 26 3], [= [$math:iroot [$pow 10 60] 3] [$pow 10 20]], [= [$math:iroot [- [$pow 10 60] 1] 3] [- [$pow 10 20] 1]], [$math:iroot 17 2], [$math:iroot 5 1], [$math:iroot 0 7], [$math:iroot 1000 64], [$math:iroot 9223372036854775807 2], [$math:iroot -8 3]@code, [$math:iroot 8.0e0 3]@code, [$math:iroot 8 0]@code)
+#]]
+  [out-text [#
+(3, 2, true, true, 4, 5, 0, 1, 3037000499, 'cx-err:CXER3003', 'cx-err:CXER0100', 'cx-err:CXER0100')
+#]]
+ ]
+ [case id=math-doc-iroot-example level=core
+  [tags math iroot fn-doc example]
+  [title the fn-doc example of math:iroot, verbatim — guide-check backs every stdlib/math.cx example with a case here]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([$math:iroot 27 3], [$math:iroot 26 3], [= [$math:iroot [$pow 10 60] 3] [$pow 10 20]])
+#]]
+  [out-text [#
+(3, 2, true)
+#]]
+ ]
+
+ [case id=math-gap-320-pow-decimal-exact level=core
+  [tags math pow decimal exact gap-320 STREAM-1 issue-1843]
+  [title [#gap-320 (cx-private#1843 section 22) - $pow of a decimal to a non-negative int power is the exact decimal * answers; a negative or decimal exponent keeps the CXER3002 refusal#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([$pow 1.13 2], [= [$pow 1.13 2] [* 1.13 1.13]], [$pow 2.5 0], [$pow -0.5 3], [$pow 1.5 -1]@code)
+#]]
+  [out-text [#
+(1.2769, true, 1::decimal, -0.125, 'cx-err:CXER3002')
+#]]
+ ]
+
+ [case id=math-gap-323-pow-keeps-bigint level=core
+  [tags math pow bigint kind gap-323 STREAM-1 issue-1843]
+  [title [#gap-323 (cx-private#1843 section 25) - $pow of a bigint base answers a bigint, as * keeps it; an int base keeps int-while-it-fits#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([$kind-of [$pow [cast 9 :bigint] 19]], [$kind-of [$pow 9 19]], [$kind-of [$pow [cast 1 :bigint] 5]], [?let [= $p [$pow [cast 9 :bigint] 19]] [$sum ($p, $p, $p, $p, $p, $p, $p)]])
+#]]
+  [out-text [#
+(:bigint, :int, :bigint, 9455962023710944623)
+#]]
+ ]
+
+ # ── cx-private#1809 section 33 (RULED: GAPS-1) ──
+ [case id=math-empty-product-sum-001-the-ints-one-and-zero level=core
+  [tags math product sum empty GAPS-1 issue-1809 gap-133]
+  [title gap-133 (#1809): math:product and math:sum of no items answer the ints 1 and 0, as [$sum ()] answers 0]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:product ()], [$math:sum ()], [= [$math:sum ()] [$sum ()]], [$math:product [7]], [$math:product (2, 2, 2)])
+#]]
+  [out-text [#
+(1, 0, true, 7, 8)
+#]]
+ ]
+
+ # ── cx-private#1818 section 24 (RULED: GAPS-1) — cx-home/cx-examples#181 ──
+ [case id=math-mean-of-decimals-gaps level=core
+  [tags math mean decimal GAPS-1 issue-1818 gap-243]
+  [title [#gap-243 (cx-private#1818 section 24) — math:mean answers exactly over decimals#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[= [$math:mean [1.5, 2.5]] 2]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-mean-median-exact-kinds-gaps level=core
+  [tags math mean median decimal bigint GAPS-1 issue-1818 gap-243]
+  [title [#gap-243 (cx-private#1818 section 24) — mean and median over decimals and bigints answer exactly, as $avg does; ints alone keep the float lane; a non-terminating mean refuses by name; a float among exact members is the L44 mix#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:mean [1.5, 2.5]], [$math:median [1.5, 2.5, 3.5]], [$math:median [3.5, 1.5]], [$math:mean [1, 2]], [$math:mean [[cast 10 :bigint], 20]], [?else [$math:mean [1.0, 1.0, 2.0]] :refused], [?else [$math:median [1.5, 2.0e0]] :refused])
+#]]
+  [out-text [#
+(2.00, 2.5, 2.50, 1.5e0, 15.0, :refused, :refused)
+#]]
+ ]
+
+ # ── cx-private#1818 section 25 (RULED: GAPS-1) — cx-home/cx-examples#182 ──
+ [case id=math-round-to-exact-kinds-gaps level=core
+  [tags math round-to decimal int GAPS-1 issue-1818 gap-244]
+  [title [#gap-244 (cx-private#1818 section 25) — math:round-to rounds a decimal exactly and keeps an int#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:round-to 1.2345 2], [$math:round-to 0 2])
+#]]
+  [out-text [#
+(1.23, 0)
+#]]
+ ]
+
+ [case id=math-round-to-exact-modes-and-places-gaps level=core
+  [tags math round-to decimal bigint int mode GAPS-1 issue-1818 gap-244]
+  [title [#gap-244 (cx-private#1818 section 25) — the exact round-to rounds half away from zero as the float lane does, takes a {mode} option, keeps an int an int (a negative place count rounds it to tens), and a float stays a float#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:round-to 2.675 2], [$math:round-to -2.675 2], [$math:round-to 2.665 2 {mode: :half-even}], [$math:round-to 1.29 1 {mode: :down}], [= [$math:round-to 0 2] 0], [$math:round-to 1234 -2], [$math:round-to [cast 1250 :bigint] -2], [$math:round-to 3.14159e0 2], [?else [$math:round-to 1.5 1 {mode: :sideways}] :refused])
+#]]
+  [out-text [#
+(2.68, -2.68, 2.66, 1.2, true, 1200, 1300::bigint, 3.14e0, :refused)
+#]]
+ ]
+
+ # ── cx-private#1818 section 26 (RULED: GAPS-1) — cx-home/cx-examples#183 ──
+ [case id=math-predicates-over-exact-kinds-gaps level=core
+  [tags math predicates decimal bigint GAPS-1 issue-1818 gap-245]
+  [title [#gap-245 (cx-private#1818 section 26) — math's predicates answer over a decimal#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:is-zero 0.0], [$math:is-finite 1.5], [$math:is-integer 625.00])
+#]]
+  [out-text [#
+(true, true, true)
+#]]
+ ]
+
+ [case id=math-predicates-every-numeric-kind-gaps level=core
+  [tags math predicates decimal bigint GAPS-1 issue-1818 gap-245]
+  [title [#gap-245 (cx-private#1818 section 26) — is-nan, is-infinite, is-finite, is-integer, is-positive, is-negative and is-zero answer over decimal and bigint as math:sign does#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:is-nan [cast 1 :bigint]], [$math:is-infinite 2.5], [$math:is-finite [cast 99999999999999999999 :bigint]], [$math:is-integer 1.5], [$math:is-positive 0.5], [$math:is-negative -1.5], [$math:is-zero [cast 0 :bigint]], [$math:is-positive 0.0], [$math:is-zero 0.001])
+#]]
+  [out-text [#
+(false, false, true, false, true, true, true, false, false)
+#]]
+ ]
+
+ # ── cx-private#1818 section 27 (RULED: GAPS-1) — cx-home/cx-examples#184 ──
+ [case id=math-multimode-strings-gaps level=core
+  [tags math mode multimode string GAPS-1 issue-1818 gap-246]
+  [title [#gap-246 (cx-private#1818 section 27) — math:multimode takes string members#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[$math:multimode ['x', 'x', 'y', 'y', 'z']]
+#]]
+  [out-text [#
+(x, y)
+#]]
+ ]
+
+ [case id=math-mode-any-scalar-kind-gaps level=core
+  [tags math mode multimode string decimal atom GAPS-1 issue-1818 gap-246]
+  [title [#gap-246 (cx-private#1818 section 27) — mode and multimode over members of any scalar kind, ties in ascending order and mode the least of them; numbers alone keep their lane#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:mode ['b', 'a', 'b', 'a', 'c']], [$math:mode [1.5, 2.5, 2.5]], [$math:multimode [:red, :blue, :red]], [$math:multimode [1, 1, 2]], [$math:mode ['solo']])
+#]]
+  [out-text [#
+(a, 2.5, (:red), (1), solo)
+#]]
+ ]
+
+ # ── cx-private#1818 section 28 (RULED: GAPS-1) — cx-home/cx-examples#185 ──
+ [case id=math-decimal-sqrt-gaps level=core
+  [tags math sqrt-decimal decimal GAPS-1 issue-1818 gap-247]
+  [title [#gap-247 (cx-private#1818 section 28) — a decimal square root to a chosen number of places, under the div-decimal rounding context (scale is places after the point; the letter wrote precision, which #1810 §16 names significant digits)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[$math:sqrt-decimal 2 {scale: 10, mode: :down}]
+#]]
+  [out-text [#
+1.4142135623
+#]]
+ ]
+
+ [case id=math-decimal-sqrt-context-gaps level=core
+  [tags math sqrt-decimal decimal precision scale mode GAPS-1 issue-1818 gap-247]
+  [title [#gap-247 (cx-private#1818 section 28) — precision counts significant digits as div-decimal's does; an exact root keeps its digits; each mode rounds the exact root; a negative operand and a float refuse#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:sqrt-decimal 2 {precision: 10, mode: :down}], [$math:sqrt-decimal 2.25 {scale: 3, mode: :half-even}], [$math:sqrt-decimal 16 {scale: 0, mode: :down}], [$math:sqrt-decimal 2 {scale: 3, mode: :up}], [$math:sqrt-decimal 0.0625 {scale: 1, mode: :half-even}], [$math:sqrt-decimal 0.0625 {scale: 1, mode: :half-up}], [$math:sqrt-decimal 10005 {precision: 3, mode: :half-even}], [?else [$math:sqrt-decimal -4 {scale: 2, mode: :down}] :refused], [?else [$math:sqrt-decimal 2.0e0 {scale: 2, mode: :down}] :refused])
+#]]
+  [out-text [#
+(1.414213562, 1.500, 4::decimal, 1.415, 0.2, 0.3, 100::decimal, :refused, :refused)
+#]]
+ ]
+
+ [case id=math-doc-sqrt-decimal-gaps level=core
+  [tags math fn-doc example GAPS-1 issue-1818 gap-247]
+  [title [#gap-247 (cx-private#1818) — the fn-doc example in stdlib/math.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:sqrt-decimal 2 {scale: 10, mode: :down}]
+#]]
+  [out-text [#
+1.4142135623
+#]]
+ ]
+
+ # ── cx-private#1818 section 29 (RULED: GAPS-1) — cx-home/cx-examples#186 ──
+ [case id=math-hypot-gaps level=core
+  [tags math hypot GAPS-1 issue-1818 gap-248]
+  [title [#gap-248 (cx-private#1818 section 29) — math:hypot answers the Euclidean length#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[$math:hypot 3.0e0 4.0e0]
+#]]
+  [out-text [#
+5.0e0
+#]]
+ ]
+
+ [case id=math-hypot-coordinates-and-scale-gaps level=core
+  [tags math hypot overflow underflow GAPS-1 issue-1818 gap-248]
+  [title [#gap-248 (cx-private#1818 section 29) — hypot takes ints and more than two coordinates, and neither overflows nor underflows in the squares#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:hypot 3 4], [$math:hypot 2.0e0 3.0e0 6.0e0], [$math:hypot 3.0e300 4.0e300], [$math:hypot 3.0e-300 4.0e-300], [$math:hypot 0 0], [$math:hypot -5.0e0 12.0e0])
+#]]
+  [out-text [#
+(5.0e0, 7.0e0, 5.0e300, 5.0e-300, 0.0e0, 1.3e1)
+#]]
+ ]
+
+ [case id=math-doc-hypot-gaps level=core
+  [tags math fn-doc example GAPS-1 issue-1818 gap-248]
+  [title [#gap-248 (cx-private#1818) — the fn-doc example in stdlib/math.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:hypot 3.0e0 4.0e0]
+#]]
+  [out-text [#
+5.0e0
+#]]
+ ]
+
+ # ── cx-private#1818 section 30 (RULED: GAPS-1) — cx-home/cx-examples#187 ──
+ [case id=math-is-close-gaps level=core
+  [tags math is-close tolerance GAPS-1 issue-1818 gap-249]
+  [title [#gap-249 (cx-private#1818 section 30) — math:is-close compares floats within a tolerance#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[$math:is-close 1.0e0 1.0000000001e0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-is-close-tolerances-gaps level=core
+  [tags math is-close rel-tol abs-tol GAPS-1 issue-1818 gap-249]
+  [title [#gap-249 (cx-private#1818 section 30) — is-close takes rel-tol and abs-tol as named options with Python's defaults (1e-9, 0); nothing but zero is close to zero by default; equal infinities are close; an unknown option or a negative tolerance refuses#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:is-close 1.0e0 1.1e0], [$math:is-close 1.0e0 1.1e0 {rel-tol: 0.2e0}], [$math:is-close 0.0e0 1.0e-10], [$math:is-close 0.0e0 1.0e-10 {abs-tol: 1.0e-9}], [$math:is-close [$math:infinity] [$math:infinity]], [$math:is-close 3 3.0e0], [?else [$math:is-close 1.0e0 1.0e0 {tolerance: 0.1e0}] :refused], [?else [$math:is-close 1.0e0 1.0e0 {rel-tol: -1.0e0}] :refused])
+#]]
+  [out-text [#
+(false, true, false, true, true, true, :refused, :refused)
+#]]
+ ]
+
+ [case id=math-doc-is-close-gaps level=core
+  [tags math fn-doc example GAPS-1 issue-1818 gap-249]
+  [title [#gap-249 (cx-private#1818) — the fn-doc example in stdlib/math.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:is-close 1.0e0 1.0000000001e0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ # ── cx-private#1818 section 31 (RULED: GAPS-1) — cx-home/cx-examples#188 ──
+ [case id=math-round-sig-gaps level=core
+  [tags math round-sig significant-figures GAPS-1 issue-1818 gap-250]
+  [title [#gap-250 (cx-private#1818 section 31) — math:round-sig rounds to N significant figures, keeping the kind; a carry to the next power of ten keeps N figures#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:round-sig 1.23456e24 5], [$math:round-sig 1.23456e-4 2], [$math:round-sig 123456 2], [$math:round-sig 1.23456 3], [$math:round-sig 9.996e0 3], [$math:round-sig 0.0e0 3], [$math:round-sig 2.5 1 {mode: :half-even}], [?else [$math:round-sig 1.5e0 0] :refused])
+#]]
+  [out-text [#
+(1.2346e24, 1.2e-4, 120000, 1.23, 1.0e1, 0.0e0, 2::decimal, :refused)
+#]]
+ ]
+
+ [case id=math-doc-round-sig-gaps level=core
+  [tags math fn-doc example GAPS-1 issue-1818 gap-250]
+  [title [#gap-250 (cx-private#1818) — the fn-doc example in stdlib/math.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:round-sig 1.23456e24 5]
+#]]
+  [out-text [#
+1.2346e24
+#]]
+ ]
+
+ [case id=math-div-decimal-digit-bound-gaps level=core
+  [tags math div-decimal bound CXER0108 issue-1810 refute-1]
+  [title [#cx-private#1810 §16 (REFUTE-1): a div-decimal scale or precision past 100 000 digits refuses CXER0108 rather than run unbounded#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+([?match [$math:div-decimal 1 3 {scale: 100000000, mode: :down}] [case [err code=$c] $c] [else :ran]],
+ [?match [$math:div-decimal 1 3 {precision: 100001, mode: :down}] [case [err code=$c] $c] [else :ran]],
+ [$math:div-decimal 1 3 {scale: 3, mode: :down}])
+#]]
+  [out-text [#
+('cx-err:CXER0108', 'cx-err:CXER0108', 0.333)
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §3, mirrors cx-home/cx-examples#160): math:product and
+    math:sum over ints are checked as `*` and `$sum` are — an int64 overflow refuses
+    CXER3000 E_MATH_OVERFLOW, never wraps modulo 2^64; a bigint (or decimal) member
+    makes the fold exact, as the core heads' exact lane is. ]
+ [case id=math-gap1818-222-product-overflow-refused level=core gate=enforced
+  [tags math product sum overflow issue-1818]
+  [title [#gap-222-product-overflow-refused (cx-private#1818 §3): math:product refuses an int64 overflow as * does#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[$math:product (4294967296, 4294967296)]
+#]]
+  [out-err [#E_MATH_OVERFLOW#]]
+ ]
+
+ [case id=math-gap1818-222b-sum-and-product-checked-and-exact level=core gate=enforced
+  [tags math product sum overflow bigint decimal exact issue-1818]
+  [title [#gap-222-product-overflow-refused (cx-private#1818 §3): math:sum and 25! by math:product refuse CXER3000; a bigint member makes both exact, a decimal member keeps its scale#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:sum (9223372036854775807, 1)]@code, [$math:product [$range 1 25]]@code, [$math:product ([cast 1 :bigint], 4294967296, 4294967296)], [$math:sum ([cast 9223372036854775807 :bigint], 1)], [$math:sum (1.50, 2)], [$math:product (2, 3)], [$math:sum (-9223372036854775807, -1)])
+#]]
+  [out-text [#
+('cx-err:CXER3000', 'cx-err:CXER3000', 18446744073709551616, 9223372036854775808, 3.50, 6, -9223372036854775808)
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §4, mirrors cx-home/cx-examples#161): an int left shift
+    that leaves int64 refuses CXER3000 as `*` does; math:wrapping-shift-left is the
+    modular shift beside it, as wrapping-mul is beside `*`; a bigint shifts exactly. ]
+ [case id=math-gap1818-223-shift-overflow-refused level=core gate=enforced
+  [tags math shift overflow issue-1818]
+  [title [#gap-223-shift-overflow-refused (cx-private#1818 §4): math:bit-shift-left refuses an int64 overflow as * does#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[$math:bit-shift-left 1 63]
+#]]
+  [out-err [#E_MATH_OVERFLOW#]]
+ ]
+
+ [case id=math-gap1818-223b-shift-checked-wrapping-and-bigint level=core gate=enforced
+  [tags math shift overflow wrapping bigint issue-1818]
+  [title [#gap-223-shift-overflow-refused (cx-private#1818 §4): the checked shift keeps every fitting result, refuses past int64 at any count, wrapping-shift-left wraps, a bigint shifts exactly#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:bit-shift-left 1 62], [$math:bit-shift-left -1 63], [$math:bit-shift-left 3 62]@code, [$math:bit-shift-left 1 64]@code, [$math:bit-shift-left 0 100], [$math:wrapping-shift-left 1 63], [$math:wrapping-shift-left 3 62], [$math:wrapping-shift-left 1 64], [$math:bit-shift-left [cast 1 :bigint] 64], [$math:bit-shift-right [cast -5 :bigint] 1], [$math:bit-shift-right 36893488147419103232 64])
+#]]
+  [out-text [#
+(4611686018427387904, -9223372036854775808, 'cx-err:CXER3000', 'cx-err:CXER3000', 0, -9223372036854775808, -4611686018427387904, 0, 18446744073709551616, -3, 2)
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §5, mirrors cx-home/cx-examples#162): math:truncate,
+    math:round and math:round-half-up refuse a float with no integer value
+    CXER3003 and answer the exact bigint of a float past int64. ]
+ [case id=math-gap1818-224c-math-rounding-no-int-value level=core gate=enforced
+  [tags math truncate round nan infinity bigint issue-1818]
+  [title [#gap-224-nan-to-int-refused (cx-private#1818 §5): math:truncate of NaN and math:round of -inf refuse CXER3003; past int64 they answer the exact bigint#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:truncate [$math:nan]]@code, [$math:round [- 0.0e0 [$math:infinity]]]@code, [$math:round-half-up [$math:infinity]]@code, [$math:truncate 1.0e19], [$math:round -2.5e0], [$math:truncate -7.9e0])
+#]]
+  [out-text [#
+('cx-err:CXER3003', 'cx-err:CXER3003', 'cx-err:CXER3003', 10000000000000000000, -2, -7)
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §12, mirrors cx-home/cx-examples#169): math:round-to
+    answers the float nearest the value rounded to N decimal places at any N —
+    the float's exact decimal value rounded half away from zero, then read back
+    correctly rounded — never a float scaled by 10^N and divided back. ]
+ [case id=math-gap1818-231-round-to-nearest-float level=core gate=enforced
+  [tags math round-to float issue-1818]
+  [title [#gap-231-round-to-nearest-float (cx-private#1818 §12): math:round-to answers the float nearest the rounded decimal#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[$math:round-to 3.0030000001e-26 29]
+#]]
+  [out-text [#
+3.003e-26
+#]]
+ ]
+
+ [case id=math-gap1818-231b-round-to-every-places level=core gate=enforced
+  [tags math round-to float negative-places half-away issue-1818]
+  [title [#gap-231-round-to-nearest-float (cx-private#1818 §12): negative places, the exact value 2.67499… rounding down, an exact half rounding away from zero, a places count past the float's digits leaving it unchanged#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:round-to 2.8114e9 -6], [$math:round-to 2.675e0 2], [$math:round-to 1.25e-1 2], [$math:round-to -1.5e0 0], [$math:round-to 5.0e-1 400], [$math:round-to 1.23456789e-300 302])
+#]]
+  [out-text [#
+(2.811e9, 2.67e0, 1.3e-1, -2.0e0, 5.0e-1, 1.23e-300)
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §17, mirrors cx-home/cx-examples#174): bit-and, bit-or,
+    bit-xor, bit-not, popcount, leading-zeros and trailing-zeros answer over a
+    bigint exactly — two's complement sign-extended without bound, Python's int —
+    and a bigint that fits int64 answers as the int of that value; the widths a
+    bigint lacks refuse CXER3003 by name, never with float-cast advice. ]
+ [case id=math-gap1818-236-bit-ops-over-bigint level=core gate=enforced
+  [tags math bit bigint issue-1818]
+  [title [#gap-236-bit-ops-over-bigint (cx-private#1818 §17): the bit operations answer over a bigint#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([= [$math:bit-and [cast 5 :bigint] 3] 1], [= [$math:popcount [cast 255 :bigint]] 8])
+#]]
+  [out-text [#
+(true, true)
+#]]
+ ]
+
+ [case id=math-gap1818-236b-bit-ops-bigint-twos-complement level=core gate=enforced
+  [tags math bit bigint twos-complement popcount zeros issue-1818]
+  [title [#gap-236-bit-ops-over-bigint (cx-private#1818 §17): xor of opposite bigints, popcount of 2^80, trailing zeros of 2^64, or/not/and across signs, and the 64-bit widths a bigint past int64 lacks refuse CXER3003#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:bit-xor 1000000000000000000000000000 -1000000000000000000000000000], [$math:popcount 1208925819614629174706176], [$math:trailing-zeros 18446744073709551616], [$math:leading-zeros [cast 5 :bigint]], [$math:bit-or [cast -8 :bigint] 3], [$math:bit-not [cast 5 :bigint]], [$math:bit-and -1 [cast 255 :bigint]], [$math:popcount [cast -1 :bigint]], [$math:leading-zeros 18446744073709551616]@code, [$math:popcount -18446744073709551616]@code, [$math:bit-and 1.5 1]@code)
+#]]
+  [out-text [#
+(-268435456, 1, 64, 61, -5, -6, 255, 64, 'cx-err:CXER3003', 'cx-err:CXER3003', 'cx-err:CXER0100')
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §18, mirrors cx-home/cx-examples#175): math:bit-length is
+    the number of bits of |n| (Python's int.bit_length, 0 for 0) and math:ilog2 the
+    exact floor(log2 n) for n >= 1, over int and bigint. ]
+ [case id=math-gap1818-237-bit-length level=core gate=enforced
+  [tags math bit-length log2 issue-1818]
+  [title [#gap-237-bit-length (cx-private#1818 §18): math:bit-length answers an int's bit length#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[$math:bit-length 7]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=math-gap1818-237b-bit-length-and-ilog2-every-integer level=core gate=enforced
+  [tags math bit-length ilog2 bigint negative issue-1818]
+  [title [#gap-237-bit-length (cx-private#1818 §18): bit-length of 0, a negative, int64's minimum and 2^80; ilog2 of 1, 7, 2^80 and its refusal at 0#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:bit-length 0], [$math:bit-length -8], [$math:bit-length -9223372036854775808], [$math:bit-length 1208925819614629174706176], [$math:ilog2 1], [$math:ilog2 7], [$math:ilog2 1208925819614629174706176], [$math:ilog2 0]@code, [$math:bit-length 2.5e0]@code)
+#]]
+  [out-text [#
+(0, 4, 64, 81, 0, 2, 80, 'cx-err:CXER3003', 'cx-err:CXER0100')
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §19, mirrors cx-home/cx-examples#176): math:factorial
+    answers n! exactly for any n — an int while it fits int64, a bigint past it —
+    and takes a bigint n; a result wider than 2^20 bits refuses CXER3000. ]
+ [case id=math-gap1818-238-factorial-grows level=core gate=enforced
+  [tags math factorial bigint issue-1818]
+  [title [#gap-238-factorial-grows (cx-private#1818 §19): math:factorial answers 25! exactly#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[= [$math:factorial 25] [cast '15511210043330985984000000' :bigint]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=math-gap1818-238b-factorial-bounds-and-kinds level=core gate=enforced
+  [tags math factorial bigint overflow domain issue-1818]
+  [title [#gap-238-factorial-grows (cx-private#1818 §19): 20! stays an int, 21! is the bigint, a bigint n answers, a negative n refuses CXER3003, a result past 2^20 bits CXER3000#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:factorial 20], [$math:factorial 21], [$math:factorial [cast 5 :bigint]], [$math:factorial -1]@code, [$math:factorial 100000000]@code, [$math:factorial 0])
+#]]
+  [out-text [#
+(2432902008176640000, 51090942171709440000, 120, 'cx-err:CXER3003', 'cx-err:CXER3000', 1)
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §20, mirrors cx-home/cx-examples#177): math:pow-mod b e m
+    is Python's three-argument pow — b^e mod m without forming b^e, exact over int
+    and bigint, the result taking the sign of m; a negative e is the modular inverse's
+    power; m = 0 refuses CXER0101, a base with no inverse CXER3003. ]
+ [case id=math-gap1818-239-pow-mod level=core gate=enforced
+  [tags math pow-mod modular issue-1818]
+  [title [#gap-239-pow-mod (cx-private#1818 §20): math:pow-mod answers b^e mod m#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[$math:pow-mod 2 10 1000]
+#]]
+  [out-text [#
+24
+#]]
+ ]
+
+ [case id=math-gap1818-239b-pow-mod-signs-inverse-and-width level=core gate=enforced
+  [tags math pow-mod modular bigint inverse sign issue-1818]
+  [title [#gap-239-pow-mod (cx-private#1818 §20): the sign of m, a negative base, the inverse power, Fermat at 10^9+7, a bigint modulus, int64 operands without overflow, and the refusals#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:pow-mod 2 3 -5], [$math:pow-mod -2 3 5], [$math:pow-mod 3 -1 7], [$math:pow-mod 2 1000000007 1000000007], [$math:pow-mod 4 2 1], [$math:pow-mod 123456789123456789123456789 987654321987654321 1000000000000000000000000007], [$math:pow-mod 2 9223372036854775807 9223372036854775783], [$math:pow-mod 2 10 0]@code, [$math:pow-mod 2 -1 4]@code, [$math:pow-mod 2.0e0 3 5]@code)
+#]]
+  [out-text [#
+(-2, 2, 5, 2, 0, 295369902747727186467091240, 33554432, 'cx-err:CXER0101', 'cx-err:CXER3003', 'cx-err:CXER0100')
+#]]
+ ]
+
+ [; GAPS-2 (cx-private#1818 §23, mirrors cx-home/cx-examples#180): the median of an
+    odd-length list is its middle member, in its own kind (Python's
+    statistics.median([0]) is the int 0); an even-length list keeps the mean of
+    the two middle members, a float. ]
+ [case id=math-gap1818-242-median-keeps-member level=core gate=enforced
+  [tags math median kind issue-1818]
+  [title [#gap-242-median-keeps-member (cx-private#1818 §23): math:median of an odd-length list answers its middle member#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[$math:median [0]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=math-gap1818-242b-median-member-and-even-mean level=core gate=enforced
+  [tags math median kind float even issue-1818]
+  [title [#gap-242-median-keeps-member (cx-private#1818 §23): the middle int of seven, a middle float stays a float, an even count answers the float mean, = against the member holds#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:median [2, 70, 6, 50, 20, 8, 4]], [$math:median (3, 1.5e0, 9)], [$math:median (1, 2)], [= [$math:median [0]] 0], [$math:median ()]@code)
+#]]
+  [out-text [#
+(8, 3, 1.5e0, true, 'cx-err:CXER3001')
+#]]
+ ]
+
+ # ── cx-private#1813 §6 (RULED: GAPS-1): the exact integer square root ──
+ [case id=math-170-isqrt-exact level=core gate=enforced
+  [tags math isqrt exact int gaps-1 issue-1813]
+  [title [#letter #1813 §6 (gap-037-isqrt): math:isqrt answers the exact integer square root, past 2^53 too#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:isqrt 999999999999999999], [$math:isqrt 16])
+#]]
+  [out-text [#
+(999999999, 4)
+#]]
+ ]
+
+ [case id=math-171-isqrt-boundaries-and-bigint level=core gate=enforced
+  [tags math isqrt exact int bigint gaps-1 issue-1813]
+  [title [#letter #1813 §6: isqrt is the floor of the square root — 0, 1, a non-square, int64 MAX — and over a bigint answers an int while the root fits int64 and a bigint past it#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:isqrt 0], [$math:isqrt 1], [$math:isqrt 15], [$math:isqrt 9223372036854775807], [$math:isqrt 100000000000000000000], [$math:isqrt 100000000000000000000000000000000000000000], [$math:isqrt 340282366920938463463374607431768211456])
+#]]
+  [out-text [#
+(0, 1, 3, 3037000499, 10000000000, 316227766016837933199, 18446744073709551616)
+#]]
+ ]
+
+ [case id=math-172-isqrt-refusals level=core gate=enforced
+  [tags math isqrt refusal domain CXER3003 CXER0100 gaps-1 issue-1813]
+  [title [#letter #1813 §6: isqrt refuses a negative int or bigint (CXER3003, the domain error) and a float or decimal, integral or not (CXER0100 — never through a binary float)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([?match [$math:isqrt -1] [case [err code=$c] $c] [else :ran]], [?match [$math:isqrt -100000000000000000000] [case [err code=$c] $c] [else :ran]], [?match [$math:isqrt 16.0e0] [case [err code=$c] $c] [else :ran]], [?match [$math:isqrt 16.0] [case [err code=$c] $c] [else :ran]])
+#]]
+  [out-text [#
+('cx-err:CXER3003', 'cx-err:CXER3003', 'cx-err:CXER0100', 'cx-err:CXER0100')
+#]]
+ ]
+
+ [case id=math-doc-isqrt-gaps level=core
+  [tags math fn-doc example gaps-1 issue-1813]
+  [title [#letter #1813 §6: the isqrt fn-doc example in stdlib/math.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:isqrt 17]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+
+ [case id=math-bit-op-refuses-float-gap278 level=core
+  [tags math bit float GAPS-2 issue-1821 gap-278]
+  [title "'gap-278 (#1821 §2): math:bit-and refuses a float operand as it refuses a bool'"]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[$math:bit-and 1.5e0 1]
+#]]
+  [out-err [#
+expects int, got float
+#]]
+ ]
+
+ [case id=math-bit-op-refuses-every-non-int-gap278b level=core
+  [tags math bit float decimal GAPS-2 issue-1821 gap-278]
+  [title "'gap-278 (#1821 §2): every bit operation refuses a float and a decimal by the same operand-kind sentence, with no float-cast advice, and an int still answers'"]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([?match [$math:bit-shift-left 1.5e0 1] [case [err message=$m] [$contains $m 'expects int, got float']] [else :ran]],
+ [?match [$math:bit-and 3.0 1] [case [err message=$m] [$contains $m 'expects int, got decimal']] [else :ran]],
+ [$math:bit-and 6 3])
+#]]
+  [out-text [#
+(true, true, 2)
+#]]
+ ]
+ # ── cx-private#1820 sections 6 and 10 (RULED: GAPS-2) ──
+ [case id=math-bigint-add-gap271-cost-per-word level=core grant='clock'
+  [tags math bigint performance GAPS-2 issue-1820 gap-271]
+  [title [#gap-271 (#1820 section 6): 20,000 doublings of a growing bigint cost at most 20x the same fold over ints whose doubling is a compiled step ([$count ($i, 'x')], so the baseline is not the native tier's — cx-private#1836 made a pure int fold native C, 36x faster than the bigint fold). Each fold is timed on the thread's CPU clock ($prof:now-cpu-ns, which a loaded host does not stretch), three times with the two folds interleaved, and the least of each is compared, so neither a descheduling nor a load phase landing on one fold decides it (the wall-clock version read over 20x at load 50 in a landing gate, 10-10). About 6-9x on an idle box; the pin's regression was about 40x against the walker's int fold, over 100x against this baseline#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?def tbig impure () [?let [= $t0 [$prof:now-cpu-ns]]
+                        [= $b [?reduce [$range 1 20000] [using [?fn ($a $i) [* $a 2]]] [init [cast 1 :bigint]]]]
+                        [= $t1 [$prof:now-cpu-ns]]
+                    ($b, [- $t1 $t0])]]
+[?def tsmall impure () [?let [= $t0 [$prof:now-cpu-ns]]
+                          [= $s [?reduce [$range 1 20000] [using [?fn ($a $i) [% [* $a [$count ($i, 'x')]] 1000003]]] [init 1]]]
+                          [= $t1 [$prof:now-cpu-ns]]
+                      [- $t1 $t0]]]
+[?let [= $b1 [$tbig]] [= $s1 [$tsmall]]
+      [= $b2 [$tbig]] [= $s2 [$tsmall]]
+      [= $b3 [$tbig]] [= $s3 [$tsmall]]
+      [= $dbig [$min ([$nth $b1 2], [$nth $b2 2], [$nth $b3 2])]]
+      [= $dsmall [$min ($s1, $s2, $s3)]]
+  ([> [$first $b1] 0], [<= $dbig [* 20 $dsmall]])]
+#]]
+  [out-text [#
+(true, true)
+#]]
+ ]
+
+ [case id=math-div-decimal-gap275-long-divisor-cost level=core grant='clock'
+  [tags math div-decimal decimal performance GAPS-2 issue-1820 gap-275]
+  [title [#gap-275 (#1820 section 10): 20 divisions by a 1010-place decimal take at most 50 ms (pin: about 430 ms)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/math' as=math]
+[?let [= $d [$math:div-decimal 1 3 {precision: 1010, mode: :down}]]
+      [= $t0 [$prof:now-cpu-ns]]
+      [= $n [$count [?for [in $k [$range 1 20]] [yield [$math:div-decimal 10005 $d {precision: 1010, mode: :down}]]]]]
+      [= $t1 [$prof:now-cpu-ns]]
+  ($n, [<= [- $t1 $t0] 50000000])]
+#]]
+  [out-text [#
+(20, true)
+#]]
+ ]
+ [case id=math-1825-pow-exact-bound-is-the-true-width level=core
+  [tags math pow exact bigint bound 1825 gap-103]
+  [title [#cx-private#1825: an exact power at most 2^20 bits wide answers (2^600000 is 600001 bits, 2^1048575 exactly 2^20); only a wider one refuses CXER3000#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([?match [$math:pow 2 600000] [case [err] 'refused'] [else 'answered']],
+ [?match [$math:pow 2 1048575] [case [err] 'refused'] [else 'answered']],
+ [?match [$math:pow 2 1048576] [case [err code=$c] $c] [else 'answered']],
+ [?match [$math:pow 3 661600] [case [err code=$c] $c] [else 'answered']])
+#]]
+  [out-text [#
+(answered, answered, 'cx-err:CXER3000', 'cx-err:CXER3000')
+#]]
+ ]
+ [case id=program-gapsdiag-183c-a-module-def-shadowing-a-builtin-called-short-refuses grant='read' level=core
+  [tags def shadow builtin module lib 1812 gap-183]
+  [title "'GAPS-1: a [?lib] module def of a builtin name that is not an alias is the def it is — a call with too few arguments refuses as at top level'"]
+  [file name='shadow.cx' [#
+[?def sum scope=public ($xs $n) [$sum $xs]]
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib './shadow.cx' as=s] [$s:sum (1, 2, 4) 50]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+ [case id=program-gapsdiag-183d-a-module-alias-of-a-builtin-forwards grant='read' level=core
+  [tags def alias builtin module lib 1812 gap-183]
+  [title "'GAPS-1: a [?lib] module def that passes its parameters through, in order, to the same-named builtin is an alias of it'"]
+  [file name='alias.cx' [#
+[?def sum scope=public ($xs) [$sum $xs]]
+#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib './alias.cx' as=s] [$s:sum (1, 2, 4)]
+#]]
+  [out-text [#
+7
+#]]
+ ]
+ [case id=math-doc-bit-length-example level=core
+  [tags math bit-length fn-doc-example guide-check]
+  [title [#the fn-doc example of math:bit-length, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:bit-length 7]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+ [case id=math-doc-ilog2-example level=core
+  [tags math ilog2 fn-doc-example guide-check]
+  [title [#the fn-doc example of math:ilog2, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:ilog2 1024]
+#]]
+  [out-text [#
+10
+#]]
+ ]
+ [case id=math-doc-pow-mod-example level=core
+  [tags math pow-mod fn-doc-example guide-check]
+  [title [#the fn-doc example of math:pow-mod, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:pow-mod 2 10 1000]
+#]]
+  [out-text [#
+24
+#]]
+ ]
+ [case id=math-doc-wrapping-shift-left-example level=core
+  [tags math wrapping-shift-left fn-doc-example guide-check]
+  [title [#the fn-doc example of math:wrapping-shift-left, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:wrapping-shift-left 1 63]
+#]]
+  [out-text [#
+-9223372036854775808
+#]]
+ ]
+ [case id=math-gap-305-factorial-fractional-refused level=core
+  [tags math factorial domain STREAM-1 issue-1843 gap-305]
+  [title [#gap-305 (cx-private#1843 section 5) — factorial takes an integer: an integral float or decimal reads as its integer, a fraction refuses E_MATH_DOMAIN_ERROR naming it, never truncated#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:factorial 5.0e0], [$math:factorial 5.0], [$math:factorial [cast 5 :bigint]], [?match [$math:factorial 3.7e0] [case [err code=$c] $c] [else :truncated]], [?match [$math:factorial 2.5] [case [err code=$c] $c] [else :truncated]])
+#]]
+  [out-text [#
+(120, 120, 120, 'cx-err:CXER3003', 'cx-err:CXER3003')
+#]]
+ ]
+
+ [case id=math-core182-lcm-exact level=core gate=enforced
+  [tags math lcm bigint exact-family core182]
+  [title [#cx-core-code#182 — lcm answers exactly over a bigint operand, as gcd does: |a| / gcd * |b|, an int while it fits int64#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$math:gcd 12345678901234567890 9876543210], [$math:lcm 12345678901234567890 9876543210], [$math:lcm 12 18], [$math:lcm [cast 4 :bigint] 6], [$math:lcm 0 12345678901234567890], [$math:lcm -12345678901234567890 3])
+#]]
+  [out-text [#
+(90, 1354807012498094801236261410, 36, 12, 0, 12345678901234567890)
+#]]
+ ]
+
+ [case id=math-core204-frexp-ldexp level=core gate=enforced
+  [tags math frexp ldexp float core204]
+  [title [#cx-core-code#204 — frexp answers (m, e) with x = m × 2^e and 0.5 <= |m| < 1, zero as (0, 0); ldexp is its inverse; an int exponent only#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[?let [= $a [$math:frexp 8.0e0]] [= $b [$math:frexp -1.0e-1]] [= $c [$math:frexp 5.0e-324]] [= $z [$math:frexp 0.0e0]] [= $i [$math:frexp 3]]
+  ([$nth $a 1], [$nth $a 2], [$nth $b 1], [$nth $b 2], [$nth $c 1], [$nth $c 2], [$nth $z 2], [$nth $i 1], [$nth $i 2],
+   [$math:ldexp 5.0e-1 4], [$math:ldexp -8.0e-1 -3], [$math:ldexp 5.0e-1 -1073], [$math:is-infinite [$math:ldexp 1.0e0 2000]], [$math:ldexp 1.0e0 -2000],
+   [?match [$math:ldexp 1.0e0 2.0e0] [case [err code=$e] $e] [else :no-refusal]])]
+#]]
+  [out-text [#
+(5.0e-1, 4, -8.0e-1, -3, 5.0e-1, -1073, 0, 7.5e-1, 2, 8.0e0, -1.0e-1, 5.0e-324, true, 0.0e0, 'cx-err:CXER0100')
+#]]
+ ]
+
+ [case id=math-doc-frexp-example level=core gate=enforced
+  [tags math frexp fn-doc-example guide-check]
+  [title [#the fn-doc example of math:frexp, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:frexp 8.0e0]
+#]]
+  [out-text [#
+(5.0e-1, 4)
+#]]
+ ]
+
+ [case id=math-doc-ldexp-example level=core gate=enforced
+  [tags math ldexp fn-doc-example guide-check]
+  [title [#the fn-doc example of math:ldexp, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:ldexp 5.0e-1 4]
+#]]
+  [out-text [#
+8.0e0
+#]]
+ ]
+
+ [case id=math-core194-int-while-it-fits-bigint-past level=core gate=enforced
+  [tags math factorial bigint int exact-family core194 IDIOM-1]
+  [title [#cx-core-code#194 (closed as specified, RULED: IDIOM-1) — an integral result is an int while it fits int64 and a bigint past it, on both sides of the line: a bigint operand whose answer fits is an int, an answer past int64 a bigint, and [cast … :bigint] keeps a value in the lane#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+([$kind-of [$math:factorial [cast 10 :bigint]]], [$math:factorial 21], [$kind-of [$math:factorial 21]], [$kind-of [cast [$math:factorial 10] :bigint]], [* [cast [$math:factorial 20] :bigint] [$math:factorial 10]])
+#]]
+  [out-text [#
+(:int, 51090942171709440000, :bigint, :bigint, 8828514807271391232000000)
+#]]
+ ]
+
+ [case id=math-doc-complex-example level=core
+  [tags math complex fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:complex, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:complex -2 3]
+#]]
+  [out-text [#
+[complex re=-2.0e0 im=3.0e0]
+#]]
+ ]
+
+ [case id=math-doc-real-example level=core
+  [tags math real fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:real, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:real [$math:complex -2 3]]
+#]]
+  [out-text [#
+-2.0e0
+#]]
+ ]
+
+ [case id=math-doc-imag-example level=core
+  [tags math imag fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:imag, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:imag [$math:complex -2 3]]
+#]]
+  [out-text [#
+3.0e0
+#]]
+ ]
+
+ [case id=math-doc-c-add-example level=core
+  [tags math c-add fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:c-add, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:c-add [$math:complex 1 2] 3]
+#]]
+  [out-text [#
+[complex re=4.0e0 im=2.0e0]
+#]]
+ ]
+
+ [case id=math-doc-c-sub-example level=core
+  [tags math c-sub fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:c-sub, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:c-sub [$math:complex 1 2] [$math:complex 1 1]]
+#]]
+  [out-text [#
+[complex re=0.0e0 im=1.0e0]
+#]]
+ ]
+
+ [case id=math-doc-c-mul-example level=core
+  [tags math c-mul fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:c-mul, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:c-mul [$math:complex -2 3] [$math:complex 0 1]]
+#]]
+  [out-text [#
+[complex re=-3.0e0 im=-2.0e0]
+#]]
+ ]
+
+ [case id=math-doc-c-div-example level=core
+  [tags math c-div fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:c-div, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:c-div [$math:complex 1 1] [$math:complex 0 1]]
+#]]
+  [out-text [#
+[complex re=1.0e0 im=-1.0e0]
+#]]
+ ]
+
+ [case id=math-doc-c-abs-example level=core
+  [tags math c-abs fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:c-abs, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:c-abs [$math:complex 3 4]]
+#]]
+  [out-text [#
+5.0e0
+#]]
+ ]
+
+ [case id=math-doc-c-arg-example level=core
+  [tags math c-arg fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:c-arg, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:c-arg [$math:complex 0 1]]
+#]]
+  [out-text [#
+1.5707963267948966e0
+#]]
+ ]
+
+ [case id=math-doc-c-conj-example level=core
+  [tags math c-conj fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:c-conj, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:c-conj [$math:complex 1 2]]
+#]]
+  [out-text [#
+[complex re=1.0e0 im=-2.0e0]
+#]]
+ ]
+
+ [case id=math-doc-c-exp-example level=core
+  [tags math c-exp fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:c-exp, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:c-exp [$math:complex 0 0]]
+#]]
+  [out-text [#
+[complex re=1.0e0 im=0.0e0]
+#]]
+ ]
+
+ [case id=math-doc-c-log-example level=core
+  [tags math c-log fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:c-log, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:c-log [$math:complex 1 0]]
+#]]
+  [out-text [#
+[complex re=0.0e0 im=0.0e0]
+#]]
+ ]
+
+ [case id=math-doc-c-sqrt-example level=core
+  [tags math c-sqrt fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:c-sqrt, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:c-sqrt -4]
+#]]
+  [out-text [#
+[complex re=0.0e0 im=2.0e0]
+#]]
+ ]
+
+ [case id=math-doc-c-pow-example level=core
+  [tags math c-pow fn-doc-example guide-check core184]
+  [title [#the fn-doc example of math:c-pow, verbatim — guide-check backs every stdlib/math.cx example with a case here#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math']
+[$math:c-pow [$math:complex 0 1] 2]
+#]]
+  [out-text [#
+[complex re=-1.0e0 im=0.0e0]
+#]]
+ ]
+
+ [case id=math-core184-complex-numbers level=core gate=enforced
+  [tags math complex c-mul c-div c-pow c-sqrt c-log c-exp core184]
+  [title [#cx-core-code#184 — complex numbers as [complex re= im=] values with Python's complex / cmath answers: idiom 77 (-2 + 3i) × i, scaled division, a zero divisor CXER0101, an integral power by squaring, the principal sqrt and log, a non-number operand CXER0100#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/math' as=math]
+[?let [= $x [$math:complex -2 3]] [= $i [$math:complex 0 1]] [= $p [$math:c-pow [$math:complex 1 1] [$math:complex 1 1]]] [= $e [$math:c-exp [$math:complex 0 [$math:pi]]]]
+  ([$math:c-mul $x $i], [$math:c-div [$math:complex 1 1] [$math:complex 2 -3]], [$math:c-pow [$math:complex 1 2] 3], [$math:c-sqrt -1], [$math:c-sqrt [$math:complex -1 -0.0e0]], [$math:c-log -1],
+   [$math:round-to [$math:real $p] 12], [$math:round-to [$math:imag $p] 12], [$math:real $e], [$math:round-to [$math:imag $e] 12], [$math:c-abs [$math:complex 3 4]],
+   [$math:c-div 1 0]@code, [$math:c-log 0]@code, [$math:c-mul 'x' 1]@code, [$math:c-add 1.5 1]@code)]
+#]]
+  [out-text [#
+([complex re=-3.0e0 im=-2.0e0], [complex re=-7.692307692307694e-2 im=3.846153846153846e-1], [complex re=-1.1e1 im=-2.0e0], [complex re=0.0e0 im=1.0e0], [complex re=0.0e0 im=-1.0e0], [complex re=0.0e0 im=3.141592653589793e0], 2.7395725383e-1, 5.83700758759e-1, -1.0e0, 0.0e0, 5.0e0, 'cx-err:CXER0101', 'cx-err:CXER3003', 'cx-err:CXER0100', 'cx-err:CXER0100')
+#]]
+ ]
+
+]

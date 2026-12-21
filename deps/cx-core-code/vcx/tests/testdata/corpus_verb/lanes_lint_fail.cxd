@@ -1,0 +1,26 @@
+[test-suite name=corpus-verb-lanes-lint-fail ring=0
+
+ [# The lint lane's failure path: corpus-verb-lint-fail-002 pins a finding count
+    the input does not produce, so the verb exits 1 naming it with the lane's
+    detail (RULED: RS-31, D55c). #]
+
+ [case id=corpus-verb-lint-fail-001 level=core
+  [tags corpus-verb lint]
+  [in-cx [#
+[count 0]
+#]]
+  [expected-check-count [#
+0
+#]]
+ ]
+
+ [case id=corpus-verb-lint-fail-002 level=core
+  [tags corpus-verb lint]
+  [in-cx [#
+[count 0]
+#]]
+  [expected-check-count [#
+3
+#]]
+ ]
+]

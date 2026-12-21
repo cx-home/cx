@@ -79,6 +79,7 @@ correctly.
 deps/cx-core-code/conformance/code
 ../deps/cx-core-data/conformance/core
 llm/antipatterns
+llm/pivots
 ../deps/cx-core-data/conformance/operator_heads
 deps/cx-platform-store/conformance/platform/store
 deps/cx-platform-store/conformance/platform/journal
@@ -103,7 +104,7 @@ deps/cx-platform-identity/conformance/platform/session
 deps/cx-core-code/conformance/stdlib/log
 deps/cx-platform-ux/conformance/xap/ux
 deps/cx-platform-ux/conformance/xap/ux-web
-deps/cx-platform-workbench/conformance/workbench
+deps/cx-platform-shell/conformance/workbench
 deps/cx-platform-xap/conformance/xap/xap-compose
 deps/cx-platform-xap/conformance/xap/xap-dist
 ../deps/cx-core-data/conformance/xml

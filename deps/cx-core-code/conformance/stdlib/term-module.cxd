@@ -1,0 +1,245 @@
+[test-suite name=term ring=1
+  [doc [#
+conformance fixtures for the `cx-stdlib/term` MODULE (spec/03-approved/stdlib/term-module.md).
+
+   THE SECOND TERM HOLE (RULED: 1427-e). `term` is two surfaces with one
+   name: the `$term-*` natives family (ns=none, graded by
+   conformance/stdlib/term.cxd) and this module, `[?lib 'cx-stdlib/term']`, whose
+   six `[?def]`s forward to those natives. The module was the one bundled
+   surface in the tree with a spec and a source and NO fixtures, and
+   `make placement-gate` refuses a row with no corpus because a module
+   nothing grades is a module nothing holds to its spec. This file closes it;
+   the registry row's `owed=corpus` goes with it.
+
+   WHAT THIS SUITE ADDS OVER THE NATIVES SUITE. Not the primitives' behavior
+   — that is graded next door and is not re-asserted here. What is graded
+   here is the MODULE: that `[?lib 'cx-stdlib/term']` resolves at all, that the
+   prefix it binds reaches the six public verbs, that a `[?def]` wrapper
+   forwards the capability gate rather than swallowing it (an impure wrapper
+   over a gated native is exactly where a grant can go missing), and that
+   `read-event`'s defaulted `$timeout=-1` parameter survives the wrapper —
+   as a NAMED parameter (`timeout=1ms`, which is what its `[fn-doc]` `sig`
+   says), where the native it forwards to takes a positional duration. The
+   difference is graded rather than left to be discovered: the positional
+   form refuses CXER0100, and both arms are pinned below.
+
+   DETERMINISM. Every fixture runs under the conformance runner, whose fd 0
+   is a PIPE and never a terminal. That is the contract the spec draws:
+   `is-tty` is false, and the two verbs that need a terminal (`raw-mode`,
+   `size`) raise E_TERM_NOT_A_TTY = CXER3450. Nothing here asserts a
+   terminal-dependent VALUE (no rows, no cols, no keystroke) — those are
+   unreachable without a controlling tty and are the half a headless corpus
+   cannot honestly grade.
+
+   CAPABILITY POSTURE. Every effect but `is-tty` is gated on `read`. The
+   ungranted arm raises E_CAP_DENIED = CXER0271 (security.md §4); the
+   granted arm reaches the tty check. `is-tty` observes and touches nothing,
+   so it carries no grant at all.
+
+   NOTE: no `[; … ]` comment blocks appear BETWEEN fixtures — an
+   inter-fixture comment is swallowed into the preceding fixture's out_text
+   section (the section parser reads until the next `--- ` or `===`), so all
+   prose lives in this header.
+#]]
+
+ [case id=x-term-001-the-module-resolves-and-binds-its-prefix level=core packs=term
+  [tags term module lib no-capability]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:is-tty]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=x-term-002-a-bare-import-binds-the-name-term level=core packs=term
+  [tags term module lib alias no-capability]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term']
+[?if [$term:is-tty] [then "tty"] [else "not-a-tty"]]
+#]]
+  [out-text [#
+not-a-tty
+#]]
+ ]
+
+ [case id=x-term-003-size-through-the-wrapper-is-denied-without-the-grant level=core packs=term
+  [tags term module size capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:size]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=x-term-004-size-through-the-wrapper-granted-is-not-a-tty level=core grant='read' packs=term
+  [tags term module size CXER3450]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:size]
+#]]
+  [out-err [#
+cx-err:CXER3450
+#]]
+ ]
+
+ [case id=x-term-005-raw-mode-through-the-wrapper-is-denied-without-the-grant level=core packs=term
+  [tags term module raw-mode capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:raw-mode]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=x-term-006-raw-mode-through-the-wrapper-granted-is-not-a-tty level=core grant='read' packs=term
+  [tags term module raw-mode CXER3450]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:raw-mode]
+#]]
+  [out-err [#
+cx-err:CXER3450
+#]]
+ ]
+
+ [case id=x-term-007-cooked-mode-through-the-wrapper-is-denied-without-the-grant level=core packs=term
+  [tags term module cooked-mode capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:cooked-mode]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=x-term-008-cooked-mode-outside-raw-mode-restores-nothing level=core grant='read' packs=term
+  [tags term module cooked-mode idempotent]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:cooked-mode]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=x-term-009-read-event-is-denied-without-the-grant level=core packs=term
+  [tags term module read-event capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:read-event timeout=1ms]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=x-term-009a-read-events-timeout-is-a-named-parameter level=core packs=term
+  [tags term module read-event arity CXER0100]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:read-event 1ms]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=x-term-010-read-event-defaulted-timeout-survives-the-wrapper level=core packs=term
+  [tags term module read-event default-parameter capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:read-event]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=x-term-011-select-is-denied-without-the-grant level=core packs=term
+  [tags term module select capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:select {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ # ── SPECINV-1 ──
+ [case id=x-term-012-an-unquoted-resolver-is-refused level=core packs=term
+  [tags term module lib resolver quoting CXER0212 specinv]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib cx-stdlib/term]
+1
+#]]
+  [out-err [#
+cx-err:CXER0212
+#]]
+ ]
+
+ # ── cx-private#1812 gap-172 (README §4.1, RULED: GAPS-1) ──
+ [case id=x-term-013-unknown-option-key-refused level=core packs=term
+  [tags term module select options unknown-key CXER0100 1812 gap-172]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [; select's OPTS key set is closed — keys, sources, timeout — and the
+     refusal answers before the read guard, so it needs no grant. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/term' as=term]
+[$term:select {timeout: 10ms, nonsense: 1}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+]

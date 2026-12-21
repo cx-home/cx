@@ -1,0 +1,152 @@
+[; spec/03-approved/xap/demos/oriel/data/home-components.cx — ORIEL's
+   COMPONENT REGISTRY (P0-105/P0-113/P0-121/P0-122, W26/W27): the closed
+   editing surface, and — for an adopter — the KIT their clients compose with.
+
+   Each entry declares what the studio may offer and the commands accept:
+     container=true   may hold placed children
+     accepts="…"      WHICH components it may hold (absent = anything); an
+                      unaccepted place or move refuses (P0-122)
+     fixed=true       load-bearing chrome: restylable, never moved or removed
+                      (the basket badge is every buy control's affects= target)
+     route-part=true  a route's own projection: arrangeable, not placeable
+     [param name= default= carrier=]  its CONTENT surface (P0-111); carrier
+                      names the rendered class inline editing targets
+     [variant name= options=]  closed presentation axes, written as
+                      surface-level hints (P0-107/P0-121)
+
+   Nothing here is CSS and nothing carries a pixel: the values are semantic and
+   each face realizes them from theme tokens, which is what keeps the whole
+   editable surface analyzable for fleet preflight (P0-120). ]
+
+[ux:components
+  [; ── SECTIONS: the composition primitives ─────────────────────────────── ]
+  [component name=section container=true
+    [variant name=width options="full|page|narrow"]
+    [variant name=pad options="none|tight|normal|loose"]
+    [variant name=tone options="plain|surface|sunk|accent|ink"]
+    [variant name=align options="start|center|end"]]
+  [component name=columns container=true
+    [variant name=cols options="2|3|4"]
+    [variant name=gap options="tight|normal|loose"]
+    [variant name=align options="start|center|stretch"]]
+  [component name=group container=true
+    [variant name=pad options="none|tight|normal|loose"]
+    [variant name=tone options="plain|surface|sunk|accent|ink"]
+    [variant name=align options="start|center|end"]]
+
+  [; ── THE KIT: compositions a designer reaches for, not primitives they
+     assemble — parameterized content plus closed style axes. ─────────────── ]
+  [component name=hero-split
+    [param name=heading default="A headline that earns the page" carrier=ux-heading]
+    [param name=blurb default="One sentence saying what this is and why it is worth the reader's next thirty seconds." carrier=ux-text]
+    [param name=cta-label default="See the range" carrier=ux-link]
+    [param name=cta-href default="/c/kitchen"]
+    [param name=image default="/static/art/AP-0161.svg"]
+    [variant name=media options="right|left"]
+    [variant name=tone options="plain|surface|sunk|accent|ink"]
+    [variant name=pad options="tight|normal|loose"]]
+  [component name=banner
+    [param name=heading default="Free delivery over $75" carrier=ux-heading]
+    [param name=blurb default="Every order, every department, no code needed." carrier=ux-text]
+    [param name=cta-label default="Start shopping" carrier=ux-link]
+    [param name=cta-href default="/"]
+    [variant name=tone options="accent|ink|surface|sunk"]
+    [variant name=align options="start|center|end"]
+    [variant name=pad options="tight|normal|loose"]]
+  [component name=feature
+    [param name=title default="Made to last" carrier=ux-heading]
+    [param name=text default="What this one does better, in a sentence." carrier=ux-text]
+    [variant name=align options="start|center"]
+    [variant name=tone options="plain|surface|sunk"]]
+  [component name=stat
+    [param name=value default="12,400" carrier=ux-heading]
+    [param name=label default="orders shipped" carrier=ux-text]
+    [variant name=align options="start|center"]]
+  [component name=quote
+    [param name=text default="It arrived when they said it would, and it is exactly what they described." carrier=ux-text]
+    [param name=source default="A customer in Leeds" carrier=ux-field]
+    [variant name=align options="start|center"]
+    [variant name=tone options="plain|surface|sunk|accent"]]
+  [component name=gallery container=true accepts="image"
+    [variant name=cols options="2|3|4"]
+    [variant name=gap options="tight|normal|loose"]]
+
+  [; ── LEAVES with real style axes ───────────────────────────────────────── ]
+  [component name=text
+    [param name=heading default="" carrier=ux-heading]
+    [param name=text default="Write something worth reading." carrier=ux-text]
+    [variant name=size options="small|body|lead"]
+    [variant name=tone options="normal|muted|subtle"]
+    [variant name=align options="start|center|end"]]
+  [component name=image
+    [param name=src default="/static/art/AP-0161.svg"]
+    [param name=alt default="A depiction"]
+    [variant name=ratio options="square|wide|tall|natural"]
+    [variant name=fit options="contain|cover"]
+    [variant name=radius options="none|soft|round"]]
+  [component name=cta
+    [param name=label default="Shop the range" carrier=ux-link]
+    [param name=href default="/c/kitchen"]
+    [variant name=style options="primary|quiet|link"]
+    [variant name=size options="normal|large"]]
+  [component name=spacer
+    [variant name=height options="s|m|l|xl"]]
+
+  [; ── the home page's own blocks ────────────────────────────────────────── ]
+  [component name=hero
+    [param name=heading default="Everyday things, made properly." carrier=ux-heading]
+    [param name=blurb default="Six departments of goods we would own ourselves. Rated honestly, described completely, and priced like they have to last." carrier=ux-text]
+    [variant name=align options="start|center"]
+    [variant name=tone options="plain|surface|sunk|accent|ink"]
+    [variant name=pad options="tight|normal|loose"]]
+  [component name=featured
+    [variant name=tone options="plain|surface|sunk"]]
+  [component name=departments
+    [variant name=density options="comfortable|compact"]]
+  [component name=promo
+    [variant name=tone options="info|ok|warn|danger"]
+    [param name=text default="A note from ORIEL: this block was placed with the studio, journaled like everything else." carrier=ux-text]]
+  [; the DATA BLOCK: params SELECT a declared query; they never write one. ]
+  [component name=product-grid
+    [param name=category default="cookware"]
+    [param name=count default="4"]
+    [variant name=cols options="2|3|4"]
+    [variant name=gap options="tight|normal|loose"]]
+
+  [; ── the CATEGORY page's parts ─────────────────────────────────────────── ]
+  [component name=crumbs  route-part=true]
+  [component name=head    route-part=true
+    [variant name=align options="start|center"]
+    [variant name=tone options="plain|surface|sunk|accent|ink"]]
+  [component name=facets  route-part=true]
+  [component name=sort    route-part=true]
+  [component name=results route-part=true
+    [variant name=density options="comfortable|compact"]
+    [variant name=cols options="2|3|4"]]
+  [component name=pager   route-part=true]
+
+  [; ── the PRODUCT page's parts ──────────────────────────────────────────── ]
+  [component name=p-lead route-part=true
+    [variant name=ratio options="square|wide|tall|natural"]
+    [variant name=tone options="plain|surface|sunk|accent"]]
+  [component name=p-options route-part=true
+    [variant name=tone options="plain|surface|sunk"]]
+  [component name=p-subscribe route-part=true]
+  [component name=p-specs route-part=true
+    [variant name=tone options="plain|surface|sunk"]]
+  [component name=p-reviews route-part=true]
+  [component name=p-review-form route-part=true]
+
+  [; ── the shell's chrome: the arrangement every route shares ───────────── ]
+  [; the nav holds MENU ITEMS and the basket badge — nothing else. Placing a
+     search card inside its list was legal until W27 and produced garbage
+     (the owner found it); accepts= is what refuses it by name now. ]
+  [component name=nav container=true fixed=true accepts="nav-link badge"
+    [variant name=orientation options="top|side"]]
+  [component name=nav-link
+    [param name=label default="Link" carrier=ux-nav-item]
+    [param name=href default="/"]]
+  [; the search is MOVABLE (nothing addresses it as an affects= target) —
+     which is the whole point of "put the search where I want it". ]
+  [component name=search]
+  [component name=badge fixed=true]]

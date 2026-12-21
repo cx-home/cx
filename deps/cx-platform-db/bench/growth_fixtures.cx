@@ -1,0 +1,25 @@
+# growth_fixtures.cx — the inputs of this repository's growth and budget rows (perf/growth.cxd,
+# perf/budget.cxd; checks A and B of https://github.com/cx-home/cx-private/issues/2126, piece 13).
+# A row's prelude imports this file; its body opens the fixture ONCE, outside the count, and
+# answers the [?fn] that is counted. The verb is the builtin $sql-exec (vcx/cxdb/sql.v): one
+# parameterised INSERT a call, autocommit, onto a sqlite file in a temporary directory; each
+# counted call writes a fresh table of its own, so the warm and counted calls do the same work.
+# No port, no socket.
+
+[?lib 'cx-stdlib/io'   as=io]
+[?lib 'cx-stdlib/path' as=path]
+[?lib 'cx-stdlib/uuid' as=uuid]
+[?lib 'cx-stdlib/strings' as=str]
+
+# an open sqlite connection on a file of its own
+[?def db-fixture scope=public impure ($tag::string)
+  [$sql-open [$concat "sqlite://" [$path:join [$io:temp-dir [$concat "p13db" $tag]] "rows.db"]]]]
+
+# a fresh table, then $n calls of $sql-exec each inserting one row by its parameters:
+# the answer is the count of rows the calls report
+[?def exec-n scope=public impure ($db $n)
+  [?let [= $t [$concat "t_" [$str:replace [$uuid:v4] "-" "_"]]]
+        [= $c [$sql-exec $db [$concat "CREATE TABLE " $t " (id INTEGER PRIMARY KEY NOT NULL, v TEXT NOT NULL)"]]]
+        [= $ins [$concat "INSERT INTO " $t " (id, v) VALUES (?, ?)"]]
+        [= $rs [?for [in $i [$range 1 $n]] [yield [$sql-exec $db $ins $i [$concat "v-" [$string $i]]]]]]
+    [$count $rs]]]

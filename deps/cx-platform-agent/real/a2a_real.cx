@@ -1,0 +1,36 @@
+# real/a2a_real.cx — cx-platform/a2a, server and client, over a REAL
+# loopback socket (formerly vcx/tests/a2a_real_test.v; RULED: RS-31, D64c).
+#
+# The pure layer is graded by conformance/x/a2a.cxd. THIS grades the
+# effectful transport and the cx↔cx SYMMETRY: a cx A2A server process
+# (real/progs/a2a_server.cx) driven by the cx A2A client composed as a
+# cx-platform/run Runnable. A real JSON-RPC message/send round-trips through
+# CX on both ends — the agentic triad's third leg beside the two MCP programs.
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/a2a_real.cx
+[?lib './real/real_kit.cx' as=kit]
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/strings'   as=strings]
+
+[?def case-message-send-round-trip impure ()
+  [?let [= $cx [$kit:cx]]
+        [= $port [$kit:port 23000]]
+        [= $dir [$kit:scratch 'a2a']]
+        [= $log [$kit:cat ($dir, '/server')]]
+        [= $url [$kit:cat ('http://127.0.0.1:', $port, '/')]]
+        [= $srv [$kit:spawn ($cx, '--allow-net', 'real/progs/a2a_server.cx', [$string $port]) $log]]
+        [= $bound [$kit:up $url 50]]
+        [= $out [?if $bound
+                  [then [$kit:client ($cx, [$kit:cat ('--allow-net=127.0.0.1:', $port)], 'real/progs/a2a_client.cx',
+                                      $url, 'hello-a2a') 6]]
+                  [else '']]]
+        [= $_s [$kit:stop $srv]]
+        [= $slog [$kit:log-of $log]]
+        [= $_r [?else [$io:remove-tree $dir] null]]
+    [$kit:verdict 'a2a: a cx client and a cx server round-trip message/send'
+      ([$kit:expect $bound [$kit:cat ('the cx A2A server never bound 127.0.0.1:', $port, '; log: ', $slog)]],
+       [$kit:expect [or [not $bound] [$strings:contains $out 'you said: hello-a2a']]
+         [$kit:cat ('the cx client↔cx server A2A round trip failed; client got: ', $out, ' | server log: ', $slog)]])]]]
+
+[?let [= $_ [$kit:require-cx 'a2a-real']]
+  [$kit:report 'a2a-real' ([$case-message-send-round-trip])]]

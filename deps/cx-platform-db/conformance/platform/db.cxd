@@ -1,0 +1,1362 @@
+[test-suite name=db ring=2
+  [doc [#
+conformance fixtures for the database-access layer ($sql-* / $redis-* verbs;
+   spec/03-approved/core/db_access.md).
+
+   SCOPE — the DEFAULT build surface (#520). The default build carries the
+   sqlite + redis engines (vcx/Makefile CX_ENGINES = -d cx_db_sqlite
+   -d cx_db_redis; every gate invocation compiles the suite with the same
+   flags), so this corpus asserts BOTH tiers the shipped artifact exposes:
+
+   • the build-independent group (001-009): operand-kind validation (CXER0100)
+     fires before any engine/gate/capability logic, an unknown [sql-db]
+     handle is the uniform E_SQL runtime error (CXER1120), sql-close of an
+     unknown handle is idempotent null, and the #305 arity sweep (CXER0108).
+     These hold on ANY build, engines or not.
+
+   • the default-engine group (010+): sqlite success lifecycle, §7 param
+     binding (string-scalars-only, non-string binds ''), the open-time
+     capability denial (CXER0271 — deterministic now that the engine is
+     present, so denial is no longer shadowed by CXER1100), the malformed
+     empty-path CXER1101, and the redis guard sweep (verbs resolve on the
+     default build; arity/operand/unknown-handle/denial — no live server
+     needed). An engine-FREE override build (make CX_ENGINES='') is
+     expected red on this group; that is a non-default configuration,
+     like a CX_GC override.
+
+   • the state-code family (024-027): the §6.1 attribute a CXER1120 failure
+     carries beside its message — sqlite=, redis=, sqlstate= — one case per
+     backend (RULED: 1494-a). The attribute EXISTS on this tree now, so
+     db-024 is ENFORCED. db-025 stays advisory: it needs a live redis
+     server. The postgres and mysql cases, db-026 and db-027, live in
+     db_postgres.cxd and db_mysql.cxd since the real-server step (RULED:
+     DBLANE-1), enforced against a real server of each.
+
+   • the constraint family (db-028 … db-030): a refused WRITE is an err, not
+     an empty success — the §6 row that reads "SQL syntax/constraint error
+     (engine message passed through)" held for syntax and dropped for
+     constraint (#1503). db-028 and db-029 are enforced, one per verb, and
+     both carry the §6.1 state code (sqlite=19 with the class 23) because
+     the attribute is on every failure the backend answered. db-030 pins
+     §6.1's other half: SQLITE_MISMATCH (20) is a result code §3.8.3's
+     table defines no class for, so the err carries sqlite=20 and no
+     sqlstate= at all — absent, never guessed.
+
+   • the statement-effect family (db-031, db-032): what a refused multi-row
+     statement LEAVES BEHIND, which §9 states is the backend's (1503-b).
+     db-031 and db-032 are enforced; their postgres and mysql twins, db-033
+     and db-034, live in the two engine files.
+
+   THE OTHER TWO ENGINES (RULED: DBLANE-1, DBSRV-1). Every case here that
+   reaches an engine has a postgres twin in db_postgres.cxd and a mysql twin
+   in db_mysql.cxd, graded by `make real` (tooling/db_real.cx) against
+   a real server of each, which this step starts in a container and removes;
+   a twin opens the URL this step hands it in CX_DB_POSTGRES_URL or
+   CX_DB_MYSQL_URL. This step grades this file too, with the same binary, so
+   the whole corpus runs on all three engines. Redis SUCCESS cases (live
+   server) stay out — everything enforced here is offline, db-025 the one
+   advisory exception.
+  #]]
+
+ [case id=db-001-sql-open-bad-operand level=core
+  [tags db sql sql-open operand-kind error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-open 42]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: sql-open expects a url string' at='1:1']
+#]]
+ ]
+
+ [case id=db-002-sql-query-unknown-handle level=core
+  [tags db sql sql-query handle error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-query [sql-db handle=999999 url='x'] 'SELECT 1']
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: unknown sql handle 999999' at='1:1']
+#]]
+ ]
+
+ [case id=db-003-sql-exec-unknown-handle level=core
+  [tags db sql sql-exec handle error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-exec [sql-db handle=999999 url='x'] 'CREATE TABLE t (a)']
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: unknown sql handle 999999' at='1:1']
+#]]
+ ]
+
+ [case id=db-004-sql-close-unknown-handle-null level=core
+  [tags db sql sql-close idempotent]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-close [sql-db handle=999999 url='x']]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=db-005-sql-close-bad-operand level=core
+  [tags db sql sql-close operand-kind error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-close 'nope']
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: sql-close expects a [sql-db] handle' at='1:1']
+#]]
+ ]
+
+ [; #305 arity sweep — missing operands raise CXER0108 E_ARG (they V-panicked
+    before the guard). The guard sits ahead of engine/capability logic, so
+    these are build-independent like the operand-kind cases above. The redis
+    arity guards are fixtured below (016+) now that -d cx_db_redis is a
+    default-build gate (#520). ;]
+
+ [case id=db-006-sql-open-arity level=core
+  [tags db sql sql-open arity error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-open]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0108 message='E_ARG: sql-open expects ($url)' at='1:1']
+#]]
+ ]
+
+ [case id=db-007-sql-exec-arity level=core
+  [tags db sql sql-exec arity error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-exec [sql-db handle=999999 url='x']]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0108 message='E_ARG: sql-exec expects ($db, $sql, $params…)' at='1:1']
+#]]
+ ]
+
+ [case id=db-008-sql-query-arity level=core
+  [tags db sql sql-query arity error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-query]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0108 message='E_ARG: sql-query expects ($db, $sql, $params…)' at='1:1']
+#]]
+ ]
+
+ [case id=db-009-sql-close-arity level=core
+  [tags db sql sql-close arity error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-close]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0108 message='E_ARG: sql-close expects ($db)' at='1:1']
+#]]
+ ]
+
+ [; ── the default-engine group (#520) — the default build carries sqlite + redis ── ;]
+
+ [case id=db-010-sqlite-open-exec-query-close level=core grant='write'
+  [tags db sql sqlite lifecycle success]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $create [$sql-exec $c "CREATE TABLE t (x INTEGER)"]] [= $insert [$sql-exec $c "INSERT INTO t VALUES (40), (2)"]] [= $r [$sql-query $c "SELECT SUM(x) AS total FROM t"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[rows [row [total '42']]]
+#]]
+ ]
+
+ [case id=db-011-sqlite-exec-result-shape level=core grant='write'
+  [tags db sql sqlite sql-exec result changes last-rowid]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $create [$sql-exec $c "CREATE TABLE t (x INTEGER)"]] [= $ins [$sql-exec $c "INSERT INTO t VALUES (1), (2)"]] [= $closed [$sql-close $c]] $ins]
+#]]
+  [out-text [#
+[result changes=2 last-rowid=2]
+#]]
+ ]
+
+ [case id=db-012-sqlite-param-binding-strings level=core grant='write'
+  [tags db sql sqlite params binding success]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $r [$sql-query $c "SELECT ? + ? AS s" "40" "2"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[rows [row [s '42']]]
+#]]
+ ]
+
+ [; §7.1 — parameters are string or int scalars; any other scalar in param
+    position refuses CXER0100 naming it (db-013); an int binds as an SQL
+    integer (db-047). ;]
+ [case id=db-013-sqlite-param-nonstring-refuses level=core grant='write'
+  [tags db sql sqlite params nonstring CXER0100 spec-7-1]
+  [; #524 owner ruling 2026-07-21 — the §7.1 boundary is STRICT: a bind
+     parameter that is neither a string nor an int scalar (a float here)
+     refuses NAMING the parameter (the retired behavior silently bound '' —
+     `SELECT ?+?` with ints returned 0); an int binds as an SQL integer
+     (db-047, cx-platform-db#8). ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $r [$sql-query $c "SELECT ? AS a" 7.5e0]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message="E_OPERAND_KIND: sql-query bind parameter 1 is not a string or int scalar — parameters are string or int scalars, or [param null=true] for an absent one (db_access.md §7.1); convert explicitly (e.g. [$concat '' $v])" at='1:52']
+#]]
+ ]
+
+ [case id=db-014-sqlite-malformed-empty-path level=core grant='write'
+  [tags db sql sqlite sql-open malformed error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-open "sqlite://"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1101 message='E_STORE_BACKEND_UNREACHABLE: malformed sqlite URL sqlite://' at='1:1']
+#]]
+ ]
+
+ [; open-time capability denial — deterministic on the default build: the
+    engine IS present, so the write gate (not CXER1100) answers. ;]
+ [case id=db-015-sql-open-cap-denied level=core
+  [tags db sql sqlite sql-open capability denial]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-open "sqlite://:memory:"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [; redis guard sweep — verbs resolve on the default build; every case here
+    is offline (guards fire before any dial). ;]
+
+ [case id=db-016-redis-open-arity level=core
+  [tags db redis redis-open arity error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$redis-open]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0108 message='E_ARG: redis-open expects ($url)' at='1:1']
+#]]
+ ]
+
+ [case id=db-017-redis-open-bad-operand level=core
+  [tags db redis redis-open operand-kind error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$redis-open 42]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: redis-open expects a url string' at='1:1']
+#]]
+ ]
+
+ [case id=db-018-redis-open-cap-denied level=core
+  [tags db redis redis-open capability denial]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$redis-open "redis://localhost"]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=db-019-redis-cmd-arity level=core
+  [tags db redis redis-cmd arity error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$redis-cmd]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0108 message='E_ARG: redis-cmd expects ($db, $word, $words…)' at='1:1']
+#]]
+ ]
+
+ [case id=db-020-redis-cmd-bad-handle level=core
+  [tags db redis redis-cmd operand-kind error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$redis-cmd "nope" "PING"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: redis-cmd expects a [redis-db] handle' at='1:1']
+#]]
+ ]
+
+ [case id=db-021-redis-cmd-unknown-handle level=core
+  [tags db redis redis-cmd handle error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$redis-cmd [redis-db handle=999999 url='x'] "PING"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_REDIS: unknown redis handle 999999' at='1:1']
+#]]
+ ]
+
+ [case id=db-022-redis-close-arity level=core
+  [tags db redis redis-close arity error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$redis-close]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0108 message='E_ARG: redis-close expects ($db)' at='1:1']
+#]]
+ ]
+
+ [case id=db-023-redis-close-bad-operand level=core
+  [tags db redis redis-close operand-kind error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$redis-close "x"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: redis-close expects a [redis-db] handle' at='1:1']
+#]]
+ ]
+
+ [; §6.1 — the backend's STATE CODE is a first-class attribute of the
+    CXER1120 failure element, beside message= (RULED: 1494-a). The attribute
+    EXISTS on this tree: vcx/platform/db_state_code.v carries it and
+    db-024 is ENFORCED — the one case of the four the default build can
+    execute, and the worklist this block used to be is that far discharged.
+    db-025 stays advisory: it needs a live redis server, which this file
+    keeps out of the fixtures by its header rule, and its issue=
+    (cx-home/cx-platform-db#7, ADVIS-1) is the move into the real-server
+    lane that would grade it. The postgres and mysql
+    cases, db-026 and db-027, moved to db_postgres.cxd and db_mysql.cxd with
+    the real-server step (RULED: DBLANE-1), where a server of each runs.
+    The SQLSTATE class a sqlite result code maps to is read from
+    connector.md §3.8.3's classification table, row by row — 1 SQLITE_ERROR
+    is that table's syntax-error row, whose postgres column is 42601, so
+    the class is 42. ;]
+
+ [case id=db-024-sqlite-runtime-state-code level=core gate=enforced grant='write'
+  [tags db sql sqlite error state-code CXER1120]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $r [$sql-query $c "SELEKT 1"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: near "SELEKT": syntax error (1) (SELEKT 1)' at='1:52' sqlite=1 sqlstate=42]
+#]]
+ ]
+
+ [; db-025 (the redis state code) moved to db_redis.cxd as db-325, graded on a
+    real redis server by tooling/db_real.cx (cx-platform-db#7): no server is
+    beside this file. ]
+
+
+
+ [; ── constraint violations (028-030) — #1503 ────────────────────────────────
+
+    §6 makes a constraint error the same CXER1120 a syntax error is, with the
+    engine message passed through. A syntax error is caught at PREPARE and
+    always was; a constraint is caught at STEP, and the step result was
+    dropped: the fork sqlite exec entry point ends its step loop on any
+    result that is not SQLITE_ROW and returns the rows it collected, so
+    SQLITE_CONSTRAINT reached the caller as an empty SUCCESS. A refused write
+    was indistinguishable from an applied one.
+
+    What the engine actually did, measured on the unfixed tree: sqlite
+    applies row 1 and refuses row 2, so last-rowid moves to 1 while changes
+    reports 0 — the statement is PARTIALLY applied and no transaction wraps
+    it, because nothing in §9 says one does. That is why these cases pin the
+    err and never a result shape: the err is what the spec states. Whether
+    §9 owes a sentence on statement atomicity is a question for the spec, not
+    an expectation to invent here.
+
+    db-028 is the sql-exec path, db-029 the sql-query path (a RETURNING
+    which refuses the same way and returns no row). The param-bearing arity
+    already refused on this tree — the fork checks the step result there —
+    so the defect was the no-param arity alone, and both arities now take the
+    checking entry point.
+
+    db-028 and db-029 now carry the §6.1 state code themselves — sqlite=19
+    with the SQLSTATE class 23 — because the attribute is on EVERY failure
+    the backend answered and not only on the cases that exist to show it
+    (#1494, RULED: 1494-a). That left db-030, which was the constraint
+    family's state-code twin, grading the same text as db-028, so it now
+    pins the rule the rest of the family cannot: §6.1's ABSENT half. A
+    datatype mismatch answers SQLITE_MISMATCH (20), a result code
+    connector.md §3.8.3's table defines NO class for, and the err carries
+    sqlite=20 and NO sqlstate= — never a guessed one. Both halves matter
+    equally: a classifier that reads a class for every failure would be
+    reading an invented one for most of them.
+ ;]
+
+ [case id=db-028-sqlite-constraint-violation-is-cxer1120 level=core gate=enforced grant='write'
+  [tags db sql sqlite constraint error CXER1120 sql-exec]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $create [$sql-exec $c "CREATE TABLE t (x INTEGER UNIQUE)"]] [= $ins [$sql-exec $c "INSERT INTO t VALUES (1), (1)"]] [= $closed [$sql-close $c]] $ins]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: UNIQUE constraint failed: t.x (19) (INSERT INTO t VALUES (1), (1))' at='1:117' sqlite=19 sqlstate=23]
+#]]
+ ]
+
+ [case id=db-029-sqlite-constraint-violation-through-sql-query level=core gate=enforced grant='write'
+  [tags db sql sqlite constraint error CXER1120 sql-query returning]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $create [$sql-exec $c "CREATE TABLE t (x INTEGER UNIQUE)"]] [= $r [$sql-query $c "INSERT INTO t VALUES (2), (2) RETURNING x"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: UNIQUE constraint failed: t.x (19) (INSERT INTO t VALUES (2), (2) RETURNING x)' at='1:115' sqlite=19 sqlstate=23]
+#]]
+ ]
+
+ [case id=db-030-sqlite-state-code-without-a-sqlstate-class level=core gate=enforced grant='write'
+  [tags db sql sqlite error state-code sqlstate absent CXER1120]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $create [$sql-exec $c "CREATE TABLE t (x INTEGER PRIMARY KEY)"]] [= $ins [$sql-exec $c "INSERT INTO t VALUES ('abc')"]] [= $closed [$sql-close $c]] $ins]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message="E_SQL: datatype mismatch (20) (INSERT INTO t VALUES ('abc'))" at='1:122' sqlite=20]
+#]]
+ ]
+ [; ── what a refused statement leaves behind (031-034) — 1503-b ────────────
+
+    db-028 pins that the refusal IS an err. These pin the other half: the
+    table state after it. §9 states the answer is the backend's, and these
+    are the measurements it cites.
+
+    MEASURED with the binary the head builds (commit c86b30b6e, the default
+    CX_ENGINES), sqlite, no transaction: a seed row written by an
+    EARLIER statement stays, and the refused multi-row INSERT leaves NONE of
+    its own rows — sqlite's default conflict resolution is ON CONFLICT ABORT,
+    which backs the refused statement out. The result element measured on the
+    unfixed tree, changes=0 with last-rowid=1, reads like a half-applied
+    statement and is not one: last-rowid is not restored by a statement
+    back-out, and the row it names is gone. A conflict clause that resolves
+    otherwise is the engine's own choice and does leave a partial effect:
+    x INTEGER UNIQUE ON CONFLICT FAIL over the same INSERT measures 1 on the
+    same binary, the row before the refusal kept.
+
+    db-031 is that measurement, enforced: seed 5 survives, neither refused
+    row lands, count 1. db-032 wraps BOTH writes in the §9 transaction verbs and
+    rolls back: count 0 — all-or-nothing is the transaction, never an
+    implicit savepoint the layer takes out for you. Nothing here auto-begins:
+    after the refusal the sqlite transaction is still OPEN, so a COMMIT in
+    place of that ROLLBACK keeps the seed.
+
+    db-033 and db-034, the pg and mysql twins of db-031, live in
+    db_postgres.cxd and db_mysql.cxd (RULED: DBLANE-1). They pin each
+    backend's statement-level rollback against a real server — the failing
+    statement rolls back, the autocommitted seed before it stays, count 1.
+ ;]
+
+ [case id=db-031-sqlite-refused-statement-leaves-nothing level=core gate=enforced grant='write'
+  [tags db sql sqlite constraint statement-effect transactions spec-9]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $create [$sql-exec $c "CREATE TABLE t (x INTEGER UNIQUE)"]] [= $seed [$sql-exec $c "INSERT INTO t VALUES (5)"]] [= $ins [?else [$sql-exec $c "INSERT INTO t VALUES (1), (1)"] [refused]]] [= $n [$sql-query $c "SELECT count(*) AS n FROM t"]] [= $closed [$sql-close $c]] $n]
+#]]
+  [out-text [#
+[rows [row [n '1']]]
+#]]
+ ]
+
+ [case id=db-032-sqlite-all-or-nothing-via-transaction level=core gate=enforced grant='write'
+  [tags db sql sqlite constraint statement-effect transactions rollback spec-9]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $create [$sql-exec $c "CREATE TABLE t (x INTEGER UNIQUE)"]] [= $begin [$sql-exec $c 'BEGIN']] [= $seed [$sql-exec $c "INSERT INTO t VALUES (5)"]] [= $ins [?else [$sql-exec $c "INSERT INTO t VALUES (1), (1)"] [refused]]] [= $rollback [$sql-exec $c 'ROLLBACK']] [= $n [$sql-query $c "SELECT count(*) AS n FROM t"]] [= $closed [$sql-close $c]] $n]
+#]]
+  [out-text [#
+[rows [row [n '0']]]
+#]]
+ ]
+
+
+
+ [case id=db-035-sql-open-consumes-a-secret-url level=core gate=enforced grant='write'
+  [tags db sql sql-open secret consume SEC-1]
+  [doc [#
+RULED: SEC-1, Letter 34.3: a connection URL is a credential, and the backend's
+open is its effect point — `sql-open` CONSUMES a `[?secret]` URL (cxdm.md
+§12.3: a transport consumes a secret as a wire value, never a
+declassification), opens the connection with it, and the handle it answers
+names no URL: `url=` reads '‹redacted›'. No `secret-reveal` is granted.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open [?secret "sqlite://:memory:"]]] [= $r [$sql-query $c "SELECT 40 + 2 AS s"]] [= $u [$string $c@url]] [= $closed [$sql-close $c]] [probe [url $u] $r]]
+#]]
+  [out-text [#
+[probe [url ‹redacted›] [rows [row [s '42']]]]
+#]]
+ ]
+
+ [; ── the absent parameter (RULED: DBNUL-1, Letter 64 = (a)) — §7.1 ──────── ;]
+ [case id=db-036-sqlite-param-null-binds-sql-null level=core gate=enforced grant='write'
+  [tags db sql sqlite params binding null absent spec-7-1 dbnul-1]
+  [doc [#
+RULED: DBNUL-1. A parameter may be declared ABSENT with `[param null=true]`,
+bound at its position as the backend's NULL — SQL's own absence, which
+`coalesce` and `IS NULL` already read. A keyset walk's first page is the case
+that needs it: `coalesce(:after, '')` answers every row for the absent
+cursor, `:after IS NULL` is true, and the size placeholder after it is bound
+as usual. The empty string beside it is NOT absence (`'' IS NULL` is false),
+which is why the kit binds NULL and never `''` for a cursor it does not have
+yet (cx-platform-connector#11). `name=` names the parameter in a refusal; the
+position binds it. Red before the fix: CXER0100, parameter 1 is not a string
+scalar.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (k TEXT PRIMARY KEY NOT NULL)"]] [= $i [$sql-exec $c "INSERT INTO t VALUES ('k-1'), ('k-2'), ('k-3')"]] [= $walk [$sql-query $c "SELECT k FROM t WHERE k > coalesce(:after, '') ORDER BY k LIMIT :limit" [param name=after null=true] "5"]] [= $absent [$sql-query $c "SELECT :after IS NULL AS absent" [param name=after null=true]]] [= $empty [$sql-query $c "SELECT :after IS NULL AS absent" ""]] [= $closed [$sql-close $c]] [probe [walk $walk] [absent $absent] [empty $empty]]]
+#]]
+  [out-text [#
+[probe [walk [rows [row [k k-1]] [row [k k-2]] [row [k k-3]]]] [absent [rows [row [absent '1']]]] [empty [rows [row [absent '0']]]]]
+#]]
+ ]
+
+ [case id=db-037-sqlite-param-null-beside-a-value-refuses level=core gate=enforced grant='write'
+  [tags db sql sqlite params null absent CXER0100 spec-7-1 dbnul-1]
+  [doc [#
+RULED: DBNUL-1. An absent parameter carries no value: `[param null=true]`
+beside a `value=` is two answers to one question, and it is refused
+`cx-err:CXER0100` naming the parameter — the §7.1 operand band, the same
+refusal a non-string parameter answers — before any engine is reached.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $r [$sql-query $c "SELECT :after AS a" [param name=after null=true value='k-1']]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: sql-query bind parameter 1 (after) declares null=true beside value= — an absent parameter carries no value (db_access.md §7.1)' at='1:52']
+#]]
+ ]
+ [case id=db-038-sqlite-busy-timeout-query-accepted level=core gate=enforced grant='write'
+  [tags db sql sqlite busy-timeout dsn cx-platform-db-9]
+  [doc [#
+cx-platform-db#9: a sqlite connection waits up to 5,000 ms for another
+connection's lock by default (Python's sqlite3 timeout=5.0);
+`?busy_timeout=<ms>` on the URL overrides it and is not part of the file name.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:?busy_timeout=250"]] [= $r [$sql-query $c "SELECT 1 AS one"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[rows [row [one '1']]]
+#]]
+ ]
+ [case id=db-039-sqlite-unknown-url-parameter-refused level=core gate=enforced grant='write'
+  [tags db sql sqlite busy-timeout dsn cx-platform-db-9 CXER1101]
+  [doc [#
+cx-platform-db#9: busy_timeout is the one query parameter a sqlite URL takes;
+any other key is refused at open, never read as part of the file name.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-open "sqlite://:memory:?cache=shared"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1101 message='E_STORE_BACKEND_UNREACHABLE: malformed sqlite URL sqlite://:memory:?cache=shared: the one query parameter is busy_timeout=<milliseconds>, got `cache=shared`' at='1:1']
+#]]
+ ]
+
+ [case id=db-040-par-workers-each-open-their-own-connection level=core gate=enforced grant='write'
+  [tags db sql sqlite par concurrency registry soundness cx-platform-db-10]
+  [doc [#
+cx-platform-db#10: [par k] workers each open, use and close their own
+connection at once, and every one answers from its own. Each worker opens a
+private in-memory database, writes its own number into it, reads it back and
+closes it; 20 rounds at each of k = 8, 28 and 56 (1,840 workers) must read
+1,840 of 1,840 back. The connection registry was an unlocked process-global
+map with an unlocked next_id: two opens drew one id or tore the map, and a
+worker read another's database or a freed connection (wrong answers from k=8,
+SIGSEGV at k=16 and 56 in cx-examples' sql-roundtrips-par).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $one [?fn ($w)
+                [?let [= $c [$sql-open "sqlite://:memory:"]]
+                      [= $_t [$sql-exec $c "CREATE TABLE t(w TEXT)"]]
+                      [= $_i [$sql-exec $c "INSERT INTO t VALUES (?)" [$string $w]]]
+                      [= $r [$sql-query $c "SELECT w FROM t"]]
+                      [= $_x [$sql-close $c]]
+                  [?if [= [$string $r] [$string [?element "rows" [?element "row" [?element "w" [$string $w]]]]]] [then 1] [else 0]]]]]
+      [= $runs [?to-sequence [?for [in $round [$range 1 20]]
+                 [yield [+ [$sum [?to-sequence [?for [in $w [$range 1 8]] [par 8] [yield [$one [+ [* $round 100] $w]]]]]]
+                           [$sum [?to-sequence [?for [in $w [$range 1 28]] [par 28] [yield [$one [+ [* $round 100] $w]]]]]]
+                           [$sum [?to-sequence [?for [in $w [$range 1 56]] [par 56] [yield [$one [+ [* $round 100] $w]]]]]]]]]]]
+  [$concat [$string [$sum $runs]] " of 1840"]]
+#]]
+  [out-text [#
+'1840 of 1840'
+#]]
+ ]
+
+ [case id=db-041-sqlite-par-share-reads-one-snapshot level=core gate=enforced grant='read write'
+  [tags db sql sqlite par transaction snapshot sqlpar-1]
+  [doc [#
+RULED: SQLPAR-1 (cx-private#1936). On a [par] worker a share's plain reads
+on one handle of a WAL file read ONE snapshot: the worker reads the count on
+handle r, commits a row through a second handle w, and reads r again — the
+same count. The snapshot ends with the item: the parent then reads the row.
+Red before the change: '0 1 1' (every SELECT its own autocommit read).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $p [$concat "/tmp/cx-db-sqlpar-041-" [$string [$env:pid]] ".db"]]
+      [= $u [$concat "sqlite://" $p]]
+      [= $n [?fn ($c) [$first [$sql-query $c "SELECT count(*) AS n FROM t"]/row/n]]]
+      [= $s [$sql-open $u]] [= $_w [$sql-query $s "PRAGMA journal_mode=WAL"]]
+      [= $_c [$sql-exec $s "CREATE TABLE t (x INTEGER)"]] [= $_x [$sql-close $s]]
+      [= $in [$first [?to-sequence [?for [in $k (1)] [par 1] [yield
+              [?let [= $r [$sql-open $u]] [= $w [$sql-open $u]]
+                    [= $a [$n $r]] [= $_i [$sql-exec $w "INSERT INTO t VALUES (1)"]] [= $b [$n $r]]
+                    [= $_1 [$sql-close $w]] [= $_2 [$sql-close $r]]
+                [$concat $a " " $b]]]]]]]
+      [= $after [?let [= $r [$sql-open $u]] [= $v [$n $r]] [= $_x [$sql-close $r]] $v]]
+      [= $got [$concat $in " " $after]]
+      [= $_r1 [$io:remove $p]]
+      [= $_r2 [?if [$io:exists [$concat $p "-wal"]] [then [$io:remove [$concat $p "-wal"]]] [else null]]]
+      [= $_r3 [?if [$io:exists [$concat $p "-shm"]] [then [$io:remove [$concat $p "-shm"]]] [else null]]]
+  $got]
+#]]
+  [out-text [#
+'0 0 1'
+#]]
+ ]
+
+ [case id=db-042-sqlite-par-share-write-after-reads level=core gate=enforced grant='read write'
+  [tags db sql sqlite par transaction snapshot sqlpar-1]
+  [doc [#
+RULED: SQLPAR-1 (cx-private#1936). The implicit read transaction never
+blocks the worker's own write: after a read on handle r, an INSERT on r
+succeeds (changes=1, never SQLITE_BUSY), and r's next read sees it — the read
+transaction ends before any statement that is not a plain read.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $p [$concat "/tmp/cx-db-sqlpar-042-" [$string [$env:pid]] ".db"]]
+      [= $u [$concat "sqlite://" $p]]
+      [= $n [?fn ($c) [$first [$sql-query $c "SELECT count(*) AS n FROM t"]/row/n]]]
+      [= $s [$sql-open $u]] [= $_w [$sql-query $s "PRAGMA journal_mode=WAL"]]
+      [= $_c [$sql-exec $s "CREATE TABLE t (x INTEGER)"]] [= $_x [$sql-close $s]]
+      [= $got [$first [?to-sequence [?for [in $k (1)] [par 1] [yield
+              [?let [= $r [$sql-open $u]]
+                    [= $a [$n $r]] [= $ins [$sql-exec $r "INSERT INTO t VALUES (2)"]] [= $b [$n $r]] [= $_x [$sql-close $r]]
+                [$concat $a " " [$string $ins@changes] " " $b]]]]]]]
+      [= $_r1 [$io:remove $p]]
+      [= $_r2 [?if [$io:exists [$concat $p "-wal"]] [then [$io:remove [$concat $p "-wal"]]] [else null]]]
+      [= $_r3 [?if [$io:exists [$concat $p "-shm"]] [then [$io:remove [$concat $p "-shm"]]] [else null]]]
+  $got]
+#]]
+  [out-text [#
+'0 1 1'
+#]]
+ ]
+
+ [case id=db-043-sqlite-par-share-explicit-transaction level=core gate=enforced grant='read write'
+  [tags db sql sqlite par transaction snapshot sqlpar-1]
+  [doc [#
+RULED: SQLPAR-1 (cx-private#1936). An explicit BEGIN ... COMMIT inside a
+[par] worker, after a read, behaves as written: the implicit read
+transaction is committed first, the caller's BEGIN opens its own, its INSERT
+is read back inside it and after its COMMIT.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $p [$concat "/tmp/cx-db-sqlpar-043-" [$string [$env:pid]] ".db"]]
+      [= $u [$concat "sqlite://" $p]]
+      [= $n [?fn ($c) [$first [$sql-query $c "SELECT count(*) AS n FROM t"]/row/n]]]
+      [= $s [$sql-open $u]] [= $_w [$sql-query $s "PRAGMA journal_mode=WAL"]]
+      [= $_c [$sql-exec $s "CREATE TABLE t (x INTEGER)"]] [= $_x [$sql-close $s]]
+      [= $got [$first [?to-sequence [?for [in $k (1)] [par 1] [yield
+              [?let [= $r [$sql-open $u]]
+                    [= $a [$n $r]] [= $_b [$sql-exec $r "BEGIN"]] [= $_i [$sql-exec $r "INSERT INTO t VALUES (3)"]]
+                    [= $b [$n $r]] [= $_c [$sql-exec $r "COMMIT"]] [= $c [$n $r]] [= $_x [$sql-close $r]]
+                [$concat $a " " $b " " $c]]]]]]]
+      [= $_r1 [$io:remove $p]]
+      [= $_r2 [?if [$io:exists [$concat $p "-wal"]] [then [$io:remove [$concat $p "-wal"]]] [else null]]]
+      [= $_r3 [?if [$io:exists [$concat $p "-shm"]] [then [$io:remove [$concat $p "-shm"]]] [else null]]]
+  $got]
+#]]
+  [out-text [#
+'0 1 1'
+#]]
+ ]
+
+ [case id=db-044-sqlite-off-par-reads-stay-autocommit level=core gate=enforced grant='read write'
+  [tags db sql sqlite par transaction snapshot sqlpar-1]
+  [doc [#
+RULED: SQLPAR-1 (cx-private#1936). Off a [par] worker every statement stays
+autocommit: handle r reads the count, a second handle w commits a row, and r's
+next read sees the commit.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $p [$concat "/tmp/cx-db-sqlpar-044-" [$string [$env:pid]] ".db"]]
+      [= $u [$concat "sqlite://" $p]]
+      [= $n [?fn ($c) [$first [$sql-query $c "SELECT count(*) AS n FROM t"]/row/n]]]
+      [= $s [$sql-open $u]] [= $_w [$sql-query $s "PRAGMA journal_mode=WAL"]]
+      [= $_c [$sql-exec $s "CREATE TABLE t (x INTEGER)"]] [= $_x [$sql-close $s]]
+      [= $got [?let [= $r [$sql-open $u]] [= $w [$sql-open $u]]
+                    [= $a [$n $r]] [= $_i [$sql-exec $w "INSERT INTO t VALUES (4)"]] [= $b [$n $r]]
+                    [= $_1 [$sql-close $w]] [= $_2 [$sql-close $r]]
+                [$concat $a " " $b]]]
+      [= $_r1 [$io:remove $p]]
+      [= $_r2 [?if [$io:exists [$concat $p "-wal"]] [then [$io:remove [$concat $p "-wal"]]] [else null]]]
+      [= $_r3 [?if [$io:exists [$concat $p "-shm"]] [then [$io:remove [$concat $p "-shm"]]] [else null]]]
+  $got]
+#]]
+  [out-text [#
+'0 1'
+#]]
+ ]
+
+ [case id=db-047-sqlite-param-int-binds-an-integer level=core gate=enforced grant='write'
+  [tags db sql sqlite params binding int spec-7-1]
+  [doc [#
+§7.1: a bind parameter is a string or an int scalar. An int binds as the SQL
+integer it is (sqlite3_bind_int64): `typeof(?)` answers integer, `? + 1`
+adds to it, and an INTEGER PRIMARY KEY lookup and an INTEGER column insert
+take it as an integer; a string beside it still binds as text (typeof text),
+as does a decimal (7.5, a string-carried scalar),
+and the results come back as text (§1.3). Red before: CXER0100, parameter 1
+is not a string scalar.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)"]] [= $i [$sql-exec $c "INSERT INTO t (id, n) VALUES (?, ?)" 7 -40]] [= $kinds [$sql-query $c "SELECT typeof(?) AS a, ? + 1 AS b, typeof(?) AS c, typeof(?) AS d" 7 7 "7" 7.5]] [= $row [$sql-query $c "SELECT n, typeof(n) AS k FROM t WHERE id = ?" 7]] [= $closed [$sql-close $c]] [probe [kinds $kinds] [row $row]]]
+#]]
+  [out-text [#
+[probe [kinds [rows [row [a integer] [b '8'] [c text] [d text]]]] [row [rows [row [n '-40'] [k integer]]]]]
+#]]
+ ]
+
+ [; ── one statement over many parameter rows — §7.5 (cx-platform-db#18) ──── ;]
+ [case id=db-048-sqlite-exec-many-binds-each-row level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many params binding result changes last-rowid spec-7-5]
+  [doc [#
+cx-platform-db#18, db_access.md §7.5: [$sql-exec-many HANDLE SQL ROWS] runs one
+statement once a row over a sequence of parameter rows, each row an array of
+§7.1 parameters (an int binds as an integer, [param null=true] as NULL). It
+answers [result changes=N last-rowid=M rows=K]: N the rows changed over every
+run, M the engine's last rowid after the last row, K the rows run. Red before:
+CXER0136, no callable "sql-exec-many".
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (id INTEGER, name TEXT, note TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (?, ?, ?)" ([1, "a", "x"], [2, "b", [param null=true]], [3, "c", "z"])]] [= $q [$sql-query $c "SELECT id, typeof(id) AS k, name, coalesce(note, '-') AS note FROM t ORDER BY id"]] [= $closed [$sql-close $c]] [probe $r $q]]#]]
+  [out-text [#
+[probe [result changes=3 last-rowid=3 rows=3] [rows [row [id '1'] [k integer] [name a] [note x]] [row [id '2'] [k integer] [name b] [note '-']] [row [id '3'] [k integer] [name c] [note z]]]]
+#]]
+ ]
+
+ [case id=db-049-sqlite-exec-many-failing-row-is-named level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many constraint error CXER1120 spec-7-5 spec-6-1]
+  [doc [#
+cx-platform-db#18, db_access.md §7.5: a row the engine refuses stops the run
+there and answers the §6 err with the §6.1 state code and row=K, the row's
+1-based position; the rows before it have run (inside the caller's
+transaction, which the caller rolls back or commits — the verb opens none),
+the rows after it have not. Red before: CXER0136.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (x INTEGER UNIQUE)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (?)" ([1], [1], [2])]] [= $n [$sql-query $c "SELECT count(*) AS n FROM t"]] [= $closed [$sql-close $c]] $r]#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: UNIQUE constraint failed: t.x (19) (INSERT INTO t VALUES (?))' at='1:110' sqlite=19 sqlstate=23 row=2]
+#]]
+ ]
+
+ [case id=db-050-sqlite-exec-many-rows-before-a-failure-stay level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many constraint error spec-7-5]
+  [doc [#
+cx-platform-db#18, db_access.md §7.5: the rows before a refused row stay (row
+1 is in the table), the rows after it are not run (row 3 is not). Red before:
+the probe reads [refused] and a count of 0, as no verb ran.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (x INTEGER UNIQUE)"]] [= $r [?else [$sql-exec-many $c "INSERT INTO t VALUES (?)" ([1], [1], [2])] [refused]]] [= $n [$sql-query $c "SELECT count(*) AS n FROM t"]] [= $closed [$sql-close $c]] [probe $r $n]]#]]
+  [out-text [#
+[probe [refused] [rows [row [n '1']]]]
+#]]
+ ]
+
+ [case id=db-051-sqlite-exec-many-bad-parameter-refuses-before-any-row level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many params nonstring CXER0100 spec-7-5 spec-7-1]
+  [doc [#
+cx-platform-db#18, db_access.md §7.5: every row's parameters are checked
+before any row runs; a parameter §7.1 refuses answers CXER0100 naming its row
+and its position. Red before: CXER0136.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (a TEXT, b TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (?, ?)" (["a", "b"], ["c", "d"], ["e", 7.5e0])]] [= $closed [$sql-close $c]] $r]#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message="E_OPERAND_KIND: sql-exec-many row 3: bind parameter 2 is not a string or int scalar — parameters are string or int scalars, or [param null=true] for an absent one (db_access.md §7.1); convert explicitly (e.g. [$concat '' $v])" at='1:108']
+#]]
+ ]
+
+ [case id=db-052-sqlite-exec-many-row-not-an-array-runs-nothing level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many params CXER0100 spec-7-5]
+  [doc [#
+cx-platform-db#18, db_access.md §7.5: a row that is not an array (or a
+sequence) of parameters refuses CXER0100, and no row has run — row 1, a good
+one, is not in the table.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (a TEXT, b TEXT)"]] [= $r [?else [$sql-exec-many $c "INSERT INTO t VALUES (?, ?)" (["a", "b"], "c")] [refused]]] [= $n [$sql-query $c "SELECT count(*) AS n FROM t"]] [= $closed [$sql-close $c]] [probe $r $n]]#]]
+  [out-text [#
+[probe [refused] [rows [row [n '0']]]]
+#]]
+ ]
+
+ [case id=db-053-sqlite-exec-many-a-comprehension-in-one-transaction level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many transaction comprehension spec-7-5 spec-9]
+  [doc [#
+cx-platform-db#18, db_access.md §7.5 + §9: the rows a [?for] yields are a
+sequence of rows; 500 of them run inside the caller's BEGIN … COMMIT, and an
+empty sequence runs nothing (changes=0 rows=0, last-rowid the engine's last).
+Red before: CXER0136.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (id INTEGER, name TEXT)"]] [= $b [$sql-exec $c "BEGIN"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (?, ?)" [?for [in $i [$range 1 500]] [yield [$i, [?str "n{$i}"]]]]]] [= $e [$sql-exec-many $c "INSERT INTO t VALUES (?, ?)" ()]] [= $k [$sql-exec $c "COMMIT"]] [= $q [$sql-query $c "SELECT count(*) AS n, sum(id) AS s, max(name) AS m FROM t"]] [= $closed [$sql-close $c]] [probe $r $e $q]]#]]
+  [out-text [#
+[probe [result changes=500 last-rowid=500 rows=500] [result changes=0 last-rowid=500 rows=0] [rows [row [n '500'] [s '125250'] [m n99]]]]
+#]]
+ ]
+
+ [; ── named rows: one statement over rows bound by name — §7.5 (RULED: DECIDE-1 (4), cx-platform-connector#61) ── ;]
+ [case id=db-054-sqlite-exec-many-named-rows-bind-by-name level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many named params binding spec-7-5]
+  [doc [#
+RULED: DECIDE-1 (4), db_access.md §7.5: a row may be NAMED — an element whose
+children are its fields ([row [id 1] [name "a"]]) or a map ({id: 3 name: "c"}) —
+and binds by name: each field to the statement's :name placeholder of that
+name, wherever it stands and however often (:name and :id twice here), in any
+field order; values are §7.1 parameters (an int binds as an integer,
+[param null=true] as NULL). Element rows and map rows mix in one call. Red
+before: row 1 is not an array of parameters (CXER0100).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (id INTEGER, name TEXT, note TEXT, tag TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (:id, :name, :note, :name || '-' || :id)" ([row [name "a"] [id 1] [note "x"]], [row [note [param null=true]] [id 2] [name "b"]], {id: 3 name: "c" note: "z"})]] [= $q [$sql-query $c "SELECT id, typeof(id) AS k, name, coalesce(note, '-') AS note, tag FROM t ORDER BY id"]] [= $closed [$sql-close $c]] [probe $r $q]]#]]
+  [out-text [#
+[probe [result changes=3 last-rowid=3 rows=3] [rows [row [id '1'] [k integer] [name a] [note x] [tag a-1]] [row [id '2'] [k integer] [name b] [note '-'] [tag b-2]] [row [id '3'] [k integer] [name c] [note z] [tag c-3]]]]
+#]]
+ ]
+
+ [case id=db-055-sqlite-exec-many-named-row-missing-a-field-refuses level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many named params CXER0100 spec-7-5]
+  [doc [#
+RULED: DECIDE-1 (4), db_access.md §7.5: every row is checked before any row
+runs; a named row with no field for one of the statement's :name placeholders
+refuses CXER0100 naming the row and the placeholder. Red before: CXER0100,
+row 1 is not an array of parameters.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (a TEXT, b TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (:a, :b)" ([row [a "1"] [b "2"]], [row [a "3"]])]] [= $closed [$sql-close $c]] $r]#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: sql-exec-many row 2: no field names the placeholder :b — a named row binds each :name placeholder from its field of that name (db_access.md §7.5)' at='1:108']
+#]]
+ ]
+
+ [case id=db-056-sqlite-exec-many-named-row-extra-field-refuses level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many named params CXER0100 spec-7-5]
+  [doc [#
+RULED: DECIDE-1 (4), db_access.md §7.5: a field that names no placeholder of
+the statement refuses CXER0100 naming the row and the field — a misspelt name
+is never dropped silently. Red before: CXER0100, row 1 is not an array of
+parameters.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (a TEXT, b TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (:a, :b)" ({a: "1" b: "2"}, {a: "3" b: "4" c: "5"})]] [= $closed [$sql-close $c]] $r]#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: sql-exec-many row 2: field c names no placeholder of the statement — a named row binds every field to the :name placeholder of that name (db_access.md §7.5)' at='1:108']
+#]]
+ ]
+
+ [case id=db-061-sqlite-exec-many-refused-named-row-runs-nothing level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many named params CXER0100 spec-7-5]
+  [doc [#
+RULED: DECIDE-1 (4), db_access.md §7.5: the named-row checks (a field with no
+placeholder, a placeholder with no field) run over every row before any row
+runs — row 1 of each call, a good one, is not in the table. Red before: both
+calls refused (row 1 not an array), the count 0 — this case is the guard that
+the named path keeps the check-first order, green before and after.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (a TEXT, b TEXT)"]] [= $r [?else [$sql-exec-many $c "INSERT INTO t VALUES (:a, :b)" ({a: "1" b: "2"}, {a: "3" b: "4" c: "5"})] [refused]]] [= $m [?else [$sql-exec-many $c "INSERT INTO t VALUES (:a, :b)" ([row [a "1"] [b "2"]], [row [a "3"]])] [refused]]] [= $n [$sql-query $c "SELECT count(*) AS n FROM t"]] [= $closed [$sql-close $c]] [probe $r $m $n]]#]]
+  [out-text [#
+[probe [refused] [refused] [rows [row [n '0']]]]
+#]]
+ ]
+
+ [case id=db-057-sqlite-exec-many-named-and-positional-rows-do-not-mix level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many named params CXER0100 spec-7-5]
+  [doc [#
+RULED: DECIDE-1 (4), db_access.md §7.5: every row of one call is of one form,
+the first row's — an array of parameters, or a named row; a row of the other
+form refuses CXER0100 naming it. Red before: CXER0100, row 2 is not an array
+of parameters (the cause the named form now has).
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (a TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (?)" (["1"], [row [a "2"]])]] [= $closed [$sql-close $c]] $r]#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: sql-exec-many row 2: a named row beside positional rows — every row of one call is of one form, an array of parameters or a named row (db_access.md §7.5)' at='1:100']
+#]]
+ ]
+
+ [case id=db-058-sqlite-exec-many-named-rows-need-named-placeholders level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many named params placeholders CXER0100 spec-7-5]
+  [doc [#
+RULED: DECIDE-1 (4), db_access.md §7.5: named rows bind :name placeholders
+only; a statement with a positional placeholder (? here) beside named rows
+refuses CXER0100 naming the placeholder, and runs nothing. Red before:
+CXER0100, row 1 is not an array of parameters.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (a TEXT, b TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (:a, ?)" ([row [a "1"]])]] [= $closed [$sql-close $c]] $r]#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: sql-exec-many: named rows bind :name placeholders, and placeholder 2 of the statement is ? — write every placeholder as :name (db_access.md §7.5)' at='1:108']
+#]]
+ ]
+
+ [case id=db-059-sqlite-exec-many-named-field-value-is-a-7-1-parameter level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many named params nonstring CXER0100 spec-7-5 spec-7-1]
+  [doc [#
+RULED: DECIDE-1 (4), db_access.md §7.5 + §7.1: a field's value is a §7.1
+parameter; any other (a float here) refuses CXER0100 naming the row and the
+field, before any row runs. Red before: CXER0100, row 1 is not an array of
+parameters.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (a TEXT, b TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (:a, :b)" ({a: "1" b: "2"}, {a: "3" b: 7.5e0})]] [= $closed [$sql-close $c]] $r]#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message="E_OPERAND_KIND: sql-exec-many row 2: field b is not a string or int scalar — parameters are string or int scalars, or [param null=true] for an absent one (db_access.md §7.1); convert explicitly (e.g. [$concat '' $v])" at='1:108']
+#]]
+ ]
+
+ [case id=db-060-sqlite-exec-many-failing-named-row-is-named level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many named constraint error CXER1120 spec-7-5 spec-6-1]
+  [doc [#
+RULED: DECIDE-1 (4), db_access.md §7.5: a named row the engine refuses stops
+the run there and answers §6's err with §6.1's state code and row=K, as a
+positional row does. Red before: CXER0100, row 1 is not an array of
+parameters.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (x INTEGER UNIQUE)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (:x)" ([row [x 1]], [row [x 1]], [row [x 2]])]] [= $closed [$sql-close $c]] $r]#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: UNIQUE constraint failed: t.x (19) (INSERT INTO t VALUES (:x))' at='1:110' sqlite=19 sqlstate=23 row=2]
+#]]
+ ]
+
+ [case id=db-062-sqlite-exec-many-named-row-bare-null-binds-null level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many named params null binding spec-7-5]
+  [doc [#
+db_access.md §7.5 (design-connector45m's DECIDE-ASK 15:20 ET 12-08, recommendation
+(a)): a named row's field whose value is a bare null ([row [note null]], a map's
+note: null) binds the backend's NULL, as [param null=true] does — an act's [row]
+reaches [$sql-exec-many] as written, and a null field is an absent value, not a
+refusal. A typed column (TEXT) and an untyped one both hold NULL; the
+[param null=true] row and the bare-null rows store the same cells. Red before:
+CXER0100, row 1: field note is not a string or int scalar.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]] [= $t [$sql-exec $c "CREATE TABLE t (id INTEGER, note TEXT, u)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (:id, :note, :u)" ([row [id 1] [note null] [u null]], {id: 2 note: null u: null}, [row [id 3] [note [param null=true]] [u [param null=true]]])]] [= $q [$sql-query $c "SELECT id, note IS NULL AS a, u IS NULL AS b, quote(note) AS qn, quote(u) AS qu FROM t ORDER BY id"]] [= $closed [$sql-close $c]] [probe $r $q]]#]]
+  [out-text [#
+[probe [result changes=3 last-rowid=3 rows=3] [rows [row [id '1'] [a '1'] [b '1'] [qn NULL] [qu NULL]] [row [id '2'] [a '1'] [b '1'] [qn NULL] [qu NULL]] [row [id '3'] [a '1'] [b '1'] [qn NULL] [qu NULL]]]]
+#]]
+ ]
+
+ [case id=db-045-sqlite-columns-after-a-schema-change level=core grant='write'
+  [tags db sql sqlite sql-query result columns schema reprepare]
+  [doc [#
+cx-platform-db#11, db_access.md §7.3: a row's columns are the projection's,
+in order, by the engine's names. A cached SELECT * run again after ALTER TABLE
+ADD COLUMN answers the added column on its first run (the statement is
+re-prepared inside its first step, and the names are read after it), and
+after RENAME COLUMN the new name.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]]
+      [= $_t [$sql-exec $c "CREATE TABLE t (a TEXT)"]]
+      [= $_i [$sql-exec $c "INSERT INTO t (a) VALUES (?)" "x"]]
+      [= $q1 [$sql-query $c "SELECT * FROM t"]]
+      [= $_a [$sql-exec $c "ALTER TABLE t ADD COLUMN b TEXT DEFAULT 'y'"]]
+      [= $q2 [$sql-query $c "SELECT * FROM t"]]
+      [= $_r [$sql-exec $c "ALTER TABLE t RENAME COLUMN a TO z"]]
+      [= $q3 [$sql-query $c "SELECT * FROM t"]]
+      [= $q4 [$sql-query $c "SELECT * FROM t"]]
+      [= $_x [$sql-close $c]]
+  ($q1, $q2, $q3, $q4)]
+#]]
+  [out-text [#
+([rows [row [a x]]], [rows [row [a x] [b y]]], [rows [row [z x] [b y]]], [rows [row [z x] [b y]]])
+#]]
+ ]
+
+ [case id=db-046-sqlite-par-workers-share-one-handle level=core gate=enforced grant='write'
+  [tags db sql sqlite par concurrency soundness shared-handle cx-platform-db-8]
+  [doc [#
+db_access.md §3 (cx-platform-db#8): a handle is plain data, so [par k]
+workers may share one, and on sqlite one statement at a time runs on the
+connection: each statement answers as it would alone. The parent opens one
+in-memory database; each worker writes its own number through the shared
+handle and reads it back through one statement text every worker runs (one
+cached prepared statement); 20 rounds at each of k = 8, 28 and 56 (1,840
+workers) must read 1,840 of 1,840 back, and the table holds 1,840 rows. The
+connection is opened SQLITE_OPEN_NOMUTEX: without the layer's per-connection
+lock, two workers bind, step and reset one statement at once.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $c [$sql-open "sqlite://:memory:"]]
+      [= $_t [$sql-exec $c "CREATE TABLE t(w TEXT)"]]
+      [= $one [?fn ($w)
+                [?let [= $_i [$sql-exec $c "INSERT INTO t VALUES (?)" [$string $w]]]
+                      [= $r [$sql-query $c "SELECT w FROM t WHERE w = ?" [$string $w]]]
+                  [?if [= [$string $r] [$string [?element "rows" [?element "row" [?element "w" [$string $w]]]]]] [then 1] [else 0]]]]]
+      [= $runs [?to-sequence [?for [in $round [$range 1 20]]
+                 [yield [+ [$sum [?to-sequence [?for [in $w [$range 1 8]] [par 8] [yield [$one [+ [* $round 1000] $w]]]]]]
+                           [$sum [?to-sequence [?for [in $w [$range 101 128]] [par 28] [yield [$one [+ [* $round 1000] $w]]]]]]
+                           [$sum [?to-sequence [?for [in $w [$range 201 256]] [par 56] [yield [$one [+ [* $round 1000] $w]]]]]]]]]]]
+      [= $n [$first [$sql-query $c "SELECT count(*) AS n FROM t"]/row/n]]
+      [= $_x [$sql-close $c]]
+  [$concat [$string [$sum $runs]] " of 1840, " $n " rows"]]
+#]]
+  [out-text [#
+'1840 of 1840, 1840 rows'
+#]]
+ ]
+ [case id=db-063-sqlite-exec-many-in-an-impure-def-writes-once level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-many purity impure compiled-tree spec-7-5]
+  [doc [#
+https://github.com/cx-home/cx-platform-db/issues/19: [$sql-exec-many] is an
+effect verb and the pack registers it impure, as it registers sql-exec. An
+impure def that writes a page through it and reads the answer with [?match]
+runs on the compiled tree once it is hot; a run that bails is re-run on the
+walker, which answers a logged call from the log and makes an unlogged one
+again. Unregistered, the verb read as pure, so its call went unlogged and a
+bailed run wrote its page a second time (and, with a key, was refused UNIQUE
+on row 1). 100 calls of 4 rows each write 400 rows, none twice. Red before:
+'100 calls, 412 rows, 12 written twice'.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def put impure [returns map] ($c $rows)
+  [?let [= $r [$sql-exec-many $c "INSERT INTO t (id, at) VALUES (:id, :at)" $rows]]
+    [?match $r
+      [case [err @code='cx-err:CXER0100'] {err: $r}]
+      [case $e::err {err: $e}]
+      [else {ok: $r}]]]]
+[?let [= $c [$sql-open "sqlite://:memory:"]]
+      [= $_t [$sql-exec $c "CREATE TABLE t (id TEXT NOT NULL, at TEXT NOT NULL)"]]
+      [= $ok [$count [?to-sequence [?for [in $p [$range 1 100]]
+               [where [$map-contains [$put $c [?to-sequence [?for [in $i [$range [+ [* [- $p 1] 4] 1] [* $p 4]]]
+                                              [yield [row [id [$concat "o-" [$string $i]]] [at [$concat "t-" [$string $i]]]]]]]] "ok"]]
+               [yield $p]]]]]
+      [= $n [$first [$sql-query $c "SELECT count(*) AS n FROM t"]/row/n]]
+      [= $d [$first [$sql-query $c "SELECT count(*) - count(DISTINCT id) AS n FROM t"]/row/n]]
+      [= $_x [$sql-close $c]]
+  [$concat [$string $ok] " calls, " $n " rows, " $d " written twice"]]
+#]]
+  [out-text [#
+'100 calls, 400 rows, 0 written twice'
+#]]
+ ]
+ [case id=db-064-sqlite-exec-page-one-transaction level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-page transaction named spec-7-6]
+  [doc [#
+https://github.com/cx-home/cx-platform-db/issues/20 (db_access.md §7.6):
+[$sql-exec-page HANDLE SQL ROWS] writes a page in its own transaction in one
+call: BEGIN, the rows as [$sql-exec-many] runs them, COMMIT, and answers
+sql-exec-many's [result]. A row the engine refuses (a duplicate key, row 2)
+rolls the page back and answers that refusal (CXER1120, row=2): the table is as
+BEGIN / exec-many / ROLLBACK leaves it, the rows before the refused one gone
+too. A refused operand (a field no placeholder names) runs no row and answers
+CXER0100. After each refusal the handle is out of the transaction and the next
+page commits.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def tally ($c) [$first [$sql-query $c "SELECT count(*) AS n FROM t"]/row/n]]
+[?def page impure ($c $ins $rows) [?let [= $r [$sql-exec-page $c $ins $rows]] [?match $r [case [err @code=$k @row=$w] [$concat [$string $k] " row " [$string $w]]] [case [err @code=$k] [$string $k]] [case [result @changes=$n @rows=$m] [$concat "ok " [$string $n] " of " [$string $m]]] [else "other"]]]]
+[?def many impure ($c $ins $rows) [?let [= $r [$sql-exec-many $c $ins $rows]] [?match $r [case [err @code=$k @row=$w] [$concat [$string $k] " row " [$string $w]]] [case [err @code=$k] [$string $k]] [case [result @changes=$n @rows=$m] [$concat "ok " [$string $n] " of " [$string $m]]] [else "other"]]]]
+[?let [= $c [$sql-open "sqlite://:memory:"]]
+      [= $_t [$sql-exec $c "CREATE TABLE t (id TEXT PRIMARY KEY NOT NULL, at TEXT NOT NULL)"]]
+      [= $ins "INSERT INTO t (id, at) VALUES (:id, :at)"]
+      [= $a [$page $c $ins ([row [id "o-1"] [at "t1"]], [row [id "o-2"] [at "t2"]], [row [id "o-3"] [at "t3"]])]]
+      [= $n1 [$tally $c]]
+      [= $b [$page $c $ins ([row [id "o-4"] [at "t4"]], [row [id "o-1"] [at "dup"]], [row [id "o-5"] [at "t5"]])]]
+      [= $n2 [$tally $c]]
+      [= $b0 [$sql-exec $c "BEGIN"]]
+      [= $b3 [$many $c $ins ([row [id "o-4"] [at "t4"]], [row [id "o-1"] [at "dup"]], [row [id "o-5"] [at "t5"]])]]
+      [= $b4 [$sql-exec $c "ROLLBACK"]]
+      [= $n3 [$tally $c]]
+      [= $m [$page $c $ins ([row [id "o-6"] [at "t6"]], [row [id "o-7"] [nope "x"]])]]
+      [= $n4 [$tally $c]]
+      [= $d [$page $c $ins ([row [id "o-8"] [at "t8"]])]]
+      [= $n5 [$tally $c]]
+      [= $_x [$sql-close $c]]
+  [$str-join ($a, [$string $n1], $b, [$string $n2], $b3, [$string $n3], $m, [$string $n4], $d, [$string $n5]) " | "]]
+#]]
+  [out-text [#
+'ok 3 of 3 | 3 | cx-err:CXER1120 row 2 | 3 | cx-err:CXER1120 row 2 | 3 | cx-err:CXER0100 | 3 | ok 1 of 1 | 4'
+#]]
+ ]
+ [case id=db-065-sqlite-exec-page-costs-no-more-than-three-calls level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-page perf count spec-7-6]
+  [doc [#
+https://github.com/cx-home/cx-platform-db/issues/20 "done when" 2: 250 pages of
+200 named rows written through [$sql-exec-page] cost no more steps and no
+more bytes ($perf:count; both are the same on every run, where instructions
+move with the collector) than the same pages written through today's three
+calls, BEGIN / [$sql-exec-many] / COMMIT, each way onto its own fresh table
+after 10 warm pages. Red before: sql-exec-page is no verb.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/perf' as=perf]
+[?def page ($p) [?to-sequence [?for [in $i [$range [+ [* [- $p 1] 200] 1] [* $p 200]]]
+                  [yield [row [id [$concat "o-" [$string $i]]] [at "2026-09-13T09:00:00Z"]]]]]]
+[?def one impure ($c $ins $p) [$sql-exec-page $c $ins [$page $p]]]
+[?def three impure ($c $ins $p) [?let [= $b [$sql-exec $c "BEGIN"]] [= $r [$sql-exec-many $c $ins [$page $p]]] [= $e [$sql-exec $c "COMMIT"]] $r]]
+[?let [= $c [$sql-open "sqlite://:memory:"]]
+      [= $_a [$sql-exec $c "CREATE TABLE a (id TEXT PRIMARY KEY NOT NULL, at TEXT NOT NULL)"]]
+      [= $_b [$sql-exec $c "CREATE TABLE b (id TEXT PRIMARY KEY NOT NULL, at TEXT NOT NULL)"]]
+      [= $ia "INSERT INTO a (id, at) VALUES (:id, :at)"]
+      [= $ib "INSERT INTO b (id, at) VALUES (:id, :at)"]
+      [= $w1 [$count [?to-sequence [?for [in $p [$range 1 10]] [yield [$one $c $ia $p]]]]]]
+      [= $w3 [$count [?to-sequence [?for [in $p [$range 1 10]] [yield [$three $c $ib $p]]]]]]
+      [= $m1 [$perf:count [?fn () [$count [?to-sequence [?for [in $p [$range 11 260]] [yield [$one $c $ia $p]]]]]]]]
+      [= $m3 [$perf:count [?fn () [$count [?to-sequence [?for [in $p [$range 11 260]] [yield [$three $c $ib $p]]]]]]]]
+      [= $na [$first [$sql-query $c "SELECT count(*) AS n FROM a"]/row/n]]
+      [= $nb [$first [$sql-query $c "SELECT count(*) AS n FROM b"]/row/n]]
+      [= $_x [$sql-close $c]]
+  [$str-join ([$string $na], [$string $nb], [$string [<= $m1@steps $m3@steps]], [$string [<= $m1@bytes $m3@bytes]]) " "]]
+#]]
+  [out-text [#
+'52000 52000 true true'
+#]]
+ ]
+ [case id=db-066-sqlite-exec-page-takes-an-act level=core gate=enforced grant='write'
+  [tags db sql sqlite sql-exec-page transaction named spec-7-6]
+  [doc [#
+https://github.com/cx-home/cx-platform-connector/issues/61 (db_access.md §7.6):
+ROWS of [$sql-exec-page] may be a page's act, an element whose element children
+are all [row]s beside its own name. The page is written and refused as the same
+rows in a sequence: two rows, one row, a repeated key on row 2 (nothing
+written). A lone [row] and an act with another child are refused CXER0100, as
+before. Red before: an act is no sequence of rows, CXER0100.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def tally ($c) [$first [$sql-query $c "SELECT count(*) AS n FROM t"]/row/n]]
+[?def page impure ($c $rows) [?let [= $r [$sql-exec-page $c "INSERT INTO t (id, at) VALUES (:id, :at)" $rows]] [?match $r [case [err @code=$k @row=$w] [$concat [$string $k] " row " [$string $w]]] [case [err @code=$k] [$string $k]] [case [result @changes=$n @rows=$m] [$concat "ok " [$string $n] " of " [$string $m]]] [else "other"]]]]
+[?let [= $c [$sql-open "sqlite://:memory:"]]
+      [= $_t [$sql-exec $c "CREATE TABLE t (id TEXT PRIMARY KEY NOT NULL, at TEXT NOT NULL)"]]
+      [= $a [$page $c [do "f/add" [row [id "o-1"] [at "t1"]] [row [id "o-2"] [at "t2"]]]]]
+      [= $b [$page $c [do "f/add" [row [id "o-3"] [at "t3"]]]]]
+      [= $d [$page $c [do "f/add" [row [id "o-4"] [at "t4"]] [row [id "o-1"] [at "dup"]]]]]
+      [= $n [$tally $c]]
+      [= $e [$page $c [row [id "o-5"] [at "t5"]]]]
+      [= $f [$page $c [do "f/add" [row [id "o-6"] [at "t6"]] [other "x"]]]]
+      [= $m [$tally $c]]
+      [= $_x [$sql-close $c]]
+  [$str-join ($a, $b, $d, [$string $n], $e, $f, [$string $m]) " | "]]
+#]]
+  [out-text [#
+'ok 2 of 2 | ok 1 of 1 | cx-err:CXER1120 row 2 | 3 | cx-err:CXER0100 | cx-err:CXER0100 | 3'
+#]]
+ ]
+ [case id=db-067-page-rows-counts-a-plain-page level=core gate=enforced
+  [tags db sql sql-page-rows spec-7-7]
+  [doc [#
+https://github.com/cx-home/cx-platform-connector/issues/61 (db_access.md §7.7):
+[$sql-page-rows ACT NEEDLES] answers the row count of a page's act, 0 when a
+needle is in its text. In order: a plain page of two; a needle inside a value;
+a needle that begins in one value and ends in the next; one that begins in an
+integer; a name that holds the needle (names are not text); an act with another
+child; an act with no row; no needles. Red before: sql-page-rows is no verb.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $nd ("://", "handle:", "\r", "12x")]
+      [= $a [$sql-page-rows [do "f/add" [row [id "o-1"] [at "t1"]] [row [id 2] [at "t2"]]] $nd]]
+      [= $b [$sql-page-rows [do "f/add" [row [id "http://x"] [at "t1"]]] $nd]]
+      [= $c [$sql-page-rows [do "f/add" [row [id "a:"] [at "//b"]]] $nd]]
+      [= $d [$sql-page-rows [do "f/add" [row [id 12] [at "x"]]] $nd]]
+      [= $e [$sql-page-rows [do "f/add" [row [handle "a"] [at "t"]]] ("handle", "row")]]
+      [= $f [$sql-page-rows [do "f/add" [row [id "a"]] [other "x"]] $nd]]
+      [= $g [$sql-page-rows [do "f/add"] $nd]]
+      [= $h [$sql-page-rows [do "f/add" [row [id "http://x"]]] ()]]
+  [?str "{$a} {$b} {$c} {$d} {$e} {$f} {$g} {$h}"]]
+#]]
+  [out-text [#
+'2 0 0 0 1 0 0 1'
+#]]
+ ]
+]

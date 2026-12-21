@@ -1,0 +1,30 @@
+[test-suite name=corpus-verb-multidoc-one ring=1 gate=advisory issue='example/fixture#1' reason='the first document of a two-document file: an advisory suite naming its issue (QUAL-1)'
+
+ [# Two documents, two [test-suite] elements (ADVIS-1 refutation r01): each
+    element's gate=, reason= and issue= govern ITS cases only. This element
+    names its issue; the second names none, and its advisory case must not
+    inherit this one — the verb refuses the file (exit 2), naming case 009. #]
+
+ [case id=corpus-verb-adv-issue-008-first-document-tracked level=core
+  [tags corpus-verb advisory-issue multi-document]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+]
+---
+[test-suite name=corpus-verb-multidoc-two ring=1
+
+ [case id=corpus-verb-adv-issue-009-second-document-untracked level=core gate=advisory
+  [tags corpus-verb advisory-issue multi-document]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+]

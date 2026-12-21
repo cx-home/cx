@@ -1,0 +1,32 @@
+[; bench/xap/render_cost.cx — render cost vs slice size (#608): the served
+   page and /surface, cold (first render at a commit_seq) vs warm (the
+   #594 cache), via real HTTP GETs against an in-process serve. ]
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/http-client' as=http]
+
+[$xap:component bench-panel
+  {bind: "/bench" emits: ([do :tick [n :string]])
+   view: [?fn ($rs) [panel [list [?for [in $r $rs] [yield [item $r/n]]]]]]
+   working-panel: :none}]
+
+[?def timed-get scope=public impure [returns int] ($url::string)
+  [?let [= $t0 [$time:monotonic-now]]
+        [= $r [$http:get $url]]
+        [= $t1 [$time:monotonic-now]]
+    [$idiv [- $t1 $t0] 1000]]]
+
+[?let
+  [= $k [$cast [$env:var-or-default "BENCH_K" "1000"] :int]]
+  [= $port [$env:var-or-default "BENCH_PORT" "28901"]]
+  [= $rt [$xap:run {tenant: "bench"}]]
+  [= $seeded [$count [?for [in $i [$range 1 $k]]
+    [yield [$xap:emit $rt [do :tick [n "rec"]] {actor: "bench"}]]]]]
+  [= $srv [$xap:serve [?str 'http://127.0.0.1:{$port}'] {runtime: $rt block: false}]]
+  [= $w [?sleep 300ms]]
+  [= $cold [$timed-get [?str 'http://127.0.0.1:{$port}/surface']]]
+  [= $warm [$timed-get [?str 'http://127.0.0.1:{$port}/surface']]]
+  [= $page [$timed-get [?str 'http://127.0.0.1:{$port}/']]]
+  [= $page2 [$timed-get [?str 'http://127.0.0.1:{$port}/']]]
+  [out [?str '[bench-row scenario=render-cost k={$seeded} unit=us surface-cold={$cold} surface-warm={$warm} page-cold={$page} page-warm={$page2}]']]]

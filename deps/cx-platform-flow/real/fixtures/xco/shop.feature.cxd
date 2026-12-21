@@ -1,0 +1,16 @@
+[feature name=shop version=1.0.0
+ [source [gateway name=inbox kind=webhook path='/hooks/shop']]
+ [nouns [noun name=order [field name=order type=text]]]
+ [verbs
+  [verb name=place effect=act scope=shared consequence=reversible [intent [do :place [order]]] [writes order]]
+  [verb name=reserve effect=act scope=shared consequence=reversible compensates=release [intent [do :reserve [order]]] [writes order]]
+  [verb name=release effect=act scope=shared consequence=reversible [intent [do :release [order]]] [writes order]]
+  [verb name=confirm effect=act scope=shared consequence=reversible [intent [do :confirm [order]]] [writes order]]
+  [verb name=note-store effect=act scope=shared consequence=reversible [intent [do :note-store [order] [store]]] [writes order]]]
+ [governance [grant verb=place to=any] [grant verb=reserve to=any] [grant verb=release to=any] [grant verb=confirm to=any] [grant verb=note-store to=any]]
+ [requirements
+  [requirement kind=functional as=clerk traces=place [want 'to take an order'] [so 'the order is placed']]
+  [requirement kind=functional as=clerk traces=reserve [want 'to hold stock'] [so 'the order can ship']]
+  [requirement kind=functional as=clerk traces=release [want 'to free held stock'] [so 'a cancelled order holds nothing']]
+  [requirement kind=functional as=clerk traces=confirm [want 'to confirm an order'] [so 'the customer is told']]
+  [requirement kind=functional as=clerk traces=note-store [want 'to name a field store like any other'] [so 'the environment store binding never shadows an intent field (RULED: HOST-1)']]]]

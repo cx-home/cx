@@ -1,0 +1,27 @@
+[test-suite name=corpus-verb-lanes-fmt ring=1
+
+ [# A `cx fmt` suite, graded by `cx corpus` (RULED: RS-31, D55c): the byte pin
+    [out-fmt …], formatting.md §1 purity and §7 idempotence on a positive case,
+    and the fail-closed [out-err …] on a negative one — the fmt lane, the core
+    fmt_conform.v grades with. Cases copied from conformance/fmt.cxd. #]
+
+ [case id=corpus-verb-fmt-001 level=core
+  [tags corpus-verb fmt idempotence]
+  [in-cx [#
+[a x=1]
+#]]
+  [out-fmt [#
+[a x=1]
+#]]
+ ]
+
+ [case id=corpus-verb-fmt-002 level=core
+  [tags corpus-verb fmt negative fail-closed]
+  [in-cx [#
+[unclosed
+#]]
+  [out-err [#
+CXER0100
+#]]
+ ]
+]

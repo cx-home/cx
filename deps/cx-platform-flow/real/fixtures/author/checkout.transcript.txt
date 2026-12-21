@@ -1,0 +1,18 @@
+# The exit gate's agent run (flow.md §4.29.4; cx-platform-flow#1), 2026-10-13 ~19:1xZ.
+# Agent: a fresh Claude Opus agent with no repository or spec access, talking only to
+# tools/author-serve.cx over MCP (JSON-RPC over HTTP) with the prompt agent.prompt.txt + checkout.brief.txt.
+# Its tool log, verbatim. (Run 1, with a brief that did not say "deadline", produced the same document
+# without deadline=1d on the approval step, and the gate refused it: the gate discriminates.)
+1. tools/list -> 8 tools: archetypes, archetype, vocabulary, acts, validate, simulate, diagram, normalize.
+2. vocabulary -> flow.md §2.3 table of 19 words + §4.6 performer axis (principal/agent/peer, quorum, escalate ladder [to]/[notify] rungs).
+3. acts -> tenant acts incl. inventory/reserve(sku,qty), payments/authorize(acct,amount), orders/approve(order,amount,decision?), orders/place(order), logistics/arrange(order, idempotent), notify/send(order).
+4. archetypes -> 6 archetypes: approval, quote-to-cash, renewal, dunning, onboarding, release.
+5. archetype onboarding -> flow with principal step + escalate rung, pivot, :agent step with [bounds [count 3] [spend 200 currency=USD]], plus a done path.
+6. archetype approval -> flow with when= guard on a decision ($steps/decide/result/decided[= $_/@decision 'approve']) + done/rejected paths.
+7. validate (draft 1) -> CXER4955 E_COORD_GUARD_INVALID: `$args/amount[> . 10000]` not a CXPath; suggested `$args[> $_/amount 10000]`.
+8. validate (draft 2, guard fixed) -> [valid flow=sha2-256:8502c2fe… steps=6 words='flow step pivot when deadline by escalate'] all 6 acts resolved.
+9. simulate (paths large=12500, small=40) -> both status=:done; small path approve :skipped.
+10. simulate (paths rejected=approve :declined, boundary=10000.00) -> rejected :compensated (reserve/authorize compensated, rest :waiting); boundary :done with approve :skipped.
+11. normalize -> same flow, approve step attributes reordered (by= to= when= deadline=), when= quoted with single quotes.
+12. validate (normalized text) -> [valid flow=sha2-256:3f109a05… steps=6] (a DIFFERENT address from draft 2's 8502c2fe…).
+13. validate (raw normalize output, before trimming whitespace) -> same 3f109a05…: whitespace does not change the address; the attribute reordering does.

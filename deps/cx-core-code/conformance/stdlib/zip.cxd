@@ -1,0 +1,629 @@
+[test-suite name=zip ring=1
+  [doc [#
+conformance/stdlib/zip.cxd — cx-stdlib/zip (spec/03-approved/stdlib/zip.md §9).
+
+   Auto-run by vcx/tests/code_eval_fixtures_test.v :: test_stdlib_module_fixtures
+   (every conformance/stdlib/*.cxd, no whitelist). Each program imports the
+   bundled module then calls [$zip:<fn> args]. Raw bytes render
+   non-deterministically, so results are projected through cx-stdlib/bytes
+   (length / equals / to-string-utf8) or asserted as counts / fields.
+
+   Public function surface (§3): pack, unpack, entries, extract.
+
+   Container-surgery adversarial cases (encrypted flag, zip64 sentinel,
+   multi-disk, CRC flip) operate on byte offsets that §4 determinism pins.
+   Deeper hostile-container variants (unsupported method, non-UTF-8 name,
+   header disagreement) live in the V unit lane (vcx/code/stdlib_zip_test.v).
+#]]
+
+# ── §3 pack → unpack round-trip ──
+
+ [case id=zip-001-roundtrip-count level=core
+  [tags zip pack unpack roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[$count [$zip:unpack [$zip:pack ({name: 'docs/a.txt', data: 'alpha'},
+                                 {name: 'docs/b.txt', data: 'beta'})]]]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=zip-002-roundtrip-order-and-name level=core
+  [tags zip pack unpack order]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?let [= $out [$zip:unpack [$zip:pack ({name: 'docs/a.txt', data: 'alpha'},
+                                       {name: 'docs/b.txt', data: 'beta'})]]]
+  [$nth $out 2]/name]
+#]]
+  [out-text [#
+'docs/b.txt'
+#]]
+ ]
+
+ [case id=zip-003-roundtrip-payload level=core
+  [tags zip pack unpack payload]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?let [= $out [$zip:unpack [$zip:pack ({name: 'a.txt', data: 'hello zip'})]]]
+  [$bytes:to-string-utf8 [$nth $out 1]/data]]
+#]]
+  [out-text [#
+'hello zip'
+#]]
+ ]
+
+# ── §4 determinism ──
+
+ [case id=zip-004-pack-deterministic level=core
+  [tags zip pack determinism]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[$bytes:equals
+  [$zip:pack ({name: 'x/one.txt', data: 'payload payload payload'},
+              {name: 'x/two.txt', data: 'second'})]
+  [$zip:pack ({name: 'x/one.txt', data: 'payload payload payload'},
+              {name: 'x/two.txt', data: 'second'})]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+# ── §7 empty archive / empty payload ──
+
+ [case id=zip-005-empty-archive-is-eocd-only level=core
+  [tags zip pack empty eocd]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$zip:pack ()]]
+#]]
+  [out-text [#
+22
+#]]
+ ]
+
+ [case id=zip-006-empty-archive-roundtrip level=core
+  [tags zip unpack empty]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[$count [$zip:unpack [$zip:pack ()]]]
+#]]
+  [out-text [#
+0
+#]]
+ ]
+
+ [case id=zip-007-empty-payload-stores level=core
+  [tags zip pack empty payload store]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [$zip:pack ({name: 'empty.bin', data: ''})]]
+      [= $meta [$nth [$zip:entries $a] 1]]
+      [= $out [$nth [$zip:unpack $a] 1]]
+  ($meta/method, $meta/size, [$bytes:length $out/data])]
+#]]
+  [out-text [#
+(store, 0, 0)
+#]]
+ ]
+
+# ── §3 entries — metadata without decode ──
+
+ [case id=zip-008-entries-metadata level=core
+  [tags zip entries metadata]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?let [= $a [$zip:pack ({name: 'a.txt', data: 'hello'})]]
+      [= $e [$nth [$zip:entries $a] 1]]
+  ($e/name, $e/size)]
+#]]
+  [out-text [#
+('a.txt', 5)
+#]]
+ ]
+
+ [case id=zip-009-entries-method-deflate-when-it-wins level=core
+  [tags zip entries method deflate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/map']
+[?let [= $payload [$bytes:repeat [$bytes:from-string-utf8 'abcdefgh'] 64]]
+      [= $entry [$map:put [$map:put {} 'name' 'big.txt'] 'data' $payload]]
+      [= $a [$zip:pack ($entry)]]
+      [= $e [$nth [$zip:entries $a] 1]]
+  ($e/method, $e/size, [< $e/compressed-size $e/size])]
+#]]
+  [out-text [#
+(deflate, 512, true)
+#]]
+ ]
+
+ [case id=zip-010-store-wins-on-incompressible level=core
+  [tags zip pack store fallback]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?let [= $a [$zip:pack ({name: 'tiny.txt', data: 'x'})]]
+  [$nth [$zip:entries $a] 1]/method]
+#]]
+  [out-text [#
+store
+#]]
+ ]
+
+# ── §3 extract ──
+
+ [case id=zip-011-extract-by-name level=core
+  [tags zip extract]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8
+  [$zip:extract [$zip:pack ({name: 'docs/a.txt', data: 'alpha'},
+                            {name: 'docs/b.txt', data: 'beta'})]
+                "docs/b.txt"]]
+#]]
+  [out-text [#
+beta
+#]]
+ ]
+
+ [case id=zip-012-extract-missing-name level=core
+  [tags zip extract error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[$zip:extract [$zip:pack ({name: 'a.txt', data: 'alpha'})] "nope.txt"]
+#]]
+  [out-err [#
+cx-err:CXER5202
+#]]
+ ]
+
+# ── §2 pack name hygiene ──
+
+ [case id=zip-013-pack-refuses-absolute-name level=core
+  [tags zip pack hygiene error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[$zip:pack ({name: '/etc/passwd', data: 'x'})]
+#]]
+  [out-err [#
+cx-err:CXER5203
+#]]
+ ]
+
+ [case id=zip-014-pack-refuses-dotdot-name level=core
+  [tags zip pack hygiene error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[$zip:pack ({name: 'docs/../../escape.txt', data: 'x'})]
+#]]
+  [out-err [#
+cx-err:CXER5203
+#]]
+ ]
+
+ [case id=zip-015-pack-refuses-duplicate-name level=core
+  [tags zip pack hygiene duplicate error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[$zip:pack ({name: 'a.txt', data: 'one'}, {name: 'a.txt', data: 'two'})]
+#]]
+  [out-err [#
+cx-err:CXER5203
+#]]
+ ]
+
+# ── §5 read-side refusals ──
+
+ [case id=zip-016-unpack-garbage level=core
+  [tags zip unpack malformed error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[$zip:unpack [$bytes:from-string-utf8 'this is not a zip archive at all........']]
+#]]
+  [out-err [#
+cx-err:CXER5200
+#]]
+ ]
+
+ [case id=zip-017-unpack-truncated level=core
+  [tags zip unpack truncated error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[$zip:unpack [$bytes:head [$zip:pack ({name: 'a.txt', data: 'alpha'})] 10]]
+#]]
+  [out-err [#
+cx-err:CXER5200
+#]]
+ ]
+
+ [case id=zip-018-encrypted-flag-refused level=core
+  [tags zip unpack encryption unsupported error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# §4 pins the layout: local-header general-purpose flag low byte is offset 6.
+# Setting bit 0 marks the entry encrypted → §5 refusal.
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [$zip:pack ({name: 'a', data: 'hello'})]]
+      [= $len [$bytes:length $a]]
+      [= $mut [$bytes:concat ([$bytes:head $a 6],
+                              [$bytes:from-hex '01'],
+                              [$bytes:slice $a 7 $len])]]
+  [$zip:unpack $mut]]
+#]]
+  [out-err [#
+cx-err:CXER5201
+#]]
+ ]
+
+ [case id=zip-019-zip64-sentinel-without-structure-malformed level=core
+  [tags zip entries zip64 malformed error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# The 22-byte empty archive is EOCD only; entry-count fields sit at
+# offsets 8-11. 0xFFFF there claims 65535 entries with no covering
+# zip64 structure, so the central-directory walk fails structurally
+# (§5, RULED: Z-8.1) — malformed, not an unsupported capability.
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [$zip:pack ()]]
+      [= $mut [$bytes:concat ([$bytes:head $a 8],
+                              [$bytes:from-hex 'ffffffff'],
+                              [$bytes:slice $a 12 22])]]
+  [$zip:entries $mut]]
+#]]
+  [out-err [#
+cx-err:CXER5200
+#]]
+ ]
+
+ [case id=zip-020-multi-disk-refused level=core
+  [tags zip unpack multidisk unsupported error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# EOCD disk-number field is offsets 4-5; nonzero → multi-disk → §5 refusal.
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [$zip:pack ()]]
+      [= $mut [$bytes:concat ([$bytes:head $a 4],
+                              [$bytes:from-hex '0100'],
+                              [$bytes:slice $a 6 22])]]
+  [$zip:entries $mut]]
+#]]
+  [out-err [#
+cx-err:CXER5201
+#]]
+ ]
+
+ [case id=zip-021-crc-mismatch level=core
+  [tags zip unpack crc error]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# Single stored entry, 1-char name: payload starts at offset 31 (§4 pins
+# the layout). 'hello' starts with 0x68; overwriting with 0x00 breaks CRC.
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [$zip:pack ({name: 'a', data: 'hello'})]]
+      [= $len [$bytes:length $a]]
+      [= $mut [$bytes:concat ([$bytes:head $a 31],
+                              [$bytes:from-hex '00'],
+                              [$bytes:slice $a 32 $len])]]
+  [$zip:unpack $mut]]
+#]]
+  [out-err [#
+cx-err:CXER5204
+#]]
+ ]
+
+# ── §4 timestamps ──
+
+ [case id=zip-022-mtime-default-dos-epoch level=core
+  [tags zip pack mtime default]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[$nth [$zip:unpack [$zip:pack ({name: 'a.txt', data: 'x'})]] 1]/mtime-unix
+#]]
+  [out-text [#
+315532800
+#]]
+ ]
+
+ [case id=zip-023-mtime-two-second-truncation level=core
+  [tags zip pack mtime resolution]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?let [= $a [$zip:pack ({name: 'a.txt', data: 'x', 'mtime-unix': 1000000001})]]
+  [$nth [$zip:unpack $a] 1]/mtime-unix]
+#]]
+  [out-text [#
+1000000000
+#]]
+ ]
+
+ [case id=zip-024-mtime-pre-1980-clamps level=core
+  [tags zip pack mtime clamp]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?let [= $a [$zip:pack ({name: 'a.txt', data: 'x', 'mtime-unix': 0})]]
+  [$nth [$zip:unpack $a] 1]/mtime-unix]
+#]]
+  [out-text [#
+315532800
+#]]
+ ]
+
+# ── §2 unix mode bits (RULED: Z-8.2) ──
+
+ [case id=zip-025-mode-roundtrip level=core
+  [tags zip pack unpack mode]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# 493 = 0o755. A unix version-made-by carries the bits in the external
+# attributes; unpack reports them back unchanged.
+[?lib 'cx-stdlib/zip']
+[?let [= $a [$zip:pack ({name: 'bin/run', data: 'x', mode: 493})]]
+  [$nth [$zip:unpack $a] 1]/mode]
+#]]
+  [out-text [#
+493
+#]]
+ ]
+
+ [case id=zip-026-mode-absent-stays-absent level=core
+  [tags zip pack unpack mode absence]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# No mode in, no mode key out — absence is a value, never a phantom zero.
+[?lib 'cx-stdlib/zip']
+[?let [= $a [$zip:pack ({name: 'a.txt', data: 'x'})]]
+  [$present [$nth [$zip:unpack $a] 1]/mode]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=zip-027-mode-reported-by-entries level=core
+  [tags zip pack entries mode]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# 420 = 0o644. entries reports mode under the same presence rule as unpack.
+[?lib 'cx-stdlib/zip']
+[?let [= $a [$zip:pack ({name: 'a.txt', data: 'x', mode: 420})]]
+  [$nth [$zip:entries $a] 1]/mode]
+#]]
+  [out-text [#
+420
+#]]
+ ]
+
+ [case id=zip-028-mode-changes-the-emitted-bytes level=core
+  [tags zip pack mode determinism]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# The mode-absent archive is NOT the mode-bearing one: the bits really
+# are carried (§4 keeps both a pure function of their input).
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[$bytes:equals [$zip:pack ({name: 'a.txt', data: 'x'})]
+               [$zip:pack ({name: 'a.txt', data: 'x', mode: 493})]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+# ── §3 archive + member comments (RULED: Z-8.3) ──
+
+ [case id=zip-029-comment-empty-on-own-archives level=core
+  [tags zip comment]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# pack never emits comments (§4), so its own archives read back ''.
+[?lib 'cx-stdlib/zip']
+[$zip:comment [$zip:pack ({name: 'a.txt', data: 'alpha'})]]
+#]]
+  [out-text [#
+''
+#]]
+ ]
+
+ [case id=zip-030-archive-comment-read level=core
+  [tags zip comment surgery]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# The empty archive is EOCD only; its comment-length field is offsets
+# 20-21. Set it to 2 and append the comment bytes.
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [$zip:pack ()]]
+      [= $mut [$bytes:concat ([$bytes:head $a 20],
+                              [$bytes:from-hex '0200'],
+                              [$bytes:from-string-utf8 'hi'])]]
+  [$zip:comment $mut]]
+#]]
+  [out-text [#
+hi
+#]]
+ ]
+
+ [case id=zip-031-member-comment-empty-on-own-archives level=core
+  [tags zip entries comment]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# Member comments are read-only surface too — '' on anything pack emits.
+[?lib 'cx-stdlib/zip']
+[?let [= $a [$zip:pack ({name: 'a.txt', data: 'x'})]]
+  [$nth [$zip:entries $a] 1]/comment]
+#]]
+  [out-text [#
+''
+#]]
+ ]
+
+ [case id=zip-032-full-mode-word-roundtrip level=core
+  [tags zip pack unpack mode interop]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+# 33261 = 0o100755 — a regular executable FILE, file-type bits included.
+# This is the word Info-ZIP writes, and §2 stores it verbatim: nothing is
+# masked away, so an extractor can still tell a file from a symlink.
+[?lib 'cx-stdlib/zip']
+[?let [= $a [$zip:pack ({name: 'bin/run', data: 'x', mode: 33261})]]
+  [$nth [$zip:unpack $a] 1]/mode]
+#]]
+  [out-text [#
+33261
+#]]
+ ]
+
+# ── §3 doc-example backing (guide-check: every [fn-doc] example is a fixture) ──
+
+ [case id=zip-033-unpack-count-doc-example level=core
+  [tags zip unpack doc-backed]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[$count [$zip:unpack [$zip:pack ({name: 'a.txt', data: 'alpha'})]]]
+#]]
+  [out-text [#
+1
+#]]
+ ]
+
+ [case id=zip-034-extract-doc-example level=core
+  [tags zip extract doc-backed]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$zip:extract [$zip:pack ({name: 'a.txt', data: 'alpha'})] "a.txt"]]
+#]]
+  [out-text [#
+alpha
+#]]
+ ]
+
+ # ── SPECINV-1 ──
+ [case id=zip-035-stored-names-are-reported-as-is level=core
+  [tags zip entries unpack traversal zip-slip untrusted names specinv]
+  [; §2: pack refuses a .. name (zip-014), but an archive from elsewhere can
+     carry one. The codec is pure and reports the stored name as-is; the
+     io-layer consumer is the one that must treat it as untrusted. The
+     archive is a packed one with its name bytes rewritten in both the local
+     header and the central directory: no checksum covers a zip name. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $z [$zip:pack ({name: 'docs/aa/escape.txt', data: 'x'})]]
+      [= $z2 [$bytes:from-hex [$strings:replace [$bytes:to-hex $z]
+                [$bytes:to-hex [$bytes:from-string-utf8 'docs/aa/']]
+                [$bytes:to-hex [$bytes:from-string-utf8 'docs/../']]]]]
+  ([?for [in $e [$zip:entries $z2]] [yield $e.name]], [?for [in $e [$zip:unpack $z2]] [yield $e.name]])]
+#]]
+  [out-text [#
+('docs/../escape.txt', 'docs/../escape.txt')
+#]]
+ ]
+]

@@ -1,0 +1,83 @@
+# tools/author-serve.cx PORT — the authoring agent's MCP server (flow.md
+# §4.29; cx-platform-flow#1): tools/author.cx's tool set over the 2025-06-18
+# Streamable HTTP transport at http://127.0.0.1:PORT/mcp, one JSON reply per
+# POST. Any MCP client (an agent's harness) connects to it and drafts flows
+# with archetypes / archetype / acts / validate / simulate / diagram /
+# normalize.
+#
+# `tools/list` is DERIVED at list time from tools/author.cx's own bytes
+# through cx-platform/mcp-server (the stream-18 projection, no materialized
+# manifest). `tools/call` RUNS a tool only when its descriptor is read-only —
+# every tool in the set is, so a call answers its value; a tool that were not
+# read-only would answer the propose-only boundary's refusal rather than run
+# (mcp-server.md §3). The reply text is the value's canonical CX; an [err …]
+# value is an isError reply carrying its code and message, which is what an
+# agent reads to fix its draft. outputSchema is not served: the tools answer
+# CX text, not a structured object (the adapter's lossy ruling, tools.md §3).
+#
+# Run from the repository root:
+#   CX_FLOW_AUTHOR_HOME=archetypes cx --allow-read=. --allow-env --allow-net=127.0.0.1 tools/author-serve.cx 8765
+[?lib 'cx-platform/http'        as=http]
+[?lib 'cx-stdlib/http-client'   as=http-client]
+[?lib 'cx-stdlib/json'          as=json]
+[?lib 'cx-stdlib/io'            as=io]
+[?lib 'cx-stdlib/cx'            as=cx]
+[?lib 'cx-stdlib/env'           as=env]
+[?lib 'cx-platform/mcp-server'  as=srv]
+[?lib './tools/author.cx'       as=au]
+
+[?const tool-source-path 'tools/author.cx']
+
+[?def tools-json scope=private impure [returns any] ()
+  [?let [= $all [$srv:tools-for [$io:read-file $tool-source-path]]]
+    [?match $all [case [err] $all]
+      [else [?for [in $t $all]
+        [yield {name: $t.name, description: $t.description, inputSchema: $t.inputSchema,
+                annotations: $t.annotations, _meta: $t._meta}]]]]]]
+
+[?def read-only-of scope=private impure [returns bool] ($name::string)
+  [?let [= $hit [?to-sequence [?for [in $t [$tools-json]] [where [= $t.name $name]] [yield $t]]]]
+    [?if [= [$count $hit] 0] [then false]
+      [else [?let [= $h [$first $hit]] [= $h.annotations.readOnlyHint true]]]]]]
+
+[?def run-tool scope=private impure [returns any] ($name::string $a)
+  [?if [= $name 'archetypes'] [then [$au:archetypes]]
+  [else [?if [= $name 'vocabulary'] [then [$au:vocabulary]]
+  [else [?if [= $name 'archetype'] [then [$au:archetype [$string [?else $a/name '']]]]
+  [else [?if [= $name 'acts'] [then [$au:acts]]
+  [else [?if [= $name 'validate'] [then [$au:validate [$string [?else $a/document '']]]]
+  [else [?if [= $name 'simulate'] [then [$au:simulate [$string [?else $a/document '']] [$string [?else $a/paths '']]]]
+  [else [?if [= $name 'diagram'] [then [$au:diagram [$string [?else $a/document '']] level=[$string [?else $a/level 'compact']]]]
+  [else [?if [= $name 'normalize'] [then [$au:normalize [$string [?else $a/document '']]]]
+  [else [err code='cx-err:CXER4952' message=[$concat 'no tool `' $name '`']]]]]]]]]]]]]]]]]]]
+
+[?def call-reply scope=private impure [returns any] ($id $name::string $args)
+  [?if [not [$read-only-of $name]]
+    [then [$srv:tool-error $id [$concat '`' $name '` is not a read-only tool: tools/call on this server runs read-only tools only (mcp-server.md §3)']]]
+    [else [?let [= $v [$run-tool $name $args]]
+      [?match $v
+        [case [err @code=$c @message=$m] [$srv:tool-error $id [$concat [$string $c] ': ' [$string $m]]]]
+        [case _::string [$srv:tool-result $id $v]]
+        [else [$srv:tool-result $id [$cx:canonical $v]]]]]]]]
+
+[?def reply scope=private impure [returns any] ($rpc)
+  [?let [= $id [$srv:id-of $rpc]] [= $method [$srv:method-of $rpc]]
+    [?if [= $method 'initialize'] [then [$srv:initialize-result $id 'cx-flow-author' '0.18']]
+    [else [?if [= $method 'tools/list']
+      [then [?let [= $ts [$tools-json]]
+              [?match $ts [case [err @message=$m] [$srv:tool-error $id [$string $m]]]
+                [else [$srv:tools-list-result $id $ts]]]]]
+    [else [?if [= $method 'tools/call'] [then [$call-reply $id [$srv:tool-name-of $rpc] [$srv:tool-args-of $rpc]]]
+    [else [?if [= $method 'ping'] [then {jsonrpc: '2.0', id: $id, result: {}}]
+    [else [$srv:protocol-error $id 'method-not-found']]]]]]]]]]]
+
+[?def handler impure ($req::element)
+  [?if [not [= [$string $req@method] 'POST']]
+    [then [response status=405 [headers [header name="Allow" value="POST"]]]]
+    [else [?let [= $rpc [$json:parse [$http-client:body-text $req]]]
+      [?if [not [$exists $rpc/id]]
+        [then [response status=202]]
+        [else [response status=200 [headers [header name="Content-Type" value="application/json"]]
+                 [body [$json:emit [$reply $rpc]]]]]]]]]]
+
+[$http:serve [$concat "tcp://127.0.0.1:" [$nth [$env:argv] 2]] $handler {block: true}]

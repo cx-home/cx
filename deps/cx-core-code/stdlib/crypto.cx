@@ -1,0 +1,446 @@
+[; cx-stdlib/crypto — keyed / secret / authentication primitives
+   (spec/03-approved/stdlib/crypto.md). Security sibling of cx-stdlib/hash.
+
+   Full surface per spec/03-approved/stdlib/crypto.md §3. Bodies forward to
+   native primitives (vcx/code/stdlib_crypto.v) since HMAC / HKDF /
+   keyed-BLAKE3 / AEAD / Ed25519 / X25519 / Argon2id are not expressible
+   in pure CX. Keys / messages / MACs / salts / IKM / PRK / info / OKM /
+   signatures / ciphertexts are all CXDM bytes (§2.1); convert hex/base64
+   via cx-stdlib/bytes before passing in.
+
+   Streaming HMAC carries an opaque [hmac-hasher …] element (§3.2). AEAD
+   results are [aead algo=.. ciphertext=.. nonce=.. tag=..] (§3.7);
+   keypairs are [keypair public=.. private=..] (§3.8). The four generating
+   surfaces (aead-encrypt, ed25519-keypair, x25519-keypair, password-hash)
+   are impure — they draw fresh randomness (§2.4). Errors are values
+   (CXER3700/3701/3703/3704/3705/3706/3707, §5).
+
+   NOTE: this const and stdlib/crypto.cx are the same source — edit both. ]
+
+[; §3.1 HMAC single-shot ]
+[?def hmac-sha256 scope=public pure [returns bytes] ($key::bytes $msg::bytes) [$crypto-hmac-sha256 $key $msg]]
+[?def hmac-sha384 scope=public pure [returns bytes] ($key::bytes $msg::bytes) [$crypto-hmac-sha384 $key $msg]]
+[?def hmac-sha512 scope=public pure [returns bytes] ($key::bytes $msg::bytes) [$crypto-hmac-sha512 $key $msg]]
+
+[; §3.2 HMAC streaming ]
+[?def hmac-new      scope=public pure [returns element] ($algo::string $key::bytes) [$crypto-hmac-new $algo $key]]
+[?def hmac-update   scope=public pure [returns element] ($h::element $chunk::bytes) [$crypto-hmac-update $h $chunk]]
+[?def hmac-finalize scope=public pure [returns bytes]   ($h::element)               [$crypto-hmac-finalize $h]]
+
+[; §3.3 keyed-BLAKE3 ]
+[?def blake3-keyed      scope=public pure [returns bytes] ($key::bytes $msg::bytes)                  [$crypto-blake3-keyed $key $msg]]
+[?def blake3-mac-verify scope=public pure [returns bool]  ($key::bytes $msg::bytes $expected::bytes) [$crypto-blake3-mac-verify $key $msg $expected]]
+
+[; §3.4 HKDF ]
+[?def hkdf-extract scope=public pure [returns bytes] ($salt::bytes $ikm::bytes)               [$crypto-hkdf-extract $salt $ikm]]
+[?def hkdf-expand  scope=public pure [returns bytes] ($prk::bytes $info::bytes $length::int)   [$crypto-hkdf-expand $prk $info $length]]
+[?def hkdf         scope=public pure [returns bytes] ($ikm::bytes $salt::bytes $info::bytes $length::int) [$crypto-hkdf $ikm $salt $info $length]]
+[?def hkdf-extract-sha512 scope=public pure [returns bytes] ($salt::bytes $ikm::bytes)             [$crypto-hkdf-extract-sha512 $salt $ikm]]
+[?def hkdf-expand-sha512  scope=public pure [returns bytes] ($prk::bytes $info::bytes $length::int) [$crypto-hkdf-expand-sha512 $prk $info $length]]
+[?def hkdf-sha512         scope=public pure [returns bytes] ($ikm::bytes $salt::bytes $info::bytes $length::int) [$crypto-hkdf-sha512 $ikm $salt $info $length]]
+
+[; §3.6 verification contract ]
+[?def hmac-verify scope=public pure [returns bool] ($algo::string $key::bytes $msg::bytes $expected::bytes) [$crypto-hmac-verify $algo $key $msg $expected]]
+
+[; §3.7 AEAD ]
+[?def aead-encrypt scope=public impure [returns element] ($algo::string $key::bytes $plaintext::bytes $aad::bytes) [$crypto-aead-encrypt $algo $key $plaintext $aad]]
+[?def aead-decrypt scope=public pure   [returns bytes]   ($algo::string $key::bytes $aead::element $aad::bytes)    [$crypto-aead-decrypt $algo $key $aead $aad]]
+[; §3.7 AES-CBC (RULED: 1400-a). cbc-encrypt generates the IV internally for
+   the reason aead-encrypt generates its nonce — a caller-supplied IV is the
+   reuse footgun; cbc-decrypt takes one because the wire hands it over. CBC
+   carries NO integrity: a caller that acts on the plaintext without a
+   signature or a MAC over the ciphertext has built a padding oracle. ]
+[?def cbc-encrypt scope=public impure [returns element] ($algo::string $key::bytes $plaintext::bytes $opts::map {}) [$crypto-cbc-encrypt $algo $key $plaintext $opts]]
+[?def cbc-decrypt scope=public pure   [returns bytes]   ($algo::string $key::bytes $iv::bytes $ciphertext::bytes $opts::map {}) [$crypto-cbc-decrypt $algo $key $iv $ciphertext $opts]]
+
+[; §3.8 asymmetric ]
+[?def ed25519-keypair      scope=public impure [returns element] ()                                    [$crypto-ed25519-keypair]]
+[?def ed25519-sign         scope=public pure   [returns bytes]   ($private-key::bytes $msg::bytes)       [$crypto-ed25519-sign $private-key $msg]]
+[?def ed25519-verify       scope=public pure   [returns bool]    ($public-key::bytes $msg::bytes $sig::bytes) [$crypto-ed25519-verify $public-key $msg $sig]]
+[?def x25519-keypair       scope=public impure [returns element] ()                                    [$crypto-x25519-keypair]]
+[?def x25519-shared-secret scope=public pure   [returns bytes]   ($private-key::bytes $peer-public-key::bytes) [$crypto-x25519-shared-secret $private-key $peer-public-key]]
+[?def ecdh-shared-secret   scope=public pure   [returns bytes]   ($private-key::element $peer-public-key::element) [$crypto-ecdh-shared-secret $private-key $peer-public-key]]
+[?def rsa-verify           scope=public pure   [returns bool]    ($public-key::element $msg::bytes $sig::bytes $opts::map {}) [$crypto-rsa-verify $public-key $msg $sig $opts]]
+[?def ecdsa-verify         scope=public pure   [returns bool]    ($public-key::element $msg::bytes $sig::bytes $opts::map {}) [$crypto-ecdsa-verify $public-key $msg $sig $opts]]
+[?def rsa-sign             scope=public pure   [returns bytes]   ($private-key::element $msg::bytes $opts::map {}) [$crypto-rsa-sign $private-key $msg $opts]]
+[?def ecdsa-sign           scope=public pure   [returns bytes]   ($private-key::element $msg::bytes $opts::map {}) [$crypto-ecdsa-sign $private-key $msg $opts]]
+[; §3.8 RSA key transport (RULED: 1400-a). Encryption, not signing: these
+   move a symmetric content key, which is what XML Encryption and JWE both
+   need. rsa-encrypt is impure — the OAEP seed and the v1.5 padding octets
+   are drawn fresh. rsa-decrypt under scheme "pkcs1-v1_5" NEVER reports a
+   padding failure: it answers a deterministic pseudo-random plaintext of
+   opts.expected-length (RFC 8017 implicit rejection), because an error
+   value is a Bleichenbacher oracle as surely as a timing difference is. ]
+[?def rsa-encrypt          scope=public impure [returns bytes]   ($public-key::element $plaintext::bytes $opts::map {})  [$crypto-rsa-encrypt $public-key $plaintext $opts]]
+[?def rsa-decrypt          scope=public pure   [returns bytes]   ($private-key::element $ciphertext::bytes $opts::map {}) [$crypto-rsa-decrypt $private-key $ciphertext $opts]]
+
+[; §3.9 password hashing ]
+[?def password-hash   scope=public impure [returns string] ($password::bytes $cost::element) [$crypto-password-hash $password $cost]]
+[?def password-verify scope=public pure   [returns bool]   ($password::bytes $encoded::string) [$crypto-password-verify $password $encoded]]
+
+[; §3.10 JWT / JWKS — fail-closed verification, plus client-authentication signing ]
+[?def jwt-verify scope=public pure   [returns element] ($token::string $key::element $now::datetime $opts::map {}) [$crypto-jwt-verify $token $key $now $opts]]
+[?def jwt-sign   scope=public pure   [returns string]  ($claims::map $key::element $opts::map {})                    [$crypto-jwt-sign $claims $key $opts]]
+[?def jwks-fetch scope=public impure [returns element] ($jwks-uri::string $opts::map {})                          [$crypto-jwks-fetch $jwks-uri $opts]]
+[?def jwks-parse scope=public pure   [returns element] ($json-text::string)                                       [$crypto-jwks-parse $json-text]]
+[; §3.10 X.509 → public key (RULED: 1287-Q1). Reads SubjectPublicKeyInfo ONLY:
+   no chain building, no validity window, no revocation. Trusting the
+   certificate happened when it was configured. ]
+[?def certificate-key scope=public pure [returns element] ($cert)                                                [$crypto-certificate-key $cert]]
+[; §3.8 PEM private key → the signing element (cx-platform-connector#34). PKCS#8,
+   PKCS#1 and SEC 1 armors; an encrypted key is refused. Pure: the bytes in are
+   the key out — nothing is generated, stored or rotated. ]
+[?def private-key-from-pem scope=public pure [returns element] ($pem)                                          [$crypto-private-key-from-pem $pem]]
+[; §3.10 the certificate's validity window (RULED: 1402-a). REPORTS the two
+   instants; never decides. saml's `metadata` publishes each key's window and
+   the administrator importing the document acts on an expiry (RULED: 1410-b). ]
+[?def certificate-validity scope=public pure [returns map] ($cert)                                               [$crypto-certificate-validity $cert]]
+[?def claim      scope=public pure   [returns element] ($claims::element $name::string)                          [$crypto-claim $claims $name]]
+[?def jwk-by-kid scope=public pure   [returns element] ($jwks::element $kid::string)                             [$crypto-jwk-by-kid $jwks $kid]]
+
+[; §3.11 enveloped XML-DSig (RULED: 1394-b). The signer saml's emitters call:
+   saml stays a verify core (S-6), and what signs is a crypto primitive, the
+   way rsa-sign and jwt-sign are. Exclusive C14N is the verifier's own, never
+   a second implementation. The answer is the caller's octets with one
+   ds:Signature spliced in — nothing else moves. Pure and deterministic: RSA
+   PKCS#1 v1.5 by construction, ECDSA by RFC 6979. ]
+[?def xml-sign scope=public pure [returns string] ($xml::string $key::element $opts::map {})                      [$crypto-xml-sign $xml $key $opts]]
+[; xml-verify — the signer's twin (crypto.md §3.12, cx-private#1507, RULED:
+   1502-b): one XML-DSig signature in the shapes xml-sign writes, enveloped or
+   detached (opts.signature carries a standalone one), verified under the
+   caller's key(s) alone — KeyInfo is never trusted. Answers
+   [xml-verified mode=… [reference id=…] …], or CXER3722. Pure. ]
+[?def xml-verify scope=public pure [returns element] ($xml::string $key::any $opts::map {})                       [$crypto-xml-verify $xml $key $opts]]
+
+[; co-located docs (seeded — refine in place). ]
+[module-doc name=crypto
+  [scope """Operations involving a key, a secret, or authentication. The security sibling of cx-stdlib/hash, which fingerprints public data: if it involves a key, a secret, or authentication it lives here; a bare fingerprint lives in hash. Covers HMAC, keyed-BLAKE3, HKDF, constant-time MAC verification, AEAD, Ed25519/X25519, RSA and ECDSA signing and verification (PKCS#1 v1.5 and PSS; P-256/P-384/P-521), Argon2id password hashing, and fail-closed JWT/JWKS verification plus client-authentication JWS signing. Keys, messages, MACs, and other byte material are all CXDM bytes — convert hex or base64 via cx-stdlib/bytes before passing in."""]]
+[fn-doc name=hmac-sha256 scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Compute the HMAC-SHA-256 (RFC 2104) of a message under a key — 32 bytes, key of any length."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$crypto:hmac-sha256 [$bytes:from-string-utf8 "Jefe"] [$bytes:from-string-utf8 "what do ya want for nothing?"]]]"""] [expect """'5bdcc146bf60754e6a042426089575c75a003f089d2739839dec58b964ec3843'"""]]
+]
+[fn-doc name=hmac-sha384 scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Compute the HMAC-SHA-384 (RFC 2104) of a message under a key — 48 bytes, key of any length."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$crypto:hmac-sha384 [$bytes:from-string-utf8 "Jefe"] [$bytes:from-string-utf8 "what do ya want for nothing?"]]]"""] [expect """af45d2e376484031617f78d2b58a6b1b9c7ef464f5a01b47e42ec3736322445e8e2240ca5e69e2c78b3239ecfab21649"""]]
+]
+[fn-doc name=hmac-sha512 scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Compute the HMAC-SHA-512 (RFC 2104) of a message under a key — 64 bytes, key of any length."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$crypto:hmac-sha512 [$bytes:from-string-utf8 "Jefe"] [$bytes:from-string-utf8 "what do ya want for nothing?"]]]"""] [expect """'164b7a7bfcf819e2e395fbe73b56e0a387bd64222e831fd610270cd7ea2505549758bf75c05a994a6d034f65f8f0e6fdcaeab1a34d4a6b4b636e070a38bce737'"""]]
+]
+[fn-doc name=hmac-new scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Start a streaming HMAC hasher for the named algorithm and key (sha256/sha384/sha512)."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:equals [$crypto:hmac-finalize [$crypto:hmac-update [$crypto:hmac-update [$crypto:hmac-new "sha256" [$bytes:from-string-utf8 "Jefe"]] [$bytes:from-string-utf8 "what do ya want "]] [$bytes:from-string-utf8 "for nothing?"]]] [$crypto:hmac-sha256 [$bytes:from-string-utf8 "Jefe"] [$bytes:from-string-utf8 "what do ya want for nothing?"]]]"""] [expect """true"""]]
+]
+[fn-doc name=hmac-update scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Feed a chunk into a streaming HMAC hasher, returning a new hasher — the input is unchanged."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:equals [$crypto:hmac-finalize [$crypto:hmac-update [$crypto:hmac-update [$crypto:hmac-new "sha256" [$bytes:from-string-utf8 "Jefe"]] [$bytes:from-string-utf8 "what do ya want "]] [$bytes:from-string-utf8 "for nothing?"]]] [$crypto:hmac-sha256 [$bytes:from-string-utf8 "Jefe"] [$bytes:from-string-utf8 "what do ya want for nothing?"]]]"""] [expect """true"""]]
+]
+[fn-doc name=hmac-finalize scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Finish a streaming HMAC hasher and return the MAC — equal to the single-shot HMAC over the concatenated chunks."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:equals [$crypto:hmac-finalize [$crypto:hmac-update [$crypto:hmac-update [$crypto:hmac-new "sha256" [$bytes:from-string-utf8 "Jefe"]] [$bytes:from-string-utf8 "what do ya want "]] [$bytes:from-string-utf8 "for nothing?"]]] [$crypto:hmac-sha256 [$bytes:from-string-utf8 "Jefe"] [$bytes:from-string-utf8 "what do ya want for nothing?"]]]"""] [expect """true"""]]
+]
+[fn-doc name=blake3-keyed scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Compute the keyed-BLAKE3 MAC of a message — exactly-32-byte key, 32-byte output."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$crypto:blake3-keyed [$bytes:from-hex "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"] [$bytes:from-string-utf8 "abc"]]]"""] [expect """32"""]]
+]
+[fn-doc name=blake3-mac-verify scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Verify a keyed-BLAKE3 MAC in constant time — returns true on match, raises CXER3701 otherwise."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $k [$bytes:from-hex "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"]] [= $m [$bytes:from-string-utf8 "abc"]] [$crypto:blake3-mac-verify $k $m [$crypto:blake3-keyed $k $m]]]"""] [expect """true"""]]
+]
+[fn-doc name=hkdf-extract scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Concentrate input keying material into a fixed-length SHA-256 PRK (HKDF-Extract, RFC 5869); empty salt allowed."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$crypto:hkdf-extract [$bytes:from-hex "000102030405060708090a0b0c"] [$bytes:from-hex "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"]]]"""] [expect """'077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5'"""]]
+]
+[fn-doc name=hkdf-expand scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Stretch a SHA-256 PRK into length bytes domain-separated by info (HKDF-Expand, RFC 5869)."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$crypto:hkdf-expand [$bytes:from-hex "077709362c2e32df0ddc3f0dc47bba6390b6c73bb50f9c3122ec844ad7c2b3e5"] [$bytes:from-hex "f0f1f2f3f4f5f6f7f8f9"] 42]]"""] [expect """'3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865'"""]]
+]
+[fn-doc name=hkdf scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Derive length bytes of key material from one secret in a single SHA-256 extract-then-expand step (RFC 5869)."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$crypto:hkdf [$bytes:from-hex "0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b0b"] [$bytes:from-hex "000102030405060708090a0b0c"] [$bytes:from-hex "f0f1f2f3f4f5f6f7f8f9"] 42]]"""] [expect """'3cb25f25faacd57a90434f64d0362f2a2d2d0a90cf1a5a4c5db02d56ecc4c5bf34007208d5b887185865'"""]]
+]
+[fn-doc name=hkdf-extract-sha512 scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """HKDF-Extract over SHA-512 — concentrate input keying material into a 64-byte PRK."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $ikm [$bytes:from-hex "0b0b0b0b0b0b0b0b0b0b0b"]] [= $salt [$bytes:from-hex "000102030405060708090a0b0c"]] [$bytes:length [$crypto:hkdf-extract-sha512 $salt $ikm]]]"""] [expect """64"""]]
+]
+[fn-doc name=hkdf-expand-sha512 scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """HKDF-Expand over SHA-512 — stretch a PRK into length bytes domain-separated by info."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $ikm [$bytes:from-hex "0b0b0b0b0b0b0b0b0b0b0b"]] [= $salt [$bytes:from-hex "000102030405060708090a0b0c"]] [= $info [$bytes:from-hex "f0f1f2f3f4f5f6f7f8f9"]] [$bytes:equals [$crypto:hkdf-sha512 $ikm $salt $info 42] [$crypto:hkdf-expand-sha512 [$crypto:hkdf-extract-sha512 $salt $ikm] $info 42]]]"""] [expect """true"""]]
+]
+[fn-doc name=hkdf-sha512 scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """One-shot HKDF over SHA-512 — extract-then-expand a secret into length bytes of key material."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $ikm [$bytes:from-hex "0b0b0b0b0b0b0b0b0b0b0b"]] [= $salt [$bytes:from-hex "000102030405060708090a0b0c"]] [= $info [$bytes:from-hex "f0f1f2f3f4f5f6f7f8f9"]] [$bytes:length [$crypto:hkdf-sha512 $ikm $salt $info 42]]]"""] [expect """42"""]]
+]
+[fn-doc name=hmac-verify scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Recompute and compare an HMAC in constant time — returns true on match, raises CXER3701 otherwise, never false."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $k [$bytes:from-string-utf8 "secret"]] [= $m [$bytes:from-string-utf8 "raw-body"]] [$crypto:hmac-verify "sha256" $k $m [$crypto:hmac-sha256 $k $m]]]"""] [expect """true"""]]
+]
+[fn-doc name=aead-encrypt scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Authenticated-encrypt plaintext with associated data (AES-256-GCM or ChaCha20-Poly1305), generating a fresh nonce per call."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $k [$bytes:from-hex "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"]] [= $pt [$bytes:from-string-utf8 "attack at dawn"]] [= $ct [$crypto:aead-encrypt "aes-256-gcm" $k $pt [$bytes:from-string-utf8 "hdr"]]] [$bytes:equals [$crypto:aead-decrypt "aes-256-gcm" $k $ct [$bytes:from-string-utf8 "hdr"]] $pt]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=aead-decrypt scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Verify the tag in constant time before returning any plaintext — auth failure raises CXER3704."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $k [$bytes:from-hex "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"]] [= $pt [$bytes:from-string-utf8 "attack at dawn"]] [= $ct [$crypto:aead-encrypt "aes-256-gcm" $k $pt [$bytes:from-string-utf8 "hdr"]]] [$bytes:equals [$crypto:aead-decrypt "aes-256-gcm" $k $ct [$bytes:from-string-utf8 "hdr"]] $pt]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=cbc-encrypt scope=public purity=impure
+  [sig """-> element"""]
+  [summary """AES-CBC encrypt with an internally generated IV — [cbc algo= iv= ciphertext=], PKCS#7 padded by default. CBC carries no integrity of its own: sign or MAC the ciphertext, or you have built a padding oracle (RULED: 1400-a)."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $k [$bytes:from-hex "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"]]
+      [= $c [$crypto:cbc-encrypt "aes-256-cbc" $k [$bytes:from-string-utf8 "the quick brown fox"] {}]]
+  [$bytes:to-string-utf8 [$crypto:cbc-decrypt $c@algo $k $c@iv $c@ciphertext {}]]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=cbc-decrypt scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """AES-CBC decrypt with the IV the wire handed over; opts.padding is "pkcs7" (default) or "none", and a padding failure raises CXER3720."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$crypto:cbc-decrypt "aes-256-cbc" [$bytes:from-hex "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"] [$bytes:from-hex "0f0e0d0c0b0a09080706050403020100"] [$bytes:from-hex "68a0d3a3e9c5c9690444740f118e867dd62bf64a50f3743d3d9a0eaaa9648aae"] {}]]"""] [expect """'the quick brown fox'"""]]
+]
+[fn-doc name=ed25519-keypair scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Sample a fresh Ed25519 keypair — 32-byte public key and 32-byte private seed."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $kp [$crypto:ed25519-keypair]] [$bytes:length $kp@public]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=ed25519-sign scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Sign a message with an Ed25519 private key (RFC 8032) — deterministic per the standard."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $kp [$crypto:ed25519-keypair]] [= $m [$bytes:from-string-utf8 "sign me"]] [$crypto:ed25519-verify $kp@public $m [$crypto:ed25519-sign $kp@private $m]]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=ed25519-verify scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Verify an Ed25519 signature — returns true on success, raises CXER3705 on an invalid or malformed signature."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $kp [$crypto:ed25519-keypair]] [= $m [$bytes:from-string-utf8 "sign me"]] [$crypto:ed25519-verify $kp@public $m [$crypto:ed25519-sign $kp@private $m]]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=x25519-keypair scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Sample a fresh X25519 keypair for key exchange — both keys 32 bytes."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $kp [$crypto:x25519-keypair]] [$bytes:length $kp@public]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=x25519-shared-secret scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Compute the 32-byte X25519 Diffie-Hellman shared secret — the natural ikm for hkdf."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $a [$crypto:x25519-keypair]] [= $b [$crypto:x25519-keypair]] [$bytes:equals [$crypto:x25519-shared-secret $a@private $b@public] [$crypto:x25519-shared-secret $b@private $a@public]]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=ecdh-shared-secret scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """ECDH on P-256, P-384 or P-521: the x-coordinate of d times the peer's point, the curve's size in bytes — the ikm for hkdf (RFC 8291 web push). The peer point is validated first: below the field prime, on the curve, not the identity; a refusal is CXER3700."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$crypto:ecdh-shared-secret [ec-private-key crv="P-256" [d [$bytes:from-hex "c88f01f510d9ac3f70a292daa2316de544e9aab8afe84049c62a9c57862d1433"]]] [ec-public-key crv="P-256" [x [$bytes:from-hex "d12dfb5289c8d4f81208b70270398c342296970a0bccb74c736fc7554494bf63"]] [y [$bytes:from-hex "56fbf3ca366cc23e8157854c13c58d6aac23f046ada30f8353e74f33039872ab"]]]]]"""] [expect """d6840f6b42f6edafd13116e0e12565202fef8e9ece7dce03812464d04b9442de"""]]
+]
+[fn-doc name=rsa-verify scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Verify an RSASSA-PKCS1-v1_5 signature (RFC 8017) backing the JWT RS256/384/512 families — true or raise."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$crypto:rsa-verify [rsa-public-key [n [$bytes:from-hex "8ddc3005c68c6502e848d6063449b7974dc7210aa9448bf47aa2d43540a4cafef2b15c388babd981d63171d5340f7912bd40888c7fa272a9383c20f1e40c2478da79e4daadeb02970eff531f9a6bf96737056999d6c10e130c8df10948f3fe44a58de2d70e6dcac0dd785ba247b04e8e9903e3d459cc5d186a39a872c078fe35e865c95d54d08e0a15c06c47cec3e06d8c5251374377124b32985e1ace47b2f10deb5f4eec5e44476af45f00e9e8c07d75f512f557e5e693f0d45fcc1247edb3765a7c1718ad2563e06cc9a7b33b1380442b4e14f0b2e32b9ddab327f9d0ec74e7b8ad8b5c41661705f0f4d003b29ab666742666237b0979c4606f16080a73c7"]] [e [$bytes:from-hex "010001"]]] [$bytes:from-hex "68656c6c6f2063782063727970746f"] [$bytes:from-hex "1569ad4ad6ac4d94167dc7dcac1bbfe8e263bdc974defeaa98ec51e45ff74ba1eb9084228b0914f3379f719af1fbb7f6848cfca6e89c37ea30511b06ab4cf9c25d1d39b930b4888d7d8b486c59d4b909c07594e37a087b3255c9c9396def19d2d897212a5a5b021c8ab49bd9071b27867b680b05f195081c2bd447ea961d3603aadb4cd5b28a5986df112ef2b04ed59326a78d5c03923dba456d7a5936b25d2b34c43b8ce4c9d76825236b33f91984a98a1d02df3ed64b1ef78ad1fef673f14e403da8e0fd4f713faf355b417a948de48ba64ab7718aeb0a61f2f90bb964fb07818d022c3bcebb0ae7866b65876390b8d8a3c11188973e0bfff1fde3c05e6a49"] {hash: "sha256"}]"""] [expect """true"""]]
+]
+[fn-doc name=ecdsa-verify scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Verify an ECDSA P-256 signature over a JOSE raw r-concat-s pair (RFC 7518 §3.4) backing JWT ES256 — true or raise."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$crypto:ecdsa-verify [ec-public-key crv="P-256" [x [$bytes:from-hex "97d49c2f327683c64795ce33c7a8ea90b6ebc3d341fe3ece449d874d006019e4"]] [y [$bytes:from-hex "b29043a977e05ce76a0c6b38fd67a7644991166cbbd6ab6cd5d304a7cc6b83a3"]]] [$bytes:from-hex "68656c6c6f2063782063727970746f"] [$bytes:from-hex "5db3b4f367aa22dfa532452151d8a2bb9ecf0fdc968b82a0ad1ac5ed0b8a42cc15b1ce90768ccc59116297c0866874c416823cf92ed1d55b75ca828083d19920"] {curve: "P-256" hash: "sha256"}]"""] [expect """true"""]]
+]
+[fn-doc name=rsa-sign scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Sign with a caller-supplied RSA private key (PKCS#1 v1.5 or PSS); deterministic, so equal inputs give equal bytes."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $k [rsa-private-key [n [$bytes:from-hex "af24194e7e300fd4082219687729562e74f2802e325ed689e372f7e8f829fbb2cc18150067f739c9b11f4ddfa8f6eee3c3d593cb369e571e29771ae0c2a10bc4925e9dbe1b25c4f0f613ab88d45882862390ff2b2a192a8c5306017a7fd285ebf4c49ce75b994013599731ae9531a41136f9b4eefddd0f0f9968b5a56434224f"]] [e [$bytes:from-hex "010001"]] [d [$bytes:from-hex "17c81c139778e93d4e596affcf6672885e62eb5ada861c359f07e677e0f2ba75bdd6eb4b21d2e52ae8fd2a32db9ba4369349f6069b050729565210f9421462277683546a5ce091d57065d1854b68e50874b76b79f493ca4d54119bbb4160c0ed4ae2aeace272f535ee49ad755b0a0addf6b8006eb93ba0baf8375b7c92b03311"]]]]
+      [= $m [$bytes:from-string-utf8 "sign me"]]
+  [$bytes:equals [$crypto:rsa-sign $k $m {hash: "sha256"}] [$crypto:rsa-sign $k $m {hash: "sha256"}]]]"""] [expect """true"""]]
+]
+[fn-doc name=rsa-encrypt scope=public purity=impure
+  [sig """-> bytes"""]
+  [summary """RSA key transport: OAEP by default (opts.hash "sha1" — the XML-Enc 1.0 identifier's meaning — mgf1-hash and label optional), or "pkcs1-v1_5". Impure because the OAEP seed and the v1.5 padding are drawn fresh."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $k [rsa-private-key [n [$bytes:from-hex "a0bd273ec9b6cbce2e72d3a74b374b1aa1b374451bd4fb73eaadb81bc437c17fed6c319dbc4d7276230afa1131035a3407bb0c4667242d4641dadd1566c8e48823f844b122915f4c2c50166fee5934ab5762e0121e7d9ac4db7887a25c5ecdcc399257aca6d8ee5454eb78cd0d907ee72c1f940f03815474d7554564abeb7f877bd0d6f37b23142a2451c22109547e11800610297bfc0019755b2ca8a7f2169edc0c23b361d7fe6434a7b74135ddeb37b48c78750db305fc40a465ef31250ad7d555778210787c2821aa347cf44951610bda5d80452cebe2be0217bc6e09733ee17e105be46d468e9195752f4cc36c7bd65b7988ccf45708d45ced8cf702d175"]] [e [$bytes:from-hex "010001"]] [d [$bytes:from-hex "03e9d45d5c0f5f830fa5f0df133ecf77b5eff6ce2243eb48529d1ea24c6d6d6b062bdac1b9492b16d30fc170043662ee93dbf061516c5e797b5679b350f090ac7b85b549c3bff026f1b2e9cceeabb77e2419ee947a5a10027d73bfdcf52c98b6ec1592f2b63adf58931b0add4bd87f57ca544d7d97c0abbea429cf0f48fbea3ba76640db96d4e8c212ba375c36b8311d66e9abb752c9cec34b0c3d97a4f34b53f74b7718b011e60ae447998775b90005b781f94d062ffe06bd08d096e858ffb75ad9e2f0b4cc8d4d3774fc1c4d64eb61a8195146d672958d0df8fe4d7f6bd1823953103ab54b37b1367060ebc117a2da8bcf2bb8f254162b436b449fa6490a59"]]]]
+      [= $c [$crypto:rsa-encrypt $k [$bytes:from-string-utf8 "a 32-byte AES content key here!"] {hash: "sha1"}]]
+  [$bytes:to-string-utf8 [$crypto:rsa-decrypt $k $c {hash: "sha1"}]]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=rsa-decrypt scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """RSA key transport, the other way. OAEP failures raise CXER3720; the "pkcs1-v1_5" arm NEVER raises — it answers a deterministic pseudo-random plaintext of opts.expected-length (default 32), which is what keeps it from being a Bleichenbacher oracle."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$crypto:rsa-decrypt [rsa-private-key [n [$bytes:from-hex "a0bd273ec9b6cbce2e72d3a74b374b1aa1b374451bd4fb73eaadb81bc437c17fed6c319dbc4d7276230afa1131035a3407bb0c4667242d4641dadd1566c8e48823f844b122915f4c2c50166fee5934ab5762e0121e7d9ac4db7887a25c5ecdcc399257aca6d8ee5454eb78cd0d907ee72c1f940f03815474d7554564abeb7f877bd0d6f37b23142a2451c22109547e11800610297bfc0019755b2ca8a7f2169edc0c23b361d7fe6434a7b74135ddeb37b48c78750db305fc40a465ef31250ad7d555778210787c2821aa347cf44951610bda5d80452cebe2be0217bc6e09733ee17e105be46d468e9195752f4cc36c7bd65b7988ccf45708d45ced8cf702d175"]] [e [$bytes:from-hex "010001"]] [d [$bytes:from-hex "03e9d45d5c0f5f830fa5f0df133ecf77b5eff6ce2243eb48529d1ea24c6d6d6b062bdac1b9492b16d30fc170043662ee93dbf061516c5e797b5679b350f090ac7b85b549c3bff026f1b2e9cceeabb77e2419ee947a5a10027d73bfdcf52c98b6ec1592f2b63adf58931b0add4bd87f57ca544d7d97c0abbea429cf0f48fbea3ba76640db96d4e8c212ba375c36b8311d66e9abb752c9cec34b0c3d97a4f34b53f74b7718b011e60ae447998775b90005b781f94d062ffe06bd08d096e858ffb75ad9e2f0b4cc8d4d3774fc1c4d64eb61a8195146d672958d0df8fe4d7f6bd1823953103ab54b37b1367060ebc117a2da8bcf2bb8f254162b436b449fa6490a59"]]] [$bytes:from-hex "5ce2357f027fc091d6007166f827ffe5f6893052d8a08a73caf260cd2a50dae0be065f3bfda511d82a5caaf1db941eb62a8579282faa8fca157a8b76967b8b045682f459465a063bd3ab451233d76ef384513b3d28dd8cdc60950ce98ba67e3df665cb80e96a4e584b243c18bd9f5b42d9bedf5022874eeee48e28629f383f1bd670c7159a8e71bfecc7dc6a4933357dd39647462fea2d6eaae03a2ec5994814aa55d4430843cf89321ca3842a7179d98a2967e450ca12eea07c1e8aec55512444aced1df4a4878b508f972c631f1016ad511e7f8fb5be6f275ded561f3722b5bee84ca9eabd601f46c1635da6efd3e41f5692bc0656fc8a8b4ff86ea33fb961"] {hash: "sha1"}]]"""] [expect """'attack at dawn'"""]]
+]
+[fn-doc name=ecdsa-sign scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Sign with a caller-supplied EC private key; the nonce is RFC 6979 deterministic, and the signature is JOSE fixed-width r||s."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $m [$bytes:from-string-utf8 "sign me"]]
+      [= $sig [$crypto:ecdsa-sign [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]] $m {curve: "P-256" hash: "sha256"}]]
+  [$crypto:ecdsa-verify [ec-public-key crv="P-256" [x [$bytes:from-hex "e0c83536ab21a881b5db66713c0838e91a2b72e25ade65dc638535f9e445798f"]] [y [$bytes:from-hex "5c646af734c3666d0c8951ec1b5fb5afcacaa730a0187cf0129dbb7934654065"]]] $m $sig {curve: "P-256" hash: "sha256"}]]"""] [expect """true"""]]
+]
+[fn-doc name=password-hash scope=public purity=impure
+  [sig """-> string"""]
+  [summary """Hash a password with Argon2id and a fresh salt, returning a self-describing PHC-string."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $enc [$crypto:password-hash [$bytes:from-string-utf8 "correct horse battery staple"] [argon2-cost memory-kib=65536 iterations=3 parallelism=4]]] [$starts-with $enc "$argon2id$v=19$"]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=password-verify scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Verify a password against an Argon2id PHC-string — true on match, raises CXER3706 otherwise."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $pw [$bytes:from-string-utf8 "correct horse battery staple"]] [$crypto:password-verify $pw [$crypto:password-hash $pw [argon2-cost memory-kib=65536 iterations=3 parallelism=4]]]]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=jwt-verify scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Fail-closed verify a JWT against a key set at a given time, returning a [claims] value or raising — never false, never unverified claims."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[$crypto:claim [$crypto:jwt-verify "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"},{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"l9ScLzJ2g8ZHlc4zx6jqkLbrw9NB_j7ORJ2HTQBgGeQ\",\"y\":\"spBDqXfgXOdqDGs4_WenZEmRFmy71qts1dMEp8xrg6M\"},{\"kid\":\"ed-1\",\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"W7aFRt4kKu7VuwPv6oBWPpxSwy9jCzk2QqawxURsnsk\"}]}"] [$time:datetime 2023 11 14 22 13 20] {}] "iss"]"""] [expect """'https://idp.example'"""]]
+]
+[fn-doc name=jwt-sign scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Sign a claim-set into a compact JWS — the client-authentication assertion (private_key_jwt); pure, and reads no clock."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $key [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $pub [ec-public-key crv="P-256" [x [$bytes:from-hex "e0c83536ab21a881b5db66713c0838e91a2b72e25ade65dc638535f9e445798f"]] [y [$bytes:from-hex "5c646af734c3666d0c8951ec1b5fb5afcacaa730a0187cf0129dbb7934654065"]]]]
+      [= $t [$crypto:jwt-sign {iss: "client-1", sub: "client-1", aud: "https://idp.example/token", exp: 1700003600} $key {alg: "ES256"}]]
+  [$crypto:claim [$crypto:jwt-verify $t $pub [$time:datetime 2023 11 14 22 13 20] {}] "aud"]]"""] [expect """'https://idp.example/token'"""]]
+]
+[fn-doc name=jwks-fetch scope=public purity=impure
+  [sig """-> element"""]
+  [summary """GET a JWKS document over http and return a parsed [jwks] — non-2xx, transport fault, or non-JWKS body raises CXER3716."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[$crypto:jwks-fetch "https://idp.example/.well-known/jwks.json" {}]"""] [expect """cx-err:CXER0271"""]]
+]
+[fn-doc name=jwks-parse scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Parse already-fetched JWKS JSON into a [jwks] value — malformed or inconsistent alg/kty raises CXER3717."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?let [= $k [$crypto:jwk-by-kid [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"},{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"l9ScLzJ2g8ZHlc4zx6jqkLbrw9NB_j7ORJ2HTQBgGeQ\",\"y\":\"spBDqXfgXOdqDGs4_WenZEmRFmy71qts1dMEp8xrg6M\"},{\"kid\":\"ed-1\",\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"W7aFRt4kKu7VuwPv6oBWPpxSwy9jCzk2QqawxURsnsk\"}]}"] "ec-1"]] $k@kty]"""] [expect """EC"""]]
+]
+[fn-doc name=certificate-key scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read an X.509 certificate's SubjectPublicKeyInfo into an [rsa-public-key] / [ec-public-key] — DER bytes, PEM, or the bare base64 an IdP's <ds:X509Certificate> carries. No chain, no validity window, no revocation: trusting the certificate happened when it was configured (RULED: 1287-Q1)."""]
+  [example [code """[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $k [$crypto:certificate-key "MIIBhjCCAS2gAwIBAgIUeiYVce7ieSYJfQHqrDFWv4cv8AwwCgYIKoZIzj0EAwIwGTEXMBUGA1UEAwwOaWRwLWVjLmV4YW1wbGUwHhcNMjYwOTA1MTQyNTM3WhcNMzYwOTAyMTQyNTM3WjAZMRcwFQYDVQQDDA5pZHAtZWMuZXhhbXBsZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFBopgvqME1BHXMxZD8KIpAaNI1vv5F1BnkXFDeyIud11EsfmqTgJJ2CDHNnQLdNDRvnqaa12nWLEhcgnXi/iH6jUzBRMB0GA1UdDgQWBBSrcc4H0O84aTC8mlGdcebpdAc6gzAfBgNVHSMEGDAWgBSrcc4H0O84aTC8mlGdcebpdAc6gzAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIFoZwyPzqZ138Bvmm+fxVi2nlgKQ4xyMu7rm9UDtqDykAiASj4+iWZ8I6/MFyROL4HYosee6Fc3nlksTIIzB/Ae/zQ=="]]
+  [key crv=$k@crv x=[$bytes:to-hex $k@x] y=[$bytes:to-hex $k@y]]]"""] [expect """[key crv=P-256 x='5068a60bea304d411d7331643f0a22901a348d6fbf91750679171437b222e775' y=d44b1f9aa4e0249d820c736740b74d0d1be7a9a6b5da758b1217209d78bf887e]"""]]
+]
+[fn-doc name=private-key-from-pem scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read a PEM private key into the element the signing verbs take: [rsa-private-key n e d p q dp dq qi] or [ec-private-key crv x y d]. Reads PKCS#8 (BEGIN PRIVATE KEY — the form a service account's JSON carries), PKCS#1 (BEGIN RSA PRIVATE KEY) and SEC 1 (BEGIN EC PRIVATE KEY); an encrypted key, a public key and a certificate are refused with CXER3700."""]
+  [example [code """[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $k [$crypto:private-key-from-pem "-----BEGIN EC PRIVATE KEY-----\nMHcCAQEEIGDH7BSmu3JWHoMW1aFfUxAirVXphvA8+Z//QB4VKuPqoAoGCCqGSM49\nAwEHoUQDQgAEn5+p4iWo6opwatKmzleX4liyVmzHN2fVLNzZ8FTbfk+ZaAma4Dzi\n8DgRG5XezA8keJfQnL/lG21GMLL70u5hZQ==\n-----END EC PRIVATE KEY-----\n"]]
+  [key crv=$k@crv x=[$bytes:to-hex $k@x] d=[$bytes:to-hex $k@d]]]"""] [expect """[key crv=P-256 x='9f9fa9e225a8ea8a706ad2a6ce5797e258b2566cc73767d52cdcd9f054db7e4f' d='60c7ec14a6bb72561e8316d5a15f531022ad55e986f03cf99fff401e152ae3ea']"""]]
+]
+[fn-doc name=certificate-validity scope=public purity=pure
+  [sig """-> map"""]
+  [summary """Read an X.509 certificate's validity window into {not-before, not-after} datetimes — RFC 5280 UTCTime with the 50-year pivot, or GeneralizedTime. It REPORTS; it never decides, and it reads no clock: saml:metadata publishes each key's window and the administrator importing the document acts on an expiry (RULED: 1402-a, 1410-b)."""]
+  [example [code """[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/map' as=map]
+[?let [= $w [$crypto:certificate-validity "MIIBhjCCAS2gAwIBAgIUeiYVce7ieSYJfQHqrDFWv4cv8AwwCgYIKoZIzj0EAwIwGTEXMBUGA1UEAwwOaWRwLWVjLmV4YW1wbGUwHhcNMjYwOTA1MTQyNTM3WhcNMzYwOTAyMTQyNTM3WjAZMRcwFQYDVQQDDA5pZHAtZWMuZXhhbXBsZTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABFBopgvqME1BHXMxZD8KIpAaNI1vv5F1BnkXFDeyIud11EsfmqTgJJ2CDHNnQLdNDRvnqaa12nWLEhcgnXi/iH6jUzBRMB0GA1UdDgQWBBSrcc4H0O84aTC8mlGdcebpdAc6gzAfBgNVHSMEGDAWgBSrcc4H0O84aTC8mlGdcebpdAc6gzAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0cAMEQCIFoZwyPzqZ138Bvmm+fxVi2nlgKQ4xyMu7rm9UDtqDykAiASj4+iWZ8I6/MFyROL4HYosee6Fc3nlksTIIzB/Ae/zQ=="]]
+  ([$map:get $w "not-before"], [$map:get $w "not-after"])]"""] [expect """(2026-09-05T14:25:37Z, 2036-09-02T14:25:37Z)"""]]
+]
+[fn-doc name=claim scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read a named claim from a verified [claims] value — absent yields the absence channel, never null."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[$crypto:claim [$crypto:jwt-verify "eyJhbGciOiJSUzI1NiIsImtpZCI6InJzYS0xIiwidHlwIjoiSldUIn0.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidXNlci0xIiwiYXVkIjoibXktYXBpIiwiZXhwIjoxNzAwMDAzNjAwLCJuYmYiOjE2OTk5OTk5OTAsImlhdCI6MTY5OTk5OTk5MH0.e4bn1A_a5Q0_4IZxKWipmmrUCCdmNkiTUs071mBMtMVXb68RGPtV2FTR1nRWvM3Zw2XTMuBsk_Y1HPinat_2JQkm3s90lltrErpYOky6Nwm6ha57BxQ0Sg5kWxuQF5KhWUqHzePIVDTfkr0WeN591nDTDn6VuajLaHn2pjXBsaJ0reT6mh6v40UQcBW-yy-XOfrsMeGVj_qZd1UmlE81XN957rjPENcPpH2E1SHfVhu3fQP3QZapxtdMADgWmryw_z5O2lDIIWb7miT0siXRCDjVEhDzKH6Hsf1aUPcYx9x44o1B5OBpX6z1uM1SP0qaOZu6x26H0AbHj84nIISE1A" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"},{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"l9ScLzJ2g8ZHlc4zx6jqkLbrw9NB_j7ORJ2HTQBgGeQ\",\"y\":\"spBDqXfgXOdqDGs4_WenZEmRFmy71qts1dMEp8xrg6M\"},{\"kid\":\"ed-1\",\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"W7aFRt4kKu7VuwPv6oBWPpxSwy9jCzk2QqawxURsnsk\"}]}"] [$time:datetime 2023 11 14 22 13 20] {}] "iss"]"""] [expect """'https://idp.example'"""]]
+]
+[fn-doc name=xml-sign scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Insert an enveloped XML-DSig ds:Signature into a document, over the element opts.id names: exclusive C14N with the enveloped-signature transform, SHA-256 digest, rsa-sha256 or ecdsa-sha256 chosen from the key, and KeyInfo :none / :x509 / :key-name. The answer is the caller's own octets with one signature spliced in — nothing else moves. opts.references — a list of reference ids, resolved against ID / Id / wsu:Id — selects the DETACHED mode instead: one Reference per named node in list order, exclusive C14N as each Reference's only transform, and the ds:Signature answered STANDALONE for the caller to place, which is what WS-Security needs. Pure and deterministic, so a signed request is reproducible (RULED: 1394-b, 1502-a)."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $signed [$crypto:xml-sign '<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a1" Version="2.0" IssueInstant="2026-09-12T12:00:00Z" Destination="https://idp.example/sso"><saml:Issuer>https://sp.example</saml:Issuer></samlp:AuthnRequest>' [ec-private-key crv="P-256" [d [$bytes:from-hex "0bd5ce1d4dd3f581558f42c420be72b9247d1d9a780bf3079ad18557abe6e98f"]]] {id: "_a1", key-info: :none}]]
+  [$strings:contains $signed '<ds:Reference URI="#_a1">']]"""] [expect """true"""]]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $sig [$crypto:xml-sign '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/" xmlns:wsu="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-utility-1.0.xsd"><soap:Header><wsu:Timestamp wsu:Id="_ts"><wsu:Created>2026-09-15T00:00:00Z</wsu:Created></wsu:Timestamp></soap:Header><soap:Body wsu:Id="_body"><t:Ping xmlns:t="urn:example:t">hello</t:Ping></soap:Body></soap:Envelope>' [ec-private-key crv="P-256" [d [$bytes:from-hex "0bd5ce1d4dd3f581558f42c420be72b9247d1d9a780bf3079ad18557abe6e98f"]]] {references: ("_body")}]]
+  [$strings:contains $sig '<ds:Reference URI="#_body">']]"""] [expect """true"""]]
+]
+[fn-doc name=xml-verify scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Verify one XML-DSig signature in the shapes xml-sign writes — enveloped (one Reference over the element the signature sits in) or detached (opts.signature, the standalone ds:Signature; or one placed in the document) — under the caller's key or keys alone, KeyInfo never trusted; exclusive C14N, rsa-sha256/384/512 or ecdsa-sha256/384/512, SHA-1 refused. Answers [xml-verified mode=… [reference id=…] …]; opts.references names ids the signature must cover. Any failure is CXER3722."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $signed [$crypto:xml-sign '<samlp:AuthnRequest xmlns:samlp="urn:oasis:names:tc:SAML:2.0:protocol" xmlns:saml="urn:oasis:names:tc:SAML:2.0:assertion" ID="_a1" Version="2.0" IssueInstant="2026-09-12T12:00:00Z"><saml:Issuer>https://sp.example</saml:Issuer></samlp:AuthnRequest>' [ec-private-key crv="P-256" [d [$bytes:from-hex "0bd5ce1d4dd3f581558f42c420be72b9247d1d9a780bf3079ad18557abe6e98f"]]] {id: "_a1"}]]
+      [= $v [$crypto:xml-verify $signed [ec-public-key crv="P-256" [x [$bytes:from-hex "e016ea4fdb3d5d5ceecee126633cbf6f52661359f05eef034bd2140f36ac0f28"]] [y [$bytes:from-hex "27a9f49e325cbdcefb594e57ce6cc6980d0db1360402625f8fa0cb247f8e7e2e"]]] {references: ("_a1")}]]
+  ($v@mode, $v/reference@id)]"""] [expect """(enveloped, _a1)"""]]
+]
+[fn-doc name=jwk-by-kid scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Select a [jwk] from a [jwks] by key id — no match yields the absence channel."""]
+  [example [code """[?lib 'cx-stdlib/crypto']
+[?let [= $k [$crypto:jwk-by-kid [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"rsa-1\",\"kty\":\"RSA\",\"alg\":\"RS256\",\"n\":\"jdwwBcaMZQLoSNYGNEm3l03HIQqpRIv0eqLUNUCkyv7ysVw4i6vZgdYxcdU0D3kSvUCIjH-icqk4PCDx5AwkeNp55Nqt6wKXDv9TH5pr-Wc3BWmZ1sEOEwyN8QlI8_5EpY3i1w5tysDdeFuiR7BOjpkD49RZzF0YajmocsB4_jXoZcldVNCOChXAbEfOw-BtjFJRN0N3EksymF4azkey8Q3rX07sXkRHavRfAOnowH119RL1V-Xmk_DUX8wSR-2zdlp8FxitJWPgbMmnszsTgEQrThTwsuMrndqzJ_nQ7HTnuK2LXEFmFwXw9NADspq2ZnQmZiN7CXnEYG8WCApzxw\",\"e\":\"AQAB\"},{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"l9ScLzJ2g8ZHlc4zx6jqkLbrw9NB_j7ORJ2HTQBgGeQ\",\"y\":\"spBDqXfgXOdqDGs4_WenZEmRFmy71qts1dMEp8xrg6M\"},{\"kid\":\"ed-1\",\"kty\":\"OKP\",\"crv\":\"Ed25519\",\"alg\":\"EdDSA\",\"x\":\"W7aFRt4kKu7VuwPv6oBWPpxSwy9jCzk2QqawxURsnsk\"}]}"] "ec-1"]] $k@kty]"""] [expect """EC"""]]
+]

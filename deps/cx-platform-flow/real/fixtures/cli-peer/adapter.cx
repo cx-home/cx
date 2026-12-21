@@ -1,0 +1,4 @@
+[flow name="adapter"
+  [args [order::string]]
+  [step name="invoice" pivot=true [do 'carrier/invoice' [order $args/order]]]
+  [step name="ship" by=:peer to=peer:mailer [do 'carrier/confirm' [order $args/order]]]]

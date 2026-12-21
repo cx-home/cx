@@ -1,0 +1,45 @@
+[; ported by claude-opus-5-5 (agent, 2026-10-05) ]
+[; fannkuch-redux — the game numbers the permutations of 0..n-1 by factorial digits: from the
+   whole array down to its first two items, the digit of a prefix says how far that prefix is
+   rotated left. So the permutations under a prefix of length k are those of each of its k
+   rotations with k-1 left to permute, and their number's parity is the last digit's: of the two
+   orders of a final pair, the first counts + and the second -. A permutation's flips count how
+   often its prefix of length first+1 is reversed until 0 comes first. The tally of a subtree is
+   its checksum (the signed flips added) and its most flips; the n subtrees of the whole array
+   are independent and run under [par], as the game's entries split the permutations among
+   threads. ]
+
+[?lib 'cx-stdlib/array' as=array]
+
+[; the first LEN items of P rotated left by D ]
+[?def rotate ($p $len $d)
+  [$array:join ([$array:subarray $p [+ $d 1] [- $len $d]],
+                [$array:subarray $p 1 $d],
+                [$array:subarray $p [+ $len 1] [$count $p]])]]
+
+[?def flips ($p)
+  [?loop [= $p $p] [= $flips 0]
+    [?let [= $first [$array:get $p 1]]
+      [?if [= $first 0]
+        [then [break $flips]]
+        [else [continue [$reversed-prefix $p [+ $first 1]] [+ $flips 1]]]]]]]
+
+[; P with its first LEN items reversed ]
+[?def reversed-prefix ($p $len)
+  [$array:join ([$array:reverse [$array:subarray $p 1 $len]], [$array:subarray $p [+ $len 1] [$count $p]])]]
+
+[?def combine ($tallies)
+  {checksum: [$sum [?for [in $t $tallies] [yield $t.checksum]]],
+   most: [$max [?for [in $t $tallies] [yield $t.most]]]}]
+
+[; the tally of every permutation of P's first K items, in the game's order ]
+[?def tally ($p $k)
+  [?if [= $k 2]
+    [then [?let [= $even [$flips $p]] [= $odd [$flips [$rotate $p 2 1]]]
+            {checksum: [- $even $odd], most: [$max ($even, $odd)]}]]
+    [else [$combine [?for [in $d [$range 0 [- $k 1]]] [yield [$tally [$rotate $p $k $d] [- $k 1]]]]]]]]
+
+[?def main scope=public ($n)
+  [?let [= $start [?for-array [in $i [$range 0 [- $n 1]]] [yield $i]]]
+        [= $t [$combine [?map [$range 0 [- $n 1]] [using [?fn ($b) [$tally [$rotate $start $n $b] [- $n 1]]]] [par]]]]
+    [?str "{$t.checksum}\nPfannkuchen({$n}) = {$t.most}\n"]]]

@@ -1,0 +1,173 @@
+[; real/migration_run_lib.cx — cx-platform/migration's run library (was cx-platform-reference tools/run_lib.cx), what every run.cx and measure.cx share, on
+   planted input. Exit 0 = every case reads as written:
+     1  chomp and word-value on a mint.cx answer's words: "a=1 token=t-9 tok=no\n\n" chomped is
+        its one line; token -> t-9 (tok= is not token=), an absent name -> ''
+     2  under: an absolute path stays as it is; a relative one is joined to the base and
+        normalized (/srv/a + ../b/./c -> /srv/b/c)
+     3  run on real processes: true -> exit 0, false -> 1, a command that cannot start -> 127
+        with the refusal in err; stdin fed to cat comes back on out; an env overlay reaches
+        printenv; cwd is the process's working directory
+     4  time-report on a planted /usr/bin/time -l report -> wall 1.23, rss 15728640 bytes as
+        15.0 MB; an absent report -> both ''
+     5  per: 1000 over 2.5 -> 400.0; a zero, a negative or a non-figure on either side -> ''
+     6  grab and grab-all on a planted measure line: the first match's group, every match's
+        group, '' when nothing matches; one-place and two-places: 3.14159 -> 3.1 and 3.14
+     7  du-mb: a planted tree of one 1 MiB file -> at least 1.0 MB; an absent path -> ''
+     8  verdict, finish's err-to-exit mapping, on planted answers: an err (a refused capability)
+        -> 1 with "CODE: MESSAGE" for stderr; the int 3 -> 3 and no line; null, a string, a
+        map -> 0 and no line
+     9  the server registry's pure parts on a planted `ps -A -o pid=,ppid=,pgid=,stat=` table, ME=400:
+        ps-rows reads its rows; server-groups -> 500 600 700 (children of 400 that lead their own
+        group; 800, a child in 400's group, and 900, another's leader, are not); live-groups ->
+        500 600 (600's leader is a zombie but an orphan of it still runs; 700 holds only a zombie)
+    10  chosen, a measure.cx's row selection: '' and blanks choose every row; 'python-csv-row
+        pg-w1' chooses those two and not python-csv (a prefix is not a name)
+   Run from the repository root (make real):  cx --allow-all real/migration_run_lib.cx ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/path' as=path]
+
+[; one case: its line, ok or FAIL, and whether it held (a bool, never an err: a bound err would
+   end the whole [?let] before the verdict) ]
+[?def case impure ($tag $ok $line)
+  [?let [= $s [$r:say [?str "  {[?if $ok [then 'ok  '] [else 'FAIL']]} {$tag}: {$line}"]]]
+    $ok]]
+
+[; ---- 1  chomp, word-value ---------------------------------------------------------------------- ]
+
+[?def case-1 ()
+  [?let [= $line [$r:chomp "a=1 token=t-9 tok=no\n\n"]]
+        [= $words [?to-sequence [$str:split-whitespace $line]]]
+        [= $tok [$r:word-value $words 'token']]
+        [= $none [$r:word-value $words 'absent']]
+    {ok: [and [= $line 'a=1 token=t-9 tok=no'] [= $tok 't-9'] [= $none '']],
+     line: [?str "chomp -> '{$line}'; token -> '{$tok}'; absent -> '{$none}'"]}]]
+
+[; ---- 2  under ---------------------------------------------------------------------------------- ]
+
+[?def case-2 impure ()
+  [?let [= $abs [$r:under '/srv/a' '/etc/x']]
+        [= $rel [$r:under '/srv/a' '../b/./c']]
+    {ok: [and [= $abs '/etc/x'] [= $rel '/srv/b/c']],
+     line: [?str "/etc/x -> {$abs}; ../b/./c under /srv/a -> {$rel}"]}]]
+
+[; ---- 3  run ------------------------------------------------------------------------------------ ]
+
+[?def case-3 impure ($dir)
+  [?let [= $t [$r:run ('true',) {}]]
+        [= $f [$r:run ('false',) {}]]
+        [= $n [$r:run ('/nonexistent/run-lib-selftest',) {}]]
+        [= $c [$r:run ('cat',) {stdin: "fed\n"}]]
+        [= $e [$r:run ('printenv', 'RUN_LIB_SELFTEST') {env: {RUN_LIB_SELFTEST: 'overlaid'}}]]
+        [= $w [$r:run ('pwd',) {cwd: $dir}]]
+        [= $wd [$r:chomp $w@out]]
+        [= $here [$path:basename $wd]]
+    {ok: [and [= $t@exit 0] [= $f@exit 1] [= $n@exit 127] [!= $n@err '']
+              [= $c@out "fed\n"] [= $e@out "overlaid\n"] [= $here [$path:basename $dir]]],
+     line: [?str "true {$t@exit}, false {$f@exit}, unstartable {$n@exit}; cat -> '{[$r:chomp $c@out]}'; printenv -> '{[$r:chomp $e@out]}'; pwd ends {$here}"]}]]
+
+[; ---- 4  time-report ---------------------------------------------------------------------------- ]
+
+[?def case-4 impure ($dir)
+  [?let [= $p [?str "{$dir}/time.txt"]]
+        [= $w [$io:write-file $p [$concat
+                "        1.23 real         0.50 user         0.10 sys\n"
+                "            15728640  maximum resident set size\n"
+                "                   0  average shared memory size\n"]]]
+        [= $got [$r:time-report $p]]
+        [= $gone [$r:time-report [?str "{$dir}/absent.txt"]]]
+    {ok: [and [= $got.wall '1.23'] [= $got.rss '15.0'] [= $gone.wall ''] [= $gone.rss '']],
+     line: [?str "wall {$got.wall}, rss {$got.rss} MB; absent -> '{$gone.wall}' '{$gone.rss}'"]}]]
+
+[; ---- 5  per ------------------------------------------------------------------------------------ ]
+
+[?def case-5 ()
+  [?let [= $got ([$r:per '1000' '2.5'], [$r:per '10' '0'], [$r:per '10' '-1'], [$r:per 'x' '1'], [$r:per '10' ''])]
+    {ok: [= $got ('400.0', '', '', '', '')],
+     line: [?str "1000/2.5 -> {[$nth $got 1]}; /0, /-1, x/1, 10/'' -> '{[$nth $got 2]}' '{[$nth $got 3]}' '{[$nth $got 4]}' '{[$nth $got 5]}'"]}]]
+
+[; ---- 6  grab, grab-all, one-place, two-places --------------------------------------------------- ]
+
+[?def case-6 ()
+  [?let [= $text "[row name=cycle per-s=334.7 rss-mb=291.5]\n[row name=bulk per-s=71.0 rss-mb=88.2]\n"]
+        [= $one [$r:grab "per-s=([0-9.]+)" $text 1]]
+        [= $all [$r:grab-all "rss-mb=([0-9.]+)" $text 1]]
+        [= $none [$r:grab "absent=([0-9]+)" $text 1]]
+        [= $p1 [$r:one-place 3.14159e0]]
+        [= $p2 [$r:two-places 3.14159e0]]
+    {ok: [and [= $one '334.7'] [= $all ('291.5', '88.2')] [= $none ''] [= $p1 '3.1'] [= $p2 '3.14']],
+     line: [?str "per-s -> {$one}; every rss-mb -> {[$str:join $all ', ']}; absent -> '{$none}'; 3.14159 -> {$p1}, {$p2}"]}]]
+
+[; ---- 7  du-mb ---------------------------------------------------------------------------------- ]
+
+[?def case-7 impure ($dir)
+  [?let [= $tree [?str "{$dir}/tree"]]
+        [= $m [$io:make-dirs $tree]]
+        [= $w [$io:write-file [?str "{$tree}/mib.bin"] [$str:repeat 'x' 1048576]]]
+        [= $got [$r:du-mb $tree]]
+        [= $gone [$r:du-mb [?str "{$dir}/absent"]]]
+        [= $mb [$str:to-float $got]]
+    {ok: [and [?if [$present $mb] [then [>= $mb 1.0e0]] [else false]] [= $gone '']],
+     line: [?str "1 MiB tree -> {$got} MB; absent -> '{$gone}'"]}]]
+
+[; ---- 8  verdict ---------------------------------------------------------------------------------- ]
+
+[; each planted answer MAIN gives, through verdict: (code, line) ]
+[?def case-8 ()
+  [?let [= $denied [$r:verdict [?fn () [err code='cx-err:CXER0271' message='E_CAP_DENIED: subprocess capability required']]]]
+        [= $three [$r:verdict [?fn () 3]]]
+        [= $quiet ([$r:verdict [?fn () null]], [$r:verdict [?fn () 'done']], [$r:verdict [?fn () {k: 1}]])]
+        [= $want-line 'cx-err:CXER0271: E_CAP_DENIED: subprocess capability required']
+    {ok: [and [= $denied.code 1] [= $denied.line $want-line] [= $three.code 3] [= $three.line '']
+              [= [$count [?for [in $v $quiet] [where [and [= $v.code 0] [= $v.line '']]] [yield $v]]] 3]],
+     line: [?str "err -> {$denied.code} '{$denied.line}'; 3 -> {$three.code}; null, a string, a map -> {[$str:join [?for [in $v $quiet] [yield [$string $v.code]]] ' ']}"]}]]
+
+[; ---- 9  the server registry's pure parts ----------------------------------------------------- ]
+
+[?def case-9 ()
+  [?let [= $table [$concat "  400   399   399 Ss\n  500   400   500 S\n  501   500   500 S\n  600   400   600 Z\n"
+                           "  601     1   600 S\n  700   400   700 Z\n  800   400   399 R\n  900   123   900 S\n\n"]]
+        [= $rows [$r:ps-rows $table]]
+        [= $groups [$r:server-groups $rows '400']]
+        [= $live [$r:live-groups $rows $groups]]
+    {ok: [and [= [$count $rows] 8] [= [$first $rows].stat 'Ss'] [= $groups ('500', '600', '700')] [= $live ('500', '600')]],
+     line: [?str "{[$count $rows]} rows; servers of 400 -> {[$str:join $groups ' ']}; running -> {[$str:join $live ' ']}"]}]]
+
+[; ---- 10  chosen --------------------------------------------------------------------------------- ]
+
+[?def case-10 ()
+  [?let [= $sel 'python-csv-row  pg-w1']
+        [= $got ([$r:chosen '' 'csv-w1'], [$r:chosen '  ' 'csv-w1'], [$r:chosen $sel 'python-csv-row'],
+                 [$r:chosen $sel 'pg-w1'], [$r:chosen $sel 'python-csv'], [$r:chosen $sel 'csv-w1'])]
+    {ok: [= $got (true, true, true, true, false, false)],
+     line: [?str "'' csv-w1, blanks csv-w1, then '{$sel}' on python-csv-row pg-w1 python-csv csv-w1 -> {[$str:join [?for [in $b $got] [yield [$string $b]]] ' ']}"]}]]
+
+[?let [= $dir [$r:temp-dir 'run-lib-selftest']]
+      [= $r1 [$case-1]]
+      [= $c1 [$case '1 chomp, word-value' $r1.ok $r1.line]]
+      [= $r2 [$case-2]]
+      [= $c2 [$case '2 under' $r2.ok $r2.line]]
+      [= $r3 [$case-3 $dir]]
+      [= $c3 [$case '3 run' $r3.ok $r3.line]]
+      [= $r4 [$case-4 $dir]]
+      [= $c4 [$case '4 time-report' $r4.ok $r4.line]]
+      [= $r5 [$case-5]]
+      [= $c5 [$case '5 per' $r5.ok $r5.line]]
+      [= $r6 [$case-6]]
+      [= $c6 [$case '6 grab, grab-all, places' $r6.ok $r6.line]]
+      [= $r7 [$case-7 $dir]]
+      [= $c7 [$case '7 du-mb' $r7.ok $r7.line]]
+      [= $r8 [$case-8]]
+      [= $c8 [$case '8 verdict' $r8.ok $r8.line]]
+      [= $r9 [$case-9]]
+      [= $c9 [$case '9 server registry' $r9.ok $r9.line]]
+      [= $r10 [$case-10]]
+      [= $c10 [$case '10 chosen' $r10.ok $r10.line]]
+      [= $rm [$io:remove-tree $dir]]
+      [= $all ($c1, $c2, $c3, $c4, $c5, $c6, $c7, $c8, $c9, $c10)]
+      [= $failed [$count [?for [in $c $all] [where [not $c]] [yield $c]]]]
+      [= $s [$r:say [?if [= $failed 0] [then 'run-lib-selftest OK'] [else [?str "run-lib-selftest FAILED: {$failed} of {[$count $all]} case(s)"]]]]]
+  [$env:exit [?if [> $failed 0] [then 1] [else 0]]]]

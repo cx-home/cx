@@ -50,34 +50,42 @@ struct XapScaffoldSkeleton {
 	slots   []string // `name (kind)`, first-use order
 }
 
-const xap_scaffold_pattern_docs = [
-	$embed_file('../../../../deps/cx-platform-flow/data/patterns/poll-transform-sink.cxd').to_string(),
-	$embed_file('../../../../deps/cx-platform-flow/data/patterns/approval-with-pivot.cxd').to_string(),
-	$embed_file('../../../../deps/cx-platform-flow/data/patterns/async-bulk-export.cxd').to_string(),
-	$embed_file('../../../../deps/cx-platform-flow/data/patterns/inbound-webhook.cxd').to_string(),
-	$embed_file('../../../../deps/cx-platform-flow/data/patterns/fan-out-over-a-bus.cxd').to_string(),
-	$embed_file('../../../../deps/cx-platform-flow/data/patterns/incremental-sync.cxd').to_string(),
-	$embed_file('../../../../deps/cx-platform-flow/data/patterns/agent-surface.cxd').to_string(),
-]
+// xap_scaffold_pattern_docs() reads its embedded files at the call: a const would be read in
+// _vinit, which every executable runs, and keep them in OUT (cx-private#2008)
+fn xap_scaffold_pattern_docs() []string {
+	return [
+		$embed_file('../../../../deps/cx-platform-flow/data/patterns/poll-transform-sink.cxd').to_string(),
+		$embed_file('../../../../deps/cx-platform-flow/data/patterns/approval-with-pivot.cxd').to_string(),
+		$embed_file('../../../../deps/cx-platform-flow/data/patterns/async-bulk-export.cxd').to_string(),
+		$embed_file('../../../../deps/cx-platform-flow/data/patterns/inbound-webhook.cxd').to_string(),
+		$embed_file('../../../../deps/cx-platform-flow/data/patterns/fan-out-over-a-bus.cxd').to_string(),
+		$embed_file('../../../../deps/cx-platform-flow/data/patterns/incremental-sync.cxd').to_string(),
+		$embed_file('../../../../deps/cx-platform-flow/data/patterns/agent-surface.cxd').to_string(),
+	]
+}
 
-const xap_scaffold_skeleton_docs = [
-	[
-		$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-act.cxd').to_string(),
-		$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-act.answers.cxd').to_string(),
-	],
-	[
-		$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-approve.cxd').to_string(),
-		$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-approve.answers.cxd').to_string(),
-	],
-	[
-		$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-check.cxd').to_string(),
-		$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-check.answers.cxd').to_string(),
-	],
-	[
-		$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-schedule-act.cxd').to_string(),
-		$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-schedule-act.answers.cxd').to_string(),
-	],
-]
+// xap_scaffold_skeleton_docs() reads its embedded files at the call: a const would be read in
+// _vinit, which every executable runs, and keep them in OUT (cx-private#2008)
+fn xap_scaffold_skeleton_docs() [][]string {
+	return [
+		[
+			$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-act.cxd').to_string(),
+			$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-act.answers.cxd').to_string(),
+		],
+		[
+			$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-approve.cxd').to_string(),
+			$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-approve.answers.cxd').to_string(),
+		],
+		[
+			$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-check.cxd').to_string(),
+			$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-change-check.answers.cxd').to_string(),
+		],
+		[
+			$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-schedule-act.cxd').to_string(),
+			$embed_file('../../../../deps/cx-platform-flow/data/skeletons/on-schedule-act.answers.cxd').to_string(),
+		],
+	]
+}
 
 // The embedded documents are part of the binary, so one that does not read as
 // its shape is a build defect, not a user error: it panics naming the
@@ -109,7 +117,7 @@ fn xap_scaffold_payload(e cx.Element) string {
 
 fn xap_scaffold_patterns() []XapScaffoldPattern {
 	mut out := []XapScaffoldPattern{}
-	for src in xap_scaffold_pattern_docs {
+	for src in xap_scaffold_pattern_docs() {
 		p := xap_scaffold_root(src, 'pattern')
 		mut need, mut modules, mut seams, mut graded := '', '', '', ''
 		mut todos := []string{}
@@ -164,7 +172,7 @@ fn xap_scaffold_slots(text string, mut seen []string, mut out []string) {
 
 fn xap_scaffold_skeletons() []XapScaffoldSkeleton {
 	mut out := []XapScaffoldSkeleton{}
-	for pair in xap_scaffold_skeleton_docs {
+	for pair in xap_scaffold_skeleton_docs() {
 		s := xap_scaffold_root(pair[0], 'skeleton')
 		mut seen := []string{}
 		mut slots := []string{}

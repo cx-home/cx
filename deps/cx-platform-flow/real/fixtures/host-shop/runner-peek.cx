@@ -1,0 +1,8 @@
+[runner name="shop-host"
+  [journal url="file://@DIR@/j-serve-peek"]
+  [docs url="file://@DIR@/flows-peek"]
+  [env 'env-peek.cx']
+  [store url="file://@DIR@/serve-peek-store"]
+  [ingress bind="127.0.0.1:@SPORT@"]
+  [on kind=webhook path="/peek" start="@ADDR@" as=@BINDER@]
+  [courier every=150ms]]

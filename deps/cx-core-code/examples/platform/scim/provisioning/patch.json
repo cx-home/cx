@@ -1,0 +1,8 @@
+{
+  "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+  "Operations": [
+    { "op": "Replace", "path": "name.familyName", "value": "Jensen-Smith" },
+    { "op": "add", "path": "emails", "value": [ { "value": "bjensen@work.example.com", "type": "work", "primary": true } ] },
+    { "op": "replace", "path": "password", "value": "s3cret-from-the-directory" }
+  ]
+}

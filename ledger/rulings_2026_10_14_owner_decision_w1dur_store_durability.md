@@ -4,7 +4,7 @@
 
 ## WDUR-1 — (relayed as W1-DUR) the cx store is power-loss durable by default on every OS; durability is a per-commit level (full default; barrier and none named opt-ins); the W1 bar is native RocksDB sync=true
 
-> RULING owner 2026-10-14T23:33:14Z (via integrator, W1-DUR = (b) + refinements; plat's DECISION-ASK 23:28:36Z, #784 W1 macOS durability): the cx store is power-loss durable BY DEFAULT on every OS — macOS commits use F_FULLFSYNC (Linux fdatasync/fsync + the dir fsync as today); group commit amortizes one flush per batch. Durability is a per-commit level like RocksDB WriteOptions.sync: full (DEFAULT), barrier (F_BARRIERFSYNC: ordered, crash-consistent, may lose the last commits on power loss) and none as NAMED opt-ins, never the default. The W1 bar = native RocksDB 11.8.1 sync=true (F_FULLFSYNC); the W=1 row is flush-bound for every store, so its bar reads equal-to-native-RocksDB; a plain-fsync DIAGNOSTIC row (RocksDB interposed F_FULLFSYNC->fsync vs cx none/barrier as fits) stays to track the per-append CPU gap (11-38x today). First row after the ruling: the measured F_FULLFSYNC vs fsync latency on dev2's SSD. Ledger id W1-DUR (plat's next ledger page). v0.18; nothing deferred.
+> RULING owner 2026-10-14T23:33:14Z (via integrator, W1-DUR = (b) + refinements; plat's DECISION-ASK 23:28:36Z, #784 W1 macOS durability): the cx store is power-loss durable BY DEFAULT on every OS — macOS commits use F_FULLFSYNC (Linux fdatasync/fsync + the dir fsync as today); group commit amortizes one flush per batch. Durability is a per-commit level like RocksDB WriteOptions.sync: full (DEFAULT), barrier (F_BARRIERFSYNC: ordered, crash-consistent, may lose the last commits on power loss) and none as NAMED opt-ins, never the default. The W1 bar = native RocksDB 11.8.1 sync=true (F_FULLFSYNC); the W=1 row is flush-bound for every store, so its bar reads equal-to-native-RocksDB; a plain-fsync DIAGNOSTIC row (RocksDB interposed F_FULLFSYNC->fsync vs cx none/barrier as fits) stays to track the per-append CPU gap (11-38x today). First row after the ruling: the measured F_FULLFSYNC vs fsync latency on box-2's SSD. Ledger id W1-DUR (plat's next ledger page). v0.18; nothing deferred.
 
 What it binds (cx-platform-store, store.md §10.1 "Commit durability"):
 - **The default is full.** On macOS a commit's flush is `F_FULLFSYNC`, and on Linux it is `fsync` plus the directory fsync as before. Acknowledged commits survive power loss.
@@ -13,7 +13,7 @@ What it binds (cx-platform-store, store.md §10.1 "Commit durability"):
   - A level that names nothing refuses (`CXER1100`). A misspelt level never silently weakens a commit.
 - **Group commit** flushes once per batch, at the strongest level its commits asked for.
 - **The W1 bar** (#784 design §7) is native RocksDB 11.8.1 `sync=true`.
-  - The W=1 row is flush-bound for every store, so it reads equal to native RocksDB (about 4.2 ms per `F_FULLFSYNC` on dev2's SSD).
+  - The W=1 row is flush-bound for every store, so it reads equal to native RocksDB (about 4.2 ms per `F_FULLFSYNC` on box-2's SSD).
   - A plain-fsync DIAGNOSTIC row stays to track the per-append CPU gap: RocksDB with `F_FULLFSYNC` interposed to `fsync`, against cx at `none`/`barrier`.
 - v0.18 work, nothing deferred.
 

@@ -1,0 +1,9 @@
+# CLEAN: an accumulator whose [?splice] is the first member of the literal grows in place
+# (1.6x to 1.9x a doubling, cx-private 2167); further members, a second splice among them,
+# are appended (1.9x to 2.0x).
+[?def lw-build pure ($i $n $acc) [?if [> $i $n] [then $acc] [else [$lw-build [+ $i 1] $n ([?splice $acc], $i)]]]]
+[?def lw-two pure ($i $n $acc)
+  [?if [> $i $n] [then $acc]
+    [else [$lw-two [+ $i 1] $n ( [?splice $acc], [?splice ($i, $i)])]]]]
+[$count [$lw-build 1 40 ()]]
+[$count [$lw-two 1 40 ()]]

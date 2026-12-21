@@ -1,0 +1,57 @@
+[; reference/connectors/graphql-catalog/graphql-catalog.feature.cxd ⊢ feature.cxs
+   — THE GRAPHQL EXAMPLE (reference/connectors/README.md §2.6; connector.md
+   §3.11; RULED: 1430-f, 1430-c, 1430-d, 728-CK-1).
+
+   A product catalog behind ONE GraphQL endpoint, read and written through
+   the kit's kind=graphql adapter. What only this example teaches is a kind
+   that registers its OWN pagination style — the Relay `connection`, whose
+   continuation is an opaque endCursor and whose stop rule is still the core's
+   one (hasNextPage=false is :absent, an empty edge list :empty, a repeated
+   endCursor :cycle, max-pages= mandatory) — and an audit detail that names
+   the OPERATION first-class, so two verbs over one endpoint are two rows an
+   operator can tell apart.
+
+   ONE gateway is ONE endpoint and ONE document (§3.11.1): catalog.graphql
+   carries the three operations, and each verb names its own with
+   operation=. A verb's effect= is declared and CHECKED against the
+   operation's kind — an observe verb over a mutation is refused — and never
+   inferred from it. The gateway declares a PATH and never an origin (I-2):
+   the endpoint is the deployment's binding, and so is the document's text,
+   which the host reads from the package and binds beside base-url=
+   (§3.11.6). The API key is a HANDLE the deployment binds (I-5). ]
+[feature name=graphql-catalog version="1"
+ [summary 'A product catalog behind one GraphQL endpoint, read as a connector.']
+
+ [nouns
+  [noun name=product
+   [field name=id type=text]
+   [field name=name type=text]
+   [field name=price type=int]]]
+
+ [verbs
+  [verb name=list-products effect=observe via=catalog operation=Products
+   [summary 'Every product in the catalog, walked page by page along its connection.']]
+  [verb name=list-colours effect=observe via=catalog operation=Colours
+   [summary 'Each product with its colour — a field the catalog never had, so the endpoint answers 200 with an error.']]
+  [verb name=add-product effect=act via=catalog operation=AddProduct
+   [summary 'Add one product to the catalog by name.']]]
+
+ [; ONE gateway, the kind's own fragment beside the core six: document= and
+    schema= name the package's two files, path= the PATH the operations are
+    posted to, [cost] the document bounds measured before every call, and
+    [paginate] the one style this kind registers. ]
+ [source
+  [gateway name=catalog kind=graphql priority=1 auth=api-key-header rung=snapshot-diff
+    document='catalog.graphql' schema='catalog.sdl' path='/graphql'
+    doc='the product catalog — one endpoint, one document, one operation per verb'
+    [cost max-depth=8 max-aliases=8 max-fields=200]
+    [paginate style=connection max-pages=50 path='/products' size=2]]]
+
+ [; WHAT EACH VERB IS FOR — one requirement per verb, traced by name. ]
+ [requirements
+  [requirement kind=functional as=operator traces=list-products
+   [want 'to read the whole catalog, walked along its connection'] [so 'the tenant works from what the catalog holds']]
+  [requirement kind=functional as=operator traces=list-colours
+   [want 'to ask the catalog for a field it does not carry'] [so 'a failure that arrives inside a 200 is seen as a failure']]
+  [requirement kind=functional as=operator traces=add-product
+   [want 'to add one product by name'] [so 'the catalog holds what the tenant sells']]]]

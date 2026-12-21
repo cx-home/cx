@@ -1,0 +1,143 @@
+# tooling/operator_kind_verdict.cx — the verdict of one kind scenario of the
+# cx store operator (cx-private#2036 row O3, slice S7 piece 6; the design note
+# issuecomment-6952659281): a writer appends throughout the scenario (node
+# loss, upgrade, scale up, scale down, certificate rotation).
+#
+#   cx --data=RUN tooling/operator_kind_verdict.cx
+#     -> [kind-verdict scenario= ok=true failed=0 acked=N lost=0 p99-ms=M chains=same nodes= version=]
+#     -> [kind-verdict scenario= ok=false … [why …]…]
+#
+# A run is one element:
+#   [kind-run scenario= bound-ms= want-nodes= want-version=
+#     [append val= ms= seq=]…        each append the writer made; seq=-1 when it failed
+#     [final read= from= vals="" err=]  the aggregate read after the scenario: vals (space-separated)
+#                                     holds the value at seq from, from+1, … in order
+#     [final read= seqs="" vals="" err=]  or: vals[i] is the value at seqs[i], in any order
+#                                     (cx-private#2095: a read is judged by seq, not by its order)
+#     [writer read= err=]             whether the writer's whole history was read (absent: not checked)
+#     [voter group= node= head= len= valid= read= err=]…  each voter's chain at the end: its head, its entry count, whether it verifies
+#     [cluster nodes= version=]]      the cluster as the CxStoreCluster's pods report it at the end
+#   read="ok" says the reader ran to its end marker; anything else (or no read=)
+#   is a read that did not finish, and err= says why (exit code, stderr's tail).
+#   An unfinished read proves nothing: the final read's values are then
+#   "unread" (lost=unread, never every acknowledged append counted lost), and
+#   a voter whose chain was not read is reported as such and is left out of the
+#   head, verify and length checks (chains=unread, never "same" from empty
+#   answers). The kind runs of cx-platform-store#86 read 0 entries everywhere
+#   because the readers died in a VM out of memory, not because the store
+#   dropped anything.
+#
+# An acknowledged append is in the final read when the final read holds its
+# value at its acknowledged seq: one lookup by position per append, so a run
+# of 800k appends is judged in seconds (a search of the whole read per append
+# took hours).
+#   a cert-rotation run's cluster also carries cert-before= / cert-want= (the
+#   CxStoreCluster's certSerial before and after the act) and certs= (each
+#   member's fingerprint as the placement journal records it, space-separated)
+#
+# ok exactly when: every read finished; no append failed; every acknowledged
+# value is in the final read at its seq (lost 0); every group's chain head is
+# the same at each of its voters,
+# every voter's chain verifies and holds at least the highest acknowledged seq;
+# the cluster has the spec's node count and version; the p99 of the
+# acknowledged appends' latency is under bound-ms; at least one append was
+# acknowledged; and, with cert-want=, the certificate moved (cert-want is not
+# cert-before) and every node serves cert-want (certs= names one per node).
+
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/map' as=map]
+
+[?def toks scope=private pure ($s)
+  [?if [= [$string $s] ""] [then ()] [else [$strings:split [$string $s] " "]]]]
+
+# the p99 of `xs` (ints): the value at rank ceil(0.99 n) of the ascending order
+[?def p99 scope=private pure ($xs)
+  [?let [= $n [$count $xs]]
+    [?if [= $n 0] [then 0]
+      [else [$nth [$sort $xs] [$floor [/ [+ [* $n 99] 99] 100]]]]]]]
+
+[?let [= $run [$first //kind-run]]
+      [= $cl [$first //kind-run/cluster]]
+      [= $fin [$first //kind-run/final]]
+      [= $appends [?for [in $a //kind-run/append] [yield $a]]]
+      [= $acked [?for [in $a $appends] [where [> $a/@seq 0]] [yield $a]]]
+      [= $failed [?for [in $a $appends] [where [< $a/@seq 1]] [yield $a]]]
+      [; the final read counts only when its reader reached its end marker ]
+      [= $finok [= [$string $fin/@read] "ok"]]
+      [= $final [?to-array [$toks $fin/@vals]]]
+      [= $nf [$count $final]]
+      [= $from [?if [= [$string $fin/@from] ""] [then 1] [else [$strings:to-int [$string $fin/@from]]]]]
+      [; with seqs= the final read holds vals[i] at seqs[i], in any order (cx-private#2095): a map by seq ]
+      [= $fseqs [?to-array [$toks $fin/@seqs]]]
+      [= $byseq [?if [and [> [$count $fseqs] 0] [= [$count $fseqs] $nf]]
+                  [then [$map:merge [?for [in $i [$range 1 $nf]] [yield [$map:entry [$nth $fseqs $i] [$nth $final $i]]]]]]
+                  [else {}]]]
+      [= $useseq [> [$count $fseqs] 0]]
+      [; an acknowledged append is lost unless the final read holds its value at its seq ]
+      [= $lost [?if $finok
+                 [then [?for [in $a $acked]
+                             [= $k [+ [- $a/@seq $from] 1]]
+                             [where [?if $useseq
+                                      [then [not [= [?else [$map:get $byseq [$string $a/@seq]] ""] [$string $a/@val]]]]
+                                      [else [?if [or [< $k 1] [> $k $nf]] [then true] [else [not [= [$nth $final $k] [$string $a/@val]]]]]]]]
+                             [yield [$string $a/@val]]]]
+                 [else ()]]]
+      [; the writer's history read whole (a run without [writer] predates the check) ]
+      [= $wrs [?for [in $w //kind-run/writer] [yield $w]]]
+      [= $wr [$first //kind-run/writer]]
+      [= $wrwhy [?if [= [$count $wrs] 0] [then ()] [else [?if [= [$string $wr/@read] "ok"] [then ()]
+                   [else ([$concat "the writer's history was not read whole: " [$string $wr/@err]],)]]]]]
+      [= $finwhy [?if $finok [then ()]
+                   [else ([$concat "the final read through pod 0 did not finish, so no loss is judged: "
+                                   [?if [= [$string $fin/@err] ""] [then "no end marker"] [else [$string $fin/@err]]]],)]]]
+      [= $p [$p99 [?for [in $a $acked] [yield $a/@ms]]]]
+      [; a voter whose chain was not read says nothing about its chain: it is reported, and the
+         head, verify and length checks run over the voters that were read ]
+      [= $allv [?for [in $v //kind-run/voter] [yield $v]]]
+      [= $voters [?for [in $v $allv] [where [= [$string $v/@read] "ok"]] [yield $v]]]
+      [= $unreadv [?for [in $v $allv] [where [not [= [$string $v/@read] "ok"]]]
+                        [yield [$concat "voter " [$string $v/@node] " of group " [$string $v/@group] ": its chain was not read: "
+                                        [?if [= [$string $v/@err] ""] [then "no end marker"] [else [$string $v/@err]]]]]]]
+      [= $groups [$distinct [?for [in $v $voters] [yield [$string $v/@group]]]]]
+      [= $split [?for [in $g $groups]
+                      [= $heads [$distinct [?for [in $v $voters] [where [= [$string $v/@group] $g]] [yield [$string $v/@head]]]]]
+                      [where [> [$count $heads] 1]]
+                      [yield $g]]]
+      [= $top [?reduce [?for [in $a $acked] [yield $a/@seq]] [using [?fn ($x $y) [?if [> $x $y] [then $x] [else $y]]]] [init 0]]]
+      [= $badv [?for [in $v $voters] [where [not [= [$string $v/@valid] "true"]]] [yield [$concat "voter " [$string $v/@node] " of group " [$string $v/@group] ": its chain does not verify"]]]]
+      [= $shortv [?for [in $v $voters] [where [< $v/@len $top]] [yield [$concat "voter " [$string $v/@node] " of group " [$string $v/@group] " holds " [$string $v/@len] " entries, the acknowledged appends reach seq " [$string $top]]]]]
+      [= $nodes $cl/@nodes]
+      [= $version [$string $cl/@version]]
+      [= $bound $run/@bound-ms]
+      [= $cwant [$string $cl/@cert-want]]
+      [= $certs [$toks $cl/@certs]]
+      [= $certwhy [?if [= $cwant ""] [then ()]
+                    [else [?concat
+                      [?if [= $cwant [$string $cl/@cert-before]] [then ("the certificate serial did not move")] [else ()]]
+                      [?if [not [= [$count $certs] $nodes]] [then ([$concat [$string [$count $certs]] " node certificate(s) for " [$string $nodes] " nodes"])] [else ()]]
+                      [?for [in $c [$distinct $certs]] [where [not [= $c $cwant]]] [yield [$concat "a node serves certificate " $c ", the spec " $cwant]]]]]]]
+      [= $why [?concat
+                [?if [> [$count $failed] 0] [then ([$concat [$string [$count $failed]] " append(s) failed: " [$strings:join [?for [in $a $failed] [yield [$string $a/@val]]] " "]])] [else ()]]
+                $finwhy
+                $wrwhy
+                [?if [> [$count $lost] 0]
+                  [then ([$concat "acknowledged but not in the final read at its seq: "
+                                  [$strings:join [?for [in $i [$range 1 [?if [> [$count $lost] 50] [then 50] [else [$count $lost]]]]] [yield [$nth $lost $i]]] " "]
+                                  [?if [> [$count $lost] 50] [then [?str " … and {[- [$count $lost] 50]} more"]] [else ""]]],)]
+                  [else ()]]
+                $unreadv
+                [?for [in $g $split]
+                      [yield [$concat "the voters of group " $g " end on different chain heads ("
+                                      [$strings:join [?for [in $v $voters] [where [= [$string $v/@group] $g]] [yield [$concat [$string $v/@node] " " [$string $v/@head]]]] "; "] ")"]]]
+                $badv
+                $shortv
+                [?if [not [= $nodes $run/@want-nodes]] [then ([$concat "the cluster has " [$string $nodes] " nodes, the spec " [$string $run/@want-nodes]])] [else ()]]
+                [?if [not [= $version [$string $run/@want-version]]] [then ([$concat "the cluster runs version " $version ", the spec " [$string $run/@want-version]])] [else ()]]
+                [?if [>= $p $bound] [then ([$concat "append p99 " [$string $p] " ms is not under " [$string $bound] " ms"])] [else ()]]
+                [?if [= [$count $acked] 0] [then ("no append was acknowledged")] [else ()]]
+                $certwhy]]
+  [kind-verdict scenario=[$string $run/@scenario] ok=[= [$count $why] 0] failed=[$count $failed]
+                acked=[$count $acked] lost=[?if $finok [then [$count $lost]] [else "unread"]] p99-ms=$p
+                chains=[?if [> [$count $split] 0] [then "differ"] [else [?if [> [$count $unreadv] 0] [then "unread"] [else "same"]]]] nodes=$nodes version=$version
+                [?splice [?if [= $cwant ""] [then ()] [else ([?if [$empty $certwhy] [then [cert-check certs="rotated"]] [else [cert-check certs="not-rotated"]]],)]]]
+                [?splice [?for [in $w $why] [yield [why text=$w]]]]]]

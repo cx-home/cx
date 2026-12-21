@@ -1,0 +1,35 @@
+[; spec/03-approved/xap/demos/oriel/data/claims-map.cx — the §6.5
+   claims-mapping document (P0-50), consumed for the studio's gating (P0-109/
+   ST-6a): edit mode is granted by a `ux:edit` claim mapped like every other
+   capability — no new mechanism.
+
+   Predicates are equality over principal attributes (here: the role the
+   editor attach established — ORIEL's v1 scope is local login, ruling 3),
+   deliberately non-Turing and fixture-testable. Outputs are GRANTS
+   (capabilities) and ACTOR ATTRIBUTES (which drive lenses and visibility
+   footprints, §6.4): the reduced editor's `lens=no-featured` attribute is
+   what the lens-acceptance walk exercises — an editor under a reduced
+   projection edits what it sees, and what the lens withheld survives
+   untouched (P0-26/P0-29). Rules only ADD (monotone); deny-by-default does
+   the rest. ]
+
+[claims-map issuer="local:oriel"
+  [rule [when [role "editor"]]
+        [grant cap="ux:edit"]]
+  [rule [when [role "editor-reduced"]]
+        [grant cap="ux:edit"]
+        [attr lens="no-featured"]]
+  [; THE CLIENT (ux.md §19.3): an adopter's customer edits the product they
+     were shipped, inside the vendor's allow document. Same claim, same
+     studio, a declared ceiling — enforced per command at the PEP. ]
+  [rule [when [role "client"]]
+        [grant cap="ux:edit"]
+        [attr tier="client"]]
+  [; THE MERCHANT (XD-2c): DESIGN AUTHORITY IS NOT PRICE AUTHORITY. Whoever may
+     move a hero must not thereby be able to change what a thing costs. That is
+     the whole point of granting capabilities per ACT rather than roles per
+     person, and this is the place where getting it wrong would be most
+     expensive. Note what is NOT here: no rule grants both `ux:edit` and
+     `catalog:edit`. A person who needs both holds two roles, deliberately. ]
+  [rule [when [role "merchant"]]
+        [grant cap="catalog:edit"]]]

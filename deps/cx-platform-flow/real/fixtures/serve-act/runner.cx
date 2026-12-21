@@ -1,0 +1,7 @@
+[runner name="act"
+  [journal url="file://@DIR@/j"]
+  [docs url="file://@DIR@/flows"]
+  [env 'env.cx']
+  [ingress bind="127.0.0.1:@PORT@"]
+  [on kind=intent intent="orders" act='shop/submit' start="@ADDR@" as=principal:did:key:z6MkAct]
+  [courier every=150ms]]

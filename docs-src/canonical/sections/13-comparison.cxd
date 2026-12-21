@@ -1,491 +1,344 @@
-[# Section 13 — Comparison to alternatives. Back-matter; appears
-   after §12 FAQ. Authored 2026-05-22.
-
-   RS-30 (owner, 2026-09-23): this section states CX's case — it does not
-   referee. It leads with a lead of why to reach for CX, names Python as
-   the standard CX is built to equal and exceed (never a target to
-   replace), and every claim it adds stands beside a [fixture] the guide
-   build replays against the running cx, so the case is checkable. The
-   per-format tables below predate RS-30 and are unchanged by it.
-   Cross-links use [[anchor]] form. File extension .cxd — data-only
-   source. #]
+[# Section 13 — Comparison. Every claim stands beside a [fixture] the guide
+   build replays; every speed number is a report card row (cx-private#2127).
+   Cross-links use [[anchor]] form. File extension .cxd — data-only source. #]
 
 [section id=comparison group='Reference' n=13 title='Comparison to alternatives'
 
   [intro
-    """Reach for CX for nearly every data-format need and for
-       most general-purpose programs. One syntax carries the document,
-       the query, the transform and the program, so the layers other
-       stacks glue together are one surface here. This section states
-       CX's case: first beside Python — the standard CX is built to meet
-       and exceed ([[cx-vs-python]]) — then against each format, covering
-       feature parity, performance, ecosystem, learning curve, schema,
-       identity / hash and round-trip lossiness, with a closing "when to
-       reach for X" for the cases where one layer is the whole
-       problem."""]
+    """CX beside what you might use instead: Python first, then each data
+       format. Each part says what the other tool does best and when to
+       pick it."""]
 
-  [child id=cx-vs-python n='13.0' title='CX and Python — the standard to meet and exceed'
+  [child id=cx-vs-python n='13.0' title='CX and Python'
     [intro
-      """Python is not what CX sets out to replace. It is the standard CX
-         measures itself against: readable on day one, batteries included,
-         as good for a ten-line script as for a system. CX is built to
-         meet that standard and to go past it where data work hurts. Each
-         claim below stands beside a conformance case this guide's `cx`
-         replayed when the page was built."""]
+      """Python is readable on day one and comes with batteries. CX keeps
+         both and changes what hurts in data work. Each difference below
+         is a case this page replayed when it was built."""]
 
     [body
-      """**Exact numbers by default.** In Python a fraction is a binary
-         float until you import `decimal`. In CX a fraction literal is an
-         exact base-10 decimal, and arithmetic keeps it one:"""]
+      """**Exact numbers.** A Python fraction is a binary float until you
+         import `decimal`. A CX fraction literal is an exact decimal, and
+         arithmetic keeps it one:"""]
     [fixture id=ap-decimal-float-mix-right]
     [body
-      """Mixing a decimal with a binary float is refused out loud, naming
-         the one bridge between them, rather than rounded in silence:"""]
+      """Mix a decimal with a binary float and CX refuses, naming the one
+         bridge between them:"""]
     [fixture id=ap-decimal-float-mix-wrong]
 
     [body
-      """**Effects are granted, never inherited.** A Python script can
-         read every file its process can. A CX program reads nothing until
-         you grant it, and the refusal is an ordinary value that names the
-         flag which would allow it:"""]
+      """**Granted effects.** A Python script reads every file its process
+         can. A CX program reads nothing until you grant it. The refusal
+         is a value that names the flag:"""]
     [fixture id=io-001-read-file-cap-denied]
 
     [body
-      """**Regular expressions that do not backtrack.** Python's `re` is a
-         backtracking engine. CX's `re` is RE2: a construct that would
-         need backtracking, such as a backreference, is refused when the
-         pattern compiles:"""]
+      """**No backtracking.** Python's `re` backtracks. CX's `re` is RE2: a
+         backreference is refused when the pattern compiles:"""]
     [fixture id=re-003-compile-backreference-unsupported]
 
     [body
       """**Errors are values.** An error flows out of anything built from
-         it, so a failure is a value you can inspect where it surfaces,
-         not an exception unwinding past you:"""]
+         it. No exception unwinds past you:"""]
     [fixture id=program-construction-err-004-captured-err-propagates]
 
     [body
-      """**Updates never mutate.** `[?modify]` answers a new document; the
-         one it started from is unchanged:"""]
+      """**Updates never mutate.** `[?modify]` answers a new document. The
+         original is unchanged:"""]
     [fixture id=program-modify-003-original-unchanged]
 
     [body
-      """**One value model for every format.** JSON parses into the same
-         values the language computes with, and a map is a map whatever
-         order its entries were written in:"""]
+      """**One value model.** JSON parses into the values the language
+         computes with. A map is a map, whatever order its entries were
+         written in:"""]
     [fixture id=json-007-parse-object-map]
     [fixture id=program-map-115-equality-order-independent]
 
     [body
       """**Identity is built in.** A value's SHA-256 is taken over its
-         canonical bytes, so the same value written two ways hashes
-         alike:"""]
-    [fixture id=cx-025-hash-value-and-source-agree]]
+         canonical bytes. The same value written two ways hashes alike:"""]
+    [fixture id=cx-025-hash-value-and-source-agree]
+
+    [body
+      """**Speed.** The same program, built native, against CPython 3.12
+         on one box in one run: spectral-norm in 0.840 s against 103.570 s,
+         n-body in 2.020 s against 98.090 s, a 100 MB CSV aggregate in
+         0.260 s against 2.010 s
+         ([the headline rows](report-card.html#native-vs-python)). Peak
+         memory in the same runs: 5.06 MB against 15.73 MB, 4.64 MB against
+         14.55 MB, 8.72 MB against 15.34 MB
+         ([same rows](report-card.html#native-vs-python))."""]
+    [body
+      """Interpreted cx is ahead too: it serves a TLS keep-alive burst at
+         139,441 requests a second, and Python on four processes serves
+         119,670 ([the interpreted rows](report-card.html#language-interpreted)).
+         See [[interpreted-native]]."""]]
 
   [child id=when-to-use n=13.1 title='When to reach for CX'
     [intro
-      """CX is the default for data, config and interchange. The
-         specialists further down this list are the cases where one layer
-         is the whole problem. Top to bottom, first match wins:"""]
+      """CX is the default for data, config and interchange. Top to
+         bottom, first match wins:"""]
 
     [list
-      [item """**You need one syntax for data and code** (config that
-              is also a program, templates that are also data, a
-              schema that is also a value). CX is the only format
-              in this comparison that is homoiconic; pick CX."""]
-      [item """**You need content-addressable identity** across
-              languages and platforms (cache keys, dedup, signed
-              documents, distributed ledgers). The CX SHA-256 of
-              canonical bytes is the most boring possible
-              implementation; pick CX."""]
-      [item """**You round-trip between JSON / YAML / TOML / XML /
-              Markdown** and lose information each time. CX is the
-              superset that preserves all of them losslessly; pick
+      [item """**One syntax for data and code**: config that is a program,
+              a schema that is a value. Pick CX."""]
+      [item """**One identity across languages and platforms**: cache
+              keys, dedup, signed documents. The SHA-256 of canonical
+              bytes. Pick CX."""]
+      [item """**You convert between JSON, YAML, TOML, XML and CSV** and
+              lose something each time. CX reads them all into one value
+              model, and XML, JSON and YAML round-trip lossless. Pick
               CX."""]
-      [item """**Your workload is bulk analytical scan on tabular
-              data** at terabyte scale, exchanged with the broader
-              ecosystem (DuckDB / Spark / pandas). Use **Parquet**
-              for storage, **Arrow** for in-memory, optionally
-              with CX as the metadata / config layer."""]
-      [item """**Your workload is wire-format throughput between
-              microservices** with a fixed schema, and you control
-              both ends. Use **Protocol Buffers** or **MessagePack**
-              — they will be smaller and faster on the wire than
-              any text format."""]
-      [item """**You need a single-file human-edited config** with
-              no programmability and no cross-system identity
-              requirements. **TOML** (Cargo, pyproject) or **YAML**
-              (Kubernetes, CI) are everywhere; the ecosystem
-              advantage is real."""]
-      [item """**You need a typed, programmable config language**
-              with a strong type system. **Dhall** or **Pkl** are
-              good fits if the type-system rigor matters more than
-              the homoiconic data-and-code unification."""]
-      [item """**Otherwise** (general data / config / interchange
-              with mixed workloads, mid-size documents, multiple
-              consumers in different languages): CX is the
-              all-purpose default."""]]]
+      [item """**Terabyte tables shared with DuckDB, Spark or pandas.**
+              Store **Parquet**, compute on **Arrow**, and keep CX for
+              the metadata and config."""]
+      [item """**A fixed-schema wire between services you own.**
+              **Protocol Buffers** or **MessagePack** are smaller on the
+              wire than any text format."""]
+      [item """**A config file a tool already reads.** **TOML** for
+              Cargo and pyproject, **YAML** for Kubernetes and CI."""]
+      [item """**A config language with a strong static type system.**
+              **Dhall** or **Pkl**."""]
+      [item """**Otherwise**: mixed work, mid-size documents, consumers
+              in several languages. CX."""]]]
 
   [child id=cx-vs-json n=13.2 title='CX vs JSON'
     [intro
-      """JSON is the universal interchange baseline. CX is a
-         superset projection — anything that round-trips through
-         JSON also round-trips through CX. The interesting
-         comparisons are where CX has features JSON does not, and
-         where JSON has ecosystem JSON does not."""]
+      """JSON is the universal baseline. Anything that round-trips
+         through JSON round-trips through CX."""]
 
     [table
       [tr [th 'dimension'] [th 'json'] [th 'cx']]
       [tr [td 'Schema'] [td 'JSON Schema (separate spec)'] [td '.cxs — same syntax as data (see [[schema]])']]
-      [tr [td 'Identity / hash'] [td 'No canonical form; hash drifts on key reorder'] [td 'SHA-256 of canonical bytes; stable across platforms (see [[hash]])']]
-      [tr [td 'Comments'] [td 'None (in the standard); JSON5 / JSONC are extensions'] [td '[; … ] blocks + # line comments, preserved by cx fmt, stripped by cx canonical']]
-      [tr [td 'Trailing commas'] [td 'Forbidden'] [td 'Not applicable — bracket form, no commas in attribute list']]
-      [tr [td 'Number precision'] [td 'Underspecified; JS doubles by default'] [td 'Sized type annotations (::i64, ::u32, ::f32) (see [[sized-types]])']]
-      [tr [td 'Multi-line strings'] [td 'Escaped only'] [td 'Triple-quoted, whitespace-preserving (see [[strings]])']]
-      [tr [td 'Date / datetime'] [td 'String only'] [td 'First-class :date / :datetime scalar (see [[dates]])']]
-      [tr [td 'Bytes'] [td 'Base64 in a string'] [td 'First-class :bytes scalar (see [[bytes]])']]
-      [tr [td 'Tooling ecosystem'] [td 'Vast — every language, every editor, every CDN'] [td 'Tier-1 bindings V/Python/Go/Rust; LSP + tree-sitter + VS Code; growing']]
-      [tr [td 'Wire size'] [td 'Baseline'] [td 'Comparable text form; data-bin / CXCol smaller']]
-      [tr [td 'Parse speed'] [td 'Highly optimized parsers everywhere'] [td 'Fast reference parser; the release gate holds streaming to a >=200 MB/s floor (not yet passing)']]
-      [tr [td 'Learning curve'] [td 'Trivial'] [td 'Bracket-and-sigil form; ~one hour for the data subset']]]
+      [tr [td 'Identity / hash'] [td 'No canonical form; hash drifts on key reorder'] [td 'SHA-256 of canonical bytes, the same on every platform (see [[hash]])']]
+      [tr [td 'Comments'] [td 'None in the standard'] [td '[; … ] blocks and # lines, kept by cx fmt, stripped by cx canonical']]
+      [tr [td 'Number precision'] [td 'Underspecified; doubles in practice'] [td 'Exact decimals and sized types (::i64, ::u32, ::f32) (see [[sized-types]])']]
+      [tr [td 'Multi-line strings'] [td 'Escaped only'] [td 'Triple-quoted (see [[strings]])']]
+      [tr [td 'Date / datetime'] [td 'String only'] [td ':date / :datetime scalars (see [[dates]])']]
+      [tr [td 'Bytes'] [td 'Base64 in a string'] [td ':bytes scalar (see [[bytes]])']]
+      [tr [td 'Tooling'] [td 'Every language, every editor'] [td 'Four bindings; LSP, tree-sitter, VS Code']]
+      [tr [td 'Wire size'] [td 'Baseline'] [td 'Text about the same; data-bin and CXCol smaller']]
+      [tr [td 'Learning curve'] [td 'Trivial'] [td 'About an hour for the data subset']]]
 
     [body
-      """**When to pick JSON instead of CX.** Your consumers are
-         browser JavaScript, a CDN-served config endpoint, or any
-         interface where you cannot install a CX parser. JSON
-         remains the right wire-format choice for ubiquity
-         alone."""]
+      """**Parse speed.** Interpreted cx parses a 1 MB JSON document at
+         304.89 MB/s against 230.68 MB/s for Python's `json`, and writes it
+         at 546.97 MB/s against 251.44 MB/s
+         ([the interpreted rows](report-card.html#language-interpreted))."""]
 
     [body
-      """**When to pick CX instead of JSON.** You want identity,
-         schema, comments, mixed content, dates, or bytes without
-         layering JSON Schema + JSON5 + base64 + custom date
-         string conventions on top of JSON. CX gives you the
-         whole stack in one syntax."""]]
+      """**Pick JSON** when the consumer is a browser or any interface
+         where you cannot install a parser."""]
+
+    [body
+      """**Pick CX** when you want identity, schema, comments, mixed
+         content, dates or bytes without stacking JSON Schema, JSON5 and
+         base64 on top."""]]
 
   [child id=cx-vs-yaml n=13.3 title='CX vs YAML'
     [intro
-      """YAML optimises for human readability of multi-line
-         strings and config-as-code. The cost is the famously
-         large surface area (indentation sensitivity, tag system,
-         anchor / alias / merge keys, the Norway problem)."""]
+      """YAML reads well as config. It pays for that with indentation
+         rules, a large tag system and the Norway problem."""]
 
     [table
       [tr [th 'dimension'] [th 'yaml'] [th 'cx']]
-      [tr [td 'Indentation'] [td 'Semantic (whitespace-sensitive)'] [td 'Insignificant — bracket-structured']]
-      [tr [td 'Anchors and aliases'] [td '&anchor / *alias / << merge keys'] [td '&anchor / *merge sigils — same idea, no separate merge keyword (see [[anchor]] / [[merge]])']]
-      [tr [td 'Multiline strings'] [td '| (literal) and > (folded)'] [td 'Triple-quoted (always literal)']]
-      [tr [td 'Norway problem'] [td 'no parses as false in YAML 1.1'] [td 'Only true/false are bools; no /yes is a string']]
+      [tr [td 'Indentation'] [td 'Semantic'] [td 'Insignificant — brackets carry the structure']]
+      [tr [td 'Anchors and aliases'] [td '&anchor / *alias / << merge keys'] [td '&anchor / *merge (see [[anchor]] / [[merge]])']]
+      [tr [td 'Multiline strings'] [td '| (literal) and > (folded)'] [td 'Triple-quoted, always literal']]
+      [tr [td 'Norway problem'] [td 'no parses as false in YAML 1.1'] [td 'Only true and false are bools; no is a string']]
       [tr [td 'Schema'] [td 'JSON Schema (separate)'] [td '.cxs (same syntax)']]
       [tr [td 'Identity / hash'] [td 'No canonical form'] [td 'SHA-256 of canonical bytes (see [[hash]])']]
-      [tr [td 'Comments'] [td '# line comments only'] [td '[; … ] blocks (span lines) + # line comments, preserved by cx fmt']]
-      [tr [td 'Tooling'] [td 'Kubernetes, GitLab CI, Ansible'] [td 'Growing — LSP + tree-sitter + VS Code; analytical pipelines']]
+      [tr [td 'Comments'] [td '# lines'] [td '[; … ] blocks and # lines, kept by cx fmt']]
+      [tr [td 'Tooling'] [td 'Kubernetes, GitLab CI, Ansible'] [td 'LSP, tree-sitter, VS Code']]
       [tr [td 'Round-trip'] [td 'Lossy in many YAML 1.1 → 1.2 cases'] [td 'Lossless by spec (see [[roundtrip]])']]]
 
     [body
-      """**When to pick YAML.** Your config consumers are
-         Kubernetes manifests, Ansible playbooks, GitHub Actions
-         workflows, or any tool whose schema is in YAML. The
-         ecosystem advantage is decisive."""]
+      """**Pick YAML** when the tool that reads the file wants YAML:
+         Kubernetes, Ansible, GitHub Actions."""]
 
     [body
-      """**When to pick CX.** Anywhere you would have wanted YAML
-         minus the indentation footguns, the Norway problem, and
-         the lossy round-trip. The triple-quoted multiline string
-         is as readable as YAML literal blocks without the
-         indentation rules."""]]
+      """**Pick CX** everywhere else you would have written YAML."""]]
 
   [child id=cx-vs-toml n=13.4 title='CX vs TOML'
     [intro
-      """TOML's pitch is "obviously correct config for
-         configuration files." It excels at flat key-value
-         configs (Cargo.toml, pyproject.toml) and struggles with
-         deep nesting."""]
+      """TOML is right for flat key-value config such as Cargo.toml. It
+         strains past two levels of nesting."""]
 
     [table
       [tr [th 'dimension'] [th 'toml'] [th 'cx']]
-      [tr [td 'Nesting'] [td 'Dotted keys / [[arrays of tables]] — awkward past 2-3 levels'] [td 'Native — every element nests']]
+      [tr [td 'Nesting'] [td 'Dotted keys and [[arrays of tables]]'] [td 'Every element nests']]
       [tr [td 'Schema'] [td 'No standard schema language'] [td '.cxs (see [[schema]])']]
       [tr [td 'Identity / hash'] [td 'No canonical form'] [td 'SHA-256 of canonical bytes']]
-      [tr [td 'Tooling'] [td 'Cargo, pip, Poetry — narrow but deep'] [td 'LSP + tree-sitter; broader workloads than configs alone']]
-      [tr [td 'Round-trip'] [td 'Lossy — comment placement and key order'] [td 'Lossless']]
-      [tr [td 'Mixed content'] [td 'Not supported'] [td 'Native (prose form, see [[prose]])']]
-      [tr [td 'Date / datetime'] [td 'Native datetime'] [td 'Native ::date / ::datetime (plus duration and instant kinds)']]]
+      [tr [td 'Tooling'] [td 'Cargo, pip, Poetry'] [td 'LSP, tree-sitter, VS Code']]
+      [tr [td 'Mixed content'] [td 'Not supported'] [td 'Native (see [[prose]])']]
+      [tr [td 'Date / datetime'] [td 'Native datetime'] [td '::date / ::datetime, plus duration and instant']]]
 
     [body
-      """**When to pick TOML.** Your config is flat — language
-         toolchain manifests, Cargo dependencies, app
-         configuration with two levels of nesting. TOML reads
-         beautifully at that scale."""]
+      """**Pick TOML** for a flat manifest a toolchain already reads."""]
 
     [body
-      """**When to pick CX.** Your config is genuinely
-         hierarchical, you need cross-config identity, or the
-         same documents will also be processed as data (e.g.
-         shipped as configuration *and* hashed for a release
-         manifest). CX scales up where TOML hits its ceiling."""]]
+      """**Pick CX** when the config nests, needs an identity, or is also
+         processed as data."""]]
 
   [child id=cx-vs-xml n=13.5 title='CX vs XML'
     [intro
-      """XML is CX's closest structural cousin — both are
-         tree-shaped, both support attributes and mixed content,
-         both have namespaces. The differences are syntactic
-         density and the surrounding ecosystem (XSLT, XPath,
-         XSD)."""]
+      """XML is CX's closest cousin: a tree with attributes, mixed
+         content and namespaces. CX is denser and its transform language
+         is itself."""]
 
     [table
       [tr [th 'dimension'] [th 'xml'] [th 'cx']]
-      [tr [td 'Syntax verbosity'] [td 'Open + close tag pair'] [td 'Single bracket pair']]
-      [tr [td 'Attribute syntax'] [td 'name="value" inside open tag'] [td 'name=value inside bracket (see [[attributes]])']]
+      [tr [td 'Syntax'] [td 'Open and close tag'] [td 'One bracket pair']]
+      [tr [td 'Attributes'] [td 'name="value" in the open tag'] [td 'name=value in the bracket (see [[attributes]])']]
       [tr [td 'Mixed content'] [td 'Native'] [td 'Native (see [[prose]])']]
-      [tr [td 'Namespaces'] [td 'xmlns:prefix=URI'] [td 'xmlns:prefix=URI (XML-aligned, see [[namespaces]])']]
-      [tr [td 'Selector'] [td 'XPath 3.1'] [td 'CXPath — XPath 3.1 aligned (see [[cxpath]])']]
-      [tr [td 'Schema'] [td 'XSD (large, complex) or RELAX NG'] [td '.cxs (CX syntax, small)']]
-      [tr [td 'Identity / hash'] [td 'C14N (XML Canonicalization)'] [td 'cx canonical + SHA-256']]
-      [tr [td 'Templating'] [td 'XSLT (separate language)'] [td '[?for] / [?modify] — same language as data']]
-      [tr [td 'Tooling'] [td 'Vast in enterprise / publishing; less in modern web'] [td 'Growing; same ecosystem reach is the long-term goal']]
-      [tr [td 'Learning curve'] [td 'Familiar to a generation of developers'] [td 'Lower if XML is new; comparable if XML is known']]]
+      [tr [td 'Namespaces'] [td 'xmlns:prefix=URI'] [td 'xmlns:prefix=URI (see [[namespaces]])']]
+      [tr [td 'Selector'] [td 'XPath 3.1'] [td 'CXPath, aligned with XPath 3.1 (see [[cxpath]])']]
+      [tr [td 'Schema'] [td 'XSD or RELAX NG'] [td '.cxs (CX syntax)']]
+      [tr [td 'Identity / hash'] [td 'C14N'] [td 'cx canonical + SHA-256']]
+      [tr [td 'Templating'] [td 'XSLT (a separate language)'] [td '[?for] / [?modify] — the same language as the data']]
+      [tr [td 'Tooling'] [td 'Deep in enterprise and publishing'] [td 'LSP, tree-sitter, VS Code']]]
 
     [body
-      """**When to pick XML.** You are working in publishing /
-         document workflows (DITA, DocBook, SVG), or your
-         consumers are XML-native (SOAP, XHTML, RDF/XML). The
-         tooling depth is unmatched in those niches."""]
+      """**Pick XML** for publishing workflows (DITA, DocBook, SVG) and
+         XML-native consumers (SOAP, XHTML, RDF/XML)."""]
 
     [body
-      """**When to pick CX.** You want the XML data model
-         (attributes, mixed content, namespaces, XPath) without
-         the syntactic verbosity, without XSD, and with code-as-
-         data unification. CX is what XML would look like if
-         designed today."""]]
+      """**Pick CX** for the XML data model without closing tags, without
+         XSD, and with code as data. XML converts to CX and back
+         lossless."""]]
 
   [child id=cx-vs-protobuf n=13.6 title='CX vs Protocol Buffers'
     [intro
-      """Protobuf is the schema-first binary wire format for
-         service-to-service traffic. It is the right tool when
-         you control both ends, the schema rarely changes, and
-         every byte on the wire matters."""]
+      """Protobuf is a schema-first binary wire for services. It fits
+         when you own both ends and every byte counts."""]
 
     [table
       [tr [th 'dimension'] [th 'protobuf'] [th 'cx']]
-      [tr [td 'Wire format'] [td 'Binary — varint + length-prefix'] [td 'Text (CX), or data-bin / CXCol (binary)']]
-      [tr [td 'Schema requirement'] [td 'Required — wire is unparseable without .proto'] [td 'Optional — value is self-describing']]
-      [tr [td 'Wire size'] [td 'Typically smallest of any format here'] [td 'Comparable text size; data-bin closer to protobuf']]
-      [tr [td 'Throughput'] [td 'Very high — compiled (de)serializers'] [td 'High but text-shaped; data-bin closes the gap']]
-      [tr [td 'Schema evolution'] [td 'Tag-numbered fields — strong forward/backward compat'] [td 'Identity is schema-independent (content-addressed values never re-key); migration is always additive — new representations join, history stays replayable']]
-      [tr [td 'Tooling'] [td 'protoc + every major language'] [td 'Tier-1 V/Python/Go/Rust; growing']]
-      [tr [td 'Human readability'] [td 'None — binary opaque'] [td 'Text-first; binary is an optimization']]
-      [tr [td 'Identity / hash'] [td 'Wire bytes — stable iff schema is fixed'] [td 'Canonical bytes — stable regardless of schema']]]
+      [tr [td 'Wire format'] [td 'Binary: varint and length-prefix'] [td 'Text, or data-bin / CXCol (binary)']]
+      [tr [td 'Schema'] [td 'Required to read the wire'] [td 'Optional: a value describes itself']]
+      [tr [td 'Wire size'] [td 'Smallest here'] [td 'data-bin is close']]
+      [tr [td 'Schema evolution'] [td 'Numbered fields'] [td 'Identity does not depend on the schema; a migration adds, and history stays replayable']]
+      [tr [td 'Tooling'] [td 'protoc and every major language'] [td 'Four bindings']]
+      [tr [td 'Human readability'] [td 'None'] [td 'Text first; binary when you want it']]
+      [tr [td 'Identity / hash'] [td 'Wire bytes, stable while the schema is fixed'] [td 'Canonical bytes, stable whatever the schema']]]
 
     [body
-      """**When to pick Protobuf.** You have a controlled RPC
-         system, the schema is well-understood, and the bandwidth
-         / CPU savings are real (mobile, embedded, hot-path
-         services). Honest concession: Protobuf wins on wire
-         throughput in the steady state."""]
+      """**Pick Protobuf** for a controlled RPC system where wire size
+         and decode cost decide."""]
 
     [body
-      """**When to pick CX.** Your data is also config, also
-         logs, also human-edited at the boundary, also stored on
-         disk for later inspection. Protobuf loses to text
-         formats outside the wire-only path."""]]
+      """**Pick CX** when the data is also config, logs, or a file
+         someone opens later."""]]
 
   [child id=cx-vs-msgpack n=13.7 title='CX vs MessagePack'
     [intro
-      """MessagePack is "binary JSON" — schemaless, more compact
-         than text JSON, slightly slower than protobuf because
-         it carries kind tags."""]
+      """MessagePack is binary JSON: no schema, smaller than text."""]
 
     [table
       [tr [th 'dimension'] [th 'msgpack'] [th 'cx']]
-      [tr [td 'Wire format'] [td 'Binary, schemaless'] [td 'Text (CX) or binary (data-bin)']]
+      [tr [td 'Wire format'] [td 'Binary, schemaless'] [td 'Text, or data-bin (binary)']]
       [tr [td 'Schema'] [td 'None'] [td '.cxs (optional)']]
-      [tr [td 'Wire size'] [td 'Smaller than JSON; comparable to data-bin'] [td 'data-bin similar; CXCol smaller for tabular']]
-      [tr [td 'Type richness'] [td 'Scalars + map + array; ext-type extension'] [td 'Eleven atomic kinds, elements with attributes, mixed content, namespaces']]
-      [tr [td 'Identity / hash'] [td 'Wire bytes — stable iff serializer is deterministic'] [td 'Canonical bytes — stable by construction']]
-      [tr [td 'Tooling'] [td 'Wide language coverage'] [td 'Tier-1 V/Python/Go/Rust']]]
+      [tr [td 'Wire size'] [td 'Smaller than JSON'] [td 'data-bin similar; CXCol smaller for tables']]
+      [tr [td 'Types'] [td 'Scalars, map, array, ext types'] [td 'Eleven atomic kinds, elements with attributes, mixed content, namespaces']]
+      [tr [td 'Identity / hash'] [td 'Wire bytes, stable if the serializer is deterministic'] [td 'Canonical bytes, stable by construction']]
+      [tr [td 'Tooling'] [td 'Wide language coverage'] [td 'Four bindings']]]
 
     [body
-      """**When to pick MessagePack.** You want JSON semantics
-         on the wire without JSON wire size, and your data is
-         flat / tabular / homogeneous. MessagePack is excellent
-         at being "JSON minus the text."."""]
+      """**Pick MessagePack** for JSON's model at a smaller wire size."""]
 
     [body
-      """**When to pick CX.** Your data has shape — attributes,
-         mixed content, namespaces, hierarchical structure that
-         MessagePack would force into nested maps. data-bin
-         covers the wire-size argument without giving up the
+      """**Pick CX** when the data has shape: attributes, mixed content,
+         namespaces. data-bin gives the small wire and keeps the
          shape."""]]
 
   [child id=cx-vs-pkl n=13.8 title='CX vs Apache Pkl'
     [intro
-      """Pkl is Apple's configuration language — declarative,
-         strongly typed, programmable. The closest "config that
-         is also code" peer to CX, with a different design
-         centre."""]
+      """Pkl is Apple's typed, programmable config language: the nearest
+         peer to CX as config that is also code."""]
 
     [table
       [tr [th 'dimension'] [th 'pkl'] [th 'cx']]
-      [tr [td 'Surface'] [td 'Custom syntax — class-oriented'] [td 'Bracket form — homoiconic']]
+      [tr [td 'Surface'] [td 'Its own syntax, class-oriented'] [td 'Bracket form, homoiconic']]
       [tr [td 'Typing'] [td 'Strong, static, gradual'] [td 'Schema-validated (.cxs); type tags on scalars']]
-      [tr [td 'Computation'] [td 'Lambdas, comprehensions, methods'] [td 'Directives — [?for], [?match], [?modify], [?let]']]
-      [tr [td 'Output formats'] [td 'JSON / YAML / Plist / Properties + custom renderers'] [td 'CX / JSON / YAML / TOML / XML / Markdown / CSV / JSONL']]
-      [tr [td 'Identity / hash'] [td 'Not built-in'] [td 'SHA-256 of canonical bytes']]
-      [tr [td 'Module system'] [td 'Imports, packages, semantic versioning'] [td '[?lib] / [?def] / [?const] with cx.lock SRI integrity']]
-      [tr [td 'Tooling'] [td 'LSP, IntelliJ plugin, CLI — solid'] [td 'LSP + tree-sitter + VS Code — comparable']]
-      [tr [td 'Ecosystem'] [td 'Apple-backed; growing community'] [td 'Open-source; growing community']]]
+      [tr [td 'Computation'] [td 'Lambdas, comprehensions, methods'] [td '[?for], [?match], [?modify], [?let]']]
+      [tr [td 'Output formats'] [td 'JSON / YAML / Plist / Properties'] [td 'CX / JSON / YAML / TOML / XML / Markdown / CSV / JSONL']]
+      [tr [td 'Identity / hash'] [td 'Not built in'] [td 'SHA-256 of canonical bytes']]
+      [tr [td 'Modules'] [td 'Imports, packages, semantic versions'] [td '[?lib] / [?def] / [?const], pinned by cx.lock SRI hashes']]
+      [tr [td 'Tooling'] [td 'LSP, IntelliJ plugin, CLI'] [td 'LSP, tree-sitter, VS Code']]]
 
     [body
-      """**When to pick Pkl.** You want a strongly typed config
-         language with class-oriented composition and your
-         consumers are JSON / YAML output. Pkl's type system is
-         richer than the CX schema language."""]
+      """**Pick Pkl** for class-oriented config with a static type system
+         richer than a CX schema."""]
 
     [body
-      """**When to pick CX.** The same documents are also data
-         to be hashed, queried, transformed, or shipped as
-         payloads. Pkl is config-first; CX is data-and-code by
-         design."""]]
+      """**Pick CX** when the same documents are also data to hash,
+         query, transform or ship."""]]
 
   [child id=cx-vs-dhall n=13.9 title='CX vs Dhall'
     [intro
-      """Dhall is the typed-config purist's pick — total,
-         non-Turing-complete, with a sound type system and
-         normalised import semantics."""]
+      """Dhall is total, not Turing-complete, with a sound type system
+         and imports addressed by hash."""]
 
     [table
       [tr [th 'dimension'] [th 'dhall'] [th 'cx']]
-      [tr [td 'Type system'] [td 'Total, sound, dependent-ish (System Fω)'] [td 'Schema validation; type tags on scalars']]
-      [tr [td 'Computation'] [td 'λ-calculus — total, no recursion without bound'] [td 'Directives — [?for] / [?match] / [?modify]; bounded by resilience directives']]
-      [tr [td 'Surface'] [td 'Haskell-flavoured ML syntax'] [td 'Bracket form']]
+      [tr [td 'Type system'] [td 'Total and sound (System Fω)'] [td 'Schema validation; type tags on scalars']]
+      [tr [td 'Computation'] [td 'Total λ-calculus'] [td '[?for] / [?match] / [?modify], bounded by resilience directives']]
+      [tr [td 'Surface'] [td 'Haskell-flavoured'] [td 'Bracket form']]
       [tr [td 'Output formats'] [td 'JSON / YAML / Text'] [td 'CX / JSON / YAML / TOML / XML / Markdown / CSV / JSONL']]
-      [tr [td 'Imports'] [td 'Content-addressed by hash — same idea as CX'] [td '[?lib] modules pinned by cx.lock SRI hashes']]
-      [tr [td 'Identity / hash'] [td 'Standard form hash for imports'] [td 'Canonical bytes + SHA-256 for any value']]
-      [tr [td 'Learning curve'] [td 'Steep — ML / Haskell familiarity helps'] [td 'Moderate — bracket form is unfamiliar but small']]
-      [tr [td 'Tooling'] [td 'LSP, type-aware; narrow'] [td 'LSP + tree-sitter + VS Code']]]
+      [tr [td 'Imports'] [td 'Addressed by hash'] [td '[?lib] modules pinned by cx.lock SRI hashes']]
+      [tr [td 'Identity / hash'] [td 'Standard-form hash for imports'] [td 'Canonical bytes + SHA-256 for any value']]
+      [tr [td 'Learning curve'] [td 'Steep; ML or Haskell helps'] [td 'A small bracket form']]]
 
     [body
-      """**When to pick Dhall.** You want totality, soundness,
-         and a small surface area as design goals; you are
-         willing to pay for the steeper learning curve. Dhall is
-         the right tool for safety-critical config."""]
+      """**Pick Dhall** when totality and soundness are the
+         requirement."""]
 
     [body
-      """**When to pick CX.** You want the content-addressed
-         identity, the schema-validated config, and the
-         programmable updates of Dhall — plus the ability to
-         carry rich data (mixed content, columnar tables,
-         dates, bytes) in the same syntax. Dhall is config; CX
-         is config + data + code."""]]
+      """**Pick CX** for content-addressed, schema-validated,
+         programmable config that also carries rich data: mixed content,
+         columnar tables, dates, bytes."""]]
 
   [child id=cx-vs-parquet n=13.10 title='CX vs Parquet'
     [intro
-      """Parquet is the columnar storage standard for analytical
-         workloads — terabyte-scale scans, predicate pushdown,
-         compression. CX is not Parquet's competitor; CXCol is,
-         and Parquet is CX's export target."""]
+      """Parquet is the columnar storage standard. CX's counterpart is
+         CXCol, and Parquet is its export target."""]
 
     [table
       [tr [th 'dimension'] [th 'parquet'] [th 'cx-cxcol']]
-      [tr [td 'Layout'] [td 'Column-oriented, on-disk'] [td 'Column-oriented (CXCol), in-memory; on-disk possible']]
-      [tr [td 'Compression'] [td 'Snappy / Gzip / Zstd / LZ4 page-level'] [td 'Dictionary encoding on; compression optional']]
-      [tr [td 'Schema'] [td 'Embedded — required for read'] [td '.cxs schema or embedded type tags']]
-      [tr [td 'Ecosystem'] [td 'Spark, DuckDB, Polars, pandas, Athena, BigQuery'] [td 'Native CX pipelines; Arrow bridge for everything else']]
-      [tr [td 'Bridge'] [td '—'] [td 'CX ↔ Parquet bridge via Arrow (see [[parquet-bridge]])']]
-      [tr [td 'Identity / hash'] [td 'File hash — sensitive to write order'] [td 'Canonical bytes of the logical value']]
-      [tr [td 'Streaming'] [td 'Row-group oriented'] [td 'Native streaming evaluator (see [[streaming]])']]
-      [tr [td 'Write speed'] [td 'Pays for compression + conversion on write'] [td 'No compression overhead by default (no maintained benchmark numbers to quote)']]]
+      [tr [td 'Layout'] [td 'Columns, on disk'] [td 'Columns, in memory or on disk']]
+      [tr [td 'Compression'] [td 'Snappy / Gzip / Zstd / LZ4 per page'] [td 'Dictionary encoding on; compression optional']]
+      [tr [td 'Schema'] [td 'Embedded, required to read'] [td '.cxs or embedded type tags']]
+      [tr [td 'Ecosystem'] [td 'Spark, DuckDB, Polars, pandas, Athena, BigQuery'] [td 'CX pipelines; the Arrow bridge for the rest (see [[parquet-bridge]])']]
+      [tr [td 'Identity / hash'] [td 'File hash, sensitive to write order'] [td 'Canonical bytes of the logical value']]
+      [tr [td 'Streaming'] [td 'Row groups'] [td 'The streaming evaluator (see [[streaming]])']]]
 
     [body
-      """**When to pick Parquet.** Your data is large, tabular,
-         queried by external tools (Spark / Athena / BigQuery /
-         DuckDB), and stored on object storage. Parquet is the
-         lingua franca."""]
+      """**Pick Parquet** for large tables on object storage that
+         external engines query."""]
 
     [body
-      """**When to pick CXCol.** Your data is tabular but the
-         producers and consumers are CX-native (pipelines, in-
-         memory analytical workloads, services that ship columnar
-         payloads). When you need to interchange with the
-         broader ecosystem, export to Parquet."""]]
+      """**Pick CXCol** when producer and consumer are both CX. Export to
+         Parquet to share."""]]
 
   [child id=cx-vs-arrow n=13.11 title='CX vs Arrow'
     [intro
-      """Arrow is the in-memory columnar standard. Like
-         MessagePack, it is not a CX competitor — it is a layer
-         CX integrates with."""]
+      """Arrow is the in-memory columnar standard. CX bridges to it and
+         shares memory with it."""]
 
     [table
       [tr [th 'dimension'] [th 'arrow'] [th 'cx-cxcol']]
-      [tr [td 'Layout'] [td 'Column-oriented, in-memory'] [td 'Column-oriented, in-memory (compatible)']]
-      [tr [td 'Wire format'] [td 'Flight (gRPC streaming) / IPC'] [td 'data-bin chunked tables']]
-      [tr [td 'Interop'] [td 'pandas, Polars, DuckDB, Datafusion — zero-copy'] [td 'CX ↔ Arrow bridge (zero-copy, see [[arrow-bridge]])']]
-      [tr [td 'Schema'] [td 'Embedded'] [td '.cxs or embedded']]
-      [tr [td 'Identity / hash'] [td 'None standard'] [td 'Canonical bytes + SHA-256']]
-      [tr [td 'Use case'] [td 'Cross-process / cross-language analytics'] [td 'Same plus document semantics']]]
+      [tr [td 'Layout'] [td 'Columns, in memory'] [td 'Columns, in memory (compatible)']]
+      [tr [td 'Wire format'] [td 'Flight / IPC'] [td 'data-bin chunked tables']]
+      [tr [td 'Interop'] [td 'pandas, Polars, DuckDB, DataFusion, zero-copy'] [td 'The CX ↔ Arrow bridge, zero-copy (see [[arrow-bridge]])']]
+      [tr [td 'Identity / hash'] [td 'None standard'] [td 'Canonical bytes + SHA-256']]]
 
     [body
-      """**When to pick Arrow.** You are doing pure analytics —
-         no document semantics, no identity requirements, no
-         schema as a value. Arrow is the right cross-engine
-         in-memory layout."""]
+      """**Pick Arrow** for analytics across engines with no document
+         semantics.
 
-    [body
-      """**When to pick CXCol over Arrow.** You want Arrow's
-         column-orientation plus CX's document semantics (mixed
-         content rows, hierarchical headers, namespaced columns,
-         hash-stable identity). Use the bridge — they share
-         memory zero-copy."""]]
+         **Pick CXCol** for the same columns plus mixed-content rows,
+         namespaced columns and a stable hash."""]]
 
-  [child id=cmp-summary n=13.12 title='Summary table'
-    [intro
-      """At a glance, the headline trade-offs for each
-         alternative. **Pick CX** is the column that matters
-         most for an evaluator question."""]
-
-    [table
-      [tr [th 'format'] [th 'strength'] [th 'weakness'] [th 'pick-cx-when']]
-      [tr [td 'JSON'] [td 'Universal ecosystem'] [td 'No schema, no comments, no identity'] [td 'You need any of: schema / comments / identity / mixed content / dates / bytes']]
-      [tr [td 'YAML'] [td 'Human-readable config'] [td 'Indentation footguns, lossy round-trip, Norway problem'] [td 'You want YAML readability without the footguns']]
-      [tr [td 'TOML'] [td 'Flat config readability'] [td 'Awkward at depth, no schema'] [td 'Your config is hierarchical or grows beyond config']]
-      [tr [td 'XML'] [td 'Tree-shaped, mixed content, XPath ecosystem'] [td 'Verbose, XSD complexity, no homoiconic code-as-data'] [td 'You want the XML data model in a denser syntax with code-as-data unified']]
-      [tr [td 'Protobuf'] [td 'Wire size and throughput'] [td 'Schema-required, opaque without .proto, no document semantics'] [td 'Your data is also config / docs / hashed payloads, not just RPC wire']]
-      [tr [td 'MessagePack'] [td 'Compact binary JSON'] [td 'Flat / no document semantics'] [td 'Your data has shape (attributes / mixed content / namespaces)']]
-      [tr [td 'Pkl'] [td 'Strongly typed config language'] [td 'Config-only; no data identity, narrower output formats'] [td 'The same documents are data and code, not just config']]
-      [tr [td 'Dhall'] [td 'Total, sound, content-addressed imports'] [td 'Steep learning curve, config-only'] [td 'You want Dhall semantics plus rich data shape and broad outputs']]
-      [tr [td 'Parquet'] [td 'Analytical scan, ecosystem'] [td 'File-format only, no document semantics'] [td 'Producer and consumer are CX-native; export to Parquet for interchange']]
-      [tr [td 'Arrow'] [td 'Zero-copy in-memory columnar'] [td 'No document semantics, no identity'] [td 'You want Arrow plus CX semantics (use the bridge — they coexist)']]]
-
-    [body
-      """**CX's case, in one paragraph.** CX wins on **unification**:
-         the document, the transform, the value model and the identity
-         are one syntax — [[cx-vs-python]] shows each, replayed: the
-         update that leaves its original unchanged, JSON arriving as a
-         CX map, the hash over canonical bytes. Where one layer IS the
-         whole problem — a browser-only JSON consumer, a Kubernetes
-         manifest, a terabyte Parquet scan — reach for the specialist,
-         and read its format into CX where the rest of the system
-         lives. Everywhere else, CX is the default."""]
-
-    [note
-      """If you have a workload that does not match any row of
-         this table or §13.1's decision tree, file an issue at
-         https://github.com/cx-home/cx — the comparison is
-         maintained as a living document; new alternatives and
-         new use-case scenarios are added as the ecosystem
-         evolves."""]]
-
-  [# Migrated from docs-src/content/comparison.cx during Phase B
-     docs → guide consolidation (2026-05-24). At-a-glance feature
-     table and conversion-loss matrix that complement the
-     per-format children (§13.2-§13.11) above. #]
-
-  [child id=cmp-at-a-glance n=13.13 title='At-a-glance feature matrix'
-    [intro
-      """One-screen feature matrix across CX, JSON, YAML, TOML,
-         and XML. The per-format children (§13.2-§13.11) carry
-         the depth; this matrix is the spreadsheet view."""]
-
+  [child id=cmp-at-a-glance n=13.13 title='Feature matrix'
     [table
       [tr [th 'Feature'] [th 'CX'] [th 'JSON'] [th 'YAML'] [th 'TOML'] [th 'XML']]
       [tr [td 'Syntax weight'] [td 'brackets, no closing tags'] [td 'curly braces + brackets'] [td 'indent-significant'] [td 'tables + key=val'] [td 'open + close tags']]
@@ -504,11 +357,9 @@
 
   [child id=cmp-loss-matrix n=13.14 title='Conversion-loss matrix'
     [intro
-      """Lossless conversion means the data round-trips without
-         semantic loss; presentation details (comments,
-         whitespace, attribute order) may be normalized. The
-         table below is the honest accounting of what survives,
-         what gets normalized, and what is genuinely lossy."""]
+      """What survives a round trip through each format. Lossless here
+         means the data comes back; comments, whitespace and other
+         presentation may be normalized."""]
 
     [table
       [tr [th 'CX → format → CX'] [th 'Lossless?'] [th 'What is preserved'] [th 'What is normalised or lost']]
@@ -516,138 +367,22 @@
       [tr [td 'CX → YAML → CX'] [td 'data ✅ / presentation 📋'] [td 'Element shape, types via ' [code '!!tags'] ', multiline strings'] [td 'Comments dropped by most parsers; flow-vs-block style normalised']]
       [tr [td 'CX → TOML → CX'] [td 'data ✅ / presentation 📋'] [td 'Element shape via table headers, strong types'] [td 'Comments dropped; section ordering normalised; deep nesting flattened']]
       [tr [td 'CX → XML → CX'] [td 'data ✅ / presentation 📋'] [td 'Element shape, attributes, mixed content, namespaces, PIs'] [td 'Whitespace normalised per ' [code 'xml:space'] '; entity references resolved']]
-      [tr [td 'CX → CXCol → CX'] [td 'data ✅'] [td 'Values with full type fidelity — CXCol is the columnar binary export'] [td 'Presentation (comments, whitespace); the strict-canonical text form is cx canonical, not CXCol']]
+      [tr [td 'CX → CXCol → CX'] [td 'data ✅'] [td 'Values with full type fidelity'] [td 'Presentation (comments, whitespace)']]
       [tr [td 'CX → CSV → CX'] [td 'data partial'] [td [code ':table'] ' block columns and rows'] [td 'Non-table data not encodable; cell subtyping collapses']]]
 
     [note
-      [b 'Presentation-layer differences'] ' — comments (only XML '
-      'and CX preserve them; JSON has none; YAML and TOML lose '
-      'them through most parsers), whitespace (normalised to the '
-      'target conventions), attribute order (emission may pick a '
-      'canonical order), anchor names (canonical form renumbers '
-      'them). These all show up as identical hashes via '
-      [code 'cx hash'] ' because the hash operates on strict-canonical '
-      'bytes, where presentation is stripped.']]
-
-  [child id=cmp-performance n='13.14a' title='Where CX is fast — measured'
-    [intro
-      """CX's performance culture is **gates, not brags**: every number
-         below names its runner, was measured on the reference dev
-         machine (Apple Silicon, `-prod` build, 2026-08-20), and is
-         re-measured each release. Claims without a measurement do not
-         ship in these docs."""]
-
-    [child id=perf-http n='13.14a.1' title='HTTP serving — the headline'
-      [body
-        """A CX HTTP service runs deep in compiled-server territory:
-           **~122,000 requests/second** measured against the static
-           guide server (`wrk -t8 -c128`, containerized, the B18
-           allocation-work findings), with ~135k req/s on the
-           uncontainerized reference run. That is two orders of
-           magnitude past a typical scripting-language app server and
-           in the league of Go/Rust HTTP frameworks — from `[?http-service]`
-           declarations, not hand-tuned handler code. (Multi-core
-           scaling is the honestly-stated frontier: see the README
-           status note.)"""]]
-
-    [child id=perf-surfaces n='13.14a.2' title='Server-rendered surfaces'
-      [body
-        """The reference storefront (1,004 products, live derived
-           state, zero view code) renders a full department page in
-           **~7 ms** server-side and full category pages over the
-           whole catalog in **~0.13 s**. Declarative surfaces are not
-           the slow path: the tree-walk evaluator is compiled native,
-           and per-node dispatch cost is independent of program
-           size."""]]
-
-    [child id=perf-streaming n='13.14a.3' title='Streaming evaluation'
-      [body
-        """The lazy-record streaming path evaluates `[?for]` over
-           streamed documents at **~200 MB/s** (the release gate's
-           five-trial protocol) with bounded memory regardless of
-           input size — it never materializes the whole tree, so a
-           multi-gigabyte input streams at full speed in constant
-           residency. `[?map]` measures **129 MB/s** against the same
-           200 MB/s floor the gate holds every shape to. Streaming is
-           the high-throughput path for text-form bulk data."""]]
-
-    [child id=perf-xsp n='13.14a.3b' title='XSP — the binary wire, small-and-frequent to bulk'
-      [body
-        """XSP is CX's binary frame and session layer, and it is built
-           for both ends of the shape spectrum. **Small and frequent:**
-           a frame costs 17 bytes of header plus the principal, a u64
-           stream-id multiplexes every exchange over **one
-           connection** (requests, replies, events, and cancels
-           interleave without head-of-line blocking between streams),
-           and credit-based flow control keeps a slow consumer from
-           stalling anyone else. Measured on the reference bench:
-           durable publish commits at **p50 2.5 ms** flat with respect
-           to journal size, embedded ingest folds **~1,100 events/s**,
-           and a checkpointed boot replays 500 entries in **28 ms**.
-           **Large and bulk:** payloads ride CX data-bin — the binary
-           form, no text re-parse on either end — and columnar CXCol
-           pages with zstd compression under the store profile, where
-           result streams and live ∂-updates flow as credit-governed
-           event frames. One frame format serves both shapes across
-           TCP, TLS, Unix sockets, and WebSocket unchanged."""]]
-
-    [child id=perf-parse n='13.14a.4' title='Parsing — honest numbers'
-      [body
-        """The buffered parser runs **35–42 MB/s** (median across the
-           fixture sizes; the lexer alone runs 84–104 MB/s) — and
-           every one of those bytes buys far more than a JSON byte
-           does: type ascriptions, sized numerics, anchors and merges,
-           mixed content, comments, and whole typed tables come out of
-           the same single pass, with identity-bearing canonical bytes
-           one step away. That is very fast for a grammar this rich —
-           one parse replaces the parse-then-validate-then-decode
-           tower other stacks bolt together. Parse cost is **linear in
-           input bytes and gated to stay that way** (the amplification
-           step runs in every post-merge pipeline), so throughput is a constant,
-           not a cliff. For raw bulk, the binary formats below and the
-           streaming path above are the fast path by design."""]]
-
-    [child id=perf-bindings n='13.14a.5' title='One engine, thin bindings'
-      [body
-        """Identity operations (hash, canonical, eval) route through
-           the one compiled `libcx` from every binding, so they are
-           bit-identical AND uniformly fast: the V-native path parses
-           the 35 KB bench fixture in **~1.0 ms**, Rust lands within
-           **1.6×** of that through its hand-written FFI layer.
-           There is no interpreter tax between your host language and
-           the engine."""]]]
+      'Presentation differences leave ' [code 'cx hash'] ' unchanged: '
+      'the hash is taken over strict-canonical bytes, where '
+      'presentation is stripped.']]
 
   [child id=cmp-when-cx n=13.15 title='When CX wins'
     [body
-      """Every alternative on this page does one layer. **CX wins when
-         the layers are the problem.** A real system is data plus a
-         schema plus a query language plus a transform layer plus
-         config plus a wire format plus, increasingly, an agent
-         interface — and the incumbent answer is seven tools with six
-         impedance boundaries between them: JSON with JSON Schema
-         bolted on, jq for queries, a template engine for transforms,
-         YAML for config, protobuf for the wire, and a hand-written
-         tool layer for the agents."""]
+      """Every alternative here does one layer. A real system is data, a
+         schema, a query language, a transform layer, config, a wire
+         format and an agent interface: seven tools and six seams. In CX
+         they are one bracket form, and one SHA-256 names every value on
+         every platform."""]
     [body
-      """CX is **one surface for the whole stack**. The same bracket
-         form is the document, the schema that validates it, the query
-         that selects from it, the transform that rewrites it, the
-         config that deploys it, and the program that serves it —
-         `[?match]` and `[?modify]` operate on the same values `cx
-         hash` addresses. Identity is **machine-checked, not
-         promised**: strict canonical bytes give every value one
-         SHA-256 address on every platform and every binding, which is
-         what makes caching, dedup, signing, and content-addressed
-         storage boring instead of bespoke. Adoption is **ring-scoped**:
-         take the data format alone (it cannot execute anything), and
-         nothing above it can reach down and make it heavier. The
-         runtime is **compiled native** — the numbers above, from one
-         binary with no interpreter tax. And the same definitions that
-         serve humans serve **agents at parity**: the tools face and
-         the ux projection derive from the identical `[?def]`s, so an
-         agent interface is something you already have, not something
-         you build."""]
-    [body
-      """Reach for a specialist when one layer IS the whole problem —
-         §13.1 names those cases. Reach for CX when you would otherwise
-         be gluing the specialists together."""]]]
+      """Reach for a specialist when one layer is the whole problem.
+         Reach for CX when you would otherwise glue the specialists
+         together."""]]]

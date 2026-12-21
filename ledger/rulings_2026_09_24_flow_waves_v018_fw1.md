@@ -1,4 +1,4 @@
-# RULED: FW-1, FW-2 — every named landing of `flow.md` lands in v0.18, end-user automation authoring (#1498) with it, and the v0.18.0 tag waits for them while the repo split lands (owner, 2026-09-24, in session on dev2)
+# RULED: FW-1, FW-2 — every named landing of `flow.md` lands in v0.18, end-user automation authoring (#1498) with it, and the v0.18.0 tag waits for them while the repo split lands (owner, 2026-09-24, in session on box-2)
 
 **Status: RULED (owner, 2026-09-24, four letters in one session; FW-2 added the same evening).** The owner asked whether
 `cx flow` is architected to orchestrate heterogeneous internal and external systems as one

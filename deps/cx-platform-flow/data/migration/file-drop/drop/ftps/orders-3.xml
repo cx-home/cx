@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<orders>
+  <order id="o-6"><customer>fay</customer><total>18.00</total><currency>EUR</currency></order>
+  <order id="o-7"><customer>gus</customer><total>9.99</total><currency>USD</currency></order>
+</orders>

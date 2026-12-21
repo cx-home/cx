@@ -1,0 +1,33 @@
+# One provisioning round trip, as a SCIM service provider sees it.
+#
+# Every verb of `cx-stdlib/scim` is PURE — no I/O, no clock, no capability.
+# This program's only grant is `--allow-read`, and that is for reading the
+# two request payloads off disk, not for anything the module does.
+[?lib 'cx-stdlib/scim']
+[?lib 'cx-stdlib/json']
+[?lib 'cx-stdlib/io']
+[?lib 'cx-stdlib/map']
+
+[?let
+  # The resource as the identity provider sent it, and the PatchOp body
+  # WHOLE — not a bare operation list. A service provider unwraps nothing.
+  [= $resource [$json:parse [$io:read-file 'user.json']]]
+  [= $patch    [$json:parse [$io:read-file 'patch.json']]]
+
+  # `validate` returns the VALIDATED RESOURCE, never a boolean beside a
+  # resource the caller might then use unvalidated. That is the whole point:
+  # a boolean-and-a-document API is how the unchecked document gets used.
+  [= $checked [$scim:validate $resource]]
+
+  # The patch. Operations apply in order, left to right, each seeing the
+  # result of the one before it. `Replace` with a capital R is accepted
+  # because real identity providers send it. `add` to a multi-valued
+  # attribute APPENDS, and a member added with `primary: true` clears
+  # `primary` on its siblings.
+  [= $patched [$scim:apply-patch $checked $patch]]
+
+  [report
+    [validated user-name=[$map:get $checked 'userName']]
+    [family-name-after-patch [$map:get [$map:get $patched 'name'] 'familyName']]
+    [email-count [$count [$map:get $patched 'emails']]]
+    [patched [$json:emit $patched]]]]

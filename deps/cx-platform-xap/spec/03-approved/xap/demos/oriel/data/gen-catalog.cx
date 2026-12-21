@@ -1,0 +1,771 @@
+# spec/03-approved/xap/demos/oriel/data/gen-catalog.cx — ORIEL's catalogue and its art, generated.
+#
+# WHY A GENERATOR AND NOT A HAND-WRITTEN SEED. The brief asks for ~1,000 SKUs
+# across four-plus categories so that browsing, faceting and pagination have
+# something to bite on. A thousand hand-written products would be a thousand
+# opportunities for the data to be quietly shaped to flatter the projection —
+# every category the same width, every rating in the same band, nothing out of
+# stock. Generated data is adversarial by accident, which is the only kind of
+# test data worth having: some categories are four times the size of others,
+# some products have no variants, some have four, ~6% are out of stock and ~9%
+# are the last one left.
+#
+# DETERMINISTIC. Everything derives from the product's index through one
+# integer hash, so the catalogue is a pure function of this file. Re-running it
+# reproduces byte-identical output, which is what makes `catalog.cxd` reviewable
+# in a diff rather than a blob nobody reads.
+#
+# THE ART IS GENERATED TOO, from the same seed, so a product and its depiction
+# cannot disagree. Flat vector, two tones and a wash from the product's own
+# colourway, no external requests, no raster anywhere — which is what keeps the
+# strict CSP posture (P0-33) intact without an exception for images.
+#
+# Run:
+#   vcx/target/cx --allow-read --allow-write spec/03-approved/xap/demos/oriel/data/gen-catalog.cx
+
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=strings]
+
+# ── determinism ─────────────────────────────────────────────────────────────
+# One integer hash, salted per field. `[$mod]` and `[$idiv]` because `[/ a b]`
+# is not integer division in CX and returns a float that arrives at `[$nth]` as
+# the wrong type — a trap W5 recorded and this file would otherwise re-enter.
+
+[?def h pure [returns int] ($seed::int $salt::int)
+  [?let [= $x [$mod [* [+ $seed [* $salt 7919]] 2654435761] 2147483647]]
+    [$mod [+ [* [$mod $x 65536] 1103515245] [* [$idiv $x 65536] 12345]] 2147483647]]]
+
+[?def pick pure [returns any] ($xs::any $seed::int $salt::int)
+  [$nth $xs [+ 1 [$mod [$h $seed $salt] [$count $xs]]]]]
+
+[?def between pure [returns int] ($lo::int $hi::int $seed::int $salt::int)
+  [+ $lo [$mod [$h $seed $salt] [+ 1 [- $hi $lo]]]]]
+
+# money — cents to the decimal carrier's own spelling. Never a float: a total
+# that goes through a double prints 4.6e1, which is P0-65's whole point.
+[?def money pure [returns string] ($cents::int)
+  [$concat [$string [$idiv $cents 100]] "."
+           [$strings:pad-start [$string [$mod $cents 100]] 2 "0"]]]
+
+[?def one-dp pure [returns string] ($tenths::int)
+  [$concat [$string [$idiv $tenths 10]] "." [$string [$mod $tenths 10]]]]
+
+[?def pad4 pure [returns string] ($n::int) [$strings:pad-start [$string $n] 4 "0"]]
+
+# ── the store's shape ───────────────────────────────────────────────────────
+# Six departments rather than the brief's floor of four, because the point of
+# faceting is that the facet SET differs by category. A store where every
+# product carries the same five attributes cannot show that facets derive from
+# a declaration; it can only show that a hard-coded list renders.
+
+[?def dept-table pure [returns any] ()
+  ([dept slug=kitchen name="Kitchen"  brand="Farrow Kitchen"
+         blurb="Pans, blades and bakeware for people who cook the same six things properly."],
+   [dept slug=outdoor name="Outdoor"  brand="Coldpeak"
+         blurb="Shelter, carry and light. Rated honestly, in the weather it was rated in."],
+   [dept slug=audio   name="Audio"    brand="Tannin Audio"
+         blurb="Loudspeakers, headphones and turntables. Fewer models, longer lives."],
+   [dept slug=home    name="Home"     brand="Bramble House"
+         blurb="Bedding, towels and rugs woven from things that were recently alive."],
+   [dept slug=desk    name="Desk"     brand="Quire"
+         blurb="Paper, ink and light. The small daily objects, made well and priced like it."],
+   [dept slug=coffee  name="Coffee"   brand="Ninth Street Roasters"
+         blurb="Roasted in small batches on Ninth Street. Ground how you asked, or not at all."])]
+
+# fam= names the art family; lo/hi are the price band in whole units.
+#
+# A FACET IS A CATEGORICAL NARROWING. The first declaration here faceted
+# cookware on `capacity`, which is a measurement: 70 pans produced 31 distinct
+# litre values, most of them with a count of one, and the facet became a list
+# of numbers nobody would click. A continuous measurement needs BANDS ("1–2 L",
+# "2–3 L") and banding is real design work, so the facet sets below name only
+# the attributes that are genuinely categorical rather than silently truncating
+# the ones that are not. What is dropped is dropped in the DECLARATION, where a
+# reader can see it — a top-N cap in the projection would have hidden the same
+# decision somewhere nobody looks.
+[?def cat-table pure [returns any] ()
+  ([cat slug=cookware   dept=kitchen name="Cookware"          n=70 fam=pan       lo=28  hi=245 code=CW
+        blurb="Pans that hold heat and let go of it when you want them to."
+        facets="material finish induction" sorts="relevance price-asc price-desc rating"],
+   [cat slug=knives     dept=kitchen name="Knives"            n=45 fam=knife     lo=34  hi=290 code=KN
+        blurb="Carbon and stainless, ground thin, sold sharp."
+        facets="steel handle bolster hardness" sorts="relevance price-asc price-desc rating"],
+   [cat slug=bakeware   dept=kitchen name="Bakeware"          n=45 fam=tin       lo=12  hi=95  code=BW
+        blurb="Tins and trays that do not warp on the fourth use."
+        facets="material capacity coating" sorts="relevance price-asc price-desc rating"],
+   [cat slug=appliances dept=kitchen name="Small appliances"  n=40 fam=kettle    lo=45  hi=420 code=AP
+        blurb="Kettles, toasters, and one blender we actually stand behind."
+        facets="finish capacity" sorts="relevance price-asc price-desc rating"],
+
+   [cat slug=tents      dept=outdoor name="Tents"             n=35 fam=tent      lo=115 hi=780 code=TN
+        blurb="Two poles, three seasons, and a porch big enough for boots."
+        facets="sleeps season poles" sorts="relevance price-asc price-desc rating"],
+   [cat slug=packs      dept=outdoor name="Packs"             n=45 fam=pack      lo=48  hi=395 code=PK
+        blurb="Carry systems measured in litres and in how your shoulders feel at four."
+        facets="fabric frame hipbelt" sorts="relevance price-asc price-desc rating"],
+   [cat slug=sleep      dept=outdoor name="Sleeping"          n=30 fam=bag       lo=65  hi=520 code=SL
+        blurb="Bags and mats rated to the temperature you will actually meet."
+        facets="comfort-rating fill shape" sorts="relevance price-asc price-desc rating"],
+   [cat slug=lighting   dept=outdoor name="Lighting"          n=30 fam=lantern   lo=18  hi=165 code=LT
+        blurb="Lanterns and head torches, in lumens and in hours."
+        facets="power waterproof" sorts="relevance price-asc price-desc rating"],
+
+   [cat slug=headphones dept=audio   name="Headphones"        n=34 fam=headphone lo=59  hi=1290 code=HP
+        blurb="Open, closed, and the ones you can actually take on a train."
+        facets="wireless impedance back" sorts="relevance price-asc price-desc rating"],
+   [cat slug=speakers   dept=audio   name="Speakers"          n=30 fam=speaker   lo=149 hi=2400 code=SP
+        blurb="Bookshelf and floorstanding. Sensitivity stated, not implied."
+        facets="wireless driver finish ways" sorts="relevance price-asc price-desc rating"],
+   [cat slug=turntables dept=audio   name="Turntables"        n=20 fam=turntable lo=210 hi=1850 code=TT
+        blurb="Belt drive, one speed too many, and a cartridge you can replace."
+        facets="drive cartridge speeds finish" sorts="relevance price-asc price-desc rating"],
+
+   [cat slug=bedding    dept=home    name="Bedding"           n=60 fam=duvet     lo=38  hi=340 code=BD
+        blurb="Linen that softens and cotton that does not pill."
+        facets="fibre size weave" sorts="relevance price-asc price-desc rating"],
+   [cat slug=towels     dept=home    name="Towels"            n=50 fam=towel     lo=9  hi=78  code=TW
+        blurb="Weight in grams per square metre, because that is the only number that matters."
+        facets="fibre size weight" sorts="relevance price-asc price-desc rating"],
+   [cat slug=rugs       dept=home    name="Rugs"              n=50 fam=rug       lo=85  hi=1450 code=RG
+        blurb="Flatweave and pile, in sizes that fit rooms rather than photographs."
+        facets="fibre size pile weave" sorts="relevance price-asc price-desc rating"],
+
+   [cat slug=notebooks  dept=desk    name="Notebooks"         n=90 fam=notebook  lo=6  hi=52  code=NB
+        blurb="Paper that takes ink without giving it to the other side."
+        facets="ruling size binding" sorts="relevance price-asc price-desc rating"],
+   [cat slug=pens       dept=desk    name="Pens"              n=90 fam=pen       lo=4  hi=310 code=PN
+        blurb="Fountain, rollerball and one pencil we could not leave out."
+        facets="mechanism nib ink barrel" sorts="relevance price-asc price-desc rating"],
+   [cat slug=desk-light dept=desk    name="Desk lighting"     n=60 fam=lamp      lo=32  hi=380 code=DL
+        blurb="Lamps that put the light where the paper is."
+        facets="colour-temperature finish mount dimming" sorts="relevance price-asc price-desc rating"],
+
+   [cat slug=beans      dept=coffee  name="Coffee beans"      n=90 fam=beans     lo=9  hi=44  code=CB
+        blurb="Roasted on Ninth Street, shipped within four days of the roast."
+        facets="roast origin process grind" sorts="relevance price-asc price-desc rating"],
+   [cat slug=brewers    dept=coffee  name="Brewers"           n=50 fam=brewer    lo=14  hi=420 code=BR
+        blurb="Pour-over, press and one machine that is worth its counter space."
+        facets="method capacity material" sorts="relevance price-asc price-desc rating"],
+   [cat slug=grinders   dept=coffee  name="Grinders"          n=40 fam=grinder   lo=32  hi=690 code=GR
+        blurb="Burrs, not blades. Stepped and stepless."
+        facets="burr power settings" sorts="relevance price-asc price-desc rating"])]
+
+# ── naming ──────────────────────────────────────────────────────────────────
+# A product name is <line> <spec> <type>. Lines are shared across the store the
+# way a real retailer's collections are; the type and spec come from the family.
+
+[?def lines pure [returns any] ()
+  ("Fold", "Ridge", "Copse", "Marlow", "Sable", "Hollow", "Kiln", "Vesper",
+   "Alder", "Brack", "Cinder", "Dovecote", "Ember", "Fenwick", "Garnet",
+   "Harrow", "Isley", "Juniper", "Kestrel", "Larkin", "Mistral", "Norbury",
+   "Orwell", "Pike", "Quillon", "Roan", "Stanhope", "Thistle", "Umber",
+   "Verity", "Wrenn", "Yarrow", "Ashcroft", "Beckett", "Cordwain", "Draycott")]
+
+[?def types-of pure [returns any] ($fam::string)
+  [?match $fam
+  [case "pan" ("sauté pan", "frying pan", "saucepan", "stockpot", "casserole", "wok", "griddle", "milk pan", "roasting tin")]
+  [case "knife" ("chef's knife", "paring knife", "santoku", "bread knife", "boning knife", "cleaver", "carving knife", "utility knife")]
+  [case "tin" ("loaf tin", "cake tin", "tart tin", "baking tray", "muffin tray", "springform tin", "bundt tin", "cooling rack")]
+  [case "kettle" ("kettle", "toaster", "blender", "food processor", "stand mixer", "hand blender", "rice cooker", "slow cooker")]
+  [case "tent" ("tent", "tarp shelter", "bothy", "geodesic tent", "tunnel tent", "ridge tent")]
+  [case "pack" ("rucksack", "daypack", "hauler", "hip pack", "duffel", "summit pack", "travel pack")]
+  [case "bag" ("sleeping bag", "quilt", "sleeping mat", "bivvy bag", "liner", "pillow")]
+  [case "lantern" ("lantern", "head torch", "hand torch", "camp light", "tent light", "work light")]
+  [case "headphone" ("open-back headphones", "closed-back headphones", "on-ear headphones", "in-ear monitors", "wireless headphones", "studio headphones")]
+  [case "speaker" ("bookshelf speakers", "floorstanding speakers", "active monitors", "subwoofer", "portable speaker", "centre speaker")]
+  [case "turntable" ("turntable", "belt-drive turntable", "direct-drive turntable", "phono stage", "cartridge", "tonearm")]
+  [case "duvet" ("duvet cover", "flat sheet", "fitted sheet", "pillowcase pair", "duvet", "bedspread", "blanket")]
+  [case "towel" ("bath towel", "hand towel", "bath sheet", "face cloth", "beach towel", "towel set")]
+  [case "rug" ("flatweave rug", "pile rug", "runner", "doormat", "round rug", "hall runner")]
+  [case "notebook" ("notebook", "pocket notebook", "sketchbook", "journal", "planner", "legal pad", "ledger")]
+  [case "pen" ("fountain pen", "rollerball", "ballpoint", "mechanical pencil", "brush pen", "fineliner", "ink bottle")]
+  [case "lamp" ("desk lamp", "clamp lamp", "task light", "floor lamp", "reading light", "wall light")]
+  [case "beans" ("espresso blend", "filter roast", "single origin", "decaf", "house blend", "seasonal roast")]
+  [case "brewer" ("pour-over set", "french press", "moka pot", "aeropress kit", "siphon brewer", "espresso machine", "cold brew jug")]
+  [case "grinder" ("hand grinder", "burr grinder", "espresso grinder", "brew grinder")]
+  [else ("thing")]]]
+
+[?def specs-of pure [returns any] ($fam::string)
+  [?match $fam
+  [case "pan" ("16 cm", "18 cm", "20 cm", "24 cm", "26 cm", "28 cm", "30 cm")]
+  [case "knife" ("9 cm", "12 cm", "15 cm", "18 cm", "20 cm", "23 cm", "26 cm")]
+  [case "tin" ("450 g", "900 g", "18 cm", "20 cm", "23 cm", "six-cup", "twelve-cup")]
+  [case "kettle" ("1.0 L", "1.2 L", "1.5 L", "1.7 L", "two-slice", "four-slice")]
+  [case "tent" ("one-person", "two-person", "three-person", "four-person")]
+  [case "pack" ("18 L", "24 L", "32 L", "40 L", "55 L", "65 L", "75 L")]
+  [case "bag" ("+5 °C", "0 °C", "-5 °C", "-12 °C", "-20 °C")]
+  [case "lantern" ("120 lm", "300 lm", "450 lm", "700 lm", "1100 lm")]
+  [case "headphone" ("32 Ω", "60 Ω", "150 Ω", "250 Ω", "300 Ω")]
+  [case "speaker" ("4-inch", "5-inch", "6.5-inch", "8-inch", "two-way", "three-way")]
+  [case "turntable" ("33/45", "33/45/78", "belt", "direct")]
+  [case "duvet" ("single", "double", "king", "super king", "50 × 75 cm")]
+  [case "towel" ("500 gsm", "550 gsm", "600 gsm", "700 gsm", "800 gsm")]
+  [case "rug" ("60 × 120 cm", "120 × 170 cm", "160 × 230 cm", "200 × 290 cm", "80 × 300 cm")]
+  [case "notebook" ("A6", "A5", "B5", "A4", "pocket")]
+  [case "pen" ("EF", "F", "M", "B", "0.4 mm", "0.5 mm", "0.7 mm")]
+  [case "lamp" ("2700 K", "3000 K", "4000 K", "5000 K")]
+  [case "beans" ("250 g", "500 g", "1 kg")]
+  [case "brewer" ("one-cup", "two-cup", "three-cup", "six-cup", "eight-cup")]
+  [case "grinder" ("38 mm", "48 mm", "58 mm", "64 mm")]
+  [else ("standard")]]]
+
+# ── attributes ──────────────────────────────────────────────────────────────
+# The declared properties a facet narrows on. This is the part that has to
+# differ by category, because a facet set that is the same everywhere proves
+# nothing about deriving facets from a schema.
+
+[?def attr pure [returns element] ($name::string $label::string $value::string $unit::string)
+  [attribute [?attr "name" $name] [?attr "label" $label] [?attr "value" $value] [?attr "unit" $unit]]]
+
+[?def attrs-of pure [returns any] ($fam::string $s::int)
+  [?match $fam
+  [case "pan"
+    ([$attr "material" "Material" [$pick ("Cast iron", "Carbon steel", "Stainless steel", "Hard anodised", "Copper core", "Enamelled iron") $s 11] ""],
+           [$attr "capacity" "Capacity" [$one-dp [$between 8 42 $s 12]] "L"],
+           [$attr "finish" "Finish" [$pick ("Satin", "Polished", "Matte black", "Cream enamel", "Natural") $s 13] ""],
+           [$attr "induction" "Induction" [$pick ("Yes", "Yes", "Yes", "No") $s 14] ""],
+           [$attr "oven-safe" "Oven safe to" [$string [$between 180 300 $s 15]] "°C"],
+           [$attr "weight" "Weight" [$one-dp [$between 6 38 $s 16]] "kg"])]
+  [case "knife"
+    ([$attr "steel" "Steel" [$pick ("VG-10", "AUS-10", "White #2 carbon", "Blue #2 carbon", "X50CrMoV15", "SG2 powder") $s 11] ""],
+           [$attr "blade-length" "Blade length" [$string [$between 9 26 $s 12]] "cm"],
+           [$attr "handle" "Handle" [$pick ("Stabilised oak", "Pakkawood", "Micarta", "Full-tang steel", "Walnut") $s 13] ""],
+           [$attr "bolster" "Bolster" [$pick ("Full", "Half", "None") $s 14] ""],
+           [$attr "hardness" "Hardness" [$string [$between 56 63 $s 15]] "HRC"])]
+  [case "tin"
+    ([$attr "material" "Material" [$pick ("Aluminised steel", "Carbon steel", "Silicone", "Anodised aluminium", "Tinned steel") $s 11] ""],
+           [$attr "capacity" "Capacity" [$pick ("450 g", "900 g", "1 kg", "18 cm", "20 cm", "23 cm") $s 12] ""],
+           [$attr "coating" "Coating" [$pick ("Non-stick", "Uncoated", "Ceramic", "Seasoned") $s 13] ""],
+           [$attr "dishwasher" "Dishwasher" [$pick ("Yes", "No") $s 14] ""])]
+  [case "kettle"
+    ([$attr "capacity" "Capacity" [$one-dp [$between 8 20 $s 11]] "L"],
+           [$attr "power" "Power" [$string [* 50 [$between 12 60 $s 12]]] "W"],
+           [$attr "finish" "Finish" [$pick ("Brushed steel", "Matte black", "Cream", "Sage", "Copper") $s 13] ""],
+           [$attr "cord" "Cord" [$one-dp [$between 8 15 $s 14]] "m"])]
+  [case "tent"
+    ([$attr "sleeps" "Sleeps" [$string [$between 1 4 $s 11]] ""],
+           [$attr "season" "Season rating" [$pick ("3-season", "3-season", "4-season", "2-season") $s 12] ""],
+           [$attr "pack-weight" "Pack weight" [$one-dp [$between 11 68 $s 13]] "kg"],
+           [$attr "waterproof" "Hydrostatic head" [$string [* 500 [$between 3 12 $s 14]]] "mm"],
+           [$attr "poles" "Poles" [$pick ("Alloy 7001", "Alloy 6061", "Carbon", "Fibreglass") $s 15] ""])]
+  [case "pack"
+    ([$attr "capacity" "Capacity" [$string [* 2 [$between 9 38 $s 11]]] "L"],
+           [$attr "pack-weight" "Weight" [$one-dp [$between 4 24 $s 12]] "kg"],
+           [$attr "fabric" "Fabric" [$pick ("420D nylon", "210D ripstop", "Cordura 500D", "X-Pac", "Waxed canvas") $s 13] ""],
+           [$attr "frame" "Frame" [$pick ("Internal", "Frameless", "External", "Framesheet") $s 14] ""],
+           [$attr "hipbelt" "Hipbelt" [$pick ("Padded", "Webbing", "None", "Removable") $s 15] ""])]
+  [case "bag"
+    ([$attr "comfort-rating" "Comfort rating" [$pick ("+5", "0", "-5", "-12", "-20") $s 11] "°C"],
+           [$attr "fill" "Fill" [$pick ("800FP down", "700FP down", "650FP down", "Synthetic", "Recycled synthetic") $s 12] ""],
+           [$attr "pack-weight" "Weight" [$one-dp [$between 6 24 $s 13]] "kg"],
+           [$attr "shape" "Shape" [$pick ("Mummy", "Rectangular", "Quilt", "Tapered") $s 14] ""])]
+  [case "lantern"
+    ([$attr "lumens" "Output" [$string [* 10 [$between 12 140 $s 11]]] "lm"],
+           [$attr "runtime" "Runtime" [$string [$between 4 90 $s 12]] "h"],
+           [$attr "power" "Power" [$pick ("USB-C rechargeable", "AA cells", "18650 cell", "Solar + USB-C") $s 13] ""],
+           [$attr "waterproof" "Rating" [$pick ("IPX4", "IPX6", "IPX7", "IPX8") $s 14] ""],
+           [$attr "weight" "Weight" [$string [* 5 [$between 8 60 $s 15]]] "g"])]
+  [case "headphone"
+    ([$attr "wireless" "Wireless" [$pick ("Yes", "No", "No", "Yes") $s 11] ""],
+           [$attr "driver" "Driver" [$string [$between 30 60 $s 12]] "mm"],
+           [$attr "impedance" "Impedance" [$pick ("32", "60", "80", "150", "250", "300") $s 13] "Ω"],
+           [$attr "battery" "Battery" [$string [$between 0 70 $s 14]] "h"],
+           [$attr "back" "Enclosure" [$pick ("Open", "Closed", "Semi-open") $s 15] ""],
+           [$attr "weight" "Weight" [$string [* 5 [$between 30 90 $s 16]]] "g"])]
+  [case "speaker"
+    ([$attr "wireless" "Wireless" [$pick ("Yes", "No", "No") $s 11] ""],
+           [$attr "driver" "Woofer" [$pick ("4", "5", "5.25", "6.5", "8") $s 12] "in"],
+           [$attr "sensitivity" "Sensitivity" [$string [$between 82 94 $s 13]] "dB"],
+           [$attr "finish" "Finish" [$pick ("Walnut veneer", "Satin black", "Oak", "White lacquer", "Bamboo") $s 14] ""],
+           [$attr "ways" "Configuration" [$pick ("Two-way", "Three-way", "Coaxial") $s 15] ""])]
+  [case "turntable"
+    ([$attr "drive" "Drive" [$pick ("Belt", "Direct", "Idler") $s 11] ""],
+           [$attr "cartridge" "Cartridge" [$pick ("Moving magnet", "Moving coil", "None fitted") $s 12] ""],
+           [$attr "speeds" "Speeds" [$pick ("33/45", "33/45/78") $s 13] "rpm"],
+           [$attr "finish" "Plinth" [$pick ("Walnut", "Gloss black", "Birch ply", "Matte white") $s 14] ""],
+           [$attr "phono" "Phono stage" [$pick ("Built in", "External", "None") $s 15] ""])]
+  [case "duvet"
+    ([$attr "fibre" "Fibre" [$pick ("Washed linen", "Long-staple cotton", "Cotton percale", "Brushed cotton", "Hemp") $s 11] ""],
+           [$attr "size" "Size" [$pick ("Single", "Double", "King", "Super king") $s 12] ""],
+           [$attr "weave" "Weave" [$pick ("Percale", "Sateen", "Plain", "Twill") $s 13] ""],
+           [$attr "thread-count" "Thread count" [$string [* 20 [$between 8 32 $s 14]]] ""])]
+  [case "towel"
+    ([$attr "fibre" "Fibre" [$pick ("Egyptian cotton", "Turkish cotton", "Organic cotton", "Linen blend", "Bamboo viscose") $s 11] ""],
+           [$attr "size" "Size" [$pick ("Face cloth", "Hand", "Bath", "Bath sheet") $s 12] ""],
+           [$attr "weight" "Weight" [$string [* 50 [$between 8 18 $s 13]]] "gsm"],
+           [$attr "edge" "Edge" [$pick ("Hemmed", "Fringed", "Corded") $s 14] ""])]
+  [case "rug"
+    ([$attr "fibre" "Fibre" [$pick ("Wool", "Jute", "Cotton", "Wool blend", "Recycled PET") $s 11] ""],
+           [$attr "size" "Size" [$pick ("60 × 120", "120 × 170", "160 × 230", "200 × 290", "80 × 300") $s 12] "cm"],
+           [$attr "pile" "Pile" [$pick ("Flat", "Low", "Medium", "High") $s 13] ""],
+           [$attr "weave" "Weave" [$pick ("Handwoven", "Hand-knotted", "Tufted", "Machine woven") $s 14] ""])]
+  [case "notebook"
+    ([$attr "paper-weight" "Paper" [$string [* 5 [$between 14 32 $s 11]]] "gsm"],
+           [$attr "ruling" "Ruling" [$pick ("Dot grid", "Ruled", "Plain", "Squared", "Isometric") $s 12] ""],
+           [$attr "size" "Size" [$pick ("A6", "A5", "B5", "A4") $s 13] ""],
+           [$attr "binding" "Binding" [$pick ("Sewn", "Spiral", "Perfect bound", "Disc") $s 14] ""],
+           [$attr "pages" "Pages" [$string [* 16 [$between 4 20 $s 15]]] ""])]
+  [case "pen"
+    ([$attr "mechanism" "Mechanism" [$pick ("Fountain", "Rollerball", "Ballpoint", "Mechanical pencil", "Brush") $s 11] ""],
+           [$attr "nib" "Nib or tip" [$pick ("EF", "F", "M", "B", "0.4 mm", "0.5 mm", "0.7 mm") $s 12] ""],
+           [$attr "ink" "Ink" [$pick ("Cartridge", "Converter", "Piston", "Refill", "Bottled") $s 13] ""],
+           [$attr "barrel" "Barrel" [$pick ("Resin", "Brass", "Aluminium", "Ebonite", "Recycled acrylic") $s 14] ""])]
+  [case "lamp"
+    ([$attr "colour-temperature" "Colour temperature" [$pick ("2700", "3000", "4000", "5000") $s 11] "K"],
+           [$attr "output" "Output" [$string [* 25 [$between 8 40 $s 12]]] "lm"],
+           [$attr "finish" "Finish" [$pick ("Powder-coated steel", "Brass", "Oak and steel", "Matte white", "Sage") $s 13] ""],
+           [$attr "mount" "Mount" [$pick ("Weighted base", "Clamp", "Wall", "Floor") $s 14] ""],
+           [$attr "dimming" "Dimming" [$pick ("Stepless", "Three-step", "None") $s 15] ""])]
+  [case "beans"
+    ([$attr "roast" "Roast" [$pick ("Light", "Medium-light", "Medium", "Medium-dark", "Dark") $s 11] ""],
+           [$attr "origin" "Origin" [$pick ("Ethiopia", "Colombia", "Guatemala", "Kenya", "Brazil", "Rwanda", "Peru", "Blend") $s 12] ""],
+           [$attr "process" "Process" [$pick ("Washed", "Natural", "Honey", "Anaerobic") $s 13] ""],
+           [$attr "grind" "Grind" [$pick ("Whole bean", "Whole bean", "Filter", "Espresso", "Cafetière") $s 14] ""],
+           [$attr "weight" "Bag" [$pick ("250", "500", "1000") $s 15] "g"],
+           [$attr "notes" "Tasting notes" [$pick ("Blackcurrant, cocoa, orange peel", "Toffee, almond, dried fig", "Jasmine, peach, honey", "Redcurrant, plum, brown sugar", "Chocolate, hazelnut, malt") $s 16] ""])]
+  [case "brewer"
+    ([$attr "method" "Method" [$pick ("Pour-over", "Immersion", "Espresso", "Moka", "Cold brew", "Siphon") $s 11] ""],
+           [$attr "capacity" "Capacity" [$pick ("1 cup", "2 cups", "3 cups", "6 cups", "8 cups") $s 12] ""],
+           [$attr "material" "Material" [$pick ("Borosilicate glass", "Stainless steel", "Ceramic", "Aluminium", "Glass and cork") $s 13] ""])]
+  [case "grinder"
+    ([$attr "burr" "Burr" [$pick ("Conical steel", "Flat steel", "Conical ceramic", "Flat titanium-coated") $s 11] ""],
+           [$attr "power" "Power" [$pick ("Hand", "Hand", "Electric") $s 12] ""],
+           [$attr "capacity" "Hopper" [$string [* 25 [$between 1 16 $s 13]]] "g"],
+           [$attr "settings" "Settings" [$pick ("Stepless", "24-step", "36-step", "40-step") $s 14] ""])]
+  [else ()]]]
+
+# ── colourways ──────────────────────────────────────────────────────────────
+# Two tones and a wash. The art takes its colours from here and so does the
+# variant swatch, so a "graphite" variant and its depiction cannot disagree.
+
+[?def ways pure [returns any] ()
+  ([way name="Graphite" body="#454b52" shade="#2f343a" accent="#d8dde2" wash="#eef1f4"],
+   [way name="Clay"     body="#c07551" shade="#9d5a3c" accent="#f4ded1" wash="#f8efe9"],
+   [way name="Moss"     body="#5f7d5b" shade="#46603f" accent="#dde8d8" wash="#eef3ec"],
+   [way name="Ink"      body="#31415e" shade="#212d43" accent="#d2dcec" wash="#eef1f7"],
+   [way name="Oat"      body="#cbb694" shade="#ad9573" accent="#f6efe4" wash="#f8f4ec"],
+   [way name="Rust"     body="#a84f38" shade="#853727" accent="#f2dad1" wash="#f8eeea"],
+   [way name="Slate"    body="#6d7885" shade="#525b66" accent="#e2e7ec" wash="#f0f2f5"],
+   [way name="Plum"     body="#6d4c65" shade="#523a4c" accent="#e7d9e4" wash="#f4eff3"])]
+
+[?def promises pure [returns any] ()
+  ("Free delivery, arrives Thursday", "Free delivery, arrives Friday",
+   "Next-day delivery available", "Free delivery, arrives in 2–3 days",
+   "Free delivery, arrives Tuesday", "Ships within 24 hours")]
+
+[?def openers pure [returns any] ()
+  ("Made to be used every day and to look better for it.",
+   "Overbuilt in the places that fail first and plain everywhere else.",
+   "One of the six things in this category we could not improve on.",
+   "Chosen because it does one job and does not apologise for the others.",
+   "Quietly the best-selling thing in the department, three years running.",
+   "Designed with the repair in mind, which is why the parts unscrew.",
+   "Heavier than it needs to be, for reasons you will appreciate in year four.",
+   "The version we kept after trying eleven others.")]
+
+# ── the art ─────────────────────────────────────────────────────────────────
+#
+# Twenty flat-vector families, one per category, each drawn from the product's
+# own colourway. No raster, no external request, no data URI — a served file,
+# because P0-54 says a depiction's `src` is a served path and the CSP posture
+# is not something images get an exception from.
+#
+# These are ILLUSTRATIONS and say so (`kind=illustration`), which matters:
+# a projection that presented generated shapes as photographs of goods would be
+# lying about its own evidence.
+
+[?def art-body pure [returns string] ($fam::string $b::string $d::string $a::string)
+  [?match $fam
+  [case "pan"
+    [$concat
+      "<ellipse cx='200' cy='214' rx='108' ry='96' fill='" $d "'/>"
+      "<ellipse cx='200' cy='200' rx='108' ry='96' fill='" $b "'/>"
+      "<ellipse cx='200' cy='196' rx='84' ry='72' fill='" $d "' opacity='.45'/>"
+      "<rect x='296' y='176' width='84' height='20' rx='10' fill='" $d "'/>"
+      "<rect x='296' y='170' width='84' height='20' rx='10' fill='" $a "'/>"]]
+  [case "knife"
+    [$concat
+      "<path d='M64 250 L250 108 L268 130 L96 268 Z' fill='" $a "'/>"
+      "<path d='M64 250 L250 108 L256 122 L74 256 Z' fill='#ffffff' opacity='.55'/>"
+      "<rect x='250' y='108' width='96' height='40' rx='12' transform='rotate(-37 250 108)' fill='" $b "'/>"
+      "<circle cx='300' cy='96' r='6' fill='" $d "'/><circle cx='330' cy='72' r='6' fill='" $d "'/>"]]
+  [case "tin"
+    [$concat
+      "<path d='M92 128 L308 128 L286 288 Q284 300 272 300 L128 300 Q116 300 114 288 Z' fill='" $b "'/>"
+      "<path d='M92 128 L308 128 L302 168 L98 168 Z' fill='" $d "'/>"
+      "<rect x='84' y='116' width='232' height='20' rx='10' fill='" $a "'/>"
+      "<path d='M140 200 L260 200 M136 236 L264 236' stroke='" $d "' stroke-width='7' opacity='.5' stroke-linecap='round'/>"]]
+  [case "kettle"
+    [$concat
+      "<path d='M118 176 L282 176 L268 300 Q266 312 254 312 L146 312 Q134 312 132 300 Z' fill='" $b "'/>"
+      "<path d='M282 190 L344 236 L336 250 L276 214 Z' fill='" $d "'/>"
+      "<path d='M140 176 Q124 108 200 108 Q276 108 260 176' fill='none' stroke='" $a "' stroke-width='16' stroke-linecap='round'/>"
+      "<rect x='110' y='162' width='180' height='22' rx='11' fill='" $d "'/>"
+      "<rect x='158' y='226' width='84' height='42' rx='8' fill='" $a "' opacity='.75'/>"]]
+  [case "tent"
+    [$concat
+      "<path d='M200 82 L338 302 L62 302 Z' fill='" $b "'/>"
+      "<path d='M200 82 L338 302 L232 302 Z' fill='" $d "'/>"
+      "<path d='M200 148 L252 302 L148 302 Z' fill='" $a "'/>"
+      "<path d='M200 148 L200 302' stroke='" $d "' stroke-width='6'/>"
+      "<path d='M46 306 L354 306' stroke='" $d "' stroke-width='8' stroke-linecap='round'/>"]]
+  [case "pack"
+    [$concat
+      "<rect x='112' y='128' width='176' height='196' rx='40' fill='" $b "'/>"
+      "<path d='M112 176 Q200 148 288 176 L288 208 Q200 182 112 208 Z' fill='" $d "'/>"
+      "<rect x='150' y='232' width='100' height='64' rx='16' fill='" $a "' opacity='.85'/>"
+      "<path d='M148 128 Q152 76 200 76 Q248 76 252 128' fill='none' stroke='" $d "' stroke-width='14' stroke-linecap='round'/>"
+      "<circle cx='200' cy='264' r='11' fill='" $d "'/>"]]
+  [case "bag"
+    [$concat
+      "<path d='M96 196 Q96 132 172 132 L292 132 Q332 132 332 196 L332 250 Q332 300 276 300 L152 300 Q96 300 96 250 Z' fill='" $b "'/>"
+      "<path d='M128 148 L128 292' stroke='" $a "' stroke-width='10' stroke-linecap='round'/>"
+      "<path d='M164 140 L164 296 M204 136 L204 298' stroke='" $d "' stroke-width='7' opacity='.55'/>"
+      "<circle cx='128' cy='214' r='14' fill='" $a "'/>"]]
+  [case "lantern"
+    [$concat
+      "<path d='M200 68 Q236 68 236 104' fill='none' stroke='" $d "' stroke-width='12' stroke-linecap='round'/>"
+      "<rect x='140' y='104' width='120' height='22' rx='11' fill='" $d "'/>"
+      "<path d='M146 126 L254 126 L268 268 L132 268 Z' fill='" $a "'/>"
+      "<path d='M168 126 L232 126 L240 268 L160 268 Z' fill='#ffffff' opacity='.65'/>"
+      "<rect x='124' y='268' width='152' height='30' rx='12' fill='" $b "'/>"]]
+  [case "headphone"
+    [$concat
+      "<path d='M96 226 L96 176 Q96 78 200 78 Q304 78 304 176 L304 226' fill='none' stroke='" $b "' stroke-width='26' stroke-linecap='round'/>"
+      "<rect x='62' y='196' width='72' height='118' rx='30' fill='" $b "'/>"
+      "<rect x='266' y='196' width='72' height='118' rx='30' fill='" $b "'/>"
+      "<rect x='76' y='212' width='44' height='86' rx='22' fill='" $a "'/>"
+      "<rect x='280' y='212' width='44' height='86' rx='22' fill='" $a "'/>"
+      "<path d='M96 176 Q200 120 304 176' fill='none' stroke='" $d "' stroke-width='10' opacity='.5'/>"]]
+  [case "speaker"
+    [$concat
+      "<rect x='118' y='72' width='164' height='262' rx='16' fill='" $b "'/>"
+      "<rect x='118' y='72' width='164' height='262' rx='16' fill='" $d "' opacity='.25'/>"
+      "<circle cx='200' cy='250' r='56' fill='" $d "'/><circle cx='200' cy='250' r='34' fill='" $a "'/>"
+      "<circle cx='200' cy='250' r='13' fill='" $d "'/>"
+      "<circle cx='200' cy='136' r='27' fill='" $d "'/><circle cx='200' cy='136' r='13' fill='" $a "'/>"]]
+  [case "turntable"
+    [$concat
+      "<rect x='56' y='150' width='288' height='140' rx='14' fill='" $b "'/>"
+      "<circle cx='176' cy='218' r='84' fill='" $d "'/><circle cx='176' cy='218' r='78' fill='#1b1d20'/>"
+      "<circle cx='176' cy='218' r='30' fill='" $a "'/><circle cx='176' cy='218' r='5' fill='" $d "'/>"
+      "<path d='M312 166 L312 232 L246 258' fill='none' stroke='" $a "' stroke-width='11' stroke-linecap='round'/>"
+      "<circle cx='312' cy='166' r='15' fill='" $a "'/>"]]
+  [case "duvet"
+    [$concat
+      "<path d='M70 176 Q200 130 330 176 L330 292 Q200 254 70 292 Z' fill='" $b "'/>"
+      "<path d='M70 176 Q200 130 330 176 L330 204 Q200 158 70 204 Z' fill='" $a "'/>"
+      "<path d='M126 156 L126 276 M200 142 L200 266 M274 156 L274 276' stroke='" $d "' stroke-width='6' opacity='.4'/>"
+      "<path d='M84 292 Q200 254 330 292' fill='none' stroke='" $d "' stroke-width='8' opacity='.5'/>"]]
+  [case "towel"
+    [$concat
+      "<rect x='84' y='128' width='232' height='58' rx='16' fill='" $b "'/>"
+      "<rect x='96' y='190' width='208' height='54' rx='16' fill='" $d "'/>"
+      "<rect x='110' y='248' width='180' height='50' rx='16' fill='" $a "'/>"
+      "<path d='M84 158 L316 158' stroke='" $a "' stroke-width='7' opacity='.75'/>"
+      "<path d='M96 218 L304 218' stroke='" $a "' stroke-width='7' opacity='.45'/>"]]
+  [case "rug"
+    [$concat
+      "<rect x='58' y='118' width='284' height='188' rx='8' fill='" $b "'/>"
+      "<rect x='82' y='142' width='236' height='140' rx='4' fill='" $a "'/>"
+      "<path d='M110 170 L170 212 L110 254 Z M290 170 L230 212 L290 254 Z' fill='" $d "'/>"
+      "<circle cx='200' cy='212' r='28' fill='" $d "'/>"
+      "<path d='M58 118 L58 306 M342 118 L342 306' stroke='" $d "' stroke-width='10' stroke-linecap='round'/>"]]
+  [case "notebook"
+    [$concat
+      "<rect x='104' y='76' width='196' height='256' rx='10' fill='" $d "'/>"
+      "<rect x='114' y='68' width='196' height='256' rx='10' fill='" $b "'/>"
+      "<rect x='114' y='68' width='30' height='256' fill='" $d "'/>"
+      "<rect x='236' y='68' width='24' height='256' fill='" $a "'/>"
+      "<path d='M170 132 L286 132 M170 172 L286 172 M170 212 L250 212' stroke='" $a "' stroke-width='7' opacity='.55' stroke-linecap='round'/>"]]
+  [case "pen"
+    [$concat
+      "<rect x='96' y='182' width='210' height='36' rx='18' transform='rotate(-28 200 200)' fill='" $b "'/>"
+      "<path d='M292 118 L338 82 L344 116 L306 148 Z' fill='" $a "'/>"
+      "<path d='M316 100 L336 84' stroke='" $d "' stroke-width='5' stroke-linecap='round'/>"
+      "<rect x='118' y='214' width='58' height='36' rx='18' transform='rotate(-28 200 200)' fill='" $d "'/>"
+      "<circle cx='96' cy='288' r='13' fill='" $d "'/>"]]
+  [case "lamp"
+    [$concat
+      "<ellipse cx='200' cy='320' rx='94' ry='16' fill='" $d "'/>"
+      "<path d='M200 316 L200 208 L120 150' fill='none' stroke='" $b "' stroke-width='16' stroke-linecap='round'/>"
+      "<path d='M78 92 L166 148 L134 194 L52 132 Z' fill='" $b "'/>"
+      "<path d='M84 128 L146 170' stroke='" $a "' stroke-width='12' stroke-linecap='round'/>"
+      "<circle cx='200' cy='208' r='14' fill='" $a "'/>"]]
+  [case "beans"
+    [$concat
+      "<path d='M116 122 L284 122 L296 316 Q297 328 285 328 L115 328 Q103 328 104 316 Z' fill='" $b "'/>"
+      "<rect x='108' y='104' width='184' height='30' rx='8' fill='" $d "'/>"
+      "<rect x='134' y='176' width='132' height='84' rx='10' fill='" $a "'/>"
+      "<ellipse cx='176' cy='218' rx='19' ry='13' transform='rotate(-28 176 218)' fill='" $d "'/>"
+      "<ellipse cx='224' cy='218' rx='19' ry='13' transform='rotate(-28 224 218)' fill='" $d "'/>"
+      "<path d='M134 290 L266 290' stroke='" $a "' stroke-width='8' opacity='.7' stroke-linecap='round'/>"]]
+  [case "brewer"
+    [$concat
+      "<path d='M112 128 L288 128 L216 236 L184 236 Z' fill='" $b "'/>"
+      "<path d='M136 152 L264 152 L212 228 L188 228 Z' fill='" $a "'/>"
+      "<path d='M150 250 Q112 322 200 322 Q288 322 250 250 Z' fill='" $d "'/>"
+      "<path d='M158 262 Q132 310 200 310 Q268 310 242 262 Z' fill='" $a "' opacity='.5'/>"
+      "<rect x='184' y='232' width='32' height='24' fill='" $b "'/>"]]
+  [case "grinder"
+    [$concat
+      "<path d='M136 148 L264 148 L252 306 Q251 318 239 318 L161 318 Q149 318 148 306 Z' fill='" $b "'/>"
+      "<rect x='128' y='134' width='144' height='26' rx='10' fill='" $d "'/>"
+      "<path d='M200 132 L200 84 L262 62' fill='none' stroke='" $d "' stroke-width='12' stroke-linecap='round'/>"
+      "<circle cx='266' cy='60' r='17' fill='" $a "'/>"
+      "<rect x='158' y='222' width='84' height='58' rx='10' fill='" $a "' opacity='.85'/>"]]
+  [else [$concat "<circle cx='200' cy='200' r='96' fill='" $b "'/>"]]]]
+
+[?def art-svg pure [returns string] ($fam::string $w::element)
+  [$concat
+   "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 400 400' width='400' height='400' role='img'>"
+   "<rect width='400' height='400' rx='24' fill='" [$string $w@wash] "'/>"
+   "<ellipse cx='200' cy='332' rx='128' ry='20' fill='" [$string $w@shade] "' opacity='.14'/>"
+   [$art-body $fam [$string $w@body] [$string $w@shade] [$string $w@accent]]
+   "</svg>"]]
+
+# ── one product ─────────────────────────────────────────────────────────────
+
+[?def nice-price pure [returns int] ($lo::int $hi::int $s::int)
+  [+ [* 100 [$between $lo $hi $s 21]] [$pick (0, 50, 95, 99, 25, 0) $s 22]]]
+
+[?def stock-of pure [returns int] ($s::int)
+  [?let [= $r [$mod [$h $s 31] 100]]
+    [?if [< $r 6]  [then 0]
+      [else [?if [< $r 15] [then [$between 1 3 $s 32]]
+              [else [$between 4 180 $s 33]]]]]]]
+
+[?def review-count pure [returns int] ($s::int)
+  [?let [= $r [$mod [$h $s 41] 100]]
+    [?if [< $r 12] [then 0]
+      [else [?if [< $r 55] [then [$between 1 40 $s 42]]
+              [else [?if [< $r 88] [then [$between 40 300 $s 43]]
+                      [else [$between 300 2400 $s 44]]]]]]]]]
+
+# The rating band is deliberately not uniform: real catalogues cluster high and
+# have a thin tail, and a facet or a sort tested against a flat distribution is
+# a facet tested against nothing.
+[?def rating-of pure [returns int] ($s::int)
+  [?let [= $r [$mod [$h $s 51] 100]]
+    [?if [< $r 8]  [then [$between 26 36 $s 52]]
+      [else [?if [< $r 30] [then [$between 37 42 $s 53]]
+              [else [$between 43 50 $s 54]]]]]]]
+
+[?def variant-axis pure [returns string] ($fam::string)
+  [?if [$strings:contains "duvet towel rug notebook beans brewer bag pack" $fam]
+    [then "size"] [else "colour"]]]
+
+[?def variants-of pure [returns any] ($fam::string $base::string $cents::int $s::int)
+  [?let
+    [= $n    [$pick (0, 0, 2, 3, 4, 2, 3) $s 61]]
+    [= $axis [$variant-axis $fam]]
+    [= $pool [?if [= $axis "size"] [then [$specs-of $fam]] [else [?for [in $w [$ways]] [yield [$string $w@name]]]]]]
+    [; THE FIRST OPTION IS THE ONE IN THE PICTURE. The depiction is drawn in the
+       product's own colourway, so a variant list that started somewhere else
+       would show a plum pan and offer slate and graphite — the projection would
+       be correct and the store would be lying. ]
+    [= $start [?if [= $axis "size"] [then [$mod [$h $s 62] [$count $pool]]] [else [$mod [$h $s 4] [$count $pool]]]]]
+    [?if [= $n 0] [then ()]
+      [else
+        [?for [in $i [$range 0 [- $n 1]]]
+          [yield
+            [?let
+              [= $lab [$nth $pool [+ 1 [$mod [+ $start $i] [$count $pool]]]]]
+              [variant [?attr "sku"   [$concat $base "-" [$strings:upper [$strings:slice $lab 1 2]] [$string $i]]]
+                       [?attr "label" $lab]
+                       [?attr "axis"  $axis]
+                       [?attr "price" [$money [+ $cents [* 100 [* $i [$pick (0, 0, 4, 8, 12) $s 63]]]]]]
+                       [?attr "stock" [$string [$stock-of [+ $s [* 7919 [+ $i 1]]]]]]]]]]]]]]
+
+[; `[$exists]` CANNOT TELL FOUND-ONE FROM FOUND-NONE — it is false for a single
+   element taken with [$first] and false for absence alike (#854). Counting is
+   the question that has an answer. W5 recorded this trap and this file walked
+   straight into it: every blurb came out as the opener plus a trailing space,
+   which reads as a stylistic choice rather than as a bug, which is exactly why
+   the trap is worth a comment. ]
+[?def blurb-of pure [returns string] ($fam::string $type::string $attrs::any $s::int)
+  [?if [= [$count $attrs] 0]
+    [then [$pick [$openers] $s 71]]
+    [else
+      [?let [= $a1 [$nth $attrs 1]]
+        [$concat [$pick [$openers] $s 71] " " [$string $a1@label] ": " [$string $a1@value]
+                 [?if [= [$string $a1@unit] ""] [then ""] [else [$concat " " [$string $a1@unit]]]] "."]]]]]
+
+[?def product-of pure [returns element] ($c::element $dept::element $i::int $gi::int)
+  [?let
+    [= $s     [+ [* $gi 977] 7]]
+    [= $fam   [$string $c@fam]]
+    [= $type  [$pick [$types-of $fam] $s 1]]
+    [= $spec  [$pick [$specs-of $fam] $s 2]]
+    [= $line  [$pick [$lines] $s 3]]
+    [= $w     [$pick [$ways] $s 4]]
+    [= $sku   [$concat [$string $c@code] "-" [$pad4 $gi]]]
+    [= $cents [$nice-price [$cast [$string $c@lo] :int] [$cast [$string $c@hi] :int] $s]]
+    [= $attrs [$attrs-of $fam $s]]
+    [= $name  [$concat $line " " $spec " " $type]]
+    [= $stock [$stock-of $s]]
+    [product
+      [?attr "sku"        $sku]
+      [?attr "name"       $name]
+      [?attr "brand"      [$string $dept@brand]]
+      [?attr "department" [$string $c@dept]]
+      [?attr "category"   [$string $c@slug]]
+      [?attr "price"      [$money $cents]]
+      [?attr "currency"   "USD"]
+      [; a rating with no reviewers is a claim with no witnesses (W22 audit,
+         F6): a product nobody has reviewed carries NO rating, and the card
+         drops the row rather than starring an empty room. ]
+      [?attr "rating"     [?if [= [$review-count $s] 0] [then ""] [else [$one-dp [$rating-of $s]]]]]
+      [?attr "reviews"    [$string [$review-count $s]]]
+      [?attr "stock"      [$string $stock]]
+      [?attr "promise"    [?if [= $stock 0]
+                            [then "Out of stock — tell me when it is back"]
+                            [else [$pick [$promises] $s 5]]]]
+      [?attr "blurb"      [$blurb-of $fam $type $attrs $s]]
+      [?attr "art"        [$concat "/static/art/" $sku ".svg"]]
+      [?attr "alt"        [$concat "Illustration of the " $line " " $spec " " $type ", in " [$strings:lower [$string $w@name]]]]
+      [?attr "colourway"  [$string $w@name]]
+      [?attr "subscribable" [?if [or [= $fam "beans"] [and [= $fam "towel"] [< [$mod [$h $s 81] 10] 3]]]
+                              [then "true"] [else "false"]]]
+      [attrs    [?splice $attrs]]
+      [variants [?splice [$variants-of $fam $sku $cents $s]]]]]]
+
+# ── reviews ─────────────────────────────────────────────────────────────────
+# Not every product has written reviews, which is what a real catalogue looks
+# like and what makes the empty-reviews state a state the store actually meets.
+
+[?def reviewers pure [returns any] ()
+  ("A. Okonkwo", "M. Halloran", "S. Petrakis", "J. Whitlock", "R. Nakamura",
+   "T. Bergström", "D. Achebe", "K. Lindqvist", "P. Duarte", "H. Mwangi",
+   "L. Fournier", "N. Oyelaran", "C. Vasquez", "E. Strandberg", "F. Delacroix")]
+
+[?def review-titles pure [returns any] ()
+  ("Does what it says", "Four years in, still fine", "Better than the one it replaced",
+   "Heavier than I expected, in a good way", "Would buy again", "Small complaint, big recommendation",
+   "Exactly right", "Not for everyone", "Worth the money", "The last one I will need")]
+
+[?def review-bodies pure [returns any] ()
+  ("Arrived two days early, packed properly, and has been in daily use since. No notes.",
+   "I read the specification twice before ordering and it is accurate, which is rarer than it should be.",
+   "The finish marks more easily than I expected. Everything else about it is excellent and I would order it again.",
+   "Replaced something twice the price that lasted a third as long. Draw your own conclusions.",
+   "It is not the prettiest thing I own. It is the one I reach for first, every time.",
+   "Took a fortnight to get used to the weight and now anything lighter feels wrong.",
+   "Bought one, then bought two more as presents. Both recipients have since bought their own.",
+   "Good, with one caveat: the instructions are almost useless. The object is not.",
+   "Third year of this being outdoors in bad weather. It looks it, and it still works.",
+   "If you are hesitating on the price, do not. The cheap version costs more over five years.")]
+
+[?def reviews-for pure [returns any] ($sku::string $gi::int $count::int)
+  [?let
+    [= $s [+ [* $gi 977] 7]]
+    [; a product that CLAIMS reviews carries at least one written one — the
+       claimed count with zero written text was F6's "still being moderated"
+       invention. The written ones are the most recent few of the count, and
+       the detail page says so. ]
+    [= $n [?if [= $count 0] [then 0] [else [$pick (1, 2, 3, 1, 2, 1, 2) $s 91]]]]
+    [?if [= $n 0] [then ()]
+      [else
+        [?for [in $k [$range 0 [- $n 1]]]
+          [yield
+            [review [?attr "id"     [$concat "r-" $sku "-" [$string $k]]]
+                    [?attr "sku"    $sku]
+                    [?attr "author" [$pick [$reviewers] [+ $s [* $k 31]] 92]]
+                    [?attr "rating" [$one-dp [$pick (50, 50, 40, 40, 30, 45) [+ $s [* $k 31]] 93]]]
+                    [?attr "title"  [$pick [$review-titles] [+ $s [* $k 31]] 94]]
+                    [?attr "body"   [$pick [$review-bodies] [+ $s [* $k 31]] 95]]
+                    [?attr "posted" [$concat [$pick ("3", "7", "11", "18", "24", "31") [+ $s $k] 96]
+                                             " " [$pick ("January", "March", "April", "June", "August") [+ $s $k] 97]
+                                             " 2026"]]]]]]]]]
+
+# ── the run ─────────────────────────────────────────────────────────────────
+
+[?let
+  [= $depts [$dept-table]]
+  [= $cats  [$cat-table]]
+
+  [; global index, so every SKU in the store is distinct and the seed of a
+     product does not depend on how many categories came before it changing. ]
+  [= $counts [?for [in $c $cats] [yield [$cast [$string $c@n] :int]]]]
+  [= $offsets [?for [in $ci [$range 1 [$count $cats]]]
+                [yield [?if [= $ci 1] [then 0]
+                         [else [$reduce [?for [in $cj [$range 1 [- $ci 1]]] [yield [$nth $counts $cj]]]
+                                 [?fn ($a $b) [+ $a $b]] 0]]]]]]
+
+  [= $per-cat
+     [?for [in $ci [$range 1 [$count $cats]]]
+       [yield
+         [?let
+           [= $c   [$nth $cats $ci]]
+           [= $off [$nth $offsets $ci]]
+           [= $d   [$first [?for [in $x $depts] [where [= [$string $x@slug] [$string $c@dept]]] [yield $x]]]]
+           [cat-products [?attr "slug" [$string $c@slug]]
+             [?splice [?for [in $i [$range 0 [- [$cast [$string $c@n] :int] 1]]]
+                        [yield [$product-of $c $d $i [+ 1 [+ $off $i]]]]]]]]]]]
+
+  [; ONE FLAT SEQUENCE, via a container and the descendant axis. A [?for] that
+     yields sequences gives a sequence OF sequences, and `[?splice]` is legal
+     only in a multi-sibling slot — so the flattening happens where flattening
+     is a legal thing to ask for. ]
+  [= $prod-box [all-products [?splice $per-cat]]]
+  [= $all-products [?for [in $p $prod-box//product] [yield $p]]]
+
+  [; the catalogue document. Departments and categories carry their own counts
+     because a count is data the customer is shown (P0-85), and a projection
+     that recomputed it would be recomputing something the document knows. ]
+  [= $catalog
+     [catalog store="ORIEL" currency="USD"
+       [departments
+         [?splice [?for [in $d $depts]
+                    [yield [department
+                             [?attr "slug"  [$string $d@slug]]
+                             [?attr "name"  [$string $d@name]]
+                             [?attr "brand" [$string $d@brand]]
+                             [?attr "blurb" [$string $d@blurb]]
+                             [?attr "count" [$string [$reduce [?for [in $c $cats]
+                                                                [where [= [$string $c@dept] [$string $d@slug]]]
+                                                                [yield [$cast [$string $c@n] :int]]]
+                                                       [?fn ($a $b) [+ $a $b]] 0]]]]]]]]
+       [categories
+         [?splice [?for [in $c $cats]
+                    [yield [category
+                             [?attr "slug"       [$string $c@slug]]
+                             [?attr "name"       [$string $c@name]]
+                             [?attr "department" [$string $c@dept]]
+                             [?attr "blurb"      [$string $c@blurb]]
+                             [?attr "count"      [$string $c@n]]
+                             [facets [?splice [?for [in $f [$strings:split [$string $c@facets] " "]]
+                                                [yield [facet [?attr "name" $f]]]]]]
+                             [sorts  [?splice [?for [in $f [$strings:split [$string $c@sorts] " "]]
+                                                [yield [sort [?attr "name" $f]]]]]]]]]]]
+       [products [?splice $all-products]]]]
+
+  [; FLAT, through a carrier and the descendant axis — the all-products
+     pattern, applied to its own output. The nested-sequence spelling this
+     replaces swallowed every SINGLE-review group whole (W22 audit, F6): the
+     one-element groups reached the canonical writer as strings, and
+     `//review` never saw them again. ]
+  [= $rev-box [rv [?splice [?for [in $p $all-products]
+                             [yield [$reviews-for [$string $p@sku]
+                                      [$cast [$strings:slice [$string $p@sku] 4 7] :int]
+                                      [$cast [$string $p@reviews] :int]]]]]]]
+  [= $reviews
+     [reviews [?splice [?for [in $r $rev-box//review] [yield $r]]]]]
+
+  [= $_c [$io:write-file "spec/03-approved/xap/demos/oriel/data/catalog.cxd" [$cx:canonical $catalog]]]
+  [= $_r [$io:write-file "spec/03-approved/xap/demos/oriel/data/reviews.cxd" [$cx:canonical $reviews]]]
+
+  [; the art. One file per SKU, from the product's own colourway, so a product
+     and its depiction cannot disagree about what colour the thing is. ]
+  [= $_a [?for [in $p $all-products]
+           [yield
+             [?let
+               [= $c [$first [?for [in $x $cats] [where [= [$string $x@slug] [$string $p@category]]] [yield $x]]]]
+               [= $w [$first [?for [in $x [$ways]] [where [= [$string $x@name] [$string $p@colourway]]] [yield $x]]]]
+               [$io:write-file [$concat "spec/03-approved/xap/demos/oriel/static/art/" [$string $p@sku] ".svg"]
+                               [$art-svg [$string $c@fam] $w]]]]]]
+
+  [$concat "catalogue: " [$string [$count $all-products]] " products, "
+           [$string [$count $cats]] " categories, "
+           [$string [$count $depts]] " departments, "
+           [$string [$count [?for [in $r $reviews//review] [yield $r]]]] " reviews"]]

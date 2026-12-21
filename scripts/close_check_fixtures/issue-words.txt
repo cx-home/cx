@@ -1,0 +1,1 @@
+Fixture issues 8 and 10: the card's words (CARD-WORDS-1) — ahead and parity meet the bar; behind refuses.

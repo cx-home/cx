@@ -1,0 +1,11 @@
+# scenario/colours.cx — list-colours asks for a field the catalog never had,
+# and the endpoint answers 200 with the failure in the BODY: the kit
+# classifies it by its extensions.code, not retryable, and keeps the 200 on
+# the err beside the classification it is not (connector.md §3.11.3).
+[?lib '../graphql-catalog.cx' as=gc]
+[?lib '../mock/catalog-host.cx' as=ch]
+[?let [= $h [$ch:host '..' './var' 'http://127.0.0.1:8831']]
+      [= $w [$gc:apply 'graphql-catalog/list-colours' [do 'graphql-catalog/list-colours'] $h]]
+  [?match $w
+    [case [err @code=$c @retryable=$r @status=$s] [colours refused=[$string $c] retryable=[$string $r] status=[$string $s]]]
+    [else [colours answered=[$count $w]]]]]

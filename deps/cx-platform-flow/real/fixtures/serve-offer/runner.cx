@@ -1,0 +1,7 @@
+[runner name="offer"
+  [journal url="file://@DIR@/j"]
+  [docs url="file://@DIR@/flows"]
+  [env 'env.cx']
+  [ingress bind="127.0.0.1:@PORT@"]
+  [on kind=webhook path="/orders" start="@ADDR@" as=principal:did:key:z6MkHook]
+  [courier every=200ms]]

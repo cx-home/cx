@@ -1,0 +1,3 @@
+[flow name="sign"
+  [args [order::string]]
+  [step name="approve" by=:principal to='principal:did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw' pivot=true [do 'shop/confirm' [order]]]]

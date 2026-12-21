@@ -161,7 +161,7 @@
     [$distinct [$fp:flat-map (($default,), $dirs) [?fn ($g) $g]]]]]
 
 # A repository's whole spec is spec/03-approved/ by the split's convention; a
-# repository born on its own (status=created, cx-platform-workbench, #1855)
+# repository born on its own (status=created, cx-platform-shell, #1855)
 # keeps its design under spec/ until it has an approved tier, so the default
 # falls back to spec/ when the tree holds no spec/03-approved/.
 # verified-dir: a directory the (pinned) tree must hold, or the build stops

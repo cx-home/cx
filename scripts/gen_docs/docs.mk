@@ -133,8 +133,11 @@ generated-outputs:
 ##                                   replayed, its links declared, no drift),
 ##                                   and so is the playground's picker,
 ##                                   scripts/gen_guide/playground/playground.primer.js
-##                                   (PLAY-1: the primer's fixtures, projected).
-docs-check: $(DOCS_CX_DEP) site-index-check
+##                                   (PLAY-1: the primer's fixtures, projected),
+##                                   and the report card docs/report-card.html
+##                                   (report-card-check: its data's fields and
+##                                   evidence, no drift; cx-private#2030).
+docs-check: $(DOCS_CX_DEP) site-index-check report-card-check
 	@CX_BIN="$(DOCS_CX_BIN)" $(DOCS_CX_BIN) $(DOCS_CAPS) $(DOCS_GEN)/primer_build.cx --check
 	@$(DOCS_CX_BIN) --allow-read --allow-write scripts/gen_guide/playground/primer_examples.cx --check
 

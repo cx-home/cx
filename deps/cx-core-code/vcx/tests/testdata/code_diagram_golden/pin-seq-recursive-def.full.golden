@@ -1,0 +1,11 @@
+sequenceDiagram
+  participant INPUT
+  participant jobs
+  participant producer
+  participant OUTPUT
+  activate producer
+  producer ->>+ jobs : 1
+  deactivate producer
+  participant main
+  Note over main : [$loopy] (recursive)
+  Note over INPUT : bind $ch

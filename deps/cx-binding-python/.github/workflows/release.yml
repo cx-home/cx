@@ -1,0 +1,80 @@
+# cx-binding-python — the release lane: a tag becomes a release (RULED: RS-7).
+#
+# RS-3: the five CX platform products, the bindings and the plumbing
+# repositories "change on their own cadence"; the nine V repositories release
+# with `cx` through its pins. Either way a release here is a TAG, and this
+# workflow turns the tag into a GitHub release that consumers pin by sha.
+#
+# The release names the sha, not only the tag, because the sha is what a
+# consumer's `deps.cxd` carries: a tag is a name this repository can move and
+# the pin must not be movable (the format's §2.1).
+#
+# It publishes nothing to a package index. RS-3 has the five CX products
+# shipping "through `cx-registry`, hash-pinned in `cx.lock`" and the bindings
+# through their language's package manager; both are their own step, added to
+# this file by the repository that has one.
+
+name: release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: [self-hosted, cx, role-v-toolchain]
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      # A release is cut from a tree whose own gate passes against its own
+      # pins. Nothing is released that the gate has not graded.
+      - name: sync the pins
+        run: make deps
+
+      - name: the gate
+        run: make check
+
+      - name: the release notes
+        id: notes
+        run: |
+          sha="$(git rev-parse HEAD)"
+          tag="${GITHUB_REF_NAME}"
+          {
+            echo "## cx-binding-python ${tag}"
+            echo
+            echo "Pin this release as:"
+            echo
+            echo '```'
+            echo "[dep repo=cx-binding-python sha=${sha} module='none' tag=${tag}]"
+            echo '```'
+            echo
+            echo "The sha is the pin; the tag is the name it was taken from."
+            echo
+            echo "### What this release was built against"
+            echo
+            echo '```'
+            cat deps.cxd
+            echo '```'
+          } > RELEASE_BODY.md
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+
+      - name: publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "${GITHUB_REF_NAME}" --title "cx-binding-python ${GITHUB_REF_NAME}" --notes-file RELEASE_BODY.md
+
+      # Consumers pull; this repository does not push a bump anywhere. What it
+      # does is say, once, that a release exists — every consumer's own
+      # bump-pins.yml is what reads that and opens its own PR (RS-7).
+      - name: announce the release to consumers
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "cx-binding-python ${GITHUB_REF_NAME} = ${{ steps.notes.outputs.sha }}"
+          echo "Consumers pull: each consumer's bump-pins.yml opens its own PR."

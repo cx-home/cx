@@ -1,0 +1,21 @@
+# real/fixtures/xco/didserve.cx PORT SECS — the did:web DOMAIN (RULED: XCO-5):
+# `https://127.0.0.1:PORT/.well-known/did.json`, the carrier's DID document, over
+# TLS with the test pair (tls-pair.cxd), for SECS seconds. The domain publishes the
+# document; the carrier host never serves it. `[$http:serve]` reads its server
+# identity from files, so the pair is written out beside the case first.
+[?lib 'cx-platform/http' as=http]
+[?lib 'cx-stdlib/io'     as=io]
+[?lib 'cx-stdlib/env'    as=env]
+[?let [= $argv [$env:argv]]
+      [= $pair [$first [$cx:select [$cx:parse [$io:read-file "@DIR@/tls-pair.cxd"]] "//tls-pair"]]]
+      [= $_c [$io:write-file "@DIR@/domain.crt" [$concat [$str-trim [$string [$text $pair/cert]]] "\n"]]]
+      [= $_k [$io:write-file "@DIR@/domain.key" [$concat [$str-trim [$string [$text $pair/key]]] "\n"]]]
+      [= $doc [$io:read-file "@DIR@/did.json"]]
+      [= $handler [?fn ($req)
+                    [?if [= [$string $req@path] "/.well-known/did.json"]
+                      [then [response status=200 [headers [header name=content-type value=application/json]] [body $doc]]]
+                      [else [response status=404]]]]]
+      [= $s [$http:serve [$concat "tls://127.0.0.1:" [$nth $argv 2]] $handler
+              {tls: {cert: "@DIR@/domain.crt", key: "@DIR@/domain.key"}}]]
+      [= $w [?to-sequence [?for [in $i [$range 1 [cast [$nth $argv 3] :int]]] [yield [?sleep 1s]]]]]
+  [served]]

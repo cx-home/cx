@@ -1,0 +1,45 @@
+[deps
+  [doc [#
+The repositories cx-binding-go builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is cx-decisions:spec/03-approved/process/repository-dependency-pins.md.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+Re-pinned 2026-10-07 (cx-private#1858; RULED: RS-7, RS-36): the row pinned the
+pre-split front door 7b96250b, then the front door's release/0.18 head. Since
+cx-private#1858's owner ruling (c) no row pins the front door: what this
+repository reads from a pin is cx-core-code's — the published ABI vectors
+conformance/abi.cxd (RULED: D75a, RS-31), which the lanes drive, moved there
+beside libcx and tests/abi/c_abi_test.c, the test that proves them, and the
+engine libcx is built from (vcx/) lives there too. cx-binding-go imports no CX
+module, so the row's module= is the pinned repository's own name (spec §2: it
+provides no module namespace to this consumer).
+
+cx-core-data is pinned for its conformance suites (cx-binding-go#3): the
+ast_bin reader is graded against conformance/ast_bin.cxd from cx-core-data
+58940780 on (the wide container tags of cx-core-data#84), read from
+deps/cx-core-data by astbin_conformance_test.go — a missing suite fails,
+never skips.
+#]]
+
+  [dep repo=cx-core-code sha=9799b1269b47912a4dca399e7adb0b23d07549e6 module='cx-core-code']
+  [dep repo=cx-core-data sha=58940780b35e2e74258cc9ddcf3fabe8d19cc5ab module='cx-core-data']
+]

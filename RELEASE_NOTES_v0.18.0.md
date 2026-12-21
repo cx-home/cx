@@ -1,306 +1,335 @@
 # CX v0.18.0 — Release Notes
 
-**Date:** set when the tag is cut (RULED: FW-2 — the tag waits for the flow
-waves below to close; see "Flow waves")
-**Tag:** `v0.18.0`
+What v0.18.0 adds, what it changes, and what to do before you upgrade.
+Every issue has its own line in [`CHANGELOG.md`](CHANGELOG.md).
 
-The **split** release. CX stops being one repository and becomes a graph of
-them: `cx` is the thin front door, `cx-core-data` and `cx-core-code` are the
-two frozen rings underneath it, and every platform product, language
-binding, and ecosystem piece (registry, decisions, tooling) is its own
-repository, pinned by sha in `deps.cxd` (owner, 2026-09-21; design of record
-[#1589](https://github.com/cx-home/cx-private/issues/1589), execution
-tracked on [#1591](https://github.com/cx-home/cx-private/issues/1591), the
-decisions RS-1…RS-32). Alongside the split, this release lands the
-constraint grammar's four waves end to end — a feature's laws are now
-declared *and evaluated*, not just documented — a SAML 2.0 service-provider
-verify core, module-load purity checking, and a season of measured
-memory/perf repairs.
+**Tag:** `v0.18.0`. **Date:** set when the tag is cut. Current to 2026-12-20,
+`release/0.18` at `d6c41dbb5` and the riders of its last merge train.
 
-**The split and the tag are deliberately decoupled (RULED: FW-2).** The split
-lands on its own timeline; the `v0.18.0` tag additionally waits for eight
-`prio:high` flow issues the owner ruled into this release, because the
-ecosystem's own CI/CD runs on `cx flow` starting here (RULED: FW-1). See
-"Flow waves" below for the list — none of it is landed on this head.
+**Before you upgrade:** republish feature packages. The feature runtime's
+entry points take `$host` where they took a store handle. See
+[Migration](#migration).
 
-**One deliberate break to know before upgrading:** the feature runtime
-contract's argument changed kind, not just shape (`$host` replaces the bare
-store handle) — see Migration.
+## Speed
 
-## Headlines
+Every number here is a row on the
+[report card](https://cxhome.org/report-card.html).
 
-- **CX is now a graph of repositories, split by product (RS-1…RS-32).**
-  There are exactly two rings — Ring 0, the data format (`cx-core-data`),
-  and Ring 1, the language (`cx-core-code`) — frozen, each an import
-  contract the build enforces (RS-1: Ring 0 cannot execute; Ring 1 cannot
-  reach a socket, a store, or a protocol). Everything else is a **group**
-  with a declared, acyclic import graph over the rings: the **platform**
-  group ships one repository per product rather than per library (RS-2) —
-  `cx-platform-net`, `-mail`, `-store`, `-db`, `-identity`, `-fabric`,
-  `-xsp`, `-xap`, `-connector`, `-sso`, `-flow`, `-ux`, `-agent` — the
-  **binding** group (`cx-binding-python`, `-go`, `-rust`, `-v` shipping;
-  `-typescript`, `-java`, `-kotlin`, `-csharp`, `-swift`, `-ruby` archived),
-  and the **ecosystem** group (`cx-registry`, `cx-decisions`, `cx-tooling`).
-  `cx` itself pins the whole graph in `deps.cxd` (fifteen `[dep]` rows on
-  this head) and is what a user installs; `cx-private` stays private as the
-  orchestration repository — the ledger, the process specs, the runner
-  configuration and boards (RS-11, amended by D59a: `cx` is *created* by the
-  extraction recipe from the allocation's `repo=cx` paths, not `cx-private`
-  renamed). `make deps-sync` fetches every pin and fails closed on a stale
-  one or a drifted checkout — it never warns (RS-7: "a release cut ships
-  whatever is pinned") — and every V product in the four `cx` profile
-  builds (platform/data/embed/cli) compiles from its pinned checkout, not
-  from a tree copy. Twenty-one of the platform/binding/ecosystem
-  repositories are extracted as of this cut; `cx-core-code` and `cx` itself
-  are the last two, built by the same recipe immediately ahead of the tag.
-  The public mirror allowlist script (`scripts/publish.sh`, the old
-  `cx-home/cx`-from-`cx-private` copy) retires with it — public or private
-  is a setting per repository now, not a filtered copy of one (RS-11).
+- **Native against CPython.** spectral-norm runs in 0.84 s against 103.57 s,
+  123× faster, n-body 48.6× faster and a 100 MB CSV aggregate 7.7× faster,
+  each on less memory
+  ([same program, same box, same run](https://cxhome.org/report-card.html#native-vs-python)).
+- **Native against DuckDB and polars.** Level with the best of the two on all
+  22 TPC-H queries, time and memory, and ahead on the 15 H2O queries
+  ([the native rows](https://cxhome.org/report-card.html#language-native)).
+- **Native against Go.** mandelbrot at 16,000 runs in 459.9 ms against
+  472.2 ms
+  ([the native rows](https://cxhome.org/report-card.html#language-native)).
+- **The store against RocksDB.** Level with one writer, 1.95× ahead with 16
+  (3,072 appends a second against 1,574) and ahead with 64 (9,199 against
+  7,122); peak memory on the 60-second heavy-write run is behind, 371.1 MB
+  against 281.0 MB
+  ([the platform rows](https://cxhome.org/report-card.html#platform),
+  [cx-private#2123](https://github.com/cx-home/cx-private/issues/2123)).
+- **The store's append has a limit a test holds.** A journal `append-all`
+  with its close costs 380 ns a record and peaks at 17.06 MB at 768,000
+  records
+  ([the append row](https://cxhome.org/report-card.html#cs197-append-fixed-limits)).
+- **A connector against Python.** A walk of 100,000 records from a paged API
+  into a table takes 0.4742 s against 0.4757 s, on 37.70 MB against 36.50 MB
+  ([the walk row](https://cxhome.org/report-card.html#cn58-walk-to-table-vs-python)).
+- **Parallel.** `[par]` on 28 workers, interpreted, aggregates the 100 MB CSV
+  in 0.054 s against 3.54 s for Python's multiprocessing pool
+  ([the interpreted rows](https://cxhome.org/report-card.html#language-interpreted)).
 
-- **The constraint grammar is complete — a feature's laws are declared
-  *and evaluated*, in one pass, end to end (#1301, #1302, #1303, #1304,
-  #1305, #1306, #1307, #1193; RULED: 1308-CG-1…CG-7).** A `[rule]` used to
-  carry a prose `[statement]` that nothing ran; enforcement depended on
-  whichever module `apply` happened to check it, or on nobody. Four waves
-  close that at the ONE pre-commit enforcement point (§4.9, after the PEP
-  admits, before anything is appended): **wave A** puts a noun's `[field]`s,
-  their resolved `type=` (the closed scalar set, a sibling noun, or a
-  `[types]` declaration), and the bitemporal valid-time axis onto the
-  composed grammar itself, so a served grammar is sufficient for a client
-  without re-reading the source feature; **wave B** evaluates `[check]` as a
-  pure predicate over the intent and the merged row (refusing
-  `cx-err:CXER4865` on false), `kind=cardinality` over sibling-noun
-  alternatives (`cx-err:CXER4866`), and `[transition]` as a real state
-  machine on an enum field (`cx-err:CXER4868`, ordering derived rather than
-  hand-written); **wave C** ships the bitemporal read,
-  `[$xap:state RT PATH {at-seq: N, valid-at: T}]`, intersecting the journal
-  axis and the valid-time axis exactly as `core/bitemporal.md` names it;
-  **wave D** lets a `derived=true` noun carry its own `[fold]` — a planar
-  `[?for]` comprehension over its declared `[from …]` sources, held pure and
-  provenance-scoped by W13 — closing the `CXER4875` gap for a noun whose
-  producer is a query rather than a bound component. All four waves are
-  additive to a sealed contract except `type=`, which was free text and is
-  now closed (see Migration).
+## New
 
-- **A grammar's laws no longer follow their caller (RULED: GE-0…GE-3).** A
-  rule's `[check]` and a derived noun's `[fold]` used to evaluate in the
-  `cx:eval` sandbox, which installs the *caller's* `[?lib]` set — so the
-  same law admitted or refused an identical intent depending on what the
-  emitting program happened to import. The environment is now fixed by the
-  grammar itself: the expression's own bindings, the built-in operators, and
-  exactly `cx-stdlib/strings`, `cx-stdlib/math`, and `cx-stdlib/re`,
-  pre-imported under canonical prefixes — a module joins that list only by
-  ruling, with the case that motivated it, never because it happens to be
-  pure. A call to any other module is now a compose-time conflict (W10/W13)
-  rather than a runtime surprise.
+- **A first page that says what CX is.** The guide now opens on
+  "What is CX?": what CX is, the axiom, and seven figures drawn from the
+  registry when the page is built. The figures show data and code as two
+  halves of one form, pieces chaining output to input, the same pattern in
+  what ships and in what you write, code running only when allowed, an agent
+  writing a document and not an action, one source run interpreted or native,
+  and every library and platform component by name with a link to its page
+  ([cx-private#2178](https://github.com/cx-home/cx-private/issues/2178)).
+- **Native executables.** `cx build --native` runs the program once on a
+  training input, compiles each function it can to native code, and keeps the
+  rest on the evaluator. String loops, `[?match]` on strings, templates,
+  `[?zip]`, `[?map]`, closures, `[?reduce]` and the column verbs compile, so
+  `fasta`, `k-nucleotide`, `regex-redux`, `reverse-complement` and
+  `binary-trees` compile whole. `--native-only` and `CX_NATIVE_STRICT` name
+  every function that did not compile and fail the build.
+- **Column data and table verbs.** Shaped record lists live in an
+  Arrow-compatible columnar layout
+  ([cx-core-data#76](https://github.com/cx-home/cx-core-data/issues/76)).
+  They read from CSV, JSON, SQLite, Arrow IPC and Parquet, and pass to Arrow
+  without a copy. New verbs: `pivot` and unpivot, window verbs (rolling, rank,
+  `lag` and `lead`, cumulative), `resample`, the as-of join, and missing-value
+  handling
+  ([cx-core-code#165](https://github.com/cx-home/cx-core-code/issues/165)–[#168](https://github.com/cx-home/cx-core-code/issues/168)).
+  A 10-million-row pivot takes 38.8 ms against 232.6 ms for pandas
+  ([interpreted rows](https://cxhome.org/report-card.html#language-interpreted)).
+- **Spreadsheets.** `cx-stdlib/xlsx` reads and writes `.xlsx`, sheet
+  protection included
+  ([cx-core-code#157](https://github.com/cx-home/cx-core-code/issues/157)).
+  Reading a workbook a row at a time takes 1.54 s and 15.30 MB against
+  13.49 s and 50.08 MB for openpyxl
+  ([interpreted rows](https://cxhome.org/report-card.html#language-interpreted)).
+- **The store speaks the Postgres wire protocol and runs as a cluster.**
+  DBeaver and `psql` browse a cx store over its Postgres listener, with
+  SCRAM-SHA-256-PLUS on SSL sessions
+  ([cx-platform-store#92](https://github.com/cx-home/cx-platform-store/issues/92),
+  [#105](https://github.com/cx-home/cx-platform-store/issues/105)). A
+  replication group replaces a killed leaseholder without losing an
+  acknowledged write, and a rolling upgrade of a three-node store fails no
+  write
+  ([cx-private#2033](https://github.com/cx-home/cx-private/issues/2033)–[#2036](https://github.com/cx-home/cx-private/issues/2036)).
+  An ownership move stalls writes for 662 ms at 100,000 entries and 950 ms at
+  10 million, and loses none
+  ([own-bound rows](https://cxhome.org/report-card.html#own-bound)).
+- **Connectors.** Google Sheets, Drive and Docs behind one sign-in
+  ([cx-platform-connector#34](https://github.com/cx-home/cx-platform-connector/issues/34)–[#37](https://github.com/cx-home/cx-platform-connector/issues/37)),
+  SSE and WebSocket gateways, OpenPGP files over SFTP, and seven reference
+  connectors: REST, database, inbound webhook, GraphQL, SOAP, a flow across
+  two of them, and a bulk export. A walk or a sync takes `pace` and waits for
+  the vendor's window, a restarted walk resumes at its next page, and
+  `auth=refresh-token` rotates the stored token
+  ([cx-platform-connector#66](https://github.com/cx-home/cx-platform-connector/issues/66),
+  [#70](https://github.com/cx-home/cx-platform-connector/issues/70), [#72](https://github.com/cx-home/cx-platform-connector/issues/72),
+  [#83](https://github.com/cx-home/cx-platform-connector/issues/83)). A `kind=bus` gateway over a served fabric
+  commits a processed message exactly once
+  ([#47](https://github.com/cx-home/cx-platform-connector/issues/47)).
+- **Files, one way.** Read, write and update work the same across local
+  paths, HTTP(S), FTP, FTPS, SFTP and S3
+  ([cx-private#2125](https://github.com/cx-home/cx-private/issues/2125)).
+- **Libraries over HTTPS.** `cx lock` fetches each `https://` library and
+  writes its hash to `cx.lock`; a changed remote file refuses `CXER0209`, and
+  a built executable loads the locked library
+  ([cx-core-code#347](https://github.com/cx-home/cx-core-code/issues/347), [#348](https://github.com/cx-home/cx-core-code/issues/348)). The guide's
+  "Write a library and share it" walks it end to end
+  ([cx-private#2129](https://github.com/cx-home/cx-private/issues/2129)).
+- **Standard library.** ECDH key agreement, process resource limits,
+  `cx-stdlib/ffi` for calling C (behind `--allow-ffi`), complex numbers,
+  `env:stack`, `io:truncate`, `strings:strip-prefix` and `strip-suffix`.
+- **SAML 2.0.** `cx-stdlib/saml` verifies a service provider's responses
+  (#1091). `verify` takes the raw XML and the IdP's public keys and returns
+  the verified subtree, never a yes beside a document, so a signature-wrapping
+  attack has no unverified node to read. SHA-1 and every transform beyond
+  enveloped-signature and exclusive C14N refuse by name. `KeyInfo` is never
+  read. 81 cases are pinned against libxml2's canonical bytes.
+- **Install with Homebrew and pip.** `brew tap cx-home/cx`, then
+  `brew install cx-home/cx/cx`. The Python binding is on PyPI
+  ([cx-private#2043](https://github.com/cx-home/cx-private/issues/2043),
+  [#2044](https://github.com/cx-home/cx-private/issues/2044)).
+- **Editors.** A tree-sitter grammar, Vim and Neovim support, and a Mason
+  package for the `cx` language server
+  ([cx-private#2041](https://github.com/cx-home/cx-private/issues/2041),
+  [#2042](https://github.com/cx-home/cx-private/issues/2042)).
+- **The collector.** The V fork's garbage collector lets native code attach
+  threads, pin objects and enter safe regions, and frees a dropped closure's
+  context
+  ([cx-home/v#47](https://github.com/cx-home/v/issues/47),
+  [#105](https://github.com/cx-home/v/issues/105),
+  [#67](https://github.com/cx-home/v/issues/67)).
 
-- **The XAP feature runtime takes the deployment context, and the host
-  journals the canonical act (#1210, #1260; RULED: HC-1, CA-1/CA-4).** A
-  feature's `readout`/`apply`/`simulate` entry points now receive one
-  `[host tenant=… [store …] [journal …]]` element in the position a bare
-  store handle held — naming the tenant and, when the deployment declares
-  one, the act chain the runtime itself commits through, so a feature folds
-  and appends to its own tenant's journal without re-opening one from an
-  environment variable. Symmetrically, the deployment host's `POST /intent`
-  now journals the ACT itself (`[do 'ns/verb' [field value]…]`, bare or
-  inside `[event actor=? focus=? [do …]]`) instead of a fields-stripped
-  `[do 'ns/verb']` — a host-committed act can be replayed from the journal
-  for the first time, and a claimed `actor=` that does not match a proven
-  principal is refused. Both are cutover-first, no dual-accept — see
-  Migration.
+## The split
 
-- **`cx-stdlib/saml` — a SAML 2.0 service-provider verify core (#1091;
-  RULED: S-0…S-9).** `verify` takes raw XML octets and the IdP's public
-  keys and returns the verified subtree itself, never a boolean beside a
-  document, closing the class of signature-wrapping exploit that separates
-  the "valid" answer from the node a caller reads; `assertion` selects the
-  one covered `Assertion` under the `Response` envelope; `validate` checks
-  `Issuer`, `Conditions`, and bearer `SubjectConfirmation`; `attributes` /
-  `name-id` read every text node with comments elided. SHA-1 and every
-  transform beyond enveloped-signature + exclusive C14N refuse by name;
-  `KeyInfo` is never consulted. 81 cases (every XSW family, transform abuse,
-  well-formedness) pinned against libxml2's canonical octets, `CXER5400`–
-  `5411`.
+CX is a graph of repositories, pinned by commit in `deps.cxd`
+([#1589](https://github.com/cx-home/cx-private/issues/1589),
+[#1591](https://github.com/cx-home/cx-private/issues/1591)).
 
-- **A module's declared purity is checked where the risk actually is — at
-  load (#1298, #1288).** The static purity check ran for program-level
-  `[?def]`s only; `load_module` never called it, so a module (the larger
-  surface — stdlib, every `[?lib]` import) could declare a default-pure def
-  that calls an impure sibling, load clean, and hand every consumer relying
-  on the label — a `journal fold`/`snapshot` reducer, `validate`,
-  `simulate` — a claim the engine never checked. The loader now runs the
-  checker after imports resolve, for both call spellings
-  (`[$name …]`/bareword head), and refuses `cx-err:CXER0233` naming the def
-  and the callee. No shipped stdlib module was carrying the defect.
+- **Two rings.** `cx-core-data` is the data format. It cannot execute.
+  `cx-core-code` is the language. It cannot reach a socket, a store or a
+  protocol. The build enforces both.
+- **Platform**, one repository a product: `cx-platform-net`, `-mail`,
+  `-store`, `-db`, `-identity`, `-fabric`, `-xsp`, `-xap`, `-connector`,
+  `-sso`, `-flow`, `-ux`, `-agent`.
+- **Bindings:** `cx-binding-python`, `-go`, `-rust`, `-v`. The `-typescript`,
+  `-java`, `-kotlin`, `-csharp`, `-swift` and `-ruby` bindings are archived.
+- **Ecosystem:** `cx-registry`, `cx-decisions`, `cx-tooling`. The reference
+  applications live in `cx-platform-reference`.
+- **`cx`** is what you install. It pins 24 repositories, and `make deps-sync`
+  fetches each pin and stops on a stale one. A release ships what is pinned.
+- The documentation is one site, built from `docs-src/`, with a short README
+  in each repository.
+- The project's own build, merge and release run on `cx flow`.
 
-- **The playground gate grades the answer, not just the run (#1170;
-  RULED: 1170-a, 1170-b, 1170-c).** 182 examples used to be replayed and
-  judged only on exit code, so a semantics change could retire an example's
-  *meaning* — a bare-head construction change silently turned fourteen
-  examples into data literals, teaching a builtin call that had stopped
-  computing, for three release windows, undetected. The generator now pins
-  every audited answer (`examples.out.cxd`, the same shape the conformance
-  corpus uses) and `--check` diffs it; two structural lints (a bare head
-  that came to rest as data, a `[?let]` cascaded inside another `[?let]`'s
-  body) catch the classes by construction rather than by allow-list.
-  Nineteen playground examples were repaired against the shipped binary as
-  the first pass through the new gate (#1170 Part A) — the index-base
-  drift, the retired bare spelling, and four `[?sleep :mock]` examples that
-  had been demonstrating a parse error instead of the timing behavior they
-  name.
+## Grammar and composition
 
-- **Composition hygiene: names, keys, and declared surfaces (#1191, #1190,
-  #1327, #1217, #1314, #1285; RULED: 1191-a, 1190-a/b, 1327-a, 1217-VF-1,
-  789-WF-26a, 1314-c1…c4, VG-1).** A feature name is one segment — `/` is
-  the qualification separator and now refuses at both authoring
-  (`[pattern]`) and compose time, instead of silently working until an
-  ordering rule needed to know which side of the slash owned it (#1191). A
-  key registered exactly once is now a compose-report note
-  (`:solitary-key`), the typo class `order-id`/`order_id` used to pass
-  silently as two rulers (#1190). `cx-stdlib/flow` §3 carries a per-verb
-  status table a gate holds against the module in both directions, closing
-  a drift where the section named seventeen verbs and six existed (#1327).
-  `[$ux:form]` now dispatches on what its source *is*, reaching both of
-  CX's declaration systems — a `[?def]`/`[effects]` pair and a XAP feature
-  grammar's `[verb]`/`[noun]` — instead of refusing every grammar-declared
-  verb with a typo-shaped error (#1217). A flow `[step]` may declare
-  `attempts=N`, gated on the resolved command's own `idempotent=true`
-  disposition, never on the flow's say-so (#1314). A noun's `[views]`
-  clause (`sort`/`facet`/`default-order`/`hidden`) is compose-checked and
-  consumed by `cx-x/ux`'s table controls (#1285).
+- **A feature's rules run** (#1301–#1307, #1193). A `[rule]` used to carry
+  prose that nothing evaluated. Now, before anything is appended:
+  - a noun's `[field]`s, their `type=` and the valid-time axis are part of
+    the composed grammar, so a client needs only the served grammar;
+  - `[check]` is a pure predicate over the intent and the merged row
+    (`CXER4865`), `kind=cardinality` counts sibling nouns (`CXER4866`), and
+    `[transition]` is a state machine on an enum field (`CXER4868`);
+  - `[$xap:state RT PATH {at-seq: N, valid-at: T}]` reads at a journal
+    position and a valid time together;
+  - a `derived=true` noun carries its own `[fold]` over its `[from …]`
+    sources.
+- **A rule gives the same answer for every caller.** `[check]` and `[fold]`
+  see their own bindings, the built-in operators, and `cx-stdlib/strings`,
+  `math` and `re`. A call to any other module is a compose-time conflict.
+- **The feature runtime takes the deployment context** (#1210, #1260).
+  `readout`, `apply` and `simulate` receive one
+  `[host tenant=… [store …] [journal …]]` element, so a feature appends to
+  its own tenant's journal. The host's `POST /intent` journals the whole act,
+  `[do 'ns/verb' [field value]…]`, so a host-committed act replays from the
+  journal. An `actor=` that does not match a proven principal is refused.
 
-- **Two schema constraints close real authoring gaps (#1155; RULED: EN-2,
-  EN-2 P16).** `[keys CLAUSE…]` closes a `[map K V]`'s *key* domain through
-  the existing `§7` clause catalog — `[keys [enum plus minus times]]` — with
-  `[req]` making the key set total (new code `S021`); a duplicate or empty
-  `[enum]` member list, in value position or inside `[keys]`, is now a
-  schema-load error (`S022`).
+## Flow
 
-- **Measured memory and latency repairs across the engine.** `--from=json
-  --to=json` on a 19 MB / 300k-record document: 1,181 MB → 685 MB peak RSS,
-  by making the two post-parse JSON passes identity-preserving instead of
-  rebuilding every node (#1226). The `cxel` live-memory lane: 15.507× →
-  7.600×, by routing an autotyped attribute's type name through the
-  56-byte inline field instead of pooling a 112-byte `AttributeMeta`
-  (#1275; `bench/repr`'s `BOUND_cxel` re-pins 16.30 → 8.00). `cx fmt`'s
-  worst-case outlier: 26 s / 3.3 GB → 0.60 s / 494 MB on the same 1.37 MB
-  document, by replacing a full V debug-string render with a compact tagged
-  fingerprint writer (#1281). A percentile bucketer that quoted its own
-  sentinel (`p50 = p99 = 9999999`) for any rank between fixed ladder rungs
-  now reads sorted samples at the 1-based rank and refuses itself if
-  min ≤ p50 ≤ p99 ≤ max does not hold (#1279). Evaluator hot paths (map key
-  lookup, `[$map:get]`/`contains`, operand classification in `+ - *`,
-  parameter defaults, call-env aliasing, interned scalar images) gained
-  2.6×–3.5× on their measured paths with byte-identical output (#1240,
-  #1243, #1244, #1245, #1247); the CX/XML/Markdown emitters write into one
-  `strings.Builder` instead of per-level `[]string` + `join`, −30 % wall /
-  −50 % peak RSS on a 90-deep 4.5 MB corpus (#1242 B). A committed perf
-  ratchet (`make perf-ratchet`) now aborts a cut on any benchmark more than
-  10 % slower than the previous release's measurement (#1249).
+- **[cx-platform-flow#3](https://github.com/cx-home/cx-platform-flow/issues/3) — who performs a step.** `by=:principal`, `:agent` or `:peer`. A step can offer work, escalate along a ladder, require a `quorum=`, send a `[notify]`, and be claimed, released or reassigned.
+- **[cx-platform-flow#4](https://github.com/cx-home/cx-platform-flow/issues/4) — `fleet`.** A live view of every run a party holds, with a pure check for stalled runs.
+- **[cx-platform-flow#5](https://github.com/cx-home/cx-platform-flow/issues/5) — `migrate`.** Moves running instances to a new flow version. A dry run sorts each run into clean, drifted or refused.
+- **[cx-platform-flow#6](https://github.com/cx-home/cx-platform-flow/issues/6) — flows across companies.** A `:peer` step is a delegated intent over XSP, answered by a signed acknowledgement.
+- **[cx-platform-flow#7](https://github.com/cx-home/cx-platform-flow/issues/7) — operator actions.** `cancel`, `pause`, `resume`, `skip`, `retry-now` and `resolve`.
+- **[cx-platform-flow#8](https://github.com/cx-home/cx-platform-flow/issues/8) — three more words.** `until`, `flow=` (a sub-flow by address) and `calendar=`.
+- **[cx-platform-xap#1](https://github.com/cx-home/cx-platform-xap/issues/1) — the XAP host runs flows.** An `[on …]` row in the deployment document binds a flow. The runner's signing key and connector credentials come in through a secrets handle, never the document ([cx-platform-xap#9](https://github.com/cx-home/cx-platform-xap/issues/9)).
+- **[cx-private#1498](https://github.com/cx-home/cx-private/issues/1498) — end users write automations.** "When X then Y" rules are composed in the studio or with `cx xap scaffold`, and published as a versioned feature.
 
-## Flow waves — the tag's gate (RULED: FW-1, FW-2)
+## Changed
 
-The repository split above lands on its own timeline; **the `v0.18.0` tag does
-not** — it is decoupled from the split and waits for eight `prio:high` issues
-the owner ruled into this release because the ecosystem's own CI/CD runs on
-`cx flow` starting with this release (RULED: FW-1, FW-2). These are stated
-here as the release's **scope**, not as landed: nothing below is shipped on
-this head, `flow.md` §3 still carries each as "named landing — not yet
-implemented", and the branch that closes the last of them appends the
-measured landings above this section.
+Each of these used to pass and now refuses, or answers differently.
 
-- **[cx-home/cx-platform-flow#3](https://github.com/cx-home/cx-platform-flow/issues/3) — the performer axis (W3, first in the ladder).** `by=:principal`/`:agent`/`:peer`, offers, ladders, `quorum=`, `[notify]`, `claim`/`release`/`reassign` (RULED: WF-4, WF-12, WF-21, WF-23, 1265-PW-1…3).
-- **[cx-home/cx-platform-flow#4](https://github.com/cx-home/cx-platform-flow/issues/4) — `fleet` (W4).** The pure stall predicate (RULED: WF-7).
-- **[cx-home/cx-platform-flow#5](https://github.com/cx-home/cx-platform-flow/issues/5) — `migrate` (W5).** The `[flow-lineage]` claim and the dry-run classification (RULED: WF-6).
-- **[cx-home/cx-platform-flow#6](https://github.com/cx-home/cx-platform-flow/issues/6) — the cross-company profile (W6).** The signed `step-ack` and the XSP `flow` token (RULED: WF-8).
-- **[cx-home/cx-platform-flow#7](https://github.com/cx-home/cx-platform-flow/issues/7) — the operator acts.** `cancel` / `pause` / `resume` / `skip` / `retry-now` and `resolve` (RULED: WF-19, WF-25, 1265-PB-8).
-- **[cx-home/cx-platform-flow#8](https://github.com/cx-home/cx-platform-flow/issues/8) — vocabulary round 2.** The three words still refused by landing: `until`, `flow=`, `calendar=` (RULED: WF-18, WF-22, WF-24).
-- **[cx-home/cx-platform-xap#1](https://github.com/cx-home/cx-platform-xap/issues/1) — the XAP host embeds the runner.** The `[on …]` row admitted into the deployment document, the host-side courier and `rearm` loop, byte-identical with `cx flow serve` (RULED: WF-28b, WF-29); the one item still waiting on its own ruling before code.
-- **[cx-home/cx-private#1498](https://github.com/cx-home/cx-private/issues/1498) — end-user automation authoring.** "When X then Y" from the surface through the studio and `cx xap scaffold`, published as a versioned feature; reopened into v0.18, last in the recommended order.
+- **A package signature covers the whole manifest, and you say whose
+  signature you accept** ([cx-platform-xap#33](https://github.com/cx-home/cx-platform-xap/issues/33)).
+  Before, the signature covered only the content hash: a manifest whose
+  `requires` or `exports` were changed after signing still verified, a
+  package signed with any key verified, and required packages were pinned
+  without being verified. Now `pkg-verify`, `pkg-install`, the `requires`
+  closure, a `pkg:` load and host boot run one chain: content hash, a
+  signature over the whole manifest (`CXER4882`), a publisher you named
+  (`CXER4888`), and the same for every required package. `versions=` on a
+  `[require]` reads `1.2.0`, `1.x`, `1.2.x` or `*`. See Migration.
 
-Recommended landing order (integrator, under INT-17 — an order, never
-membership): W3 → vocabulary round 2 → the operator acts → W4 → W5 → W6, the
-XAP host issue on its own ruling, `#1498` last. Tracked on
-[cx-home/cx-private#1354](https://github.com/cx-home/cx-private/issues/1354),
-Lane 2.
-
-## Changed (behavioral)
-
-- The feature runtime contract's entry points take `[host tenant=… [store
-  …] [journal …]]` in place of a bare store handle (#1210, RULED: HC-1) —
-  a KIND change, not additive; see Migration.
-- The XAP deployment host's `POST /intent` journals the canonical
-  `[do …]` act; the old fields-stripped `[intent …]` body is retired,
-  cutover-first — see Migration (#1260, RULED: CA-1/CA-4).
-- `[check]`/`[fold]` expressions evaluate in the grammar-fixed environment
-  (`strings`, `math`, `re`), never the caller's `[?lib]` set (RULED: GE-0…GE-3).
-- A feature name containing `/` refuses at authoring and at compose
-  (#1191, RULED: 1191-a).
-- `type=` on a grammar-declared field resolves only to the closed scalar
-  set, a sibling noun, or a `[types]` declaration — free text no longer
-  composes (RULED: 1308-CG-7).
-- A default-pure module `[?def]` calling a known-impure def or primitive
-  refuses `CXER0233` at load, by either call spelling (#1298, #1288).
-- `[keys …]` and `[enum]` payload rules join the schema clause catalog:
-  `S021` (incomplete required key set), `S022` (duplicate/empty enum
-  members) (RULED: EN-2, EN-2 P16).
-- Diagnostics render an atom bare (`:gone`) and a string quoted (`'gone'`)
-  rather than converging on one spelling for both.
-- An unreachable journal store's open/attach/verify calls propagate the
-  underlying store fault instead of reporting a chain-integrity finding
-  about a store that was never reached (#1293).
+- Feature entry points take `[host tenant=… [store …] [journal …]]`, not a
+  store handle (#1210). See Migration.
+- `POST /intent` journals the `[do …]` act. The `[intent …]` body is retired
+  (#1260). See Migration.
+- `[check]` and `[fold]` never see the caller's `[?lib]` set.
+- A feature name containing `/` refuses (#1191).
+- `type=` on a grammar field resolves to the closed scalar set, a sibling
+  noun or a `[types]` declaration. Free text does not compose.
+- A default-pure module def that calls an impure one refuses `CXER0233` at
+  load (#1298, #1288).
+- `S021` (incomplete required key set) and `S022` (duplicate or empty enum
+  members) are schema errors.
+- Diagnostics print an atom bare (`:gone`) and a string quoted (`'gone'`).
+- An unreachable journal store reports the store fault, not a chain-integrity
+  finding (#1293).
+- `map:entries` answers (key, value) pairs, so
+  `[?for [in ($k, $v) [$map:entries $m]] …]` walks a map
+  ([cx-core-code#197](https://github.com/cx-home/cx-core-code/issues/197)).
+- A typed table cell that is not its type's spelling (`abc` as `::int`)
+  refuses `CXER0290`
+  ([cx-core-data#90](https://github.com/cx-home/cx-core-data/issues/90),
+  [cx-private#2024](https://github.com/cx-home/cx-private/issues/2024)).
+- `[$string]` of more than one item refuses `CXER0100`
+  ([cx-core-code#193](https://github.com/cx-home/cx-core-code/issues/193)).
+- `time:parse-rfc3339`, `parse-date` and `parse-duration` refuse strings that
+  are not RFC 3339 dates or ISO 8601 durations
+  ([cx-core-code#128](https://github.com/cx-home/cx-core-code/issues/128)).
+- A `[?const]` inside a body refuses. Constants are top-level
+  ([cx-core-code#235](https://github.com/cx-home/cx-core-code/issues/235)).
+- `[set-attr NAME ()]` refuses an empty value
+  ([cx-core-code#214](https://github.com/cx-home/cx-core-code/issues/214)).
+- A program with invalid UTF-8 is a parse error, exit 1
+  ([cx-private#1567](https://github.com/cx-home/cx-private/issues/1567)).
+- `[?cx include]` needs the `read` grant and path admission
+  ([cx-private#1556](https://github.com/cx-home/cx-private/issues/1556)).
+- `cx build` refuses a module whose `def` body does not parse
+  ([cx-core-code#275](https://github.com/cx-home/cx-core-code/issues/275)).
+- The store's SQL facade builds no index or cache unless the store's options
+  ask for one
+  ([cx-platform-store#94](https://github.com/cx-home/cx-platform-store/issues/94)).
+- A builtin called with too few arguments answers `CXER0100` naming the
+  builtin. It used to end the process
+  ([cx-core-code#415](https://github.com/cx-home/cx-core-code/issues/415)).
+- `=` and `!=` answer the error when forcing a lazy operand fails, not
+  `false` or `true` ([cx-core-code#404](https://github.com/cx-home/cx-core-code/issues/404)).
+- `re:find-from` reads its position as a 1-based codepoint position
+  ([cx-core-code#401](https://github.com/cx-home/cx-core-code/issues/401)).
+- `cx.lock` is read from beside the program's source file, not the working
+  directory ([cx-core-code#357](https://github.com/cx-home/cx-core-code/issues/357)).
+- `http:send` and `http:get` send `Accept-Encoding: gzip` unless the caller
+  sets the header, and the options set on `[$http-client:client]` reach every
+  request ([cx-core-code#381](https://github.com/cx-home/cx-core-code/issues/381), [#370](https://github.com/cx-home/cx-core-code/issues/370)).
+- `io:update-file` over HTTP and HTTPS refuses a stale update `CXER3417` and
+  no longer creates an absent file
+  ([cx-platform-net#31](https://github.com/cx-home/cx-platform-net/issues/31), [#32](https://github.com/cx-home/cx-platform-net/issues/32)).
+- A connector act verb not declared `idempotent=true` is not sent again on a
+  500. A `kind=http` response over the 64 MiB body bound refuses `CXER6323`,
+  and a `walk-each` page over 100,000 items refuses `CXER6324`
+  ([cx-platform-connector#69](https://github.com/cx-home/cx-platform-connector/issues/69), [#67](https://github.com/cx-home/cx-platform-connector/issues/67),
+  [#68](https://github.com/cx-home/cx-platform-connector/issues/68)).
 
 ## Migration
 
-- **Feature packages must be republished.** The `readout`/`apply`/
-  `simulate` argument that used to be a bare store handle is now a `$host`
-  deployment-context element; a module built against the old contract has
-  the same arity and fails at its first store call rather than at load.
-  Republish against toolchain v0.18.0 or later; a package's `compatibility`
-  floor states the toolchain it validates against.
-- **Deployment hosts posting `[intent verb= field=…]` must move to the
-  canonical act form**, `[do 'ns/verb' [field value]…]` (bare, or inside
-  `[event actor=? focus=? [do …]]`); the old body now answers
-  `ok=false reason=intent-form-retired`.
-- **A grammar `[check]`/`[fold]` that called a module by relying on the
-  caller's imports** now composes as a conflict; move the call to one of
-  the three pre-imported modules or file the case for a new one to join by
-  ruling.
-- **A `type=` outside the three closed resolutions no longer composes.**
-  Re-declare it as a `[types]` member (`core/schema.md` shape) or a sibling
-  noun.
-- **`cx-home/cx-v` retires at this cut** (RULED: D81a). The V fork a CX
-  build patches is `cx-home/v`, branch `cx-patches-0.18`, pinned by every V
-  repository's `deps.cxd` `v-fork=`; `cx-home/cx-v` is archived with a
-  README pointing at `cx-home/v` and takes no further pushes. Anyone
-  tracking `cx-home/cx-v` directly should switch to the pinned fork.
-- **A downstream consumer of the old single-repository `cx-private`/
-  `cx-home/cx` mirror now depends on a graph of repositories.** `cx` still
-  pins and builds everything a user needs; a consumer building any one
-  product or binding directly should pin the specific `cx-platform-*` /
-  `cx-binding-*` / `cx-core-*` repository named in `deps.cxd` rather than a
-  path inside the old monorepo.
+- **Republish feature packages** against toolchain v0.18.0 or later. The
+  `readout`, `apply` and `simulate` argument is a `$host` element. A module
+  built against the old contract loads, then fails at its first store call.
+- **Sign published packages again.** A signature made before this release
+  is refused (`CXER4882`). Sign the manifest with `pkg-sign` and publish it
+  under the same name and version; `pkg-publish` admits a manifest that
+  differs only in its signature. A manifest hash you pinned before
+  (`pkg:name@version#sha2-256:…`, an installed deployment row) names the old
+  manifest: pin the new one, or install again.
+- **Name the publisher you accept.** By name, `pkg-verify` and `pkg-install`
+  take `{publishers: {<package>: <did>}}`, or the deployment document carries
+  a `[publishers [publisher name=… did=…]]` block. A `pkg:name@version` load
+  with no `#hash` reads the file `CX_PKG_PUBLISHERS` names. With none of
+  these a package referenced by name is refused (`CXER4888`); referenced by
+  manifest hash it needs none.
+- **Post the act form to `POST /intent`:** `[do 'ns/verb' [field value]…]`,
+  bare or inside `[event actor=? focus=? [do …]]`. The old
+  `[intent verb= field=…]` body answers `ok=false reason=intent-form-retired`.
+- **A `[check]` or `[fold]` that called a module through the caller's
+  imports** is a conflict. Use `strings`, `math` or `re`, or file the case
+  for another module.
+- **A free-text `type=`** does not compose. Declare it as a `[types]` member
+  or a sibling noun.
+- **`cx-home/cx-v` is retired.** The V fork is `cx-home/v`, branch
+  `cx-patches-0.18`.
+- **The single repository is gone.** `cx` still pins and builds everything a
+  user needs. To build one product or binding, pin its `cx-platform-*`,
+  `cx-binding-*` or `cx-core-*` repository from `deps.cxd`.
 
-## Known state, stated honestly
+## Known state
 
-- The split is not fully closed at this tag: `cx-core-code` and `cx` itself
-  are extracted last, immediately ahead of the release build, by the same
-  recipe as every other repository (D79a, D59a); the six archived-binding
-  repositories (`-typescript`, `-java`, `-kotlin`, `-csharp`, `-swift`,
-  `-ruby`) are allocation rows, not yet materialized. `reference-apps`
-  (D67a) is scheduled after this cut.
-- The documentation restructure (one site in `cx`, thin per-repository
-  READMEs, RS-28/RS-30) and the move to `cx flow` for CI/CD (RS-29) are
-  both **scheduled after this cut**, deliberately — landing them first was
-  weighed and refused (2–3 agent-days on the split's critical path).
-- Every component repository flips public at this cut in one pass, each
-  after its own `check-no-consumer-terms` run and a secrets scan over its
-  tree (D59a); `cx-private` stays private, holding the ledger, the process
-  specs, the runner configuration, and the boards.
+- **The store past 2 GiB.** A store whose active log or pack file passes
+  2 GiB opens again. Journals of 12, 48 and 100 million records written by
+  `append-all` each read back whole after a close and a reopen
+  ([cx-platform-store#223](https://github.com/cx-home/cx-platform-store/issues/223), [#226](https://github.com/cx-home/cx-platform-store/issues/226)). Its closing
+  comment lists the size limits. One commit into the active log is refused
+  with `CXER4600` at the 2 GiB view limit less a 256 MiB reserve, and the
+  next page appends. A record on the run lane holds 64 KiB; a larger one
+  takes the classic lane. A stream counts its records in a 32-bit sequence,
+  read as far as 1,000 million records.
+- **Open: append time past 12 million records.** The time to append a record
+  still rises with the stream's size
+  ([cx-platform-store#227](https://github.com/cx-home/cx-platform-store/issues/227)).
+- **Open: past 100 million records.** A store's memory and its pack sizes
+  grow with the store. No record is lost: a store of 1,000 million records
+  reopened and counted every one
+  ([cx-platform-store#228](https://github.com/cx-home/cx-platform-store/issues/228)).
+- **Open: peak memory against RocksDB** on the heavy-write run, the row under
+  Speed ([cx-private#2123](https://github.com/cx-home/cx-private/issues/2123)).
+- The store's FTP and FTPS backends are still in the binary
+  ([cx-platform-store#144](https://github.com/cx-home/cx-platform-store/issues/144)).
+- Component repositories are private. Each goes public at the cut, after its
+  own `check-no-consumer-terms` run and a secrets scan. `cx-private` stays
+  private.
 
 ## Toolchain
 
-- V fork: `cx-home/v`, branch `cx-patches-0.18`, pinned at
-  `501ce6e5f92643eb909adc3f7a7b4c2d1adaeeec` (every V-repository row in
-  `deps.cxd` carries this `v-fork=` sha) — the fork itself is no longer
-  mirrored to `cx-home/cx-v` (see Migration).
+- **V:** the fork `cx-home/v`, branch `cx-patches-0.18`, at
+  `1a018eb4ff825472f7c03e81a5fedc49f899e5e9` through the `third_party/v`
+  submodule. Every V product builds with that commit. A `v-fork=` value in
+  `deps.cxd` marks a row as a V repository; it does not choose the compiler.
+- **Pins:** `cx-core-code` at `505093922e700b2f5dd1a0685b9b6c6c232f36fa`,
+  `cx-core-data` at `39a02a3fde8a9a7386108f53a2298f056a6c3445` and
+  `cx-platform-store` at `9848eb58c005f45d4770eb69feffb7dde870b552`.
+  `deps.cxd` carries every other pin.
+- **C compiler:** the system C compiler through V, with profile-guided
+  optimisation (`make build-vcx-pgo`) at the tag.

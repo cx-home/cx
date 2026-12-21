@@ -1,0 +1,49 @@
+# reference/connectors/legacy-soap/legacy-soap.cx — THE WHOLE OF THE
+# CONNECTOR'S CODE (reference/connectors/README.md §2.5; connector.md §3.12,
+# §13.2; RULED: 1430-f, 1430-c, 728-CK-1, CK-5).
+#
+# A CONNECTOR IS A DECLARATION PLUS TWO DEFS. `apply` hands a committed act to
+# the kit — a walk for the observe verb, one run for the act — and `readout`
+# folds what a walk read. Everything between them is the engine's
+# (cx-platform/connector, the kind=soap adapter of §3.12): the WSDL read and
+# checked at plan, the envelope built with its WS-Addressing header and its
+# digest UsernameToken from the sealed credential, the body-cursor walk and
+# its one stop rule, the fault classified by the fault and never the 500, the
+# signature's scope and the Timestamp checked on what comes back, and one
+# audit record per call naming the action. There is no XML here, no cursor,
+# no retry and no password (I-4, I-5).
+
+[?lib 'cx-platform/connector' as=connector]
+
+[?def apply scope=public impure [effects [read] [write] [net] [clock] [env]] [returns any]
+     ($verb::string $intent::element $host::element)
+  [?let [= $c [$connector:open $host 'legacy-soap']]
+    [?if [$observes [$first [?for [in $f $host/features/feature] [where [= [$string $f@name] 'legacy-soap']] [yield $f]]] $verb]
+      [then [$listed [$connector:walk $c $verb $intent]]]
+      [else [$connector:run $c $verb $intent]]]]]
+
+# observes — whether `$verb` (qualified or not) is an observe verb of the
+# feature document: the verb `apply` walks.
+[?def observes scope=public pure [returns bool] ($feature $verb::string)
+  [?let [= $local [$str-replace $verb 'legacy-soap/' '']]
+    [> [$count [?for [in $v $feature/verbs/verb]
+                 [where [and [= [$string $v@name] $local] [= [$string $v@effect] 'observe']]]
+                 [yield $v]]] 0]]]
+
+# listed — a walk's pages, or the first err it carries, never both.
+[?def listed scope=public pure [returns any] ($walk)
+  [?let [= $errs [?for [in $e $walk] [where [?match $e [case [err] true] [else false]]] [yield $e]]]
+    [?if [> [$count $errs] 0] [then [$first $errs]] [else $walk]]]]
+
+# orders — the order ids a walk read: every `order` element of every page's
+# response, read off the envelope the kit's digest carries (the codec's own
+# reading — an XML element as [element name= ns=], its attributes children).
+[?def orders scope=public pure [returns any] ($walk)
+  [?to-sequence [?for [in $p $walk] [in $e $p/envelope] [in $b $e/body] [in $r $b/element] [in $o $r/element]
+                  [where [= [$string $o@name] 'order']]
+                  [yield [$string [$first [?for [in $a $o/attribute] [where [= [$string $a@name] 'id']] [yield $a@value]]]]]]]]
+
+# `readout` folds what a walk READ and never asks the service on its own.
+[?def readout scope=public pure [returns element] ($host::element $walk)
+  [readout title='Open orders' tenant=$host@tenant
+    [kv k='orders' v=[$count [$orders $walk]]]]]

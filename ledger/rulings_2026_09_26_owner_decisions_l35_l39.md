@@ -19,7 +19,7 @@ never on a command line, never in a log, the URL rule of the deps spec unchanged
 passes it as `env`. One cx-private branch carries the change; it reaches `cx` on the next refresh,
 after which the Site workflow is re-run and cxhome.org checked. The token retires by itself the day
 the components are public (Letter 35 (b) stays the end state). Rejected: (b) publishing the
-components now for a 404; (c) building the site on dev2.
+components now for a 404; (c) building the site on box-2.
 
 ## RUN-5 — a shared-slot step may run beside a SELECTED loop run under load 20 (Letter 38 = (a))
 

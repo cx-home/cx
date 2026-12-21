@@ -1,0 +1,68 @@
+[; reference/acme — THE ONE EXAMPLE CONNECTOR, end to end
+   (spec/03-approved/platform/connector.md §13; RULED: 1085-e, I-9).
+
+   It is a demonstration of the KIT, not a connector CX operates: the system
+   it speaks to is an in-tree mock served by `acme.mock.cx` on loopback.
+   Nothing about that mock is special-cased in `cx-platform/connector`; it
+   exists so that ONE document can show every mechanism reaching a real
+   socket at once — OAuth2 client credentials AND a bearer, cursor
+   pagination, `Link` pagination, a 429 with `Retry-After`, a per-minute
+   rate-limit window, retry with backoff, and schema discovery.
+
+   A CONNECTOR IS A FEATURE (RULED: CK-1). There is no connector document and
+   no fourth package kind: the transports are `[gateway]` rows of this
+   feature's ordinary `[source]` stack (CK-2), and `acme.cx` is two defs.
+
+   THE SHAPE IS HERE, THE BINDING IS IN THE DEPLOYMENT (I-2). No `base-url=`
+   on a gateway and there will not be one: a base URL is the deployment's
+   fact, it differs between sandbox and production, and a feature document
+   that carried one could not be installed twice. `acme.deployment.cxd` is
+   where it lives. ]
+[feature name=acme version="1"
+ [summary 'The acme REST API, as a connector feature.']
+
+ [nouns
+  [noun name=contact
+   [summary 'One contact in the vendor system.']
+   [field name=id type=text]
+   [field name=email type=text]
+   [field name=name type=text]]
+  [noun name=event
+   [summary 'One activity event.']
+   [field name=id type=text]
+   [field name=kind type=text]]]
+
+ [verbs
+  [verb name=list-contacts effect=observe via=acme-api path='/v3/contacts'
+   [summary 'List the contacts the tenant can see.']
+   [intent [do :list-contacts [updated-since]]]
+   [reads contact]]
+  [; The vendor documents no idempotency key, so this verb declares
+     idempotent=false and `flow`'s `attempts=` refuses on it (WF-26). The
+     claim rests on a PERSON who read the documentation (§5.4, CK-4b) — it is
+     never inferred, not from the HTTP method and not by the ingester. ]
+  [verb name=create-contact effect=act scope=shared consequence=reversible
+        via=acme-api idempotent=false path='/v3/contacts'
+   [summary 'Create one contact. The vendor documents no idempotency key, so this verb declares none.']
+   [intent [do :create-contact [email] [name]]]
+   [writes contact]]
+  [verb name=list-events effect=observe via=acme-events path='/v3/events'
+   [summary 'List the activity events, walked by the Link header.']
+   [intent [do :list-events]]
+   [reads event]]
+  [verb name=probe-flaky effect=observe via=acme-api path='/v3/flaky'
+   [summary 'Probe the endpoint that answers 503 twice and then 200 — the retry ladder, reaching a socket.']
+   [intent [do :probe-flaky]]
+   [reads event]]]
+
+ [; TWO gateways, ONE feature (I-3): a system is one feature however many
+    ports it offers. `acme-api` is the primary channel and mints a machine
+    token through `oidc:client-credentials` (CK-7); `acme-events` is the
+    change feed and carries a bound bearer. Each declares its own walk. ]
+ [source
+  [gateway name=acme-api kind=http priority=1 auth=client-credentials rung=snapshot-diff
+    doc='the vendor REST API — the primary channel'
+    [paginate style=cursor max-pages=50 path='/next_cursor' param=cursor]]
+  [gateway name=acme-events kind=http priority=2 auth=bearer rung=snapshot-diff
+    doc='the activity feed — walked by RFC 8288 Link headers'
+    [paginate style=link max-pages=50]]]]

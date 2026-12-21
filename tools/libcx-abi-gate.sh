@@ -22,9 +22,9 @@
 #      build. Comments are stripped before extraction, so a retired symbol
 #      discussed in prose (e.g. cx_node_id) is not mistaken for a decl.
 #
-# Vendored symbols are COUNTED and printed as an advisory line, never
-# asserted — drift there is visible in logs without being able to fail a
-# release.
+# Vendored symbols were COUNTED as an advisory until cx-private#1439: the
+# link now exports only the surface, so ANY symbol outside cx_/vgc_ fails
+# (check 3).
 #
 # Platform: symbol names are normalized by stripping the Mach-O leading
 # underscore, so ONE baseline serves Darwin and Linux. The old gate skipped
@@ -99,7 +99,43 @@ else
   echo "libcx-abi-gate: no include/cx.h — header cross-check skipped"
 fi
 
-# ── 3. vendored statics: advisory only ─────────────────────────────────────
-echo "libcx-abi-gate: ${VENDORED_COUNT} vendored/toolchain symbols present (advisory — not asserted; see #888)"
+# ── 3. nothing else is exported (cx-private#1439, owner 2026-10-21 (a)) ──────
+# The library links with an export list generated from the surface file
+# (cx-core-code vcx/Makefile, lib-exports), so the exported set IS the
+# surface: a symbol outside it — a V stdlib or runtime internal, a vendored
+# re2/abseil/zstd static — is one a consumer could dlsym and come to depend on.
+# Before the list, 1,213 symbols shipped at cx-private 6ae511be7 for a surface of 186.
+if [ "$VENDORED_COUNT" -gt 0 ]; then
+  echo "libcx-abi-gate FAILED — ${VENDORED_COUNT} exported symbol(s) outside the cx_/vgc_ surface (cx-private#1439):"
+  printf '%s\n' "$NORM" | grep -vE '^(cx_|vgc_)' | head -20 | sed 's/^/  /'
+  echo "  (the link's export list is generated from the surface file; a symbol here means it was not applied)"
+  FAIL=1
+else
+  echo "libcx-abi-gate: exported set == the surface (nothing outside cx_/vgc_ is exported; cx-private#1439)"
+fi
+
+# ── 4. the sibling -shared libraries export only cx_/vgc_ too (cx-private#1439) ──
+# libcx-core, the embed profile's libcx and libcx_arrow link with the pattern
+# list cx_* / vgc_* (cx-core-code vcx/Makefile, lib-exports-glob): each carries a
+# subset of the surface, so the check is the prefix, not the surface file. A
+# library the build did not make is named, not failed.
+TDIR="$(dirname "$LIB")"
+for SIB in "$TDIR/libcx-core.dylib" "$TDIR/libcx-core.so" "$TDIR/profiles/embed/libcx.dylib" "$TDIR/profiles/embed/libcx.so" "$TDIR/libcx_arrow.dylib" "$TDIR/libcx_arrow.so"; do
+  [ -f "$SIB" ] || continue
+  case "$(uname -s)" in
+    Darwin) SRAW="$(nm -gU "$SIB" | awk '{print $3}')" ;;
+    *)      SRAW="$(nm -D --defined-only "$SIB" | awk '{print $3}')" ;;
+  esac
+  SNORM="$(printf '%s\n' "$SRAW" | sed 's/^_//' | grep -v '^$' | sort -u)"
+  SOUT="$(printf '%s\n' "$SNORM" | grep -cvE '^(cx_|vgc_)')"
+  SIN="$(printf '%s\n' "$SNORM" | grep -cE '^(cx_|vgc_)')"
+  if [ "$SOUT" -gt 0 ]; then
+    echo "libcx-abi-gate FAILED — ${SIB#$ROOT/}: ${SOUT} exported symbol(s) outside cx_/vgc_ (cx-private#1439):"
+    printf '%s\n' "$SNORM" | grep -vE '^(cx_|vgc_)' | head -10 | sed 's/^/  /'
+    FAIL=1
+  else
+    echo "libcx-abi-gate: ${SIB#$ROOT/} exports ${SIN} cx_/vgc_ symbol(s) and nothing else (cx-private#1439)"
+  fi
+done
 
 exit $FAIL

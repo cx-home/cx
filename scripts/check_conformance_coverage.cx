@@ -50,6 +50,7 @@
    [claim path='conformance/gates.cxd' step="POLICY — the enforced/advisory register, DERIVED from the suites' [test-suite] elements and held equal to them by gates-manifest-gate (D49a; not a fixture suite)"],
    [claim path='conformance/gates_register.cxd' step="gates-manifest-gate (cx corpus conformance/gates_register.cxd — the derived gate register's drift check, scripts/gates_register.cx: every refusal over described trees, D49a)"],
    [claim path='conformance/advisory_audit.cxd' step='advisory-audit (cx corpus conformance/advisory_audit.cxd — the advisory audit, scripts/advisory_audit.cx: every refusal over described cases and issues, ADVIS-1, RULED: QUAL-1 (b))'],
+   [claim path='conformance/unfaithful.cxd' step='unfaithful-check (cx corpus conformance/unfaithful.cxd — the unfaithful-case list, scripts/unfaithful.cx: the variable one host gets and every refusal over described lists and ids; then scripts/unfaithful_check.cx over registry/unfaithful.cxd and the tree, cx-private#2038)'],
    [claim path='conformance/property_gate.cxd' step="property-gate (cx corpus conformance/property_gate.cxd -- the property step's register: each case the minimal reproducing program of a class the step found and filed, advisory with its open issue, PROP-1, RULED: QUAL-1 (a))"])]
 
 # cxd-in — the *.cxd directly in $dir (a one-level glob), sorted.

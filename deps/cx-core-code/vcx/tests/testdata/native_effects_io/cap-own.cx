@@ -1,0 +1,6 @@
+[; cx-private#2047, the capability rule at an 'eff' site (code.md §12.2.7): a command declaring [effects [read]] whose
+   body reaches a random effect point refuses CXER0271 as the walker does, though the run grants read and random — the
+   command's own native function (conformance cmd-002) ]
+[?lib 'cx-stdlib/uuid' as=uuid]
+[?def stamp impure [effects [read]] () [$uuid:v4]]
+[$stamp]

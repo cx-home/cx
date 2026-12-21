@@ -1,0 +1,18 @@
+[; bench/game/game.cxd — cx-private#1836 step 0: the ten Benchmarks Game programs
+   (the cx ports of cx-home/cx-examples benchmarks/*, vendored) at a fixed small
+   size. sha256 is the answer's; user-ms the user CPU recorded on the
+   measuring box (macOS arm64, -prod -gc e); scripts/bench_game.sh fails a
+   wrong answer and a run over 3x its user-ms. Re-record with
+   RECORD=1 scripts/bench_game.sh after a deliberate change. ]
+[game
+  [program name=binary-trees n=12 sha256=ce89644f86ddae760ef63b4e854cfc0308cd88ce0d501e6ddf91cd1311852497 user-ms=2321]
+  [program name=fannkuch-redux n=8 sha256=66af13d659e1cb5687f27dd8a463a9ce871df7faf2c76f122fe80d1f75ffd3ed user-ms=1755]
+  [program name=fasta n=20000 sha256=0ce07366d3a3bf8dd9dd7b993c1d6490687a5bea1c7919bce5673d4349b491b7 user-ms=974]
+  [program name=k-nucleotide n=20000 sha256=7acbf1ecf24c735697a7e4dae768c38923939c1dac8205db838f6754e524dac8 user-ms=5064]
+  [program name=mandelbrot n=200 sha256=97610473750700638fc63d13cfa49d339b67c18e7f26b3f9c9acb61e746472d5 user-ms=2592]
+  [program name=n-body n=20000 sha256=9dcd7fa2f7e9e93ec2ecac01b5e61df34081e9122e1b5f4c82b599a017f325d8 user-ms=4086]
+  [program name=pi-digits n=1000 sha256=fffa76efea29ad89ff0bfe661f469218fffa154a1ed8774a7a75dd5e488c6ea1 user-ms=760]
+  [program name=regex-redux n=20000 sha256=bb93fd04173dfd6a2f86ff1bf335517df1abe1252349487a6788167c550da94b user-ms=1038]
+  [program name=reverse-complement n=20000 sha256=8d6c38f9080edf82bade06d5356944f5bbf31b4dedba9d467ddf4d47c589eef8 user-ms=1239]
+  [program name=spectral-norm n=200 sha256=b67dbde5e38808b9dcf685ffe85e59fb04a83d4a320e35634bbe4e45a036c1f4 user-ms=5875]
+]

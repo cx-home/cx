@@ -1,0 +1,12 @@
+# scenario/describe.cx — discovery is the WSDL, fetched at the endpoint's
+# conventional ?wsdl and read by the codec (§3.12.5). It informs; it never
+# changes the grammar.
+[?lib 'cx-platform/connector' as=connector]
+[?lib '../mock/soap-host.cx' as=sh]
+[?let [= $h [$sh:host '..' './var' 'http://127.0.0.1:8841']]
+      [= $c [$connector:open $h 'legacy-soap']]
+      [= $s [$connector:describe $c 'orders-svc']]
+  [?match $s
+    [case [err @code=$e] [describe refused=[$string $e]]]
+    [else [describe source=$s@source service=[$string $s@service] empty=$s@empty
+            [?splice [?for [in $o $s/operation] [yield [operation name=[$string $o@name] action=[$string $o@action]]]]]]]]]

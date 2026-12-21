@@ -1,0 +1,9 @@
+[feature name=peek version=1.0.0
+ [nouns [noun name=order [field name=order type=text]]]
+ [verbs
+  [verb name=look effect=observe scope=local consequence=none [intent [do :look [order]]] [reads order]]
+  [verb name=commit effect=act scope=shared consequence=reversible [intent [do :commit [order]]] [writes order]]]
+ [governance [grant verb=look to=any] [grant verb=commit to=any]]
+ [requirements
+  [requirement kind=functional as=clerk traces=look [want 'to read an order before committing it'] [so 'a read before the pivot owes no compensator (RULED: PIVOT-2)']]
+  [requirement kind=functional as=clerk traces=commit [want 'to commit an order'] [so 'the order is committed']]]]

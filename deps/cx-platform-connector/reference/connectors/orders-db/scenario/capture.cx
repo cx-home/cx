@@ -1,0 +1,26 @@
+# reference/connectors/orders-db/scenario/capture.cx — ONE CAPTURE RUN of the
+# orders-db source, in a process of its own (sync.md §3.1, §6.2; RULED:
+# SYNC-2, SYNC-4, SYNC-9).
+#
+# The host is the one mock/orders-host.cx builds over this scenario's file://
+# store (./var/store) — the journal attached to it, the audit sink bound on
+# it — so this process can only know where the last run stopped by reading the
+# committed watermark back off its stream. It opens the gateway's source,
+# runs it once and prints the [run] record: the pages the kit walked, the
+# records, the counts, both cursors and the seq — never an instant a clock
+# wrote. `--allow-net` is open's and run's §6.5 capability; the kind=db
+# gateway over sqlite dials no socket.
+[?lib 'cx-platform/sync']
+[?lib '../mock/orders-host.cx' as=oh]
+
+[?let [= $h [$oh:host '..' './var' 'sqlite://./var/orders.db' 'file://./var/store' [grants]]]
+      [= $s [$sync:open $h 'orders-db/order-store' {stream: 'orders-db/orders'}]]
+      [= $r [$sync:run $s]]
+      [= $c [$sync:close $s]]
+  [?match $r
+    [case [err @code=$code] [capture refused=[$string $code]]]
+    [else [capture run=[$string $r@id] status=$r@status seq=$r@seq pages=$r@pages records=$r@records
+                   suppressed=$r@suppressed stop=$r@stop
+                   before=[$string [?for [in $x $r@cursor-before] [yield $x]]]
+                   after=[$string [?for [in $x $r@cursor-after] [yield $x]]]
+            [?splice [?for [in $k $r/counts] [yield $k]]]]]]]

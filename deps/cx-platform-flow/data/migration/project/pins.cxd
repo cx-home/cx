@@ -1,0 +1,5 @@
+[; pins.cxd — the released cx this project runs on: `make pin SHA=…` builds it into .pin/. ]
+[pins
+  [cx repo=cx-private url='https://github.com/cx-home/cx-private' branch='release/0.18' sha=:todo
+    [todo about=pin why="the cx release this project runs on" like="cx-platform-reference pins the latest green head"]]
+  [upstream]]

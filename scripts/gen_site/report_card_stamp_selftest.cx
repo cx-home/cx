@@ -1,0 +1,125 @@
+# scripts/gen_site/report_card_stamp_selftest.cx — the report card's as-of stamp and its
+# number form, proved on SYNTHETIC data (a temp dir; never the live card)
+# (cx-private#2064).
+#
+# The page header once read 'As of 2026-11-16 22:05 ET' two days after its rows
+# moved: the stamp was a hand-written as-of= on the data's root that `make
+# report-card` reproduced as typed. And rows landed as '2397.1 ms' beside every
+# other row's '2,397.1 ms': the generator rendered the strings as typed. The cases:
+#
+#   M1 the generator stamps the page itself: 'As of YYYY-MM-DD HH:MM ET (the
+#      time this page last changed, …)', and drops an as-of= typed into the data
+#   M2 run again on unchanged data, it leaves the page byte for byte (the stamp
+#      does not move when nothing did)
+#   M3 run on changed data, it moves the stamp (a page stamped 2000-01-01 00:00
+#      ET is rewritten with this run's time)
+#   M4 `report-card-check` refuses an as-of= typed into the data, naming it
+#   N1 the generator writes every number in a measure's cx= and ref= in one
+#      form — thousands grouped, the decimals as measured ('2397.1 ms' ->
+#      '2,397.1 ms', '1234567 ms' -> '1,234,567.0 ms') — and the page shows it
+#   N2 `report-card-check` refuses a measure whose number is not in that form,
+#      naming the row and the canonical text
+#
+#   N3 a time in ms is written with one decimal (the issue's form: thousands
+#      separators, one decimal for ms) — 662 ms -> 662.0 ms, 4.16 ms -> 4.2 ms,
+#      1234 ms -> 1,234.0 ms — and report-card-check refuses 662 ms, naming 662.0 ms;
+#      a count or a size keeps its decimals as measured (1,358 MB stays)
+# Run (from the repository root; `make report-card-check` runs it):
+#   cx --allow-all scripts/gen_site/report_card_stamp_selftest.cx
+# Exit 0 and the count line only when every case holds.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/re'      as=re]
+
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+[?def has scope=public ($s $n) [$strings:contains $s $n]]
+
+[?const PROV "cx-sha=640852120 kit=cx-rc00-640852120 box=box-p command=\"CX_NATIVE=0 cx --allow-all prog.cx\" ref-version=\"Python 3.12.16\" runs=\"3 middle\" arm=interpreted apples=yes"]
+[?const STAMPED "As of [0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2} ET \\(the time this page last changed"]
+[?const OLD "As of 2000-01-01 00:00 ET ("]
+
+# card: a whole card with one graded match; $root-extra is put on the root element.
+[?def card scope=public ($root-extra $cx $ref)
+  [$strings:join ([$strings:join ("[report-card name=t", $root-extra) ""],
+                  "  [category id=language-interpreted title=i",
+                  [$strings:join ("    [match id=mA status=behind lfl=yes evidence=\"cx-private#2064\" cx=c vs=v workload=w bar=b note=n ", PROV) ""],
+                  [$strings:join ("      [measure row=q1 cx=\"", $cx, "\" ref=\"", $ref, "\" ratio=1.9 margin=\"2 % time\" verdict=behind]") ""],
+                  "    ]",
+                  "  ]",
+                  "  [category id=language-native title=n]",
+                  "  [category id=platform title=p]",
+                  "  [category id=own-bound title=o]",
+                  "]", "") "\n"]]
+
+# run: the generator on $text written to <t>/<name>.cxd (the page <t>/<name>.html is left
+# as it is), write mode or --check; (exit code, stderr + stdout, the data after, the page after).
+[?def run scope=public impure ($t $exe $name $text $check)
+  [?let [= $src [$strings:join ($t, "/", $name, ".cxd") ""]]
+        [= $out [$strings:join ($t, "/", $name, ".html") ""]]
+        [= $_w [$io:write-file $src $text]]
+        [= $argv ($exe, "--allow-read", "--allow-write", "--allow-subprocess", "scripts/gen_site/report_card.cx",
+                  [?splice [?if $check [then ("--check")] [else ()]]], "--data", $src, "--out", $out)]
+        [= $r [$process:run $argv capture=:both]]
+    [?match $r
+      [case [err$e] (127, [$string $e], "", "")]
+      [else ($r@exit-code, [$strings:join ([$string $r@stderr], [$string $r@stdout]) ""],
+             [$io:read-file $src],
+             [?if [$io:is-file $out] [then [$io:read-file $out]] [else ""]])]]]]
+
+[?def verdict scope=public impure ($name $ok $why)
+  [?if $ok [then [?let [= $_ [$say [$strings:join ("  ", $name, " ok") ""]]] true]]
+    [else [?let [= $_ [$cry [$strings:join ("  ", $name, " SELFTEST FAILED: ", $why) ""]]] false]]]]
+
+[?def stamped scope=public ($html) [not [$empty [?to-array [$re:find-all [$re:compile STAMPED] $html]]]]]
+
+[?let
+  [= $exe [$string [$env:executable-path]]]
+  [= $t [$string [$io:temp-dir "report_card_stamp_selftest."]]]
+  [= $_h [$say "report_card stamp selftest:"]]
+  [= $typed " as-of=\"2026-11-16 22:05 ET\""]
+  [= $r1 [$run $t $exe "M" [$card $typed "2,397.1 ms" "124.7 ms"] false]]
+  [= $m1 [$verdict "M1 the generator stamps the page and drops a typed as-of"
+           [and [= [$first $r1] 0] [$stamped [$nth $r1 4]] [not [$has [$nth $r1 3] "as-of="]] [not [$has [$nth $r1 4] "2026-11-16 22:05"]]]
+           [$strings:join ("exit ", [$string [$first $r1]], ": ", [$nth $r1 2], " / data: ", [$nth $r1 3]) ""]]]
+  [= $r2 [$run $t $exe "M" [$nth $r1 3] false]]
+  [= $m2 [$verdict "M2 unchanged data leaves the page as it was"
+           [and [= [$first $r2] 0] [= [$nth $r2 4] [$nth $r1 4]]]
+           [$strings:join ("exit ", [$string [$first $r2]], ": ", [$nth $r2 2]) ""]]]
+  [= $ms [?to-array [$re:find-all [$re:compile "As of [0-9-]+ [0-9:]+ ET \\("] [$nth $r1 4]]]]
+  [= $_o [$io:write-file [$strings:join ($t, "/M.html") ""]
+           [?if [$empty $ms] [then [$nth $r1 4]] [else [$strings:replace [$nth $r1 4] [$strings:slice [$nth $r1 4] [$first $ms]@start [$first $ms]@end] OLD]]]]]
+  [= $r3 [$run $t $exe "M" [$card "" "2,397.1 ms" "125.7 ms"] false]]
+  [= $m3 [$verdict "M3 changed data moves the stamp"
+           [and [= [$first $r3] 0] [$stamped [$nth $r3 4]] [not [$has [$nth $r3 4] OLD]] [$has [$nth $r3 4] "125.7 ms"]]
+           [$strings:join ("exit ", [$string [$first $r3]], ": ", [$nth $r3 2]) ""]]]
+  [= $r4 [$run $t $exe "M" [$card $typed "2,397.1 ms" "125.7 ms"] true]]
+  [= $m4 [$verdict "M4 report-card-check refuses an as-of typed into the data"
+           [and [= [$first $r4] 1] [$has [$nth $r4 2] "as-of=\"2026-11-16 22:05 ET\""]]
+           [$strings:join ("want exit 1 naming the typed as-of; exit ", [$string [$first $r4]], ": ", [$nth $r4 2]) ""]]]
+  [= $r5 [$run $t $exe "N" [$card "" "2397.1 ms" "1234567 ms"] false]]
+  [= $n1 [$verdict "N1 the generator writes every measure number grouped"
+           [and [= [$first $r5] 0]
+                [$has [$nth $r5 3] "cx=\"2,397.1 ms\" ref=\"1,234,567.0 ms\""]
+                [$has [$nth $r5 4] "2,397.1 ms"]
+                [not [$has [$nth $r5 4] "2397.1"]]]
+           [$strings:join ("exit ", [$string [$first $r5]], ": ", [$nth $r5 2], " / data: ", [$nth $r5 3]) ""]]]
+  [= $r6 [$run $t $exe "N" [$card "" "2397.1 ms" "124.7 ms"] true]]
+  [= $n2 [$verdict "N2 report-card-check refuses an ungrouped number"
+           [and [= [$first $r6] 1] [$has [$nth $r6 2] "'q1'"] [$has [$nth $r6 2] "2,397.1 ms"]]
+           [$strings:join ("want exit 1 naming 'q1' and 2,397.1 ms; exit ", [$string [$first $r6]], ": ", [$nth $r6 2]) ""]]]
+  [= $r7 [$run $t $exe "T" [$card "" "662 ms" "4.16 ms"] false]]
+  [= $r8 [$run $t $exe "U" [$card "" "1234 ms" "1,358 MB"] false]]
+  [= $r9 [$run $t $exe "V" [$card "" "662 ms" "1,358 MB"] true]]
+  [= $n3 [$verdict "N3 a time in ms is written with one decimal"
+           [and [= [$first $r7] 0] [$has [$nth $r7 3] "cx=\"662.0 ms\" ref=\"4.2 ms\""]
+                [= [$first $r8] 0] [$has [$nth $r8 3] "cx=\"1,234.0 ms\" ref=\"1,358 MB\""]
+                [= [$first $r9] 1] [$has [$nth $r9 2] "662.0 ms"]]
+           [$strings:join ("T: ", [$nth $r7 3], " / U: ", [$nth $r8 3], " / V: ", [$nth $r9 2]) ""]]]
+  [= $_x [?else [$io:remove-tree $t] null]]
+  [= $fails [$count [?for [in $v ($m1, $m2, $m3, $m4, $n1, $n2, $n3)] [where [not $v]] [yield 1]]]]
+  [?if [> $fails 0]
+    [then [?do [$cry [$strings:join ("report_card stamp selftest: ", [$string $fails], " case(s) FAILED") ""]] [$env:exit 1]]]
+    [else [?do [$say "report_card stamp selftest: 7/7 (M1 the generator stamps the page; M2 unchanged data keeps the stamp; M3 changed data moves it; M4 a typed as-of refused; N1 measure numbers written grouped; N2 an ungrouped number refused; N3 ms with one decimal)"] [$env:exit 0]]]]]

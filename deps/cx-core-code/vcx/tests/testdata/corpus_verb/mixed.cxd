@@ -1,0 +1,45 @@
+[test-suite name=corpus-verb-mixed ring=1
+
+ [# One file, BOTH lanes (#1631, RULED: RS-16) — the shape of extended.cxd and
+    identity_hash.cxd, whose [in-code …] cases the program-eval lane grades and
+    whose [in-cx …]-only cases the document lane grades. `cx corpus` grades
+    each case in its own lane and prints one summary for the file: no case is
+    left as OTHER-LANE. #]
+
+ [case id=corpus-verb-mixed-001-program level=core
+  [tags corpus-verb out-text]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+
+ [case id=corpus-verb-mixed-002-document level=core
+  [tags corpus-verb document]
+  [in-cx [#
+[server host=localhost port=8080]
+#]]
+  [out-canonical [#
+[server host=localhost port=8080]
+#]]
+ ]
+
+ [case id=corpus-verb-mixed-003-hash-pair level=core
+  [tags corpus-verb document identity]
+  [in-a [#
+[server host=localhost tls=true]
+#]]
+  [in-b [#
+[server   host=localhost
+   tls=true ]
+#]]
+  [out-hash-eq [#
+true
+#]]
+ ]
+]

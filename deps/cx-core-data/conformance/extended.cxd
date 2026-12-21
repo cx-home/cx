@@ -1,0 +1,2163 @@
+[test-suite name=extended ring=0
+  [doc [#
+# CX Conformance — Extended Tests
+# Version: 1.0 — 2026-04-19
+# Covers: Scalar (auto-typed and explicit), TypeAnnotation, arrays,
+#         Alias, Anchor, Merge, MultiDoc.
+#]]
+
+ [case id=001-scalar-int level=extended
+  [tags scalar autotype int]
+  [in-cx [#
+[age 30]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "age",
+      "items": [{"type": "Scalar", "dataType": "int", "value": 30}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<age>30</age>
+#]]
+  [out-cx [#
+[age 30]
+#]]
+ ]
+
+ [case id=002-scalar-hex-int level=extended
+  [tags scalar autotype int hex]
+  [in-cx [#
+[flags 0xFF]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "flags",
+      "items": [{"type": "Scalar", "dataType": "int", "value": 255}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<flags>255</flags>
+#]]
+  [out-cx [#
+[flags 255]
+#]]
+ ]
+
+ [case id=216-scalar-binary-octal-int level=extended
+  [tags scalar autotype int binary octal gaps-2 issue-1819]
+  [title [#cx-private#1819 §16 (gap-216-binary-octal-literal): 0b and 0o integer literals read beside 0x in the data reading — an int, its canonical image decimal#]]
+  [in-cx [#
+[doc [mask 0b1010] [mode 0o17] [grouped 0b1111_0000] [neg -0o10]]
+#]]
+  [out-cx [#
+[doc
+  [mask 10]
+  [mode 15]
+  [grouped 240]
+  [neg -8]
+]
+#]]
+ ]
+
+ [case id=003-scalar-float level=extended
+  [tags scalar autotype float]
+  [in-cx [#
+[price 3.14]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"price","items":[{"type":"Scalar","dataType":"decimal","value":"3.14"}]}]}
+#]]
+  [out-xml [#
+<price>3.14</price>
+#]]
+  [out-cx [#
+[price 3.14]
+#]]
+ ]
+
+ [case id=004-scalar-bool-true level=extended
+  [tags scalar autotype bool]
+  [in-cx [#
+[active true]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "active",
+      "items": [{"type": "Scalar", "dataType": "bool", "value": true}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<active>true</active>
+#]]
+  [out-cx [#
+[active true]
+#]]
+ ]
+
+ [case id=005-scalar-bool-false level=extended
+  [tags scalar autotype bool]
+  [in-cx [#
+[debug false]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "debug",
+      "items": [{"type": "Scalar", "dataType": "bool", "value": false}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<debug>false</debug>
+#]]
+  [out-cx [#
+[debug false]
+#]]
+ ]
+
+ [case id=006-scalar-null level=extended
+  [tags scalar autotype null]
+  [in-cx [#
+[value null]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "value",
+      "items": [{"type": "Scalar", "dataType": "null", "value": null}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<value>null</value>
+#]]
+  [out-cx [#
+[value null]
+#]]
+ ]
+
+ [case id=007-scalar-date level=extended
+  [tags scalar autotype date]
+  [in-cx [#
+[born 2026-04-19]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "born",
+      "items": [{"type": "Scalar", "dataType": "date", "value": "2026-04-19"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<born>2026-04-19</born>
+#]]
+  [out-cx [#
+[born 2026-04-19]
+#]]
+ ]
+
+ [case id=008-scalar-datetime level=extended
+  [tags scalar autotype datetime]
+  [in-cx [#
+[created 2026-04-19T14:30:00Z]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "created",
+      "items": [{"type": "Scalar", "dataType": "datetime", "value": "2026-04-19T14:30:00Z"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<created>2026-04-19T14:30:00Z</created>
+#]]
+  [out-cx [#
+[created 2026-04-19T14:30:00Z]
+#]]
+ ]
+
+ [case id=009-no-autotype-multi-token level=extended
+  [tags scalar autotype text]
+  [in-cx [#
+[p Version 3.0]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [{"type": "Text", "value": "Version 3.0"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<p>Version 3.0</p>
+#]]
+  [out-cx [#
+[p Version 3.0]
+#]]
+ ]
+
+ [case id=010-no-autotype-quoted level=extended
+  [tags scalar autotype text quoted]
+  [in-cx [#
+[status 'true']
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "status",
+      "items": [{"type": "Text", "value": "true"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<status>true</status>
+#]]
+  [out-cx [#
+[status 'true']
+#]]
+ ]
+
+ [case id=011-no-autotype-child-element level=extended
+  [tags scalar autotype element mixed-content]
+  [; @CHOICE-1 / mixed-content (cxdm §1.2): a typed scalar token beside a
+     child element is a DISCRETE TYPED CHILD (not merged into untyped text).
+     `42` here is an int Scalar sibling of `[x]`, matching the program reader.
+     (The legacy id "no-autotype" predates @CHOICE-1; kept for ref stability.) ]
+  [in-cx [#
+[root 42 [x]]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "root",
+      "items": [
+        {"type": "Scalar", "dataType": "int", "value": 42},
+        {"type": "Element", "name": "x"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<root><cx:int>42</cx:int><x/></root>
+#]]
+  [out-cx [#
+[root 42 [x]]
+#]]
+ ]
+
+ [case id=012-explicit-type-int level=extended
+  [tags scalar explicit type xml]
+  [in-cx [#
+[age::int 30]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "age",
+      "dataType": "int",
+      "items": [{"type": "Scalar", "dataType": "int", "value": 30}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<age cx:type="int">30</age>
+#]]
+  [out-cx [#
+[age::int 30]
+#]]
+ ]
+
+ [case id=013-explicit-type-string-overrides level=extended
+  [tags scalar explicit type string]
+  [in-cx [#
+[zip::string 90210]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "zip",
+      "dataType": "string",
+      "items": [{"type": "Scalar", "dataType": "string", "value": "90210"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<zip cx:type="string">90210</zip>
+#]]
+  [out-cx [#
+[zip::string 90210]
+#]]
+ ]
+
+ [case id=014-explicit-type-array level=extended
+  [tags scalar array type]
+  [in-cx [#
+[tags::string[] admin user guest]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "tags",
+      "dataType": "string[]",
+      "items": [
+        {"type": "Scalar", "dataType": "string", "value": "admin"},
+        {"type": "Scalar", "dataType": "string", "value": "user"},
+        {"type": "Scalar", "dataType": "string", "value": "guest"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<tags cx:type="string[]"><cx:item>admin</cx:item><cx:item>user</cx:item><cx:item>guest</cx:item></tags>
+#]]
+  [out-cx [#
+[tags::string[] admin user guest]
+#]]
+ ]
+
+ [case id=015-explicit-type-int-array level=extended
+  [tags scalar array type int]
+  [in-cx [#
+[scores::int[] 10 20 30]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "scores",
+      "dataType": "int[]",
+      "items": [
+        {"type": "Scalar", "dataType": "int", "value": 10},
+        {"type": "Scalar", "dataType": "int", "value": 20},
+        {"type": "Scalar", "dataType": "int", "value": 30}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<scores cx:type="int[]"><cx:item>10</cx:item><cx:item>20</cx:item><cx:item>30</cx:item></scores>
+#]]
+  [out-cx [#
+[scores::int[] 10 20 30]
+#]]
+ ]
+
+ [case id=016-scalar-bytes level=extended
+  [tags scalar bytes explicit]
+  [in-cx [#
+[data::bytes SGVsbG8=]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "data",
+      "dataType": "bytes",
+      "items": [{"type": "Scalar", "dataType": "bytes", "value": "SGVsbG8="}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<data cx:type="bytes">SGVsbG8=</data>
+#]]
+  [out-cx [#
+[data::bytes SGVsbG8=]
+#]]
+ ]
+
+ # #457: a `0x…` hex literal under an explicit `::bytes` ascription is a bytes
+ # value REGARDLESS of magnitude (lexicon [L51] lists bytes in the ascription
+ # type set) — it must never int-coerce. Short (fits i64), 8-byte (over i64,
+ # would clamp), and attr-position forms all keep the source `0x` spelling.
+ [case id=016b-scalar-bytes-short-hex level=extended
+  [tags scalar bytes hex explicit issue-457]
+  [in-cx [#
+[hash::bytes 0x3a7bd3e2]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "hash",
+      "dataType": "bytes",
+      "items": [{"type": "Scalar", "dataType": "bytes", "value": "0x3a7bd3e2"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<hash cx:type="bytes">0x3a7bd3e2</hash>
+#]]
+  [out-cx [#
+[hash::bytes 0x3a7bd3e2]
+#]]
+ ]
+
+ [case id=016c-scalar-bytes-hex-8byte level=extended
+  [tags scalar bytes hex overflow explicit issue-457]
+  [in-cx [#
+[magic::bytes 0x89504e470d0a1a0a]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "magic",
+      "dataType": "bytes",
+      "items": [{"type": "Scalar", "dataType": "bytes", "value": "0x89504e470d0a1a0a"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<magic cx:type="bytes">0x89504e470d0a1a0a</magic>
+#]]
+  [out-cx [#
+[magic::bytes 0x89504e470d0a1a0a]
+#]]
+ ]
+
+ # #933: bytes in COLLECTION positions (map key, collection item) carry the
+ # `::bytes` ascription in canonical form — no bytes image auto-types to
+ # bytes, so a bare emit re-parsed as an INT (hex) or string (base64) and
+ # canonical was not a fixpoint (canonical.md §2.11.1: a key "whose kind
+ # would not follow from its bare image carries its ascription").
+ [case id=016e-bytes-map-key-ascribed level=extended
+  [tags map key bytes hex ascription fixpoint issue-933]
+  [in-cx [#
+[cfg {0x2a::bytes: on}]
+#]]
+  [out-cx [#
+[cfg {0x2a::bytes: on}]
+#]]
+ ]
+
+ [case id=016f-bytes-collection-item-ascribed level=extended
+  [tags sequence item bytes hex ascription fixpoint issue-933]
+  [in-cx [#
+[sig (0x2a::bytes, ok)]
+#]]
+  [out-cx [#
+[sig (0x2a::bytes, ok)]
+#]]
+ ]
+
+ [; #934 (MSS-3 item 5 parity): a quoted value followed by a glued `::`
+    REFUSES in array and sequence slots exactly as in map-value position —
+    the old slot path silently split `['x'::int]` into a nested two-item
+    sequence (string + ascription-as-text) at rc=0. ]
+ [case id=016j-array-quoted-ascription-refuses level=extended
+  [tags array item quoted ascription error issue-934]
+  [in-cx [#
+[e ['x'::int]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=016k-sequence-quoted-ascription-refuses level=extended
+  [tags sequence item quoted ascription error issue-934]
+  [in-cx [#
+[e ('x'::int, 1)]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=016d-attr-bytes-short-hex level=extended
+  [tags attribute bytes hex explicit issue-457]
+  [in-cx [#
+[e h::bytes=0x3a7bd3e2]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "e",
+      "attrs": [{"name": "h", "value": "0x3a7bd3e2", "dataType": "bytes"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<e h="0x3a7bd3e2" cx:attr-types="h=bytes"/>
+#]]
+  [out-cx [#
+[e h::bytes=0x3a7bd3e2]
+#]]
+ ]
+
+ [; ── #466 attribute-ascription family (grammar [55]; lexicon [L50]) ──
+    The D3 typed attribute `name::T=value` is one production shared by the
+    DATA and PROGRAM readings (the program element literal gained it in
+    #466). The value is coercion-CHECKED (M-ERR-2/D-H): malformed →
+    CXER0290, out-of-range sized int → CXERLEX-RANGE, array annotation →
+    CXER0100 (attributes are scalar-only, D2). ]
+
+ [case id=016e-attr-int-hex-coerce level=extended
+  [tags attribute int hex explicit issue-466]
+  [in-cx [#
+[e n::int=0x2a]
+#]]
+  [out-cx [#
+[e n=42]
+#]]
+ ]
+
+ [case id=016f-attr-sized-u16 level=extended
+  [tags attribute sized-int explicit issue-466]
+  [in-cx [#
+[e n::u16=8080]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "e",
+      "attrs": [{"name": "n", "value": 8080, "dataType": "u16"}]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[e n::u16=8080]
+#]]
+ ]
+
+ [case id=016g-attr-decimal-hex-err level=extended
+  [tags attribute decimal hex error CXER0290 explicit issue-466]
+  [; OWNER RULING (#466 item 3): a hex token under ::decimal REJECTS
+     loudly — decimal is a base-10 value type; hex there is a mistake
+     (M-ERR-2 fail-loud). Supersedes the former verbatim-'0x2a' pin. ]
+  [in-cx [#
+[e n::decimal=0x2a]
+#]]
+  [out-err [#
+cx-err:CXER0290
+#]]
+ ]
+
+ [case id=016h-attr-bigint-hex-err level=extended
+  [tags attribute bigint hex error CXER0290 explicit issue-466]
+  [; Same #466-item-3 ruling as 016g: hex under ::bigint is CXER0290 in
+     both readings — bigint is a base-10 value type. ]
+  [in-cx [#
+[e n::bigint=0x2a]
+#]]
+  [out-err [#
+cx-err:CXER0290
+#]]
+ ]
+
+ [case id=016i-attr-atom level=extended
+  [tags attribute atom explicit issue-466]
+  [in-cx [#
+[e n::atom=busy]
+#]]
+  [out-cx [#
+[e n=:busy]
+#]]
+ ]
+
+ [case id=016j-attr-decimal-underscores level=extended
+  [tags attribute decimal underscores explicit issue-466]
+  [; Underscore group separators strip under ::decimal on the attribute
+     path exactly as on the ascribed-body path (single coercion home). ]
+  [in-cx [#
+[e n::decimal=1_000.50]
+#]]
+  [out-cx [#
+[e n=1000.50]
+#]]
+ ]
+
+ [case id=016k-attr-int-malformed-err level=extended
+  [tags attribute int error CXER0290 explicit issue-466]
+  [; Pre-#466 the data reading silently coerced `abc` to 0 under an
+     explicit ::int — the exact silent-zero class M-ERR-2 forbids. ]
+  [in-cx [#
+[e n::int=abc]
+#]]
+  [out-err [#
+cx-err:CXER0290
+#]]
+ ]
+
+ [case id=016l-attr-u8-range-err level=extended
+  [tags attribute sized-int range error CXERLEX-RANGE explicit issue-466]
+  [in-cx [#
+[e n::u8=999]
+#]]
+  [out-err [#
+cx-err:CXERLEX-RANGE
+#]]
+ ]
+
+ [case id=016m-attr-array-type-err level=extended
+  [tags attribute array-type error CXER0100 explicit issue-466]
+  [; Attributes are scalar-only (D2): an array annotation in attribute
+     position is a parse error in BOTH readings. ]
+  [in-cx [#
+[e n::int[]=1]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=016n-attr-atom-invalid-name-err level=extended
+  [tags attribute atom error CXER0290 explicit issue-466]
+  [; ::atom demands a denotable atom name (lexicon [L40]); `0x2a` fails
+     loud instead of minting an atom whose render `:0x2a` cannot
+     re-parse (#466 item 2). ]
+  [in-cx [#
+[e n::atom=0x2a]
+#]]
+  [out-err [#
+cx-err:CXER0290
+#]]
+ ]
+
+ [case id=016o-body-atom-typed level=extended
+  [tags scalar atom explicit issue-466]
+  [; #466 item 2: an ascribed-body ::atom item is ATOM-typed in the data
+     reading too (pre-fix it fell through to string while the program
+     reading typed it — `:busy` vs 'busy'). ]
+  [in-cx [#
+[x::atom busy]
+#]]
+  [out-cx [#
+[x::atom :busy]
+#]]
+ ]
+
+ [case id=016p-body-atom-number-err level=extended
+  [tags scalar atom error CXER0290 explicit issue-466]
+  [in-cx [#
+[x::atom 42]
+#]]
+  [out-err [#
+cx-err:CXER0290
+#]]
+ ]
+
+ [case id=017-anchor-define level=extended
+  [tags anchor parse-ast]
+  [in-cx [#
+[defaults &def timeout=30 retries=3]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "defaults",
+      "anchor": "def",
+      "attrs": [
+        {"name": "timeout", "value": 30, "dataType": "int"},
+        {"name": "retries", "value": 3, "dataType": "int"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<defaults cx:anchor="def" timeout="30" retries="3"/>
+#]]
+  [out-cx [#
+[defaults &def timeout=30 retries=3]
+#]]
+ ]
+
+ [case id=018-alias-node level=extended
+  [tags alias parse-ast]
+  [in-cx [#
+[defaults &def timeout=30]
+[*def]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "defaults",
+      "anchor": "def",
+      "attrs": [{"name": "timeout", "value": 30, "dataType": "int"}]
+    },
+    {
+      "type": "Alias",
+      "name": "def"
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<defaults cx:anchor="def" timeout="30"/>
+<cx:alias name="def"/>
+#]]
+  [out-cx [#
+[defaults &def timeout=30]
+[*def]
+#]]
+  [out-canonical [#
+[defaults timeout=30]
+[defaults timeout=30]
+#]]
+ ]
+
+ [case id=019-anchor-merge level=extended
+  [tags anchor merge parse-ast]
+  [in-cx [#
+[defaults &def timeout=30 retries=3]
+[production *def host=prod.example.com retries=5]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "defaults",
+      "anchor": "def",
+      "attrs": [
+        {"name": "timeout", "value": 30, "dataType": "int"},
+        {"name": "retries", "value": 3, "dataType": "int"}
+      ]
+    },
+    {
+      "type": "Element",
+      "name": "production",
+      "merge": "def",
+      "attrs": [
+        {"name": "host", "value": "prod.example.com"},
+        {"name": "retries", "value": 5, "dataType": "int"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<defaults cx:anchor="def" timeout="30" retries="3"/>
+<production cx:merge="def" host="prod.example.com" retries="5"/>
+#]]
+  [out-cx [#
+[defaults &def timeout=30 retries=3]
+[production *def host=prod.example.com retries=5]
+#]]
+  [out-canonical [#
+[defaults timeout=30 retries=3]
+[production timeout=30 retries=5 host=prod.example.com]
+#]]
+ ]
+
+ [case id=020-multidoc level=extended
+  [tags multidoc document]
+  [in-cx [#
+[doc1
+  [item a]
+]
+---
+[doc2
+  [item b]
+]
+#]]
+  [out-ast [#
+[
+  {
+    "type": "Document",
+    "elements": [
+      {
+        "type": "Element",
+        "name": "doc1",
+        "items": [
+          {
+            "type": "Element",
+            "name": "item",
+            "items": [{"type": "Text", "value": "a"}]
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "type": "Document",
+    "elements": [
+      {
+        "type": "Element",
+        "name": "doc2",
+        "items": [
+          {
+            "type": "Element",
+            "name": "item",
+            "items": [{"type": "Text", "value": "b"}]
+          }
+        ]
+      }
+    ]
+  }
+]
+#]]
+  [out-xml [#
+<doc1>
+  <item>a</item>
+</doc1>
+---
+<doc2>
+  <item>b</item>
+</doc2>
+#]]
+  [out-cx [#
+[doc1
+  [item a]
+]
+---
+[doc2
+  [item b]
+]
+#]]
+ ]
+
+ [case id=021-typed-object level=extended
+  [tags scalar typed object]
+  [in-cx [#
+[person
+  [name Alice]
+  [age 30]
+  [active true]
+  [score 9.5]
+]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"person","items":[{"type":"Element","name":"name","items":[{"type":"Text","value":"Alice"}]},{"type":"Element","name":"age","items":[{"type":"Scalar","dataType":"int","value":30}]},{"type":"Element","name":"active","items":[{"type":"Scalar","dataType":"bool","value":true}]},{"type":"Element","name":"score","items":[{"type":"Scalar","dataType":"decimal","value":"9.5"}]}]}]}
+#]]
+  [out-xml [#
+<person>
+  <name>Alice</name>
+  <age>30</age>
+  <active>true</active>
+  <score>9.5</score>
+</person>
+#]]
+  [out-cx [#
+[person
+  [name Alice]
+  [age 30]
+  [active true]
+  [score 9.5]
+]
+#]]
+ ]
+
+ [case id=022-semantic-scalar level=extended
+  [tags semantic json scalar]
+  [in-cx [#
+[port::int 8080]
+#]]
+  [out-json [#
+{"port": 8080}
+#]]
+ ]
+
+ [case id=023-semantic-nested level=extended
+  [tags semantic json nested]
+  [in-cx [#
+[config
+  [host localhost]
+  [port::int 8080]
+  [debug false]
+]
+#]]
+  [out-json [#
+{"config": {"host": "localhost", "port": 8080, "debug": false}}
+#]]
+ ]
+
+ [case id=024-semantic-array-elements level=extended
+  [tags semantic json array repeated]
+  [in-cx [#
+[users
+  [user [name Alice]]
+  [user [name Bob]]
+]
+#]]
+  [out-json [#
+{"users": {"user": [{"name": "Alice"}, {"name": "Bob"}]}}
+#]]
+ ]
+
+ [case id=025-semantic-multi-root level=extended
+  [tags semantic json multi-root]
+  [in-cx [#
+[host localhost]
+[port::int 8080]
+#]]
+  [out-json [#
+{"host": "localhost", "port": 8080}
+#]]
+ ]
+
+ [case id=026-semantic-array-type level=extended
+  [tags semantic json array-type]
+  [in-cx [#
+[tags::string[] admin user]
+#]]
+  [out-json [#
+{"tags": ["admin", "user"]}
+#]]
+ ]
+
+ [case id=027-attr-autotyping level=extended
+  [tags attribute autotype typed-attr]
+  [in-cx [#
+[server host=localhost port=8080 debug=false]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "server",
+      "attrs": [
+        {"name": "host", "value": "localhost"},
+        {"name": "port", "value": 8080, "dataType": "int"},
+        {"name": "debug", "value": false, "dataType": "bool"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<server host="localhost" port="8080" debug="false"/>
+#]]
+  [out-cx [#
+[server host=localhost port=8080 debug=false]
+#]]
+  [out-json [#
+{"server": {"debug": false, "host": "localhost", "port": 8080}}
+#]]
+ ]
+
+ [case id=028-auto-array level=extended
+  [tags array autotype typed-list]
+  # @CHOICE-1 §9-one-layer: a whitespace scalar run is a TYPED LIST of discrete
+  # typed children — NOT a `T[]` auto-array. No element cx:type; XML uses the
+  # per-item `<cx:int>` carrier (distinct from the explicit `::T[]` `<cx:item>` form).
+  [in-cx [#
+[scores 10 20 30]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "scores",
+      "items": [
+        {"type": "Scalar", "dataType": "int", "value": 10},
+        {"type": "Scalar", "dataType": "int", "value": 20},
+        {"type": "Scalar", "dataType": "int", "value": 30}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<scores><cx:int>10</cx:int><cx:int>20</cx:int><cx:int>30</cx:int></scores>
+#]]
+  [out-cx [#
+[scores 10 20 30]
+#]]
+  [out-json [#
+{"scores": [10, 20, 30]}
+#]]
+ ]
+
+ [case id=029-inferred-array level=extended
+  [tags array inferred-type type-annotation]
+  # @CHOICE-1 §9-one-layer: the inferred-array annotation `::[]` KEEPS its `[]`
+  # marker and each item keeps its OWN auto-type — heterogeneous, no concrete-type
+  # inference, no int→float promotion (M-TYPED-ARRAY-2 / P2-INFERARR). Distinct
+  # from an explicit `::T[]` (a uniform `T[]`) and from a whitespace typed list.
+  [in-cx [#
+[data::[] 1 2.5 3]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"data","dataType":"[]","items":[{"type":"Scalar","dataType":"int","value":1},{"type":"Scalar","dataType":"decimal","value":"2.5"},{"type":"Scalar","dataType":"int","value":3}]}]}
+#]]
+  [out-cx [#
+[data::[] 1 2.5 3]
+#]]
+ ]
+
+ [case id=034-empty-array level=extended
+  [tags array empty type-annotation]
+  [in-cx [#
+[tags::string[]]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "tags",
+      "dataType": "string[]",
+      "items": []
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<tags cx:type="string[]"/>
+#]]
+  [out-cx [#
+[tags::string[]]
+#]]
+ ]
+
+ [case id=035-single-item-array level=extended
+  [tags array single-item type-annotation]
+  [in-cx [#
+[tags::string[] solo]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "tags",
+      "dataType": "string[]",
+      "items": [{"type": "Scalar", "dataType": "string", "value": "solo"}]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<tags cx:type="string[]"><cx:item>solo</cx:item></tags>
+#]]
+  [out-cx [#
+[tags::string[] solo]
+#]]
+ ]
+
+ [case id=036-float-array level=extended
+  [tags array float type-annotation]
+  [in-cx [#
+[scores::float[] 1.1 2.2 3.3]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "scores",
+      "dataType": "float[]",
+      "items": [
+        {"type": "Scalar", "dataType": "float", "value": 1.1},
+        {"type": "Scalar", "dataType": "float", "value": 2.2},
+        {"type": "Scalar", "dataType": "float", "value": 3.3}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<scores cx:type="float[]"><cx:item>1.1e0</cx:item><cx:item>2.2e0</cx:item><cx:item>3.3e0</cx:item></scores>
+#]]
+  [out-cx [#
+[scores::float[] 1.1e0 2.2e0 3.3e0]
+#]]
+ ]
+
+ [case id=037-bool-array level=extended
+  [tags array bool type-annotation]
+  [in-cx [#
+[flags::bool[] true false true]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "flags",
+      "dataType": "bool[]",
+      "items": [
+        {"type": "Scalar", "dataType": "bool", "value": true},
+        {"type": "Scalar", "dataType": "bool", "value": false},
+        {"type": "Scalar", "dataType": "bool", "value": true}
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<flags cx:type="bool[]"><cx:item>true</cx:item><cx:item>false</cx:item><cx:item>true</cx:item></flags>
+#]]
+  [out-cx [#
+[flags::bool[] true false true]
+#]]
+ ]
+
+ [case id=038-triple-quoted level=extended
+  [tags triple-quoted string multiline]
+  [in-cx [#
+[desc '''
+  hello
+  world
+''']
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "desc",
+      "items": [{"type": "Text", "value": "hello\nworld"}]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[desc 'hello\nworld']
+#]]
+  [out-xml [#
+<desc>hello
+world</desc>
+#]]
+ ]
+
+ [case id=039-block-content level=extended
+  [tags block-content mixed-content]
+  [in-cx [#
+[p [|hello world|]]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "Element",
+      "name": "p",
+      "items": [
+        {
+          "type": "BlockContent",
+          "items": [{"type": "Text", "value": "hello world"}]
+        }
+      ]
+    }
+  ]
+}
+#]]
+  [out-xml [#
+<p><cx:block>hello world</cx:block></p>
+#]]
+  [out-cx [#
+[p [|hello world|]]
+#]]
+ ]
+
+ [case id=040-interpolation-simple level=extended
+  [tags cx interpolation]
+  [in-cx [#
+[?=@name]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {"type": "Interpolation", "expr": "@name"}
+  ]
+}
+#]]
+  [out-cx [#
+[?=@name]
+#]]
+ ]
+
+ [case id=041-interpolation-nested-brackets level=extended
+  [tags cx interpolation bracket-balance]
+  [in-cx [#
+[p [?=//service[= $_@port 8080]/@host]]
+#]]
+  [out-cx [#
+[p [?=//service[= $_@port 8080]/@host]]
+#]]
+ ]
+
+ [case id=042-eval-directive-single-slot level=extended
+  [tags cx eval-directive body-item]
+  [in-cx [#
+[?if [cond]]
+#]]
+  [out-ast [#
+{
+  "type": "Document",
+  "elements": [
+    {
+      "type": "EvalDirective",
+      "name": "if",
+      "items": [
+        {"type": "Element", "name": "cond"}
+      ]
+    }
+  ]
+}
+#]]
+  [out-cx [#
+[?if [cond]]
+#]]
+ ]
+
+ [case id=043-eval-directive-three-slot level=extended
+  [tags cx eval-directive]
+  [in-cx [#
+[?if [cond] [then [yes]] [else [no]]]
+#]]
+  [out-cx [#
+[?if [cond] [then [yes]] [else [no]]]
+#]]
+ ]
+
+ [case id=044-eval-directive-for-3slot level=extended
+  [tags cx eval-directive for]
+  [in-cx [#
+[?for [in $v //variant] [yield [card [?=$v/@sku]]]]
+#]]
+  [out-cx [#
+[?for [in $v //variant] [yield [card [?=$v/@sku]]]]
+#]]
+ ]
+
+ [case id=035-bare-text-doc-single-token level=extended
+  [tags doc-top bare-text]
+  [in-cx [#
+a
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Text","value":"a"}]}
+#]]
+ ]
+
+ [case id=036-bare-text-doc-multi-line-verbatim level=extended
+  [tags doc-top bare-text verbatim]
+  [in-cx [#
+1
+2
+3
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Text","value":"1\n2\n3"}]}
+#]]
+ ]
+
+ [case id=037-doc-top-double-quoted-scalar level=extended
+  [tags doc-top quoted-scalar]
+  [in-cx [#
+"hello"
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Scalar","dataType":"string","value":"hello"}]}
+#]]
+ ]
+
+ [case id=038-doc-top-triquote-scalar level=extended
+  [tags doc-top triquote]
+  [in-cx [#
+'''multi
+line'''
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Scalar","dataType":"string","value":"multi\nline"}]}
+#]]
+ ]
+
+ [case id=039-attr-triquote level=extended
+  [tags attribute triquote]
+  [in-cx [#
+[message body='''hello
+world''']
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"message","attrs":[{"name":"body","value":"hello\nworld"}]}]}
+#]]
+  [out-cx [#
+[message body='hello\nworld']
+#]]
+ ]
+
+ [case id=040-attr-hash-raw-direct level=extended
+  [tags attribute hash-raw]
+  [in-cx [#
+[message body=[# raw [literal] content ##][#]]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"message","attrs":[{"name":"body","value":" raw [literal] content "}]}]}
+#]]
+  [out-cx [#
+[message body=' raw [literal] content ']
+#]]
+ ]
+
+ [case id=041-attr-pipe-block-rejected level=extended
+  [tags attribute pipe-block scalar-only d2 issue-396]
+  [in-cx [#
+[message body=[| hello world |]]
+#]]
+  [out-err [#
+scalar-only
+#]]
+ ]
+
+ [case id=042-table-cell-double-quoted level=extended
+  [tags table-cell dquote]
+  [in-cx [#
+[users [table[name::string]]
+  alice
+  bob
+]
+#]]
+  [out-cx [#
+[users [table[name::string]]
+  alice
+  bob
+]
+#]]
+ ]
+
+ [case id=043-collection-item-double-quoted level=extended
+  [tags collection-item dquote]
+  [; cx-core-data#33: a quoted token in a typed-array body is one ITEM of the array like the
+     bare token beside it — a string scalar under ::string[], no longer Text (lexicon §9 [L25d]) ]
+  [in-cx [#
+[tags::string[] "first" bare "third"]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"tags","dataType":"string[]","items":[{"type":"Scalar","dataType":"string","value":"first"},{"type":"Scalar","dataType":"string","value":"bare"},{"type":"Scalar","dataType":"string","value":"third"}]}]}
+#]]
+ ]
+
+ [case id=046-escaped-quote-in-body level=extended
+  [tags quoted-text escape body-position grammar-11]
+  [in-cx [#
+[title 'a \'x\' b']
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"title","items":[{"type":"Text","value":"a 'x' b"}]}]}
+#]]
+  [out-xml [#
+<title>a 'x' b</title>
+#]]
+  [out-cx [#
+[title "a 'x' b"]
+#]]
+ ]
+
+ [case id=047-escaped-quote-with-bracket-class-in-body level=extended
+  [tags quoted-text escape brackets body-position grammar-11]
+  [in-cx [#
+[title 'S008 pattern with [pattern \'[a-z]+\']']
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"title","items":[{"type":"Text","value":"S008 pattern with [pattern '[a-z]+']"}]}]}
+#]]
+  [out-xml [#
+<title>S008 pattern with [pattern '[a-z]+']</title>
+#]]
+  [out-cx [#
+[title "S008 pattern with [pattern '[a-z]+']"]
+#]]
+ ]
+
+ [case id=048-triple-quote-backslash-bijection level=extended
+  [tags triple-quoted string escape bijection roundtrip canonical-2-4]
+  [desc [#
+Triple-quoted strings are VERBATIM (lexicon §5 [L31]): the source `\"` is the
+two bytes backslash + quote, NOT an escaped quote. On canonical emit the
+backslash must be re-escaped (`\\`) because the following `"` would otherwise
+re-decode as an escape — the minimal re-escape (canonical.md §2.4) that keeps
+parse(emit(x)) ≡ x. The `"` itself needs no escape inside `'...'`.
+#]]
+  [in-cx [#
+[x """a\"b"""]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"x","items":[{"type":"Text","value":"a\\\"b"}]}]}
+#]]
+  [out-xml [#
+<x>a\"b</x>
+#]]
+  [out-cx [#
+[x 'a\\"b']
+#]]
+ ]
+
+ [case id=049-canonical-backslash-fixed-point level=extended
+  [tags string escape bijection idempotent canonical-2-4]
+  [desc [#
+The canonical form from case 048 is a FIXED POINT: emitting the re-parsed value
+reproduces it byte-for-byte, so parse(emit(parse(s))) ≡ parse(s) holds across
+any number of text stages in a pipeline (the R3 regression).
+#]]
+  [in-cx [#
+[x 'a\\"b']
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"x","items":[{"type":"Text","value":"a\\\"b"}]}]}
+#]]
+  [out-xml [#
+<x>a\"b</x>
+#]]
+  [out-cx [#
+[x 'a\\"b']
+#]]
+ ]
+
+ [# ── stream 13 L58 (I1): r'''…''' / r"""…""" raw strings are legal in DATA
+       mode too — one token grammar, the lexicon's stated purpose. The r
+       prefix is recognised ONLY glued to a triple quote; raw = the body is
+       VERBATIM (no common-indent dedent). Canonical NEVER emits triquote
+       (L15/L17) — a raw string canonicalizes to the escaped quoted
+       spelling. ── #]
+ [case id=050-raw-triple-data-body level=extended
+  [tags string raw-triple data-mode stream-13 L58]
+  [in-cx [#
+[a r'''line1
+line2''']
+#]]
+  [out-cx [#
+[a 'line1\nline2']
+#]]
+ ]
+
+ [case id=051-raw-triple-no-dedent level=extended
+  [tags string raw-triple data-mode no-dedent stream-13 L58]
+  [desc [#
+raw (r-prefixed) skips strip_common_indent: the two-space indents survive
+byte-exact, unlike the dedented plain-triple form.
+#]]
+  [in-cx [#
+[a r'''  keep
+  indent''']
+#]]
+  [out-cx [#
+[a '  keep\n  indent']
+#]]
+ ]
+
+ [case id=052-raw-triple-double-quote-data level=extended
+  [tags string raw-triple double-quote data-mode stream-13 L58]
+  [in-cx [#
+[a r"""p
+q"""]
+#]]
+  [out-cx [#
+[a 'p\nq']
+#]]
+ ]
+
+ [case id=053-raw-triple-attr-value level=extended
+  [tags string raw-triple attribute data-mode stream-13 L58]
+  [in-cx [#
+[a x=r'''p
+q''']
+#]]
+  [out-cx [#
+[a x='p\nq']
+#]]
+ ]
+
+ [case id=054-raw-triple-seq-item level=extended
+  [tags string raw-triple sequence data-mode stream-13 L58]
+  [in-cx [#
+[a (r'''x
+y''', 2)]
+#]]
+  [out-cx [#
+[a ('x\ny', 2)]
+#]]
+ ]
+
+ [# ── stream 13 [2a] witness (grammar repair batch, L57): the `---`
+       document separator is recognised at LINE START only — a mid-line
+       `---` run is ordinary bare text ([2a] BareText narrowed per its own
+       comment; the impl was already line-start-only, this pins it). ── #]
+ [case id=055-midline-dashes-are-text level=extended
+  [tags bare-text document-separator stream-13 grammar-2a]
+  [in-cx [#
+hello --- world
+#]]
+  [out-cx [#
+hello --- world
+#]]
+ ]
+
+ [case id=056-decimal-map-keys-and-equality-matrix level=extended
+  [tags decimal bigint map-key distinctness equality l40 l47 683]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $m {1: "int", 1.0: "float", 1.5: "low-scale", 1.50: "cents"}]
+[= $big 99999999999999999999]
+  ($m, [= 1.10 1.1], [= 1.10 "1.10"], [= $big 99999999999999999999], [< 1.1 1.10], [= 99 $big])]
+#]]
+  [out-text [#
+({1: int, 1.0: float, 1.5: low-scale, 1.50: cents}, true, false, true, false, false)
+#]]
+ ]
+
+ [case id=057-m5-invoice-total-exact level=extended
+  [tags decimal m5 invoice exact sum 683]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $lines ([line sku="A" qty=3 price=19.99], [line sku="B" qty=1 price=5.25], [line sku="C" qty=2 price=0.10])]
+[= $total [?for [in $l $lines] [= $ext [* $l@qty $l@price]] [group-by 1] [yield [invoice-total amount=[$sum $group/ext]]]]]
+  $total]
+#]]
+  [out-text [#
+[invoice-total amount=65.42]
+#]]
+ ]
+
+ [case id=058-decimal-negative-zero-canonical-image level=extended
+  [tags decimal negative-zero sign canonical fixed-point 1353]
+  [; RULED: 1353-b (#1353) — the DECIMAL row follows the FLOAT row: a
+     negative zero keeps its sign in the canonical image, at every
+     scale. `d`, `e` and `f` used to canonicalize to `0.0`, `0.00`,
+     `0.000` — the sign silently dropped by the one operation the
+     toolchain trusts to preserve meaning — while `g`, the same
+     quantity spelled as a FLOAT, kept it. That asymmetry was the
+     defect; it is closed here.
+     Every image below is ALREADY canonical, so this case is also the
+     §11.4 idempotence pin for the shape: `out-canonical` is `in-cx`
+     byte-for-byte. `h` holds the positive zero next to it so the two
+     images are visibly distinct bytes (hence distinct addresses — see
+     idh-022 in identity_hash.cxd), and `i` shows a non-zero negative
+     decimal was never affected.
+     Equality is a separate axis and does not move: `[= -0.0 0.0]` is
+     true (decimals compare mathematically). Equal by value, distinct
+     by address. ]
+  [in-cx [#
+[reading d=-0.0 e=-0.00 f=-0.000 g=-0.0e0 h=0.0 i=-1.5]
+#]]
+  [out-canonical [#
+[reading d=-0.0 e=-0.00 f=-0.000 g=-0.0e0 h=0.0 i=-1.5]
+#]]
+ ]
+
+ [case id=059-body-postfix-token-is-text-the-typed-body-spelling-is-the-glued-head level=extended
+  [tags element body ascription glued-head issue-1361]
+  [; RULED 1361-a/1361-b: an element body is a NAMED slot and keeps grammar
+     [27] (AutoTypedToken) — a body token `v::T` is text, and the explicit
+     type of a body goes on the HEAD (`[b::bytes 0x2a]`, canonical §2.6a /
+     §2.7). Pinned because the postfix reading was tried here and refused:
+     it would have turned the schema dialect's `[type job::null]` into a
+     coercion failure. The unnamed slots (060, map values, sequence items)
+     read the same bytes as a typed scalar. ]
+  [in-cx [#
+[b 0x2a::bytes]
+[b::bytes 0x2a]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Element","name":"b","items":[{"type":"Text","value":"0x2a::bytes"}]},{"type":"Element","name":"b","dataType":"bytes","items":[{"type":"Scalar","dataType":"bytes","value":"0x2a"}]}]}
+#]]
+ ]
+
+ [case id=060-doc-top-postfix-ascription-is-a-scalar level=extended
+  [tags doc-top ascription postfix issue-1361]
+  [; #1361 Defect 2: a document whose top is one token carrying a valid
+     postfix ascription is that scalar, and what follows is parsed. Before
+     this the top read as the Text '2026-01-01::date\n' — newline and all —
+     and the map position disagreed with the top about what `DATE::date`
+     means. Multi-token bare text (036) is unchanged. ]
+  [in-cx [#
+2026-01-01::date
+[after v=1]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Scalar","dataType":"date","value":"2026-01-01"},{"type":"Element","name":"after","attrs":[{"name":"v","value":1,"dataType":"int"}]}]}
+#]]
+ ]
+ [case id=061-doc-top-bad-postfix-tag-refuses level=extended
+  [tags doc-top ascription refusal issue-1361]
+  [; MSS-3 item 4 at the document top too (RULED 1361-a): a root token
+     carrying `::` either ascribes or refuses — never silently text. (In an
+     element BODY the same bytes are text, 059.) ]
+  [in-cx [#
+5::bogus
+#]]
+  [out-err [# CXER0107 #]]
+ ]
+
+ [case id=062-map-date-ascription-then-block-comment-data-reading level=extended
+  [tags map ascription date block-comment composed issue-1361]
+  [; #1361 Defect 1 — the `2026-01-01::date` row of the trigger table, pinned in
+     the DATA reading (kind-precise out-ast): the map value is a date and the
+     block comment that follows is a Comment node, never data. The program
+     reading of the same bytes reads the date too (RULED 1361-a), but its
+     RESULT image of a date-typed map value is quoted (`'2026-01-01'`) against
+     code.md §11.1a R2 — a pre-existing renderer defect filed separately, so
+     the program-lane twin of this row waits for that fix rather than pin a
+     wrong image (#1378). The program-lane rows of the table live in
+     conformance/code.cxd (program-ascription-composed-001…005) — the eval
+     lane grades code.cxd and stdlib/, not this file (#1379). ]
+  [in-cx [#
+{c: 2026-01-01::date}
+
+[; NOTE ]
+#]]
+  [out-ast [#
+{"type":"Document","elements":[{"type":"Map","entries":[{"key":"c","keyType":"string","value":{"type":"Scalar","dataType":"date","value":"2026-01-01"}}]},{"type":"Comment","value":" NOTE "}]}
+#]]
+ ]
+
+ # ── SPECINV-1: program-lane cases for ast.md, cxdm.md and canonical.md sentences ──
+
+ [case id=063-def-throws-clause-is-informational level=extended
+  [tags def throws clause informational ast specinv]
+  # ast.md DefNode: the reserved throws clause parses and is carried, and consumers treat it as informational; a def declaring throws string that returns an int runs unchanged
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?def f scope=public [returns int] [throws string] ($x) [+ $x 1]]
+[$f 1]
+#]]
+  [out-text [#
+2
+#]]
+ ]
+
+ [case id=064-match-else-arm-not-last-refuses level=extended
+  [tags match else arm-order parse negative ast specinv]
+  # ast.md MatchNode: at most one else arm, and when present it is the last entry; code.md 8 says the same; an else arm ahead of a case arm is refused
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?match 1 [else 0] [case 1 2]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=065-cxdm-sequence-operations level=extended
+  [tags sequence cxdm count empty concat index head tail reverse distinct union intersect except specinv]
+  # cxdm.md 7: the eleven sequence operations are total and provided by the evaluator: count, empty, concat, index with out-of-range empty, head, tail, reverse, distinct, union, intersect, except
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $s (3, 1, 3, 2)] [= $u (1, 2, 3)] [= $v (2, 3, 4)]
+  ([$count $s], [$empty $s], [$empty ()], [?to-sequence [?concat $u $v]], $s[2], [$present $s[9]], [$head $s], [$tail $s], [$reverse $s], [$distinct $s], [union $u $v], [intersect $u $v], [except $u $v])]
+#]]
+  [out-text [#
+(4, false, true, (1, 2, 3, 2, 3, 4), 1, false, 3, (1, 3, 2), (2, 3, 1, 3), (3, 1, 2), (1, 2, 3, 4), (2, 3), (1))
+#]]
+ ]
+
+ [case id=066-evaluator-keeps-every-ast-construct level=extended
+  [tags cxdm ast mapping lossless evaluator id body-ref specinv]
+  # cxdm.md 8: the parse-AST to CXDM mapping loses nothing; a document holding a comment, an id declaration, a body-position reference, a decimal, a map with an atom and an entity reference comes back from the evaluator whole
+  [in-cx [#
+[doc [;c] [sec #s-1 [t Intro]] [para [ref @s-1]] [price 1.50] [m {k: :v}] [amp &amp;]]
+#]]
+  [in-code [#
+$doc
+#]]
+  [out-text [#
+[doc [;c] [sec #s-1 [t Intro]] [para [ref @s-1]] [price 1.50] [m {k: :v}] [amp &amp;]]
+#]]
+ ]
+
+ [case id=067-canonical-image-per-kind-and-the-format-restatement-agree level=extended
+  [tags canonical bijectivity per-kind quoting format agreement specinv]
+  # canonical.md 2.6a: one image per scalar kind; a string whose bare image would auto-type quotes, q and w here; the format module's compact form, the std-lib restatement, emits the same images, so re-reading it gives back the canonical bytes
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/format']
+[?let [= $w [$cx:parse "[u s='txt' q='42' i=41 f=1.5e0 d=1.5 g=123456789012345678901234567890 b=true n=null t=:gold y=2026-08-25 m=2026-08-25T10:30:00Z p::u16=8080 [v 1.5e0] [w '007']]"]]
+      [= $f [$format:compact $w]]
+  ($f, [= [$cx:canonical [$cx:parse $f]] [$cx:canonical $w]])]
+#]]
+  [out-text [#
+("[u s=txt q='42' i=41 f=1.5e0 d=1.5 g=123456789012345678901234567890 b=true n=null t=:gold y=2026-08-25 m=2026-08-25T10:30:00Z p::u16=8080 [v 1.5e0] [w '007']]", true)
+#]]
+ ]
+
+ [case id=068-a-bare-exponent-word-is-text-in-the-program-reading level=extended
+  [tags scalar autotype float exponent text reader-parity issue-1776]
+  [; cx-core-data#28: the result image writes these texts bare where no auto-typing literal matches
+     them (canonical.md §2.3); a sequence item not name-shaped stays quoted ]
+  [; #1776 bug 1, the program reading of core.cxd 060/061 (the cx-examples letter-001 shape): an
+     exponent with no mantissa digit, or an exponent marker with no exponent digit, is not an [L20b]
+     Float — an attribute value and a body word alike read as the text the data reading carries,
+     never the float 0.0e0 ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $d [a id=e-1 b=e5 c=E-2 d=e+1 f=.e1 g=1e [v e-1] [v 1e] [v .e1] [v e+1]]]
+  ($d@id, $d@b, $d@c, $d@d, $d@f, $d@g, $d/v)]
+#]]
+  [out-text [#
+(e-1, e5, E-2, 'e+1', '.e1', '1e', ([v e-1], [v 1e], [v .e1], [v e+1]))
+#]]
+ ]
+
+ [case id=069-a-quoted-item-in-a-comma-slot-is-the-data-reading-in-the-program level=extended
+  [tags comma-body l25c slot-1 quoted reader-parity issue-cx-core-data-26]
+  [; cx-core-data#26 shape 2, the program reading of fmt.cxd 090: the slot `1 'a' 2` is the data
+     reader's mixed-content sequence ('1 ', 'a', ' 2') — not the string "1 'a' 2" with its quotes ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $d [x 1 'a' 2, 3]] ([$count [$first $d/*]], [$first $d/*])]
+#]]
+  [out-text [#
+(2, [('1 ', a, ' 2'), 3])
+#]]
+ ]
+
+ [case id=070-a-quoted-comma-slot-with-a-comment-is-the-data-reading-in-the-program level=extended
+  [tags comma-body l25c slot-1 quoted comment reader-parity issue-cx-core-data-26 refute-1]
+  [; REFUTE-1 r15 on 069: a line comment inside the slot is trivia to the data reader, so the slot
+     still reads as the mixed-content sequence — not the joined string "1 'a' 2" ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $d [x 1 'a' 2 # a comment
+  , 3]] [$first $d/*]]
+#]]
+  [out-text [#
+[('1 ', a, ' 2'), 3]
+#]]
+ ]
+
+ [case id=071-a-digit-led-word-in-a-later-comma-slot-is-text-in-the-program level=extended
+  [tags comma-body l25c reader-parity exponent refute-1]
+  [; REFUTE-1 r04: `[r 1e, 2]` reads `1e` as text in the program reading; the same word in the SECOND slot
+     is refused (malformed exponent) — the data reading is text in both;
+     cx-core-data#29 fixed: a comma slot is element body, every slot reads as the first ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $d [r 2, 1e]] $d]
+#]]
+  [out-text [#
+[r [2, '1e']]
+#]]
+ ]
+
+ [case id=072-an-atom-led-comma-slot-reads-one-way level=extended
+  [tags comma-body l25c reader-parity atom quoted refute-1]
+  [; REFUTE-1 r18: the data reading of `[x :b 'a', 3]` is the array [(':b ', a), 3]; the program reading
+     answered the atom :b and the array ['a', 3] ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $d [x :b 'a', 3]] $d]
+#]]
+  [out-text [#
+[x [(':b ', a), 3]]
+#]]
+ ]
+
+ [case id=073-a-quoted-item-in-a-sequence-slot-is-the-data-reading-in-the-program level=extended
+  [tags sequence slot-1 quoted reader-parity refute-1]
+  [; REFUTE-1 r16, the sequence-literal twin of 069: the data reading of `[x (1 'a' 2, 3)]` is
+     [x ('1 ', a, ' 2', 3)]; the program reading answered ("1 'a' 2", 3), and cx fmt refuses (CXER0300).
+     Held here, not in fmt.cxd: the fmt runner (fmt_conform.v) grades every case as enforced ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $d [x (1 'a' 2, 3)]] $d]
+#]]
+  [out-text [#
+[x ('1 ', a, ' 2', 3)]
+#]]
+ ]
+
+ [case id=074-a-name-value-after-body-text-in-a-comma-slot-is-text-in-the-program level=extended
+  [tags attribute body comma-body l25c grammar-50 attrb-1 reader-parity issue-cx-core-data-26]
+  [; ATTRB-1 (cx-core-data#26 shape 1): the program reader follows grammar [50] for a body that carries
+     no `$` value — `a=4` after body text is part of its comma slot, core.cxd 066's reading. Measured RED
+     on cx-core-data 75a01e5cf: [x a='4,' 1 2 3 5] (code.md §6.4.1's interleave, with lexicon §10's comma
+     glued into the attribute value) ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $d [x 1 2 3 a=4, 5]] $d]
+#]]
+  [out-text [#
+[x ['1 2 3 a=4', 5]]
+#]]
+ ]
+
+ [case id=075-a-name-value-after-body-text-is-prose-in-the-program level=extended
+  [tags attribute body prose grammar-50 attrb-1 prose-1 reader-parity issue-cx-core-data-26]
+  [; ATTRB-1: without the comma the body is one prose run to both readers, `a=4` inside it. Measured RED
+     on cx-core-data 75a01e5cf: [x a=4 1 2 3] ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $d [x 1 2 3 a=4]] $d]
+#]]
+  [out-text [#
+[x 1 2 3 a=4]
+#]]
+ ]
+
+ [case id=076-a-name-value-after-a-child-is-text-in-the-program level=extended
+  [tags attribute body mixed-content grammar-50 attrb-1 reader-parity issue-cx-core-data-26]
+  [; ATTRB-1: after a child element, after a quoted string, after an atom, and as a typed or namespaced
+     name — each `name=value` after body content is the data reading's text. Measured RED on
+     cx-core-data 75a01e5cf: every one became an attribute ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([x [y] a=4], [x 'q' a=4], [x [y] a=4, 5], [x 1 a::int=4], [x 1 ns:a=4])
+#]]
+  [out-text [#
+([x [y] ' a=4'], [x 'q' 'a=4'], [x [y] ' a=4, 5'], [x 1 a::int=4], [x 1 ns:a=4])
+#]]
+ ]
+
+ [case id=077-a-body-carrying-a-dollar-value-keeps-the-interleave level=extended
+  [tags attribute body interleave code-6-4-1 attrb-1]
+  [; ATTRB-1 narrows code.md §6.4.1's interleave to an element literal whose bracket carries a `$`
+     value at its own level — a binding, or a `[$…]` call — and `[li $x class=$c]` keeps working ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $x 'a'] [= $c 'b'] ([li $x class=$c], [li 1 k=$c], [li [$upper $x] k=v])]
+#]]
+  [out-text [#
+([li class=b a], [li k=b 1], [li k=v A])
+#]]
+ ]
+
+ [case id=078-a-keyword-followed-by-a-comma-is-an-array-in-the-program level=extended
+  [tags array keyword null l83 kwarr-1 reader-parity issue-cx-core-data-25]
+  [; KWARR-1: [null, 1] is the array core.cxd 067/068 read, in the program reader too. Measured RED on
+     cx-core-data 75a01e5cf: CXER0100 "bareword followed by ','" ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([null, 1], [null , 2], [true, 0])
+#]]
+  [out-text [#
+([null, 1], [null, 2], [true, 0])
+#]]
+ ]
+
+ [case id=079-a-raw-span-in-a-late-name-value-is-body-text-in-the-program level=extended grant='eval'
+  [tags attribute body prose raw-span comment grammar-50 attrb-1 reader-parity issue-cx-core-data-26]
+  [; ATTRB-1 (DATA2's adversarial reader, r01): a raw span glued into a name=value after
+     body text is part of the prose run, and a `#` inside the span is its content, never a comment —
+     so the program reading is the data reading. A semicolon comment in the body is still dropped.
+     Measured RED on cx-core-data impl/data2 2795f518c: the raw span's `#` was taken for a comment and
+     the body kept the interleave ([x a=' raw ' 1 2], [x a=r [y]]) ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=cx]
+[; the raw span is spliced from parts: its close would end this case's own raw block ]
+[; each program reading equals the data reading of the same bytes ]
+[?def agree impure ($t) [= [$cx:canonical [$cx:eval $t {}]] [$cx:canonical [$cx:parse $t]]]]
+[?let [= $a [$concat '[x 1 2 a=[' '# raw #' ']]']] [= $b [$concat '[x [y] a=[' '#r#' ']]']]
+  ([$agree $a], [$agree $b], [x 1 [; c ] k=v])]
+#]]
+  [out-text [#
+(true, true, [x 1 k=v])
+#]]
+ ]
+
+ [case id=080-a-computed-element-body-is-the-static-body-grammar level=extended
+  [tags element computed-element attribute body prose comma-body code-6-4-2 attrb-1 prose-1]
+  [; code.md §6.4.2: the [?element NAME-EXPR …] body grammar is identical to the static form (DATA2's
+     adversarial reader, r03) — a name=value after body text in a body carrying no `$` value is body
+     text, in a comma slot or a prose run, and a prose body is one text run. Measured RED on
+     cx-core-data impl/data2 2795f518c: [x k='v,' 1 2 5], [x 'hello' 'world'], [x a=4 [y]] ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([?element 'x' 1 2 k=v, 5], [?element 'x' hello world], [?element 'x' [y] a=4], [?let [= $c 'b'] [?element 'li' 1 k=$c]])
+#]]
+  [out-text [#
+([x ['1 2 k=v', 5]], [x hello world], [x [y] ' a=4'], [li k=b 1])
+#]]
+ ]
+
+ [case id=081-a-dollar-in-a-leading-attribute-keeps-the-comma-body level=extended
+  [tags attribute body comma-body grammar-50 attrb-1 reader-parity issue-cx-core-data-26]
+  [; ATTRB-1 (DATA2's adversarial reader, r04): a `$` in a LEADING attribute value is not the body's,
+     so the body's late `k=3,` stays part of its comma slot and the comma is never glued into a value.
+     Measured RED on cx-core-data impl/data2 2795f518c: [x a=9 k='3,' 1 2 4] ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?let [= $v 9] ([x a=$v 1 2 k=3, 4], [?element 'x' a=$v 1 2 k=3, 4])]
+#]]
+  [out-text [#
+([x a=9 ['1 2 k=3', 4]], [x a=9 ['1 2 k=3', 4]])
+#]]
+ ]
+
+ [case id=082-an-ascribed-comma-body-is-the-flat-typed-array-in-the-program level=extended
+  [tags annotation array comma-body l25d reader-parity issue-cx-core-data-33]
+  [; cx-core-data#33: the program reader reads an ascribed comma body as the data reader does — the
+     element's own flat T[] body, each slot coerced. Measured RED on release 75a01e5cf: CXER0290
+     "cannot coerce `` to u16", [list::string[] ''] ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([xs::u16[] 1, 2, 3], [list::string[] 'a b', c], [xs::[] 1, b])
+#]]
+  [out-text [#
+([xs::u16[] 1 2 3], [list::string[] 'a b' c], [xs::[] 1 b])
+#]]
+ ]
+
+ [case id=083-a-leading-zero-or-a-stray-underscore-is-text-in-the-program level=extended
+  [tags number leading-zero underscore l20b l20c reader-parity issue-cx-core-data-31]
+  [; cx-core-data#31: the program reading of the same attribute values is the data reading ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[a m=01.5 e=1e05 p=1_e5 q=1e_5 r=1._5 z=0.5 f=1e5 i=0xf_f]
+#]]
+  [out-text [#
+[a m='01.5' e='1e05' p='1_e5' q='1e_5' r='1._5' z=0.5 f=1.0e5 i=255]
+#]]
+ ]
+
+ [case id=084-an-atom-led-comma-body-is-one-array level=extended
+  [tags comma-body l25c atom reader-parity issue-cx-core-data-32]
+  [; cx-core-data#32: a top-level comma makes the whole body one array — a body opening with an atom
+     too. Measured RED on release 75a01e5cf: [x :b [:c]] ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+([x :b, :c], [x :b 'a', 3])
+#]]
+  [out-text [#
+([x [:b, :c]], [x [(':b ', a), 3]])
+#]]
+ ]
+
+ [case id=085-a-top-level-value-keeps-a-load-bearing-ascription-in-cx-canonical level=extended
+  [tags bytes decimal bigint canonical ascription cx-canonical cx-hash issue-cx-core-data-20]
+  [; cx-core-data#20: [$cx:canonical] of a bytes value, an integral decimal and a ≤ i64 bigint at the
+     top writes the ascription its image does not imply, so the round trip keeps the kind and the
+     bytes value no longer shares the int's address. Measured RED on release 75a01e5cf: '42', '2', '5',
+     and the two hashes equal ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=cx]
+([$cx:canonical 0x2a::bytes], [$cx:canonical 2::decimal], [$cx:canonical 5::bigint], [= [$cx:hash 0x2a::bytes] [$cx:hash 42]], [?match [$cx:parse [$cx:canonical [$cx:parse '0x2a::bytes']]] [case $b::bytes 'bytes'] [else 'other']])
+#]]
+  [out-text [#
+('0x2a::bytes\n', '2::decimal\n', '5::bigint\n', false, bytes)
+#]]
+ ]
+
+ [case id=086-a-null-map-key-is-refused-in-the-program level=extended grant='eval'
+  [tags map key null reader-parity cxdm-2-6 issue-cx-core-data-19]
+  [; cx-core-data#19, cxdm.md §2.6 ("null key: Not permitted"): the program reader refuses the bare
+     null key with the data reader's own W014, never the string key 'null'; a quoted 'null' stays the
+     string key. Measured RED on release 75a01e5cf: {null: 1} accepted as {'null': 1} ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=cx]
+([?match [$cx:eval '{null: 1}' {}] [case [err] 'refused'] [else 'accepted']], [?match [$cx:parse '{null: 1}'] [case [err] 'refused'] [else 'accepted']], [$cx:eval "{'null': 1}" {}])
+#]]
+  [out-text [#
+(refused, refused, {'null': 1})
+#]]
+ ]
+
+ [case id=087-a-null-before-a-spaced-sequence-is-two-items-in-the-program level=extended grant='eval'
+  [tags reader-parity paren-call null sequence cxf-5 issue-cx-core-data-5]
+  [; cx-core-data#5: the retired paren-call is `name(…)` GLUED; a `(…)` after whitespace is the next
+     item, as the data reading reads it. Measured RED on release 75a01e5cf: CXER4100 "paren-call
+     null(…) is retired" ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=cx]
+([?match [$cx:eval '[x null (1, 2)]' {}] [case [err] 'refused'] [else 'read']], [x null (1, 2)])
+#]]
+  [out-text [#
+(read, [x null (1, 2)])
+#]]
+ ]
+
+ [case id=088-a-duration-past-the-nanosecond-range-is-refused-in-the-program level=extended grant='eval'
+  [tags duration range literal refusal reader-parity issue-cx-core-data-37]
+  [; cx-core-data#37: the program reader refuses the same literals with the data reader's sentence, in
+     an expression and in a body; the edge reads. Measured RED on release 75a01e5cf: [< … 1s] answered
+     CXER0100 "operand not numeric" after reading the literal ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=cx]
+[?def refused impure ($src) [?match [$cx:eval $src {}] [case [err] 'refused'] [else 'read']]]
+([$refused '[< 9223372036854775808ns 1s]'], [$refused '[x 106752d]'], [$refused '(1, 9223372036854775808ns)'], [$refused '[x 106751d]'], [< 106751d 106751d1s])
+#]]
+  [out-text [#
+(refused, refused, refused, read, true)
+#]]
+ ]
+ [case id=089-a-duration-attribute-past-the-range-is-refused-in-the-program level=extended grant='eval'
+  [tags duration range literal refusal reader-parity attribute issue-cx-core-data-37]
+  [; cx-core-data#37, the attribute lane: the program reader refuses a duration attribute value outside
+     time.md §2's i64-nanosecond range as the data reader refuses core.cxd 080, bare and under a
+     ::duration ascription; the edge reads. Measured RED on the DATA stream c51f8b785 (the cxparse
+     differential's code_only row core.cxd 080): [r d=9223372036854775808ns] answered [r d::duration=…] ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=cx]
+[?def refused impure ($src) [?match [$cx:eval $src {}] [case [err] 'refused'] [else 'read']]]
+([$refused '[r d=9223372036854775808ns]'], [$refused '[r d=106752d]'], [$refused '[r d::duration=9223372036854775808ns]'], [$refused '[r d=106751d]'], [$refused '[r d=-9223372036854775808ns]'])
+#]]
+  [out-text [#
+(refused, refused, refused, read, read)
+#]]
+ ]
+ [case id=090-a-word-beside-a-spaced-sequence-is-one-tree-in-both-readings level=extended grant='eval'
+  [tags reader-parity sequence map text whitespace cxf-5 issue-cx-core-data-38]
+  [; cx-core-data#38 (code.md §1.3, RULED: CXF-5): a bare word beside a spaced sequence or map in an
+     element body is the same Text in the program and the data reading, on either side — a sequence or
+     map literal is a discrete value, so its separating space is no text value on either side, as for a
+     hole (the data reading's run AFTER one carried a leading join space, " a", the run before it none).
+     Each pair is the program's construction and the data reading's parse of the same bytes, compared by
+     address. Measured RED on the DATA stream c51f8b785: [x (1, 2) a] and [x {k: 1} a] read " a" ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/cx' as=cx]
+[?def same impure ($v $src) [= [$cx:hash $v] [$cx:hash [$cx:parse $src]]]]
+([$same [x a (1, 2)] '[x a (1, 2)]'], [$same [x (1, 2) a] '[x (1, 2) a]'], [$same [x {k: 1} a] '[x {k: 1} a]'],
+ [$same [x weight (kg, lbs) shown] '[x weight (kg, lbs) shown]'], [$cx:canonical [$cx:parse '[x (1, 2) a]']])
+#]]
+  [out-text [#
+(true, true, true, true, "[x (1, 2) 'a']\n")
+#]]
+ ]
+]

@@ -1,0 +1,38 @@
+[; reference/connectors/file-drop/deploy/sandbox.cx — THE SANDBOX DEPLOYMENT
+   of the file-drop package: a `[deployment]` document spelled as
+   connector.md §4.6 spells a binding (RULED: 1466-a, 1430-f, SEC-1;
+   cx-private#1814 §8).
+
+   §3.13.6's and §3.14.6's rows: per gateway the PEER — host, port, user —
+   which the feature never names (I-2). The sftp gateway's `[known-hosts]`
+   is the pinned row the operator verified out of band (sftp.md §2.1; there
+   is no trust-on-first-use); the value below is the shape, and the scenario
+   (mock/drop-host.cx) pins the key its own test server answers. The ftp
+   gateway has no known-hosts: FTPS authenticates its peer by certificate
+   chain, the transport map's (net.md §3.6). Each credential is a HANDLE; the
+   password behind it is sealed in the `drop` provider (AES-256-GCM under the
+   master key CX_SANDBOX_MASTER_KEY names) and resolved only at the one open
+   that uses it (§4.2 step 3). The `[authz]` row grants the connector module
+   `secrets:resolve` over `handle:drop/sandbox` and nothing else. ]
+[deployment name=file-drop-sandbox
+ [runtime
+  [journal url='mem://file-drop-sandbox/acts' stream=acts]
+  [secrets
+   [provider name=drop kind=sealed path='./var/drop-sandbox.sealed' key-from='env:CX_SANDBOX_MASTER_KEY']]
+  [authz tenant=file-drop-sandbox
+   [delegation d-drop-sandbox [tenant file-drop-sandbox] [from [principal drop-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:drop/sandbox'] [assurance :t1] [signature s]]]
+  [connectors
+   [connector feature=file-drop
+     [gateway name=drop-sftp host='127.0.0.1' port=2222 user='drop'
+       [known-hosts [host name='127.0.0.1' port=2222 algorithm=ssh-ed25519 fingerprint='sha2-256:the-sandbox-key-fingerprint']]
+       [retry max=3 delay=100ms backoff=exponential jitter=full]
+       [budget max=120 per=1m]]
+     [gateway name=drop-ftp host='127.0.0.1' port=2121 user='drop'
+       [retry max=3 delay=100ms backoff=exponential jitter=full]
+       [budget max=120 per=1m]]
+     [tenant name=tenant-drop
+       [credential gateway=drop-sftp handle='handle:drop/sandbox/sftp']
+       [credential gateway=drop-ftp handle='handle:drop/sandbox/ftp']
+       [budget gateway=drop-sftp max=60 per=1m]]]]]]

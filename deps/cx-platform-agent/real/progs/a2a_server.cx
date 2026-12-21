@@ -1,0 +1,23 @@
+# real/progs/a2a_server.cx PORT — a cx A2A SERVER: a greeter agent. The
+# handler reads the JSON-RPC request, takes the incoming message's text and
+# answers message/send with an agent Message echoing it. The serve half is
+# cx-platform/http; the message codec is the Ring-1 cx-stdlib/http-client
+# (RULED: 1427-e).
+[?lib 'cx-platform/http'      as=http]
+[?lib 'cx-stdlib/http-client' as=http-client]
+[?lib 'cx-stdlib/json'        as=json]
+[?lib 'cx-stdlib/jsonrpc'     as=rpc]
+[?lib 'cx-stdlib/env'         as=env]
+[?lib 'cx-platform/a2a'       as=a2a]
+[?def handler ($req::element)
+  [?let [= $msg [$json:parse [$http-client:body-text $req]]]
+        [= $id $msg/id]
+        [= $reply
+          [?if [= $msg/method "message/send"]
+            [then [?let [= $params $msg/params]
+                        [= $m $params/message]
+                        [= $p [$first $m/parts]]
+                    [$rpc:success $id [$a2a:message "agent" [$concat "you said: " $p/text] "r1"]]]]
+            [else [$rpc:error-for $id "method-not-found"]]]]
+    [response status=200 [body [$json:emit $reply]]]]]
+[$http:serve [$concat "tcp://127.0.0.1:" [$nth [$env:argv] 2]] $handler {block: true}]

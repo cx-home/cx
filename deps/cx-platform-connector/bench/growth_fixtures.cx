@@ -1,0 +1,147 @@
+# growth_fixtures.cx — the inputs of this repository's growth and budget rows (perf/growth.cxd,
+# perf/budget.cxd; checks A and B of https://github.com/cx-home/cx-private/issues/2126, piece 6).
+# A row's prelude imports this file; its body builds the fixture ONCE, outside the count, and
+# answers the [?fn] that is counted: [?let [= $fx [$gf:…]] [?fn ($n) …]]. Run from the
+# repository root (the rows read ./stdlib and ./reference by path, the code this tree holds).
+# No port, no socket: sqlite files in a temporary directory, mem:// journals and stores.
+
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/uuid'    as=uuid]
+[?lib './stdlib/connector.cx' as=connector]
+[?lib './stdlib/sync.cx' as=sync]
+[?lib './reference/connectors/orders-db/mock/orders-host.cx' as=oh]
+
+# a connector over one sqlite file holding a table rows_<s> of s rows for each size s, one feature
+# p6-<s> a size (verbs list-rows: 100-row cursor pages, max 1,000 pages; all-rows: one read):
+# answers a map from the size (a string) to the open handle of its feature
+[?def connector-fixture scope=public impure ($tag::string $sizes)
+  [?let [= $u [$audit:unbind]]
+        [= $j [$journal:open [$concat "mem://p6-" $tag] "walk"]]
+        [= $b [$audit:bind $j {tenant: "walk"}]]
+        [= $d [$io:temp-dir [$concat "p6" $tag]]]
+        [= $kf [$path:join $d "master.key"]]
+        [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+        [= $km [$process:run ("chmod", "600", $kf)]]
+        [= $url [$concat "sqlite://" [$path:join $d "rows.db"]]]
+        [= $db [$sql-open $url]]
+        [= $mk [?for [in $s $sizes]
+                 [yield [?let [= $t [$sql-exec $db [$concat "CREATE TABLE rows_" [$string $s] " (id INTEGER PRIMARY KEY NOT NULL, v TEXT NOT NULL)"]]]
+                          [$sql-exec $db [$concat "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < " [$string $s]
+                                                  ") INSERT INTO rows_" [$string $s] " SELECT x, printf('v-%08d', x) FROM c"]]]]]]
+        [= $c [$sql-close $db]]
+        [= $dep [deployment name=walk
+                  [runtime
+                    [secrets [provider name=walk kind=sealed path=[$path:join $d "walk.sealed"] key-from=[$concat "file:" $kf]]]
+                    [authz tenant=walk
+                      [delegation d-walk [tenant walk] [from [principal operator]] [to [module 'cx-platform/connector']]
+                        [capabilities [secrets:resolve]] [over 'handle:walk/sandbox'] [assurance :t1] [signature s]]]]]]
+        [= $put [$secrets:put [$secrets:open $dep] 'handle:walk/sandbox/store' $url]]
+        [= $feat [?fn ($s)
+                   [?let [= $t [$concat "rows_" [$string $s]]]
+                     [feature name=[$concat "p6-" [$string $s]] version='1'
+                       [verbs [verb name=list-rows effect=observe via=db statement=list-rows target=[$concat "main." $t]
+                                [summary 'Walk the rows by key, 100 a page.'] [intent [do :list-rows]]]
+                              [verb name=all-rows effect=observe via=db statement=all-rows target=[$concat "main." $t]
+                                [summary 'Read every row in one call.'] [intent [do :all-rows]]]]
+                       [source [gateway name=db kind=db backend=sqlite isolation=serializable schema=main
+                                 [paginate style=cursor max-pages=1000 path=id param=after size=100]
+                                 [statement name=list-rows op=read sql=[$concat "SELECT id, v FROM " $t " WHERE id > coalesce(:after, 0) ORDER BY id LIMIT 100"]]
+                                 [statement name=all-rows op=read sql=[$concat "SELECT id, v FROM " $t " ORDER BY id"]]]]]]]]
+        [= $host [host tenant=walk
+                   [features [?splice [?for [in $s $sizes] [yield [$feat $s]]]]]
+                   [connector [?splice [?for [in $s $sizes] [yield [binding feature=[$concat "p6-" [$string $s]] gateway=db tenant=walk credential='handle:walk/sandbox/store']]]]]
+                   $dep]]
+    [?to-map [?zip [?for [in $s $sizes] [yield [$string $s]]]
+                   [?for [in $s $sizes] [yield [$connector:open $host [$concat "p6-" [$string $s]]]]]]]]]
+
+# the db write row of https://github.com/cx-home/cx-platform-connector/issues/61 (w61.cx's
+# feature: one kind=db gateway, one act verb writing a page of named rows into a sqlite table)
+# bound for `open`: answers the HOST, so a budget row counts `[$connector:open $host 'p61-open']`
+# itself — the declaration's checks, the keystore, the engine check at BOOT and the handle
+# (P4 of the issue's design, issuecomment-7564264039)
+[?def open-fixture scope=public impure ($tag::string)
+  [?let [= $u [$audit:unbind]]
+        [= $j [$journal:open [$concat "mem://p61-" $tag] "orders"]]
+        [= $b [$audit:bind $j {tenant: "orders"}]]
+        [= $d [$io:temp-dir [$concat "p61" $tag]]]
+        [= $kf [$path:join $d "master.key"]]
+        [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+        [= $km [$process:run ("chmod", "600", $kf)]]
+        [= $url [$concat "sqlite://" [$path:join $d "orders.db"]]]
+        [= $db [$sql-open $url]]
+        [= $t [$sql-exec $db "CREATE TABLE orders (id VARCHAR(16) PRIMARY KEY NOT NULL, updated_at VARCHAR(32) NOT NULL)"]]
+        [= $c [$sql-close $db]]
+        [= $dep [deployment name=orders
+                  [runtime
+                    [secrets [provider name=orders kind=sealed path=[$path:join $d "orders.sealed"] key-from=[$concat "file:" $kf]]]
+                    [authz tenant=orders
+                      [delegation d-orders [tenant orders] [from [principal operator]] [to [module 'cx-platform/connector']]
+                        [capabilities [secrets:resolve]] [over 'handle:orders'] [assurance :t1] [signature s]]]]]]
+        [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/db-url' $url]]
+    [host tenant=orders
+      [features
+        [feature name=p61-open version='1'
+          [verbs
+            [verb name=add-orders effect=act via=order-store statement=add-order target='main.orders'
+              [summary 'Add a page of orders.'] [intent [do :add-orders [id] [at]]]]]
+          [source
+            [gateway name=order-store kind=db backend=sqlite isolation=serializable schema=main
+              [statement name=add-order op=write sql="INSERT INTO orders (id, updated_at) VALUES (:id, :at)"]]]]]
+      [connector [binding feature=p61-open gateway=order-store tenant=orders credential='handle:orders/db-url']]
+      $dep]]]
+
+# the orders-db package's feature with a 100-row page and room for 4,000 rows
+[?def orders-feature scope=public impure ()
+  [?let [= $t [$io:read-file './reference/connectors/orders-db/orders-db.feature.cxd']]
+        [= $t1 [$str:replace $t "max-pages=200 path=walk_key param=after size=2" "max-pages=1000 path=walk_key param=after size=100"]]
+        [= $t2 [$str:replace $t1 "ORDER BY updated_at, id LIMIT 2" "ORDER BY updated_at, id LIMIT 100"]]
+    [$first [?for [in $x [$cx:parse $t2]//feature] [yield $x]]]]]
+# the one sqlite order book (a credential handle resolves once a process, so every size reads
+# this one file): created empty; sync-open fills it with $n orders before it opens the source
+[?def orders-fill scope=public impure ($url::string $n)
+  [?let [= $db [$sql-open $url]]
+        [= $t [$sql-exec $db 'CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+        [= $x [$sql-exec $db 'DELETE FROM orders']]
+        [= $i [$sql-exec $db [$concat "WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x+1 FROM c WHERE x < " [$string $n]
+                                      ") INSERT INTO orders SELECT printf('o-%06d', x), printf('c-%d', x % 97), printf('%d.%02d', x % 500, x % 100), "
+                                      "printf('2026-09-13T09:%02d:%02dZ', (x / 60) % 60, x % 60) FROM c"]]]
+        [= $c [$sql-close $db]]
+    $url]]
+[?def sync-fixture scope=public impure ($tag::string)
+  [?let [= $d [$io:temp-dir [$concat "p6s" $tag]]]
+        [= $url [$orders-fill [$concat "sqlite://" [$path:join $d "orders.db"]] 0]]
+    [p6-sync dir=$d url=$url [$orders-feature]]]]
+# the book refilled with $n orders, a fresh host on a fresh mem:// store, its source opened
+[?def sync-open scope=public impure ($fx::element $n)
+  [?let [= $url [$orders-fill [$string $fx@url] $n]]
+        [= $sub [$io:temp-dir "p6s-run"]]
+        [= $h [$oh:host-of [$first [?for [in $x $fx/feature] [yield $x]]] $sub $url [$concat "mem://p6-" [$uuid:v4]] [grants] "orders-db/orders" ":snapshot-diff"]]
+    [$sync:open $h 'orders-db/order-store' {stream: 'orders-db/orders'}]]]
+
+# a page of $n records (half of them already in the index, so both the create and the change
+# arm of the diff run): the sequence (capture, index, page)
+[?def diff-input scope=public pure ($n)
+  [?let [= $h [$idiv $n 2]]
+    ([capture mode=polling-diff kind=instant key='/id' version='/updated_at' overlap=5m],
+      [?element "index" [?attr "source" "acme/acme-api"] [?attr "count" $h] [?attr "from" "2026-09-01T00:00:00Z"]
+        [?splice [?for [in $i [$range 1 $h]]
+                   [yield [at identity=[$concat "c-" [$string $i]] address='sha2-256:00' at='2026-09-13T10:00:00Z']]]]],
+     [?element "rows" [?splice [?for [in $i [$range 1 $n]]
+                                  [yield [row [id [$concat "c-" [$string $i]]] [updated_at '2026-09-13T10:00:00Z']]]]]])]]
+
+# a GraphQL schema of $n object types, one Query field naming each, and one Connection type
+# its last field returns (https://github.com/cx-home/cx-platform-connector/issues/91: a
+# skeleton read every type a root field, so its steps grew as fields x types)
+[?def gql-sdl scope=public pure ($n)
+  [?element "sdl"
+    [$concat "type Query { "
+      [$concat [$str-join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$concat "t" [$concat [$string $i] [$concat ": T" [$string $i]]]]]]] " "]
+        [$concat " tc: TConnection } type PageInfo { hasNextPage: Boolean endCursor: String } type TConnection { edges: [T1] pageInfo: PageInfo } "
+          [$str-join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$concat "type T" [$concat [$string $i] " { id: ID name: String }"]]]]] " "]]]]]]

@@ -1,0 +1,103 @@
+[; cx-stdlib/ws — the WebSocket FRAME CODEC (spec/03-approved/stdlib/ws.md).
+
+   Eleven defs, eleven PURE, Ring 1: octets and values in, octets and values
+   out. It encodes one RFC 6455 frame, decodes one back with the octet count it
+   consumed, decodes a buffer into the frames it carries and the remainder it
+   does not, applies the masking transform, splits a message into fragments at a
+   bound and assembles a fragment sequence back, builds and reads the three
+   control frames, reads a close frame into its code and reason, answers a text
+   message's payload as a string only when it is valid UTF-8, and derives the
+   handshake's Sec-WebSocket-Accept from the client's key.
+
+   IT IS NOT THE HANDSHAKE AND IT IS NOT A CONNECTION. The upgrade EXCHANGE is
+   cx-platform/http §3.7's, over the net TCP/TLS surface http already dials and
+   binds; what lives here is the ONE value that exchange computes — `accept`,
+   over crypto's SHA-1 and bytes' base64, never a second digest and never a
+   second encoder.
+
+   A remainder is not a truncation: the same octets are CXER6902 when they are
+   all there is (`decode`) and a `[remainder bytes=N]` when more is coming
+   (`decode-all`). The distinction is the caller's knowledge of its own read,
+   and the two verbs are how the caller states it.
+
+   The frame header is this protocol's hostile surface — two length fields, a
+   reserved-bit field, an opcode field and a mask bit, each deciding how many
+   octets the reader takes next — so every bound is checked against the DECLARED
+   length before the buffer is read. Band CXER6900–CXER6999 (governance.md §9.6). ]
+
+[; §2.1, §3.2 the frame — encode, decode, and a buffer of frames ]
+[?def encode scope=public pure [returns bytes] ($frame::element $opts::map {})
+  [$ws-encode $frame $opts]]
+
+[?def decode scope=public pure [returns element] ($bytes::bytes $opts::map {})
+  [$ws-decode $bytes $opts]]
+
+[?def decode-all scope=public pure [returns element] ($bytes::bytes $opts::map {})
+  [$ws-decode-all $bytes $opts]]
+
+[; §2.2 the masking transform — its own inverse ]
+[?def mask scope=public pure [returns bytes] ($payload::bytes $key::bytes)
+  [$ws-mask $payload $key]]
+
+[; §2.4 fragmentation — one message, a sequence of frames, one shape ]
+[?def fragment scope=public pure [returns element] ($message::element $bound::int $opts::map {})
+  [$ws-fragment $message $bound $opts]]
+
+[?def assemble scope=public pure [returns element] ($frames::element $opts::map {})
+  [$ws-assemble $frames $opts]]
+
+[; §2.5 the control frames, and the close code as a value ]
+[?def control scope=public pure [returns element] ($kind::any $data::any '')
+  [$ws-control $kind $data]]
+
+[?def close scope=public pure [returns element] ($code::int $reason::string '')
+  [$ws-close $code $reason]]
+
+[?def close-of scope=public pure [returns element] ($frame::element)
+  [$ws-close-of $frame]]
+
+[; §3.4 the UTF-8 rule is the MESSAGE's ]
+[?def text-of scope=public pure [returns string] ($message::element)
+  [$ws-text-of $message]]
+
+[; §3.5 the accept derivation — one value, computed once ]
+[?def accept scope=public pure [returns string] ($key::string)
+  [$ws-accept $key]]
+
+[; ── co-located docs ──────────────────────────────────────────────────────── ]
+[module-doc name=ws
+  [scope """The RFC 6455 WebSocket frame codec: octets and values in, octets and values out. One frame is one element and decode produces exactly what encode consumes plus the octet count it took, so a caller reads a buffer incrementally as a VALUE rather than through a handle. It masks and unmasks, fragments and assembles, builds and reads the three control frames, reads a close body into its code and reason, answers a text message's payload only when it is valid UTF-8, and derives the handshake's accept value. Every def is pure and Ring 1: the connection, the upgrade exchange and the heartbeat cadence are not this module's."""]]
+
+[fn-doc name=encode scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """The wire octets of one frame, masked when key= is present, in the minimal length form for its payload."""]]
+[fn-doc name=decode scope=public purity=pure
+  [sig """-> element"""]
+  [summary """One frame with the octet count it consumed and its payload UNMASKED; refuses a non-minimal length form, an unassigned opcode, a reserved bit no extension negotiated, the role rule's masking violation, a fragmented control frame, a payload over the bound and a buffer shorter than the header declares."""]]
+[fn-doc name=decode-all scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The frames a buffer carries, in order, with the trailing octets it could not complete as a [remainder bytes=N] — the incremental contract expressed as a value rather than as a handle."""]]
+[fn-doc name=mask scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """The payload XORed with the repeating four-octet key; its own inverse, and a key that is not four octets is a refusal."""]]
+[fn-doc name=fragment scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Split a message at the bound — the first frame carries the message's opcode with FIN clear, every later one :continuation, the last FIN set — and a message under the bound yields ONE frame with FIN set, never one frame plus an empty terminator."""]]
+[fn-doc name=assemble scope=public purity=pure
+  [sig """-> element"""]
+  [summary """One message from a frame sequence; a control frame between fragments is admitted and does not join the message, while a continuation with no start, a data frame inside a fragmented message, a fragment count over the bound and a message over the byte bound are refusals."""]]
+[fn-doc name=control scope=public purity=pure
+  [sig """-> element"""]
+  [summary """A :ping, :pong or :close frame carrying at most 125 octets — which is why the control form needs no extended length field at all."""]]
+[fn-doc name=close scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The close frame for a code and a reason; the admitted set is RFC 6455 §7.4.1's nine sendable codes plus the private range 3000–4999, and 1005 and 1006 are refused on the wire because they are what an API reports."""]]
+[fn-doc name=close-of scope=public purity=pure
+  [sig """-> element"""]
+  [summary """A close frame's code and reason, code=:absent for an empty body; half a code, a code outside the admitted set and a reason that is not UTF-8 are refusals."""]]
+[fn-doc name=text-of scope=public purity=pure
+  [sig """-> string"""]
+  [summary """A text message's payload as a string, refusing when the ASSEMBLED payload is not valid UTF-8 — a lone surrogate included, and the rule is the message's rather than the frame's."""]]
+[fn-doc name=accept scope=public purity=pure
+  [sig """-> string"""]
+  [summary """The Sec-WebSocket-Accept for a client key: base64 of SHA-1 over the key and the protocol's fixed GUID, refusing a key that is not a base64-encoded sixteen-octet nonce."""]]

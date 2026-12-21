@@ -1,0 +1,9 @@
+[runner name="shop-host"
+  [journal url="file://@DIR@/j-serve-authz"]
+  [docs url="file://@DIR@/flows"]
+  [env 'env.cx']
+  [store url="file://@DIR@/serve-authz-store"]
+  [authz principal="principal:did:key:z6MkShop"]
+  [ingress bind="127.0.0.1:@SPORT@"]
+  [on kind=webhook path="/orders" start="@ADDR@" as=@BINDER@]
+  [courier every=150ms]]

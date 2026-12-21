@@ -1,0 +1,61 @@
+# reference/connectors/crm-rest/scenario/audit.cx BINDING TENANT… — WHAT THE
+# HOST RECORDED, read back from the deployment's own journal after the host
+# has exited (audit.md §2.6, §3; connector.md §4.4; secrets.md §3.3; RULED:
+# KIT4-1).
+#
+# The host bound its audit sink on the journal the binding's `[runtime
+# [journal url=…]]` names — a `file://` chain, so it outlives the process —
+# and every outbound call the kit made and every credential the seam resolved
+# left one record there. This program opens that chain once per tenant (each
+# host wrote its own tenant's partition, KIT4-2), binds a sink on it to READ
+# through audit:query, and prints what a transcript may pin: per tenant the
+# record counts and the resolutions, then one [outbound] line per call — every
+# one of tenant-north's and every refused one of any tenant — carrying the
+# verb, the decision, the method, the status, the attempts, the pages and the
+# byte totals of the mock's fixed bodies. Never a token, an instant or a
+# duration (README §5.2).
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/env'       as=env]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/audit'   as=audit]
+
+[?def outbound-line scope=private pure [returns element] ($rec)
+  [?let [= $o [$first [?for [in $x $rec//outbound] [yield $x]]]]
+        [= $h [$first [?for [in $x $o/*] [yield $x]]]]
+    [?element "outbound"
+      [?attr "verb" [$string $o@verb]]
+      [?attr "tenant" [$string $o@tenant]]
+      [?attr "decision" [$string $rec@decision]]
+      [?attr "method" [?if [$exists $h@method] [then [$string $h@method]] [else '']]]
+      [?attr "status" [?if [$exists $h@status] [then [$string $h@status]] [else '']]]
+      [?attr "attempts" [$string $o@attempts]]
+      [?attr "pages" [$string $o@pages]]
+      [?attr [?if [$exists $h@bytes] [then "bytes"] [else ()]] [?if [$exists $h@bytes] [then [$string $h@bytes]] [else '']]]
+      [?element "subject" [$string $rec@subject]]]]]
+
+[?def decided scope=private pure [returns int] ($recs $d::string)
+  [$count [?for [in $r $recs] [where [= [$string $r@decision] $d]] [yield $r]]]]
+
+[?def tenant-audit scope=private impure [effects [read] [write]] [returns any] ($url::string $tenant::string)
+  [?let [= $u [$audit:unbind]]
+        [= $j [$journal:open $url $tenant {}]]
+        [= $b [$audit:bind $j {stream: 'cx:audit'}]]
+        [= $recs [?for [in $r [$audit:query {module: 'connector'} {}]/audit] [yield $r]]]
+        [= $sec [?for [in $r [$audit:query {module: 'secrets'} {}]/audit] [yield $r]]]
+    ([audit tenant=$tenant records=[$count $recs]
+            announced=[$decided $recs 'announced'] refused=[$decided $recs 'refused']
+            resolved=[$decided $sec 'permit'] denied=[$decided $sec 'deny']],
+     [?splice [?for [in $r $recs]
+                [where [or [= $tenant 'tenant-north'] [not [= [$string $r@decision] 'announced']]]]
+                [yield [$outbound-line $r]]]])]]
+
+# one pass over the tenants, in argv's order, each tenant's lines read whole
+# before the next tenant's journal is opened
+[?def audits scope=private impure [effects [read] [write]] [returns any] ($url::string $ts)
+  [?to-sequence [?flatten [?for [in $t $ts] [yield [?to-sequence [$tenant-audit $url $t]]]]]]]
+
+[?let [= $argv [$env:argv]]
+      [= $d [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//deployment"]]]
+      [= $url [$string [$first [?for [in $x $d/runtime/journal] [yield $x]]]@url]]
+  [scenario-audit deployment=[$string $d@name]
+    [?splice [$audits $url [$tail [$tail $argv]]]]]]

@@ -1,0 +1,8 @@
+Usage: cx fabric-serve --config PATH [--allow-net[=host:port]] [--allow-*]
+
+Runs the single-node cx-fabric served tier: loads + validates the
+fabric.service.cx config, mounts the configured fabrics (journal-backed
+durable streams + transient channels), and serves XSP-AUTH-attached
+clients over raw XSP frames until SIGTERM/SIGINT, then drains.
+Health/ready probes ride the optional [health addr=…] listener
+(compatible with `cx store-health --url`).

@@ -1,0 +1,7 @@
+[; fma-run.cx — `cx run.cx N` prints fma.cx's answers after N rounds of its loop ]
+[?lib './fma.cx' as=s]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=str]
+[?do [$io:write-file "/dev/stdout" [$s:main [$str:to-int [$nth [$env:argv] 2]]]]
+     [$env:exit 0]]

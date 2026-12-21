@@ -1,0 +1,10 @@
+# real/fixtures/host-refusals/boot.cx XAPDOC — boot a deployment host over
+# XAPDOC and answer what it answers. The documents here are refused at boot,
+# beside step 2's run assembly, before any socket binds (RULED: XAP-1a).
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $x [$first [$cx:select [$cx:parse [$io:read-file [$nth [$env:argv] 2]]] "//xap"]]]
+      [= $s [$store:open "mem://host-refusals"]]
+  [$xap:host $x {url: "http://127.0.0.1:1" store: $s}]]

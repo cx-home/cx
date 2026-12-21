@@ -1,0 +1,73 @@
+#!/usr/bin/env cx
+[; push-kit — the Web Push ready kit (cx-platform-xap#21): one served page with the
+   subscription flow and a send button, for live deliveries on Chrome, Firefox,
+   Safari (macOS) and an iOS home-screen install. xap.md §29.
+
+   The page (shell/layout.html) registers the bridge's service worker, and its
+   Subscribe button runs `xapPush.subscribe()` (§29.1): the browser subscribes at
+   its push service and the bridge keeps the subscription. The surface below is a
+   `push-kit` panel whose Send control commits a [do :send …] act; the act's
+   handler publishes one [notify to=":all" …] on the fabric stream "notify", and
+   the bridge's consumer (§29.2, `push: {from: …}`) delivers it to every kept
+   subscription. A delivery that still fails after its retries prints an `undelivered:` line on
+   stderr (status, reason, push-service host); a gone subscription is forgotten.
+
+   Run (from this directory; README.md has the browsers' steps):
+     cx --allow-net --allow-read --allow-write --allow-clock --allow-random --allow-env serve.cx
+   then open http://localhost:8790/ .
+
+   Environment (all optional):
+     KIT_HOST      bind address (default 127.0.0.1; 0.0.0.0 for a phone on the LAN)
+     KIT_PORT      port (default 8790)
+     KIT_TLS_CERT  KIT_TLS_KEY   PEM paths: serve https (an iOS home-screen install needs it)
+     KIT_SUBJECT   the VAPID subject, a mailto: or https: URI (default mailto:push-kit@example.com)
+     KIT_KEY_FILE  where the VAPID key is kept (default vapid-key.cx here; created on first run,
+                   reused after, so a browser's subscription stays valid across restarts) ]
+
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+
+[; the VAPID key: read from KIT_KEY_FILE, or made once and written there ]
+[?def vapid-key impure ($path::string)
+  [?if [$io:exists $path]
+    [then [$cx:parse [$io:read-file $path]]]
+    [else [?let [= $k [$xap:push-keypair]]
+                [= $w [$io:write-file $path [$cx:canonical $k]]]
+            $k]]]]
+
+[; the panel: what was sent, newest last, and the Send control ]
+[$xap:component push-kit
+  {bind: "/push-kit"
+   emits: ([do :send [title :string] [body :string]])
+   view: [?fn ($sent)
+           [panel
+             [control :send [label "Send to every subscribed browser"] [input :title] [input :body]]
+             [list [?for [in $s $sent] [yield [item [$concat $s/title " — " $s/body]]]]]]]
+   working-panel: :none}]
+
+[?let [= $host [$env:var-or-default "KIT_HOST" "127.0.0.1"]]
+      [= $port [$env:var-or-default "KIT_PORT" "8790"]]
+      [= $cert [$env:var-or-default "KIT_TLS_CERT" ""]]
+      [= $tkey [$env:var-or-default "KIT_TLS_KEY" ""]]
+      [= $subject [$env:var-or-default "KIT_SUBJECT" "mailto:push-kit@example.com"]]
+      [= $key [$vapid-key [$env:var-or-default "KIT_KEY_FILE" "vapid-key.cx"]]]
+      [= $j [$journal:open "mem://push-kit" "kit"]]
+      [= $f [$fabric:open $j]]
+      [= $rt [$xap:run {tenant: "kit"
+                        components: (push-kit)
+                        surfaces: ([$xap:surface "push-kit" [$xap:panel push-kit {}]])}]]
+      [= $on [$xap:on $rt [?quote [do :send [title $t] [body $b]]]
+               [?fn ($ev $holes)
+                 [$fabric:publish $f "notify"
+                   [notify to=":all" title=$holes/t body=$holes/b url="/" tag="push-kit" ttl=600 urgency="high"]
+                   {actor: "push-kit" authority: "kit"}]]]]
+      [= $scheme [?if [= $cert ""] [then "http"] [else "https"]]]
+      [= $url [$concat $scheme "://" $host ":" $port]]
+      [= $push {vapid-key: $key subject: $subject
+                from: {fabric: $f stream: "notify" group: "push"}}]
+  [?if [= $cert ""]
+    [then [$xap:serve $url {runtime: $rt shell: "shell" push: $push}]]
+    [else [$xap:serve $url {runtime: $rt shell: "shell" push: $push tls: {cert: $cert key: $tkey}}]]]]

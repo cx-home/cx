@@ -1,0 +1,153 @@
+# budget_check_test.cx — the budget check's own test (cx-private#2126, piece P3: check B).
+#
+#   cx --allow-read --allow-write --allow-subprocess --allow-env tooling/budget_check_test.cx
+#
+# Each case makes a temporary directory with a fixture module m.cx (one public verb, walk, a
+# [?for-array] over 1,000 items) and a rows file budget.cxd, and runs the budget check there.
+# A row with no counts is UNRECORDED (exit 1); --write records it (exit 0) and the next run
+# PASSes. Then the fixture is changed and the recorded row judged:
+#   planted +10 % (the walk visits 1,100 items): OVER in steps, exit 1, and --write does not
+#     raise the row;
+#   planted -10 % (900 items): LOWER, exit 1 — the row must be lowered in the same merge;
+#     --write lowers it (LOWERED, exit 0) and the next run PASSes;
+#   +3 % in steps and no byte (45 nested [+ 0 …]): inside the 5 % band of steps, PASS;
+#   +1 % in steps and +3 % in bytes (a side array of 30 items): bytes are judged at 1 %, OVER;
+#   a body that errs cannot be run: exit 2.
+# Exit 0 when every case passes.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+# the fixture verb; $extra is the planted change to the number of items it walks
+[?def fixture scope=private pure ($extra)
+  [$concat "[?def walk scope=public pure ($n) [$count [?for-array [in $x [$range 1 " $extra "]] [yield [* $x 2]]]]]\n"]]
+[?def base-walk scope=private pure () [$fixture "$n"]]
+[?def plus-walk scope=private pure () [$fixture "[+ $n [$idiv $n 10]]"]]
+[?def minus-walk scope=private pure () [$fixture "[- $n [$idiv $n 10]]"]]
+# +3 % in steps and no byte: 45 nested [+ 0 …] around the item count (two steps each)
+[?def within-walk scope=private pure () [$fixture [$concat [$strings:repeat "[+ 0 " 45] "$n" [$strings:repeat "]" 45]]]]
+# about +1 % in steps and +3 % in bytes: a side array of 30 items beside the walk
+[?def bytes-walk scope=private pure ()
+  "[?def walk scope=public pure ($n) [+ [$count [?for-array [in $x [$range 1 $n]] [yield [* $x 2]]]] [$count [?for-array [in $y [$range 1 30]] [yield 0]]]]]\n"]
+
+[?def row scope=private pure ($body)
+  [$concat "[budget-rows\n  [row file='m.cx' def='walk' prelude=\"[?lib './m.cx' as=v]\" body=\"" $body "\"]\n]\n"]]
+[?def walk-row scope=private pure () [$row "[?fn () [$v:walk 1000]]"]]
+
+[?def check scope=private impure ($dir $args)
+  [$process:run ([$env:executable-path], "--allow-read", "--allow-write", "--allow-subprocess", "--allow-env",
+                 [$concat [$env:cwd] "/tooling/budget_check.cx"], "--rows", "budget.cxd", [?splice $args])
+                cwd=$dir timeout-ms=120000]]
+
+[?def out-of scope=private pure ($r) [$concat [$strings:trim [$string $r@stdout]] " | " [$strings:trim [$string $r@stderr]]]]
+[?def says-all scope=private pure ($r $says)
+  [= [$count [?for [in $s $says] [where [not [$strings:contains [$string $r@stdout] $s]]] [yield 1]]] 0]]
+[?def got scope=private pure ($r $want)
+  [$concat "exit " [$string $r@exit-code] " (want " $want "): " [$out-of $r]]]
+
+# the recorded steps of the walk row in a rows file ("" when none)
+[?def steps-rx scope=private pure () [$re:compile "steps=([0-9]+)"]]
+[?def row-steps scope=private pure ($text)
+  [?let [= $m [$re:find-all-text [$steps-rx] $text]]
+    [?if [= [$count $m] 0] [then ""] [else [$strings:slice [$first $m] 7 [+ [$strings:length [$first $m]] 1]]]]]]
+
+[?def dir-with scope=private impure ($walk $rows)
+  [?let [= $dir [$io:temp-dir "budget-check"]]
+        [= $_m [$io:write-file [$concat $dir "/m.cx"] $walk]]
+        [= $_r [$io:write-file [$concat $dir "/budget.cxd"] $rows]]
+    $dir]]
+
+[?def rows-of scope=private impure ($dir) [$io:read-file [$concat $dir "/budget.cxd"]]]
+
+# an unrecorded row fails; --write records it; the next run passes on the same fixture
+[?def record-case scope=private impure ()
+  [?let [= $dir [$dir-with [$base-walk] [$walk-row]]]
+        [= $a [$check $dir ()]]
+        [= $w [$check $dir ("--write")]]
+        [= $steps [$row-steps [$rows-of $dir]]]
+        [= $p [$check $dir ()]]
+        [= $_x [$io:remove-tree $dir]]
+    [case id="unrecorded-fails-write-records-then-passes"
+          ok=[and [= [$string $a@exit-code] "1"] [$says-all $a ("BUDGET UNRECORDED\tm.cx:walk")]
+                  [= [$string $w@exit-code] "0"] [$says-all $w ("BUDGET RECORDED\tm.cx:walk")]
+                  [!= $steps ""]
+                  [= [$string $p@exit-code] "0"] [$says-all $p ("BUDGET PASS\tm.cx:walk")]]
+          got=[$concat "unrecorded " [$got $a "1"] " || write " [$got $w "0"] " || steps=" $steps " || again " [$got $p "0"]]]]]
+
+# record on the base walk, then change the fixture to $walk and run the check (with $args)
+[?def after-record scope=private impure ($walk $args)
+  [?let [= $dir [$dir-with [$base-walk] [$walk-row]]]
+        [= $w [$check $dir ("--write")]]
+        [= $before [$row-steps [$rows-of $dir]]]
+        [= $_m [$io:write-file [$concat $dir "/m.cx"] $walk]]
+        [= $r [$check $dir $args]]
+        [= $after [$row-steps [$rows-of $dir]]]
+        [= $again [$check $dir ()]]
+        [= $_x [$io:remove-tree $dir]]
+    ($r, $again, $before, $after)]]
+
+[?def plus-case scope=private impure ()
+  [?let [= $x [$after-record [$plus-walk] ()]]
+        [= $r [$nth $x 1]] [= $again [$nth $x 2]] [= $before [$nth $x 3]] [= $after [$nth $x 4]]
+    [case id="planted-plus-10-percent-steps-fails"
+          ok=[and [= [$string $r@exit-code] "1"] [$says-all $r ("BUDGET OVER\tm.cx:walk", "steps")]]
+          got=[$got $r "1"]]]]
+
+[?def plus-write-case scope=private impure ()
+  [?let [= $x [$after-record [$plus-walk] ("--write")]]
+        [= $r [$nth $x 1]] [= $again [$nth $x 2]] [= $before [$nth $x 3]] [= $after [$nth $x 4]]
+    [case id="write-never-raises-a-row"
+          ok=[and [= [$string $r@exit-code] "1"] [$says-all $r ("BUDGET OVER\tm.cx:walk")]
+                  [!= $before ""] [= $before $after]]
+          got=[$concat [$got $r "1"] " || steps " $before " -> " $after]]]]
+
+[?def minus-case scope=private impure ()
+  [?let [= $x [$after-record [$minus-walk] ()]]
+        [= $r [$nth $x 1]] [= $again [$nth $x 2]] [= $before [$nth $x 3]] [= $after [$nth $x 4]]
+    [case id="planted-minus-10-percent-demands-the-row-lowered"
+          ok=[and [= [$string $r@exit-code] "1"] [$says-all $r ("BUDGET LOWER\tm.cx:walk", "steps")]
+                  [= $before $after]]
+          got=[$concat [$got $r "1"] " || steps " $before " -> " $after]]]]
+
+[?def minus-write-case scope=private impure ()
+  [?let [= $x [$after-record [$minus-walk] ("--write")]]
+        [= $r [$nth $x 1]] [= $again [$nth $x 2]] [= $before [$nth $x 3]] [= $after [$nth $x 4]]
+    [case id="write-lowers-the-row-then-it-passes"
+          ok=[and [= [$string $r@exit-code] "0"] [$says-all $r ("BUDGET LOWERED\tm.cx:walk")]
+                  [!= $before ""] [!= $after ""]
+                  [< [cast $after :int] [cast $before :int]]
+                  [= [$string $again@exit-code] "0"] [$says-all $again ("BUDGET PASS\tm.cx:walk")]]
+          got=[$concat [$got $r "0"] " || steps " $before " -> " $after " || again " [$got $again "0"]]]]]
+
+[?def within-case scope=private impure ()
+  [?let [= $x [$after-record [$within-walk] ()]]
+        [= $r [$nth $x 1]] [= $before [$nth $x 3]] [= $after [$nth $x 4]]
+    [case id="within-5-percent-steps-passes"
+          ok=[and [= [$string $r@exit-code] "0"] [$says-all $r ("BUDGET PASS\tm.cx:walk")] [= $before $after]]
+          got=[$concat [$got $r "0"] " || steps " $before " -> " $after]]]]
+
+[?def bytes-case scope=private impure ()
+  [?let [= $x [$after-record [$bytes-walk] ()]]
+        [= $r [$nth $x 1]]
+    [case id="bytes-above-their-1-percent-band-fail"
+          ok=[and [= [$string $r@exit-code] "1"] [$says-all $r ("BUDGET OVER\tm.cx:walk", "over=bytes")]]
+          got=[$got $r "1"]]]]
+
+[?def errs-case scope=private impure ()
+  [?let [= $dir [$dir-with [$base-walk] [$row "[?fn () [$idiv 1 0]]"]]]
+        [= $r [$check $dir ("--write")]]
+        [= $_x [$io:remove-tree $dir]]
+    [case id="row-whose-body-errs-is-unrun" ok=[= [$string $r@exit-code] "2"] got=[$got $r "2"]]]]
+
+[?let
+  [= $cases ([$record-case], [$plus-case], [$plus-write-case], [$minus-case], [$minus-write-case], [$within-case], [$bytes-case], [$errs-case])]
+  [= $bad [?for [in $c $cases] [where [!= [$string $c@ok] "true"]] [yield $c]]]
+  [= $_p [?for [in $c $cases]
+           [yield [$env:write-line [$concat [?if [= [$string $c@ok] "true"] [then "ok   "] [else "FAIL "]] [$string $c@id]
+                                            [?if [= [$string $c@ok] "true"] [then ""] [else [$concat "\n     " [$string $c@got]]]]]]]]]
+  [= $_s [$env:write-line [$concat "budget_check_test: " [$string [- [$count $cases] [$count $bad]]] " of "
+                                   [$string [$count $cases]] " cases pass"]]]
+  [?if [> [$count $bad] 0] [then [$env:exit 1]] [else [$env:exit 0]]]]

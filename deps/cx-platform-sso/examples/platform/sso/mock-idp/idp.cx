@@ -1,0 +1,53 @@
+# THE MOCK IDENTITY PROVIDER — in-tree, and it binds nothing.
+#
+# A real identity provider is reached over HTTPS. What it IS, from a relying
+# party's point of view, is four documents: the discovery metadata, the JWKS
+# it publishes, the ID token it mints, and (for SAML) the signed assertion it
+# posts back. This module is those documents plus the minting, so the whole
+# login can be replayed exactly — and replayed OFFLINE, which is what makes
+# it a graded example rather than a story about one.
+#
+# WHY NOT A LISTENER. The security-critical half of OpenID Connect is pure by
+# construction: `authorize-url`, `pkce-challenge` and `validate-id-token`
+# take the provider metadata, the request and `now` as ARGUMENTS and read no
+# clock and no socket (`spec/03-approved/stdlib/oidc.md` §2.3, "the offline
+# seam"). So an IdP that answers as data reaches every check that decides
+# whether a login is accepted. The two legs that genuinely need the network
+# — `discover`'s metadata GET and `complete`'s token POST — are the fetch
+# half of the same seam, and a relying party that already holds provider
+# metadata (from its own configuration, or a cached discovery result) skips
+# `discover` entirely. That is the point of the split, and it is why this
+# module builds `[oidc-provider …]` directly.
+#
+# KEY MATERIAL. The P-256 key below is the PUBLISHED example key of
+# RFC 7515 Appendix A.3, and the PKCE verifier is the published example of
+# RFC 7636 Appendix B. Neither is a secret and neither was generated here:
+# they are the standards' own test vectors, chosen so this example carries
+# no credential-shaped material of its own and so its transcript can be
+# checked against the RFCs by hand.
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+
+# The metadata the mock IdP publishes, with its JWKS embedded. A `config`
+# whose provider carries no keys cannot validate anything, so the keys ride
+# with the provider rather than arriving separately at every call site.
+[?def provider scope=public pure [returns element] ()
+  [oidc-provider issuer="https://idp.example"
+                 authorization-endpoint="https://idp.example/authorize"
+                 token-endpoint="https://idp.example/token"
+                 jwks-uri="https://idp.example/jwks"
+                 end-session-endpoint="https://idp.example/logout"
+    [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+
+# The private half — what only the IdP has. A relying party never sees this;
+# it is here because this module IS the IdP.
+[?def signing-key scope=public pure [returns element] ()
+  [ec-private-key crv="P-256"
+    [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+
+# What the token endpoint would have answered. The claim set is the
+# argument, so a scenario can mint the right token and the wrong one from
+# the same IdP — a tampered `nonce`, a foreign `iss`, an expired `exp` — and
+# read what the relying party does with each.
+[?def id-token scope=public pure [returns string] ($claims::map)
+  [$crypto:jwt-sign $claims [$signing-key] {alg: "ES256", kid: "ec-1"}]]

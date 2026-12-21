@@ -1,0 +1,82 @@
+[; tools/mail_drive.cx — the NON-interactive mail interop rows against a REAL
+   provider (cx-platform-mail#1; RULED: 1085-a, 1085-e addendum). Driven by
+   tools/mail_interop_real.sh, which reads the account from the environment
+   and refuses when it is not configured; run directly as
+
+     cx --allow-net --allow-env tools/mail_drive.cx
+
+   with CX_MAIL_USER, CX_MAIL_TOKEN, CX_MAIL_IMAP (host:port), CX_MAIL_SMTP
+   (host:port) and CX_MAIL_MECH (oauthbearer | xoauth2) set.
+
+   OUR client, the provider's server, OAuth 2 bearer auth (RFC 7628
+   OAUTHBEARER, or XOAUTH2 where the provider still asks for it). The token
+   is an ACCESS token the operator obtained beforehand — for a browserless
+   agent through cx-stdlib/oidc's RFC 8628 device grant (oidc.md §3.2). This
+   program never stores it and never prints it.
+
+   One line per row: [row name=… verdict=:pass|:fail detail=…]. A row runs
+   only when the row it needs passed; a row it could not reach is
+   :skipped, never :pass. The rows: connect (greeting, CAPABILITY,
+   AUTHENTICATE, ENABLE — §3.1's composite), list, select INBOX, sync (a
+   baseline sync-state, §2.4), noop, submit (SMTP to the account's own
+   address), and logout. ]
+[?lib 'cx-platform/imap' as=imap]
+[?lib 'cx-platform/smtp' as=smtp]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def say impure ($name::string $verdict $detail::string)
+  [$env:write-line [$cx:emit [row name=$name verdict=$verdict detail=$detail]]]]
+
+[?def var impure [returns string] ($k::string)
+  [$env:var-or-default $k ""]]
+
+[; an err is read where it is bound: passed to a def it would leave the call
+   before the body ran, so each row spells its code and message inline. ]
+[?def mech pure [returns any] ($m::string)
+  [?if [= $m "xoauth2"] [then :xoauth2] [else :oauthbearer]]]
+
+[?let [= $user [$var "CX_MAIL_USER"]]
+      [= $token [$var "CX_MAIL_TOKEN"]]
+      [= $imap-hp [$var "CX_MAIL_IMAP"]]
+      [= $smtp-hp [$var "CX_MAIL_SMTP"]]
+      [= $smtp-host [$first [$strings:split $smtp-hp ":"]]]
+      [= $smtp-port [$cast [$nth [$strings:split $smtp-hp ":"] 2] :int]]
+      [; 465 is implicit TLS (RFC 8314); any other submission port is STARTTLS
+         under a tls=:required policy — never a cleartext AUTH. ]
+      [= $smtp-url [$concat [?if [= $smtp-port 465] [then "smtps://"] [else "smtp://"]] $smtp-hp]]
+      [= $m [$mech [$var "CX_MAIL_MECH"]]]
+      [= $host [$first [$strings:split $imap-hp ":"]]]
+      [= $port [$cast [$nth [$strings:split $imap-hp ":"] 2] :int]]
+      [= $auth [sasl-auth mechanism=$m authcid=$user token=$token host=$host port=$port]]
+      [= $s [$imap:connect [$concat "imaps://" $imap-hp] $auth {}]]
+  [?match $s
+    [case [err] [?let [= $_a [$say "connect" :fail [$concat [$string $s@code] " " [$string $s@message]]]]
+                      [= $_b [$say "list" :skipped "connect failed"]]
+                      [= $_c [$say "select" :skipped "connect failed"]]
+                      [= $_d [$say "sync" :skipped "connect failed"]]
+                      [= $_e [$say "noop" :skipped "connect failed"]]
+      [$say "submit" :skipped "connect failed"]]]
+    [else
+      [?let [= $c [$imap:capabilities $s]]
+            [= $_1 [$say "connect" :pass [$concat "rev2=" [$string $c@rev2] " caps=" [$string [$count [?for [in $x $c/cap] [yield $x]]]]]]]
+            [= $l [$imap:list $s "*" {}]]
+            [= $_2 [?match $l [case [err] [$say "list" :fail [$concat [$string $l@code] " " [$string $l@message]]]]
+                     [else [$say "list" :pass [$concat [$string [$count $l]] " mailboxes"]]]]]
+            [= $b [$imap:select $s "INBOX" {}]]
+            [= $_3 [?match $b [case [err] [$say "select" :fail [$concat [$string $b@code] " " [$string $b@message]]]]
+                     [else [$say "select" :pass [$concat "exists=" [$string $b@exists] " uidvalidity=" [$string $b@uidvalidity]]]]]]
+            [= $y [$imap:sync $s]]
+            [= $_4 [?match $y [case [err] [$say "sync" :fail [$concat [$string $y@code] " " [$string $y@message]]]]
+                     [else [$say "sync" :pass [$cx:emit [$first [?for [in $x $y//sync-state] [yield $x]]]]]]]]
+            [= $n [$imap:noop $s]]
+            [= $_5 [?match $n [case [err] [$say "noop" :fail [$concat [$string $n@code] " " [$string $n@message]]]] [else [$say "noop" :pass "ok"]]]]
+            [= $msg [$bytes:from-string-utf8 [$concat "From: " $user "\r\nTo: " $user "\r\nSubject: cx mail interop row\r\n\r\nThe cx-platform-mail interop submit row (cx-platform-mail#1).\r\n"]]]
+            [= $r [$smtp:submit $smtp-url [envelope [mail-from $user] [rcpt-to $user]] $msg
+                    [sasl-auth mechanism=$m authcid=$user token=$token host=$smtp-host port=$smtp-port]
+                    {policy: [smtp-policy tls=:required]}]]
+            [= $_6 [?match $r [case [err] [$say "submit" :fail [$concat [$string $r@code] " " [$string $r@message]]]]
+                     [else [?if [= [$string $r@accepted] "true"] [then [$say "submit" :pass [$string $r@code]]]
+                             [else [$say "submit" :fail [$concat "not accepted " [$string $r@code]]]]]]]]
+        [$imap:logout $s]]]]]

@@ -1,0 +1,37 @@
+[deps
+  [doc [#
+The repositories cx-platform-connector builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+Re-pinned 2026-10-04 (cx-private#1768; RULED: RS-7, RS-36): the cx-private
+row pinned the pre-split front door for modules that ship from extracted
+repositories now. Each module it named moved to the repository cx's
+registry/modules.cxd names as its home (repo=): the cx-stdlib modules to cx-core-code, cx-platform/imap to cx-platform-mail, cx-platform/audit to cx-platform-store.
+cx-core-code is at its main; a repository this round re-pins too is at the
+commit that re-pins it.
+#]]
+
+  [dep repo=cx-core-code sha=423a61d279dd147d58444cd727b694c78ff342fd module='cx-stdlib/json cx-stdlib/url cx-stdlib/time cx-stdlib/http-client cx-stdlib/oidc cx-stdlib/crypto cx-stdlib/math cx-stdlib/hash cx-stdlib/bytes cx-stdlib/openpgp']
+  [dep repo=cx-platform-mail sha=73424b295b883c7662df7816a795b585d3cb41fb module='cx-platform/imap']
+  [dep repo=cx-platform-store sha=c6e2e34263712faa49253ff1dcaad91f1ec6bbe2 module='cx-platform/audit']
+]

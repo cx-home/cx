@@ -1,0 +1,7 @@
+$ cx --allow-read compose.cx
+[storefront [gate [compose-report ok=true]] [grammar verbs=6 nouns=3 hash='sha2-256:45de4605bb1f6eb51d58399b1a948569311876eef0d8bb387dac478322910612'] [resolution [unique-owner 'thing/create'] [qualified-wins 'thing/list'] [ambiguous code=cx-err:CXER4871 candidates='owner/list thing/list'] [unknown code=cx-err:CXER4872]] [no-silent-rebinding [with-thing-alone 'thing/list'] [with-owner-too code=cx-err:CXER4871 candidates='owner/list thing/list']]]
+exit=0
+
+$ cx xap check-surface .
+[surface-check surface=storefront-console xap=storefront ok=true]
+exit=0

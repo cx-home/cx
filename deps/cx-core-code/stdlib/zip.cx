@@ -1,0 +1,52 @@
+[; cx-stdlib/zip — zip archive codec over the CXDM bytes scalar kind
+   (spec/03-approved/stdlib/zip.md; RULED: Z-1…Z-8, #1078 + #1095).
+
+   Bodies bottom out in native zip-* primitives (vcx/code/stdlib_zip.v).
+   Pure archive ↔ bytes conversion; no I/O — file and stream I/O composes
+   via cx-stdlib/io. Single-stream compression (gzip/zstd) stays in
+   cx-stdlib/bytes; this module owns only the multi-entry container. ]
+
+[; §3 public surface ]
+[?def pack    scope=public pure [returns bytes]          ($entries::[sequence map])          [$zip-pack $entries]]
+[?def unpack  scope=public pure [returns [sequence map]] ($archive::bytes)                   [$zip-unpack $archive]]
+[?def entries scope=public pure [returns [sequence map]] ($archive::bytes)                   [$zip-entries $archive]]
+[?def extract scope=public pure [returns bytes]          ($archive::bytes $name::string)     [$zip-extract $archive $name]]
+[?def comment scope=public pure [returns string]         ($archive::bytes)                   [$zip-comment $archive]]
+
+[; co-located docs (seeded — refine in place). ]
+[module-doc name=zip
+  [scope """Zip archive codec over the CX bytes scalar kind. pack turns a sequence of entry maps (name, data, optional mtime-unix, method and unix mode) into deterministic, byte-stable archive bytes; unpack decodes every entry with CRC-32 verification; entries lists central-directory metadata without decompressing payloads; extract decodes one entry by name; comment reads the archive-level comment. Pure archive manipulation with no I/O — file and stream I/O composes via cx-stdlib/io. zip64 archives are read natively; encryption and compression methods other than store/deflate are refused loudly with typed errors (CXER5200-5205)."""]]
+[fn-doc name=pack scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Pack a sequence of entry maps into deterministic zip archive bytes; refuses unsafe or duplicate names."""]
+  [example [code """[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[$bytes:length [$zip:pack ()]]"""] [expect """22"""]]
+]
+[fn-doc name=unpack scope=public purity=pure
+  [sig """-> [sequence map]"""]
+  [summary """Decode every archive entry to a map of name, data, mtime-unix (and mode when carried), verifying each payload's CRC-32."""]
+  [example [code """[?lib 'cx-stdlib/zip']
+[$count [$zip:unpack [$zip:pack ({name: 'a.txt', data: 'alpha'})]]]"""] [expect """1"""]]
+]
+[fn-doc name=entries scope=public purity=pure
+  [sig """-> [sequence map]"""]
+  [summary """List central-directory metadata (name, size, compressed-size, method, crc32, comment) without decompressing payloads."""]
+  [example [code """[?lib 'cx-stdlib/zip']
+[?let [= $a [$zip:pack ({name: 'a.txt', data: 'hello'})]]
+      [= $e [$nth [$zip:entries $a] 1]]
+  ($e/name, $e/size)]"""] [expect """('a.txt', 5)"""]]
+]
+[fn-doc name=extract scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """Decode a single entry's payload by name, CRC-verified; raises CXER5202 when the name is absent."""]
+  [example [code """[?lib 'cx-stdlib/zip']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$zip:extract [$zip:pack ({name: 'a.txt', data: 'alpha'})] "a.txt"]]"""] [expect """alpha"""]]
+]
+[fn-doc name=comment scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Read the archive-level end-of-central-directory comment; '' when the archive carries none."""]
+  [example [code """[?lib 'cx-stdlib/zip']
+[$zip:comment [$zip:pack ({name: 'a.txt', data: 'alpha'})]]"""] [expect """''"""]]
+]

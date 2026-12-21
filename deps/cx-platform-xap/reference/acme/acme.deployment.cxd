@@ -1,0 +1,61 @@
+[; reference/acme/acme.deployment.cxd — THE DEPLOYMENT BINDING
+   (spec/03-approved/platform/connector.md §4.6; RULED: CK-2, 1085-e).
+
+   THE SHAPE IS IN THE FEATURE, THE BINDING IS IN THE DEPLOYMENT (I-2). Every
+   row below is a fact about THIS deployment and none of them is a fact about
+   the acme API: the base URL (sandbox and production are one package and two
+   deployments), the credential HANDLE, the two budgets, the retry envelope,
+   the timeout and the token skew. A feature document that carried any of them
+   could not be installed twice.
+
+   A CREDENTIAL VALUE IS IN NEITHER DOCUMENT (I-5). `credential=` is a HANDLE:
+   it names WHERE the value lives, and the value is resolved at the effect
+   point for the duration of one request and is never rendered. A value found
+   in a feature document or a gateway row refuses CXER6310 at validate and
+   again at open — two processes, two checks — and a gateway declaring a
+   scheme with no binding refuses CXER6309 at BOOT, never at the first
+   customer request. Making the handle ITSELF a capability is #728 component 6
+   and is unstarted (§1.3, §4.2).
+
+   THE RESILIENCE NUMBERS ARE HERE AND THE RESILIENCE CODE IS NOWHERE (I-4,
+   §2.3). `max=`, `delay=`, `backoff=` and `jitter=` are the shipped
+   [?retry]'s parameters; a vendor's tolerance is an operational fact, not a
+   grammar one. The connector author writes no retry code and declares no
+   retry attribute.
+
+   TWO LIMITS, NEVER CONFLATED (§4.3). The VENDOR's window is a property of
+   the gateway and applies across every tenant of this connector in this
+   deployment; the TENANT's budget is a property of the binding and applies to
+   that tenant alone. A call must pass both: without the vendor-level limit
+   forty well-behaved tenants collectively exceed the ceiling, and without the
+   tenant-level budget one tenant's backfill starves thirty-nine.
+
+   THE FEATURE IS REFERENCED, NOT COPIED. `[feature-ref]` names the installed
+   package; `open` resolves it here, validates its declaration and refuses at
+   BOOT rather than at the first call. ]
+[host tenant='tenant-17'
+
+ [features
+  [feature-ref name=acme source='reference/acme/acme.feature.cxd']]
+
+ [connector
+  [binding feature=acme gateway=acme-api tenant='tenant-17'
+    base-url='http://127.0.0.1:25501'
+    credential='handle:acme/prod'
+    token-url='http://127.0.0.1:25501/oauth/token'
+    token-skew='60s'
+    schema-path='/v3/schema'
+    allow-insecure=true
+    [client-auth method=:secret-basic client-id='acme-client']
+    [limits max=120 per='60s' scope=vendor]
+    [limits max=10 per='60s' scope=tenant]
+    [retry max=3 delay='100ms' backoff=exponential jitter=none]
+    [timeout per-attempt='10s']]
+
+  [binding feature=acme gateway=acme-events tenant='tenant-17'
+    base-url='http://127.0.0.1:25501'
+    credential='handle:acme/events'
+    [limits max=120 per='60s' scope=vendor]
+    [limits max=60 per='60s' scope=tenant]
+    [retry max=2 delay='50ms' backoff=constant jitter=none]
+    [timeout per-attempt='10s']]]]

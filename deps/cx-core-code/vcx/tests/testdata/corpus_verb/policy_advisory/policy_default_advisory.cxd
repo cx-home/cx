@@ -1,0 +1,29 @@
+[test-suite name=corpus-verb-policy-default-advisory ring=1
+
+ [# A case made advisory by the gate POLICY's suite default (gates.cxd beside
+    this file) names no issue, and the loader cannot see the policy — so the
+    program lane does not grant it the advisory status: an advisory red nobody
+    tracks is not a sanctioned red (RULED: QUAL-1 (b), ADVIS-1). Case 006
+    fails ENFORCED, its failure naming issue=, and the verb exits 1. Case 007
+    names its issue and stays ADVISORY-RED. #]
+
+ [case id=corpus-verb-adv-issue-006-policy-advisory-without-issue level=core
+  [tags corpus-verb advisory-issue policy]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+
+ [case id=corpus-verb-adv-issue-007-policy-advisory-with-issue level=core issue='example/fixture#1'
+  [tags corpus-verb advisory-issue policy]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+]

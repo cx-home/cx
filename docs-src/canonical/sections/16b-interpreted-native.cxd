@@ -1,0 +1,123 @@
+[# Section 16b — interpreted and native (cx-private#2117). Revision 5 of the operator's
+   review 12-04 (20:45 / 20:55 / 20:59): how to run cx and what to expect first, one
+   performance table, each thing said once.
+
+   The figures are rounded on purpose (OPERATOR 20:59 12-04: "a little rounding is fine and
+   useful ... just give the geometric mean without decimals"). Each links the mean the report
+   card prints from its live rows (cx-private 2127 P9X), and docs-voice-check holds the
+   number to it: interpreted against Python #mean-interpreted-py-time; native against
+   Python the headline's #mean-native-py-time; native against Go
+   #mean-native-go-time and #mean-native-go-memory (OPERATOR 08:16 12-06: the
+   speed cell reads the card's mean, not 'even').
+
+   The example is a [fixture id=] citation of conformance/llm/forms.cxd: the guide build
+   replays it interpreted, and scripts/gen_guide/forms_check.cx
+   (`make verify-playground-examples`) runs it built as one file and built native and holds
+   all three runs to the one recorded output. 16b.5 follows the header comments of
+   vcx/code/compiled_def.v and vcx/code/native_backend_notd_wasm32_emcc.v.
+   File extension .cxd — data-only source. #]
+
+[section id=interpreted-native group='Ring 1 — Code' n='16b' title='Interpreted and native'
+
+  [intro
+    """Write one cx program. Run it interpreted while you work, and build it native to ship.
+       The answers are the same both ways. Interpreted, cx runs at
+       [about 3× the speed of Python](report-card.html#mean-interpreted-py-time) in a third
+       of the memory. Native, it runs at [about 36× Python](report-card.html#mean-native-py-time)
+       and [faster than Go](report-card.html#mean-native-go-time)."""]
+
+  [child id=forms-run n='16b.1' title='How to run a cx program'
+    [table
+      [tr [th 'Command'] [th 'Use it for'] [th 'What to expect']]
+      [tr [td '`cx PROG.cx` **Interpreted**']
+          [td 'Writing, testing, scripts, exploring data.']
+          [td 'No build. Change a line and run it again.']]
+      [tr [td '`cx build --native PROG.cx -o OUT` **Native**']
+          [td 'What you deploy: services, scheduled work, anything that runs often.']
+          [td 'One executable, built in a second or two, that runs without `cx` installed.']]
+      [tr [td '`cx build PROG.cx -o OUT` **Interpreted, as one file**']
+          [td 'Handing a script to a machine with no `cx`, when speed does not matter.']
+          [td 'One executable. Same speed and memory as `cx PROG.cx`.']]]
+    [body
+      """**The habit:** write and test with `cx PROG.cx`, then ship the `--native` build. The
+         tests you ran interpreted are the tests of what you ship."""]]
+
+  [child id=forms-gained n='16b.2' title='How cx performs'
+    [table
+      [tr [th 'cx'] [th 'Against'] [th 'Speed'] [th 'Memory']]
+      [tr [td '**Interpreted**'] [td 'Python'] [td '**[about 3× faster](report-card.html#mean-interpreted-py-time)**'] [td '**a third**']]
+      [tr [td '**Native**'] [td 'Python'] [td '**[about 36× faster](report-card.html#mean-native-py-time)**'] [td '**under half**']]
+      [tr [td '**Native**'] [td 'Go'] [td '**[about 31% less time](report-card.html#mean-native-go-time)**'] [td '**[about 14% less](report-card.html#mean-native-go-memory)**']]]
+    [body
+      """Geometric means over our benchmark programs, rounded:
+         [interpreted](report-card.html#language-interpreted),
+         [native against Python](report-card.html#native-vs-python),
+         [native against Go](report-card.html#language-native). At the official sizes all
+         ten programs read ahead of Go, mandelbrot by the least: 459.9 ms against 472.2 ms
+         ([the native rows](report-card.html#language-native)). One small run reads behind,
+         reverse-complement at 100,000 lines: 10.4 ms against 4.8 ms
+         ([the same rows](report-card.html#language-native))."""]]
+
+  [child id=forms-two n='16b.3' title='The same answers, both ways'
+    [body
+      """The same output, the same exit code, the same errors. A native build is not a
+         dialect or a subset: it is the program you already ran."""]
+    [fixture id=forms-compute-collatz]
+    [example lang=sh
+      """$ cx prog.cx
+         $ cx build --native prog.cx -o prog
+         $ ./prog"""]
+    [body
+      """Both print the line above. We check this on every build of the guide, and
+         `make check-backend-equality` requires byte-equal answers from ten whole programs
+         run every way cx executes code."""]
+    [body
+      """A query over a document gives the same answer, decimals exact:"""]
+    [fixture id=forms-data-orders]
+    [body
+      """So does work spread over every core with `[par]`:"""]
+    [fixture id=forms-par-primes]]
+
+  [child id=forms-build n='16b.4' title='Before you build native'
+    [list
+      [item """**The build runs your program once** to find the code worth compiling. Its
+              effects really happen, so build with input you are happy to run. Arguments
+              after `--` go to that run."""]
+      [item """**You need a C compiler where you build.** Nothing is needed where the
+              executable runs."""]
+      [item """**The executable carries your program, the libraries it loads by file path
+              and the modules that come with cx.** A library loaded from an https address
+              or as a package is fetched when the executable runs
+              ([[write-a-library]]). The files your program reads are not carried either.
+              It runs on the operating system and architecture it was built on."""]
+      [item """**Flags you build with become its defaults**, such as `--allow-read` and
+              `--data=FILE`."""]]
+    [body
+      """Code the build run did not reach still works: it runs interpreted inside the same
+         executable, with the same answer."""]]
+
+  [child id=forms-how n='16b.5' title='How native works'
+    [body
+      """cx compiles the functions your program spends its time in to C, specialised on the
+         kinds of value they were called with, and links them into the executable. When
+         compiled code meets a case it was not built for, such as an integer overflow, that
+         call runs again on the interpreter, which gives the exact answer and error it always
+         does. That is why the two forms never disagree."""]
+    [body
+      """Some functions are left interpreted by design. A function whose work is mostly calls
+         back into cx, such as builtins over a decoded document or a loop whose every turn
+         calls functions that are not compiled, would pay for the crossing between compiled
+         code and cx on each call and gain nothing. cx runs such a function interpreted.
+         Forcing these functions native made a connector sync of twelve thousand records run
+         about a quarter more instructions, in about a sixth more memory, than with native
+         code off.
+         With `CX_NATIVE_TRACE=1`, the trace names each one as host-bound by design."""]]
+
+  [child id=forms-platform n='16b.6' title='The platform'
+    [body
+      """The store, cx pivots and the fabric are cx programs and run both ways from one
+         source. Use them interpreted while you build. Run them native in production: that
+         is the form their targets are stated for."""]
+    [body
+      """Next: [the build command in full](tooling.html#cli-build) · [grants](capabilities.html) · [the report card](report-card.html)."""]]
+]

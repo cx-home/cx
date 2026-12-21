@@ -517,6 +517,18 @@ const accepted_by_one_table = [
 	// #1840: the conformance-suites runner builds its [run]/[fail] records with
 	// computed attributes (cases=[$count …]).
 	AcceptedByOne{'scripts/conformance_suites.cx', .program, reason_attr},
+	// cx-private#2122: the SQL-tools page check builds its [row] records with
+	// computed attributes (why=[?match …], why=[$concat …]).
+	AcceptedByOne{'scripts/gen_guide/sql_tools_check.cx', .program, reason_attr},
+	// cx-private#2125 (P5, test-ortho-files): the ortho-files driver builds its [r]
+	// records with a computed attribute (err=[$cat …]).
+	AcceptedByOne{'scripts/ortho_files.cx', .program, reason_attr},
+	// cx-private#2131 (rider B, the private-link map at site render): the map
+	// builds its [m] records with a computed attribute (url=[?if …]).
+	AcceptedByOne{'scripts/gen_site/private_links.cx', .program, reason_attr},
+	// cx-private#2178 (the 'What is CX?' figures): the pattern drawer builds its
+	// SVG elements with computed attributes (cx=[$n $x], d=[$half-path …]).
+	AcceptedByOne{'scripts/gen_site/pattern_svg.cx', .program, reason_attr},
 	// ── #1559's split-out tail (#1576, #1578, #1579) — 5 -> 0 ──
 	// 6 -> 4 -> 5 -> 0: conformance/code.cxd and conformance/stdlib/array.cxd left
 	// with cx-core-code's extraction (RULED: RS-12, D68a); lockfile.cxd and
@@ -575,6 +587,9 @@ const accepted_by_one_table = [
 	// class's own shape, `[$process:run ("sh", "-c", $script)]` (RULED: RS-7).
 	AcceptedByOne{'scripts/deps_cx_selftest.cx', .program, reason_1536},
 	AcceptedByOne{'scripts/gate_lock_selftest.cx', .program, reason_1536},
+	// https://github.com/cx-home/cx-private/issues/2175: the V-pin freshness self-test runs its
+	// cases through `[$process:run ('/bin/sh', '-c', $cmd) cwd=$cwd]` -- the class's own shape.
+	AcceptedByOne{'scripts/v_pin_fresh_selftest.cx', .program, reason_1536},
 	AcceptedByOne{'scripts/gen_docs/primer_build.cx', .program, reason_1536},
 	// 21 -> 22: scripts/gen_site/site_build.cx, the cxhome.org landing-page
 	// generator (RULED: RS-28, RS-30) -- the class's own shape,
@@ -632,6 +647,11 @@ const accepted_by_one_table = [
 	// '-c', $script) timeout-ms=120000]` and `[$process:run ('cc', '-shared',
 	// ...)]` building its fake libraries (RULED: RLOAD-1, CXF-1).
 	AcceptedByOne{'scripts/r22_profile_load_selftest.cx', .program, reason_1536},
+	// +1: cx-private#2131's scripts/public_snapshot.cx, the release flow's
+	// public-snapshot step -- the class's own shape, `[$process:run [?to-sequence
+	// [?concat ('git', '-c', 'credential.helper=', '-C', $dir) $args]] ...]` and
+	// `[$sh '...' ($src, $out) '.']`, same as public_history_replace.cx above.
+	AcceptedByOne{'scripts/public_snapshot.cx', .program, reason_1536},
 	// 82 -> 83: #1784's scripts/listener_bind_gate.cx, the loopback-listener gate --
 	// the class's own shape, `[$strings:join ($f, ':', …) '']` building each
 	// refusal line and `[$strings:join ($l, $next) " "]` joining a listen call
@@ -695,6 +715,8 @@ const accepted_by_one_table = [
 	AcceptedByOne{'scripts/gates_register.cx', .program, reason_attr},
 	AcceptedByOne{'scripts/gates_register_check.cx', .program, reason_attr},
 	AcceptedByOne{'scripts/gen_guide/guide_build.cx', .program, reason_attr},
+	AcceptedByOne{'scripts/gen_guide/forms_check.cx', .program, reason_attr}, // cx-private#2117: run-of builds its [ran] record with computed attributes (err=[$string $e@message])
+	AcceptedByOne{'scripts/gen_guide/library_check.cx', .program, reason_attr}, // cx-private#2129: sh-in builds its [ran] record with computed attributes (rc=[$string …], err=[$string $e@message])
 	AcceptedByOne{'scripts/gen_guide/playground/gen_examples.cx', .program, reason_attr},
 	AcceptedByOne{'scripts/product_import_gate.cx', .program, reason_attr},
 	AcceptedByOne{'scripts/gitconfig_home_selftest.cx', .program, reason_attr}, // STREAM-1, 2026-10-06
@@ -720,10 +742,17 @@ const accepted_by_one_table = [
 	AcceptedByOne{'scripts/tag_release.cx', .program, reason_attr},
 	AcceptedByOne{'scripts/reproduce_release.cx', .program, reason_attr},
 	AcceptedByOne{'scripts/release_linux.cx', .program, reason_attr},
+	AcceptedByOne{'scripts/release_flow_selftest.cx', .program, reason_attr}, // cx-private#2144: its scratch roots spawn with computed options (cwd=$dir, env={…}), as release_linux.cx does
+	AcceptedByOne{'scripts/gate_record.cx', .program, reason_attr}, // cx-private#2152: its git notes spawn takes a computed stdin=$body
 	AcceptedByOne{'scripts/build_slot.cx', .program, reason_attr},
-	AcceptedByOne{'scripts/verification_timings_selftest.cx', .program, reason_attr},
-	AcceptedByOne{'scripts/verification_timings.cx', .program, reason_attr},
+	// verification_timings.cx and its selftest left with cx-core-data#86: their
+	// only divergence was a `]` inside a string in a `[?to-array …]` / `[?match …]`
+	// body the data reader kept as raw PI text and balanced by hand; the [127e]
+	// names now read as EvalDirectives (grammar.ebnf [59]), the string is a string,
+	// and both readers accept both files.
 	AcceptedByOne{'scripts/premerge_record.cx', .program, reason_attr},
+	AcceptedByOne{'scripts/premerge_gate_selftest.cx', .program, reason_attr}, // cx-private#2154: computed attributes on constructed rows (`[res rc=[…] out=[…]]`, E211 in the data reading) and computed spawn options (env=[$envs …]), as verification_budget_selftest.cx
+	AcceptedByOne{'scripts/check_premerge_gate_manifest_selftest.cx', .program, reason_attr}, // cx-private#2154 S3: a spawn with computed options (cwd=$t capture={…}) after its argv sequence (CXER0100 in the data reading), as premerge_gate_selftest.cx
 	AcceptedByOne{'scripts/run_fixture_shards.cx', .program, reason_attr},
 	AcceptedByOne{'scripts/run_fixture_shards_selftest.cx', .program, reason_attr},
 	// scripts/r22_profile_gate.cx (RPG-1 = (a)): `[$process:run ($probe, …) stdin=:discard]`, a
@@ -738,12 +767,16 @@ const accepted_by_one_table = [
 	// `[$process:run ([$env:executable-path], …) env=[map …]]`, the 1536-a shape.
 	AcceptedByOne{'scripts/backend_equality.cx', .program, reason_attr},
 	AcceptedByOne{'scripts/gate_extra_steps_selftest.cx', .program, reason_1536},
+	// cx-private#2167: scripts/cost_shapes_train.cx and its selftest run git through
+	// `[$process:run ('git', '-C', $dir, [?splice $args]) timeout-ms=…]`, a call-shaped head
+	// beside a ws-delimited `(…)` literal (CXER0100 in the data reading) — the 1536-a shape.
+	AcceptedByOne{'scripts/cost_shapes_train.cx', .program, reason_1536},
+	AcceptedByOne{'scripts/cost_shapes_train_selftest.cx', .program, reason_1536},
 	AcceptedByOne{'scripts/test_playground_smoke.cx', .program, reason_1536},
-	// DOCS-4 wave 1 (RULED: DOCS-42, DOCS-43): the plug-in figure's
-	// `height=[- ROW-H 4]` and the voice step's `path=[$attr $p "path" ""]`,
-	// both computed attributes on a constructed row.
+	// DOCS-4 wave 1 (RULED: DOCS-42): the plug-in figure's
+	// `height=[- ROW-H 4]`, a computed attribute on a constructed row. (The
+	// voice step's rows are maps since cx-private 2127: both readers read it.)
 	AcceptedByOne{'scripts/gen_site/plugs_svg.cx', .program, reason_attr},
-	AcceptedByOne{'scripts/gen_site/docs_voice_check.cx', .program, reason_attr},
 	// #1601's scripts/gitconfig_home_selftest.cx: a verdict row's
 	// `what=[$cat ($what, ' — ', $detail)]`, a computed attribute (RULED: STREAM-1).
 	// CXMACH-1 batch 1 (cx-private#1946 stream): the bash ports carry computed
@@ -786,6 +819,36 @@ const accepted_by_one_table = [
 	AcceptedByOne{'scripts/docs_fragment.cx', .program, reason_prog},
 	AcceptedByOne{'scripts/repos_allocation_gate.cx', .program, reason_prog},
 	AcceptedByOne{'scripts/store_session_dep_gate.cx', .program, reason_prog},
+	// cx-core-data#86 (grammar.ebnf [59]: every [127e] ProgramDirName reads as an
+	// EvalDirective in the data reading; [59a]'s separate set is gone). The data
+	// reader once kept the bodies of `[?to-sequence …]`, `[?else …]`, `[?do …]`,
+	// `[?for-array …]` and the other sixty names as raw PI text it never parsed;
+	// it parses them now, and these program documents carry program forms inside
+	// those bodies that the data grammar states its own rule about: a computed
+	// attribute (`nm=[$re:group $m 1]`, `seconds=[$string …]`, `file=[…]`,
+	// `body=[…]`, `text=[…]` — D2, E211), and a call-shaped head beside a
+	// ws-delimited `(…)` literal (`[$process:run ("git", …) timeout-ms=30000]`
+	// in `[?else …]` — the 1536-a property). The program reader reads each as it
+	// always did; the divergence is the stated property, not a defect.
+	AcceptedByOne{'scripts/check_editor_surface_parity.cx', .program, reason_attr},
+	AcceptedByOne{'scripts/check_verification_budget.cx', .program, reason_attr},
+	AcceptedByOne{'scripts/ci_dogfood.cx', .program, reason_attr},
+	AcceptedByOne{'scripts/exit_status_probe_gate.cx', .program, reason_attr},
+	AcceptedByOne{'scripts/ledger_index.cx', .program, reason_attr},
+	AcceptedByOne{'scripts/publish_packages.cx', .program, reason_attr},
+	AcceptedByOne{'scripts/gen_site/site_assemble.cx', .program, reason_1536},
+	// The gates checks of 11-17: check_no_fallback.cx (`[$process:run ("duckdb", …)
+	// timeout-ms=600000]`), close_check.cx (`[$process:run ("gh", …) timeout-ms=…]`) and
+	// precut.cx (`[$process:run ("git", …) timeout-ms=…]`), a call-shaped head beside a
+	// ws-delimited `(…)` literal, the 1536-a class.
+	AcceptedByOne{'scripts/check_no_fallback.cx', .program, reason_1536},
+	AcceptedByOne{'scripts/close_check.cx', .program, reason_1536},
+	AcceptedByOne{'scripts/precut.cx', .program, reason_1536},
+	// The flow gate's LANG-1 read of 11-25 (cx tower round 34, #2082): ci_flow_gate.cx's
+	// lang1-gate-lines (`[$process:run ('git', 'ls-files', '--', 'flows') timeout-ms=60000]`,
+	// `[$process:run ('date', …) timeout-ms=10000]`), the same 1536-a class — it dropped
+	// tower/actions-212 from TRAIN 204 (data reader CXER0100 at 287:29).
+	AcceptedByOne{'scripts/ci_flow_gate.cx', .program, reason_1536},
 ]
 
 // judge_accepted_by_one is the verdict, as a PURE function of the scan and the
@@ -870,8 +933,11 @@ fn test_accepted_by_one_red_proof() {
 // 1548-c's fixture-first clause. The nested same-quote region is the FIRST
 // recorded exception (row 2 of the decision): a program form is not prose, so
 // the program reader's refusal is the ruled reading (1521-a, #1546) and the
-// data reader's prose reading of the same bytes is the data ring's own correct
-// answer. The em-dash body is the DEFECT half (row 3) and stays graded as one
+// data reader's prose reading of the same bytes was the data ring's own
+// answer while it read `[?element …]` as a processing instruction. Since
+// cx-core-data#86 (grammar.ebnf [59]) it reads it as an EvalDirective, the two
+// readings converged on the refusal, and the row asserts that. The em-dash body
+// is the DEFECT half (row 3) and stays graded as one
 // until #1550 lands, at which point the expectation below flips WITH the fix.
 struct ShapeDisposition {
 	src        string
@@ -881,7 +947,7 @@ struct ShapeDisposition {
 }
 
 const accepted_by_one_shapes = [
-	ShapeDisposition{"[?element \"entry\" [?attr \"path\" \"door.feature.cxd\"] '[feature [want 'to unlock']]']", true, false, 'RECORDED EXCEPTION (1548-c row 2), the first one: the data reading takes the body as one verbatim prose Text and accepts it; the program reader refuses it as an unterminated string, which is the ruled reading (1521-a, #1546) because a program form is not prose.'},
+	ShapeDisposition{"[?element \"entry\" [?attr \"path\" \"door.feature.cxd\"] '[feature [want 'to unlock']]']", false, false, 'RECORDED EXCEPTION (1548-c row 2), the first one — CONVERGED by cx-core-data#86: `element` is a [127e] ProgramDirName, so grammar.ebnf [59] makes `[?element …]` an EvalDirective in the data reading too, and the body is no longer one verbatim prose Text (the PI reading the exception recorded). Both readers now read `\'[feature [want \'` as a string closed by its second quote, and both refuse the rest (the data reader at 1:81, a stray `]`) — the program reader\'s ruled reading (1521-a, #1546), now the data ring\'s as well. The row stays, asserting both refuse, so a reader that drifts back to accepting it reds this step.'},
 	ShapeDisposition{'[title an \u2014 dash]', true, true, '#1550 (1548-c row 3) — FIXED: prose is Unicode in both rings, so the bareword scan admits the character and this shape flipped to accepted-by-BOTH, exactly as the decision said it would. The row stays, asserting both readers accept it, so a regression in either reader reds this step.'},
 ]
 

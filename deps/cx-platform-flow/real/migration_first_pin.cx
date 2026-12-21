@@ -1,0 +1,111 @@
+[; real/migration_first_pin.cx — a project's first pin, end to end on real processes (flow.md
+   §4.32.6, §4.32.7; cx-private#1990's walk: flow-248 reads a planted measure.cxd, and the walk met
+   its second pin before it met the first, so nothing yet showed the kit's own writer and reader
+   meeting on ONE [pin]). In a fresh project whose pins.cxd names the cx under test (CX_BIN):
+     1  `cx migration measure-check` measures orders/measure.cx and records measure.cxd: exactly
+        one [pin], at the pinned sha, holding orders' [project]
+     2  `cx migration status` sees that row: orders' next step is the record's own notice row,
+        never "no row for orders at pin"
+     3  a second measure-check at the same pin rewrites its row: still one [pin]
+     4  the pin re-spelled (its first 7 digits): status still sees the row, and a third
+        measure-check records the same pin, still one [pin] — re-spelling is not a new pin
+     5  an unquoted sha CX reads as a number (`sha=1234567`, cx-platform-flow#39): status and
+        measure-check refuse it, exit 2, naming the number and the quoting, and measure.cxd is
+        unchanged
+   Run from the repository root (make real):  CX_BIN=<cx> cx --allow-all real/migration_first_pin.cx ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/path' as=path]
+
+[?def case impure ($tag $ok $line)
+  [?let [= $s [$r:say [?str "  {[?if $ok [then 'ok  '] [else 'FAIL']]} {$tag}: {$line}"]]]
+    $ok]]
+
+[?def write impure ($root $rel $text)
+  [?let [= $p [$path:join $root $rel]]
+        [= $d [$io:make-dirs [$path:dirname $p]]]
+    [$io:write-file $p $text]]]
+
+[; the project: one integration, orders, as flow-248 has it, plus a measure.cx that prints one row ]
+[?def project impure ($root $sha)
+  [?let [= $fl [$cx:parse "[flow name='orders' [args [since::string]] [step name='fetch' [do 'src/fetch' [since $args/since]]] [step name='load' needs='fetch' [do 'dst/load' [since $args/since]]]]"]]
+        [= $pl [pipeline name="orders" flow=[$cx:hash $fl] [extract step="fetch"] [load step="load"]]]
+        [= $w1 [$write $root "orders/orders.flow.cx" [$concat [$cx:emit $fl] "\n"]]]
+        [= $w2 [$write $root "orders/orders.pipeline.cxd" [$concat [$cx:emit $pl] "\n"]]]
+        [= $w3 [$write $root "orders/integration.cxd" [$concat "[integration name='orders' [flow name='orders' pipeline='" [$cx:hash $pl] "' initiated-by=:intent]]\n"]]]
+        [= $w4 [$write $root "orders/run.cx" "[?lib 'cx-stdlib/io']\n[check path=[$io:read-file 'orders.flow.cx']]\n"]]
+        [= $w5 [$write $root "orders/expected.txt" "ok\n"]]
+        [= $w6 [$write $root "orders/grants.cxd" "[grants [program name='run.cx' allow='read'] [program name='measure.cx' allow='env']]\n"]]
+        [= $w7 [$write $root "orders/resolver.cxd" "[resolver [act name='src/fetch' resolved='sha2-256:aa' compensates='src/unfetch' rows=true] [act name='src/unfetch' resolved='sha2-256:ab'] [act name='dst/load' resolved='sha2-256:ac' compensates='dst/unload' rows=true] [act name='dst/unload' resolved='sha2-256:ad']]\n"]]
+        [= $w8 [$write $root "orders/measure.cx" "[?const measure-size '3']\n[measure ok=yes [row id=pipeline what='three records' unit=s better=lower time='0.01' rss-mb='1.00']]\n"]]
+        [= $w9 [$write $root ".migration/harness.cxd" "[harness [scenario name='orders' runs=3 identical=true green=true]]\n"]]
+        [= $w10 [$write $root "measure.cxd" "[measure]\n"]]
+    [$pin $root $sha]]]
+
+[?def pin impure ($root $sha) [$write $root "pins.cxd" [$concat "[pins [cx repo=cx-private sha='" $sha "']]\n"]]]
+[?def pin-bare impure ($root $sha) [$write $root "pins.cxd" [$concat "[pins [cx repo=cx-private sha=" $sha "]]\n"]]]
+[?def says ($o $text) [$present [$str:find [$concat $o@out $o@err] $text]]]
+
+[; measure.cxd's [pin] rows: (sha, the projects under it) ]
+[?def pins impure ($root)
+  [?to-sequence [?for [in $p [$cx:parse [$io:read-file [$path:join $root "measure.cxd"]]]//pin]
+                  [yield ([$string $p@sha], [$str:join [?for [in $j $p//project] [yield [$string $j@name]]] " "])]]]]
+
+[?def measure-check impure ($cx $root)
+  [$r:run ($cx, 'migration', 'measure-check', '--allow-all') {cwd: $root, env: {CX: $cx}}]]
+
+[?def status-next impure ($cx $root)
+  [?let [= $o [$r:run ($cx, 'migration', 'status', '.', '--allow-all') {cwd: $root}]]
+        [= $m [$str:find $o@out "next='"]]
+    [?if [$present $m]
+      [then [?let [= $rest [$str:slice $o@out [+ $m 6] [$str:length $o@out]]]
+                  [= $end [$str:find $rest "'"]]
+              [?if [$present $end] [then [$str:slice $rest 1 [- $end 1]]] [else $rest]]]]
+      [else [?str "no next= (exit {$o@exit}: {[$str:trim $o@err]})"]]]]]
+
+[?def one-pin ($ps $sha)
+  [and [= [$count $ps] 1] [= [$first [$first $ps]] $sha] [= [$nth [$first $ps] 2] "orders"]]]
+
+[?def shown ($ps) [$str:join [?for [in $p $ps] [yield [?str "[pin sha={[$first $p]} {[$nth $p 2]}]"]]] " "]]
+
+[?let [= $cx [$env:var-or-default "CX_BIN" ""]]
+      [= $none [?if [= $cx ''] [then [$r:say "migration-first-pin: CX_BIN is not set — the cx under test"]] [else null]]]
+      [= $v [$r:run ($cx, '--version') {}]]
+      [= $line [$first [$str:split-lines $v@out]]]
+      [= $at [$str:find $line "+"]]
+      [= $sha [?if [$present $at] [then [$str:slice $line [+ $at 1] [$str:length $line]]] [else '']]]
+      [= $root [$r:temp-dir 'first-pin']]
+      [= $p0 [$project $root $sha]]
+      [= $m1 [$measure-check $cx $root]]
+      [= $ps1 [$pins $root]]
+      [= $c1 [$case '1 measure-check records the first pin' [and [= $m1@exit 0] [$one-pin $ps1 $sha]]
+               [?str "exit {$m1@exit}, measure.cxd {[$shown $ps1]}"]]]
+      [= $want "production: integration.cxd: no [notice sink=] row"]
+      [= $n2 [$status-next $cx $root]]
+      [= $c2 [$case '2 status sees the one row' [= $n2 $want] [?str "next='{$n2}'"]]]
+      [= $m3 [$measure-check $cx $root]]
+      [= $ps3 [$pins $root]]
+      [= $c3 [$case '3 the same pin again keeps one [pin]' [and [= $m3@exit 0] [$one-pin $ps3 $sha]]
+               [?str "exit {$m3@exit}, measure.cxd {[$shown $ps3]}"]]]
+      [= $short [$str:slice $sha 1 7]]
+      [= $p4 [$pin $root $short]]
+      [= $n4 [$status-next $cx $root]]
+      [= $m4 [$measure-check $cx $root]]
+      [= $ps4 [$pins $root]]
+      [= $c4 [$case '4 the pin re-spelled is the same pin' [and [= $n4 $want] [= $m4@exit 0] [$one-pin $ps4 $short]]
+               [?str "pins.cxd sha={$short}: next='{$n4}'; measure-check exit {$m4@exit}, measure.cxd {[$shown $ps4]}"]]]
+      [= $p5 [$pin-bare $root "1234567"]]
+      [= $s5 [$r:run ($cx, 'migration', 'status', '.', '--allow-all') {cwd: $root}]]
+      [= $m5 [$measure-check $cx $root]]
+      [= $ps5 [$pins $root]]
+      [= $c5 [$case '5 an unquoted sha CX reads as a number is refused' [and [= $s5@exit 2] [$says $s5 "reads as the number 1234567"] [$says $s5 "quote it"]
+                                                                          [= $m5@exit 2] [$says $m5 "reads as the number 1234567"] [$one-pin $ps5 $short]]
+               [?str "pins.cxd sha=1234567: status exit {$s5@exit} '{[$str:trim $s5@out]}'; measure-check exit {$m5@exit} '{[$str:trim $m5@out]}', measure.cxd {[$shown $ps5]}"]]]
+      [= $rm [$io:remove-tree $root]]
+      [= $all ($c1, $c2, $c3, $c4, $c5)]
+      [= $failed [$count [?for [in $c $all] [where [not $c]] [yield $c]]]]
+      [= $s [$r:say [?if [= $failed 0] [then 'migration-first-pin OK — 5 case(s)'] [else [?str "migration-first-pin FAILED: {$failed} of {[$count $all]} case(s)"]]]]]
+  [$env:exit [?if [> $failed 0] [then 1] [else 0]]]]

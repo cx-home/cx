@@ -1,0 +1,3 @@
+[flow name="approval"
+  [args [order::string]]
+  [step name="check" [do 'fin-check' [order $args/order]]]]

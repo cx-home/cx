@@ -1,0 +1,1750 @@
+[test-suite name=oidc ring=1
+  [doc [#
+conformance/stdlib/oidc.cxd — cx-stdlib/oidc (spec/03-approved/stdlib/oidc.md §8).
+
+   Auto-run by vcx/tests/code_eval_fixtures_test.v :: test_stdlib_module_fixtures
+   (every conformance/stdlib/*.cxd, no whitelist).
+
+   The corpus is OFFLINE by construction and keeps NO external dependency.
+   That is not a shortcut: §4 makes every validation verb pure and
+   clock-free (`now` is a parameter), so an entire login replays here
+   exactly. The three networked verbs are represented by their
+   capability-denial path, which is the part of them this corpus can
+   honestly pin; their live behaviour is verified at landing against a
+   local listener, the same posture zip takes with system `unzip`.
+
+   Each ID-token check has its OWN case, because O-7's claim is that the
+   codes are DISTINGUISHABLE — asserting that requires one case per code,
+   not one case per verb.
+#]]
+
+# ── §3.3 PKCE ──
+
+ [case id=oidc-001-pkce-challenge-rfc7636-vector level=core
+  [tags oidc pkce rfc7636 vector]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RFC 7636 Appendix B: the verifier and challenge the RFC itself prints.
+[?lib 'cx-stdlib/oidc']
+[$oidc:pkce-challenge "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]
+#]]
+  [out-text [#
+E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM
+#]]
+ ]
+
+ [case id=oidc-002-pkce-verifier-length-refused level=core
+  [tags oidc pkce length error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RFC 7636 §4.1 fixes the verifier at 43-128 characters. A short one is
+# not a weak challenge, it is a malformed request.
+[?lib 'cx-stdlib/oidc']
+[$oidc:pkce-challenge "too-short"]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+# ── §3.1 config ──
+
+ [case id=oidc-003-config-requires-client-id level=core
+  [tags oidc config error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[$oidc:config [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"] {redirect-uri: "https://rp.example/cb"}]
+#]]
+  [out-err [#
+cx-err:CXER5302
+#]]
+ ]
+
+ [case id=oidc-004-config-refuses-plain-http level=core
+  [tags oidc config https error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# An http endpoint is refused outright — the escape hatch below is
+# deliberately narrow.
+[?lib 'cx-stdlib/oidc']
+[$oidc:config [oidc-provider issuer="http://idp.example" authorization-endpoint="http://idp.example/authorize" token-endpoint="http://idp.example/token" jwks-uri="http://idp.example/jwks"] {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]
+#]]
+  [out-err [#
+cx-err:CXER5302
+#]]
+ ]
+
+ [case id=oidc-005-config-allows-insecure-loopback-only level=core
+  [tags oidc config https loopback]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# allow-insecure exists for a local test IdP and reaches no further: the
+# host must be loopback as well.
+[?lib 'cx-stdlib/oidc']
+[?let [= $c [$oidc:config [oidc-provider issuer="http://127.0.0.1:9000" authorization-endpoint="http://127.0.0.1:9000/authorize" token-endpoint="http://127.0.0.1:9000/token" jwks-uri="http://127.0.0.1:9000/jwks"] {client-id: "my-client", redirect-uri: "http://127.0.0.1:8080/cb", allow-insecure: true}]]
+  $c@client-id]
+#]]
+  [out-text [#
+my-client
+#]]
+ ]
+
+ [case id=oidc-006-config-insecure-refused-for-non-loopback level=core
+  [tags oidc config https loopback error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# allow-insecure does NOT widen to an arbitrary host — that would turn a
+# test convenience into a downgrade.
+[?lib 'cx-stdlib/oidc']
+[$oidc:config [oidc-provider issuer="http://idp.example" authorization-endpoint="http://idp.example/authorize" token-endpoint="http://idp.example/token" jwks-uri="http://idp.example/jwks"] {client-id: "my-client", redirect-uri: "https://rp.example/cb", allow-insecure: true}]
+#]]
+  [out-err [#
+cx-err:CXER5302
+#]]
+ ]
+
+# ── §3.3 authorize-url / logout-url ──
+
+ [case id=oidc-007-authorize-url-exact level=core
+  [tags oidc authorize-url determinism]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §4 fixes the parameter ORDER, so an equal request is a byte-identical
+# URL — which is the only reason a case can pin one.
+[?lib 'cx-stdlib/oidc']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:authorize-url $c $r {}]]
+#]]
+  [out-text [#
+'https://idp.example/authorize?response_type=code&client_id=my-client&redirect_uri=https%3A%2F%2Frp.example%2Fcb&scope=openid&state=ST&nonce=NO&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'
+#]]
+ ]
+
+ [case id=oidc-008-authorize-url-refuses-an-unbuilt-request level=core
+  [tags oidc authorize-url binding error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A hand-made [auth-request] missing the nonce is refused rather than
+# silently producing a URL with no nonce — the binding this shape exists
+# to guarantee.
+[?lib 'cx-stdlib/oidc']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:authorize-url $c [auth-request state="ST" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+ [case id=oidc-009-logout-url level=core
+  [tags oidc logout-url]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" end-session-endpoint="https://idp.example/logout"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:logout-url $c {post-logout-redirect-uri: "https://rp.example/bye"}]]
+#]]
+  [out-text [#
+'https://idp.example/logout?post_logout_redirect_uri=https%3A%2F%2Frp.example%2Fbye&client_id=my-client'
+#]]
+ ]
+
+# ── §9 capabilities — the effectful verbs, deny-by-default ──
+
+ [case id=oidc-010-begin-needs-random level=core
+  [tags oidc begin capability random error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# begin is the module's ONLY source of randomness (O-4), so it is the
+# only verb gated on `random`.
+[?lib 'cx-stdlib/oidc']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:begin $c {}]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=oidc-011-discover-needs-net level=core
+  [tags oidc discover capability net error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[$oidc:discover "https://idp.example" {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=oidc-012-refresh-needs-net level=core
+  [tags oidc refresh capability net error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:refresh $c "rt-1" [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+# ── §3.2 complete — the callback checks, in the order that matters ──
+
+ [case id=oidc-013-complete-refuses-a-state-mismatch level=core
+  [tags oidc complete state csrf error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The state check is the CSRF check, and §3.2 runs it BEFORE the code is
+# spent. This case reaches CXER5305 with no `net` grant at all — which is
+# the proof of ordering: had the exchange run first it would have died on
+# the capability instead.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:complete $c $r {code: "abc", state: "FORGED"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5305
+#]]
+ ]
+
+ [case id=oidc-014-complete-surfaces-the-idp-error level=core
+  [tags oidc complete provider-error error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# An error on the callback is the IdP's answer and is surfaced verbatim —
+# a relying party cannot debug "the login failed".
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:complete $c $r {error: "access_denied", error_description: "user cancelled"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5303
+#]]
+ ]
+
+ [case id=oidc-015-complete-refuses-a-callback-with-no-code level=core
+  [tags oidc complete callback error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:complete $c $r {state: "ST"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5304
+#]]
+ ]
+
+ [case id=oidc-016-complete-refuses-an-unknown-client-auth level=core
+  [tags oidc complete client-auth error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:complete $c $r {code: "abc", state: "ST"} [client-auth method=:mutual-tls] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5307
+#]]
+ ]
+
+# ── §5 ID-token validation — one case per code, because the CLAIM is that
+#    the codes are distinguishable ──
+
+ [case id=oidc-017-validate-id-token-happy level=core
+  [tags oidc validate-id-token claims]
+  [in-cx [# [empty] #]]
+  [in-code [#
+
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'user-1', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$crypto:claim [$oidc:validate-id-token $c $r $t $now {}] "sub"]]
+#]]
+  [out-text [#
+user-1
+#]]
+ ]
+
+ [case id=oidc-018-validate-rejects-a-wrong-nonce level=core
+  [tags oidc validate-id-token nonce binding error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The nonce is what binds the token to THIS authorization request.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', nonce: 'WRONG', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$oidc:validate-id-token $c $r $t $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER5305
+#]]
+ ]
+
+ [case id=oidc-019-validate-rejects-a-wrong-issuer level=core
+  [tags oidc validate-id-token issuer error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# iss must equal the provider's issuer EXACTLY — never a prefix.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example.evil.test', sub: 'u', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$oidc:validate-id-token $c $r $t $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER5301
+#]]
+ ]
+
+ [case id=oidc-020-validate-rejects-a-wrong-audience level=core
+  [tags oidc validate-id-token aud error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'someone-else', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$oidc:validate-id-token $c $r $t $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER5308
+#]]
+ ]
+
+ [case id=oidc-021-validate-requires-azp-when-aud-is-plural level=core
+  [tags oidc validate-id-token azp error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# More than one audience means azp has to say which one is us.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: ('my-client', 'second-party'), nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$oidc:validate-id-token $c $r $t $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER5308
+#]]
+ ]
+
+ [case id=oidc-022-validate-propagates-the-crypto-expiry-code level=core
+  [tags oidc validate-id-token expiry delegation]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# An expired token is crypto:jwt-verify's answer, and it propagates\n# UNCHANGED as CXER3711. This module does not restate crypto's codes.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', nonce: 'NO', exp: 1600000000} $k {alg: "ES256", kid: "ec-1"}]]
+  [$oidc:validate-id-token $c $r $t $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER3711
+#]]
+ ]
+
+ [case id=oidc-023-logout-token-verifies level=core
+  [tags oidc verify-logout-token backchannel]
+  [in-cx [# [empty] #]]
+  [in-code [#
+
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', exp: 1700003600, events: {'http://schemas.openid.net/event/backchannel-logout': {}}} $k {alg: "ES256", kid: "ec-1", typ: "logout+jwt"}]]
+  [$crypto:claim [$oidc:verify-logout-token $c $t $now] "sub"]]
+#]]
+  [out-text [#
+u
+#]]
+ ]
+
+ [case id=oidc-024-logout-token-with-a-nonce-refused level=core
+  [tags oidc verify-logout-token nonce replay error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A logout token carrying a nonce is an ID TOKEN being replayed as one.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', nonce: 'NO', exp: 1700003600, events: {'http://schemas.openid.net/event/backchannel-logout': {}}} $k {alg: "ES256", kid: "ec-1", typ: "logout+jwt"}]]
+  [$oidc:verify-logout-token $c $t $now]]
+#]]
+  [out-err [#
+cx-err:CXER5309
+#]]
+ ]
+
+ [case id=oidc-025-logout-token-without-the-event-refused level=core
+  [tags oidc verify-logout-token events error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', exp: 1700003600} $k {alg: "ES256", kid: "ec-1", typ: "logout+jwt"}]]
+  [$oidc:verify-logout-token $c $t $now]]
+#]]
+  [out-err [#
+cx-err:CXER5309
+#]]
+ ]
+
+ [case id=oidc-026-claims-reads-the-verified-claim-set level=core
+  [tags oidc claims tokens accessor]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# claims exists because a path step does NOT give the element back:
+# $tokens/claims steps INTO it and yields its content. What comes out is
+# crypto:jwt-verify's own [claims …], unchanged — which is why session
+# and authz consume it with the machinery they already have.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: "https://idp.example", sub: "user-1", aud: "my-client", nonce: "NO", exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+      [= $tk [tokens access="at-1" [$oidc:validate-id-token $c $r $t $now {}]]]
+  [$crypto:claim [$oidc:claims $tk] "sub"]]
+#]]
+  [out-text [#
+user-1
+#]]
+ ]
+
+# ── §3.2 client-credentials — the machine grant (RULED: #728 CK-7).
+#    The token POST needs a socket, so what a fixture can reach is the
+#    ORDER of the refusals in front of it — and that order is the
+#    security property: a grant that consulted the network before
+#    checking how it was told to authenticate would have already dialled
+#    out with the wrong credentials. ──
+
+ [case id=oidc-027-client-credentials-needs-net level=core
+  [tags oidc client-credentials capability net error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The machine grant is `net` like discover/complete/refresh (§9): its
+# effect point is the token POST, and with a well-formed config and a
+# usable client-auth this is the first thing it reaches.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:client-credentials $c [client-auth method=:secret-basic secret="s3cr3t"] [$time:datetime 2023 11 14 22 13 20] {scope: "invoices.read"}]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=oidc-028-client-credentials-refuses-an-unknown-client-auth level=core
+  [tags oidc client-credentials client-auth error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# CXER5307 with NO `net` grant at all — the proof of ordering. Had the
+# exchange run first this would have died on the capability instead, and
+# the client would have opened a connection to the IdP before it knew
+# how it was supposed to authenticate to it.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:client-credentials $c [client-auth method=:mutual-tls] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5307
+#]]
+ ]
+
+ [case id=oidc-029-client-credentials-refuses-a-provider-with-no-token-endpoint level=core
+  [tags oidc client-credentials config error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A provider built by hand rather than by `discover` can simply lack the
+# endpoint. That is CXER5302 — a configuration answer — and it too
+# lands before the capability, because there is nothing to dial.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:client-credentials $c [client-auth method=:secret-post secret="s3cr3t"] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5302
+#]]
+ ]
+
+ [case id=oidc-030-client-credentials-refuses-a-non-config-first-argument level=core
+  [tags oidc client-credentials arg error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The machine grant takes the SAME [oidc-config …] the login half does —
+# handing it the bare provider is the mistake worth naming, because the
+# provider is the half a caller holds first.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+  [$oidc:client-credentials $p [client-auth method=:secret-basic secret="s3cr3t"] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+ [case id=oidc-031-config-records-the-transport-map level=core packs=http-client
+  [tags oidc config transport proxy]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1396-a §1 — ONE transport map, recorded at `config` time as a
+# [transport …] child, so every later dial through this config inherits
+# it without a call site restating it. Scalar keys are attributes (typed
+# — a duration comes back a duration); a nested `tls` map stays a map,
+# which is the one thing a flattened record would have quietly lost.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/map']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb",
+                              transport: {proxy: "http://egress.example:3128",
+                                          tls: {ca: "-----BEGIN CERTIFICATE-----"}}}]]
+  [$concat [$string $c/transport/@proxy] " "
+           [$string [$map:contains $c/transport/tls "ca"]]]]
+#]]
+  [out-text [#
+'http://egress.example:3128 true'
+#]]
+ ]
+
+ [case id=oidc-032-complete-names-the-proxy-when-the-grant-lacks-it level=core grant=none
+  [tags oidc complete transport proxy capability net error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `grant=none` because the runner hands ALL capabilities to any case
+# whose out-err does not already name CXER0271 — and this one's answer
+# IS the denial, read out of the message rather than the channel. Without
+# it the case would make a real DNS lookup, and the corpus is offline by
+# construction. Cases 033-035 carry it for the same reason.
+#
+# RULED: 1408-a — these three read `$err@code` / `$err@message`, not
+# `$err/cause/err/@…`. They used to reach through a [cause] because the
+# module wrapped the capability denial in CXER5300/5306; §2 deletes that
+# wrap, so the denial IS the top-level err and the path that found it one
+# level down now finds nothing. The pair-reading idiom is unchanged — it
+# just reads the value the verb actually answers.
+#
+# RULED: 1396-a §4 — BOTH hosts must be within the `net` grant, and the
+# PROXY is checked FIRST. With no grant at all the refusal is CXER0271
+# either way; what this pins is WHICH host it names. A refusal naming
+# only the identity provider would send an operator to grant the wrong
+# thing, and the proxy is the host they would never have guessed.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" code-challenge-methods="S256"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb",
+                              transport: {proxy: "http://egress.example:3128"}}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [?fallback
+    [$oidc:complete $c $r {code: "abc", state: "ST"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]
+    [recover-with [$concat [$string $err@code] " "
+                    [$string [$strings:contains [$string $err@message] "egress.example:3128"]]]]]]
+#]]
+  [out-text [#
+'cx-err:CXER0271 true'
+#]]
+ ]
+
+ [case id=oidc-033-a-per-call-transport-overrides-the-recorded-one level=core grant=none
+  [tags oidc complete transport proxy capability net error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1396-a §1 — per-call wins KEY BY KEY. The config records one
+# proxy; the call names another, and it is the CALL's that the dial
+# refuses on. A lane that must not inherit the deployment's egress proxy
+# replaces just that key, and the recorded `tls` anchor survives.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" code-challenge-methods="S256"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb",
+                              transport: {proxy: "http://recorded.example:3128"}}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [?fallback
+    [$oidc:complete $c $r {code: "abc", state: "ST"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20]
+      {transport: {proxy: "http://per-call.example:8080"}}]
+    [recover-with [$string [$strings:contains [$string $err@message] "per-call.example:8080"]]]]]
+#]]
+  [out-text [#
+'true'
+#]]
+ ]
+
+ [case id=oidc-034-discover-reads-its-own-transport level=core grant=none packs=http-client
+  [tags oidc discover transport proxy capability net error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1396-a §1 — `discover` runs BEFORE a config exists, so it takes
+# the map off its own opts. Until #1396 it never read them at all: the
+# whole `$opts::map {}` in its signature was discarded, which is the
+# defect #1396 opened with. The proxy host in the refusal is the proof
+# the map was read.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/strings']
+[?fallback
+  [$oidc:discover "https://idp.example" {transport: {proxy: "http://egress.example:3128"}}]
+  [recover-with [$concat [$string $err@code] " "
+                  [$string [$strings:contains [$string $err@message] "egress.example:3128"]]]]]
+#]]
+  [out-text [#
+'cx-err:CXER0271 true'
+#]]
+ ]
+
+ [case id=oidc-035-jwks-fetch-reads-its-own-transport level=core grant=none packs=http-client
+  [tags crypto jwks-fetch oidc transport proxy capability net error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1396-a §1 — `crypto:jwks-fetch` takes the same map, which is
+# how a key-rotation re-fetch goes through the deployment's proxy rather
+# than past it. `stdlib/crypto.cx:67` declared `$opts::map {}` from the
+# start; nothing read it.
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/strings']
+[?fallback
+  [$crypto:jwks-fetch "https://idp.example/jwks" {transport: {proxy: "http://egress.example:3128"}}]
+  [recover-with [$concat [$string $err/@code] " "
+                  [$string [$strings:contains [$string $err/@message] "egress.example:3128"]]]]]
+#]]
+  [out-text [#
+'cx-err:CXER0271 true'
+#]]
+ ]
+
+# ── §4 caller extras, `audience`, and the fixed emission order
+#    (RULED: 1399-a §2 / §3) ──
+
+ [case id=oidc-036-authorize-url-extras-and-audience-byte-exact level=core
+  [tags oidc authorize-url extras audience determinism]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1399-a §2/§3 — the WHOLE emission order in one pinned URL: the
+# eight the flow owns, then the config-derived five with `audience`
+# first, then max_age off the request, then the caller's extras in INPUT
+# order. `domain_hint` is the named consumer (it is how an Entra tenant
+# is told which federated domain to send the user to) and until now
+# there was no way to send it: $opts was declared and never read.
+[?lib 'cx-stdlib/oidc']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb",
+                              audience: "api://invoices", prompt: "login",
+                              acr-values: "urn:mace:incommon:iap:silver",
+                              ui-locales: "en-GB", login-hint: "alice@corp.example"}]]
+      [= $r [auth-request state="ST" nonce="NO" max-age="300" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:authorize-url $c $r {domain_hint: "corp.example", resource: "api://x"}]]
+#]]
+  [out-text [#
+'https://idp.example/authorize?response_type=code&client_id=my-client&redirect_uri=https%3A%2F%2Frp.example%2Fcb&scope=openid&state=ST&nonce=NO&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256&audience=api%3A%2F%2Finvoices&prompt=login&acr_values=urn%3Amace%3Aincommon%3Aiap%3Asilver&ui_locales=en-GB&login_hint=alice%40corp.example&max_age=300&domain_hint=corp.example&resource=api%3A%2F%2Fx'
+#]]
+ ]
+
+ [case id=oidc-037-begin-records-extras-so-the-url-re-derives grant='random' level=core
+  [tags oidc begin authorize-url extras determinism]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1399-a §2 — the two halves are ONE decision. `begin` passes its
+# opts through to the URL AND records them on the [auth-request …] as an
+# [extras …] child, so a deployment that persists the request and
+# rebuilds the redirect later gets the same bytes. Extras that only
+# reached the URL would be silently lost by every such caller. The
+# equality is what is pinned here, because the URL itself carries a
+# fresh state/nonce/verifier and cannot be.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [$oidc:begin $c {domain_hint: "corp.example"}]]
+  [$concat [$string [= [$string $r@url] [$oidc:authorize-url $c $r {}]]] " "
+           [$string [$strings:contains [$string $r@url] "domain_hint=corp.example"]]]]
+#]]
+  [out-text [#
+'true true'
+#]]
+ ]
+
+ [case id=oidc-038-an-extra-naming-state-is-refused level=core
+  [tags oidc authorize-url extras binding error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1399-a §2 — an extra naming a parameter the flow OWNS is
+# CXER5310, not a silent override. §2.1 generates state, nonce and the
+# PKCE verifier together precisely so a caller cannot supply one; a
+# caller who could spell `state=` in an extras map would have re-opened
+# exactly that hole.
+[?lib 'cx-stdlib/oidc']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:authorize-url $c $r {state: "ATTACKER-CHOSEN"}]]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+# ── §3.1 the checks #1407 measured as missing ──
+
+ [case id=oidc-039-config-requires-an-issuer level=core
+  [tags oidc config issuer error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# Every later iss check — §5's, the logout token's — is made AGAINST the
+# provider's issuer. A provider without one would make them compare
+# against the empty string, which is the one way they could pass
+# vacuously (#1407).
+[?lib 'cx-stdlib/oidc']
+[$oidc:config [oidc-provider authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"] {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]
+#]]
+  [out-err [#
+cx-err:CXER5302
+#]]
+ ]
+
+ [case id=oidc-040-issuer-trailing-slash-is-tolerated level=core
+  [tags oidc validate-id-token issuer]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §3.1 — ONE trailing slash on either side is the same issuer, and
+# nothing else is. Discovery documents and tenant configuration disagree
+# about the slash constantly; a prefix is still never a match, which is
+# what oidc-019 pins.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example/" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'user-1', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$crypto:claim [$oidc:validate-id-token $c $r $t $now {}] "sub"]]
+#]]
+  [out-text [#
+user-1
+#]]
+ ]
+
+ [case id=oidc-041-validate-requires-sub level=core
+  [tags oidc validate-id-token sub error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# OIDC Core §2 makes `sub` REQUIRED, and it is the principal every
+# consumer downstream reads — session's principal, authz's subject. A
+# token without one would have minted a session for nobody (#1407).
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$oidc:validate-id-token $c $r $t $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER5308
+#]]
+ ]
+
+ [case id=oidc-042-at-hash-required-when-aud-is-plural level=core
+  [tags oidc validate-id-token at-hash aud error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# oidc.md §5 has said "when present OR when aud is multi-valued" since
+# #1090 and only the first half was implemented (#1407). A plural `aud`
+# is the one shape where the ID token alone cannot say which party the
+# access token was issued to, so at_hash is what carries it — here azp
+# is correct and at_hash is simply absent.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: ('my-client', 'second-party'), azp: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$oidc:validate-id-token $c $r $t $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER5308
+#]]
+ ]
+
+ [case id=oidc-043-validate-refuses-an-acr-outside-the-requested-set level=core
+  [tags oidc validate-id-token acr error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1409-b — a returned `acr` outside the set the request asked for
+# is a WEAKER authentication than the deployment required, and accepting
+# it silently is the whole failure mode an acr_values request exists to
+# prevent. `amr` is projected as it arrived and is checked here not at
+# all: which methods are sufficient is authz's policy, not this
+# module's.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb",
+                              acr-values: "urn:mace:incommon:iap:silver"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', nonce: 'NO', exp: 1700003600, acr: '0', amr: ('pwd')} $k {alg: "ES256", kid: "ec-1"}]]
+  [$oidc:validate-id-token $c $r $t $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER5308
+#]]
+ ]
+
+# ── §3.2 complete — RFC 9207, PKCE availability, and the verifier ──
+
+ [case id=oidc-044-complete-refuses-a-callback-iss-mismatch level=core
+  [tags oidc complete iss rfc9207 error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1409-b — RFC 9207 was CITED at oidc.md §10 while the parameter
+# was never read (#1409). A relying party configured for several
+# identity providers must know which one answered BEFORE it redeems the
+# code, which is why this lands beside the state check and reaches
+# CXER5301 with no `net` grant at all.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:complete $c $r {code: "abc", state: "ST", iss: "https://other-idp.example"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5301
+#]]
+ ]
+
+ [case id=oidc-045-complete-refuses-a-missing-iss-when-advertised level=core
+  [tags oidc complete iss rfc9207 error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1409-b — when the discovery document advertised
+# `authorization_response_iss_parameter_supported: true`, `discover`
+# records it and a callback carrying NO iss is a malformed callback
+# (CXER5304): the provider promised one. A provider that advertised
+# nothing has promised nothing and is not refused on silence, which is
+# what oidc-013 still shows.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" iss-parameter-supported=true]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:complete $c $r {code: "abc", state: "ST"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5304
+#]]
+ ]
+
+ [case id=oidc-046-complete-refuses-a-request-with-no-code-verifier level=core
+  [tags oidc complete pkce error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# An empty verifier would POST `code_verifier=` and leave the provider
+# to decide what that meant. PKCE is not optional in this module, so the
+# malformed request is refused on this side (#1407).
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:complete $c [auth-request state="ST" nonce="NO"] {code: "abc", state: "ST"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+ [case id=oidc-047-none-refused-against-a-provider-without-s256 level=core
+  [tags oidc complete client-auth pkce error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# §3.4 — `:none` is accepted only with PKCE, and this module always
+# sends S256. A provider that PUBLISHED its challenge methods without
+# S256 is one this client cannot authenticate to at all, and saying so
+# here beats a token endpoint's `invalid_request` later (#1407).
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" code-challenge-methods="plain"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:complete $c $r {code: "abc", state: "ST"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5307
+#]]
+ ]
+
+# ── §3.4 client_secret_jwt, and the exact width of the HS exception
+#    (RULED: 1409-a, owner) ──
+
+ [case id=oidc-048-secret-jwt-is-a-recognized-method level=core grant=none
+  [tags oidc client-auth secret-jwt rfc7523 capability random]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `grant=none` for the reason oidc-032 gives: the answer IS a denial,
+# read out of the message rather than the channel.
+#
+# RULED: 1409-a — :secret-jwt is the FIFTH method. An unrecognized
+# method is CXER5307 before anything else happens (oidc-028 pins that),
+# so reaching the assertion's entropy guard — named in the refusal — is
+# the proof this one is recognized AND that it takes the assertion
+# branch rather than a secret-posting one.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/strings']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [?fallback
+    [$oidc:client-credentials $c [client-auth method=:secret-jwt secret="jwt-s3cret"] [$time:datetime 2023 11 14 22 13 20] {}]
+    [recover-with [$concat [$string $err/@code] " "
+                    [$string [$strings:contains [$string $err/@message] "client assertion jti"]]]]]]
+#]]
+  [out-text [#
+'cx-err:CXER0271 true'
+#]]
+ ]
+
+ [case id=oidc-049-an-hs256-id-token-is-still-refused level=core
+  [tags oidc validate-id-token hs256 alg crypto delegation error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# THE OTHER HALF OF RULED: 1409-a, and it is the half that keeps the
+# first honest. The client_secret_jwt exception signs a token this
+# relying party SENDS; it does not widen what this module will VERIFY.
+# crypto.md §3.10 J-4 is untouched, so an HS256 ID token — the classic
+# RS256-to-HS256 alg-confusion downgrade — is still crypto's own
+# CXER3713, propagated unchanged.
+#
+# The token below is a literal: `crypto:jwt-sign` refuses to mint an
+# HS256 JWS at all, which is itself part of what J-4 means.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t "eyJhbGciOiJIUzI1NiIsImtpZCI6ImVjLTEiLCJ0eXAiOiJKV1QifQ.eyJpc3MiOiJodHRwczovL2lkcC5leGFtcGxlIiwic3ViIjoidSIsImF1ZCI6Im15LWNsaWVudCIsIm5vbmNlIjoiTk8iLCJleHAiOjE3MDAwMDM2MDB9.3P0Hj0kZC_4hEwMXEr8EMCE_uJ4Z1cEOGbBv-jkPX2M"]
+  [$oidc:validate-id-token $c $r $t $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER3713
+#]]
+ ]
+
+# ── §3.2 userinfo + the [no-claims] diagnostic (RULED: 1409-b / 1399-a) ──
+
+ [case id=oidc-050-userinfo-needs-net level=core
+  [tags oidc userinfo capability net error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The FIFTH networked verb (§9). What this corpus can honestly pin of it
+# is the denial; the `sub` check that is its whole security content is
+# graded over a real socket by the interop lane's `userinfo` row.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" userinfo-endpoint="https://idp.example/userinfo" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'user-1', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+      [= $tk [tokens access="at-1" [$oidc:validate-id-token $c $r $t $now {}]]]
+  [$oidc:userinfo $c $tk $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=oidc-051-userinfo-refuses-a-tokens-with-no-claim-set level=core
+  [tags oidc userinfo claims arg error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The ID token's `sub` is read BEFORE the dial: a [tokens …] with no
+# verified claim-set has nothing to compare the response against (OIDC
+# Core §5.3.2), and a verb that dialled first would have spent the
+# network to find out. This case reaches CXER5310 with no `net` grant at
+# all, which is the proof of that ordering.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" userinfo-endpoint="https://idp.example/userinfo"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:userinfo $c [tokens access="at-1"] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+ [case id=oidc-052-no-claims-says-why level=core
+  [tags oidc claims refresh diagnostic error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1399-a §1 — [no-claims] now means ONE thing: the provider
+# returned no ID token. Before this a refreshed value always carried it,
+# so "this [tokens …] carries no verified claim-set" was the answer to a
+# refresh that had worked perfectly. The reason is on the value and the
+# refusal reads it, because the caller's next question is always why.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/strings']
+[?fallback
+  [$oidc:claims [tokens access="at-1" [no-claims reason="the provider's refresh response carried no id_token"]]]
+  [recover-with [$concat [$string $err/@code] " "
+                  [$string [$strings:contains [$string $err/@message] "carried no id_token"]]]]]
+#]]
+  [out-text [#
+'cx-err:CXER5310 true'
+#]]
+ ]
+
+# ── the rows RULED 1409-b left ungraded ──
+
+ [case id=oidc-053-error-uri-is-carried-verbatim level=core
+  [tags oidc complete provider-error error-uri rfc6749 error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1409-b — RFC 6749 §5.2's THIRD field. Entra and Okta both put
+# the tenant-specific explanation behind `error_uri` and nothing else in
+# the response says what went wrong, so a relying party that dropped it
+# left its operator with "access_denied" and no way to find out why.
+# Carried VERBATIM: re-wording or truncating a URI destroys the one part
+# of a provider error the caller cannot reconstruct.
+#
+# The callback-error arm is reachable OFFLINE because §3.2 surfaces it
+# as step 1, before the state check and long before any dial — which is
+# also why this case needs no `net` grant to reach a provider error.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [?fallback
+    [$oidc:complete $c $r {error: "access_denied", error_description: "the tenant policy declined", error_uri: "https://login.example/error/AADSTS53003"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]
+    [recover-with [$concat [$string $err/@code] " "
+                    [$string [$strings:contains [$string $err/@message] "(see https://login.example/error/AADSTS53003)"]]]]]]
+#]]
+  [out-text [#
+'cx-err:CXER5303 true'
+#]]
+ ]
+
+ [case id=oidc-054-secret-jwt-signs-hs256-only level=core grant=random
+  [tags oidc client-auth secret-jwt alg rfc7523 error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1409-c §4 — the exception granted was exactly ONE algorithm on
+# exactly ONE token, so a [client-auth] asking for HS512 is asking for a
+# wider exception than was granted and the refusal says so. oidc-048
+# proves the method is recognized; this one proves the recognition does
+# not carry the whole HS family in with it.
+#
+# `grant=random` and no `net`: the assertion is minted before the dial,
+# so the refusal is reached without a socket — and charging entropy is
+# what the grant pays for, since 1409-c §6 puts `random` on the
+# assertion branch rather than on the verb.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:client-credentials $c [client-auth method=:secret-jwt secret="jwt-s3cret" alg="HS512"] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5307
+#]]
+ ]
+
+ [case id=oidc-055-a-requested-acr-is-accepted-and-amr-is-projected level=core
+  [tags oidc validate-id-token acr amr authz projection]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RULED: 1409-b, the POSITIVE arm oidc-043 is the refusal of. An `acr`
+# that IS one of the requested acr_values passes, so the check is a
+# membership test and not a rejection of every token that reports one.
+#
+# And `amr` reaches the claim-set UNTOUCHED. That is the whole of this
+# module's involvement with it: which authentication methods are
+# sufficient is policy, policy is authz's, and a module that filtered
+# `amr` here would be deciding policy in the wrong layer.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb",
+                              acr-values: "urn:mace:incommon:iap:silver urn:mace:incommon:iap:bronze"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', nonce: 'NO', exp: 1700003600, acr: 'urn:mace:incommon:iap:silver', amr: ('pwd', 'mfa')} $k {alg: "ES256", kid: "ec-1"}]]
+      [= $cl [$oidc:validate-id-token $c $r $t $now {}]]
+  [$concat [$string [$crypto:claim $cl "acr"]] " "
+           [$string [$strings:contains [$string [$crypto:claim $cl "amr"]] "mfa"]]]]
+#]]
+  [out-text [#
+'urn:mace:incommon:iap:silver true'
+#]]
+ ]
+
+# ── §5 at_hash, the POSITIVE arm (RULED: 1407-a §2) ──
+
+ [case id=oidc-056-at-hash-verifies-against-the-access-token level=core
+  [tags oidc validate-id-token at-hash aud azp]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# oidc-042 refuses a plural `aud` with no at_hash. This is the other
+# arm: the same shape with a CORRECT at_hash passes, so the rule is a
+# binding check and not a refusal of every multi-audience token. The
+# digest is OIDC Core §3.1.3.6 — the base64url of the LEFT HALF of
+# SHA-256("at-1"), because the ID token's own alg is ES256.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: ('my-client', 'second-party'), azp: 'my-client', nonce: 'NO', at_hash: 'R8PYaIQdcYEdkSc9TeGyiQ', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$crypto:claim [$oidc:validate-id-token $c $r $t $now {access-token: "at-1"}] "sub"]]
+#]]
+  [out-text [#
+u
+#]]
+ ]
+
+# ── §5 opts.alg — the caller NARROWS the allow-list (RULED: 1407-a §3) ──
+
+ [case id=oidc-057-alg-narrowed-refuses-an-outside-alg level=core
+  [tags oidc validate-id-token alg allow-list crypto delegation error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A deployment whose IdP signs RS256 only should not accept the other
+# nine algorithms crypto supports. `opts.alg` is that knob, forwarded as
+# crypto:jwt-verify's `expected-alg`, so the refusal is crypto's own
+# CXER3713 — this module does not restate crypto's answers, which is the
+# same delegation oidc-022 pins for expiry.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$oidc:validate-id-token $c $r $t $now {alg: ("RS256")}]]
+#]]
+  [out-err [#
+cx-err:CXER3713
+#]]
+ ]
+
+ [case id=oidc-058-alg-narrowed-accepts-a-listed-alg level=core
+  [tags oidc validate-id-token alg allow-list]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The other arm of oidc-057: an allow-list that CONTAINS the token's alg
+# changes nothing. A narrowing that refused everything would be
+# indistinguishable from one that refused nothing, so both arms exist.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'user-1', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$crypto:claim [$oidc:validate-id-token $c $r $t $now {alg: ("ES256", "RS256")}] "sub"]]
+#]]
+  [out-text [#
+user-1
+#]]
+ ]
+
+ [case id=oidc-059-alg-cannot-widen-past-the-roster level=core
+  [tags oidc validate-id-token alg allow-list hs256 error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The allow-list only ever NARROWS. `HS256` is permanently refused for
+# every token this module verifies (crypto.md §3.10, RULED: J-4), and a
+# caller cannot list its way past that — the attempt is refused BY NAME
+# rather than left to fail every login with a puzzling CXER3713.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$oidc:validate-id-token $c $r $t $now {alg: ("HS256")}]]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+# ── the back-channel logout token's aud and typ (RULED: 1407-a §4) ──
+
+ [case id=oidc-060-logout-token-aud-must-contain-the-client-id level=core
+  [tags oidc verify-logout-token aud error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The logout token's `aud` was never compared to anything (#1407). A
+# token minted for a DIFFERENT relying party at the same issuer — same
+# signature, same events claim, same issuer — would have logged this
+# one's user out.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'another-client', exp: 1700003600, events: {'http://schemas.openid.net/event/backchannel-logout': {}}} $k {alg: "ES256", kid: "ec-1", typ: "logout+jwt"}]]
+  [$oidc:verify-logout-token $c $t $now]]
+#]]
+  [out-err [#
+cx-err:CXER5309
+#]]
+ ]
+
+ [case id=oidc-061-logout-token-typ-must-be-the-registered-type level=core
+  [tags oidc verify-logout-token typ rfc8725 error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RFC 8725 §3.11 explicit typing. A provider that types its tokens has
+# SAID what this one is, and `JWT` is what an ID token carries — so a
+# logout endpoint handed one is being handed the wrong token. An
+# untyped token is still accepted: the header parameter is optional.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', exp: 1700003600, events: {'http://schemas.openid.net/event/backchannel-logout': {}}} $k {alg: "ES256", kid: "ec-1", typ: "JWT"}]]
+  [$oidc:verify-logout-token $c $t $now]]
+#]]
+  [out-err [#
+cx-err:CXER5309
+#]]
+ ]
+
+# ── §3.4 the public-client PKCE guard, at the START of the flow
+#    (RULED: 1407-a §7) ──
+
+ [case id=oidc-062-begin-refuses-a-public-client-without-pkce level=core
+  [tags oidc begin client-auth pkce rfc8414 error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# RFC 8414 §2: a metadata document that OMITS
+# code_challenge_methods_supported says the server does not support
+# PKCE. A `:none` client has no secret at all, so PKCE is the whole of
+# its protection — and refusing here, rather than at `complete`, is
+# what keeps a user from being sent to an identity provider this client
+# could never have completed against.
+#
+# Under NO grant at all, which is also how this case pins the ordering:
+# an implementation that drew its entropy first would have answered
+# CXER0271 instead (oidc-010 is that answer).
+[?lib 'cx-stdlib/oidc']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:begin $c {client-auth: [client-auth method=:none]}]]
+#]]
+  [out-err [#
+cx-err:CXER5307
+#]]
+ ]
+
+ [case id=oidc-063-begin-accepts-a-public-client-when-s256-is-advertised level=core
+  [tags oidc begin client-auth pkce capability random]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The other arm of oidc-062. A provider that DOES advertise S256 passes
+# the guard, and `begin` reaches its entropy draw — the CXER0271 is the
+# proof it got past, the same way oidc-048 reads a denial as a
+# statement about the branch that raised it.
+[?lib 'cx-stdlib/oidc']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" code-challenge-methods="S256"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:begin $c {client-auth: [client-auth method=:none]}]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=oidc-064-complete-refuses-a-public-client-against-a-silent-provider level=core
+  [tags oidc complete client-auth pkce rfc8414 error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# oidc-047 is the provider that published its methods WITHOUT S256.
+# This is silence, and RFC 8414 §2 makes silence an answer: an omitted
+# code_challenge_methods_supported means the server does not support
+# PKCE, so a public client is refused here too. `begin` may never have
+# been told the client auth, so this is the check that cannot be
+# skipped.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:complete $c $r {code: "abc", state: "ST"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5307
+#]]
+ ]
+
+# ── §3.1 the issuer comparison, the NEGATIVE arm (RULED: 1407-a §8) ──
+
+ [case id=oidc-065-an-issuer-prefix-is-never-a-match level=core
+  [tags oidc validate-id-token issuer error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# oidc-040 tolerates a trailing slash; this is what the tolerance is NOT.
+# A multi-tenant issuer is a path — `https://idp.example/tenant1` — and a
+# token from the tenant-less root is a different issuer, not a shorter
+# spelling of the same one. Only trailing slashes are trimmed.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example/tenant1" authorization-endpoint="https://idp.example/tenant1/authorize" token-endpoint="https://idp.example/tenant1/token" jwks-uri="https://idp.example/tenant1/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'u', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-1"}]]
+  [$oidc:validate-id-token $c $r $t $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER5301
+#]]
+ ]
+
+# ── §8/§9 a capability denial is another layer's answer (RULED: 1408-a §2) ──
+
+ [case id=oidc-066-complete-propagates-the-capability-denial level=core
+  [tags oidc complete capability net error]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `oidc.md` §9 says the effect point RAISES CXER0271, and §8 already says
+# this module does not restate answers that belong to another layer — the
+# rule crypto's CXER3711 gets. Until 1408-a the implementation wrapped the
+# denial in CXER5306 with the message 'panic', and the corpus could not
+# see it: the old grader read the body by CONTAINMENT over the whole
+# image, so the cause satisfied the case. The body below now pins the
+# TOP-LEVEL code, so this case says what it always meant to say — the
+# operator who forgot --allow-net reads CXER0271, not a token-exchange
+# failure.
+#
+# The state matches and the code is present, so the callback checks pass
+# and the token POST is what the denial comes from (oidc-013 is the
+# ordering proof from the other side).
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" code-challenge-methods="S256"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+  [$oidc:complete $c $r {code: "abc", state: "ST"} [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+# ── §3.2 the device grant (RFC 8628; RULED: 1394-b) ──
+
+ [case id=oidc-067-device-begin-needs-a-device-endpoint level=core
+  [tags oidc device rfc8628 CXER5302 configuration issue-1394]
+  [; A provider that publishes no `device_authorization_endpoint` runs no
+     device flow at all. That is the DEPLOYMENT's configuration, not a
+     request, so it is answered before any dial — a connection error here
+     would send an operator to look at the network for a key the identity
+     provider never published ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:device-begin $c [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5302
+#]]
+ ]
+
+ [case id=oidc-068-device-begin-needs-net level=core
+  [tags oidc device rfc8628 capability net issue-1394]
+  [; The SIXTH networked verb (§9). What this corpus can honestly pin of
+     it is the denial; the codes and the verification URI it renders are
+     graded over a real socket by the interop step's `device` row ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" device-authorization-endpoint="https://idp.example/device"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:device-begin $c [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=oidc-069-device-poll-needs-a-device-code level=core
+  [tags oidc device rfc8628 CXER5310 issue-1394]
+  [; The poll takes the value `device-begin` answered, and a
+     [device-authorization …] with no device-code is not one of them. The
+     caller's own bug, named as such, rather than a POST that asks the
+     token endpoint what an empty device_code means ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" device-authorization-endpoint="https://idp.example/device"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $d [device-authorization user-code="WDJB-MJHT" verification-uri="https://idp.example/device" interval=5]]
+  [$oidc:device-poll $c $d [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+ [case id=oidc-070-device-poll-refuses-an-expired-authorization level=core
+  [tags oidc device rfc8628 CXER5306 expiry issue-1394]
+  [; RFC 8628 §3.5 `expired_token`, answered HERE rather than discovered
+     at the provider. A device authorization past its `expires-at` cannot
+     succeed however many times it is asked, and a CLI polls every five
+     seconds forever — so the round trip that would only be refused
+     anyway is not made. Begun at 22:13:20 with a ten-minute window,
+     polled an hour later ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" device-authorization-endpoint="https://idp.example/device"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $d [device-authorization device-code="dc-1" user-code="WDJB-MJHT" verification-uri="https://idp.example/device" interval=5 expires-at=1700000600]]
+  [$oidc:device-poll $c $d [client-auth method=:none] [$time:datetime 2023 11 14 23 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5306
+#]]
+ ]
+
+ [case id=oidc-071-device-poll-needs-net level=core
+  [tags oidc device rfc8628 capability net issue-1394]
+  [; The poll inside its window dials the token endpoint, so the denial
+     is what this corpus pins. `[device-pending]` — the 202 value that
+     says "the person has not authorized it yet", and which must NEVER be
+     a refusal — needs a provider that answers, and is graded by the
+     interop step's `device` row ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" device-authorization-endpoint="https://idp.example/device"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $d [device-authorization device-code="dc-1" user-code="WDJB-MJHT" verification-uri="https://idp.example/device" interval=5 expires-at=1700000600]]
+  [$oidc:device-poll $c $d [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=oidc-072-device-poll-takes-the-value-device-begin-answered level=core
+  [tags oidc device rfc8628 CXER5310 shape issue-1394]
+  [; The argument is an element with a NAME, and a value of some other
+     shape is refused rather than read for whatever attributes happen to
+     match. A poll is an authenticated POST carrying a credential; it
+     does not take an educated guess at what it was handed ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" device-authorization-endpoint="https://idp.example/device"]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:device-poll $c [auth-request state="ST"] [client-auth method=:none] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+# ── §5 the one-time JWKS re-fetch (RULED: 1405-a §3) ──
+
+ [case id=oidc-073-the-pure-validator-never-re-fetches-a-rotated-key level=core
+  [tags oidc jwks rotation CXER3714 purity issue-1405]
+  [; RULED: 1405-a §3 draws its own boundary. An unknown `kid` is what a
+     provider's key rotation looks like from here, and the IMPURE verbs —
+     complete, refresh, device-poll — re-GET the published jwks-uri ONCE
+     and retry, under the `net` grant they already hold. validate-id-token
+     is deliberately NOT among them: §4 makes it pure, it reads no clock
+     and dials nothing, and a pure verb that fetched a key set over the
+     network would be neither. So here the refusal stands, unchanged and
+     verbatim from crypto — and a caller holding only the pure verb
+     re-runs `discover` itself, which is the same two reads in its own
+     hands ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks" [$crypto:jwks-parse "{\"keys\":[{\"kid\":\"ec-1\",\"kty\":\"EC\",\"crv\":\"P-256\",\"alg\":\"ES256\",\"x\":\"4Mg1NqshqIG122ZxPAg46RorcuJa3mXcY4U1-eRFeY8\",\"y\":\"XGRq9zTDZm0MiVHsG1-1r8rKpzCgGHzwEp27eTRlQGU\"}]}"]]]
+      [= $c [$oidc:config $p {client-id: "my-client", redirect-uri: "https://rp.example/cb"}]]
+      [= $r [auth-request state="ST" nonce="NO" code-verifier="dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk"]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+      [= $t [$crypto:jwt-sign {iss: 'https://idp.example', sub: 'user-1', aud: 'my-client', nonce: 'NO', exp: 1700003600} $k {alg: "ES256", kid: "ec-2"}]]
+  [$oidc:validate-id-token $c $r $t $now {}]]
+#]]
+  [out-err [#
+cx-err:CXER3714
+#]]
+ ]
+
+ # ── cx-private#1812 gap-172: the options key set is closed ──
+ [case id=oidc-074-unknown-option-key-refused level=core
+  [tags oidc config options unknown-key error 1812 gap-172]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# README §4.1 (RULED: GAPS-1): an options map's key set is closed. `scopes:`
+# is a misspelling of `scope:` — read by trial it would leave the config at
+# the default "openid" and every login would mint a token without the
+# scopes the deployment asked for. The refusal names [$oidc:config],
+# `scopes:` and the keys config takes, under §7's caller-argument row.
+[?lib 'cx-stdlib/oidc']
+[$oidc:config [oidc-provider issuer="https://idp.example" authorization-endpoint="https://idp.example/authorize" token-endpoint="https://idp.example/token" jwks-uri="https://idp.example/jwks"] {client-id: "my-client", redirect-uri: "https://rp.example/cb", scopes: "openid email"}]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+# ── §3.2 jwt-bearer — the service-account grant (RFC 7523 §2.1;
+#    cx-platform-connector#34, owner 2026-10-21 G-1 (a)). Offline, a fixture
+#    reaches the refusals in front of the POST; the assertion's bytes and the
+#    token exchange are graded by the connector's loopback lane, whose mock
+#    token endpoint verifies the assertion under the account's public key. ──
+
+ [case id=oidc-075-jwt-bearer-needs-net level=core
+  [tags oidc jwt-bearer capability net error connector-34]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The assertion is signed (pure, no `random`: it carries no jti), then the
+# token POST is the effect point — so a usable key reaches CXER0271 and
+# nothing earlier.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/bytes']
+[?let [= $p [oidc-provider issuer="https://accounts.example" authorization-endpoint="https://accounts.example/auth" token-endpoint="https://oauth2.example/token" jwks-uri="https://accounts.example/certs"]]
+      [= $c [$oidc:config $p {client-id: "svc@project.example", redirect-uri: "https://rp.example/cb"}]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+  [$oidc:jwt-bearer $c $k [$time:datetime 2023 11 14 22 13 20] {scope: "https://www.example/auth/spreadsheets", sub: "user@example.com"}]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=oidc-076-jwt-bearer-refuses-a-key-it-cannot-sign-with level=core
+  [tags oidc jwt-bearer key error connector-34]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A [client-auth …] is client_credentials' argument, not a signing key: the
+# grant refuses it as a caller argument before any dial, with no `net`.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://accounts.example" authorization-endpoint="https://accounts.example/auth" token-endpoint="https://oauth2.example/token" jwks-uri="https://accounts.example/certs"]]
+      [= $c [$oidc:config $p {client-id: "svc@project.example", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:jwt-bearer $c [client-auth method=:secret-basic secret="s3cr3t"] [$time:datetime 2023 11 14 22 13 20] {}]]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+ [case id=oidc-077-jwt-bearer-option-keys-are-closed level=core
+  [tags oidc jwt-bearer options unknown-key error connector-34]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# `scopes:` is not `scope:` — read by trial it would mint a token for no scope.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/bytes']
+[?let [= $p [oidc-provider issuer="https://accounts.example" authorization-endpoint="https://accounts.example/auth" token-endpoint="https://oauth2.example/token" jwks-uri="https://accounts.example/certs"]]
+      [= $c [$oidc:config $p {client-id: "svc@project.example", redirect-uri: "https://rp.example/cb"}]]
+      [= $k [ec-private-key crv="P-256" [d [$bytes:from-hex "e4219571384fcb5e48a3093856cb2a801453f0ebd002b4021688c593418963be"]]]]
+  [$oidc:jwt-bearer $c $k [$time:datetime 2023 11 14 22 13 20] {scopes: "https://www.example/auth/spreadsheets"}]]
+#]]
+  [out-err [#
+cx-err:CXER5310
+#]]
+ ]
+
+ [case id=oidc-078-jwt-bearer-reads-a-service-account-key-file level=core
+  [tags oidc jwt-bearer service-account key-file pem capability net connector-34]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# The key file a service account is issued, bound whole: [service-account-key
+# <json>] is parsed, its PKCS#8 private_key read and the assertion signed —
+# all offline — so a well-formed file reaches the token POST's CXER0271.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://accounts.example" authorization-endpoint="https://accounts.example/auth" token-endpoint="https://oauth2.example/token" jwks-uri="https://accounts.example/certs"]]
+      [= $c [$oidc:config $p {client-id: "service-account", redirect-uri: "https://rp.example/cb"}]]
+  [$oidc:jwt-bearer $c [service-account-key "{\"type\": \"service_account\", \"client_email\": \"svc@project.example\", \"private_key_id\": \"k-77\", \"private_key\": \"-----BEGIN PRIVATE KEY-----\\nMIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgYMfsFKa7clYegxbV\\noV9TECKtVemG8Dz5n/9AHhUq4+qhRANCAASfn6niJajqinBq0qbOV5fiWLJWbMc3\\nZ9Us3NnwVNt+T5loCZrgPOLwOBEbld7MDyR4l9Ccv+UbbUYwsvvS7mFl\\n-----END PRIVATE KEY-----\\n\"}"] [$time:datetime 2023 11 14 22 13 20] {scope: "https://www.example/auth/spreadsheets"}]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=oidc-079-jwt-bearer-refuses-a-key-file-it-cannot-read level=core
+  [tags oidc jwt-bearer service-account key-file error connector-34]
+  [in-cx [# [empty] #]]
+  [in-code [#
+# A file that is not JSON, and one with no private_key, refuse as caller
+# arguments before any dial; the message names the field, never a value.
+[?lib 'cx-stdlib/oidc']
+[?lib 'cx-stdlib/time']
+[?let [= $p [oidc-provider issuer="https://accounts.example" authorization-endpoint="https://accounts.example/auth" token-endpoint="https://oauth2.example/token" jwks-uri="https://accounts.example/certs"]]
+      [= $c [$oidc:config $p {client-id: "service-account", redirect-uri: "https://rp.example/cb"}]]
+      [= $now [$time:datetime 2023 11 14 22 13 20]]
+  ([?match [$oidc:jwt-bearer $c [service-account-key "not json"] $now {}] [case [err @code=$e] [$string $e]] [else "signed"]],
+   [?match [$oidc:jwt-bearer $c [service-account-key "{\"client_email\": \"svc@project.example\"}"] $now {}] [case [err @code=$e] [$string $e]] [else "signed"]])]
+#]]
+  [out-text [#
+('cx-err:CXER5310', 'cx-err:CXER5310')
+#]]
+ ]
+]

@@ -1,0 +1,12 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "rate",
+  "type": "object",
+  "required": ["currency", "per_eur", "date"],
+  "properties": {
+    "currency": {"type": "string", "pattern": "^[A-Z]{3}$"},
+    "per_eur":  {"type": "number", "minimum": 0},
+    "date":     {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+  },
+  "additionalProperties": false
+}

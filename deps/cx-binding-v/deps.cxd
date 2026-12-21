@@ -1,0 +1,59 @@
+[deps
+  [doc [#
+The repositories cx-binding-v builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is cx-decisions:spec/03-approved/process/repository-dependency-pins.md.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+Re-pinned 2026-10-07 (cx-private#1858; RULED: RS-7, RS-36): the row pinned the
+pre-split front door 7b96250b, then the front door's release/0.18 head. Since
+cx-private#1858's owner ruling (c) no row pins the front door: what this
+repository reads from a pin is cx-core-code's — the published ABI vectors
+conformance/abi.cxd (RULED: D75a, RS-31), which the lanes drive, moved there
+beside libcx and tests/abi/c_abi_test.c, the test that proves them, and the
+engine libcx is built from (vcx/) lives there too; the cx-core-code row below
+already names the modules the native lane compiles, so the vectors need no row
+of their own. The ABI vectors lane builds lang/v/native, which imports
+the engine (`code`, and `xap` for its init()), so the V graph the front door
+compiles `cx` from is pinned here too, each repository at the sha and v-fork
+the front door pins (cx-core-code and cx-core-data at their mains, which carry
+the ABI vectors); the lane's CX_V_SEARCH reads them from
+deps/ (it named deps/cx-private/vcx, where the engine no longer lives, and
+eight deps/ trees no row fetched).
+
+Re-pinned 2026-10-08 (cx-private#1898; cx-core-code#103): cx-stdlib/ft,
+cx-stdlib/xsp, cx-stdlib/sasl and cx-stdlib/diagram moved home to
+cx-core-code, so the store, xsp and mail rows no longer name them and the
+cx-core-code row does. Every row is again the front door's own (release/0.18
+7ae9222d1): its sha, its module list and its v-fork.
+#]]
+
+  [dep repo=cx-core-code sha=c2c6db76712649697c77af69a2267c18af2dea06 module='cx-stdlib/array cx-stdlib/authz cx-stdlib/bus cx-stdlib/bytes cx-stdlib/crypto cx-stdlib/csv cx-stdlib/cx cx-stdlib/diagram cx-stdlib/did cx-stdlib/email cx-stdlib/env cx-stdlib/format cx-stdlib/fp cx-stdlib/ft cx-stdlib/geo cx-stdlib/graphql cx-stdlib/hash cx-stdlib/html cx-stdlib/http-client cx-stdlib/i18n cx-stdlib/io cx-stdlib/json cx-stdlib/jsonrpc cx-stdlib/jsonschema cx-stdlib/locale cx-stdlib/log cx-stdlib/map cx-stdlib/math cx-stdlib/mime cx-stdlib/oidc cx-stdlib/path cx-stdlib/process cx-stdlib/prof cx-stdlib/random cx-stdlib/re cx-stdlib/saml cx-stdlib/sasl cx-stdlib/sched cx-stdlib/scim cx-stdlib/set cx-stdlib/similar cx-stdlib/soap cx-stdlib/strings cx-stdlib/supervise cx-stdlib/tar cx-stdlib/term cx-stdlib/test cx-stdlib/time cx-stdlib/url cx-stdlib/uuid cx-stdlib/validate cx-stdlib/vc cx-stdlib/ws cx-stdlib/xml cx-stdlib/xsp cx-stdlib/zip term' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-core-data sha=85c4e1256e4bac3ecfed808a0165940c85f9b79b module=cx-core-data v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-db sha=5c62f445dd29f071e9cf02cf4a85bc7ca2f43ed9 module='db sql redis' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-net sha=136efb78d397d6cfee9b34c7fa4d3da326398c81 module='cx-platform/net cx-platform/http cx-platform/ftp cx-platform/sftp' v-fork=4660968c34e3609368f309ebd92e1d68c86fef66]
+  [dep repo=cx-platform-mail sha=03117197ce159c32fce0b8034d0d5269344d33fa module='cx-platform/imap cx-platform/smtp' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-store sha=e051a285554d20924d5da5b02e8dd36792b9652f module='cx-platform/store cx-platform/journal cx-platform/live cx-platform/audit' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-identity sha=952cd692eff8c5f6327e9cd92061b817b9bf0455 module='cx-platform/session cx-platform/authz-store cx-platform/did-web cx-platform/vc-revocation' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-fabric sha=e83227ade354e2400b92fbd9b3b790eb85abda9b module='cx-platform/fabric' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-xsp sha=b7e119d9a9275460190b735c607b564a29012ef3 module='cx-platform/xsp-auth' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-xap sha=054b6c40cbe9cf35f48e23a9d36ad715952084fe module='cx-platform/xap' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+]

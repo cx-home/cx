@@ -501,7 +501,7 @@
       [body
         """`[par]` and `[lazy]` are evaluation-modifier clauses —
            same surface, different scheduler. `[par]` distributes
-           iterations across a bounded worker pool (`min(4, ncpu)`
+           iterations across a bounded worker pool (`ncpu`
            workers by default; `[par N]` caps it at N) and **always
            reassembles results in source order** — the retired
            `[ordered]` clause survives as a tombstoned no-op. `[lazy]`
@@ -1478,7 +1478,111 @@
            directive composes them."""]
       [fixture id=program-for-g6-34-comprehension-let-pipe]
 
-      [child id=comprehensions-future-surface n=6.11.3.1
+      [child id=comprehensions-cx-pivots n=6.11.3.1
+             title='cx pivots — grouping, joining, the cross-tab, summaries'
+        [body
+          """cx pivots is analysis over records written as one comprehension:
+             typed rows in, groups and their aggregates out. Each example below is
+             a conformance case, run again when this page is built.
+
+             `[having COND]` filters the groups after a `[group-by]`. It runs once
+             per group, with `$key`, `$count` and the `$group/NAME` columns in
+             scope, and the `[order-by]` and `[limit]` after it see only the groups
+             it keeps."""]
+        [fixture id=program-for-having-003]
+        [body
+          """`[order-by (K1 desc, K2)]` sorts by several keys, each with its own
+             direction. Ties keep their input order, and a null key sorts last in
+             either direction."""]
+        [fixture id=program-order-by-tuple-001]
+        [body
+          """`[$avg xs CTX]` is a group's mean. An exact column (decimal or
+             bigint) needs a rounding context, `{precision: N mode: :half-up}`,
+             as `[$math:div-decimal]` does."""]
+        [fixture id=program-avg-ctx-005]
+        [body
+          """`[$describe xs]` summarises a column or a group's column in one
+             record: count, mean, min, max and the sample stddev, or the
+             statistics `{stats: (…)}` lists. Nulls are skipped, and `count`
+             counts the values used."""]
+        [fixture id=program-describe-002]
+        [body
+          """`[$median xs]`, `[$stddev xs]` and `[$percentile p xs]` are a group's
+             statistics. `$stddev` is the sample deviation; `{population: true}`
+             gives the population one. `$percentile` interpolates between the
+             closest ranks, and a `p` below 0 or above 1 is an error. Nulls are
+             skipped, and an empty group gives null."""]
+        [fixture id=program-col-stat-001]
+        [body
+          """`[$first $group/x]`, `[$last $group/x]` and `[$nth n $group/x]` pick
+             one of a group's values in input order, or in another column's order
+             with `{by: $group/col}`. `$nth` past the end is null."""]
+        [fixture id=program-group-pick-001]
+        [body
+          """A `[group-by]` key can be computed: `[$year …]`, `[$month …]`,
+             `[$day …]` and `[$dow …]` read a date's parts, and a tuple key can
+             mix fields and expressions. A null date is a null key, which is a
+             group of its own."""]
+        [fixture id=program-group-key-expr-001]
+        [body
+          """`[pivot-by KEY]` after `[group-by]` lays a second key out as
+             columns: one row per group, one column per pivot value, each
+             holding that cell's aggregate. A cell with no rows is null.
+             `[pivot-by KEY in LIST]` fixes the columns and their order."""]
+        [fixture id=program-pivot-by-001]
+        [body
+          """`[limit N per-group=true]` after `[group-by]` and `[order-by]` keeps
+             each group's first N rows, one item per row. `[$running-sum $group/x]`
+             is the total so far, and `[$rank]` is the row's place, with ties
+             sharing a rank."""]
+        [fixture id=program-limit-per-group-001]
+        [body
+          """`[join SOURCE on COND as=NAME]` binds each matching item of SOURCE
+             to `$NAME` for the clauses after it. A row with several matches
+             gives one item per match, and a row with none is dropped, unless
+             `left=true` keeps it with `$NAME` null."""]
+        [fixture id=program-join-001]
+        [body
+          """`[$union-all A B …]` joins record lists end to end and keeps every
+             row. `[$union A B …]` keeps the first of equal rows. Either one can be
+             the source of a `[?for]`. The lists must have the same column names
+             and kinds, and a mismatch is an error naming the column."""]
+        [fixture id=program-union-001]
+        [body
+          """Typed CSV rows: `[$csv:rows HANDLE {types: {…}}]` casts the columns
+             it names as each row is read. `:int`, `:decimal`, `:float`, `:bool`,
+             `:date` and `:text` are accepted, an empty typed cell is null, and a
+             cell that does not cast is an error naming its row and column.
+             `{types: :infer}` reads every row first and picks each column's
+             kind. Over this file
+
+             ```
+             id,price,name,qty,note
+             1,10.50,apple,3,x
+             2,0.10,pear,,y
+             -3,,fig,07,
+             ```
+
+             the program
+
+             ```
+             [?for [in $r [$csv:rows [$io:open 't253a.csv' "r"]
+                          {types: {id: :int, price: :decimal, name: :text, qty: :int}}]]
+               [yield $r]]
+             ```
+
+             answers
+
+             ```
+             {id: 1, price: 10.50, name: apple, qty: 3, note: x}
+             {id: 2, price: 0.10, name: pear, qty: null, note: y}
+             {id: -3, price: null, name: fig, qty: 7, note: ''}
+             ```
+
+             This is conformance case `csv-253-typed-rows-cast-the-named-columns`
+             in the CSV suite. Columns that are not named stay text."""]]
+
+      [child id=comprehensions-future-surface n=6.11.3.2
              title='Future surface — ranges, slices, Iterator'
         [body
           """A future surface extends the
@@ -1692,4 +1796,262 @@
            `CXER3401`; either way a `[case [err @code=$c] …]` arm
            dispatches on the code by name, and the catch-all arms take
            whatever is left:"""]
-      [fixture id=program-err-g6-38-recover-by-code]]]]
+      [fixture id=program-err-g6-38-recover-by-code]]]
+
+  [; cx-private#2129 — every file and command of 6.14 is replayed by
+     scripts/gen_guide/library_check.cx, a step of `make verify-playground-examples`:
+     the files are written as shown, the commands run in order in one directory, and
+     each [output] is what they print. The examples carry check=none because the
+     snippet check takes one snippet alone, with no file beside it. The https address
+     is a stand-in, so the one command that fetches from it (cx lock, marked
+     network=) is not run: the replay writes the cx.lock the page shows, puts
+     shapes.cx in the module cache under that address and hash — what cx lock
+     leaves behind — and cx checks the hash on every load. ]
+  [child id=write-a-library n=6.14 title='Write a library and share it'
+    [intro
+      """A library is a `.cx` file of functions. Mark the ones you want to share
+         `scope=public` and any program can load the file with `[?lib]`: from a file
+         path, from an https address, or from a signed package. This section writes one
+         small library, loads it all three ways, and runs each one interpreted and as
+         a native executable."""]
+
+    [child id=library-write n=6.14.1 title='Write the library'
+      [body
+        """`shapes.cx` has two public functions and one private helper:"""]
+      [example lang=cx check=none file='shapes.cx'
+        """[?def double ($n) [* 2 $n]]
+[?def area scope=public ($w $h) [* $w $h]]
+[?def perimeter scope=public ($w $h) [$double [+ $w $h]]]"""]
+      [body
+        """A program that loads it can call `area` and `perimeter`. `double` has no
+           `scope=public`, so it stays inside the file: a call to it from outside is
+           refused with `CXER0216`."""]]
+
+    [child id=library-path n=6.14.2 title='Load it from a file'
+      [body
+        """Put `main.cx` beside the library:"""]
+      [example lang=cx check=none file='main.cx'
+        """[?lib './shapes.cx']
+{area: [$shapes:area 3 4], perimeter: [$shapes:perimeter 3 4]}"""]
+      [body
+        """The library takes its name from the file, and its functions are called as
+           `[$shapes:NAME …]`. Loading a file needs the read permission:"""]
+      [example lang=sh check=none
+        """$ cx --allow-read main.cx"""]
+      [output
+        """{area: 12, perimeter: 14}"""]
+      [body
+        """`as=` gives the library another name. `[only …]` lists functions you want
+           to call without the prefix:"""]
+      [example lang=cx check=none file='short.cx'
+        """[?lib './shapes.cx' as=sh [only area]]
+{area: [$area 3 4], perimeter: [$sh:perimeter 3 4]}"""]
+      [example lang=sh check=none
+        """$ cx --allow-read short.cx"""]
+      [output
+        """{area: 12, perimeter: 14}"""]
+      [body
+        """A relative path starts at the file that writes the `[?lib]`, not at the
+           directory you run from, so a library can load its own neighbours the same
+           way."""]
+      [body
+        """**Build it.** `cx build` copies the library into the executable. The one
+           file is all you ship: where it runs it needs no cx, no `shapes.cx` and no
+           read permission."""]
+      [example lang=sh check=none
+        """$ cx build main.cx -o main
+$ ./main"""]
+      [output
+        """{area: 12, perimeter: 14}"""]
+      [body
+        """Add `--native` and the functions the program runs, the library's
+           included, are compiled to machine code (see [[interpreted-native]]):"""]
+      [example lang=sh check=none
+        """$ cx build --native main.cx -o main
+$ ./main"""]
+      [output
+        """{area: 12, perimeter: 14}"""]]
+
+    [child id=library-https n=6.14.3 title='Load it from an https address'
+      [body
+        """To share a library with people who do not have your files, put `shapes.cx`
+           anywhere that serves it over https: a raw file address on a git host, a
+           bucket, your own server. Below, `example.com` stands for that host. The
+           program names the address:"""]
+      [example lang=cx check=none file='main.cx'
+        """[?lib 'https://example.com/cx/shapes.cx']
+{area: [$shapes:area 3 4], perimeter: [$shapes:perimeter 3 4]}"""]
+      [body
+        """cx runs code from the network only when you have pinned it. The pin is a
+           hash of the file, kept in `cx.lock` beside the program file, wherever you
+           run cx from. `cx lock` makes it: it fetches each https library the
+           program reaches, the ones it names and the ones those libraries import,
+           and writes its hash."""]
+      [example lang=sh check=none network='the stand-in host'
+        """$ cx lock main.cx"""]
+      [body
+        """`cx.lock` now reads:"""]
+      [example lang=cx check=none file='cx.lock'
+        """[cx.lock version="1"
+  [modules
+    [module name="https://example.com/cx/shapes.cx" resolved="https://example.com/cx/shapes.cx"
+      sri="sha384-vwY7VzCsqPZOulRNnIQaKN0WGC2zfC4nt4mE76oMp/KjUrdnmY3vwN2ROjfBmO2y"]]
+]"""]
+      [body
+        """`cx lock --check` tells you whether the lock is current. It never fetches,
+           and prints nothing when all is well:"""]
+      [example lang=sh check=none
+        """$ cx lock --check main.cx"""]
+      [body
+        """The hash is the SHA-384 of the file. To check it against a copy you
+           trust:"""]
+      [example lang=sh check=none
+        """$ openssl dgst -sha384 -binary shapes.cx | openssl base64 -A"""]
+      [output
+        """vwY7VzCsqPZOulRNnIQaKN0WGC2zfC4nt4mE76oMp/KjUrdnmY3vwN2ROjfBmO2y"""]
+      [body
+        """`cx lock` also kept the checked file in cx's cache, so the program runs
+           with no network and no permission:"""]
+      [example lang=sh check=none
+        """$ cx main.cx"""]
+      [output
+        """{area: 12, perimeter: 14}"""]
+      [body
+        """Commit `cx.lock` with the program. On a machine with an empty cache cx
+           fetches the file on the first run, checks it against the hash and keeps
+           it; that run needs `--allow-net=example.com`, and without it the run is
+           refused `CXER0271`. A second `cx lock` changes nothing, and
+           `cx lock --update NAME` fetches one library again when you want its new
+           version. Four things are refused, each by name: an address with no entry
+           in `cx.lock` (`CXER0211`), a file that no longer matches its hash
+           (`CXER0209`), a library that cannot be fetched (`CXER0219`), and plain
+           `http://` (`CXER0208`)."""]
+      [body
+        """A name can stand for the address, so programs do not repeat it. Give
+           `cx.lock` a second row that maps the name:"""]
+      [example lang=cx check=none file='cx.lock'
+        """[cx.lock version="1"
+  [modules
+    [module name="https://example.com/cx/shapes.cx" resolved="https://example.com/cx/shapes.cx"
+      sri="sha384-vwY7VzCsqPZOulRNnIQaKN0WGC2zfC4nt4mE76oMp/KjUrdnmY3vwN2ROjfBmO2y"]
+    [module name="acme/shapes" resolved="https://example.com/cx/shapes.cx"
+      sri="sha384-vwY7VzCsqPZOulRNnIQaKN0WGC2zfC4nt4mE76oMp/KjUrdnmY3vwN2ROjfBmO2y"]]
+]"""]
+      [example lang=cx check=none file='named.cx'
+        """[?lib 'acme/shapes']
+[$shapes:area 3 4]"""]
+      [example lang=sh check=none
+        """$ cx named.cx"""]
+      [output
+        """12"""]
+      [body
+        """**Build it.** The same two commands:"""]
+      [example lang=sh check=none
+        """$ cx build --native --allow-net=example.com main.cx -o main
+$ ./main"""]
+      [output
+        """{area: 12, perimeter: 14}"""]
+      [body
+        """This executable carries your program and the address, **not the library**.
+           It fetches the library when it runs, or reads the cache, and it reads
+           `cx.lock` from the directory it is run in. Ship `cx.lock` with it."""]]
+
+    [child id=library-pkg n=6.14.4 title='Load it as a signed package'
+      [body
+        """A package is the library sealed with a name, a version and your signature,
+           kept in a registry. A registry is a cx store, and a folder is enough. This
+           form needs the platform build of cx (`cx --version` says
+           `profile  platform`). There is no publish command yet, so a short program
+           does it. `publish.cx`:"""]
+      [example lang=cx check=none file='publish.cx'
+        """[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?lib 'cx-stdlib/io' as=io]
+
+[?let [= $registry [$store:open 'file://./registry']]
+      [= $key [$crypto:ed25519-keypair]]
+      [= $me [$did:key-create $key@public]]
+      [= $tree [$xap:pkg-tree ([entry path='shapes.cx' [$io:read-file './shapes.cx']],)]]
+      [= $draft [package name=shapes version='1.0.0' kind=library
+                  [publisher did=$me]
+                  [exports [def name='shapes/area'] [def name='shapes/perimeter']]]]
+      [= $sealed [$xap:pkg-seal $registry $tree $draft]]
+      [= $signed [$xap:pkg-sign [$store:get-doc $registry $sealed@manifest] $key@private]]
+      [= $done [$xap:pkg-publish $registry 'shapes' '1.0.0' [$store:put-doc $registry $signed]]]
+      [= $trust [$io:write-file './publishers.cxd'
+                  [$concat "[publishers [publisher name=shapes did='" $me "']]\n"]]]
+  [?match $done [case [err] $done] [else [published package=shapes version='1.0.0']]]]"""]
+      [example lang=sh check=none
+        """$ cx --allow-read --allow-write --allow-random publish.cx"""]
+      [output
+        """[published package=shapes version='1.0.0']"""]
+      [body
+        """It makes a signing key, seals `shapes.cx`, signs the package and files it
+           as `shapes@1.0.0` in the folder `registry`. It also writes
+           `publishers.cxd`, which says that packages named `shapes` are accepted
+           from this key. A program asks for the package by name and version, and
+           names it with `as=`:"""]
+      [example lang=cx check=none file='main.cx'
+        """[?lib 'pkg:shapes@1.0.0' as=shapes]
+{area: [$shapes:area 3 4], perimeter: [$shapes:perimeter 3 4]}"""]
+      [body
+        """`CX_REGISTRY` says where the registry is, and `CX_PKG_PUBLISHERS` names
+           the file of publishers you accept. Reading them needs the read
+           permission:"""]
+      [example lang=sh check=none
+        """$ CX_REGISTRY=file://$PWD/registry CX_PKG_PUBLISHERS=publishers.cxd cx --allow-read main.cx"""]
+      [output
+        """{area: 12, perimeter: 14}"""]
+      [body
+        """On every load cx checks that the files match the package's hash, that
+           the publisher's signature covers the whole manifest, that the
+           publisher is one you named, and the same for every package it
+           requires. You name the publisher in one of two ways. Add the
+           manifest's hash to the name, `'pkg:shapes@1.0.0#sha2-256:…'`, which
+           holds the program to one exact package. Or set `CX_PKG_PUBLISHERS`
+           to a file that says whose packages you accept:
+           `[publishers [publisher name=shapes did='did:key:z6Mk…']]`. A load
+           by name with neither is refused (`CXER4888`)."""]
+      [body
+        """**Build it.**"""]
+      [example lang=sh check=none
+        """$ CX_REGISTRY=file://$PWD/registry CX_PKG_PUBLISHERS=publishers.cxd cx build --native --allow-read main.cx -o main
+$ CX_REGISTRY=file://$PWD/registry CX_PKG_PUBLISHERS=publishers.cxd ./main"""]
+      [output
+        """{area: 12, perimeter: 14}"""]
+      [body
+        """Like the https form, this executable carries the package's name, **not the
+           library**. It reads the registry each time it runs, so it needs
+           `CX_REGISTRY` and `CX_PKG_PUBLISHERS` there too. Without `CX_REGISTRY`
+           it stops with `CXER4889`; without a publisher it accepts, with
+           `CXER4888`:"""]
+      [example lang=sh check=none fails='CXER4889'
+        """$ ./main"""]]
+
+    [child id=library-which n=6.14.5 title='Which form to use'
+      [table
+        [tr [th 'Form'] [th 'Permission'] [th 'In a built executable']]
+        [tr [td "`[?lib './shapes.cx']`"] [td 'read'] [td 'built in']]
+        [tr [td "`[?lib 'https://…/shapes.cx']` + `cx.lock`"] [td 'net, until cached'] [td 'fetched when it runs']]
+        [tr [td "`[?lib 'pkg:shapes@1.0.0' as=shapes]`"] [td 'read, platform build'] [td 'read from the registry when it runs']]]
+      [body
+        """For an executable that runs with nothing around it, load your libraries by
+           file path. The modules that come with cx (`cx-stdlib/…`, `cx-platform/…`)
+           are built in as well."""]]
+
+    [child id=library-not-yet n=6.14.6 title='What is not there yet'
+      [list
+        [item """No `cx add`, `cx install` or `cx publish`. You copy the file, pin the
+                address by hand, or publish with a program like the one above."""]
+        [item """No registry run for you. You host your own and point `CX_REGISTRY` at
+                it."""]
+        [item """`cx build` does not copy an https library or a package into the
+                executable. Both are fetched when it runs."""]
+        [item """A library has no version in the source. `version=` on `[?lib]` is
+                reserved and not read."""]]
+      [body
+        """The work to close these, publish and install with one command and every
+           library built into the executable, is tracked in
+           [cx-private#2130](https://github.com/cx-home/cx-private/issues/2130)."""]]]]

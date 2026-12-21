@@ -1,0 +1,46 @@
+# record.cx — record the store wire between client.cx and the daemon, one raw
+# byte file per direction (cx-platform-store#7). It listens on 127.0.0.1:PORT,
+# accepts ONE connection, dials the daemon at 127.0.0.1:UPSTREAM and relays
+# both directions until each side closes, appending every chunk to OUT.c2s
+# (client → server) and OUT.s2c (server → client) — the same bytes a
+# Wireshark "Follow → TCP Stream → Save as → Raw" export holds per direction.
+#
+#   cx --allow-net=127.0.0.1 --allow-read --allow-write record.cx PORT UPSTREAM OUT
+[?lib 'cx-platform/net' as=net]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+# one relay step per side: a short read (each socket carries a 50 ms read
+# deadline, so a read returns what arrived — possibly nothing — and never
+# blocks the other direction), appended to its file and forwarded. The relay
+# ends when the client has closed and the daemon has gone quiet, or after
+# IDLE consecutive quiet steps.
+[?def step impure ($from $to $file::string)
+  [?let [= $b [$net:read-bytes $from 65536]]
+    [?if [= [$bytes:length $b] 0] [then 0]
+      [else [?let [= $_a [$io:append-file-bytes $file $b]]
+                  [= $_w [$net:write-bytes $to $b]] [= $_f [$net:flush $to]]
+              [$bytes:length $b]]]]]]
+
+[?def relay impure ($c $u $out::string $quiet::int)
+  [?let [= $n1 [$step $c $u [$concat $out ".c2s"]]]
+        [= $n2 [$step $u $c [$concat $out ".s2c"]]]
+        [= $q [?if [= [+ $n1 $n2] 0] [then [+ $quiet 1]] [else 0]]]
+    [?if [or [> $q 100] [and [$net:is-eof $c] [> $q 4]]] [then $q]
+      [else [$relay $c $u $out $q]]]]]
+
+[?let [= $args [$env:argv]]
+      [= $port [$string [$nth $args 2]]]
+      [= $up [$string [$nth $args 3]]]
+      [= $out [$string [$nth $args 4]]]
+      [= $_c [$io:write-file-bytes [$concat $out ".c2s"] [$bytes:from-hex ""]]]
+      [= $_s [$io:write-file-bytes [$concat $out ".s2c"] [$bytes:from-hex ""]]]
+      [= $l [$net:listen-tcp [$concat "tcp://127.0.0.1:" $port] {}]]
+      [= $c [$net:accept $l]]
+      [= $u [$net:dial-tcp [$concat "tcp://127.0.0.1:" $up] {}]]
+      [= $_d1 [$net:set-deadline $c {read: 50}]]
+      [= $_d2 [$net:set-deadline $u {read: 50}]]
+      [= $_r [$relay $c $u $out 0]]
+      [= $_x [$net:close $u]] [= $_y [$net:close $c]]
+  [recorded c2s=[$concat $out ".c2s"] s2c=[$concat $out ".s2c"]]]

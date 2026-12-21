@@ -1,0 +1,25 @@
+[; saas-sync/__name__.pipeline.cxd — THE PIPELINE DECLARED (cx-platform/flow, flow.md §4.27;
+   cx-home/cx-platform-flow#19): pipeline.flow.cx, named by its content address, and the role
+   each of its steps plays in E→T→L. The flow runs the same whether or not this declares it;
+   `cx job.cx run` checks it (`pipeline-check`) before it starts a run and refuses a run it does
+   not pass.
+
+     extract    `extract`   ledgerly/sync, one incremental sync through the connector kit (an act)
+     transform  `transform` transform.cx's pure `to-rows`, validated against two schemas:
+                in=  schemas/delta.cxs     (each delta as the extractor recorded it)
+                out= schemas/billing.cxs   (the warehouse contract, one record type per resource)
+                — the addresses below are those schemas' content addresses (schema.md §13.1, as
+                cx:schema-compat reports them); a run is refused when either file no longer has
+                the address this declares. When the vendor changes what it serves,
+                `cx job.cx adopt NEW.cxs` moves in= to the new address, and nothing else here,
+                if the change is derivable
+     load       `load`      warehouse/upsert, the warehouse loader (an act, the run's pivot)
+     park       `park`      billing-dlq/park, each reject onto `billing.dlq`
+
+   `contract` is the step that reads the two schemas; it has no E/T/L role. ]
+[pipeline name="ledgerly" flow=:todo
+  [extract step="extract"]
+  [transform step="transform" in=:todo
+             out=:todo]
+  [load step="load"]
+  [park step="park"]]

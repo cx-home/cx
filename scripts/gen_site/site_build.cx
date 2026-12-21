@@ -48,7 +48,7 @@
 #                             figure a link away on rings.html (HOME-1)
 #   {{TLDR:lead}}             the lead paragraph alone, as the hero's
 #                             lede (the one sentence in one place, DOCS-49)
-#   {{TLDR:axiom}}            the axiom (AXIOM-1: the owner's text, verbatim),
+#   {{TLDR:axiom}}            the axiom (AXIOM-1 + AXIOM-2: the owner's text, verbatim),
 #                             opening the page's "What it is"
 #   {{FIXTURE:<id>}}          one replayed case in the guide's fixture shape
 #                             (its files, the invocation with the LIVE output,
@@ -387,7 +387,7 @@
                 [$concat "@@HERO:" $id "@@"] $block]]]]]
         [= $led0 [$strings:replace $with-hero [$concat "<p>" TLDR-LEAD-TOKEN "</p>\n"]
                   [$concat "<p class=\"lede\">" [$inline [$pb:tldr-part "lead"] [$map:get $ctx "where"]] "</p>\n"]]]
-        [; AXIOM-1: the owner's axiom, verbatim from tldr.cxd's [axiom]. ]
+        [; AXIOM-1 + AXIOM-2: the owner's axiom, verbatim from tldr.cxd's [axiom]. ]
         [= $led [$strings:replace $led0 [$concat "<p>" TLDR-AXIOM-TOKEN "</p>\n"]
                   [$concat "<p class=\"axiom\">" [$inline [$pb:tldr-part "axiom"] [$map:get $ctx "where"]] "</p>\n"]]]
     [?if [$present [$strings:find $led "@@"]]

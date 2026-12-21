@@ -1,0 +1,133 @@
+# reference/connectors/orders-db/mock/orders-host.cx — THE DEPLOYMENT CONTEXT a
+# sync of this package runs in, built for one process over a real sqlite file
+# (reference/connectors/README.md §2.2; sync.md §4.6, §6.2; connector.md
+# §3.8.6; RULED: SYNC-4, SYNC-9, SEC-1, 1430-f).
+#
+# `$sync:open` resolves its source in a `$host`, and this module builds that
+# host the way a deployment host does (xap distribution §6.3.1): the installed
+# feature document (the package's own), a `[deployment]` binding the gateway's
+# credential HANDLE — the `sqlite://` URL sealed behind it in a `kind=sealed`
+# provider, never on a row (§3.8.6, I-5) — and ONE store with the journal
+# attached to it, so the watermark stream, the index documents and the
+# adapter stream the deltas land on (`orders-db/orders`, declared here with
+# the gateway's rung and the sync's writer) share one binding. The audit sink
+# is bound on that journal. The acceptance fixtures (sync.cxd's sync-l55-004
+# and 008-014) and the scenario (scenario/run.sh) build their host here.
+#
+# No SQL here but the seed's, no cursor arithmetic and no capture logic: the
+# walk is the kit's and every decision is cx-platform/sync's.
+
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+
+# seed — the three orders mock/orders-seed.cx writes: o-2 and o-3 share an
+# instant, so a two-row page boundary falls between them (orders-db-001).
+[?def seed scope=public impure [effects [read] [write]] [returns element] ($url::string)
+  [?let [= $db [$sql-open $url]]
+        [= $t [$sql-exec $db 'CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+        [= $r [$sql-exec $db 'INSERT OR REPLACE INTO orders VALUES (?, ?, ?, ?), (?, ?, ?, ?), (?, ?, ?, ?)'
+                'o-1' 'ada' '41.00' '2026-09-13T09:00:00Z' 'o-2' 'grace' '12.50' '2026-09-13T09:30:00Z' 'o-3' 'hedy' '7.25' '2026-09-13T09:30:00Z']]
+        [= $n [$sql-query $db 'SELECT count(*) AS n FROM orders']]
+        [= $c [$sql-close $db]]
+    [seeded orders=[$string [$first [?for [in $x $n/row/n] [yield $x]]]]]]]
+
+# change — one order changed at the source, the way a vendor's system does it:
+# a new total and a new modification stamp.
+[?def change scope=public impure [effects [read] [write]] [returns element] ($url::string $id::string $total::string $at::string)
+  [?let [= $db [$sql-open $url]]
+        [= $u [$sql-exec $db 'UPDATE orders SET total = ?, updated_at = ? WHERE id = ?' $total $at $id]]
+        [= $c [$sql-close $db]]
+    [changed id=$id total=$total updated-at=$at]]]
+
+# insert, remove — one order added and one removed at the source, the way a
+# vendor's system does it (the change-log fixtures, sync.md §3.4).
+[?def insert scope=public impure [effects [read] [write]] [returns element] ($url::string $id::string $customer::string $total::string $at::string)
+  [?let [= $db [$sql-open $url]]
+        [= $i [$sql-exec $db 'INSERT INTO orders VALUES (?, ?, ?, ?)' $id $customer $total $at]]
+        [= $c [$sql-close $db]]
+    [inserted id=$id]]]
+
+[?def remove scope=public impure [effects [read] [write]] [returns element] ($url::string $id::string)
+  [?let [= $db [$sql-open $url]]
+        [= $d [$sql-exec $db 'DELETE FROM orders WHERE id = ?' $id]]
+        [= $c [$sql-close $db]]
+    [removed id=$id]]]
+
+[?def feature scope=public impure [effects [read]] [returns element] ($root::string)
+  [$first [?for [in $x [$cx:parse [$io:read-file [$path:join $root "orders-db.feature.cxd"]]]//feature] [yield $x]]]]
+
+# log-feature — the same package captured from its CHANGE LOG instead of by a
+# poll (sync.md §3.4; cx-platform-connector#27): the gateway's [capture] is
+# `mode=log kind=ordinal key='/id' log=orders_log deletes=observable` and its
+# rung `complete-ordered`, the one rung only a log reaches; every verb, every
+# statement and the walk are the package's own. The change table and its
+# triggers are not declared here — `sync:open` installs them from this row.
+[?def log-feature scope=public impure [effects [read]] [returns element] ($root::string)
+  [?let [= $f [$feature $root]]
+    [?element "feature" [?splice [$attrs $f]]
+      [?splice [?for [in $c $f/*]
+        [yield [?if [not [= [$name $c] "source"]] [then $c]
+                 [else [?element "source" [?splice [$attrs $c]]
+                         [?splice [?for [in $g $c/gateway]
+                           [yield [?element "gateway"
+                                    [?splice [?for [in $a [$attrs $g]] [where [not [= [$string [$attr $a "name"]] "rung"]]] [yield $a]]]
+                                    [?attr "rung" "complete-ordered"]
+                                    [?splice [?for [in $x $g/*] [where [not [= [$name $x] "capture"]]] [yield $x]]]
+                                    [capture mode=log kind=ordinal key='/id' log=orders_log deletes=observable]]]]]]]]]]]]]]
+
+[?def deployment scope=public pure [returns element] ($sealed::string $key::string)
+  [deployment name=orders-db-sandbox
+    [runtime
+      [secrets [provider name=orders kind=sealed path=$sealed key-from=$key]]
+      [authz tenant=orders-db-sandbox
+        [delegation d-orders [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/connector']]
+          [capabilities [secrets:resolve]] [over 'handle:orders/sandbox'] [assurance :t1] [signature s]]]
+      [connectors
+        [connector feature=orders-db
+          [gateway name=order-store schema=main]
+          [tenant name=tenant-books [credential gateway=order-store handle='handle:orders/sandbox/store']]]]]]]
+
+# host — the whole context for one process: `$root` is the package directory,
+# `$dir` a directory this process may write (the key, the sealed store), `$url`
+# the sqlite URL the handle seals, `$store-url` the one store the journal is
+# attached to. `$grants` is a `[grants [delegation …]…]` of extra rows (a reseed grant).
+[?def host scope=public impure [effects [read] [write] [random] [subprocess] [env] [clock]] [returns element]
+     ($root::string $dir::string $url::string $store-url::string $grants)
+  [$host-of [$feature $root] $dir $url $store-url $grants "orders-db/orders" ":snapshot-diff"]]
+
+# host-of — `host` over a feature the caller hands in (`log-feature`'s, say),
+# its deltas landing on `$stream`, declared at the gateway's `$rung`.
+[?def host-of scope=public impure [effects [read] [write] [random] [subprocess] [env] [clock]] [returns element]
+     ($f::element $dir::string $url::string $store-url::string $grants $stream::string $rung::string)
+  [?let [= $kf [$path:join $dir "master.key"]]
+        [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+        [= $km [$process:run ("chmod", "600", $kf)]]
+        [= $d0 [$deployment [$path:join $dir "orders.sealed"] [$concat "file:" $kf]]]
+        [= $gs [?to-sequence [?for [in $x $grants/delegation] [yield $x]]]]
+        [= $dep [?if [= [$count $gs] 0] [then $d0]
+                  [else [deployment name=orders-db-sandbox
+                          [runtime [?splice [?for [in $r $d0/runtime/*] [where [not [= [$name $r] "authz"]]] [yield $r]]]
+                            [authz tenant=orders-db-sandbox [?splice [?for [in $x $d0/runtime/authz/delegation] [yield $x]]] [?splice $gs]]]]]]]
+        [= $s [$store:open $store-url]]
+        [= $j [$journal:attach $s "tenant-books"
+                {declare: [adapter-stream stream=$stream rung=$rung writer="service:orders-db-sync"]}]]
+        [= $u [$audit:unbind]]
+        [= $b [$audit:bind $j {tenant: "tenant-books"}]]
+        [= $put [$secrets:put [$secrets:open $dep] 'handle:orders/sandbox/store' $url]]
+    [?element "host" [?attr "tenant" "tenant-books"] [features $f] $dep $j $s]]]
+
+# reseed-grant — the deployment's reseed grant (sync.md §5.4): the `sync:reseed`
+# capability over this package's one source, for the sync module, from the
+# operator principal. Written HERE, in a module that imports no
+# cx-platform/sync, because a bare `[sync:reseed]` head in a program that
+# imports that module under the alias `sync` evaluates as a CALL of its
+# `reseed` verb rather than building the data element (filed, CXF-8).
+[?def reseed-grant scope=public pure [returns element] ()
+  [grants
+    [delegation d-reseed [tenant orders-db-sandbox] [from [principal orders-operator]] [to [module 'cx-platform/sync']]
+      [capabilities [sync:reseed]] [over 'orders-db/order-store'] [assurance :t1] [signature s]]]]

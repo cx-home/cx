@@ -1,0 +1,1107 @@
+[test-suite name=geo ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/geo (spec/03-approved/stdlib/geo.md §6).
+
+   Each program imports the bundled module via [?lib 'cx-stdlib/geo']
+   (resolver MUST be quoted) then calls [$geo:fn args]. The LAST expression
+   is the rendered result. String scalars render quoted; bool bare; floats
+   with a decimal point. Error fixtures use [out-err] with the bare CXER code.
+
+   Element-returning constructors/operations have NO spec-defined canonical
+   element render, so cases extract a scalar field (e.g. $p/lat) or feed the
+   element into a predicate / format function whose output IS spec-defined,
+   rather than asserting an unspecified element serialization.
+
+   Computed-float results (distance, bearing, area, perimeter) are given only
+   APPROXIMATELY in the spec (§6 tolerances, e.g. "≈ 3944 km within 1%"); the
+   exact float a conforming impl prints is unspecified, so those happy-path
+   cases carry a TODO(spec-ambiguous) marker. Their error/edge behavior and
+   the exactly-specified normalize/predicate results are pinned firmly.
+#]]
+
+ # ── §3.1 Construction ──────────────────────────────────────────────────
+
+ [case id=geo-001-point-lat level=core
+  [tags geo point construction]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $p [$geo:point 37.7749 -122.4194]] $p/lat]
+#]]
+  [out-text [#
+3.77749e1
+#]]
+ ]
+
+ [case id=geo-002-point-lon level=core
+  [tags geo point construction]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $p [$geo:point 37.7749 -122.4194]] $p/lon]
+#]]
+  [out-text [#
+-1.224194e2
+#]]
+ ]
+
+ [case id=geo-003-point-invalid-lat level=core
+  [tags geo point construction CXER3601]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:point 95.0 0.0]
+#]]
+  [out-err [#
+cx-err:CXER3601
+#]]
+ ]
+
+ # §2.1: longitude is CYCLIC — point wraps an out-of-range longitude into
+ # [-180, 180] losslessly (200 → -160), never raising. (Out-of-range LATITUDE
+ # is the hard error — see geo-003.)
+ [case id=geo-004-point-wrap-lon level=core
+  [tags geo point construction wrap-longitude]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $p [$geo:point 0.0 200.0]] $p/lon]
+#]]
+  [out-text [#
+-1.6e2
+#]]
+ ]
+
+ [case id=geo-005-bbox-min-lat level=core
+  [tags geo bbox construction]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $bb [$geo:bbox ([$geo:point 37.7 -122.5], [$geo:point 37.85 -122.35])]] $bb/min-lat]
+#]]
+  [out-text [#
+3.77e1
+#]]
+ ]
+
+ [case id=geo-006-bbox-max-lon level=core
+  [tags geo bbox construction]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $bb [$geo:bbox ([$geo:point 37.7 -122.5], [$geo:point 37.85 -122.35])]] $bb/max-lon]
+#]]
+  [out-text [#
+-1.2235e2
+#]]
+ ]
+
+ [case id=geo-007-polygon-auto-closes level=core
+  [tags geo polygon construction auto-close]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:polygon-is-closed [$geo:polygon ([$geo:point 37.7 -122.5], [$geo:point 37.7 -122.4], [$geo:point 37.8 -122.4], [$geo:point 37.8 -122.5])]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=geo-008-polygon-with-holes-valid level=core
+  [tags geo polygon-with-holes construction holes]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:polygon-is-closed [$geo:polygon-with-holes ([$geo:point 0.0 0.0], [$geo:point 0.0 10.0], [$geo:point 10.0 10.0], [$geo:point 10.0 0.0], [$geo:point 0.0 0.0]) (([$geo:point 2.0 2.0], [$geo:point 2.0 4.0], [$geo:point 4.0 4.0], [$geo:point 4.0 2.0], [$geo:point 2.0 2.0]))]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ # ── §3.2 Distance and bearing ──────────────────────────────────────────
+
+ # distance NYC→LAX is specified as "≈ 3944 km within 1% tolerance" (§6); the
+ # exact float a conforming Haversine impl prints is unspecified, so match the
+ # canonical band center with a relative tolerance rather than exact tokens.
+ [case id=geo-009-distance-haversine-nyc-lax level=core tol=0.01
+  [tags geo distance haversine]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:distance [$geo:point 40.7128 -74.0060] [$geo:point 33.9416 -118.4085] "km"]
+#]]
+  [out-text [#
+3944.0
+#]]
+ ]
+
+ # geo-009a / geo-011a (#998): the ROUNDED forms, pinned EXACTLY (no tol).
+ #
+ # The two tol=0.01 rows above are band pins and correct as such — §6 specifies
+ # the NYC→LAX distance only as "≈ 3944 km within 1% tolerance", and declines to
+ # fix the float a conforming Haversine prints. But the fn-doc examples in
+ # stdlib/geo.cx were showing that band CENTRE as the function's output, and the
+ # doc-backing gate (scripts/gen_guide/stdlib_docs_check.cx) cannot tell a band
+ # centre from an evaluated result: it checks that the example's [expect] text
+ # appears VERBATIM somewhere in this file, never that the example runs. `3944.0`
+ # was present, so the gate stayed green while a reader who pasted the example
+ # got `3.954646903577672e3`.
+ #
+ # The examples now round explicitly, which makes the shown output both TRUE and
+ # STABLE — a rounded whole number of km does not depend on the unspecified
+ # low-order float bits — and these rows are what back them. Pinned exactly on
+ # purpose: rounding collapses the spec's 1% band to a single integer, so there
+ # is nothing left for a tolerance to absorb, and an exact pin is what makes the
+ # documented example an EXECUTED one rather than a re-stated band centre.
+ [case id=geo-009a-distance-haversine-nyc-lax-rounded level=core
+  [tags geo distance haversine rounding fn-doc-backing]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?lib 'cx-stdlib/math']
+[$math:round [$geo:distance [$geo:point 40.7128 -74.0060] [$geo:point 33.9416 -118.4085] "km"]]
+#]]
+  [out-text [#
+3955
+#]]
+ ]
+
+ [case id=geo-010-distance-invalid-unit level=core
+  [tags geo distance unit CXER3601]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:distance [$geo:point 0.0 0.0] [$geo:point 0.0 1.0] "furlongs"]
+#]]
+  [out-err [#
+cx-err:CXER3601
+#]]
+ ]
+
+ # Vincenty result is bounded as "within ~0.3-0.5% of Haversine" (§6); exact
+ # float unspecified, so center on the canonical Haversine band (~3944) and
+ # admit the Vincenty deviation via a relative tolerance.
+ [case id=geo-011-distance-vincenty-nyc-lax level=core tol=0.01
+  [tags geo distance-vincenty ellipsoid]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:distance-vincenty [$geo:point 40.7128 -74.0060] [$geo:point 33.9416 -118.4085] "km"]
+#]]
+  [out-text [#
+3960.0
+#]]
+ ]
+
+ # The Vincenty half of the #998 pair — same argument as geo-009a above.
+ [case id=geo-011a-distance-vincenty-nyc-lax-rounded level=core
+  [tags geo distance-vincenty ellipsoid rounding fn-doc-backing]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?lib 'cx-stdlib/math']
+[$math:round [$geo:distance-vincenty [$geo:point 40.7128 -74.0060] [$geo:point 33.9416 -118.4085] "km"]]
+#]]
+  [out-text [#
+3963
+#]]
+ ]
+
+ [case id=geo-012-vincenty-antipodal-convergence level=core
+  [tags geo distance-vincenty antipodal CXER3600]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:distance-vincenty [$geo:point 0.0 0.0] [$geo:point 0.5 179.7] "km"]
+#]]
+  [out-err [#
+cx-err:CXER3600
+#]]
+ ]
+
+ [case id=geo-013-bearing-due-east level=core
+  [tags geo bearing]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:bearing [$geo:point 0.0 0.0] [$geo:point 0.0 1.0]]
+#]]
+  [out-text [#
+9.0e1
+#]]
+ ]
+
+ [case id=geo-014-destination-due-north-lon level=core
+  [tags geo destination]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $d [$geo:destination [$geo:point 0.0 0.0] 0.0 100.0 "km"]] $d/lon]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ # ── §3.3 Bounding-box operations ───────────────────────────────────────
+
+ [case id=geo-015-bbox-of-min-lat level=core
+  [tags geo bbox-of min-bbox]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $bb [$geo:bbox-of ([$geo:point 37.7 -122.5], [$geo:point 37.85 -122.35], [$geo:point 37.8 -122.4])]] $bb/min-lat]
+#]]
+  [out-text [#
+3.77e1
+#]]
+ ]
+
+ [case id=geo-016-bbox-of-max-lon level=core
+  [tags geo bbox-of min-bbox]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $bb [$geo:bbox-of ([$geo:point 37.7 -122.5], [$geo:point 37.85 -122.35], [$geo:point 37.8 -122.4])]] $bb/max-lon]
+#]]
+  [out-text [#
+-1.2235e2
+#]]
+ ]
+
+ [case id=geo-017-bbox-of-polygon-min-lon level=core
+  [tags geo bbox-of-polygon]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $bb [$geo:bbox-of-polygon [$geo:polygon ([$geo:point 37.7 -122.5], [$geo:point 37.7 -122.4], [$geo:point 37.8 -122.4], [$geo:point 37.8 -122.5])]]] $bb/min-lon]
+#]]
+  [out-text [#
+-1.225e2
+#]]
+ ]
+
+ [case id=geo-018-within-bbox-inside level=core
+  [tags geo within-bbox inside]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:within-bbox [$geo:point 37.75 -122.45] [$geo:bbox ([$geo:point 37.7 -122.5], [$geo:point 37.85 -122.35])]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=geo-019-within-bbox-outside level=core
+  [tags geo within-bbox outside]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:within-bbox [$geo:point 0.0 0.0] [$geo:bbox ([$geo:point 37.7 -122.5], [$geo:point 37.85 -122.35])]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ # §4: antimeridian bbox has min-lon > max-lon; a point at lon=179 is inside
+ # the wrap-around band [+170 .. -170].
+ [case id=geo-020-within-bbox-antimeridian level=core
+  [tags geo within-bbox antimeridian edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:within-bbox [$geo:point 0.0 179.0] [$geo:bbox ([$geo:point -10.0 170.0], [$geo:point 10.0 -170.0])]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=geo-021-bbox-intersects-overlap level=core
+  [tags geo bbox-intersects overlap]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:bbox-intersects [$geo:bbox ([$geo:point 0.0 0.0], [$geo:point 10.0 10.0])] [$geo:bbox ([$geo:point 5.0 5.0], [$geo:point 15.0 15.0])]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=geo-022-bbox-intersects-disjoint level=core
+  [tags geo bbox-intersects disjoint]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:bbox-intersects [$geo:bbox ([$geo:point 0.0 0.0], [$geo:point 10.0 10.0])] [$geo:bbox ([$geo:point 20.0 20.0], [$geo:point 30.0 30.0])]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=geo-023-bbox-area-degenerate-zero level=core
+  [tags geo bbox-area degenerate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:bbox-area [$geo:bbox ([$geo:point 5.0 5.0], [$geo:point 5.0 5.0])] "km2"]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ [case id=geo-024-bbox-area-invalid-unit level=core
+  [tags geo bbox-area unit CXER3601]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:bbox-area [$geo:bbox ([$geo:point 0.0 0.0], [$geo:point 1.0 1.0])] "leagues2"]
+#]]
+  [out-err [#
+cx-err:CXER3601
+#]]
+ ]
+
+ [case id=geo-025-bbox-expand-zero-noop level=core
+  [tags geo bbox-expand identity]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $bb [$geo:bbox-expand [$geo:bbox ([$geo:point 37.7 -122.5], [$geo:point 37.85 -122.35])] 0.0]] $bb/min-lat]
+#]]
+  [out-text [#
+3.77e1
+#]]
+ ]
+
+ [case id=geo-026-bbox-center-lat level=core
+  [tags geo bbox-center]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $c [$geo:bbox-center [$geo:bbox ([$geo:point 0.0 0.0], [$geo:point 10.0 20.0])]]] $c/lat]
+#]]
+  [out-text [#
+5.0e0
+#]]
+ ]
+
+ [case id=geo-027-bbox-center-lon level=core
+  [tags geo bbox-center]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $c [$geo:bbox-center [$geo:bbox ([$geo:point 0.0 0.0], [$geo:point 10.0 20.0])]]] $c/lon]
+#]]
+  [out-text [#
+1.0e1
+#]]
+ ]
+
+ # ── §3.4 Polygon operations ────────────────────────────────────────────
+
+ # Degenerate ring with zero enclosed area (fully collinear points) is INVALID
+ # per spec/03-approved/stdlib/geo.md §3.4 — polygon-is-valid returns false and
+ # polygon-area raises CXER3602 (consistent with OGC SFA rejecting degenerate
+ # geometry); it does NOT return 0.0.
+ [case id=geo-028-polygon-area-degenerate-zero level=core
+  [tags geo polygon-area degenerate CXER3602]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:polygon-area [$geo:polygon ([$geo:point 0.0 0.0], [$geo:point 0.0 1.0], [$geo:point 0.0 2.0], [$geo:point 0.0 0.0])] "km2"]
+#]]
+  [out-err [#
+cx-err:CXER3602
+#]]
+ ]
+
+ [case id=geo-029-polygon-area-invalid level=core
+  [tags geo polygon-area invalid CXER3602]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:polygon-area [$geo:polygon-with-holes ([$geo:point 0.0 0.0], [$geo:point 0.0 10.0], [$geo:point 10.0 0.0], [$geo:point 10.0 10.0], [$geo:point 0.0 0.0]) ()] "km2"]
+#]]
+  [out-err [#
+cx-err:CXER3602
+#]]
+ ]
+
+ [case id=geo-030-polygon-perimeter-degenerate level=core
+  [tags geo polygon-perimeter degenerate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:polygon-perimeter [$geo:polygon ([$geo:point 5.0 5.0], [$geo:point 5.0 5.0], [$geo:point 5.0 5.0], [$geo:point 5.0 5.0])] "km"]
+#]]
+  [out-text [#
+0.0e0
+#]]
+ ]
+
+ [case id=geo-031-polygon-centroid-lat level=core
+  [tags geo polygon-centroid]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $c [$geo:polygon-centroid [$geo:polygon ([$geo:point 0.0 0.0], [$geo:point 0.0 10.0], [$geo:point 10.0 10.0], [$geo:point 10.0 0.0], [$geo:point 0.0 0.0])]]] $c/lat]
+#]]
+  [out-text [#
+5.0e0
+#]]
+ ]
+
+ [case id=geo-032-point-in-polygon-interior level=core
+  [tags geo point-in-polygon interior]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:point-in-polygon [$geo:point 5.0 5.0] [$geo:polygon ([$geo:point 0.0 0.0], [$geo:point 0.0 10.0], [$geo:point 10.0 10.0], [$geo:point 10.0 0.0], [$geo:point 0.0 0.0])]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=geo-033-point-in-polygon-exterior level=core
+  [tags geo point-in-polygon exterior]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:point-in-polygon [$geo:point 50.0 50.0] [$geo:polygon ([$geo:point 0.0 0.0], [$geo:point 0.0 10.0], [$geo:point 10.0 10.0], [$geo:point 10.0 0.0], [$geo:point 0.0 0.0])]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ # §6: "with a hole, point in hole returns false."
+ [case id=geo-034-point-in-polygon-hole level=core
+  [tags geo point-in-polygon hole]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:point-in-polygon [$geo:point 3.0 3.0] [$geo:polygon-with-holes ([$geo:point 0.0 0.0], [$geo:point 0.0 10.0], [$geo:point 10.0 10.0], [$geo:point 10.0 0.0], [$geo:point 0.0 0.0]) (([$geo:point 2.0 2.0], [$geo:point 4.0 2.0], [$geo:point 4.0 4.0], [$geo:point 2.0 4.0], [$geo:point 2.0 2.0]))]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ # §6: "simple correctly-wound polygon with interior hole -> valid."
+ [case id=geo-035-polygon-is-valid-simple level=core
+  [tags geo polygon-is-valid ogc]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:polygon-is-valid [$geo:polygon ([$geo:point 0.0 0.0], [$geo:point 0.0 10.0], [$geo:point 10.0 10.0], [$geo:point 10.0 0.0], [$geo:point 0.0 0.0])]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ # §6: "bowtie -> invalid" (self-intersecting ring).
+ [case id=geo-036-polygon-is-valid-bowtie level=core
+  [tags geo polygon-is-valid bowtie self-intersection]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:polygon-is-valid [$geo:polygon-with-holes ([$geo:point 0.0 0.0], [$geo:point 0.0 10.0], [$geo:point 10.0 0.0], [$geo:point 10.0 10.0], [$geo:point 0.0 0.0]) ()]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ # §6: "reversed winding -> invalid" (outer must be counterclockwise).
+ [case id=geo-037-polygon-is-valid-reversed-winding level=core
+  [tags geo polygon-is-valid winding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:polygon-is-valid [$geo:polygon-with-holes ([$geo:point 0.0 0.0], [$geo:point 10.0 0.0], [$geo:point 10.0 10.0], [$geo:point 0.0 10.0], [$geo:point 0.0 0.0]) ()]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=geo-038-polygon-is-closed-true level=core
+  [tags geo polygon-is-closed]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:polygon-is-closed [$geo:polygon-with-holes ([$geo:point 0.0 0.0], [$geo:point 0.0 10.0], [$geo:point 10.0 10.0], [$geo:point 0.0 0.0]) ()]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ # §2.3 / §6: open ring (first != last) is not closed.
+ [case id=geo-039-polygon-is-closed-false level=core
+  [tags geo polygon-is-closed open edge]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:polygon-is-closed [$geo:polygon-with-holes ([$geo:point 0.0 0.0], [$geo:point 0.0 10.0], [$geo:point 10.0 10.0], [$geo:point 10.0 0.0]) ()]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ # ── §3.5 Normalization ─────────────────────────────────────────────────
+
+ # §3.5: normalize-lat(95.0) -> 90.0 (clamp; latitudes do not wrap).
+ [case id=geo-040-normalize-lat-clamp level=core
+  [tags geo normalize-lat clamp]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:normalize-lat 95.0]
+#]]
+  [out-text [#
+9.0e1
+#]]
+ ]
+
+ [case id=geo-041-normalize-lat-clamp-low level=core
+  [tags geo normalize-lat clamp]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:normalize-lat -100.0]
+#]]
+  [out-text [#
+-9.0e1
+#]]
+ ]
+
+ # §3.5 / §6: normalize-lon(190.0) -> -170.0 (wrap to [-180, 180]).
+ [case id=geo-042-normalize-lon-wrap level=core
+  [tags geo normalize-lon wrap]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:normalize-lon 190.0]
+#]]
+  [out-text [#
+-1.7e2
+#]]
+ ]
+
+ [case id=geo-043-normalize-point-lat level=core
+  [tags geo normalize-point]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $p [$geo:normalize-point [$geo:point 45.0 190.0]]] $p/lon]
+#]]
+  [out-text [#
+-1.7e2
+#]]
+ ]
+
+ [case id=geo-044-normalize-bbox-min-lon level=core
+  [tags geo normalize-bbox]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $bb [$geo:normalize-bbox [$geo:bbox ([$geo:point 0.0 170.0], [$geo:point 10.0 190.0])]]] $bb/max-lon]
+#]]
+  [out-text [#
+-1.7e2
+#]]
+ ]
+
+ [case id=geo-045-is-valid-lat-true level=core
+  [tags geo is-valid-lat predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:is-valid-lat 45.0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=geo-046-is-valid-lat-false level=core
+  [tags geo is-valid-lat predicate boundary]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:is-valid-lat 95.0]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=geo-047-is-valid-lon-true level=core
+  [tags geo is-valid-lon predicate boundary]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:is-valid-lon 180.0]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=geo-048-is-valid-lon-false level=core
+  [tags geo is-valid-lon predicate]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:is-valid-lon 181.0]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ # ── §3.6 WKT format ────────────────────────────────────────────────────
+
+ # §3.6: WKT uses (lon lat) order; parse maps to named lat=/lon=.
+ [case id=geo-049-parse-wkt-point-lat level=core
+  [tags geo parse-wkt point]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $p [$geo:parse-wkt "POINT(-122.4194 37.7749)"]] $p/lat]
+#]]
+  [out-text [#
+3.77749e1
+#]]
+ ]
+
+ [case id=geo-050-parse-wkt-point-lon level=core
+  [tags geo parse-wkt point lon-lat-order]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $p [$geo:parse-wkt "POINT(-122.4194 37.7749)"]] $p/lon]
+#]]
+  [out-text [#
+-1.224194e2
+#]]
+ ]
+
+ [case id=geo-051-parse-wkt-malformed level=core
+  [tags geo parse-wkt malformed CXER3603]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:parse-wkt "POINT(not a coordinate"]
+#]]
+  [out-err [#
+cx-err:CXER3603
+#]]
+ ]
+
+ # §3.6 example: canonical POINT WKT form.
+ [case id=geo-052-format-wkt-point level=core
+  [tags geo format-wkt point canonical]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:format-wkt [$geo:point 37.7749 -122.4194]]
+#]]
+  [out-text [#
+'POINT(-122.4194 37.7749)'
+#]]
+ ]
+
+ # §6: WKT round-trip parse -> format produces canonical form.
+ [case id=geo-053-wkt-roundtrip-polygon level=core
+  [tags geo parse-wkt format-wkt roundtrip polygon]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:format-wkt [$geo:parse-wkt "POLYGON((-122.5 37.7, -122.4 37.7, -122.4 37.8, -122.5 37.8, -122.5 37.7))"]]
+#]]
+  [out-text [#
+'POLYGON((-122.5 37.7, -122.4 37.7, -122.4 37.8, -122.5 37.8, -122.5 37.7))'
+#]]
+ ]
+
+ # ── §3.7 GeoJSON format ────────────────────────────────────────────────
+
+ # §3.7: GeoJSON uses [lon, lat]; parse maps to named lat=/lon=.
+ [case id=geo-054-parse-geojson-point-lat level=core
+  [tags geo parse-geojson point]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $p [$geo:parse-geojson "{\"type\":\"Point\",\"coordinates\":[-122.4194,37.7749]}"]] $p/lat]
+#]]
+  [out-text [#
+3.77749e1
+#]]
+ ]
+
+ [case id=geo-055-parse-geojson-point-lon level=core
+  [tags geo parse-geojson point lon-lat-order]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $p [$geo:parse-geojson "{\"type\":\"Point\",\"coordinates\":[-122.4194,37.7749]}"]] $p/lon]
+#]]
+  [out-text [#
+-1.224194e2
+#]]
+ ]
+
+ [case id=geo-056-parse-geojson-malformed level=core
+  [tags geo parse-geojson malformed CXER3604]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:parse-geojson "{not valid json"]
+#]]
+  [out-err [#
+cx-err:CXER3604
+#]]
+ ]
+
+ # §3.7 / §5: geometry type not in the surface -> CXER3605.
+ [case id=geo-057-parse-geojson-unsupported-type level=core
+  [tags geo parse-geojson unsupported CXER3605]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:parse-geojson "{\"type\":\"Circle\",\"coordinates\":[0,0],\"radius\":5}"]
+#]]
+  [out-err [#
+cx-err:CXER3605
+#]]
+ ]
+
+ # §3.7: format-geojson inverts losslessly. We extract the geometry type to
+ # avoid asserting whitespace-sensitive full JSON, while still grounding the
+ # round-trip through the JSON map projection.
+ [case id=geo-058-geojson-roundtrip-point-lat level=core
+  [tags geo parse-geojson format-geojson roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $p [$geo:parse-geojson [$geo:format-geojson [$geo:point 37.7749 -122.4194]]]] $p/lat]
+#]]
+  [out-text [#
+3.77749e1
+#]]
+ ]
+ [case id=geo-059-normalize-lon-large-magnitude-no-hang level=core gate=enforced
+  [tags geo normalize-lon wrap large regression perf]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:normalize-lon 10000000000000.0]
+#]]
+  [out-text [#
+-8.0e1
+#]]
+ ]
+
+ [case id=geo-060-normalize-lon-540 level=core gate=enforced
+  [tags geo normalize-lon wrap regression]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:normalize-lon 540.0]
+#]]
+  [out-text [#
+1.8e2
+#]]
+ ]
+
+ [case id=geo-061-attribute-form-construction level=core gate=enforced
+  [tags geo attribute-form construction cx-core-code-239]
+  [; geo.md §2: §3.1 construction: bbox, polygon and polygon-with-holes over attribute-form points answer as over the constructor-built child form. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $a [point lat=37.7 lon=-122.5]] [= $b [point lat=37.85 lon=-122.35]] [= $c [point lat=37.8 lon=-122.4]] [= $ca [$geo:point 37.7 -122.5]] [= $cb [$geo:point 37.85 -122.35]] [= $cc [$geo:point 37.8 -122.4]] [probe [$cx:equal [$geo:bbox ($a, $b)] [$geo:bbox ($ca, $cb)]] [$cx:equal [$geo:polygon ($a, $b, $c)] [$geo:polygon ($ca, $cb, $cc)]] [$cx:equal [$geo:polygon-with-holes ($a, $b, $c, $a) ()] [$geo:polygon-with-holes ($ca, $cb, $cc, $ca) ()]] [$geo:bbox ($a, $b)]]]
+#]]
+  [out-text [#
+[probe true true true [bbox [min-lat 3.77e1] [max-lat 3.785e1] [min-lon -1.225e2] [max-lon -1.2235e2]]]
+#]]
+ ]
+
+ [case id=geo-062-attribute-form-distance-bearing level=core gate=enforced
+  [tags geo attribute-form distance-bearing cx-core-code-239]
+  [; geo.md §2: §3.2 distance and bearing over attribute-form points answer as over the constructor-built child form. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $a [point lat=40.7128 lon=-74.006]] [= $b [point lat=34.0522 lon=-118.2437]] [= $ca [$geo:point 40.7128 -74.006]] [= $cb [$geo:point 34.0522 -118.2437]] [probe [= [$geo:distance $a $b "km"] [$geo:distance $ca $cb "km"]] [= [$geo:distance-vincenty $a $b "km"] [$geo:distance-vincenty $ca $cb "km"]] [= [$geo:bearing $a $b] [$geo:bearing $ca $cb]] [$cx:equal [$geo:destination $a 90.0 100.0 "km"] [$geo:destination $ca 90.0 100.0 "km"]] [$geo:distance $a $b "km"]]]
+#]]
+  [out-text [#
+[probe true true true true 3.935751690893985e3]
+#]]
+ ]
+
+ [case id=geo-063-attribute-form-bbox-operations level=core gate=enforced
+  [tags geo attribute-form bbox-operations cx-core-code-239]
+  [; geo.md §2: §3.3 bounding-box operations over an attribute-form point and bbox answer as over the constructor-built child form. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $p [point lat=35.0 lon=-120.0]] [= $bb [bbox min-lat=30.0 max-lat=39.0 min-lon=-125.0 max-lon=-110.0]] [= $cp [$geo:point 35.0 -120.0]] [= $cbb [$geo:bbox ([$geo:point 30.0 -125.0], [$geo:point 39.0 -110.0])]] [probe [$cx:equal [$geo:bbox-of ($p, [point lat=36.0 lon=-100.0])] [$geo:bbox-of ($cp, [$geo:point 36.0 -100.0])]] [= [$geo:within-bbox $p $bb] [$geo:within-bbox $cp $cbb]] [= [$geo:bbox-intersects $bb $cbb] true] [= [$geo:bbox-area $bb "km2"] [$geo:bbox-area $cbb "km2"]] [$cx:equal [$geo:bbox-expand $bb 1000.0] [$geo:bbox-expand $cbb 1000.0]] [$cx:equal [$geo:bbox-center $bb] [$geo:bbox-center $cbb]] [$geo:within-bbox $p $bb]]]
+#]]
+  [out-text [#
+[probe true true true true true true true]
+#]]
+ ]
+
+ [case id=geo-064-attribute-form-polygon-operations level=core gate=enforced
+  [tags geo attribute-form polygon-operations cx-core-code-239]
+  [; geo.md §2: §3.4 polygon operations over a polygon whose ring holds attribute-form points answer as over the constructor-built child form. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $poly [polygon [ring [point lat=30.0 lon=-125.0] [point lat=30.0 lon=-110.0] [point lat=39.0 lon=-110.0] [point lat=39.0 lon=-125.0] [point lat=30.0 lon=-125.0]]]] [= $cpoly [$geo:polygon ([$geo:point 30.0 -125.0], [$geo:point 30.0 -110.0], [$geo:point 39.0 -110.0], [$geo:point 39.0 -125.0])]] [probe [= [$geo:polygon-area $poly "km2"] [$geo:polygon-area $cpoly "km2"]] [= [$geo:polygon-perimeter $poly "km"] [$geo:polygon-perimeter $cpoly "km"]] [$cx:equal [$geo:polygon-centroid $poly] [$geo:polygon-centroid $cpoly]] [= [$geo:point-in-polygon [point lat=35.0 lon=-120.0] $poly] [$geo:point-in-polygon [$geo:point 35.0 -120.0] $cpoly]] [= [$geo:polygon-is-valid $poly] [$geo:polygon-is-valid $cpoly]] [= [$geo:polygon-is-closed $poly] [$geo:polygon-is-closed $cpoly]] [$cx:equal [$geo:bbox-of-polygon $poly] [$geo:bbox-of-polygon $cpoly]] [$geo:point-in-polygon [point lat=35.0 lon=-120.0] $poly]]]
+#]]
+  [out-text [#
+[probe true true true true true true true true]
+#]]
+ ]
+
+ [case id=geo-065-attribute-form-normalization level=core gate=enforced
+  [tags geo attribute-form normalization cx-core-code-239]
+  [; geo.md §2: §3.5 normalize-point and normalize-bbox over the attribute form: the longitude wraps, as geo.md §3.5 says answer as over the constructor-built child form. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[probe [$geo:normalize-point [point lat=45.0 lon=190.0]] [$geo:normalize-bbox [bbox min-lat=0.0 max-lat=10.0 min-lon=170.0 max-lon=190.0]]]
+#]]
+  [out-text [#
+[probe [point [lat 4.5e1] [lon -1.7e2]] [bbox [min-lat 0.0e0] [max-lat 1.0e1] [min-lon 1.7e2] [max-lon -1.7e2]]]
+#]]
+ ]
+
+ [case id=geo-066-attribute-form-wkt-geojson level=core gate=enforced
+  [tags geo attribute-form wkt-geojson cx-core-code-239]
+  [; geo.md §2: §3.6 and §3.7 format-wkt and format-geojson over an attribute-form point answer as over the constructor-built child form. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[probe [$geo:format-wkt [point lat=37.7749 lon=-122.4194]] [= [$geo:format-geojson [point lat=37.7749 lon=-122.4194]] [$geo:format-geojson [$geo:point 37.7749 -122.4194]]]]
+#]]
+  [out-text [#
+[probe 'POINT(-122.4194 37.7749)' true]
+#]]
+ ]
+
+ [case id=geo-067-geometry-operand-kind-refused level=core gate=enforced
+  [tags geo operand-kind negative CXER0100 cx-core-code-239]
+  [; geo.md §2: an operand that is neither spelling of a point is refused with the operand-kind error, never the missing-callable CXER0136. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[$geo:distance [place lat=1.0 lon=2.0] [$geo:point 0.0 0.0] "km"]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ [case id=geo-068-bbox-latitude-order-free level=core gate=enforced
+  [tags geo bbox corners latitude cx-core-code-240]
+  [; geo.md §3.1: latitude does not wrap, so the two corners' latitude order carries no meaning — north-west/south-east and south-west/north-east build the same box. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $bb [$geo:bbox ([$geo:point 37.85 -122.5], [$geo:point 37.7 -122.35])]]
+  [probe [$cx:equal $bb [$geo:bbox ([$geo:point 37.7 -122.5], [$geo:point 37.85 -122.35])]] $bb]]
+#]]
+  [out-text [#
+[probe true [bbox [min-lat 3.77e1] [max-lat 3.785e1] [min-lon -1.225e2] [max-lon -1.2235e2]]]
+#]]
+ ]
+
+ [case id=geo-069-bbox-north-east-first level=core gate=enforced
+  [tags geo bbox corners antimeridian cx-core-code-240]
+  [; geo.md §3.1: points given north-east first never build a box with min-lat above max-lat; the west corner east of the east corner is the box crossing the antimeridian (§2.2), so a point between them in longitude is outside it and one at lon=179 is inside. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $bb [$geo:bbox ([$geo:point 37.85 -122.35], [$geo:point 37.7 -122.5])]]
+  [probe [<= $bb/min-lat $bb/max-lat] [$geo:within-bbox [$geo:point 37.75 -122.45] $bb] [$geo:within-bbox [$geo:point 37.75 179.0] $bb] $bb]]
+#]]
+  [out-text [#
+[probe true false true [bbox [min-lat 3.77e1] [max-lat 3.785e1] [min-lon -1.2235e2] [max-lon -1.225e2]]]
+#]]
+ ]
+
+ [case id=geo-070-bbox-three-points-minimum level=core gate=enforced
+  [tags geo bbox bbox-of minimum cx-core-code-240]
+  [; geo.md §3.1: three or more points give the minimum bounding box, equal to bbox-of — the third point is not dropped. ]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/geo']
+[?let [= $ps ([$geo:point 37.7 -122.5], [$geo:point 37.85 -122.35], [$geo:point 38.5 -121.0])]
+  [probe [$cx:equal [$geo:bbox $ps] [$geo:bbox-of $ps]] [$geo:bbox $ps]]]
+#]]
+  [out-text [#
+[probe true [bbox [min-lat 3.77e1] [max-lat 3.85e1] [min-lon -1.225e2] [max-lon -1.21e2]]]
+#]]
+ ]
+
+]

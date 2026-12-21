@@ -1,0 +1,51 @@
+# flows/sim/release/probe-gate-record.cx — case F-gate-record of cases.cxd (https://github.com/cx-home/cx-private/issues/2152).
+# Under --from-bump ci/release-tag runs no gate ('the gate and the bump already happened in cx-private') and nothing checked
+# that a green run read the commit it tags; without --from-bump tag_release.cx runs make test + verify-doc-links +
+# perf-ratchet itself. GREEN: scripts/gate_record.cx writes a whole run's step results ('<step> <rc>' lines) as a git note on
+# the sha it read (refs/notes/cx-gate), and the preflight's from-bump check (ci-acts rel-gate-record-defects) reads it
+# against the tagged tree's own TEST_TARGETS: (none) no record -> refused, named; (red) a step at rc 2 -> refused, the step
+# named; (miss) a TEST_TARGETS step absent -> refused, the step named; (ratchet) no perf-ratchet line -> refused;
+# (green) every TEST_TARGETS step + verify-doc-links + perf-ratchet at rc 0 -> no defect; (other) a green record on
+# ANOTHER commit does not count for HEAD.
+# RED on faa27f127d: no scripts/gate_record.cx, no rel-gate-record-defects. Scratch dirs under /tmp, left for the OS.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def j scope=private pure [returns string] ($ps) [$strings:join $ps '']]
+[?const DRIVE "[?lib './flows/ci-acts.cx' as=ci]\n[?lib 'cx-stdlib/strings' as=strings]\n[$strings:join [$ci:rel-gate-record-defects 'HEAD'] ' | ']\n"]
+[?def genv scope=private impure () {GIT_CONFIG_GLOBAL: '/dev/null', GIT_CONFIG_NOSYSTEM: '1', GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t',
+                                     GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t', PATH: [$env:var-or-default 'PATH' ''], HOME: [$env:var-or-default 'HOME' '']}]
+[?def sh scope=private impure ($d $s) [$process:run ('bash', '-c', $s) cwd=$d env=[$genv] timeout-ms=60000]]
+[?def root scope=private impure [returns string] ()
+  [?let [= $d [$strings:trim [$string [$process:run ('mktemp', '-d', '/tmp/gaterec.XXXXXX') timeout-ms=10000]@stdout]]]
+        [= $_m [?for [in $x ('/flows', '/scripts')] [yield [$io:make-dirs [$j ($d, $x)]]]]]
+        [= $_a [$io:write-file [$j ($d, '/flows/ci-acts.cx')] [$io:read-file 'flows/ci-acts.cx']]]
+        [= $_s [$io:write-file [$j ($d, '/scripts/gate_record.cx')] [?else [$io:read-file 'scripts/gate_record.cx'] '']]]
+        [= $_c [$io:write-file [$j ($d, '/drive.cx')] DRIVE]]
+        [= $_k [$io:write-file [$j ($d, '/Makefile')] "TEST_TARGETS := alpha beta\nalpha beta:\n\t@true\n"]]
+        [= $_g [$sh $d 'git init -q . && git add -A && git commit -q -m one && git commit -q --allow-empty -m two']]
+    $d]]
+[?def record scope=private impure ($d $rev $lines)
+  [?let [= $f [$j ($d, '/steps-', [$strings:replace $rev '~' '_'], '.txt')]]
+        [= $_w [$io:write-file $f $lines]]
+        [= $sha [$strings:trim [$string [$sh $d [$j ('git rev-parse ', $rev)]]@stdout]]]
+    [$process:run ([$env:executable-path], '--allow-all', 'scripts/gate_record.cx', [$j ('--sha=', $sha)], [$j ('--steps=', $f)]) cwd=$d env=[$genv] timeout-ms=60000]]]
+[?def defects scope=private impure [returns string] ($d)
+  [?let [= $r [$process:run ([$env:executable-path], '--allow-all', 'drive.cx') cwd=$d env=[$genv] timeout-ms=120000]]
+        [= $o [$j ([$string $r@stdout], [$string $r@stderr])]]
+    [?if [$strings:contains $o 'cx-err:'] [then 'error']
+      [else [$strings:trim [$strings:replace [$strings:replace $o "'" ''] "\n" ' ']]]]]]
+[?def tag-of scope=private pure [returns string] ($o)
+  [?if [= $o 'error'] [then 'error']
+    [else [?if [= $o ''] [then 'none-found']
+      [else [$strings:join [?to-sequence [?for [in $w ('no gate record', 'beta rc=2', 'beta absent', 'perf-ratchet absent')] [where [$strings:contains $o $w]] [yield [$strings:replace $w ' ' '-']]]] ',']]]]]]
+[?let [= $d1 [$root]] [= $n1 [$tag-of [$defects $d1]]]
+      [= $d2 [$root]] [= $_2 [$record $d2 'HEAD' "alpha 0\nbeta 2\nverify-doc-links 0\nperf-ratchet 0\n"]] [= $n2 [$tag-of [$defects $d2]]]
+      [= $d3 [$root]] [= $_3 [$record $d3 'HEAD' "alpha 0\nverify-doc-links 0\nperf-ratchet 0\n"]] [= $n3 [$tag-of [$defects $d3]]]
+      [= $d4 [$root]] [= $_4 [$record $d4 'HEAD' "alpha 0\nbeta 0\nverify-doc-links 0\n"]] [= $n4 [$tag-of [$defects $d4]]]
+      [= $d5 [$root]] [= $w5 [$record $d5 'HEAD' "alpha 0\nbeta 0\nverify-doc-links 0\nperf-ratchet 0\n"]] [= $n5 [$tag-of [$defects $d5]]]
+      [= $d6 [$root]] [= $_6 [$record $d6 'HEAD~1' "alpha 0\nbeta 0\nverify-doc-links 0\nperf-ratchet 0\n"]] [= $n6 [$tag-of [$defects $d6]]]
+      [= $facts [$j ('[none ', $n1, '] [red ', $n2, '] [miss ', $n3, '] [ratchet ', $n4, '] [green ', $n5, ' writer=', [$string $w5@exit-code], '] [other ', $n6, ']')]]
+  [?let [= $_o [$io:write-line [$env:stdout] $facts]] $facts]]

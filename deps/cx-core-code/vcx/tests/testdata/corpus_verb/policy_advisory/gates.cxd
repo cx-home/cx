@@ -1,0 +1,6 @@
+[# The gate policy for policy_default_advisory.cxd beside it, and for nothing
+   else: a suite default of advisory (conformance/gates.cxd's third tier), so
+   a case with no gate= of its own and none on its element resolves advisory
+   through the POLICY. RULED: QUAL-1 (b), ADVIS-1. #]
+[gate-policy default=enforced
+  [suite name=stdlib default=advisory]]

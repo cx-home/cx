@@ -1,0 +1,196 @@
+# scripts/gen_guide/forms_check.cx — the two-forms step of `make verify-playground-examples`
+# (cx-private#2117).
+#
+# WHAT IT HOLDS. The guide page "Interpreted and native"
+# (docs-src/canonical/sections/16b-interpreted-native.cxd) says a program is one source in two
+# forms and prints the same answer in each. This step runs every example the page shows — each
+# `[fixture id=]` citation, and both halves of a `[pair]` — in both forms, and in the third way the
+# page names (the interpreted form as one file), as the page writes them:
+#
+#   interpreted   cx [GRANTS] [--data=input.cx] prog.cx
+#   one file      cx build [GRANTS] [--data=input.cx] prog.cx -o OUT, then OUT   (no --native)
+#   native        cx build --native [GRANTS] [--data=input.cx] prog.cx -o OUT, then OUT
+#
+# and requires, per example: the same exit code, the same stdout byte for byte, all three equal to the
+# case's recorded output (and its recorded exit code, when it names one), and a native build that
+# linked at least one native function — an example whose native form compiled nothing is the
+# interpreted form in a file and proves nothing about the second form.
+#
+# It refuses, by name: a page that is absent or cites no case; a cited id no suite carries; a case
+# that is not a runnable program (no [in-code], or a [cli-argv] of its own); a cx with no link kit
+# beside it (never skipped: an unchecked page is a failing page).
+#
+# Run (from the tree root; the make step passes the cx it built):
+#   cx --allow-all scripts/gen_guide/forms_check.cx [--page=PATH] [--suite-file=PATH]
+#                                                   [--expect-named=ID,ID,...]
+#   --page=PATH          the page to read (default: the guide page above)
+#   --suite-file=PATH    one suite file to read the cases from (default: the suites
+#                        docs-src/site/manifest.cxd declares — the guide's own list)
+#   --expect-named=IDS   the self-check: exit 0 only when the examples named as failing are
+#                        exactly IDS. scripts/gen_guide/forms_check_cases/ is the planted page and
+#                        suite: one example that is the same in both forms, one that differs, one
+#                        whose recorded output is wrong, one whose native build compiles nothing.
+# Prints one row per example and a last line `forms: N of N same, 0 differ`, or
+# `forms: FAIL <id>: <why>` rows and `forms: K of N same, M differ`. Exit 0 all the same (or the
+# self-check's set named exactly), 1 otherwise, 2 usage or a missing input.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/fp'      as=fp]
+[?lib 'cx-stdlib/map'     as=map]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?lib './scripts/gen_docs/primer_build.cx' as=pb]
+[?lib './scripts/gen_site/site_build.cx'   as=sb]
+
+[?const PAGE "docs-src/canonical/sections/16b-interpreted-native.cxd"]
+[?const SITE-MANIFEST "docs-src/site/manifest.cxd"]
+[?const LINKED-RX [$re:compile "--native: ([0-9]+) native function"]]
+
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+
+# opt: the value of --NAME=VALUE among the arguments, else $d.
+[?def opt scope=public ($argv $name $d)
+  [?let [= $p [$concat "--" $name "="]]
+        [= $hits [?for [in $a $argv] [where [$strings:starts-with [$string $a] $p]]
+                   [yield [$strings:slice [$string $a] [+ [$strings:length $p] 1] [$strings:length [$string $a]]]]]]
+    [?if [$empty $hits] [then $d] [else [$first $hits]]]]]
+
+# cited: the case ids a page shows, in page order, once each.
+[?def cited scope=public ($doc)
+  [$distinct [$pb:cat-seqs (([?for [in $f $doc//fixture] [yield [$string $f@id]]]),
+                            ([?for [in $p $doc//pair] [yield [$string $p@wrong]]]),
+                            ([?for [in $p $doc//pair] [yield [$string $p@right]]]))]]]
+
+[?def site-suites scope=public impure ()
+  [$fp:flat-map [$sb:child-named [$cx:parse [$io:read-file SITE-MANIFEST]] 'suites']
+                [?fn ($k) [$sb:raw-lines $k]]]]
+
+# run-of: one process, its exit code and both streams ('127' when it could not start).
+[?def run-of scope=public impure ($argv)
+  [?let [= $r [$process:run $argv timeout-ms=600000]]
+    [?match $r
+      [case [err$e] [ran rc='127' out='' err=[$string $e@message]]]
+      [else [ran rc=[$string $r@exit-code] out=[$string $r@stdout] err=[$string $r@stderr]]]]]]
+
+[?def edge scope=public ($s) [$strings:trim-end-chars [$string $s] "\n"]]
+[?def first-line scope=public ($s)
+  [?let [= $ls [?for [in $l [$strings:split-lines [$string $s]]] [where [not [= [$strings:trim $l] ""]]] [yield $l]]]
+    [?if [$empty $ls] [then ""] [else [$first $ls]]]]]
+
+[?def linked-count scope=public ($build-err)
+  [?let [= $ms [$re:find-all LINKED-RX [$string $build-err]]]
+    [?if [$empty $ms] [then 0] [else [cast [$string [$re:group [$first $ms] 1]] :int]]]]]
+
+# why-not: '' when the example holds, else the first reason it does not.
+# $i the interpreted run, $b / $n the native build and its run, $fb / $f the one-file build and its run.
+[?def why-not scope=public ($sec $i $b $n $fb $f)
+  [?let [= $e [$pb:expected-of $sec]]
+        [= $exp [$string $e@text]]
+        [= $rc-exp [?else [$map:get $sec "exit-code"] ""]]
+    [?match $sec
+      [when [not [= [$string $b@rc] "0"]]
+        [$concat "the native build failed (exit " [$string $b@rc] "): " [$first-line $b@err]]]
+      [when [< [$linked-count $b@err] 1]
+        "the native build linked no native function: the example has no def its training run compiles"]
+      [when [not [= [$string $i@rc] [$string $n@rc]]]
+        [$concat "the forms differ: exit " [$string $i@rc] " interpreted, " [$string $n@rc] " native"]]
+      [when [not [= [$string $i@out] [$string $n@out]]]
+        [$concat "the forms differ: interpreted prints " [$first-line $i@out] " | native prints " [$first-line $n@out]]]
+      [when [not [= [$string $fb@rc] "0"]]
+        [$concat "the one-file build (cx build, no --native) failed (exit " [$string $fb@rc] "): " [$first-line $fb@err]]]
+      [when [not [= [$string $i@rc] [$string $f@rc]]]
+        [$concat "the ways differ: exit " [$string $i@rc] " interpreted, " [$string $f@rc] " as one file"]]
+      [when [not [= [$string $i@out] [$string $f@out]]]
+        [$concat "the ways differ: interpreted prints " [$first-line $i@out] " | one file prints " [$first-line $f@out]]]
+      [when [not [= [$string $e@mode] "exact"]]
+        "the case records no byte-exact output"]
+      [when [not [= $exp [$edge $i@out]]]
+        [$concat "both forms print the same, and it is not the recorded output: " [$first-line $i@out]]]
+      [when [and [not [= $rc-exp ""]] [not [= $rc-exp [$string $i@rc]]]]
+        [$concat "both forms exit " [$string $i@rc] ", the case records " $rc-exp]]
+      [else ""]]]]
+
+# check-one: run one cited case in both forms and as one file; returns [row id= why=] ('' = the same).
+[?def check-one scope=public impure ($cxbin $tmp $index $id)
+  [?if [not [$map:contains $index $id]]
+    [then [row id=$id why="no declared suite carries this case"]]
+    [else [?let [= $sec [$map:get $index $id]]
+                [= $code [?else [$map:get $sec "in-code"] ""]]
+      [?if [or [= [$strings:trim $code] ""] [not [= [?else [$map:get $sec "cli-argv"] ""] ""]]]
+        [then [row id=$id why="not a runnable program: the page cites program cases only (an [in-code], no [cli-argv])"]]
+        [else [?let
+          [= $dir [$path:join $tmp $id]]
+          [= $_d [$io:make-dir $dir]]
+          [= $data-path [$path:join $dir "input.cx"]]
+          [= $prog-path [$path:join $dir "prog.cx"]]
+          [= $out-path [$path:join $dir "prog"]]
+          [= $file-path [$path:join $dir "prog-file"]]
+          [= $_w1 [$io:write-file $data-path [$concat [?else [$map:get $sec "in-cx"] "[empty]"] "\n"]]]
+          [= $_w2 [$io:write-file $prog-path [$concat $code "\n"]]]
+          [= $args [?for [in $t [$pb:argv-tokens $sec]]
+                     [yield [$pb:resolve-token $t "run" $data-path $prog-path "" $code]]]]
+          [= $i [$run-of [$pb:cat-seqs (($cxbin,), $args)]]]
+          [= $b [$run-of [$pb:cat-seqs (($cxbin, "build", "--native"), $args, ("-o", $out-path))]]]
+          [= $n [?if [= [$string $b@rc] "0"] [then [$run-of ($out-path,)]] [else [ran rc='' out='' err='']]]]
+          [= $fb [$run-of [$pb:cat-seqs (($cxbin, "build"), $args, ("-o", $file-path))]]]
+          [= $f [?if [= [$string $fb@rc] "0"] [then [$run-of ($file-path,)]] [else [ran rc='' out='' err='']]]]
+          [= $why [$why-not $sec $i $b $n $fb $f]]
+          [= $_s [$say [$concat "  " [$strings:pad-end $id 34 " "]
+                                [?if [= $why ""]
+                                  [then [$concat "same  (exit " [$string $i@rc] ", "
+                                                 [$string [$linked-count $b@err]] " native function(s) linked)"]]
+                                  [else "FAIL"]]]]]
+          [row id=$id why=$why]]]]]]]]
+
+[?def same-set scope=public ($a $b)
+  [and [= [$count $a] [$count $b]]
+       [$empty [?for [in $x $a] [where [not [$pb:member $b $x]]] [yield $x]]]]]
+
+[?let
+  [= $argv [$env:argv]]
+  [= $page [$opt $argv "page" PAGE]]
+  [= $suite-file [$opt $argv "suite-file" ""]]
+  [= $expect [$opt $argv "expect-named" ""]]
+  [= $cxbin [$env:executable-path]]
+  [= $kit [?let [= $k [$env:var-or-default "CX_NATIVE_KIT" ""]]
+            [?if [= $k ""] [then [$path:join [$path:dirname $cxbin] "native-kit"]] [else $k]]]]
+  [?match $page
+    [when [not [$io:is-file $page]]
+      ([$cry [$concat "forms: no page: " $page " is absent — the page and its examples are what this step reads"]],
+       [$env:exit 1])]
+    [when [not [$io:exists $kit]]
+      ([$cry [$concat "forms: no link kit at " $kit " — `make build-vcx-kit` writes it (CX_NATIVE_KIT names another); "
+                      "the native form of the page's examples was not run, so the step fails"]],
+       [$env:exit 1])]
+    [when [and [not [= $suite-file ""]] [not [$io:is-file $suite-file]]]
+      ([$cry [$concat "forms: no suite file: " $suite-file]], [$env:exit 2])]
+    [else [?let
+      [= $ids [$cited [$cx:parse [$io:read-file $page]]]]
+      [= $_n [?if [$empty $ids]
+               [then ([$cry [$concat "forms: " $page " cites no case — every example on the page is a [fixture id=] citation"]],
+                      [$env:exit 1])]
+               [else 0]]]
+      [= $index [?if [= $suite-file ""] [then [$pb:load-index [$site-suites]]] [else [$pb:load-suite $suite-file]]]]
+      [= $_h [$say [$concat "forms: " $page " — " [$string [$count $ids]] " example(s), each run interpreted, as one file and native"]]]
+      [= $tmp [$io:temp-dir "cx-forms-check-"]]
+      [= $rows [?to-array [?for [in $id $ids] [yield [$check-one $cxbin $tmp $index $id]]]]]
+      [= $_rm [$io:remove-tree $tmp]]
+      [= $bad [?to-array [?for [in $r $rows] [where [not [= [$string $r@why] ""]]] [yield $r]]]]
+      [= $_b [?to-array [?for [in $r $bad] [yield [$say [$concat "forms: FAIL " [$string $r@id] ": " [$string $r@why]]]]]]]
+      [= $_t [$say [$concat "forms: " [$string [- [$count $rows] [$count $bad]]] " of " [$string [$count $rows]]
+                            " same, " [$string [$count $bad]] " differ"]]]
+      [?if [= $expect ""]
+        [then [$env:exit [?if [$empty $bad] [then 0] [else 1]]]]
+        [else [?let [= $want [?to-array [?for [in $x [$strings:split $expect ","]] [where [not [= [$strings:trim $x] ""]]] [yield [$strings:trim $x]]]]]
+                    [= $got [?to-array [?for [in $r $bad] [yield [$string $r@id]]]]]
+                    [= $ok [$same-set $want $got]]
+                    [= $_e [$say [$concat "forms-selfcheck: " [$string [$count $got]] " of " [$string [$count $rows]] " named"
+                                          [?if $ok [then " — exactly the planted ones"]
+                                            [else [$concat " — WANTED " [$strings:join $want " "] ", NAMED " [$strings:join $got " "]]]]]]]
+                [$env:exit [?if $ok [then 0] [else 1]]]]]]]]]]

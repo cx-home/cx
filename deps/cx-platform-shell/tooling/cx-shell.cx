@@ -1,0 +1,8 @@
+# tooling/cx-shell.cx — the terminal entry before `cx shell` is registered
+# (spec/03-approved/platform/shell.md §6.2, §6.5): `cx --allow-all tooling/cx-shell.cx <words>`
+# runs exactly what `cx shell <words>` runs. real/shell_real.cx drives it.
+[?lib '../x/shell.cx' as=shell]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $argv [$env:argv]]
+      [= $words [?for [in $i [$range 2 [$count $argv]]] [yield [$nth $argv $i]]]]
+  [$env:exit [$shell:main $words {cx: [$env:executable-path], grants: ('--allow-read',)}]]]

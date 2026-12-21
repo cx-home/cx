@@ -1,0 +1,47 @@
+# reference/connectors/inbound-webhook/scenario/audit.cx BINDING TENANT… — WHAT
+# THE DOORS RECORDED AND LANDED, read back from the deployment's own journal
+# after every door has exited (connector.md §3.10.2, §3.10.4; audit.md §2.6;
+# RULED: 1430-f, 1430-e).
+#
+# Each door bound its audit sink on the `file://` journal the binding names and
+# landed its tenant's accepted deliveries there, so both outlive it. Per tenant
+# this prints: one [delivery] line per AUDIT RECORD — the kit writes one per
+# delivery, whatever became of it — with the delivery id, the kind's outcome,
+# the status the door answered and the events it landed; then the LANDED
+# stream, which holds each accepted delivery exactly once. A replayed id has
+# two records and one landing: accepted once, counted twice. Never a MAC, a
+# body, an instant or a key (README §5.2).
+[?lib 'cx-stdlib/io'          as=io]
+[?lib 'cx-stdlib/env'         as=env]
+[?lib 'cx-platform/journal'   as=journal]
+[?lib 'cx-platform/audit'     as=audit]
+[?lib '../inbound-webhook.cx' as=hook]
+
+[?def line scope=private pure [returns element] ($rec)
+  [?let [= $w [$first [?for [in $x $rec/detail/outbound/webhook] [yield $x]]]]
+    [?element "delivery"
+      [?attr "id" [?if [$exists $w@delivery] [then [$string $w@delivery]] [else '']]]
+      [?attr "decision" [$string $rec@decision]]
+      [?attr "outcome" [?if [$exists $w@outcome] [then [$string $w@outcome]] [else '']]]
+      [?attr [?if [$exists $w@status] [then "status"] [else ()]] [?if [$exists $w@status] [then [$string $w@status]] [else '']]]
+      [?attr "events" [?if [$exists $w@events] [then [$string $w@events]] [else '']]]]]]
+
+[?def tenant-audit scope=private impure [effects [read] [write]] [returns any] ($url::string $tenant::string)
+  [?let [= $u [$audit:unbind]]
+        [= $j [$journal:open $url $tenant {}]]
+        [= $b [$audit:bind $j {stream: 'cx:audit'}]]
+        [= $recs [?to-sequence [?for [in $r [$audit:query {module: 'connector'} {}]/audit] [yield $r]]]]
+        [= $landed [$hook:landed-of $j]]
+    [tenant name=$tenant records=[$count $recs] landed=[$count $landed]
+      [?splice [?for [in $r $recs] [yield [$line $r]]]]
+      [stream name='receive-order' [?splice [?for [in $d $landed] [yield [landed id=[$string $d@id] kind=[$string $d@kind]]]]]]]]]
+
+# one pass over the tenants, in argv's order
+[?def audits scope=private impure [effects [read] [write]] [returns any] ($url::string $ts)
+  [?to-sequence [?for [in $t $ts] [yield [$tenant-audit $url $t]]]]]
+
+[?let [= $argv [$env:argv]]
+      [= $d [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//deployment"]]]
+      [= $url [$string [$first [?for [in $x $d/runtime/journal] [yield $x]]]@url]]
+  [scenario-audit deployment=[$string $d@name]
+    [?splice [$audits $url [$tail [$tail $argv]]]]]]

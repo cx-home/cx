@@ -1,0 +1,11 @@
+$ cx --allow-read=.. login.cx
+[login [challenge derived-from-verifier=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM] [redirect 'https://idp.example/authorize?response_type=code&client_id=storefront-web&redirect_uri=https%3A%2F%2Frp.example%2Fcb&scope=openid&state=ST-9f3a&nonce=NO-1b7c&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'] [accepted subject=user-42 email='barbara@example.com'] [groups 'staff' 'admins'] [logout 'https://idp.example/logout?client_id=storefront-web']]
+exit=0
+
+$ cx --allow-read=.. refusals.cx
+[refusals [refused check='a nonce from another request' code=cx-err:CXER5305] [refused check='an issuer that only LOOKS right' code=cx-err:CXER5301] [refused check='an audience that is another client' code=cx-err:CXER5308] [refused check='an expiry already past' code=cx-err:CXER3711] [refused check='a signature by a key the provider does not publish' code=cx-err:CXER3710]]
+exit=0
+
+$ cx --allow-read login.cx   # the same answer: nothing here reaches a socket
+[login [challenge derived-from-verifier=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM] [redirect 'https://idp.example/authorize?response_type=code&client_id=storefront-web&redirect_uri=https%3A%2F%2Frp.example%2Fcb&scope=openid&state=ST-9f3a&nonce=NO-1b7c&code_challenge=E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM&code_challenge_method=S256'] [accepted subject=user-42 email='barbara@example.com'] [groups 'staff' 'admins'] [logout 'https://idp.example/logout?client_id=storefront-web']]
+exit=0

@@ -1,0 +1,12 @@
+# THE PUBLIC RELEASE RED (cx-private#2144 item 3): after the pivot, so :incomplete — the tag, the public source and
+# the GitHub release of origin are public; the packages step (which downloads the PUBLIC release's tarballs and
+# SHA256SUMS.txt), the org page and the extension wait.
+[results
+  [step name="preflight" status=:done [result [preflight tag=vX.Y.Z version=X.Y.Z branch=line head=h notes=RELEASE_NOTES_vX.Y.Z.md from-bump=none mode=real]]]
+  [step name="tag" status=:done [result [tagged tag=vX.Y.Z sha=t before=h bumped=true]]]
+  [step name="package" status=:done [result [packaged tag=vX.Y.Z target=macos-arm64 public=darwin-arm64 linux=true assets=5]]]
+  [step name="merge-main" status=:done [result [merged-main status=merged from=line main-before=m0 main=m1]]]
+  [step name="push" status=:done [result [pushed to=origin refs="main line vX.Y.Z"]]]
+  [step name="public-snapshot" status=:done [result [snapshot status=published to=cx-home/cx sha=s parent=p tree=t tag=vX.Y.Z]]]
+  [step name="gh-release" status=:done [result [released tag=vX.Y.Z assets=9 existed=false]]]
+  [step name="public-release" status=:failed [result [err code="cx-err:CXER0100" message="ci/release-public-gh: gh release create --repo cx-home/cx — exit 1: HTTP 403"]]]]

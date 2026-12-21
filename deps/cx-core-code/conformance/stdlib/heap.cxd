@@ -1,0 +1,90 @@
+[test-suite name=heap ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/heap (spec/03-approved/stdlib/heap.md;
+cx-private#1818 section 43, gap-262, cx-home/cx-examples#200 — RULED: GAPS-1).
+
+   A heap is a persistent priority queue value: push answers a new heap and
+   leaves its operand as it was, peek answers the least item (absence for an
+   empty heap), pop the heap without it, pop-min the pair (least, rest). Items
+   order by their key — the item itself, or what an optional {key: FN}
+   answers for it — as `<`, [$sort] and $min order values; equal keys leave
+   in the order they were pushed. A key pair with no order, an options key
+   other than key, a pop of an empty heap and an operand no heap verb
+   answered refuse CXER0100. Each program imports the bundled module via
+   [?lib 'cx-stdlib/heap'] and calls [$heap:fn args]; the fn-doc examples of
+   stdlib/heap.cx are rows here verbatim (guide-check's example backing).
+#]]
+
+ # ── cx-private#1818 section 43 (RULED: GAPS-1) — cx-home/cx-examples#200 ──
+ [case id=heap-001-priority-queue-gaps level=core
+  [tags heap priority queue peek push GAPS-1 issue-1818 gap-262]
+  [title [#gap-262 (cx-private#1818 section 43) — a priority queue value answers its least member#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/heap' as=heap]
+[$heap:peek [$heap:push [$heap:push [$heap:empty] 3] 1]]
+#]]
+  [out-text [# 1 #]]
+ ]
+ [case id=heap-002-members-ascending-gaps level=core
+  [tags heap of members order GAPS-1 issue-1818 gap-262]
+  [title [#gap-262 (cx-private#1818 section 43) — heap:of builds a heap from a sequence; members answers the items least first#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/heap']
+[$heap:members [$heap:of (5, 1, 4, 1, 3)]]
+#]]
+  [out-text [# (1, 1, 3, 4, 5) #]]
+ ]
+ [case id=heap-003-key-and-ties-in-push-order-gaps level=core
+  [tags heap key tie stable GAPS-1 issue-1818 gap-262]
+  [title [#gap-262 (cx-private#1818 section 43) — an optional {key: FN} orders the items by what it answers; equal keys leave in push order#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/heap']
+[$heap:members [$heap:of ('ccc', 'a', 'bb', 'd') {key: $string-length}]]
+#]]
+  [out-text [# (a, d, bb, ccc) #]]
+ ]
+ [case id=heap-004-pop-pop-min-size-persistent-gaps level=core
+  [tags heap pop pop-min size persistent GAPS-1 issue-1818 gap-262]
+  [title [#gap-262 (cx-private#1818 section 43) — pop answers the heap without its least item, pop-min the pair (least, rest), size the count; the operand heap is unchanged#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/heap']
+[?let [= $h [$heap:of (3, 1, 2)]]
+  ([$heap:size $h], [$heap:peek [$heap:pop $h]], [$heap:size [$heap:pop $h]], [$first [$heap:pop-min $h]], [$heap:peek [$last [$heap:pop-min $h]]], [$heap:peek $h], [$heap:size $h])]
+#]]
+  [out-text [# (3, 2, 2, 1, 2, 1, 3) #]]
+ ]
+ [case id=heap-005-empty-and-refusals-gaps level=core
+  [tags heap empty refuse order options GAPS-1 issue-1818 gap-262]
+  [title [#gap-262 (cx-private#1818 section 43) — peek of an empty heap is absence; a pop of an empty heap, an unknown options key, a key pair with no order and an operand that is no heap refuse#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/heap']
+([$present [$heap:peek [$heap:empty]]], [$heap:size [$heap:empty]], [?else [$heap:pop [$heap:empty]] :refused], [?else [$heap:pop-min [$heap:empty]] :refused], [?else [$heap:push [$heap:empty] 1 {by: $abs}] :refused], [?else [$heap:push [$heap:push [$heap:empty] 1] 'a'] :refused], [?else [$heap:peek {a: 1}] :refused])
+#]]
+  [out-text [# (false, 0, :refused, :refused, :refused, :refused, :refused) #]]
+ ]
+ [case id=heap-006-doc-pop-min-gaps level=core
+  [tags heap pop-min doc GAPS-1 issue-1818 gap-262]
+  [title [#gap-262 (cx-private#1818 section 43) — the pop-min fn-doc example#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/heap']
+[$first [$heap:pop-min [$heap:of (4, 2, 9)]]]
+#]]
+  [out-text [# 2 #]]
+ ]
+ [case id=heap-007-doc-pop-and-size-gaps level=core
+  [tags heap pop size doc GAPS-1 issue-1818 gap-262]
+  [title [#gap-262 (cx-private#1818 section 43) — the pop and size fn-doc examples#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/heap']
+([$heap:peek [$heap:pop [$heap:of (4, 2, 9)]]], [$heap:size [$heap:of (4, 2, 9)]])
+#]]
+  [out-text [# (4, 3) #]]
+ ]
+]

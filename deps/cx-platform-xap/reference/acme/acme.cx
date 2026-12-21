@@ -1,0 +1,37 @@
+# reference/acme/acme.cx — THE WHOLE OF THE EXAMPLE CONNECTOR'S CODE
+# (spec/03-approved/platform/connector.md §13.2; RULED: 1085-e, CK-1, CK-5).
+#
+# This is the deliverable of the kit stated as code: A CONNECTOR IS A
+# DECLARATION PLUS TWO DEFS. Everything else — the token, the walk, the 429,
+# the window, the backoff, the record — is the engine's.
+#
+# `$host` is the deployment context ([host tenant='acme' [store …]
+# [journal …]], #1210 HC-1); `$intent` is the committed act itself, in its one
+# canonical form (RULED: #1260 CA-1); and `open` is idempotent per
+# (deployment, feature, tenant) — so `apply` opens on every call and pays for
+# it once (§6.2).
+#
+# There is no retry code here, no backoff, no sleep, no token bucket and no
+# cursor arithmetic. A connector author writes none of it (I-4): the wrapper
+# is in the module, the numbers are in the deployment, and the sleeping is in
+# the evaluator's shipped directives.
+
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-platform/journal'   as=journal]
+
+[?def apply scope=public impure [effects [read] [write] [net] [clock] [env]] [returns element]
+     ($verb::string $intent::element $host::element)
+  [$connector:run [$connector:open $host 'acme'] $verb $intent]]
+
+# `readout` folds what was INGESTED — the contact entries on the feature's
+# `acme/contacts` stream as they were valid at `$t` — and never re-asks the
+# CRM. The fold is `journal:fold` with the pure counter and `valid-at=`
+# (journal.md §3.4; RULED: KIT-3, connector.md §13.2). `journal:fold-value`
+# folds an already-materialized entry sequence with a function and cannot
+# take a handle and a stream name.
+[?def readout scope=public impure [effects [read]] [returns element]
+     ($host::element $t::datetime)
+  [readout title='Acme contacts' tenant=$host@tenant
+    [kv k='contacts'
+        v=[$journal:fold [$first $host/journal] [?fn ($n $e) [+ $n 1]] 0 'acme/contacts'
+                         {valid-at: $t}]]]]

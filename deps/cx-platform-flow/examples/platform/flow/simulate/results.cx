@@ -1,0 +1,14 @@
+# A RESULTS table: what each step would answer, supplied as DATA.
+#
+# `cx flow simulate` reads this instead of invoking anything, so a flow's
+# topology, its needs= edges and its terminal status can be exercised before
+# a single act exists — and the answers a step would give can be chosen,
+# including the ones that are awkward to produce for real.
+#
+# This table is the checkout document's happy path. The document itself is
+# reused from ../checkout/ unchanged: a flow document carries no [?lib] and
+# no environment, so the same bytes serve a run, a simulation and a diagram.
+[results
+  [step name="check"   status=:done [result [checked sku=SKU-88 qty=3]]]
+  [step name="price"   status=:done [result [priced qty=3 unit=9.50 total=28.50]]]
+  [step name="confirm" status=:done [result [confirmation sku=SKU-88 total=28.50]]]]

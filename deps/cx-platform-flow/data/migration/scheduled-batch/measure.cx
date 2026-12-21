@@ -1,0 +1,25 @@
+[; scheduled-batch/measure.cx [N] — the README's load figure: the daily job over N generated sales
+   lines (`apps.cx sales N`), started by its cron binding under ONE `cx flow serve runner.cx`,
+   boot included: extract three sources, join, write and attach the PDF, mail finance, keep the
+   provenance record. Not part of the scenario. It prints one cx document: sales lines a second
+   over the serve's wall time, and the serve's peak resident set (/usr/bin/time -l).
+   runner.cx keeps its journal in ../.work/scheduled-batch (its [journal url=]), as run.cx does.
+   make measure-check runs it (`cx migration measure-check`).
+   Run from scheduled-batch/:  CX=../.pin/bin/cx cx --allow-env --allow-read --allow-write --allow-subprocess measure.cx 100000 ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/path' as=path]
+
+[?const work '../.work/scheduled-batch']
+
+[?def main impure ($n)
+  [todo about=main why="what `main` answers in the reference app" like=scheduled-batch]]
+
+[; the size this project is measured at: cx migration measure-check passes it and records it
+   (flow.md §4.32.7); the program's default when it is run by hand ]
+[?const measure-size '100000']
+
+[$r:finish [?fn () [$main [?else [$nth [?to-sequence [$env:argv]] 2] $measure-size]]]]

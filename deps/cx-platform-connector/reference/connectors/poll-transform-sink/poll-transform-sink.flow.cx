@@ -1,0 +1,37 @@
+# reference/connectors/poll-transform-sink/poll-transform-sink.flow.cx — THE
+# PATTERN, as a flow DOCUMENT (composition.md §3.1; flow.md §4.4, §4.4a, §4.8,
+# §4.19; RULED: COMP-1, WF-42, WF-26, WF-20, CK-6).
+#
+# It is data: the closed vocabulary, no `[?lib]`, every act and the one pure
+# def by qualified name. Three steps, one of each kind §3.1 names:
+#
+#   pull-contacts  THE POLL — crm-rest's `list-contacts` (its mock, reused),
+#                  an `effect=observe` read, from the instant the caller
+#                  passes; the deployment's cadence is what starts a run.
+#   to-lines       THE TRANSFORM — a `:runner` step carrying `[compute …]`
+#                  instead of a `[do …]` (§4.4a): the package's PURE
+#                  `contacts-to-lines` over the poll's recorded result. It
+#                  performs no act, holds no capability, and is recorded like
+#                  any step, so the sink's binding reads its `[result …]`.
+#   sink-lines     THE SINK — contact-lines' `upsert-lines`, an `effect=act`
+#                  bound from the transform's `rows=`. `attempts=3 every=5s`
+#                  is admitted ONLY because the verb declares
+#                  `idempotent=true` with its key (§4.8; RULED: WF-26): a
+#                  repeated batch rewrites each keyed line with itself. It is
+#                  the run's PIVOT (§4.7): a flow with no pivot must be fully
+#                  compensable, and the write is the point the cycle commits —
+#                  the read and the computation before it pass a wind-back by
+#                  doing nothing, so nothing pairs a compensator.
+#
+# Neither feature names the other, and neither names `flow` (CK-6): the flow
+# names both verbs and the def that maps between them.
+[flow name="poll-transform-sink" stall-after=1d
+  [args [tenant::string] [since::string]]
+  [step name="pull-contacts"
+        [do 'crm-rest/list-contacts' [updated-since $args/since]]]
+  [step name="to-lines" needs="pull-contacts"
+        [compute 'poll-transform-sink/contacts-to-lines'
+          [pages $steps/pull-contacts/result]
+          [tenant $args/tenant]]]
+  [step name="sink-lines" needs="to-lines" pivot=true attempts=3 every=5s
+        [do 'contact-lines/upsert-lines' [lines $steps/to-lines/result/lines/@rows]]]]

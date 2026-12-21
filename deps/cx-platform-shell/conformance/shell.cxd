@@ -1,0 +1,413 @@
+[test-suite name=shell ring=2
+  [doc [#
+Conformance for cx-platform/shell — spec/03-approved/platform/shell.md (row 1 of
+design/effort.md, cx-platform-shell#5).
+
+Written from the spec before the module (§9.1's families: bundle, load,
+fulfil, dispatch, tools). Each case plants its own registry
+(conformance/fixtures/plant.cx, §9.3): a mem:// store and a fresh publisher
+key, so manifest addresses differ run to run and no case prints one; a case
+prints names, statuses, codes, counts and equalities. What a case cannot hold
+(serve over a socket, the MCP server over stdio, a verb run in a child cx, the
+fixture feature booting under a bare xap host) is real/shell_real.cx (§9.2).
+#]]
+
+ [# ── bundle (§2, §3) ─────────────────────────────────────────────────────── #]
+
+ [case id=sh-001-zero-features-boot level=core grant='read'
+  [tags shell bundle zero-features]
+  [title '§1.5, §4.1 — a bundle with no feature row boots with no registry and no refusal']
+  [in-code [#
+[?lib '../x/shell.cx' as=shell]
+[?let [= $ws [$shell:workspace [xap name=shell version='1' [features]] {}]]
+  [list [$name $ws] $ws@surface [$count [$shell:kids $ws 'sh:feature']] [$count [$shell:kids $ws 'sh:error']] [$shell:refused $ws]]]
+#]]
+  [out-text [#
+[list 'sh:workspace' '1' 0 0 null]
+#]]
+ ]
+
+ [case id=sh-002-the-workspace-shape level=core grant='read'
+  [tags shell bundle shape frozen]
+  [title '§3.2, §8.2 — the workspace root and its principal carry exactly the frozen attributes, in order']
+  [in-code [#
+[?lib '../x/shell.cx' as=shell]
+[?let [= $ws [$shell:workspace [xap name=shell version='1'] {root: '/w', bundle-path: '/w/shell.xap.cxd'}]]
+      [= $p [$nth [$shell:kids $ws 'sh:principal'] 1]]
+  [list [names [?for [in $a [$attrs $ws]] [yield $a@name]]]
+        [names [?for [in $a [$attrs $p]] [yield $a@name]]]
+        $ws@root $ws@bundle $p@id $p@via]]
+#]]
+  [out-text [#
+[list [names 'surface' 'root' 'bundle' 'bundle-address'] [names 'id' 'via'] '/w' '/w/shell.xap.cxd' 'principal:local' 'local']
+#]]
+ ]
+
+ [case id=sh-003-bundle-address-is-its-hash level=core grant='read'
+  [tags shell bundle address]
+  [title '§3.3 — bundle-address is the cx hash of the bundle; the same bundle answers the same address']
+  [in-code [#
+[?lib '../x/shell.cx' as=shell]
+[?let [= $b [xap name=shell version='1' [summary 'one']]]
+      [= $a [$shell:workspace $b {}]]
+      [= $c [$shell:workspace $b {root: '/elsewhere'}]]
+  [list [= $a@bundle-address [$cx:hash $b]] [= $a@bundle-address $c@bundle-address]
+        [= $a@bundle-address [?let [= $o [$shell:workspace [xap name=shell version='2'] {}]] $o@bundle-address]]]]
+#]]
+  [out-text [#
+[list true true false]
+#]]
+ ]
+
+ [case id=sh-004-an-authored-row-refuses level=core grant='read'
+  [tags shell bundle pins refusal]
+  [title '§2.2 — a [feature] row without its pins refuses CXER4880 and the row reads refused']
+  [in-code [#
+[?lib '../x/shell.cx' as=shell]
+[?let [= $ws [$shell:workspace [xap name=shell version='1' [features [feature name=hello package='./hello.feature.cxd']]] {}]]
+      [= $f [$nth [$shell:kids $ws 'sh:feature'] 1]]
+  [list $f@name $f@status [$string [$nth [$shell:kids $f 'sh:error'] 1]@code] [$count [$shell:verbs-of $f]]]]
+#]]
+  [out-text [#
+[list 'hello' 'refused' 'cx-err:CXER4880' 0]
+#]]
+ ]
+
+ [case id=sh-005-a-row-named-after-a-shell-verb-refuses level=core grant='read random'
+  [tags shell bundle names refusal]
+  [title '§6.2a — a feature never shadows a shell verb: a row named status refuses CXER4880']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh005']]
+      [= $row [$plant:package $reg 'status' '0.1.0' ([entry path='status.cx' [$plant:HELLO]],) ('greet',)]]
+      [= $ws [$shell:workspace [$plant:bundle ($row,)] {registry: $reg.store}]]
+  [?let [= $f [$nth [$shell:kids $ws 'sh:feature'] 1]] [list $f@status [$string [$nth [$shell:kids $f 'sh:error'] 1]@code]]]]
+#]]
+  [out-text [#
+[list 'refused' 'cx-err:CXER4880']
+#]]
+ ]
+
+ [case id=sh-006-the-basic-edition-bundle-boots level=core grant='read'
+  [tags shell bundle edition zero-features]
+  [title '§2.3 — the repository root shell.xap.cxd is a deployment document with zero features and boots clean']
+  [in-code [#
+[?lib '../x/shell.cx' as=shell]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $doc [$cx:parse [$io:read-file 'shell.xap.cxd']]]
+      [= $b [$nth [$shell:kids $doc 'xap'] 1]]
+      [= $ws [$shell:workspace $b {}]]
+  [list [$name $b] $b@name [$count [$shell:kids $ws 'sh:feature']] [$shell:refused $ws]]]
+#]]
+  [out-text [#
+[list 'xap' 'shell' 0 null]
+#]]
+ ]
+
+ [case id=sh-007-the-builtin-bundle-is-the-editions level=core grant='read'
+  [tags shell bundle edition]
+  [title '§2.3, §2.4 — the bundle compiled into the module is the repository root shell.xap.cxd, address for address']
+  [in-code [#
+[?lib '../x/shell.cx' as=shell]
+[?lib 'cx-stdlib/io' as=io]
+[= [$cx:hash [$shell:bundle-of [$io:read-file 'shell.xap.cxd']]] [$cx:hash [$shell:builtin-bundle]]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=sh-008-terminal-flags-and-words level=core grant='read'
+  [tags shell terminal argv]
+  [title '§2.4, §3.1, §6.2a — the terminal takes --bundle, --root, --url and --store with a value each and keeps every other word in order']
+  [in-code [#
+[?lib '../x/shell.cx' as=shell]
+[?let [= $p [$shell:split-args ('--root', '/w', 'editor', 'show', 'a.cx', '--bundle', 'b.cxd', '--at', '/2/1')]]
+  [list [words [?splice $p.rest]] [$shell:flag-of $p 'root'] [$shell:flag-of $p 'bundle'] [$shell:flag-of $p 'url']]]
+#]]
+  [out-text [#
+[list [words 'editor' 'show' 'a.cx' '--at' '/2/1'] '/w' 'b.cxd' null]
+#]]
+ ]
+
+ [# ── load (§4) ───────────────────────────────────────────────────────────── #]
+
+ [case id=sh-010-a-signed-pinned-feature-loads level=core grant='read random'
+  [tags shell load verbs]
+  [title '§4.2, §4.5 — a pinned, signed feature loads and lists its command defs as its verbs']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh010']]
+      [= $row [$plant:hello $reg]]
+      [= $ws [$shell:workspace [$plant:bundle ($row,)] {registry: $reg.store}]]
+      [= $f [$nth [$shell:kids $ws 'sh:feature'] 1]]
+  [list $f@name $f@version [= $f@manifest $row@manifest] $f@status [verbs [?splice [$shell:verbs-of $f]]] [$shell:refused $ws]]]
+#]]
+  [out-text [#
+[list 'hello' '0.1.0' true 'loaded' [verbs greet] null]
+#]]
+ ]
+
+ [case id=sh-011-no-registry-refuses-every-row level=core grant='read random'
+  [tags shell load registry refusal report-every]
+  [title '§4.1, §4.7 — with no registry bound every feature row refuses CXER4889']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh011']]
+      [= $ws [$shell:workspace [$plant:bundle ([$plant:hello $reg], [$plant:package $reg 'other' '1.0.0' ([entry path='other.cx' [$plant:HELLO]],) ('greet',)])] {}]]
+  [list [?for [in $f [$shell:kids $ws 'sh:feature']] [yield [row $f@name $f@status [$string [$nth [$shell:kids $f 'sh:error'] 1]@code]]]]]]
+#]]
+  [out-text [#
+[list [row 'hello' 'refused' 'cx-err:CXER4889'] [row 'other' 'refused' 'cx-err:CXER4889']]
+#]]
+ ]
+
+ [case id=sh-012-an-absent-manifest-refuses level=core grant='read random'
+  [tags shell load fetch refusal]
+  [title '§4.2 — a manifest address the registry does not hold refuses CXER4886']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh012']]
+      [= $row [feature name=hello version='0.1.0' manifest='sha2-256:0000000000000000000000000000000000000000000000000000000000000000' hash='sha2-256:0000000000000000000000000000000000000000000000000000000000000000']]
+      [= $ws [$shell:workspace [$plant:bundle ($row,)] {registry: $reg.store}]]
+  [?let [= $f [$nth [$shell:kids $ws 'sh:feature'] 1]] [list $f@status [$string [$nth [$shell:kids $f 'sh:error'] 1]@code]]]]
+#]]
+  [out-text [#
+[list 'refused' 'cx-err:CXER4886']
+#]]
+ ]
+
+ [case id=sh-013-a-row-off-its-manifest-refuses level=core grant='read random'
+  [tags shell load pins refusal]
+  [title '§4.2 — a row whose name, version or content hash differs from the manifest it pins refuses CXER4888']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh013']]
+      [= $row [$plant:hello $reg]]
+      [= $m $row@manifest]
+      [= $h $row@hash]
+      [= $other [$plant:package $reg 'other' '1.0.0' ([entry path='other.cx' [$plant:HELLO]],) ('greet',)]]
+      [= $oh $other@hash]
+      [= $ws [$shell:workspace [$plant:bundle (
+                [feature name=hullo version='0.1.0' manifest=$m hash=$h],
+                [feature name=hello version='0.2.0' manifest=$m hash=$h],
+                [feature name=hello version='0.1.0' manifest=$m hash=$oh])] {registry: $reg.store}]]
+  [list [?for [in $f [$shell:kids $ws 'sh:feature']] [yield [$string [$nth [$shell:kids $f 'sh:error'] 1]@code]]]]]
+#]]
+  [out-text [#
+[list 'cx-err:CXER4888' 'cx-err:CXER4888' 'cx-err:CXER4888']
+#]]
+ ]
+
+ [case id=sh-014-an-unsigned-manifest-refuses level=core grant='read random'
+  [tags shell load signature refusal]
+  [title '§4.2 — an unsigned manifest refuses CXER4882; the shell never trusts the registry']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh014']]
+      [= $row [$plant:package $reg 'hello' '0.1.0' ([entry path='hello.cx' [$plant:HELLO]],) ('greet',) false]]
+      [= $ws [$shell:workspace [$plant:bundle ($row,)] {registry: $reg.store}]]
+  [?let [= $f [$nth [$shell:kids $ws 'sh:feature'] 1]] [list $f@status [$string [$nth [$shell:kids $f 'sh:error'] 1]@code] [$count [$shell:verbs-of $f]]]]]
+#]]
+  [out-text [#
+[list 'refused' 'cx-err:CXER4882' 0]
+#]]
+ ]
+
+ [case id=sh-015-report-every-and-the-first-refusal level=core grant='read random'
+  [tags shell load report-every]
+  [title '§4.7 — every row is checked; a good row beside two bad ones still loads; refused names the first refusal']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh015']]
+      [= $bad1 [feature name=one package='./one.feature.cxd']]
+      [= $bad2 [$plant:package $reg 'two' '0.1.0' ([entry path='two.cx' [$plant:HELLO]],) ('greet',) false]]
+      [= $ws [$shell:workspace [$plant:bundle ($bad1, [$plant:hello $reg], $bad2)] {registry: $reg.store}]]
+  [list [?for [in $f [$shell:kids $ws 'sh:feature']] [yield [row $f@name $f@status]]] [$string [$shell:refused $ws]@code]]]
+#]]
+  [out-text [#
+[list [row 'one' 'refused'] [row 'hello' 'loaded'] [row 'two' 'refused'] 'cx-err:CXER4880']
+#]]
+ ]
+
+ [case id=sh-016-a-feature-importing-the-shell-refuses level=core grant='read random'
+  [tags shell load seam-2 shell-8a refusal]
+  [title '§1.3, §4.6 — a feature whose code names cx-platform/shell refuses CXER4884 stage=imports-shell']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh016']]
+      [= $code "[?lib 'cx-platform/shell' as=sh]\n[?def greet scope=public [effects] () [hello]]\n[fn-doc name=greet scope=public [summary 'Greet.']]\n"]
+      [= $row [$plant:package $reg 'leaky' '0.1.0' ([entry path='leaky.cx' $code],) ('greet',)]]
+      [= $ws [$shell:workspace [$plant:bundle ($row,)] {registry: $reg.store}]]
+      [= $e [$nth [$shell:kids [$nth [$shell:kids $ws 'sh:feature'] 1] 'sh:error'] 1]]
+  [list [$nth [$shell:kids $ws 'sh:feature'] 1]@status [$string $e@code] [$string $e@stage]]]
+#]]
+  [out-text [#
+[list 'refused' 'cx-err:CXER4884' 'imports-shell']
+#]]
+ ]
+
+ [# ── fulfil (§4.3, RULED: 1359-a) ───────────────────────────────────────── #]
+
+ [case id=sh-020-a-contract-nobody-fulfils-refuses level=core grant='read random'
+  [tags shell fulfil 1359-a report-every]
+  [title '§4.3 — with fulfilment rows, every moduleless feature no row stands behind is named in one CXER4906']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $reg [$plant:registry 'sh020']]
+      [= $kitA [$plant:package $reg 'kit-a' '1.0.0' ([entry path='kit-a.feature.cxd' '[feature name=kit-a]'],) ()]]
+      [= $kitB [$plant:package $reg 'kit-b' '1.0.0' ([entry path='kit-b.feature.cxd' '[feature name=kit-b]'],) ()]]
+      [= $kitC [$plant:package $reg 'kit-c' '1.0.0' ([entry path='kit-c.feature.cxd' '[feature name=kit-c]'],) ()]]
+      [= $b [xap name=shell version='1' [features $kitA $kitB $kitC [fulfilment package=acme features='kit-b']]]]
+      [= $ws [$shell:workspace $b {registry: $reg.store}]]
+      [= $e [$nth [$shell:kids $ws 'sh:error'] 1]]
+      [= $m [$string $e@message]]
+  [list [$string $e@code] [$strings:contains $m 'kit-a'] [$strings:contains $m 'kit-b'] [$strings:contains $m 'kit-c'] [$string [$shell:refused $ws]@code]]]
+#]]
+  [out-text [#
+[list 'cx-err:CXER4906' true false true 'cx-err:CXER4906']
+#]]
+ ]
+
+ [case id=sh-021-no-fulfilment-rows-no-kit level=core grant='read random'
+  [tags shell fulfil 1359-a]
+  [title '§4.3 — a bundle with no fulfilment row has no kit: a moduleless feature loads with no verbs']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh021']]
+      [= $kit [$plant:package $reg 'kit-a' '1.0.0' ([entry path='kit-a.feature.cxd' '[feature name=kit-a]'],) ()]]
+      [= $ws [$shell:workspace [$plant:bundle ($kit,)] {registry: $reg.store}]]
+  [?let [= $f [$nth [$shell:kids $ws 'sh:feature'] 1]] [list $f@status [$count [$shell:verbs-of $f]] [$count [$shell:kids $ws 'sh:error']]]]]
+#]]
+  [out-text [#
+[list 'loaded' 0 0]
+#]]
+ ]
+
+ [# ── dispatch (§6.2a) ────────────────────────────────────────────────────── #]
+
+ [case id=sh-030-a-known-verb-resolves-to-its-pinned-call level=core grant='read random'
+  [tags shell dispatch terminal]
+  [title '§6.2a — feature and verb resolve to the pinned call, and the child program loads it by pkg: reference']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $reg [$plant:registry 'sh030']]
+      [= $row [$plant:hello $reg]]
+      [= $ws [$shell:workspace [$plant:bundle ($row,)] {registry: $reg.store}]]
+      [= $c [$shell:resolve $ws 'hello' 'greet']]
+      [= $want [$strings:join ("[?lib 'pkg:hello@0.1.0#", $row@manifest, "' as=f]\n[$f:greet 'ada' 'it\\'s']\n") '']]
+  [list [$name $c] $c@feature $c@verb [= $c@manifest $row@manifest] [= [$shell:call-program $c ('ada', "it's")] $want]]]
+#]]
+  [out-text [#
+[list 'sh:call' 'hello' 'greet' true true]
+#]]
+ ]
+
+ [case id=sh-031-an-unknown-feature-answers-a-refusal level=core grant='read random'
+  [tags shell dispatch refusal]
+  [title '§6.2a — a word that is no loaded feature answers sh:refusal reason=unknown-feature with every loaded feature as a candidate']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh031']]
+      [= $ws [$shell:workspace [$plant:bundle ([$plant:hello $reg],)] {registry: $reg.store}]]
+  [$shell:resolve $ws 'notebook' 'run']]
+#]]
+  [out-text [#
+[sh:refusal reason=unknown-feature word=notebook [candidate name=hello]]
+#]]
+ ]
+
+ [case id=sh-032-an-unknown-verb-answers-a-refusal level=core grant='read random'
+  [tags shell dispatch refusal]
+  [title '§6.2a — a verb the feature does not declare answers sh:refusal reason=unknown-verb with its verbs as candidates']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh032']]
+      [= $ws [$shell:workspace [$plant:bundle ([$plant:hello $reg],)] {registry: $reg.store}]]
+  [$shell:resolve $ws 'hello' 'wave']]
+#]]
+  [out-text [#
+[sh:refusal reason=unknown-verb feature=hello word=wave [candidate name=greet]]
+#]]
+ ]
+
+ [case id=sh-033-a-refused-feature-is-no-candidate level=core grant='read random'
+  [tags shell dispatch refusal]
+  [title '§4.7, §6.2a — a refused row is not loaded: its name resolves to unknown-feature with no candidates']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh033']]
+      [= $row [$plant:package $reg 'hello' '0.1.0' ([entry path='hello.cx' [$plant:HELLO]],) ('greet',) false]]
+      [= $ws [$shell:workspace [$plant:bundle ($row,)] {registry: $reg.store}]]
+  [$shell:resolve $ws 'hello' 'greet']]
+#]]
+  [out-text [#
+[sh:refusal reason=unknown-feature word=hello]
+#]]
+ ]
+
+ [# ── tools (§6.4, RULED: 1352) ───────────────────────────────────────────── #]
+
+ [case id=sh-040-zero-features-project-no-tools level=core grant='read'
+  [tags shell tools mcp zero-features]
+  [title '§6.4 — with zero features the projection is the empty [sh:tools]']
+  [in-code [#
+[?lib '../x/shell.cx' as=shell]
+[$shell:tools [$shell:workspace [xap name=shell version='1'] {}] null]
+#]]
+  [out-text [#
+[sh:tools]
+#]]
+ ]
+
+ [case id=sh-041-a-features-tools-are-its-descriptors level=core grant='read random'
+  [tags shell tools mcp 1352]
+  [title '§6.4 — each tool is cx-platform/tools descriptors-of over the code entry, renamed <feature>.<verb>']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?lib 'cx-platform/tools' as=tools]
+[?let [= $reg [$plant:registry 'sh041']]
+      [= $ws [$shell:workspace [$plant:bundle ([$plant:hello $reg],)] {registry: $reg.store}]]
+      [= $ts [$shell:tools $ws $reg.store]]
+      [= $t [$nth [$shell:kids $ts 'tool'] 1]]
+      [= $d [$nth [$tools:descriptors-of [$plant:HELLO]] 1]]
+  [list [$count [$shell:kids $ts 'tool']] $t@name [= $t/* $d/*] [$string $t/description]]]
+#]]
+  [out-text [#
+[list 1 'hello.greet' true 'Greet someone by name.']
+#]]
+ ]
+
+ [case id=sh-042-a-refused-feature-projects-nothing level=core grant='read random'
+  [tags shell tools mcp]
+  [title '§4.7, §6.4 — a refused feature contributes no tool']
+  [in-code [#
+[?lib './fixtures/plant.cx' as=plant]
+[?lib '../x/shell.cx' as=shell]
+[?let [= $reg [$plant:registry 'sh042']]
+      [= $bad [$plant:package $reg 'hush' '0.1.0' ([entry path='hush.cx' [$plant:HELLO]],) ('greet',) false]]
+      [= $ws [$shell:workspace [$plant:bundle ([$plant:hello $reg], $bad)] {registry: $reg.store}]]
+  [list [?for [in $t [$shell:kids [$shell:tools $ws $reg.store] 'tool']] [yield $t@name]]]]
+#]]
+  [out-text [#
+[list hello.greet]
+#]]
+ ]
+]

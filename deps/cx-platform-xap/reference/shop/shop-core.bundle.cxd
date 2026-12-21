@@ -1,0 +1,15 @@
+[; shop-core.bundle.cxd ⊢ spec/03-approved/xap/xap_schemas/bundle.cxs — the
+   core pack (§5.3). A CATALOG OBJECT: a named, versioned member set with its
+   own listing and terms, and nothing about it exists at runtime. It is not a
+   composite feature — composites join grammars (delayed-shipment), bundles
+   join price tags.
+
+   Its members are the shop's two independent bases, each a package pin. A
+   member is a package pin (`package=` + `versions=`) or an instance binding
+   (`name=` + `of=`), one or the other and never both. ]
+[bundle name=shop-core version='1'
+ [summary 'Shop core — orders and shipments, sold as one.']
+ [license-terms ref=internal]
+ [members
+  [member package=orders versions='0.x']
+  [member package=shipments versions='0.x']]]

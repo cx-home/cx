@@ -1,33 +1,50 @@
 # scripts/gen_site/docs_voice_check.cx — the docs-voice step (RULED: DOCS-43,
-# RS-30, CXF-1).
+# RS-30, CXF-1; cx-private 2127).
 #
-# The docs speak for CX on its own identity. Python is named only where a
-# reader arriving from it needs the bridge — the migration page, the
-# comparison's one section, the quickstart's host-language step — and this
-# step is what holds that: it counts the word (any case, whole word) in every
-# served SOURCE and refuses the run when a file reads more than
-# docs-src/site/voice.cxd allows it. A file with no row must read zero.
+# Four rules over the served SOURCES, each a ratchet held in
+# docs-src/site/voice.cxd. A file with no row must read zero; a file with a
+# row must read exactly its row, so a number there is always the measured one
+# and only ever moves down.
 #
-# It is a RATCHET, not a ceiling: a file that reads LESS than its row allows
-# fails too, naming the new count, so the allowance is always the measured
-# number and only ever moves down — a wave that removes a mention lowers the
-# row in the same change, and the rows carrying a `wave=` are the floors
-# DOCS-49's later waves take to zero.
+#   python  The docs speak for CX on its own identity: the word (any case,
+#           whole word) is counted per file against its `allow=` row.
+#   hedge   No sentence hedges about speed, maturity or parallel work, and
+#           none sells or asks to be believed. The words are the [hedge]
+#           block's [word] rows (class=hedge | sell). A scope fact that must
+#           keep a listed word has an [allow] row naming the word and why.
+#   claims  A speed, memory or parallel number in prose sits in a sentence
+#           that links a report card row (report-card.html#<id>: a match, the
+#           headline, a category, or a mean the card prints) and equals a
+#           number of that row: one the row states, or the multiplier the card
+#           prints for it. A mean (id mean-*: the scores' cells and the
+#           headline's two means) is read from the rendered card, its
+#           data-ratio the geometric mean of cx / reference, so a mean is
+#           never typed into a page or a check. A number that is a setting and
+#           not a result has an [allow] row with why.
+#   tight   No paragraph of 40 words or more shares 60 % of its 5-word runs
+#           with a paragraph on another page.
 #
-# What is scanned (the sources every served page is rendered from; a
-# generated page is held through its source, never twice):
-#   docs-src/site/*.md, docs-src/site/tldr.cxd        the landing page
-#   docs-src/canonical/sections/*.cxd, about.html      the guide
-#   docs-src/repos/*.cxd                               the repository pages
-#   docs-src/canonical/reference/*.cx                  the reference pages
-#   docs-src/llm/*.tmpl, primer-platform.chapter.md    the LLM layer
-#   (the dev pages retired into the guide under DOCS-46)
+# REPORT MODE (cx-private 2127): the [today] rows of hedge, claims and tight
+# hold each file at the count measured on release/0.18 1757074e50. A writer
+# lowers its own rows in the change that rewrites the page; a row at zero is
+# removed. Nothing new gets in meanwhile.
+#
+# Code is not prose: comments, examples, fenced blocks, code spans, fixture
+# citations and paths are removed before a sentence is read.
 #
 # Run (from the repository root):
-#   cx --allow-read scripts/gen_site/docs_voice_check.cx
-#   (or: make docs-voice-check)
-# Exit: 0 green (the per-file table on stdout); 1 any file over or under its
-# allowance, or a row whose file is not there.
+#   cx --allow-read --allow-write scripts/gen_site/docs_voice_check.cx              the step
+#   ... docs_voice_check.cx --list       every finding: rule, page:line, word, sentence
+#   ... docs_voice_check.cx --today      the [today] rows as measured now, to paste
+#   ... docs_voice_check.cx --tight      the tight report: guide words per section and
+#                                        total, the repeated paragraphs, each page's
+#                                        first two sentences (make docs-tight-report)
+#   ... docs_voice_check.cx --selftest   a planted hedge, a planted uncited number, a
+#                                        planted repeated paragraph and a number off the
+#                                        mean it links are each refused
+#                                        (make docs-voice-selftest)
+# Exit: 0 green; 1 any file over or under a row, a row whose file is not
+# there, or a selftest fault that was not refused.
 
 [?lib 'cx-stdlib/io'      as=io]
 [?lib 'cx-stdlib/env'     as=env]
@@ -37,11 +54,25 @@
 [?lib 'cx-stdlib/strings' as=strings]
 
 [?const VOICE "docs-src/site/voice.cxd"]
+[?const CARD "docs-src/site/report-card.cxd"]
+# the rendered card: report_card.cx prints the means there (report-card-check
+# holds it to the render of CARD)
+[?const CARD-PAGE "docs/report-card.html"]
+[?const GUIDE "docs-src/canonical/sections/"]
+# the python rule's sources (unchanged)
 [?const GLOBS ("docs-src/site/*.md", "docs-src/site/tldr.cxd",
                "docs-src/canonical/sections/*.cxd", "docs-src/canonical/about.html",
                "docs-src/repos/*.cxd",
                "docs-src/canonical/reference/*.cx",
                "docs-src/llm/*.tmpl", "docs-src/llm/primer-platform.chapter.md")]
+# hedge and claims read those and the three root pages a reader meets first
+[?const ROOTS ("README.md", "ROADMAP.md", [; version-literal-ok — a release-notes file name ] "RELEASE_NOTES_v0.18.0.md")]
+# the owner's hand-written page: no seat edits it, so hedge and claims do not
+# read it (python keeps its row)
+[?const OWNER ("docs-src/canonical/about.html")]
+# tight reads the pages a reader reads as pages
+[?const TIGHT-GLOBS ("docs-src/site/index.md", "docs-src/site/tldr.cxd",
+                     "docs-src/canonical/sections/*.cxd", "README.md")]
 
 [?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
 [?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
@@ -50,52 +81,396 @@
   [?let [= $hits [?for [in $a [$attrs $e]] [where [= [$string $a@name] $k]] [yield [$string $a]]]]
     [?if [$empty $hits] [then $d] [else [$first $hits]]]]]
 
-# rows: the [python] block's [page] rows, as {path, allow, wave, why}.
-[?def rows scope=public impure ()
-  [?for [in $p [$cx:parse [$io:read-file VOICE]]//python/page]
-    [yield [row path=[$attr $p "path" ""] allow=[$strings:to-number [$attr $p "allow" "0"]]
-                wave=[$attr $p "wave" ""] why=[$attr $p "why" ""]]]]]
+[?def has scope=public pure ($xs $x)
+  [> [$count [?for [in $y $xs] [where [= $y $x]] [yield 1]]] 0]]
 
-[?def word-rx scope=public impure () [$re:compile "(?i)\\bpython\\b"]]
+[?def num scope=public ($s) [?else [cast [$strings:replace $s "," ""] :float] 0.0e0]]
 
-[?def count-in scope=public impure ($path)
-  [$count [$re:find-all [$word-rx] [$io:read-file $path]]]]
+# ── prose ────────────────────────────────────────────────────────────────
+# Every remover keeps the newlines of what it removes, so a line number read
+# from the prose is the line of the source.
+[?def newlines scope=public ($s) [$re:replace [$re:compile "[^\n]"] $s " "]]
+[?def blank scope=public ($rx $text)
+  [$re:replace-fn [$re:compile $rx] $text [?fn ($m) [$newlines [$re:group $m 0]]]]]
 
-[?def sources scope=public impure ()
-  [$fp:flat-map GLOBS [?fn ($g) [$io:glob $g]]]]
+# brackets are spelled \x5B / \x5D so the data reading balances this file
+# (reader-parity).
+[?const CXD-RX "(?s)\\x5B#.*?#\\x5D|\\x5B;[^\\x5D]*\\x5D|\\x5B(?:example|output|try|gives|code)\\b[^\"\\x5D]*\"\"\".*?\"\"\"|\\x5Bfixture id=[^\\x5D]*\\x5D"]
+[?const MD-RX "(?s)```.*?```|<!--.*?-->|<pre\\b.*?</pre>|<script\\b.*?</script>|<style\\b.*?</style>"]
+[?const SPAN-RX "`[^`\n]*(?:\n[^`\n]*)?`|(?s:<code>.*?</code>)"]
+[?const LINK-RX "\\x5D\\([^)\\s]*\\)|https?://[^\\s)\"'>]+|href=\"[^\"]*\""]
+[?const PATH-RX "[A-Za-z0-9_.-]*[A-Za-z0-9_-]/[A-Za-z0-9_./-]*"]
+[?const PATH-EXT-RX "(?s).*(/|[.][A-Za-z0-9]+)"]
 
-[?def allow-for scope=public ($rows $path)
-  [?let [= $hits [?for [in $r $rows] [where [= [$string $r@path] $path]] [yield $r]]]
-    [?if [$empty $hits] [then [row path=$path allow=0 wave="" why=""]] [else [$first $hits]]]]]
+[?def is-cx scope=public ($path)
+  [or [$strings:ends-with $path ".cxd"] [$strings:ends-with $path ".cx"]]]
 
-[?let
-  [= $rows [$rows]]
-  [= $files [$sources]]
-  [= $missing [?for [in $r $rows] [where [not [$io:is-file [$string $r@path]]]] [yield [$string $r@path]]]]
-  [= $graded [?for [in $f $files]
-               [= $n [$count-in $f]]
-               [= $r [$allow-for $rows $f]]
-               [yield [g path=$f n=$n allow=$r@allow wave=[$string $r@wave]]]]]
-  [= $over [?for [in $g $graded] [where [> $g@n $g@allow]] [yield $g]]]
-  [= $under [?for [in $g $graded] [where [< $g@n $g@allow]] [yield $g]]]
-  [= $total [$fp:fold $graded 0 [?fn ($a $g) [+ $a $g@n]]]]
-  [= $_table [?for [in $g $graded] [where [> $g@n 0]]
-               [yield [$say [$concat "  " [$string $g@n] "\t" [$string $g@path]
-                                     [?if [= [$string $g@wave] ""] [then ""]
-                                       [else [$concat "\t(floor for wave " [$string $g@wave] ")"]]]]]]]]
-  [= $_m [?for [in $p $missing] [yield [$cry [$concat "docs-voice-check: " VOICE " names " $p " and it is not there — remove the row"]]]]]
-  [= $_o [?for [in $g $over] [yield [$cry [$concat "docs-voice-check: " [$string $g@path] " names Python "
-                                                    [$string $g@n] " time(s); " VOICE " allows "
-                                                    [$string $g@allow] " — the docs speak for CX on its own identity (DOCS-43): "
-                                                    "rewrite the sentence, or, for a bridge page, raise the row with its reason"]]]]]
-  [= $_u [?for [in $g $under] [yield [$cry [$concat "docs-voice-check: " [$string $g@path] " names Python "
-                                                     [$string $g@n] " time(s) and " VOICE " still allows "
-                                                     [$string $g@allow] " — ratchet: lower allow= to "
-                                                     [$string $g@n] " in the same change"]]]]]
-  [?if [and [$empty $missing] [and [$empty $over] [$empty $under]]]
-    [then [?let [= $_s [$say [$concat "docs-voice-check: " [$string [$count $files]] " served sources, "
-                                      [$string $total] " Python mention(s), every one within " VOICE
-                                      "'s allowance; " [$string [$count [?for [in $g $graded] [where [= $g@n 0]] [yield 1]]]]
-                                      " files read zero"]]]
-            [$env:exit 0]]]
-    [else [$env:exit 1]]]]
+# prose: the text with its code removed; links are still there (the claims
+# rule reads them).
+[?def prose scope=public ($path $text)
+  [$blank SPAN-RX [$blank [?if [$is-cx $path] [then CXD-RX] [else MD-RX]] $text]]]
+
+# wordy: the prose with its link targets and paths removed too, so a word in
+# a file name or a URL is not a word of a sentence (the hedge rule reads it).
+[?def wordy scope=public ($plain)
+  [?let [= $ext [$re:compile PATH-EXT-RX]]
+    [$re:replace-fn [$re:compile PATH-RX] [$blank LINK-RX $plain]
+      [?fn ($m) [?let [= $t [$re:group $m 0]]
+                  [?if [$re:matches $ext $t] [then [$newlines $t]] [else $t]]]]]]]
+
+# sentences: {start, end, text} over a prose text. A sentence ends at its
+# stop, at a blank line, at the end of a quoted body or a table cell.
+[?const SENT-RX "(?s)\\S.*?(?:[.!?][\"')*_\\x5D]*\\s|\"\"\"|'\\x5D|\\n[ \\t]*\\n|\\s\\|\\s|\\z)"]
+[?def sentences scope=public ($plain)
+  [?to-array [?for [in $m [$re:find-all [$re:compile SENT-RX] $plain]]
+    [yield {start: $m@start, end: $m@end, text: [$re:group $m 0]}]]]]
+
+[?def line-of scope=public ($plain $start)
+  [?if [<= $start 1] [then 1]
+    [else [+ 1 [$strings:count [$strings:slice $plain 1 [- $start 1]] "\n"]]]]]
+
+[?def tidy scope=public ($s)
+  [?let [= $t [$strings:trim [$re:replace [$re:compile "\\s+"] $s " "]]]
+    [?if [> [$strings:length $t] 320] [then [$concat [$strings:slice $t 1 320] " …"]] [else $t]]]]
+
+[?def sentence-at scope=public ($sents $start)
+  [?let [= $hits [?for [in $s $sents] [where [and [<= $s.start $start] [>= $s.end $start]]] [yield $s]]]
+    [?if [$empty $hits] [then {start: $start, end: $start, text: ""}] [else [$first $hits]]]]]
+
+# ── hedge ────────────────────────────────────────────────────────────────
+[?def hedge-words scope=public ($doc)
+  [?to-array [?for [in $w $doc//hedge/word]
+    [yield {id: [$attr $w "id" ""], class: [$attr $w "class" "hedge"],
+            rx: [$re:compile [$concat "(?i)" [$attr $w "rx" ""]]]}]]]]
+
+# hedge-finds: {line, word, class, text} — one per mention.
+[?def hedge-finds scope=public ($words $path $text)
+  [?let [= $plain [$wordy [$prose $path $text]]]
+        [= $sents [$sentences $plain]]
+    [?to-array [?for [in $w $words] [in $m [$re:find-all $w.rx $plain]]
+      [yield {line: [$line-of $plain $m@start], word: $w.id, class: $w.class,
+              text: [$tidy [$sentence-at $sents $m@start].text]}]]]]]
+
+# ── claims ───────────────────────────────────────────────────────────────
+# A number with a unit of speed, memory or parallel work.
+[?const NUM-RX "\\b(\\d[\\d,]*(?:\\.\\d+)?)\\s?(?:[kKM]?\\s?(?:req|requests|rows|docs|documents|ops|msgs|messages|records|events|queries|lines|MB|GB|KB|kB|bytes)(?:/s(?:ec)?\\b| per second)|(?:ms|µs|ns|s|sec|seconds?|min|minutes?)\\b|×|x\\b|times (?:faster|slower|less|more|lighter|smaller|the speed|as fast)|%\\s(?:faster|slower|less|more|lighter|heavier|smaller)|(?:KB|MB|GB|TB|kB)\\b|(?:cores|workers|threads)\\b)"]
+[?const CARD-LINK-RX "report-card\\.html#([A-Za-z0-9_.-]+)"]
+[?const PLAIN-NUM-RX "\\d[\\d,]*(?:\\.\\d+)?"]
+[?const ROW-FIELDS ("row", "cx", "ref", "ratio", "margin", "bar", "workload", "vs",
+                    "cx-time", "py-time", "cx-peak", "py-peak", "pairs")]
+
+[?def nums-in scope=public ($s)
+  [?to-array [?for [in $t [$re:find-all-text [$re:compile PLAIN-NUM-RX] $s]] [yield [$num $t]]]]]
+[?def lead scope=public ($s)
+  [?let [= $ns [$nums-in $s]] [?if [$empty $ns] [then 0.0e0] [else [$first $ns]]]]]
+[?def both-ways scope=public ($a $b)
+  [?if [and [> $a 0.0e0] [> $b 0.0e0]] [then ([/ $a $b], [/ $b $a])] [else ()]]]
+
+# stated / computed: the numbers one card element (a match, a measure, a
+# pair) states, and the multipliers the card prints from them.
+[?def stated scope=public ($e)
+  [$fp:flat-map ROW-FIELDS [?fn ($f) [$nums-in [$attr $e $f ""]]]]]
+[?def computed scope=public ($e)
+  [?let [= $q [$lead [$attr $e "ratio" ""]]]
+    [?to-array [?for [in $l ([$both-ways [$lead [$attr $e "cx" ""]] [$lead [$attr $e "ref" ""]]],
+                             [$both-ways [$lead [$attr $e "cx-time" ""]] [$lead [$attr $e "py-time" ""]]],
+                             [$both-ways [$lead [$attr $e "cx-peak" ""]] [$lead [$attr $e "py-peak" ""]]],
+                             [?if [> $q 0.0e0] [then ($q, [/ 1.0e0 $q], [* 100.0e0 [- 1.0e0 $q]], [* 100.0e0 [- $q 1.0e0]])] [else ()]])]
+                 [in $v $l] [yield $v]]]]]
+
+# means-of: the means the rendered card prints, as one [means [mean id= ratio=]]
+# element — each id="mean-..." with its data-ratio (a mean with no reading
+# carries no data-ratio and so names no row).
+[?const MEAN-RX "id=\"(mean-[A-Za-z0-9_.-]+)\" data-ratio=\"([0-9.]+)\""]
+[?def means-of scope=public ($html)
+  [$cx:parse [$concat "[means "
+                      [$strings:join [?to-array [?for [in $m [$re:find-all [$re:compile MEAN-RX] $html]]
+                                       [yield [$concat "[mean id='" [$re:group $m 1] "' ratio='" [$re:group $m 2] "']"]]]] " "]
+                      "]"]]]
+
+# card: the card data and the rendered card's means, as claims reads them.
+[?def card-of scope=public ($data $html) {doc: [$cx:parse $data], means: [$means-of $html]}]
+
+# card-rows: the elements an anchor id names — a match with its measures, a
+# headline with its pairs, a category with every match under it, a mean.
+[?def card-rows scope=public ($card $id)
+  [?let [= $d $card.doc] [= $ms $card.means]
+    [?to-array [?for [in $l ([?to-array [?for [in $m $d//match] [where [= [$attr $m "id" ""] $id]] [in $x ($m, [?splice [?to-array $m/measure]])] [yield $x]]],
+                             [?to-array [?for [in $h $d//headline] [where [= [$attr $h "id" ""] $id]] [in $x $h/pair] [yield $x]]],
+                             [?to-array [?for [in $c $d//category] [where [= [$attr $c "id" ""] $id]] [in $x ([?splice [?to-array $c//match]], [?splice [?to-array $c//measure]])] [yield $x]]],
+                             [?to-array [?for [in $x $ms//mean] [where [= [$attr $x "id" ""] $id]] [yield $x]]])]
+                 [in $x $l] [yield $x]]]]]
+
+[?def tol scope=public ($t)
+  [?let [= $p [$strings:split [$strings:replace $t "," ""] "."]]
+        [= $d [?if [> [$count $p] 1] [then [$strings:length [$nth $p 2]]] [else 0]]]
+    [?if [= $d 0] [then 0.5e0] [else [?if [= $d 1] [then 0.05e0] [else [?if [= $d 2] [then 0.005e0] [else 0.0005e0]]]]]]]]
+[?def near scope=public ($a $b $t) [?let [= $d [- $a $b]] [and [<= $d $t] [>= $d [- 0.0e0 $t]]]]]
+
+# equals-row: the number as written is one the rows state, or a multiplier
+# of theirs rounded to the places it is written with.
+[?def equals-row scope=public ($t $st $co)
+  [?let [= $v [$num $t]] [= $tl [+ [$tol $t] 1.0e-9]]
+    [or [not [$empty [?for [in $s $st] [where [$near $v $s 1.0e-9]] [yield 1]]]]
+        [not [$empty [?for [in $c $co] [where [$near $v $c $tl]] [yield 1]]]]]]]
+
+# claims-finds: {line, word, class, text} — one per number that links no
+# card row (class=uncited), links one that is not on the card (class=no-row)
+# or differs from the row it links (class=differs).
+[?def claims-finds scope=public ($card $path $text)
+  [?let [= $plain [$prose $path $text]]
+        [= $nrx [$re:compile NUM-RX]] [= $lrx [$re:compile CARD-LINK-RX]]
+    [?to-array [?for [in $s [$sentences $plain]]
+      [= $ns [$re:find-all $nrx $s.text]]
+      [where [not [$empty $ns]]]
+      [= $ids [?to-array [?for [in $l [$re:find-all $lrx $s.text]] [yield [$re:group $l 1]]]]]
+      [= $rows [$fp:flat-map $ids [?fn ($id) [$card-rows $card $id]]]]
+      [= $st [$fp:flat-map $rows [?fn ($e) [$stated $e]]]]
+      [= $co [$fp:flat-map $rows [?fn ($e) [$computed $e]]]]
+      [= $line [$line-of $plain $s.start]]
+      [in $n $ns]
+      [= $t [$re:group $n 1]]
+      [= $class [?if [$empty $ids] [then "uncited"]
+                  [else [?if [$empty $rows] [then "no-row"]
+                          [else [?if [$equals-row $t $st $co] [then ""] [else "differs"]]]]]]]
+      [where [!= $class ""]]
+      [yield {line: $line, word: [$strings:trim [$re:group $n 0]], class: $class, text: [$tidy $s.text]}]]]]]
+
+# ── tight ────────────────────────────────────────────────────────────────
+[?const PARA-RX "(?s)\\S.*?(?:\\n[ \\t]*\\n|\"\"\"|\\z)"]
+[?const TOKEN-RX "[a-z0-9']+"]
+[?const PARA-WORDS 40]
+[?const SHARE 0.6e0]
+
+# paras: the paragraphs of 40 words or more of one page — {id, path, line,
+# text, runs} with its distinct 5-word runs.
+[?def paras scope=public ($path $text)
+  [?let [= $plain [$wordy [$prose $path $text]]] [= $tok [$re:compile TOKEN-RX]]
+    [?to-array [?for [in $m [$re:find-all [$re:compile PARA-RX] $plain]]
+      [= $ws [$re:find-all-text $tok [$strings:lower [$re:group $m 0]]]]
+      [= $n [$count $ws]]
+      [where [>= $n PARA-WORDS]]
+      [= $runs [$distinct [?to-array [?for [in $i [$range 1 [- $n 4]]]
+                 [yield [$concat [$nth $ws $i] " " [$nth $ws [+ $i 1]] " " [$nth $ws [+ $i 2]] " "
+                                 [$nth $ws [+ $i 3]] " " [$nth $ws [+ $i 4]]]]]]]]
+      [= $line [$line-of $plain $m@start]]
+      [yield {id: [$concat $path ":" [$string $line]], path: $path, line: $line,
+              text: [$tidy [$re:group $m 0]], runs: $runs}]]]]]
+
+# repeat-finds: {path, line, word, class, text} — one per paragraph that
+# shares 60 % of its runs with one paragraph of another page (word = that
+# paragraph's page:line and the share).
+[?def repeat-finds scope=public ($ps)
+  [?let
+    [= $shared [?to-array [?for [in $p $ps] [in $r $p.runs]
+                 [= $pid $p.id] [= $pp $p.path]
+                 [group-by $r]
+                 [where [> $count 1]]
+                 [in $a $group] [in $b $group]
+                 [where [!= $a.pp $b.pp]]
+                 [yield [$concat $a.pid "\t" $b.pid]]]]]
+    [= $pairs [?to-array [?for [in $k $shared] [group-by $k] [yield {k: $key, n: $count}]]]]
+    [?to-array [?for [in $p $ps]
+      [= $need [* SHARE [cast [$count $p.runs] :float]]]
+      [= $pre [$concat $p.id "\t"]]
+      [= $hits [?to-array [?for [in $q $pairs]
+                 [where [and [$strings:starts-with $q.k $pre] [>= [cast $q.n :float] $need]]]
+                 [yield $q]]]]
+      [where [not [$empty $hits]]]
+      [= $h [$first $hits]]
+      [yield {path: $p.path, line: $p.line, class: "repeat",
+              word: [$concat [$strings:strip-prefix $h.k $pre] " "
+                             [$string [cast [/ [* 100 $h.n] [$count $p.runs]] :int]] " %"],
+              text: $p.text}]]]]]
+
+# ── rows ─────────────────────────────────────────────────────────────────
+# python rows: the [python] block's [page] rows, as {path, allow}.
+[?def py-rows scope=public ($doc)
+  [?to-array [?for [in $p $doc//python/page]
+    [yield {path: [$attr $p "path" ""], allow: [$strings:to-number [$attr $p "allow" "0"]]}]]]]
+
+# today / allowed: a rule's [today] rows {path, n} and [allow] rows {path, word, n}.
+[?def today-rows scope=public ($doc $rule)
+  [?to-array [?for [in $b $doc/*] [where [= [?else [$name $b] ""] $rule]] [in $p $b/today/page]
+    [yield {path: [$attr $p "path" ""], n: [$strings:to-number [$attr $p "n" "0"]]}]]]]
+[?def allow-rows scope=public ($doc $rule)
+  [?to-array [?for [in $b $doc/*] [where [= [?else [$name $b] ""] $rule]] [in $p $b/allow/page]
+    [yield {path: [$attr $p "path" ""], word: [$attr $p "word" ""],
+            n: [$strings:to-number [$attr $p "allow" "0"]], why: [$attr $p "why" ""]}]]]]
+
+[?def sum scope=public ($xs) [$fp:fold $xs 0 [?fn ($a $x) [+ $a $x]]]]
+
+# grade: one file under one rule — its finds, less the mentions an [allow]
+# row names (a row with word= covers that word, a row without covers any),
+# against its [today] row. {path, rule, n, row, allowed, bad} where bad is
+# the allow rows that do not read their number.
+[?def grade scope=public ($rule $path $finds $today $allows)
+  [?let [= $mine [?to-array [?for [in $a $allows] [where [= $a.path $path]] [yield $a]]]]
+        [= $by [?to-array [?for [in $a $mine] [where [!= $a.word ""]]
+                 [= $n [$count [?for [in $f $finds] [where [= $f.word $a.word]] [yield 1]]]]
+                 [yield {word: $a.word, allow: $a.n, n: $n}]]]]
+        [= $named [?to-array [?for [in $a $by] [yield $a.word]]]]
+        [= $any [$sum [?to-array [?for [in $a $mine] [where [= $a.word ""]] [yield $a.n]]]]]
+        [= $rest [$count [?for [in $f $finds] [where [not [$has $named $f.word]]] [yield 1]]]]
+        [= $row [$sum [?to-array [?for [in $t $today] [where [= $t.path $path]] [yield $t.n]]]]]
+    {path: $path, rule: $rule, n: $rest, row: [+ $row $any],
+     bad: [?to-array [?for [in $a $by] [where [!= $a.n $a.allow]] [yield $a]]]}]]
+
+# verdict: "" when the count is the row's, else why the step refuses.
+[?def verdict scope=public ($g)
+  [?if [> $g.n $g.row]
+    [then [$concat $g.path " reads " [$string $g.n] " under " $g.rule "; " VOICE " allows " [$string $g.row]
+                   " — rewrite the sentence (--list prints each one)"]]
+    [else [?if [< $g.n $g.row]
+            [then [$concat $g.path " reads " [$string $g.n] " under " $g.rule " and " VOICE " still allows "
+                           [$string $g.row] " — ratchet: lower its row to " [$string $g.n] " in the same change"
+                           [?if [= $g.n 0] [then " (remove it)"] [else ""]]]]
+            [else ""]]]]]
+
+[?def served scope=public impure ()
+  [?to-array [?for [in $l ([$fp:flat-map GLOBS [?fn ($g) [$io:glob $g]]],
+                           [?to-array [?for [in $r ROOTS] [where [$io:is-file $r]] [yield $r]]])]
+               [in $f $l] [yield $f]]]]
+
+# ── the selftest (make docs-voice-selftest) ──────────────────────────────
+[?const ST-CARD "[report-card [headline id=native-vs-python [pair row='spectral-norm 5,500' cx-time='0.840 s' py-time='103.570 s' cx-peak='5.06 MB' py-peak='15.73 MB' pairs=5]] [category id=language-native [match id=tpch cx='cx native' bar='level' [measure row='Q1' cx='0.054 s' ref='3.54 s' ratio='0.0153']]]]"]
+[?const ST-CLEAN "# A page\n\nNative cx runs spectral-norm in 0.84 s against 103.57 s for CPython, 123× faster ([the card](report-card.html#native-vs-python)).\n\nA query reads the document and answers a new one, and the same file is the one you validate, hash, store and serve, with no second language in between and no object model to learn before the first result comes back to you on the screen.\n"]
+[?const ST-HEDGE "\n\nMulti-core scaling is still in progress, and the honest summary is that it is experimental.\n"]
+[?const ST-UNCITED "\n\nThe server answers about 135k req/s on one box.\n"]
+[?const ST-DIFFERS "\n\nNative cx is 200× faster ([the card](report-card.html#native-vs-python)).\n"]
+[?const ST-PAGE "<td id=\"mean-interpreted-py-time\" data-ratio=\"0.370849\"><span>ahead 2.70×</span></td><td id=\"mean-native-py-derived-time\"><span>not measured</span></td>"]
+[?const ST-MEAN "\n\nInterpreted, cx runs at about 3× the speed of Python ([the mean](report-card.html#mean-interpreted-py-time)).\n"]
+[?const ST-MEAN-OFF "\n\nInterpreted, cx runs at 4× the speed of Python ([the mean](report-card.html#mean-interpreted-py-time)).\n"]
+[?const ST-MEAN-NONE "\n\nNative, cx runs at 36× Python ([the mean](report-card.html#mean-native-py-derived-time)).\n"]
+[?const ST-OTHER "# Another page\n\nA query reads the document and answers a new one, and the same file is the one you validate, hash, store and serve, with no second language in between and no object model to learn before the first result comes back to you.\n"]
+[?const ST-WORDS "[v [hedge [word id=in-progress class=hedge rx='\\\\bin progress\\\\b'] [word id=experimental class=hedge rx='\\\\bexperimental\\\\b'] [word id=honest class=sell rx='\\\\bhonest(?:ly)?\\\\b']]]"]
+
+[?def refused scope=public ($rule $finds)
+  [!= [$verdict [$grade $rule "page.md" $finds () ()]] ""]]
+
+[?def selftest scope=public impure ()
+  [?let [= $card [$card-of ST-CARD ST-PAGE]] [= $words [$hedge-words [$cx:parse ST-WORDS]]]
+        [= $other [$paras "other.md" ST-OTHER]]
+        [= $cases (
+          {name: "control: the clean page reads zero under hedge", want: false,
+           got: [$refused "hedge" [$hedge-finds $words "page.md" ST-CLEAN]]},
+          {name: "control: a number equal to its linked row reads zero under claims", want: false,
+           got: [$refused "claims" [$claims-finds $card "page.md" ST-CLEAN]]},
+          {name: "control: one page alone repeats nothing", want: false,
+           got: [$refused "tight" [$repeat-finds [$paras "page.md" ST-CLEAN]]]},
+          {name: "PLANTED hedge (in progress, honest, experimental)", want: true,
+           got: [$refused "hedge" [$hedge-finds $words "page.md" [$concat ST-CLEAN ST-HEDGE]]]},
+          {name: "PLANTED uncited number (135k req/s, no card link)", want: true,
+           got: [$refused "claims" [$claims-finds $card "page.md" [$concat ST-CLEAN ST-UNCITED]]]},
+          {name: "PLANTED repeated paragraph (the same 40 words on another page)", want: true,
+           got: [$refused "tight" [?to-array [?for [in $f [$repeat-finds [?to-array [?for [in $l ([$paras "page.md" ST-CLEAN], $other)] [in $p $l] [yield $p]]]]]
+                                    [where [= $f.path "page.md"]] [yield $f]]]]},
+          {name: "a number that differs from its linked row (200× against the row's 123×)", want: true,
+           got: [$refused "claims" [$claims-finds $card "page.md" [$concat ST-CLEAN ST-DIFFERS]]]},
+          {name: "control: a number equal to a printed mean it links (about 3× against the card's 2.70×) reads zero", want: false,
+           got: [$refused "claims" [$claims-finds $card "page.md" [$concat ST-CLEAN ST-MEAN]]]},
+          {name: "PLANTED mean case: a number that differs from the printed mean it links (4× against 2.70×)", want: true,
+           got: [$refused "claims" [$claims-finds $card "page.md" [$concat ST-CLEAN ST-MEAN-OFF]]]},
+          {name: "a link to a mean the card prints with no reading (not measured) names no row", want: true,
+           got: [$refused "claims" [$claims-finds $card "page.md" [$concat ST-CLEAN ST-MEAN-NONE]]]})]
+        [= $_p [?for [in $c $cases]
+                 [yield [$say [$concat "  " [?if [= $c.got $c.want] [then "ok  "] [else "FAIL"]] "  "
+                                       [?if $c.want [then "refused: "] [else "passes:  "]] $c.name]]]]]
+        [= $bad [$count [?for [in $c $cases] [where [!= $c.got $c.want]] [yield 1]]]]
+        [= $planted [$count [?for [in $c $cases] [where [and $c.want [$strings:starts-with $c.name "PLANTED"]]] [where $c.got] [yield 1]]]]
+        [= $_s [$say [$concat "docs-voice-selftest: " [$string $planted] " of 4 planted faults refused (a hedge, an uncited number, a repeated paragraph, a number off its mean); "
+                              [$string $bad] " case(s) wrong of " [$string [$count $cases]]]]]
+    [$env:exit [?if [= $bad 0] [then 0] [else 1]]]]]
+
+# ── the tight report (make docs-tight-report) ────────────────────────────
+[?def words-of scope=public ($text) [$count [$re:find-all-text [$re:compile "\\S+"] $text]]]
+
+[?def first-two scope=public ($path $text)
+  [?let [= $plain [$wordy [$prose $path $text]]]
+        [= $at [?if [$is-cx $path] [then [$strings:find $plain "\"\"\""]] [else 0]]]
+        [= $body [?if [> $at 0] [then [$strings:slice $plain [+ $at 3] [$strings:length $plain]]] [else $plain]]]
+        [= $ss [$sentences [$re:replace [$re:compile "(?m)^#.*$|\\{\\{[^}]*\\}\\}|^\\s*[-*|] .*$"] $body " "]]]
+        [= $two [$strings:join [?to-array [?for [in $i [$range 1 [?if [< [$count $ss] 2] [then [$count $ss]] [else 2]]]]
+                                  [yield [$nth $ss $i].text]]] " "]]
+    [$tidy [$re:replace [$re:compile "\"\"\"|'?\\x5D"] $two " "]]]]
+
+[?def tight-report scope=public impure ($pages $reps)
+  [?let [= $guide [?to-array [?for [in $p $pages] [where [$strings:starts-with $p.path GUIDE]] [yield $p]]]]
+        [= $_h [$say "docs-tight-report — guide words per section (wc -w of the source)"]]
+        [= $_w [?for [in $p $guide] [yield [$say [$concat "  " [$string [$words-of $p.text]] "\t" $p.path]]]]]
+        [= $_t [$say [$concat "  " [$string [$sum [?to-array [?for [in $p $guide] [yield [$words-of $p.text]]]]]] "\tTOTAL, "
+                              [$string [$count $guide]] " sections"]]]
+        [= $_r [$say [$concat "repeated paragraphs (40 words or more, 60 % of the 5-word runs on another page): " [$string [$count $reps]]]]]
+        [= $_l [?for [in $f $reps] [yield [$say [$concat "  " $f.path ":" [$string $f.line] "\t= " $f.word "\t" $f.text]]]]]
+        [= $_f [$say "each page's first two sentences"]]
+        [= $_g [?for [in $p $pages] [yield [$say [$concat "  " $p.path "\t" [$first-two $p.path $p.text]]]]]]
+    [$env:exit 0]]]
+
+# ── the step ─────────────────────────────────────────────────────────────
+[?def run scope=public impure ($mode)
+  [?let
+    [= $doc [$cx:parse [$io:read-file VOICE]]]
+    [= $card [$card-of [$io:read-file CARD] [?if [$io:is-file CARD-PAGE] [then [$io:read-file CARD-PAGE]] [else ""]]]]
+    [= $words [$hedge-words $doc]]
+    [= $files [$served]]
+    [= $pages [?to-array [?for [in $f $files] [yield {path: $f, text: [$io:read-file $f]}]]]]
+    [= $tpages [?to-array [?for [in $f [$fp:flat-map TIGHT-GLOBS [?fn ($g) [$io:glob $g]]]] [yield {path: $f, text: [$io:read-file $f]}]]]]
+    [= $reps [$repeat-finds [$fp:flat-map $tpages [?fn ($p) [$paras $p.path $p.text]]]]]
+    [?if [= $mode "--tight"] [then [$tight-report $tpages $reps]]
+      [else [?let
+        [= $hf [?to-array [?for [in $p $pages] [where [not [$has OWNER $p.path]]] [yield {path: $p.path, finds: [$hedge-finds $words $p.path $p.text]}]]]]
+        [= $cf [?to-array [?for [in $p $pages] [where [not [$has OWNER $p.path]]] [yield {path: $p.path, finds: [$claims-finds $card $p.path $p.text]}]]]]
+        [= $tf [?to-array [?for [in $p $tpages]
+                 [yield {path: $p.path, finds: [?to-array [?for [in $f $reps] [where [= $f.path $p.path]] [yield $f]]]}]]]]
+        [= $sets ({rule: "hedge", per: $hf}, {rule: "claims", per: $cf}, {rule: "tight", per: $tf})]
+        [?if [= $mode "--list"]
+          [then [?let [= $_l [?for [in $s $sets] [in $p $s.per] [in $f $p.finds]
+                               [yield [$say [$concat $s.rule "\t" $p.path ":" [$string $f.line] "\t" $f.class "\t" $f.word "\t" $f.text]]]]]
+                  [$env:exit 0]]]
+          [else [?let
+            [= $graded [?to-array [?for [in $s $sets]
+                         [= $today [$today-rows $doc $s.rule]] [= $allows [$allow-rows $doc $s.rule]]
+                         [in $p $s.per]
+                         [yield [$grade $s.rule $p.path $p.finds $today $allows]]]]]
+            [?if [= $mode "--today"]
+              [then [?let [= $_l [?for [in $g $graded] [where [> $g.n 0]]
+                                   [yield [$say [$concat $g.rule "\t" [$strings:from-code-point 91] "page path='" $g.path "' n=" [$string $g.n] [$strings:from-code-point 93]]]]]]
+                      [$env:exit 0]]]
+              [else [?let
+                # python (unchanged): over or under its allow= row
+                [= $prx [$re:compile "(?i)\\bpython\\b"]]
+                [= $prow [$py-rows $doc]]
+                [= $py [?to-array [?for [in $p $pages] [where [not [$has ROOTS $p.path]]]
+                         [= $n [$count [$re:find-all $prx $p.text]]]
+                         [= $a [$sum [?to-array [?for [in $r $prow] [where [= $r.path $p.path]] [yield $r.allow]]]]]
+                         [yield {path: $p.path, rule: "python", n: $n, row: $a, bad: ()}]]]]
+                [= $all [?to-array [?for [in $l ($py, $graded)] [in $g $l] [yield $g]]]]
+                [= $rowpaths [?to-array [?for [in $l ([?to-array [?for [in $r $prow] [yield $r.path]]],
+                                                      [$fp:flat-map ("hedge", "claims", "tight")
+                                                        [?fn ($k) [?to-array [?for [in $l2 ([$today-rows $doc $k], [$allow-rows $doc $k])] [in $r $l2] [yield $r.path]]]]])]
+                                        [in $x $l] [yield $x]]]]
+                [= $missing [$distinct [?to-array [?for [in $p $rowpaths] [where [not [$io:is-file $p]]] [yield $p]]]]]
+                [= $nowhy [?to-array [?for [in $k ("hedge", "claims", "tight")] [in $a [$allow-rows $doc $k]]
+                            [where [= [$strings:trim $a.why] ""]] [yield [$concat $k ": " $a.path]]]]]
+                [= $faults [?to-array [?for [in $g $all] [= $v [$verdict $g]] [where [!= $v ""]] [yield $v]]]]
+                [= $badallow [?to-array [?for [in $g $all] [in $a $g.bad]
+                               [yield [$concat $g.path " reads " $a.word " " [$string $a.n] " time(s) under " $g.rule "; its allow row says "
+                                               [$string $a.allow] " — the row is the measured count: rewrite the sentence or set allow=" [$string $a.n]]]]]]
+                [= $_table [?for [in $k ("python", "hedge", "claims", "tight")]
+                             [= $gs [?to-array [?for [in $g $all] [where [= $g.rule $k]] [yield $g]]]]
+                             [yield [$say [$concat "  " $k ": " [$string [$sum [?to-array [?for [in $g $gs] [yield $g.n]]]]] " in "
+                                                   [$string [$count [?for [in $g $gs] [where [> $g.n 0]] [yield 1]]]] " file(s) of "
+                                                   [$string [$count $gs]]]]]]]
+                [= $_m [?for [in $p $missing] [yield [$cry [$concat "docs-voice-check: " VOICE " names " $p " and it is not there — remove the row"]]]]]
+                [= $_y [?for [in $p $nowhy] [yield [$cry [$concat "docs-voice-check: the allow row " $p " has no why="]]]]]
+                [= $_f [?for [in $v $faults] [yield [$cry [$concat "docs-voice-check: " $v]]]]]
+                [= $_b [?for [in $v $badallow] [yield [$cry [$concat "docs-voice-check: " $v]]]]]
+                [?if [and [and [$empty $missing] [$empty $nowhy]] [and [$empty $faults] [$empty $badallow]]]
+                  [then [?let [= $_s [$say [$concat "docs-voice-check: " [$string [$count $files]] " served sources; every file reads its row in " VOICE
+                                                    " (python, hedge, claims, tight)"]]]
+                          [$env:exit 0]]]
+                  [else [$env:exit 1]]]]]]]]]]]]]]
+
+[?let [= $argv [$env:argv]]
+      [= $mode [?if [> [$count $argv] 1] [then [$nth $argv 2]] [else ""]]]
+  [?if [= $mode "--selftest"] [then [$selftest]] [else [$run $mode]]]]

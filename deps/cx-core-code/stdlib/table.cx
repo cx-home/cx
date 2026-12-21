@@ -1,0 +1,159 @@
+[; cx-stdlib/table — pivot, window, resample and missing values over lists of records
+   (spec/03-approved/stdlib/table.md; cx-core-code#165 #166 #167 #168; cx-private#1957 D5 (a)).
+
+   Every verb is defined on any list of records — a list of maps a program built, or a shaped
+   record list a reader or a comprehension produced — and answers the same over both (L86). The
+   bodies bottom out in table-* natives (vcx/code/stdlib_table.v): grouping by partition, the
+   stable order, the time buckets and the aggregate dispatch are one pass each there; the
+   surface, the option contracts and the record shapes are this file's and table.md's. ]
+
+[; §3 pivot ]
+[?def pivot   scope=public pure [returns any] ($t::any $opts::map) [$table-pivot $t $opts]]
+[?def unpivot scope=public pure [returns any] ($t::any $opts::map) [$table-unpivot $t $opts]]
+
+[; §4 window — each row gains the as: column, rows in table order ]
+[?def rolling   scope=public pure [returns any] ($t::any $column::string $opts::map)    [$table-rolling $t $column $opts]]
+[?def expanding scope=public pure [returns any] ($t::any $column::string $opts::map)    [$table-expanding $t $column $opts]]
+[?def rank      scope=public pure [returns any] ($t::any $opts::map)                    [$table-rank $t $opts]]
+[?def lag       scope=public pure [returns any] ($t::any $column::string $opts::map {}) [$table-lag $t $column $opts]]
+[?def lead      scope=public pure [returns any] ($t::any $column::string $opts::map {}) [$table-lead $t $column $opts]]
+
+[; §5 resample and the as-of join ]
+[?def resample  scope=public pure [returns any] ($t::any $opts::map)                   [$table-resample $t $opts]]
+[?def asof-join scope=public pure [returns any] ($left::any $right::any $opts::map)    [$table-asof-join $left $right $opts]]
+
+[; §6 missing values ]
+[?def is-missing   scope=public pure [returns bool] ($record::map $column::string $opts::map {}) [$table-is-missing $record $column $opts]]
+[?def drop-missing scope=public pure [returns any]  ($t::any $opts::map {})                      [$table-drop-missing $t $opts]]
+[?def fill         scope=public pure [returns any]  ($t::any $opts::map)                         [$table-fill $t $opts]]
+[?def agg          scope=public pure [returns any]  ($cells::any $agg::any $opts::map {})        [$table-agg $cells $agg $opts]]
+
+[; §6a a result as a plain-text table (cx pivots, cx-core-code#256): render answers the text, print
+   writes it to standard output; {columns: (…)} pins the columns, {limit: n} cuts a long result ]
+[?def render scope=public pure   [returns string] ($t::any $opts::map {}) [$table-render $t $opts]]
+[?def print  scope=public impure [returns null]   ($t::any $opts::map {}) [$table-print $t $opts]]
+
+[; co-located docs ]
+[module-doc name=table
+  [scope """The dataframe verbs over a list of records: pivot (long to wide) and unpivot (wide to long); rolling, expanding, rank, lag and lead within a partition and an order; resample into time buckets with upsampling fill rules, and the as-of join; is-missing, drop-missing, fill and the {nulls: :skip} aggregate. Join stays [$join] and grouping the [group-by] clause. Every verb answers the same over a list of maps and over a shaped record list."""]]
+
+[fn-doc name=pivot scope=public purity=pure
+  [sig """(t::any, opts::map) -> any"""]
+  [summary """Long to wide: one record per distinct index value in first-appearance order, the index columns then one key per distinct value of the columns: column (first appearance across the table), bound to the values: cell, or with agg: to the aggregate of the pair's cells. A pair with no rows lacks the key (absent, never a filler); two rows for one pair without agg: refuse CXER7602."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) {index: "k", columns: "t", values: "v"}]"""] [expect """({k: a, 1: 10, 2: 30, 3: 50}, {k: b, 1: 20, 2: 40})"""]]
+]
+[fn-doc name=unpivot scope=public purity=pure
+  [sig """(t::any, opts::map) -> any"""]
+  [summary """Wide to long, column-major as pandas melt and polars unpivot: for each on: column (default: every non-index column), for each row that has it, a record of the index columns, variable: (the column name) and value: (the cell)."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:unpivot ({id: 1, a: 10, b: 20}, {id: 2, a: 30}) {index: "id"}]"""] [expect """({id: 1, variable: a, value: 10}, {id: 2, variable: a, value: 30}, {id: 1, variable: b, value: 20})"""]]
+]
+[fn-doc name=rolling scope=public purity=pure
+  [sig """(t::any, column::string, opts::map) -> any"""]
+  [summary """Each row gains as: — the aggregate of column over its window in its partition's order: the row and the size − 1 rows before it (null until size rows), or with a duration size every row whose on: time is in (t − size, t]."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:rolling ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) "v" {size: 2, agg: :sum, as: "s", partition: "k"}]"""] [expect """({k: a, t: 1, v: 10, s: null}, {k: b, t: 1, v: 20, s: null}, {k: a, t: 2, v: 30, s: 40}, {k: b, t: 2, v: 40, s: 60}, {k: a, t: 3, v: 50, s: 80})"""]]
+]
+[fn-doc name=expanding scope=public purity=pure
+  [sig """(t::any, column::string, opts::map) -> any"""]
+  [summary """Each row gains as: — the aggregate of column over every row of its partition up to and including it; :sum, :min and :max are the cumulative sum, minimum and maximum."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:expanding ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) "v" {agg: :sum, as: "c", partition: "k"}]] [yield $r.c]]"""] [expect """10
+20
+40
+60
+90"""]]
+]
+[fn-doc name=rank scope=public purity=pure
+  [sig """(t::any, opts::map) -> any"""]
+  [summary """Each row gains as: — its 1-based rank in its partition by the order: columns; method: :ordinal (default, ties in table order), :min (SQL RANK) or :dense (SQL DENSE_RANK)."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:rank ({n: p, s: 5}, {n: q, s: 7}, {n: r, s: 5}, {n: s, s: 9}) {order: "s", descending: true, as: "r"}]] [yield $r.r]]"""] [expect """3
+2
+4
+1"""]]
+]
+[fn-doc name=lag scope=public purity=pure
+  [sig """(t::any, column::string, opts::map) -> any"""]
+  [summary """Each row gains as: — the column cell of the row n places before it in its partition (n: default 1), or default: (null) where there is none."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:lag ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) "v" {partition: "k", as: "p"}]] [yield $r.p]]"""] [expect """null
+null
+10
+20
+30"""]]
+]
+[fn-doc name=lead scope=public purity=pure
+  [sig """(t::any, column::string, opts::map) -> any"""]
+  [summary """Each row gains as: — the column cell of the row n places after it in its partition (n: default 1), or default: (null) where there is none."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:lead ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) "v" {partition: "k", default: 0, as: "n"}]] [yield $r.n]]"""] [expect """30
+40
+50
+0
+0"""]]
+]
+[fn-doc name=resample scope=public purity=pure
+  [sig """(t::any, opts::map) -> any"""]
+  [summary """One record per (partition, time bucket) holding rows: the partition columns, on: bound to the bucket's start (multiples of every: since the epoch, on the time's own clock), then each agg: column's aggregate; fill: null, :forward, :backward or :interpolate upsamples every empty bucket between the first and the last."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:resample ({t: [$time:parse-datetime "2024-01-01T00:10:00Z"], v: 1}, {t: [$time:parse-datetime "2024-01-01T00:50:00Z"], v: 2}, {t: [$time:parse-datetime "2024-01-01T02:05:00Z"], v: 4}) {on: "t", every: 1h, agg: {v: :sum}}]"""] [expect """({t: 2024-01-01T00:00:00Z, v: 3}, {t: 2024-01-01T02:00:00Z, v: 4})"""]]
+]
+[fn-doc name=asof-join scope=public purity=pure
+  [sig """(left::any, right::any, opts::map) -> any"""]
+  [summary """Each left row, in left order, followed by the columns of the right row with the same by: cells whose on: key is the greatest at or before its own (the last of equals), within tolerance:; a colliding name takes suffix: (default _right); a left row with no match is unchanged."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:asof-join ({t: 2, x: a}, {t: 5, x: b}, {t: 0, x: c}) ({t: 1, y: p}, {t: 4, y: q}, {t: 4, y: r}) {on: "t"}]"""] [expect """({t: 2, x: a, y: p}, {t: 5, x: b, y: r}, {t: 0, x: c})"""]]
+]
+[fn-doc name=is-missing scope=public purity=pure
+  [sig """(record::map, column::string, opts::map) -> bool"""]
+  [summary """Whether the record's column is missing: of: :absent (the key is not present), null (the cell is null) or :either (default)."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+([$table:is-missing {a: null} "a"], [$table:is-missing {a: null} "a" {of: :absent}], [$table:is-missing {} "a" {of: null}], [$table:is-missing {} "a"])"""] [expect """(true, false, false, true)"""]]
+]
+[fn-doc name=drop-missing scope=public purity=pure
+  [sig """(t::any, opts::map) -> any"""]
+  [summary """The table without the rows whose columns: cells (default: every column) are missing — how: :any (default) drops a row with any missing, :all a row with every one missing."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:drop-missing ({a: 1, b: 2}, {a: null, b: 3}, {b: 4})]"""] [expect """({a: 1, b: 2})"""]]
+]
+[fn-doc name=fill scope=public purity=pure
+  [sig """(t::any, opts::map) -> any"""]
+  [summary """Each missing cell of the columns: columns filled with value:, or with: :forward, :backward or :interpolate along its partition's order; a filled absent cell adds the key at the end of the record, and a cell with nothing to fill from stays missing."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:fill ({v: 1}, {v: null}, {w: 0}, {v: 4}) {columns: ["v"], with: :forward}]"""] [expect """({v: 1}, {v: 1}, {w: 0, v: 1}, {v: 4})"""]]
+]
+[fn-doc name=agg scope=public purity=pure
+  [sig """(cells::any, agg::any, opts::map) -> any"""]
+  [summary """An aggregate (:sum, :mean, :min, :max, :count, :first, :last, :median, :stddev, or a function) over a sequence of cells; nulls: :skip drops the null cells first, the spelling of a skip-null aggregate in a [group-by] yield."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+([$table:agg (1, null, 3) :mean {nulls: :skip}], [$table:agg (1, null, 3) :sum], [$table:agg () :first])"""] [expect """(2.0e0, 4, null)"""]]
+]
+
+[fn-doc name=render scope=public purity=pure
+  [sig """(t::any, opts::map {}) -> string"""]
+  [summary """A table as aligned plain text: a header line of the columns (the union of the row keys in first-seen order, or the {columns: (…)} listed), then one line per row, each column padded to its widest cell; numbers right-aligned, text left-aligned, a null or a missing key an empty cell; {limit: n} shows the first n rows and a "... k more rows" line. What table:print writes."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[$table:render ({flag: "A", qty: 12}, {flag: "N", qty: 7})]"""] [expect """'flag  qty\nA      12\nN       7'"""]]
+]
+
+[fn-doc name=print scope=public purity=impure
+  [sig """(t::any, opts::map {}) -> null"""]
+  [summary """Write table:render's text and a line break to standard output (the invocation's answer channel, never gated, as env:write-line); answers null."""]
+  [example [code """[?lib 'cx-stdlib/table' as=table]
+[$table:print ({flag: "A", qty: 12}, {flag: "N", qty: 7}) {limit: 1}]"""] [expect """null"""]]
+]

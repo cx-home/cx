@@ -1,0 +1,25 @@
+# growth rows: check A of https://github.com/cx-home/cx-private/issues/2126 (cx-tooling
+# tooling/growth_census.cx, `make growth`). A row runs [$perf:growth BODY N] in a child cx: the
+# verb at n, 2n and 4n items, each warmed, then counted; steps, bytes and flushes must each grow
+# 2.2x or less a doubling, or the row names the issue its growth is filed on. Rows of piece 6
+# (the client's path): the body builds its fixture once (bench/growth_fixtures.cx), outside the
+# count, and answers the counted [?fn ($n) …]; the sizes the fixture builds are n, 2n and 4n.
+[growth-rows
+  [row file='stdlib/connector.cx' def='run' n=1000 allow='--allow-read --allow-write --allow-subprocess --allow-env --allow-random --allow-clock --allow-net'
+       prelude="[?lib './stdlib/connector.cx' as=connector] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $hs [$gf:connector-fixture 'g-run' (1000, 2000, 4000)]] [?fn ($n) [$connector:run [$map-get $hs [$string $n]] 'all-rows' [do [$concat 'p6-' [$string $n] '/all-rows']]]]]"]
+  [row file='stdlib/connector.cx' def='walk' n=1000 allow='--allow-read --allow-write --allow-subprocess --allow-env --allow-random --allow-clock --allow-net'
+       prelude="[?lib './stdlib/connector.cx' as=connector] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $hs [$gf:connector-fixture 'g-walk' (1000, 2000, 4000)]] [?fn ($n) [$connector:walk [$map-get $hs [$string $n]] 'list-rows' [do [$concat 'p6-' [$string $n] '/list-rows']]]]]"]
+  [row file='stdlib/connector.cx' def='walk-each' n=1000 allow='--allow-read --allow-write --allow-subprocess --allow-env --allow-random --allow-clock --allow-net'
+       prelude="[?lib './stdlib/connector.cx' as=connector] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $hs [$gf:connector-fixture 'g-walk-each' (1000, 2000, 4000)]] [?fn ($n) [$connector:walk-each [$map-get $hs [$string $n]] 'list-rows' [do [$concat 'p6-' [$string $n] '/list-rows']] [?fn ($o) null]]]]"]
+  [row file='stdlib/sync.cx' def='run' n=1000 allow='--allow-read --allow-write --allow-subprocess --allow-env --allow-random --allow-clock --allow-net'
+       prelude="[?lib './stdlib/sync.cx' as=sync] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $fx [$gf:sync-fixture 'g-run']] [?fn ($n) [$sync:run [$gf:sync-open $fx $n]]]]"]
+  [row file='stdlib/sync.cx' def='diff-page' n=1000
+       prelude="[?lib './stdlib/sync.cx' as=sync] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $xs [?to-map [?zip ('1000', '2000', '4000') [?for [in $k (1000, 2000, 4000)] [yield [$gf:diff-input $k]]]]]] [?fn ($n) [?let [= $x [$map-get $xs [$string $n]]] [$sync:diff-page [$nth $x 1] [$nth $x 2] [$nth $x 3] 2026-09-13T10:05:00Z]]]]"]
+  [row file='stdlib/connector.cx' def='ingest' n=25
+       prelude="[?lib './stdlib/connector.cx' as=connector] [?lib './bench/growth_fixtures.cx' as=gf]"
+       body="[?let [= $ds [?to-map [?zip ('25', '50', '100') [?for [in $k (25, 50, 100)] [yield [$gf:gql-sdl $k]]]]]] [?fn ($n) [$connector:ingest [$map-get $ds [$string $n]] {name: 'g'}]]]"]]

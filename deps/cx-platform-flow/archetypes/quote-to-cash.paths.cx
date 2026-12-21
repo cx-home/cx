@@ -1,0 +1,9 @@
+[paths
+  [path name="done"
+    [args [quote "Q-7"] [account "acct-9"] [invoice "INV-7"] [amount 4800.00]]
+    [results [step name="issue-quote" status=:done [result [issued quote=Q-7]]]
+             [step name="accept" status=:done [result [accepted quote=Q-7 acceptance=signed]]]
+             [step name="book-order" status=:done [result [booked quote=Q-7 account=acct-9]]]
+             [step name="invoice" status=:done [result [invoiced invoice=INV-7]]]
+             [step name="collect" status=:done [result [collected invoice=INV-7]]]
+             [step name="mark-paid" status=:done [result [paid invoice=INV-7]]]]]]

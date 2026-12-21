@@ -1,0 +1,253 @@
+# scripts/linux_suites_docker.cx — the gate's suites in Linux (cx-private#2019). Step version 13.
+#
+# Step version 13 (cx-platform-store#144): sftp is not a store location, so the store carries no sftp reader and its
+# test_v.mk no cx-platform-store-test-v-sftp target (nor the SQL-server engine step): step 12's sftp step, its plain user
+# cxt and the image's openssh-server are gone, and the plain store step runs without '-o cx-platform-store-test-v-sftp'.
+#
+# Step version 12 (cx-platform-store#137 S3): the store's sftp reader is graded here, through the store's one recipe
+# (tooling/test_v.mk cx-platform-store-test-v-sftp: store_fault_inject_test.v group t, -d cx_sftp, CX_TEST_SFTP_REQUIRED=1 — a
+# box without sshd FAILS, never a skip). The image gains openssh-server (the test starts its own sshd as the current user) and
+# a non-root user cxt: the sftp target runs as cxt in its own step 'platform-store test-v (sftp)', because root reads a
+# mode-000 file and deletes from a mode-555 directory, so the three refusal rows (t2a, t2b, t2c) mean nothing as root
+# (#122's Linux read used the same shape: docker cx-pa5-sftp:1, user cxt). The plain store step runs as before with
+# -o cx-platform-store-test-v-sftp (the store makes the sftp target a prerequisite of cx-platform-store-test-v; as root
+# under step 11 that prerequisite failed 'no sshd'). Both steps print their summary lines: the plain step's V summary, the
+# sftp step's 'FS t (sftp)', 'FS t0 (sftp controls)' and 'FS tk' lines.
+#
+# Step version 11 (cx-private#2019): the store's columnar test-v runs the plain step's job count (one V
+# job per 8 GB available), not nproc. On box-1's arm64 read of 97ee70a49 (16 GB VM, 15,192 MB available)
+# its three files compiled at once — each a V process of ~3.4 GB rss plus a cc1 of ~1.6 GB — and the
+# VM's OOM killer took every V (dmesg: 'Out of memory: Killed process … (v)', global_oom; the step read
+# 'Killed' x4, compile 2,080 s, run 0). At 19 GB (step 9's reads) three still fitted, in 150 s.
+#
+# Step version 10 (cx-private#2039, #2038): the gate's stress corpus joins the Linux step — cx-examples'
+# 16 stress programs (goroutines, many-workers and async-futures at widths 64 and 128; 19 rows) at the
+# commit the gate records (the Makefile's SANITIZE_EXAMPLES), on the plain cx this tree builds, through
+# scripts/sanitize_corpus.cx's stress-only mode: every row fail=0 crash=0. Before it no Linux reading
+# of the stress corpus existed on any pin (box-1-lxarm2039c on 176dff7db ran no such step). cx-examples
+# is private: the HOST checks it out (gh, else ssh) under ~/.cache/cx-linux-examples and mounts it
+# read-only; no checkout makes the step red. The §1 [par] rows of cx-private#1923 are not here yet:
+# their answers are checked against cx-examples' Python 3.12 stack, which is locked for macOS arm64 only.
+#
+# Step version 9 (cx-private#2039): the store's plain test-v runs one V job per 8 GB of available
+# memory, not per 4 GB. Under step 8 on box-1's arm64 read of eeaac2c24 (4 jobs, 19,162 MB
+# available) eight plain store tests went red with 'Killed' — six of them at compile (run time 0,
+# compile 104-300 s, where one test alone compiled in 36 s on box-p-lxd; five are umbrella tests),
+# while VJOBS=2 over the store's vcx/store directory in the same VM read 141 of 142 green (box-1
+# jgsuite2, c6f426b57). At 19 GB this is 2 jobs.
+#
+# Step version 8 (cx-private#2038, the owner's ruling of 11-16): the x86-64 suite is read under
+# Rosetta, and the five process cases Rosetta cannot run faithfully are listed in
+# CX_CORPUS_UNFAITHFUL for the amd64 container only (the grader reports each SKIP with the reason,
+# counted apart from pass and fail; they stay enforced on arm64 and macOS; re-read on real hardware).
+#
+# Runs, inside ubuntu:22.04 containers (the release build's base), the suites a merge is judged by:
+# the suites of each component's own `make check` (cx-core-code, cx-core-data, cx-platform-store),
+# target by target — not its deps-check or release-hygiene, text and pin checks of the component's
+# own pins that read the same on every platform — and this tree's fixture grader (`make fixtures`),
+# with the cx and the V this tree builds.
+# arm64 runs natively on Apple Silicon; `--amd64` adds x86-64 (emulated). The checkout is
+# bind-mounted read-only and copied inside (scripts/release_linux.cx's lean copy), the V fork is
+# built there from its own tree, so the host's vcx/target and third_party/re2/obj are never written.
+#
+# Usage (docker on PATH, its context or DOCKER_HOST naming the runtime):
+#   cx --allow-all scripts/linux_suites_docker.cx            # linux/arm64
+#   cx --allow-all scripts/linux_suites_docker.cx --amd64    # linux/arm64, then linux/amd64
+#   cx --allow-all scripts/linux_suites_docker.cx --amd64-only   # linux/amd64 alone (an Intel box: native)
+#   VFORK_SRC=/path/to/v cx --allow-all scripts/...          # a candidate fork
+#
+# Each step prints `== <step> rc=<n> (<s> s)` and, when red, its failing lines; each platform ends
+# with `LINUX-SUITES <arch>: PASS` or `LINUX-SUITES <arch>: FAIL (<n> red)`. The exit is 0 only when
+# every platform passed (1 when a step was red, the container's own code when it stopped early).
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib './scripts/unfaithful.cx' as=uf]
+
+[?def cat scope=public ($parts) [$strings:join $parts '']]
+[?def say scope=public impure ($s) [$env:write-line $s]]
+
+# a directory's physical path (`cd DIR && pwd -P`); a missing one exits 1
+[?def phys scope=public impure ($dir)
+  [?let [= $argv ('pwd', '-P')]
+        [= $r [$process:run $argv cwd=$dir capture={stdout: :pipe, stderr: :inherit}]]
+    [?match $r [case [err$e] [?let [= $_ [$io:write-line [$env:stderr] [$string $e@message]]] [$env:exit 1]]]
+      [else [$strings:trim-end-chars [$string $r@stdout] "\n"]]]]]
+
+# The container program (bash in the image). Every line carries a leading | (the raw string would
+# otherwise drop its first newline and its common indentation); the bar is cut off line by line.
+[?def CONTAINER-TEXT scope=public () """|
+|    export DEBIAN_FRONTEND=noninteractive
+|    apt-get update -qq >/dev/null
+|    # the release build's set, the gate's (wrk, nc, zsh), tzdata (the zoneinfo the time corpus reads; the bare image has none)
+|    # and nix-bin (cx-platform-store's columnar tests link the front door's nix-pinned arrow-cpp, `make columnar-arrow`)
+|    # and libpq-dev / libmysqlclient-dev (cx-platform-db's engines; the store's SQL-server engine test that loaded them
+|    # went with cx-platform-store#144)
+|    apt-get install -y -qq build-essential libsqlite3-dev git make wrk netcat-openbsd procps zsh python3 tzdata pkg-config nix-bin libpq-dev libmysqlclient-dev >/dev/null
+|    mkdir -p /etc/nix && printf 'build-users-group =\nsandbox = false\nexperimental-features = nix-command flakes\n' > /etc/nix/nix.conf
+|    # Nix 2.18 or later: the store's pinned nixpkgs aborts its evaluation under an older Nix (its lib/minfeatures.nix), and
+|    # ubuntu:22.04's nix-bin is 2.6 — that Nix fetches Nix 2.24 from a pinned nixos-24.05 (the binary cache: a download,
+|    # no build) and it goes first on PATH; if the fetch fails the 2.6 stays and the columnar step's red says so
+|    nix build --out-link /opt/nix-new 'github:NixOS/nixpkgs/b134951a4c9f3c995fd7be05f3243f8ecd65d798#nixVersions.nix_2_24' >/tmp/nix.log 2>&1 \
+|      && export PATH="/opt/nix-new/bin:$PATH" || tail -5 /tmp/nix.log | sed 's/^/   nix fetch: /'
+|    echo "== nix: $(nix --version 2>&1 | head -1)"
+|    arch=$(uname -m)
+|    echo "== $arch: $(nproc) cpus"
+|    mkdir -p /build && cd /src
+|    tar cf - --exclude="deps/*/vcx/target" Makefile VERSION deps.cxd registry vcx scripts conformance docs/llm deps tests examples flows 2>/dev/null | tar xf - -C /build
+|    # a component's deps/<repo> links name the host's checkout: point them at /build/deps/<repo>; drop any other host link
+|    for l in $(find /build/deps -mindepth 3 -maxdepth 3 -type l -lname "/*"); do ln -sfn "/build/deps/$(basename "$l")" "$l"; done
+|    find /build/deps -type l -lname "/*" -delete
+|    for tp in v re2; do
+|      mkdir -p "/build/third_party/$tp"
+|      ( cd "/src-tp/$tp" && tar cf - --exclude=./v --exclude=./obj --exclude=./.git . ) | tar xf - -C "/build/third_party/$tp"
+|    done
+|    if [ "$V_LOCAL" != 1 ]; then rm -rf /build/third_party/v/thirdparty/tcc; fi
+|    cd /build
+|    git config --global --add safe.directory "*"
+|    if [ "$V_LOCAL" = 1 ]; then make -C third_party/v local=1 >/tmp/v.log 2>&1; else make -C third_party/v >/tmp/v.log 2>&1; fi
+|    rc=$?; echo "== V make rc=$rc"; [ $rc = 0 ] || { tail -20 /tmp/v.log | sed 's/^/   /'; exit 3; }
+|    make deps-present >/tmp/dp.log 2>&1; rc=$?; echo "== deps-present rc=$rc"; [ $rc = 0 ] || { tail -20 /tmp/dp.log | sed 's/^/   /'; exit 3; }
+|    make build-vcx >/tmp/b.log 2>&1; rc=$?; echo "== build-vcx rc=$rc"; [ $rc = 0 ] || { tail -20 /tmp/b.log | sed 's/^/   /'; exit 3; }
+|    CX=/build/deps/cx-core-code/vcx/target/cx; VB=/build/third_party/v/v
+|    echo "== cx: $("$CX" version | head -1); re2 $(ls /build/third_party/re2/obj/libre2.a 2>/dev/null || echo 'obj/libre2.a absent')"
+|    export VJOBS=$(nproc)
+|    red=0
+|    step() { label=$1; shift; t0=$(date +%s); "$@" >/tmp/s.log 2>&1; rc=$?; echo "== $label rc=$rc ($(( $(date +%s) - t0 )) s)"
+|      if [ $rc != 0 ]; then red=$((red + 1))
+|        # the cause first: a red with many FAIL lines (a compile red in every test) printed only its FAIL list before step 7
+|        grep -E "error:|undefined reference|cannot find|No such file|ld returned|Killed|signal [0-9]|GLIBC" /tmp/s.log | grep -v "^ *FAIL" | head -16 | sed 's/^/   cause: /'
+|        grep -E "^ *FAIL|FAIL:|enforced|mismatch|expected|got: |\*\*\*|refused|not found" /tmp/s.log | grep -v "^ *PASS" | head -24 | sed 's/^/   /'; echo "   -- its last 6 lines"; tail -6 /tmp/s.log | sed 's/^/   /'; fi; }
+|    # The suites of each component's `make check`, target by target, with this tree's cx and V. Its deps-check and
+|    # release-hygiene are not run here: they read the component's OWN pins and their spec paths (a component checkout
+|    # with its deps/ synced to its deps.cxd, which needs the component's own fetch), text and pin checks that read the same
+|    # on every platform; the components' own checks run them.
+|    # cx-core-code's `corpus` target stops at its first red file: its files run one by one here, each red named with its cases
+|    step "core-code make lint" make -C /build/deps/cx-core-code lint CX_BIN=$CX V=$VB
+|    for f in $(cd /build/deps/cx-core-code && ls conformance/stdlib/*.cxd); do
+|      ( cd /build/deps/cx-core-code && "$CX" corpus --manual-clock "$f" ) >/tmp/c.log 2>&1; rc=$?
+|      [ $rc = 0 ] && continue
+|      red=$((red + 1)); echo "== core-code corpus $f rc=$rc $(grep -E "passed, " /tmp/c.log | tail -1)"
+|      grep -A3 "^ *FAIL" /tmp/c.log | head -24 | sed 's/^/   /'
+|    done
+|    echo "== core-code corpus: $(cd /build/deps/cx-core-code && ls conformance/stdlib/*.cxd | wc -l) files read"
+|    for t in wasm-stub-check bench-game pgo-train-check; do step "core-code make $t" make -C /build/deps/cx-core-code $t CX_BIN=$CX V=$VB; done
+|    # `-o deps-check`: a component's build and corpus name deps-check as an order-only prerequisite; it is the pin
+|    # check left out above (the container's deps/ copies carry no origin remote), so make treats it as up to date
+|    for t in lint build corpus; do step "core-data make $t" make -o deps-check -C /build/deps/cx-core-data $t CX_BIN=$CX V=$VB RE2_DIR=/build/third_party/re2; done
+|    # The store's columnar tests link the front door's nix-pinned arrow-cpp, which nixpkgs builds against its own glibc (2.38+
+|    # symbols: __isoc23_strtol, strlcpy) and gcc 15's libstdc++ (GLIBCXX_3.4.32, CXXABI_1.3.15), and whose headers need C++20:
+|    # ubuntu:22.04's gcc 11 / glibc 2.35 cannot link it (ld: undefined reference ...@GLIBC_2.38). So test-v links with the same
+|    # pinned nixpkgs's compiler (stdenv.cc, a binary-cache download): its cc / c++ go first on PATH for that step only, and the
+|    # test binaries run on nix's glibc (their interpreter). The other steps keep the image's toolchain, the release build's.
+|    np=$(sed -n 's/^COLUMNAR_NIXPKGS := //p' /build/Makefile)
+|    nix build --out-link /opt/nixcc "$np#stdenv.cc" >/tmp/nixcc.log 2>&1 || tail -5 /tmp/nixcc.log | sed 's/^/   nix cc: /'
+|    echo "== nix cc: $(/opt/nixcc/bin/cc --version 2>&1 | head -1) ($np)"
+|    for t in lint corpus inspect; do step "platform-store make $t" make -o deps-check -C /build/deps/cx-platform-store $t CX_BIN=$CX V=$VB FRONT_DOOR=/build; done
+|    # test-v in two parts, as the store's own test-v runs them (tooling/test_v.mk, from the front door): the plain V tests
+|    # with the image's cc (their build-vcx-dev builds libcx against the image's sqlite headers, which nix's glibc cannot
+|    # include: 'L_tmpnam undeclared'), then the columnar tests alone with nix's cc (-o build-vcx-dev: the dev build is done)
+|    TV="-C /build -f Makefile -f /build/deps/cx-platform-store/tooling/test_v.mk STORE_DIR=/build/deps/cx-platform-store CX_BIN=$CX V=$VB DB_REAL_PC=/usr/lib/$(gcc -dumpmachine)/pkgconfig"
+|    # the plain tests compile the whole interpreter once per test file: at VJOBS = nproc (8) in a 16 GB VM 129 of 164 failed
+|    # to compile (run time 0) while one alone compiled in 36 s (box-p-lxd, step 6) — so test-v ran one job per 4 GB available;
+|    # at 4 jobs in a 19 GB VM the umbrella tests' compiles were still Killed (box-1, eeaac2c24, step 8): one job per 8 GB
+|    sj=$(( $(awk '/MemAvailable/{print int($2 / 8388608)}' /proc/meminfo) )); [ $sj -ge 1 ] || sj=1; [ $sj -le $(nproc) ] || sj=$(nproc)
+|    echo "== platform-store test-v jobs: $sj ($(awk '/MemAvailable/{print int($2 / 1024)}' /proc/meminfo) MB available)"
+|    VJOBS=$sj step "platform-store test-v (plain)" make $TV -o cx-platform-store-test-v-columnar cx-platform-store-test-v
+|    grep -aE "^Summary for all V _test.v files" /tmp/s.log | tail -1 | sed 's/^/   /'
+|    # step 11: the columnar tests compile the whole interpreter too (~3.4 GB a V process + ~1.6 GB its cc1); at VJOBS = nproc
+|    # all three compiled at once and the 16 GB VM's OOM killer took every V (box-1 arm64, 97ee70a49: 'Killed' x4) — same $sj
+|    VJOBS=$sj PATH="/opt/nixcc/bin:$PATH" step "platform-store test-v (columnar, nix cc)" make $TV -o build-vcx-dev cx-platform-store-test-v-columnar
+|    # this tree's fixture grader, the corpus grader every merge runs
+|    step "cx-private make fixtures" make fixtures TOOL_CX=$CX
+|    # step 10: the gate's stress corpus (cx-private#2039) — cx-examples at the gate's recorded commit, mounted by the host at /src-ex,
+|    # copied writable (the ledger run writes stress/ledger/), its origin pointed at itself (sanitize_corpus fetches the sha: present)
+|    sx=$(sed -n 's/^SANITIZE_EXAMPLES := //p' /build/Makefile)
+|    if [ -d /src-ex/.git ] && [ -n "$sx" ]; then
+|      cp -a /src-ex /tmp/ex && git -C /tmp/ex remote set-url origin /tmp/ex
+|      step "stress corpus (cx-examples $(echo $sx | cut -c1-9), plain cx)" "$CX" --allow-all scripts/sanitize_corpus.cx "$CX" /tmp/ex "$sx" "$CX" stress-only
+|      grep -E "sanitize-corpus: (stress corpus|\[par\]|  RED)" /tmp/s.log | head -24 | sed 's/^/   /'
+|    else red=$((red + 1)); echo "== stress corpus rc=2 (no cx-examples checkout at /src-ex, or no SANITIZE_EXAMPLES in the Makefile): host checkout '${CX_EXAMPLES_HOST:-unset}'; /src-ex $([ -d /src-ex ] && echo present || echo absent), /src-ex/.git $([ -d /src-ex/.git ] && echo present || echo absent); SANITIZE_EXAMPLES '${sx:-empty}'"; fi
+|    if [ $red = 0 ]; then echo "LINUX-SUITES $arch: PASS"; exit 0; fi
+|    echo "LINUX-SUITES $arch: FAIL ($red red)"; exit 1
+|  """]
+[?def CONTAINER scope=public ()
+  [$strings:join [?to-array [?for [in $l [$strings:split [$CONTAINER-TEXT] "\n"]] [yield [$strings:slice $l 2 [$strings:length $l]]]]] "\n"]]
+
+# The cases a container cannot run faithfully (cx-private#2038) come from the checked-in list
+# registry/unfaithful.cxd (one row per case: id, host, why — the five process cases Rosetta cannot run
+# faithfully today, the probe on cx-private#2039 issuecomment-6920568808), through scripts/unfaithful.cx:
+# the step refuses to start any container while a row names an id no corpus in this tree carries (or
+# names no host or no why), and hands each platform its rows as CX_CORPUS_UNFAITHFUL, one line per row,
+# '<id> : <why>' — cx-core-data vcx/grading/document.v reports each SKIP with the reason.
+[?def unfaithful-list scope=public impure ($root)
+  [?let [= $t [$cx:parse [$io:read-file [$cat ($root, '/registry/unfaithful.cxd')]]]]
+    [$first [?for [in $e $t//unfaithful-cases] [yield $e]]]]]
+
+# step 10: cx-examples (private) checked out on the HOST at the commit the gate records (the Makefile's SANITIZE_EXAMPLES),
+# under ~/.cache/cx-linux-examples (gh, else ssh); its path, or '' when it could not be checked out (the step then reads red)
+[?def examples-dir scope=public impure ($root)
+  [?let [= $d [$cat ([$env:var-or-default 'HOME' '/tmp'], '/.cache/cx-linux-examples')]]
+        [= $sh "R=$1; D=$2; S=$(sed -n 's/^SANITIZE_EXAMPLES := //p' \"$R/Makefile\"); [ -n \"$S\" ] || exit 2; mkdir -p \"$(dirname \"$D\")\"; [ -d \"$D/.git\" ] || gh repo clone cx-home/cx-examples \"$D\" -- -q 2>/dev/null || git clone -q git@github.com:cx-home/cx-examples.git \"$D\" || exit 2; git -C \"$D\" cat-file -e \"$S^{commit}\" 2>/dev/null || git -C \"$D\" fetch -q origin \"$S\" || exit 2; git -C \"$D\" checkout -q --detach \"$S\" || exit 2; echo \"$S\""]
+        [= $argv ('sh', '-c', $sh, 'sh', $root, $d)]
+        [= $r [$process:run $argv capture={stdout: :pipe, stderr: :inherit}]]
+    [?match $r [case [err$e] [?let [= $_ [$say [$cat ('[linux-suites] cx-examples checkout: ', [$string $e@message])]]] '']]
+      [else [?if [= $r@exit-code 0]
+              [then [?let [= $_ [$say [$cat ('[linux-suites] cx-examples ', [$strings:trim-end-chars [$string $r@stdout] "\n"], ' at ', $d)]]] $d]]
+              [else [?let [= $_ [$say [$cat ('[linux-suites] cx-examples could not be checked out at ', $d, ' (exit ', [$string $r@exit-code], '): the stress corpus step reads red')]]] '']]]]]]]
+
+# the ids the tree's corpora carry: conformance/*.cxd and conformance/*/*.cxd here and under every deps/<repo>/
+[?def corpus-ids scope=public impure ($root)
+  [$distinct [?to-sequence
+    [?for [in $pat ('/conformance/*.cxd', '/conformance/*/*.cxd', '/deps/*/conformance/*.cxd', '/deps/*/conformance/*/*.cxd')]
+          [in $f [$io:glob [$cat ($root, $pat)]]]
+          [in $id [$uf:ids-in [$io:read-file $f]]]
+      [yield $id]]]]]
+
+# one platform's container run; its exit code (127 when docker could not be started)
+[?def run-platform scope=public impure ($platform $image $root $vfork $re2 $vlocal $unfaithful $exdir)
+  [?let [= $_h [$say [$cat ('[linux-suites] platform=', $platform, ' image=', $image)]]]
+        [= $unf [?if [= $unfaithful ''] [then ()] [else ('-e', [$cat ('CX_CORPUS_UNFAITHFUL=', $unfaithful)])]]]
+        [= $exm [?if [= $exdir ''] [then ('-e', 'CX_EXAMPLES_HOST=none (the host checkout failed; its line is above)')] [else ('-e', [$cat ('CX_EXAMPLES_HOST=', $exdir)], '-v', [$cat ([$phys $exdir], ':/src-ex:ro')])]]]
+        [= $dargv ('docker', 'run', '--rm', '--platform', $platform,
+                             '-v', [$cat ($root, ':/src:ro')],
+                             '-v', [$cat ($vfork, ':/src-tp/v:ro')],
+                             '-v', [$cat ($re2, ':/src-tp/re2:ro')],
+                             '-e', [$cat ('V_LOCAL=', $vlocal)],
+                             [?splice $unf],
+                             [?splice $exm],
+                             $image, 'bash', '-uo', 'pipefail', '-c', [$CONTAINER])]
+        [= $r [$process:run $dargv timeout-ms=86400000 capture={stdout: :inherit, stderr: :inherit}]]
+    [?match $r [case [err$e] [?let [= $_ [$io:write-line [$env:stderr] [$string $e@message]]] 127]] [else $r@exit-code]]]]
+
+[?let
+  [= $self [$path:absolute [$nth [$env:argv] 1]]]
+  [= $root [$path:dirname [$path:dirname $self]]]
+  # cx tower round 38 (cx-private#2019 AUDIT 1: 552 min from bar to close-check): `--amd64-only` runs linux/amd64 alone — on
+  # an Intel box (box-d3, the policy's linux-x86 role; it needs a docker runtime there) natively, beside box-1's arm64 half,
+  # instead of after it under Rosetta
+  [= $only [?if [> [$count [$env:argv]] 1] [then [= [$nth [$env:argv] 2] '--amd64-only']] [else false]]]
+  [= $amd64 [?if [> [$count [$env:argv]] 1] [then [or $only [= [$nth [$env:argv] 2] '--amd64']]] [else false]]]
+  [= $image [$env:var-or-default 'GATE_IMAGE' 'ubuntu:22.04']]
+  [= $vfork [$phys [$env:var-or-default 'VFORK_SRC' [$cat ($root, '/third_party/v')]]]]
+  [= $re2 [$phys [$cat ($root, '/third_party/re2')]]]
+  [= $vlocal [?if [$io:is-file [$cat ($vfork, '/vc/v.c')]] [then '1'] [else '0']]]
+  # the unfaithful-case list, checked against this tree's corpora before any container starts
+  [= $list [$unfaithful-list $root]]
+  [= $uv [$uf:check $list [$corpus-ids $root]]]
+  [= $_u [?if [$uf:ok $uv] [then [$say [$cat ('[linux-suites] ', [$uf:report $uv])]]]
+           [else [?do [$io:write-line [$env:stderr] [$cat ('[linux-suites] registry/unfaithful.cxd refused — no container starts:\n', [$uf:report $uv])]] [$env:exit 2]]]]]
+  [= $exdir [$examples-dir $root]]
+  # the checkout answers a directory or '' (its line is above); anything else is this script's own fault, named before any container starts
+  [= $_x [?if [= [$string $exdir] ''] [then null]
+           [else [?if [$io:is-directory [$string $exdir]] [then null]
+                   [else [?let [= $_ [$io:write-line [$env:stderr] [$cat ('[linux-suites] the host checkout of cx-examples answered ', [$string $exdir], ', not a directory or empty — no container starts')]]] [$env:exit 2]]]]]]]
+  [= $ra [?if $only [then [?let [= $_o [$say '[linux-suites] arm64 not run (--amd64-only: its own box runs it)']] 0]]
+           [else [$run-platform 'linux/arm64' $image $root $vfork $re2 $vlocal [$uf:env-value $list 'linux/arm64'] $exdir]]]]
+  [= $rx [?if $amd64 [then [$run-platform 'linux/amd64' $image $root $vfork $re2 $vlocal [$uf:env-value $list 'linux/amd64'] $exdir]] [else 0]]]
+  [= $_s [$say [$cat ('[linux-suites] arm64 rc=', [$string $ra], [?if $amd64 [then [$cat (', amd64 rc=', [$string $rx])]] [else '']])]]]
+  [$env:exit [?if [not [= $ra 0]] [then $ra] [else $rx]]]]

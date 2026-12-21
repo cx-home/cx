@@ -1,0 +1,1266 @@
+[; cx-platform/ftp — the FTP and FTPS module
+   (spec/03-approved/platform/ftp.md; issue #1458, RULED: 1430-e, 1430-c,
+   1430-d, 1430-g, INT-18).
+
+   A CONTROL CHANNEL, ITS DATA CONNECTIONS, AND A MAPPING (§1). RFC 959 over
+   cx-platform/net's sockets and net.md §3.6's TLS — the one upgrade http uses,
+   never a second stack — and the seven-verb file surface of file_surface.md
+   instantiated over it: list, stat, get, put, rename, delete, mkdir, whose
+   semantics are that page's and are not restated here.
+
+   EVERY DECISION IS PURE (§3.1, §4.2). The fourteen decisions below take
+   their arguments and answer: what a reply is (the code decides, the text is
+   never parsed for meaning — P-5), where a data connection may be dialed (the
+   control connection's peer, and only the PORT from the reply — P-1), whether
+   the observed TLS is the declared posture on BOTH channels (P-3), where a
+   path resolves beneath the bound root, whether a link's target escapes it,
+   what a binding is missing, whether a name is one path segment, whether an
+   observation is inside a bound ($now an ARGUMENT), what a deployment's
+   bounds are beneath the ceiling, which of the nine classes a reply code
+   lands in given the verb it answered, what a resume plan is, and how the
+   peer's MLSD, LIST and MLST text reads as the contract's [listing] and
+   [entry]. The nine verbs are loops around them over the `ftp-*` natives
+   (vcx/cxnet/stdlib_ftp_notd_wasm32_emcc.v), which carry lines and octets and
+   decide nothing: the native half answers what the peer said, as data, and
+   this half judges it.
+
+   THE POSTURE IS DECLARED (§2.4). FTPS only — tls=:explicit (AUTH TLS) or
+   tls=:implicit — both channels protected (PROT P), no opportunistic TLS and
+   no cleartext session. Passive by default; active mode is a declared opt-in
+   (§2.3). Every transfer is TYPE I (P-4).
+
+   ERROR BAND: CXER6800–CXER6819 (§6; governance.md §9.6), the last two
+   digits aligned with sftp's where the class is the same. Re-raised, never
+   re-coded: CXER0271 (a capability), CXER45xx (net's socket and TLS
+   refusals), CXER6308/6309/6310 (connector.md §4.2's credential chain). ]
+
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/map']
+
+[; ── small readers ─────────────────────────────────────────────────── ]
+
+[?def ftp--err scope=private pure [returns element] ($code::string $message::string)
+  [err code=$code message=$message]]
+
+[?def ftp--attr scope=private pure [returns string] ($el $k::string)
+  [?let [= $s [$cx:select $el [$concat "@" $k]]]
+    [?if [> [$count $s] 0] [then [$string [$first $s]]] [else ""]]]]
+
+[?def ftp--has scope=private pure [returns bool] ($el $k::string)
+  [> [$count [$cx:select $el [$concat "@" $k]]] 0]]
+
+[?def ftp--digits scope=private pure [returns bool] ($s::string)
+  [and [> [$str-length $s] 0] [$str-is-digit $s]]]
+
+[?def ftp--int scope=private pure [returns int] ($el $k::string $dflt::int)
+  [?if [$ftp--digits [$ftp--attr $el $k]] [then [$str-to-int [$ftp--attr $el $k]]] [else $dflt]]]
+
+[?def ftp--sym scope=private pure [returns string] ($el $k::string)
+  [$str-trim-chars [$ftp--attr $el $k] ":"]]
+
+[; ftp--n — how many MEMBERS a sequence has. `$count` answers content
+   arity, and over a one-member node set that is the member's own child count
+   (RULED: #584's reading), so a set is counted by its yields. ]
+[?def ftp--n scope=private pure [returns int] ($seq)
+  [$count [?to-sequence [?for [in $x $seq] [yield 1]]]]]
+
+[; ftp--from — the rest of a string from a 1-based position. ]
+[?def ftp--from scope=private pure [returns string] ($s::string $at::int)
+  [?if [> $at [$str-length $s]] [then ""] [else [$str-slice $s $at [$str-length $s]]]]]
+
+[; ── paths: lexical, normalizing, and confined (file_surface.md §2.1) ── ]
+
+[; ftp--normalize — "/" followed by the segments that survive `.`, empty
+   segments and `..` (which pops, and cannot pop above "/"). ]
+[?def ftp--normalize scope=private pure [returns string] ($p::string)
+  [?let [= $segs [?reduce [$str-split $p "/"]
+                   [using [?fn ($acc $s)
+                            [?if [= $s ".."]
+                              [then [?if [= [$count $acc] 0] [then ()]
+                                      [else [?to-sequence [?take [- [$count $acc] 1] $acc]]]]]
+                              [else [?if [or [= $s ""] [= $s "."]] [then $acc]
+                                      [else [?to-sequence [?concat $acc ($s)]]]]]]]]
+                   [init ()]]]
+    [$concat "/" [$str-join $segs "/"]]]]
+
+[; ftp--under — is `$p` the root itself or beneath it. ]
+[?def ftp--under scope=private pure [returns bool] ($root::string $p::string)
+  [?let [= $r [$ftp--normalize $root]]
+    [or [= $p $r] [or [= $r "/"] [$str-starts-with $p [$concat $r "/"]]]]]]
+
+[; ftp--join — a caller path against the root. A relative path is joined to
+   the root; an absolute path is the peer's own absolute path. Both are then
+   normalized and held to the SAME confinement, so a leading slash is not a
+   way around the root (ftp-002) — and neither is a CWD, because this module
+   never sends one: every path goes out whole, resolved here (P-7). ]
+[?def ftp--join scope=private pure [returns string] ($root::string $path::string)
+  [?if [$str-starts-with $path "/"] [then [$ftp--normalize $path]]
+    [else [$ftp--normalize [$concat $root [$concat "/" $path]]]]]]
+
+[?def ftp--dirname scope=private pure [returns string] ($p::string)
+  [?let [= $segs [?for [in $s [$str-split $p "/"]] [where [not [= $s ""]]] [yield $s]]]
+    [?if [< [$count $segs] 2] [then ""]
+      [else [$str-join [?to-sequence [?take [- [$count $segs] 1] $segs]] "/"]]]]]
+
+[?def ftp--basename scope=private pure [returns string] ($p::string)
+  [?let [= $segs [?for [in $s [$str-split $p "/"]] [where [not [= $s ""]]] [yield $s]]]
+    [?if [= [$count $segs] 0] [then ""] [else [$last $segs]]]]]
+
+[?def resolve scope=public pure [returns string] ($root::string $path::string)
+  [?let [= $p [$ftp--join $root $path]]
+    [?if [$ftp--under $root $p] [then $p]
+      [else [$ftp--err "cx-err:CXER6805"
+              [$concat "E_FTP_PATH_ESCAPE: " [$concat $path
+                [$concat " resolves to " [$concat $p
+                  [$concat ", outside the bound root " $root]]]]]]]]]]
+
+[; resolve-pair — BOTH of rename's paths, because RNFR and RNTO are two
+   commands and a module that resolved the first and passed the second
+   through would move a file out of the bound tree in one exchange (§3.3). ]
+[?def resolve-pair scope=public pure [returns element] ($root::string $from::string $to::string)
+  [?let [= $f [$resolve $root $from]]
+        [= $t [$resolve $root $to]]
+    [pair from=$f to=$t]]]
+
+[; link-target — a link's target, resolved against the root: an absolute
+   target is the peer's own absolute path, a relative one is joined to the
+   directory the link sits in. Outside the root is CXER6806 — its own code,
+   because the blame is the peer's filesystem and not the caller's path. ]
+[?def link-target scope=public pure [returns string] ($root::string $entry)
+  [?let [= $t [$ftp--attr $entry "target"]]
+        [= $at [$ftp--join $root [$ftp--attr $entry "name"]]]
+        [= $abs [?if [$str-starts-with $t "/"] [then [$ftp--normalize $t]]
+                  [else [$ftp--normalize [$concat "/" [$concat [$ftp--dirname $at] [$concat "/" $t]]]]]]]
+    [?if [$ftp--under $root $abs] [then $abs]
+      [else [$ftp--err "cx-err:CXER6806"
+              [$concat "E_FTP_LINK_ESCAPE: the link " [$concat [$ftp--attr $entry "name"]
+                [$concat " points at " [$concat $abs
+                  [$concat ", outside the bound root " [$concat $root
+                    " — the peer's filesystem, not the caller's path"]]]]]]]]]]]
+
+[; ── names (F-6) — and on this protocol a CR is a second COMMAND ────── ]
+
+[?def ftp--clean scope=private pure [returns bool] ($s::string)
+  [not [or [$str-contains $s "\r"] [or [$str-contains $s "\n"] [$str-contains $s "\u0000"]]]]]
+
+[?def check-name scope=public pure [returns string] ($name::string)
+  [?if [and [$ftp--clean $name]
+            [and [not [$str-contains $name "/"]]
+                 [and [not [= $name ""]] [and [not [= $name "."]] [not [= $name ".."]]]]]]
+    [then $name]
+    [else [$ftp--err "cx-err:CXER6807"
+            "E_FTP_NAME_INVALID: a name is one path segment — a separator, CR, LF or NUL in it is refused where it enters, and on FTP's line-oriented control channel a CR is a second command (file_surface.md F-6, ftp.md §2.1)"]]]]
+
+[; a caller's PATH carries no CR, LF or NUL in any segment either: it goes
+   out on the control channel as part of a command line. ]
+[?def ftp--check-path scope=private pure [returns string] ($path::string)
+  [?if [$ftp--clean $path] [then $path]
+    [else [$ftp--err "cx-err:CXER6807"
+            "E_FTP_NAME_INVALID: a path carrying CR, LF or NUL is refused where it enters — on the control channel it would be a second command (file_surface.md F-6)"]]]]
+
+[; ── the control channel (§2.1): a reply is a code and its text ─────── ]
+
+[?def ftp--lines scope=private pure [returns any] ($text::string)
+  [?to-sequence [?for [in $l [$str-split [$str-replace $text "\r\n" "\n"] "\n"]]
+                      [where [not [= $l ""]]]
+                      [yield $l]]]]
+
+[?def ftp--code-of scope=private pure [returns string] ($line::string)
+  [?if [< [$str-length $line] 3] [then ""] [else [$str-slice $line 1 3]]]]
+
+[?def ftp--reply-err scope=private pure [returns element] ($why::string)
+  [$ftp--err "cx-err:CXER6804" [$concat "E_FTP_PROTOCOL: " $why]]]
+
+[?def ftp--reply scope=private pure [returns element] ($code::string $text::string $lines)
+  [?element "reply"
+    [?attr "code" [$str-to-int $code]]
+    [?attr "text" $text]
+    [?splice [?to-sequence [?for [in $l $lines] [yield [line $l]]]]]]]
+
+[; read-reply — RFC 959's reply, single-line or multiline. The multiline form
+   ends at the line carrying the SAME code and a space, never at the first
+   line that merely begins with three digits: that line's text is the peer's
+   (§2.1). A reply whose closing line never arrives, a reply that is not a
+   three-digit code, or octets after the closing line are CXER6804. The code
+   decides; the text is carried and never read for meaning (P-5). ]
+[?def read-reply scope=public pure [returns element] ($text::string)
+  [?let [= $ls [$ftp--lines $text]]
+        [= $n [$count $ls]]
+    [?if [= $n 0] [then [$ftp--reply-err "an empty reply"]]
+      [else [?let [= $first [$first $ls]]
+                  [= $code [$ftp--code-of $first]]
+                  [= $sep [?if [> [$str-length $first] 3] [then [$str-slice $first 4 4]] [else " "]]]
+        [?if [not [$ftp--digits $code]]
+          [then [$ftp--reply-err "a reply line that does not begin with a three-digit code"]]
+          [else [?if [= $sep " "]
+            [then [?if [= $n 1]
+                    [then [$ftp--reply $code [$ftp--from $first 5] ([$ftp--from $first 5])]]
+                    [else [$ftp--reply-err "octets after a complete single-line reply"]]]]
+            [else [?if [not [= $sep "-"]]
+              [then [$ftp--reply-err "a reply whose code is followed by neither a space nor a hyphen"]]
+              [else [?let [= $close [$concat $code " "]]
+                          [= $rest [?to-sequence [?drop 1 $ls]]]
+                          [= $closers [?to-sequence [?for [in $l $rest] [where [$str-starts-with $l $close]] [yield $l]]]]
+                [?if [= [$ftp--n $closers] 0]
+                  [then [$ftp--reply-err [$concat "a multiline " [$concat $code " reply whose closing line never arrived"]]]]
+                  [else [?if [or [> [$ftp--n $closers] 1] [not [$str-starts-with [$last $ls] $close]]]
+                    [then [$ftp--reply-err "octets after the closing line of a multiline reply"]]
+                    [else [?let [= $mid [?to-sequence [?take [- [$count $rest] 1] $rest]]]
+                      [$ftp--reply $code [$ftp--from [$last $ls] 5]
+                        [?to-sequence [?concat ([$ftp--from $first 5]) $mid ([$ftp--from [$last $ls] 5])]]]]]]]]]]]]]]]]]]]]
+
+[; ── the data connection, and the bounce (§2.2, P-1) ───────────────── ]
+
+[?def ftp--inside scope=private pure [returns string] ($text::string)
+  [?let [= $o [$str-find $text "("]]
+        [= $c [$str-rfind $text ")"]]
+    [?if [and [$present $o] [and [$present $c] [> $c $o]]]
+      [then [$str-slice $text [+ $o 1] [- $c 1]]]
+      [else [?let [= $ws [$str-split-whitespace $text]]
+        [?if [= [$count $ws] 0] [then ""] [else [$last $ws]]]]]]]]
+
+[?def ftp--bounce-err scope=private pure [returns element] ($why::string)
+  [$ftp--err "cx-err:CXER6802" [$concat "E_FTP_PASV: " $why]]]
+
+[?def ftp--port-ok scope=private pure [returns bool] ($p::int)
+  [and [> $p 0] [< $p 65536]]]
+
+[; check-data-endpoint — the endpoint a data connection may be dialed at:
+   the control connection's PEER, and only the PORT read out of the reply. A
+   229 (EPSV, RFC 2428) names a port and nothing else; a 227 (PASV) names a
+   host too, and a host that is not the peer is the BOUNCE — refused
+   CXER6802 naming both, never dialed. A reply this module cannot read is
+   CXER6802 as well: a data endpoint is never guessed. ]
+[?def check-data-endpoint scope=public pure [returns element] ($peer::string $reply)
+  [?let [= $c [$ftp--int $reply "code" 0]]
+        [= $in [$ftp--inside [$ftp--attr $reply "text"]]]
+    [?if [= $c 229]
+      [then [?if [< [$str-length $in] 5]
+              [then [$ftp--bounce-err "a 229 reply this module cannot read"]]
+              [else [?let [= $d [$str-slice $in 1 1]]
+                          [= $parts [$str-split $in $d]]
+                [?if [not [and [= [$count $parts] 5]
+                               [and [= [$first $parts] ""]
+                                    [and [= [$last $parts] ""] [$ftp--digits [$first [?to-sequence [?drop 3 $parts]]]]]]]]
+                  [then [$ftp--bounce-err "a 229 reply whose port field this module cannot read"]]
+                  [else [?let [= $p [$str-to-int [$first [?to-sequence [?drop 3 $parts]]]]]
+                    [?if [$ftp--port-ok $p] [then [endpoint host=$peer port=$p]]
+                      [else [$ftp--bounce-err "a 229 reply naming a port outside 1..65535"]]]]]]]]]]
+      [else [?if [= $c 227]
+        [then [?let [= $f [$str-split $in ","]]
+                    [= $ok [?to-sequence [?for [in $x $f] [where [and [$ftp--digits [$str-trim $x]] [< [$str-to-int [$str-trim $x]] 256]]] [yield 1]]]]
+          [?if [not [and [= [$count $f] 6] [= [$ftp--n $ok] 6]]]
+            [then [$ftp--bounce-err "a 227 reply whose six fields this module cannot read"]]
+            [else [?let [= $v [?to-sequence [?for [in $x $f] [yield [$str-to-int [$str-trim $x]]]]]]
+                        [= $host [$str-join [?to-sequence [?for [in $x [?take 4 $v]] [yield [$string $x]]]] "."]]
+                        [= $pv [?to-sequence [?drop 4 $v]]]
+                        [= $p [+ [* [$first $pv] 256] [$last $pv]]]
+              [?if [not [= $host $peer]]
+                [then [$ftp--bounce-err [$concat "the 227 reply names " [$concat $host
+                        [$concat " and the control connection's peer is " [$concat $peer
+                          " — only the port is taken from a reply; dialing the named host is the FTP bounce (ftp.md §2.2)"]]]]]]
+                [else [?if [$ftp--port-ok $p] [then [endpoint host=$peer port=$p]]
+                  [else [$ftp--bounce-err "a 227 reply naming port 0"]]]]]]]]]]
+        [else [$ftp--bounce-err [$concat "a " [$concat [$string $c] " reply is not a data endpoint (227 or 229)"]]]]]]]]]
+
+[; ── the TLS posture (§2.4, P-3) ────────────────────────────────────── ]
+
+[?def ftp--tls-err scope=private pure [returns element] ($why::string)
+  [$ftp--err "cx-err:CXER6801" [$concat "E_FTP_TLS: " $why]]]
+
+[?def ftp--posture-ok scope=private pure [returns bool] ($t::string)
+  [or [= $t "explicit"] [= $t "implicit"]]]
+
+[; check-tls — true, or CXER6801. The posture is declared (tls=:explicit or
+   :implicit; there is no :opportunistic and no cleartext session), BOTH
+   channels are protected (a protect-data=false posture is a loosened one),
+   the control channel observed must be TLS — a refused AUTH TLS is a failed
+   session, never a cleartext fallback — and where the data channel has been
+   observed, it must be TLS too: a protected control channel beside a
+   cleartext data channel carrying the file is the downgrade that looks
+   secure in every log. ]
+[?def check-tls scope=public pure [returns bool] ($posture $observed)
+  [?let [= $t [$ftp--sym $posture "tls"]]
+        [= $ctl [$ftp--sym $observed "control"]]
+        [= $data [$ftp--sym $observed "data"]]
+        [= $why [?let [= $r [?to-sequence [?for [in $x $observed/reply] [yield $x]]]]
+                  [?if [> [$ftp--n $r] 0]
+                    [then [$concat " (the peer answered " [$concat [$ftp--attr [$first $r] "code"] ")"]]]
+                    [else ""]]]]
+    [?if [not [$ftp--posture-ok $t]]
+      [then [$ftp--tls-err "a posture is declared, never discovered — tls=:explicit or tls=:implicit; there is no :opportunistic and no cleartext session"]]
+      [else [?if [= [$ftp--sym $posture "protect-data"] "false"]
+        [then [$ftp--tls-err "protect-data=false loosens the posture: a declared posture protects BOTH channels"]]
+        [else [?if [not [= $ctl "tls"]]
+          [then [$ftp--tls-err [$concat "the control channel is not protected under tls=:" [$concat $t
+                  [$concat $why " — a refused AUTH TLS is a failed session, never a cleartext fallback"]]]]]
+          [else [?if [and [$ftp--has $observed "data"] [not [= $data "tls"]]]
+            [then [$ftp--tls-err [$concat "a cleartext data channel under a protected control channel" [$concat $why
+                    " — the file would cross in the clear (PROT P refused)"]]]]
+            [else true]]]]]]]]]]
+
+[; ── the binding (§2.5, §2.6) — the scheme, the posture, the mode ───── ]
+
+[?def ftp--value-attrs scope=private pure [returns any] ()
+  ("password", "passphrase", "secret", "key", "token", "private-key")]
+
+[?def ftp--mode-ok scope=private pure [returns bool] ($m::string)
+  [or [= $m "passive"] [= $m "active"]]]
+
+[?def ftp--mode-err scope=private pure [returns element] ($why::string)
+  [$ftp--err "cx-err:CXER6818" [$concat "E_FTP_MODE: " $why]]]
+
+[; check-binding — a credential VALUE in a binding is connector.md §4.2's
+   CXER6310, raised and not re-coded. The mode and the posture are RAISED
+   too, because a binding that violates either is not a weaker binding but
+   a different one: active mode with no declared opt-in (mode=:active) is
+   CXER6818 (§2.3), a posture outside the closed pair or a narrowing that
+   loosens it is CXER6801 (§2.4, §2.6). Everything else is REPORTED, every
+   finding at once: no root (CXER6817: no confinement, never defaulted), no
+   host (CXER6800), an auth= outside basic and anonymous (CXER6308), and
+   basic with no credential handle (CXER6309) — anonymous is a DECLARED
+   scheme that binds nothing, never an absent credential (P-6). ]
+[?def check-binding scope=public pure [returns element] ($b)
+  [?let [= $values [?for [in $n [$ftp--value-attrs]] [where [$ftp--has $b $n]] [yield $n]]]
+        [= $m [?if [$ftp--has $b "mode"] [then [$ftp--sym $b "mode"]] [else "passive"]]]
+        [= $rm [?if [$ftp--has $b "requested-mode"] [then [$ftp--sym $b "requested-mode"]] [else $m]]]
+        [= $t [$ftp--sym $b "tls"]]
+        [= $rt [?if [$ftp--has $b "requested-tls"] [then [$ftp--sym $b "requested-tls"]] [else $t]]]
+        [= $auth [$ftp--sym $b "auth"]]
+    [?if [> [$ftp--n $values] 0]
+      [then [$ftp--err "cx-err:CXER6310"
+              "E_CONNECTOR_CREDENTIAL_INLINE: a binding names a credential HANDLE and never carries its value — the value exists for the duration of one session (connector.md §4.2, ftp.md P-6)"]]
+      [else [?if [not [and [$ftp--mode-ok $m] [$ftp--mode-ok $rm]]]
+        [then [$ftp--mode-err "mode= is :passive or :active"]]
+        [else [?if [and [= $rm "active"] [not [= $m "active"]]]
+          [then [$ftp--mode-err "active mode requested with no declared opt-in — passive is the only mode a session gets for free; a deployment that wants active declares mode=:active (ftp.md §2.3)"]]
+          [else [?if [not [$ftp--posture-ok $t]]
+            [then [$ftp--tls-err "the binding declares no posture — tls=:explicit or tls=:implicit; there is no :opportunistic and no cleartext session (ftp.md §2.4)"]]
+            [else [?if [or [not [$ftp--posture-ok $rt]] [and [= $t "implicit"] [= $rt "explicit"]]]
+              [then [$ftp--tls-err "a deployment may make the posture stricter and never looser — :implicit may not be narrowed to :explicit (ftp.md §2.6)"]]
+              [else [findings
+                [?splice [?if [$ftp--has $b "root"] [then ()]
+                  [else ([finding code='cx-err:CXER6817' field=root
+                            message='E_FTP_ROOT_UNBOUND: the binding bounds no root — a session with no root has no confinement'])]]]
+                [?splice [?if [$ftp--has $b "host"] [then ()]
+                  [else ([finding code='cx-err:CXER6800' field=host
+                            message='E_FTP_SESSION: the binding names no host'])]]]
+                [?splice [?if [or [= $auth "basic"] [= $auth "anonymous"]] [then ()]
+                  [else ([finding code='cx-err:CXER6308' field=auth
+                            message='E_CONNECTOR_AUTH_SCHEME: auth= is basic or anonymous — anonymous is declared, never assumed from an absent credential'])]]]
+                [?splice [?if [or [not [= $auth "basic"]] [$ftp--has $b "credential"]] [then ()]
+                  [else ([finding code='cx-err:CXER6309' field=credential
+                            message='E_CONNECTOR_CREDENTIAL_UNBOUND: auth=basic names no credential handle'])]]]]]]]]]]]]]]]]
+
+[; ── the bounds (file_surface.md §5) ──────────────────────────────── ]
+
+[?def ftp--ceiling scope=private pure [returns element] ()
+  [bounds max-entries=10000 max-bytes=4294967296 max-seconds=3600 stall-seconds=60]]
+
+[?def ftp--seconds-since scope=private pure [returns int] ($now $at::string)
+  [$time:duration-total-s [$time:diff $now [$time:parse-rfc3339 $at]]]]
+
+[; check-bounds — true, or the bound's refusal; every bound INCLUSIVE. The
+   octet bound is measured on what has been SEEN. The duration and the stall
+   floor need an instant, and $now is an argument. The stall floor carries
+   more weight here than for SFTP: a data connection has no framing, so a
+   peer that never closes is a transfer with no end and no error (§5). ]
+[?def check-bounds scope=public pure [returns bool] ($b $obs $now::any null)
+  [?if [and [$ftp--has $obs "entries"] [> [$ftp--int $obs "entries" 0] [$ftp--int $b "max-entries" 10000]]]
+    [then [$ftp--err "cx-err:CXER6813"
+            [$concat "E_FTP_LISTING_BOUND: " [$concat [$ftp--attr $obs "entries"]
+              [$concat " entries is over the bound of " [$ftp--attr $b "max-entries"]]]]]]
+    [else [?if [and [$ftp--has $obs "bytes"] [> [$ftp--int $obs "bytes" 0] [$ftp--int $b "max-bytes" 4294967296]]]
+      [then [$ftp--err "cx-err:CXER6814"
+              [$concat "E_FTP_TRANSFER_BOUND: " [$concat [$ftp--attr $obs "bytes"]
+                [$concat " octets seen is over the bound of " [$ftp--attr $b "max-bytes"]]]]]]
+      [else [?if [= $now null] [then true]
+        [else [?if [and [$ftp--has $obs "started"]
+                        [> [$ftp--seconds-since $now [$ftp--attr $obs "started"]] [$ftp--int $b "max-seconds" 3600]]]
+          [then [$ftp--err "cx-err:CXER6815"
+                  [$concat "E_FTP_TRANSFER_TIME: the transfer has run longer than " [$concat [$ftp--attr $b "max-seconds"] " seconds"]]]]
+          [else [?if [and [$ftp--has $obs "progressed"]
+                          [> [$ftp--seconds-since $now [$ftp--attr $obs "progressed"]] [$ftp--int $b "stall-seconds" 60]]]
+            [then [$ftp--err "cx-err:CXER6815"
+                    [$concat "E_FTP_TRANSFER_TIME: no progress for longer than the stall floor of " [$concat [$ftp--attr $b "stall-seconds"] " seconds"]]]]
+            [else true]]]]]]]]]]]
+
+[?def ftp--lower scope=private pure [returns any] ($ceiling $bounds $k::string)
+  [?if [$ftp--has $bounds $k]
+    [then [?if [> [$ftp--int $bounds $k 0] [$ftp--int $ceiling $k 0]]
+            [then [$ftp--err "cx-err:CXER6813"
+                    [$concat "E_FTP_LISTING_BOUND: a deployment may lower " [$concat $k
+                      [$concat " and may not raise it — " [$concat [$ftp--attr $bounds $k]
+                        [$concat " is over the ceiling of " [$ftp--attr $ceiling $k]]]]]]]]
+            [else [$ftp--int $bounds $k 0]]]]
+    [else [$ftp--int $ceiling $k 0]]]]
+
+[; bind-bounds — the effective bounds: each the lower of the ceiling and the
+   deployment's, a raise refused CXER6813 naming the bound, at binding time. ]
+[?def bind-bounds scope=public pure [returns element] ($ceiling $bounds)
+  [?let [= $e [$ftp--lower $ceiling $bounds "max-entries"]]
+        [= $by [$ftp--lower $ceiling $bounds "max-bytes"]]
+        [= $s [$ftp--lower $ceiling $bounds "max-seconds"]]
+        [= $st [$ftp--lower $ceiling $bounds "stall-seconds"]]
+    [bounds max-entries=$e max-bytes=$by max-seconds=$s stall-seconds=$st]]]
+
+[; ── classification (§3.5) — the nine classes, and never "unknown" ───── ]
+
+[?def ftp--class-err scope=private pure [returns element] ($code::string $class $retryable::bool $why::string)
+  [?element "err"
+    [?attr "code" $code]
+    [?attr "message" $why]
+    [?attr "class" $class]
+    [?attr "retryable" $retryable]]]
+
+[; ftp--550 — the coarsest reply in the protocol, one number for four
+   answers, read by the VERB it answered and never by its text (P-5). A read
+   of a path (get, stat, list, rename's source) is :not-found; mkdir, and a
+   put the module sends only after it saw the path absent, are :exists; a
+   delete is read by the kind= the module's own MLST established before it
+   sent the command — no kind (the path was never seen) is :not-found, a
+   :dir is :not-empty (RMD of a directory with members), and a :file the
+   peer still refuses is :denied. ]
+[?def ftp--550 scope=private pure [returns element] ($verb::string $kind::string $why::string)
+  [?if [or [= $verb "get"] [or [= $verb "stat"] [or [= $verb "list"] [= $verb "rename"]]]]
+    [then [$ftp--class-err "cx-err:CXER6808" :not-found false [$concat "E_FTP_NOT_FOUND: " $why]]]
+    [else [?if [or [= $verb "mkdir"] [= $verb "put"]]
+      [then [$ftp--class-err "cx-err:CXER6810" :exists false [$concat "E_FTP_EXISTS: " $why]]]
+      [else [?if [= $verb "delete"]
+        [then [?if [= $kind "dir"]
+                [then [$ftp--class-err "cx-err:CXER6811" :not-empty false [$concat "E_FTP_NOT_EMPTY: " $why]]]
+                [else [?if [= $kind ""]
+                  [then [$ftp--class-err "cx-err:CXER6808" :not-found false [$concat "E_FTP_NOT_FOUND: " $why]]]
+                  [else [$ftp--class-err "cx-err:CXER6809" :denied false [$concat "E_FTP_DENIED: " $why]]]]]]]
+        [else [$ftp--class-err "cx-err:CXER6809" :denied false [$concat "E_FTP_DENIED: " $why]]]]]]]]]
+
+[; classify — a 2xx answers [classified state=:complete]; a 1xx or 3xx is
+   not a failure either and answers its own state. Every other reply answers
+   its class's err, carrying class= and retryable=, from a closed TABLE and
+   never from the leading digit: 450/451/452 (:busy) and 421/425/426
+   (:unavailable) are the two retryable classes and carry no wait — FTP
+   states none — 522 on a transfer is the TLS posture's CXER6801, not
+   retryable: the peer requires the data channel to resume the control
+   channel's TLS session (vsftpd's require_ssl_reuse; cx-platform-net#30) —
+   and a code this table does not name is :protocol, NOT
+   retryable (connector.md §3.9.3 row 3). The peer's text passes the name
+   check before it is carried anywhere: on this channel a CRLF in it is a
+   framing defect before it is anything else (ftp-077). ]
+[?def classify scope=public pure [returns any] ($reply)
+  [?let [= $c [$ftp--int $reply "code" -1]]
+        [= $verb [$ftp--attr $reply "verb"]]
+        [= $txt [$ftp--attr $reply "text"]]
+    [?if [not [$ftp--clean $txt]]
+      [then [$ftp--err "cx-err:CXER6807"
+              "E_FTP_NAME_INVALID: the peer's reply text carries CR, LF or NUL and is refused rather than carried into a record or a log line — on the control channel it is a second reply"]]
+      [else [?if [and [>= $c 200] [< $c 300]] [then [classified state=:complete code=$c]]
+        [else [?if [and [>= $c 100] [< $c 200]] [then [classified state=:preliminary code=$c]]
+          [else [?if [and [>= $c 300] [< $c 400]] [then [classified state=:intermediate code=$c]]
+            [else [?let [= $why [$concat $verb [$concat ": " [$concat [$string $c] [$concat " " $txt]]]]]
+              [?if [= $c 550] [then [$ftp--550 $verb [$ftp--sym $reply "kind"] $why]]
+                [else [?if [or [= $c 530] [= $c 532]] [then [$ftp--class-err "cx-err:CXER6809" :denied false [$concat "E_FTP_DENIED: " $why]]]
+                  [else [?if [or [= $c 450] [or [= $c 451] [= $c 452]]] [then [$ftp--class-err "cx-err:CXER6812" :busy true [$concat "E_FTP_BUSY: " $why]]]
+                    [else [?if [or [= $c 421] [or [= $c 425] [= $c 426]]] [then [$ftp--class-err "cx-err:CXER6800" :unavailable true [$concat "E_FTP_SESSION: " $why]]]
+                      [else [?if [= $c 522] [then [$ftp--class-err "cx-err:CXER6801" :protocol false
+                              [$concat "E_FTP_TLS: " [$concat $why " (the peer requires the data channel to resume the control channel's TLS session — session reuse)"]]]]
+                      [else [$ftp--class-err "cx-err:CXER6804" :protocol false
+                              [$concat "E_FTP_PROTOCOL: " [$concat $why " (a reply this module does not classify)"]]]]]]]]]]]]]]]]]]]]]]]]
+
+[; ── the resumable transfer (file_surface.md §4) over REST ─────────── ]
+
+[?def ftp--command scope=private pure [returns any] ($direction::string $offset::int)
+  [?if [= $direction "put"]
+    [then [?if [> $offset 0] [then :rest-stor] [else :stor]]]
+    [else [?if [> $offset 0] [then :rest-retr] [else :retr]]]]]
+
+[?def ftp--plan scope=private pure [returns element] ($request $offset::int)
+  [?let [= $size [$ftp--int $request "size" 0]]
+        [= $rem [- $size $offset]]
+    [?element "transfer"
+      [?attr "path" [$ftp--attr $request "path"]]
+      [?attr "offset" $offset]
+      [?attr "remaining" $rem]
+      [?attr "address" [$ftp--attr $request "address"]]
+      [?attr "resumed" [> $offset 0]]
+      [?attr "complete" [= $rem 0]]
+      [?attr "type" :binary]
+      [?attr "command" [$ftp--command [?if [$ftp--has $request "direction"] [then [$ftp--sym $request "direction"]] [else "get"]] $offset]]]]]
+
+[?def ftp--resume-err scope=private pure [returns element] ($why::string)
+  [$ftp--err "cx-err:CXER6816" [$concat "E_FTP_RESUME: " $why]]]
+
+[; plan-transfer — the [transfer] of file_surface.md §4.1, or CXER6816: a
+   partial longer than the source, a partial with nothing to compare it
+   against, one whose address is not the source's, or — this protocol's own
+   shape — a peer whose answer to REST (the [reply] the request carries) is
+   not 350: a peer that cannot resume is refused and NEVER silently
+   restarted from zero. With no partial there is nothing to compare, and a
+   source with no address transfers whole. Every plan is TYPE I (P-4) and
+   names the command pair it will send — REST+STOR and never APPE, which
+   appends to whatever the file now holds (§3.3). The plan carries no octets
+   and nothing from the credential chain (F-8). ]
+[?def plan-transfer scope=public pure [returns element] ($request $partial)
+  [?if [not [$ftp--has $partial "bytes"]] [then [$ftp--plan $request 0]]
+    [else [?let [= $got [$ftp--int $partial "bytes" 0]]
+                [= $size [$ftp--int $request "size" 0]]
+                [= $rest [?to-sequence [?for [in $r $request/reply] [yield $r]]]]
+      [?if [> $got $size]
+        [then [$ftp--resume-err [$concat "the partial holds " [$concat [$string $got]
+                [$concat " octets and the source " [$concat [$string $size]
+                  " — a source that shrank, or a partial of another file, is not resumable"]]]]]]
+        [else [?if [not [$ftp--has $request "address"]]
+          [then [$ftp--resume-err "the source carries no address to compare the partial against — refused, and never restarted from zero"]]
+          [else [?if [not [= [$ftp--attr $partial "address"] [$ftp--attr $request "address"]]]
+            [then [$ftp--resume-err [$concat "the partial was taken from " [$concat [$ftp--attr $partial "address"]
+                    [$concat " and the source is " [$concat [$ftp--attr $request "address"]
+                      " — the second half of one file on the first half of another"]]]]]]
+            [else [?if [and [> [$ftp--n $rest] 0] [and [> $got 0] [not [= [$ftp--int [$first $rest] "code" 0] 350]]]]
+              [then [$ftp--resume-err [$concat "the peer answered " [$concat [$ftp--attr [$first $rest] "code"]
+                      " to REST — a peer that cannot resume is refused, never restarted from zero (a restart is a second full transfer no budget planned)"]]]]
+              [else [$ftp--plan $request $got]]]]]]]]]]]]]
+
+[; ── the peer's listings as the contract's [listing] and [entry] (§3.4) ── ]
+
+[?def ftp--instant scope=private pure [returns string] ($m::string)
+  [?if [or [< [$str-length $m] 14] [not [$ftp--digits [$str-slice $m 1 14]]]] [then ""]
+    [else [$concat [$str-slice $m 1 4] [$concat "-" [$concat [$str-slice $m 5 6] [$concat "-"
+            [$concat [$str-slice $m 7 8] [$concat "T" [$concat [$str-slice $m 9 10] [$concat ":"
+              [$concat [$str-slice $m 11 12] [$concat ":" [$concat [$str-slice $m 13 14] "Z"]]]]]]]]]]]]]]
+
+[; ftp--facts — one MLSD/MLST line as [facts name= type= size= modify=
+   target=]: `fact=value;` pairs, then one space, then the name. Fact names
+   are case-insensitive (RFC 3659 §7.5). An MLST name is a pathname; the
+   caller reads the name it asked for, not the peer's spelling of it. ]
+[?def ftp--facts scope=private pure [returns any] ($line::string)
+  [?let [= $l [$str-trim-start $line]]
+        [= $sp [$str-find $l "; "]]
+    [?if [not [$present $sp]]
+      [then [$ftp--err "cx-err:CXER6804" "E_FTP_PROTOCOL: an MLSD/MLST line with no facts before its name"]]
+      [else [?let [= $fs [$str-slice $l 1 $sp]]
+                  [= $name [$ftp--from $l [+ $sp 2]]]
+                  [= $kv [?to-sequence [?for [in $f [$str-split $fs ";"]] [where [$present [$str-find $f "="]]]
+                                               [yield [pair k=[$str-lower [$str-slice $f 1 [- [$str-find $f "="] 1]]]
+                                                            v=[$ftp--from $f [+ [$str-find $f "="] 1]]]]]]]
+                  [= $fact [?fn ($k) [?let [= $h [?to-sequence [?for [in $p $kv] [where [= [$ftp--attr $p "k"] $k]] [yield [$ftp--attr $p "v"]]]]]
+                                      [?if [> [$ftp--n $h] 0] [then [$first $h]] [else ""]]]]]
+                  [= $type [$fact "type"]]
+                  [= $tl [$str-lower $type]]
+        [?if [$str-starts-with $tl "os.unix=slink:"]
+          [then [facts name=$name type=link target=[$ftp--from $type 15] modify=[$fact "modify"]]]
+          [else [?if [$str-starts-with $tl "os.unix=symlink:"]
+            [then [facts name=$name type=link target=[$ftp--from $type 17] modify=[$fact "modify"]]]
+            [else [facts name=$name type=$tl size=[$fact "size"] modify=[$fact "modify"]]]]]]]]]]]
+
+[?def ftp--kind scope=private pure [returns any] ($type::string)
+  [?if [= $type "file"] [then :file]
+    [else [?if [= $type "dir"] [then :dir]
+      [else [?if [= $type "link"] [then :link] [else :other]]]]]]]
+
+[; ftp--entry — one [entry] with the four facts and a link's target where
+   there is one; size= is absent for a kind that has none, modified= absent
+   where the peer stated no instant this module can read without a guess. ]
+[?def ftp--entry scope=private pure [returns element] ($name::string $kind $size::string $modified::string $target::string)
+  [?let [= $m [not [= $modified ""]]]
+    [?if [and [= $kind :file] [$ftp--digits $size]]
+      [then [?if $m [then [entry name=$name kind=$kind size=[$str-to-int $size] modified=$modified]]
+              [else [entry name=$name kind=$kind size=[$str-to-int $size]]]]]
+      [else [?if [= $kind :link]
+        [then [?if $m [then [entry name=$name kind=$kind modified=$modified target=$target]]
+                [else [entry name=$name kind=$kind target=$target]]]]
+        [else [?if $m [then [entry name=$name kind=$kind modified=$modified]]
+                [else [entry name=$name kind=$kind]]]]]]]]]
+
+[; ftp--judge-entry — the name through the name check, a link's target
+   through link-target (refused, never silently dropped), an unreadable
+   modify fact a :protocol refusal rather than a guessed date. ]
+[?def ftp--judge-entry scope=private pure [returns element] ($root::string $dir::string $name::string $kind $size::string $modify::string $target::string)
+  [?let [= $n [$check-name $name]]
+        [= $rel [?if [= $dir ""] [then $name] [else [$concat $dir [$concat "/" $name]]]]]
+        [= $t [?if [= $kind :link] [then [$link-target $root [entry name=$rel target=$target]]] [else ""]]]
+        [= $m [$ftp--instant $modify]]
+    [?if [?match $t [case [err] true] [else false]] [then $t]
+      [else [?if [and [not [= $modify ""]] [= $m ""]]
+        [then [$ftp--err "cx-err:CXER6804" "E_FTP_PROTOCOL: a modify fact this module cannot read — a date is never guessed"]]
+        [else $n]]]]]]
+
+[?def ftp--mlsd-one scope=private pure [returns any] ($root::string $dir::string $line::string)
+  [?let [= $f [$ftp--facts $line]]
+    [?if [?match $f [case [err] true] [else false]] [then $f]
+      [else [?let [= $type [$ftp--attr $f "type"]]
+        [?if [or [= $type "cdir"] [= $type "pdir"]] [then [skip]]
+          [else [?let [= $kind [$ftp--kind $type]]
+                      [= $name [$ftp--attr $f "name"]]
+                      [= $ok [$ftp--judge-entry $root $dir $name $kind [$ftp--attr $f "size"] [$ftp--attr $f "modify"] [$ftp--attr $f "target"]]]
+            [?if [?match $ok [case [err] true] [else false]] [then $ok]
+              [else [$ftp--entry $name $kind [$ftp--attr $f "size"] [$ftp--instant [$ftp--attr $f "modify"]] [$ftp--attr $f "target"]]]]]]]]]]]]
+
+[?def ftp--months scope=private pure [returns any] ()
+  ("Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec")]
+
+[?def ftp--unix-perms scope=private pure [returns bool] ($p::string)
+  [and [= [$str-length $p] 10]
+       [and [$str-contains "-dlpcbs" [$str-slice $p 1 1]]
+            [= [$ftp--n [?for [in $c [$str-split [$str-slice $p 2 10] ""]] [where [not [$str-contains "rwxsStT-" $c]]] [yield 1]]] 0]]]]
+
+[; the name is the rest of the line after the eighth field — found by
+   position, so a name keeps its own spacing rather than being re-joined. ]
+[?def ftp--after-fields scope=private pure [returns string] ($line::string $fields $n::int)
+  [?let [= $pos [?reduce [?to-sequence [?take $n $fields]]
+                  [using [?fn ($at $f) [+ [$str-find-from $line $f $at] [$str-length $f]]]]
+                  [init 1]]]
+    [$str-trim-start [$ftp--from $line $pos]]]]
+
+[?def ftp--list-unix scope=private pure [returns any] ($root::string $dir::string $line::string $ws)
+  [?let [= $perm [$first $ws]]
+        [= $f8 [?to-sequence [?take 8 $ws]]]
+        [= $size [$first [?to-sequence [?drop 4 $ws]]]]
+        [= $mon [$first [?to-sequence [?drop 5 $ws]]]]
+        [= $day [$first [?to-sequence [?drop 6 $ws]]]]
+        [= $ty [$first [?to-sequence [?drop 7 $ws]]]]
+        [= $kc [$str-slice $perm 1 1]]
+        [= $kind [?if [= $kc "-"] [then :file] [else [?if [= $kc "d"] [then :dir] [else [?if [= $kc "l"] [then :link] [else :other]]]]]]]
+        [= $rest [$ftp--after-fields $line $f8 8]]
+        [= $arrow [$str-find $rest " -> "]]
+        [= $name [?if [and [= $kind :link] [$present $arrow]] [then [$str-slice $rest 1 [- $arrow 1]]] [else $rest]]]
+        [= $target [?if [and [= $kind :link] [$present $arrow]] [then [$ftp--from $rest [+ $arrow 4]]] [else ""]]]
+    [?if [not [and [$ftp--unix-perms $perm]
+                   [and [$ftp--digits $size]
+                        [and [> [$ftp--n [?for [in $m [$ftp--months]] [where [= $m $mon]] [yield 1]]] 0]
+                             [and [$ftp--digits $day]
+                                  [and [or [$ftp--digits $ty] [$present [$str-find $ty ":"]]]
+                                       [and [not [= $name ""]] [or [not [= $kind :link]] [not [= $target ""]]]]]]]]]]
+      [then [unreadable]]
+      [else [?let [= $ok [$ftp--judge-entry $root $dir $name $kind $size "" $target]]
+        [?if [?match $ok [case [err] true] [else false]] [then $ok]
+          [else [$ftp--entry $name $kind $size "" $target]]]]]]]]
+
+[?def ftp--list-dos scope=private pure [returns any] ($root::string $dir::string $line::string $ws)
+  [?let [= $date [$first $ws]]
+        [= $tm [$first [?to-sequence [?drop 1 $ws]]]]
+        [= $third [$first [?to-sequence [?drop 2 $ws]]]]
+        [= $kind [?if [= $third "<DIR>"] [then :dir] [else :file]]]
+        [= $name [$ftp--after-fields $line [?to-sequence [?take 3 $ws]] 3]]
+    [?if [not [and [= [$str-length $date] 8]
+                   [and [= [$ftp--n [$str-find-all $date "-"]] 2]
+                        [and [or [$str-ends-with $tm "AM"] [$str-ends-with $tm "PM"]]
+                             [and [or [= $third "<DIR>"] [$ftp--digits $third]] [not [= $name ""]]]]]]]
+      [then [unreadable]]
+      [else [?let [= $ok [$ftp--judge-entry $root $dir $name $kind $third "" ""]]
+        [?if [?match $ok [case [err] true] [else false]] [then $ok]
+          [else [$ftp--entry $name $kind $third "" ""]]]]]]]]
+
+[; a LIST line is read only in the two shapes this module recognizes — the
+   Unix `ls -l` line and the DOS one — and neither states an instant this
+   module can read without a guess (no year, or a two-digit one), so a LIST
+   entry carries no modified=. Anything else is [unreadable], and one
+   unreadable line refuses the whole listing: it is never half-read. ]
+[?def ftp--list-one scope=private pure [returns any] ($root::string $dir::string $line::string)
+  [?let [= $ws [$str-split-whitespace $line]]
+    [?if [and [= [$count $ws] 2] [and [= [$first $ws] "total"] [$ftp--digits [$last $ws]]]] [then [skip]]
+      [else [?if [>= [$count $ws] 9] [then [$ftp--list-unix $root $dir $line $ws]]
+        [else [?if [>= [$count $ws] 4] [then [$ftp--list-dos $root $dir $line $ws]]
+          [else [unreadable]]]]]]]]]
+
+[?def ftp--rel scope=private pure [returns string] ($root::string $abs::string)
+  [?let [= $r [$ftp--normalize $root]]
+    [?if [= $abs $r] [then ""]
+      [else [?if [= $r "/"] [then [$str-trim-chars $abs "/"]]
+        [else [$str-trim-chars [$str-replace-first $abs $r ""] "/"]]]]]]]
+
+[; read-listing — the peer's MLSD (`:mlsd`, RFC 3659 §7, specified) or LIST
+   (`:list`, unspecified, read in the two shapes above) text as a [listing]:
+   every name through the name check, every link's target resolved against
+   the root and refused if it escapes (never silently dropped), `.` and `..`
+   (MLSD's cdir and pdir) not members, complete=true — a listing is complete
+   or it is a refusal (F-2). A LIST output this module does not recognize is
+   CXER6819. `$path` is the listed directory; absent, the root. ]
+[?def read-listing scope=public pure [returns element] ($root::string $format $text::string $path::string "")
+  [?let [= $abs [?if [= $path ""] [then [$ftp--normalize $root]] [else [$ftp--normalize $path]]]]
+        [= $dir [$ftp--rel $root $abs]]
+        [= $fmt [$str-trim-chars [$string $format] ":"]]
+        [= $rows [?to-sequence [?for [in $l [$ftp--lines $text]]
+                                     [yield [?if [= $fmt "list"] [then [$ftp--list-one $root $dir $l]]
+                                              [else [$ftp--mlsd-one $root $dir $l]]]]]]]
+        [= $bad [?to-sequence [?for [in $e $rows] [where [?match $e [case [err] true] [else false]]] [yield $e]]]]
+        [= $unread [?to-sequence [?for [in $e $rows] [where [= [$name $e] "unreadable"]] [yield $e]]]]
+        [= $es [?to-sequence [?for [in $e $rows] [where [= [$name $e] "entry"]] [yield $e]]]]
+    [?if [> [$ftp--n $bad] 0] [then [$first $bad]]
+      [else [?if [> [$ftp--n $unread] 0]
+        [then [$ftp--err "cx-err:CXER6819"
+                "E_FTP_LISTING_UNREADABLE: a LIST output in a shape this module does not recognize — never half-read, because a guessed column is a size and a date written into a record as facts (ftp.md §3.4)"]]
+        [else [listing path=$abs complete=true [?splice $es]]]]]]]]
+
+[; read-entry — the [entry] for one path from MLST's one fact line: what the
+   entry IS and never what it points at — a link is a :link, its target= as
+   the peer stated it, checked against the root before it is carried. ]
+[?def read-entry scope=public pure [returns element] ($root::string $path::string $text::string)
+  [?let [= $f [$ftp--facts [$first [$ftp--lines $text]]]]
+    [?if [?match $f [case [err] true] [else false]] [then $f]
+      [else [?let [= $name [$ftp--basename $path]]
+                  [= $kind [$ftp--kind [$ftp--attr $f "type"]]]
+                  [= $ok [$ftp--judge-entry $root [$ftp--dirname [$ftp--rel $root [$ftp--join $root $path]]] $name $kind
+                           [$ftp--attr $f "size"] [$ftp--attr $f "modify"] [$ftp--attr $f "target"]]]
+        [?if [?match $ok [case [err] true] [else false]] [then $ok]
+          [else [$ftp--entry $name $kind [$ftp--attr $f "size"] [$ftp--instant [$ftp--attr $f "modify"]] [$ftp--attr $f "target"]]]]]]]]]
+
+[; ── the session (§2) — the impure half, loops around the above ────── ]
+
+[; An err is discriminated INLINE (`[?match $v [case [err] true] …]`) and
+   never through a helper: a call's operands propagate an err, so a helper
+   handed one would answer the err instead of `true` (the connector kit's
+   rule). Every step below that precedes an effect is checked that way, so no
+   native is ever reached with a refused step's absence for an argument. ]
+
+[?def ftp--opt scope=private pure [returns any] ($opts::map $k::string $dflt)
+  [?else [$map:get $opts $k] $dflt]]
+
+[; ftp--ask — a native's raw reply read as a reply; a native's err passes. ]
+[?def ftp--ask scope=private pure [returns any] ($raw)
+  [$read-reply [$ftp--attr $raw "text"]]]
+
+[?def ftp--in scope=private pure [returns bool] ($r $lo::int $hi::int)
+  [and [>= [$ftp--int $r "code" 0] $lo] [< [$ftp--int $r "code" 0] $hi]]]
+
+[; ftp--refuse — a reply that is not the one the step needs, as its class's
+   err; a non-failure the step did not expect (a 1xx where a 2xx belongs) is
+   :protocol, never a success. ]
+[?def ftp--refuse scope=private pure [returns element] ($r $verb::string $kind::string "")
+  [?let [= $c [$classify [reply code=[$ftp--int $r "code" 0] verb=$verb kind=$kind text=[$ftp--attr $r "text"]]]]
+    [?if [?match $c [case [err] true] [else false]] [then $c]
+      [else [$ftp--class-err "cx-err:CXER6804" :protocol false
+              [$concat "E_FTP_PROTOCOL: " [$concat $verb [$concat ": an unexpected " [$concat [$ftp--attr $r "code"] " reply"]]]]]]]]]
+
+[; ftp--step — send one command, and answer the reply if its code is at
+   least lo and below hi, or the refusal. ]
+[?def ftp--step scope=private impure [returns any] ($s $line::string $verb::string $lo::int $hi::int $kind::string "")
+  [?let [= $r [$ftp--ask [$ftp-exchange $s $line]]]
+    [?if [?match $r [case [err] true] [else false]] [then $r]
+      [else [?if [$ftp--in $r $lo $hi] [then $r] [else [$ftp--refuse $r $verb $kind]]]]]]]
+
+[?def ftp--quit scope=private impure [returns null] ($s)
+  [$ftp-close $s]]
+
+[?def ftp--fail scope=private impure [returns element] ($s $e)
+  [?let [= $closed [$ftp-close $s]] $e]]
+
+[; ftp--feat — whether the peer offers MLST/MLSD (RFC 3659), read off FEAT's
+   feature lines; a peer refusing FEAT offers nothing beyond RFC 959. ]
+[?def ftp--feat scope=private impure [returns bool] ($s)
+  [?let [= $r [$ftp--ask [$ftp-exchange $s "FEAT"]]]
+    [?if [?match $r [case [err] true] [else false]] [then false]
+      [else [?if [not [$ftp--in $r 200 300]] [then false]
+        [else [> [$ftp--n [?for [in $l $r/line] [where [$str-starts-with [$str-upper [$str-trim [$string $l]]] "MLST"]] [yield 1]]] 0]]]]]]]
+
+[?def ftp--login scope=private impure [returns any] ($s $binding $opts::map)
+  [?let [= $anon [= [$ftp--sym $binding "auth"] "anonymous"]]
+        [= $user [$ftp--opt $opts "user" [$ftp--attr $binding "user"]]]
+        [= $r [$ftp--ask [$ftp-login $s $user [$ftp--opt $opts "credential" ""] $anon]]]
+    [?if [?match $r [case [err] true] [else false]] [then $r]
+      [else [?if [$ftp--in $r 200 300] [then $r]
+        [else [$ftp--err "cx-err:CXER6803"
+                [$concat "E_FTP_AUTH: the USER/PASS exchange failed under the bound credential (the peer answered "
+                  [$concat [$ftp--attr $r "code"] ")"]]]]]]]]]
+
+[; open — dial the control connection (TLS from the first octet under
+   :implicit), read the greeting, and under :explicit issue AUTH TLS and
+   upgrade — a refused AUTH TLS is CXER6801 through check-tls, never a
+   cleartext session (P-3). Only then the credential: USER/PASS inside the
+   protected channel (the password never crosses a CX string — the native
+   consumes it at the effect point), then PBSZ 0 and PROT P, whose answer
+   check-tls judges before any data connection exists, then TYPE I (P-4).
+   The binding names handles and never values; the caller hands `open` the
+   resolved `credential:` (a string or a [?secret]) and `user:`, and the
+   transport map (`tls:` — net.md §3.6's). Idempotent per binding: a live
+   session for the same binding is answered again, never a second control
+   connection. ]
+[?def open scope=public impure [returns element] ($binding $opts::map {})
+  [?let [= $f [$check-binding $binding]]
+        [= $bad [?to-sequence [?for [in $x $f/finding] [yield $x]]]]
+    [?if [> [$ftp--n $bad] 0]
+      [then [$ftp--err [$ftp--attr [$first $bad] "code"] [$ftp--attr [$first $bad] "message"]]]
+      [else [?let [= $posture [posture tls=[$ftp--attr $binding "tls"] protect-data=true]]
+                  [= $s0 [$ftp-connect $binding {timeout: [$ftp--opt $opts "timeout" 30000],
+                                                 tls: [$ftp--opt $opts "tls" {}]}]]
+        [?if [?match $s0 [case [err] true] [else false]] [then $s0]
+          [else [?if [= [$ftp--sym $s0 "state"] "open"] [then $s0]
+            [else [?let [= $g [$ftp--ask [$ftp-exchange $s0 ""]]]
+              [?if [?match $g [case [err] true] [else false]] [then [$ftp--fail $s0 $g]]
+                [else [?if [not [$ftp--in $g 200 300]] [then [$ftp--fail $s0 [$ftp--refuse $g "open"]]]
+                  [else [?let [= $s [?if [= [$ftp--sym $s0 "control"] "tls"] [then $s0]
+                                      [else [?let [= $a [$ftp--ask [$ftp-exchange $s0 "AUTH TLS"]]]
+                                        [?if [?match $a [case [err] true] [else false]] [then $a]
+                                          [else [?if [= [$ftp--int $a "code" 0] 234] [then [$ftp-starttls $s0]]
+                                            [else [$check-tls $posture
+                                                    [observed control=:cleartext data=:cleartext
+                                                      [reply code=[$ftp--int $a "code" 0]]]]]]]]]]]]
+                    [?if [?match $s [case [err] true] [else false]] [then [$ftp--fail $s0 $s]]
+                      [else [?let [= $ctl [$check-tls $posture [observed control=[?if [= [$ftp--sym $s "control"] "tls"] [then :tls] [else :cleartext]]]]]
+                        [?if [?match $ctl [case [err] true] [else false]] [then [$ftp--fail $s $ctl]]
+                          [else [?let [= $in [$ftp--login $s $binding $opts]]
+                            [?if [?match $in [case [err] true] [else false]] [then [$ftp--fail $s $in]]
+                              [else [?let [= $pb [$ftp--ask [$ftp-exchange $s "PBSZ 0"]]]
+                                          [= $pr [?if [?match $pb [case [err] true] [else false]] [then $pb]
+                                                   [else [$ftp--ask [$ftp-exchange $s "PROT P"]]]]]
+                                [?if [?match $pr [case [err] true] [else false]] [then [$ftp--fail $s $pr]]
+                                  [else [?let [= $data [$check-tls $posture
+                                                         [observed control=:tls data=[?if [$ftp--in $pr 200 300] [then :tls] [else :cleartext]]
+                                                           [reply code=[$ftp--int $pr "code" 0]]]]]
+                                    [?if [?match $data [case [err] true] [else false]] [then [$ftp--fail $s $data]]
+                                      [else [?let [= $ty [$ftp--step $s "TYPE I" "open" 200 300]]
+                                        [?if [?match $ty [case [err] true] [else false]] [then [$ftp--fail $s $ty]]
+                                          [else [?let [= $facts [$ftp--feat $s]]
+                                            [$ftp-established $s
+                                              [?element "ftp-session"
+                                                [?attr "id" [$ftp--int $s "id" 0]]
+                                                [?attr "host" [$ftp--attr $s "host"]]
+                                                [?attr "port" [$ftp--int $s "port" 21]]
+                                                [?attr "root" [$ftp--attr $s "root"]]
+                                                [?attr "peer" [$ftp--attr $s "peer"]]
+                                                [?attr "tls" [?if [= [$ftp--sym $binding "tls"] "implicit"] [then :implicit] [else :explicit]]]
+                                                [?attr "mode" [?if [= [$ftp--sym $s "mode"] "active"] [then :active] [else :passive]]]
+                                                [?attr "data-protected" true]
+                                                [?attr "facts" $facts]
+                                                [?attr "state" :open]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+[; close — QUIT, then the connection; idempotent. ]
+[?def close scope=public impure [returns null] ($session)
+  [?let [= $q [$ftp-exchange $session "QUIT"]]
+    [$ftp-close $session]]]
+
+[?def ftp--path scope=private pure [returns string] ($session $path::string)
+  [?let [= $p [$ftp--check-path $path]]
+    [$resolve [$ftp--attr $session "root"] $p]]]
+
+[?def ftp--bounds scope=private pure [returns element] ($opts::map)
+  [$bind-bounds [$ftp--ceiling] [$ftp--opt $opts "bounds" [bounds]]]]
+
+[?def ftp--limits scope=private pure [returns element] ($b)
+  [limits max-bytes=$b@max-bytes max-seconds=$b@max-seconds stall-seconds=$b@stall-seconds]]
+
+[; ftp--endpoint — the passive data endpoint: EPSV first (a port and nothing
+   else, the bounce closed at the protocol level), PASV only where the peer
+   does not implement EPSV (500, 501, 502), and either answer judged by
+   check-data-endpoint against the control connection's peer (§2.2). ]
+[?def ftp--endpoint scope=private impure [returns any] ($s)
+  [?let [= $e [$ftp--ask [$ftp-exchange $s "EPSV"]]]
+    [?if [?match $e [case [err] true] [else false]] [then $e]
+      [else [?if [= [$ftp--int $e "code" 0] 229] [then [$check-data-endpoint [$ftp--attr $s "peer"] $e]]
+        [else [?if [not [or [= [$ftp--int $e "code" 0] 500] [or [= [$ftp--int $e "code" 0] 501] [= [$ftp--int $e "code" 0] 502]]]]
+          [then [$ftp--refuse $e "list"]]
+          [else [?let [= $p [$ftp--ask [$ftp-exchange $s "PASV"]]]
+            [?if [?match $p [case [err] true] [else false]] [then $p]
+              [else [?if [= [$ftp--int $p "code" 0] 227] [then [$check-data-endpoint [$ftp--attr $s "peer"] $p]]
+                [else [$ftp--refuse $p "list"]]]]]]]]]]]]]]
+
+[?def ftp--eprt scope=private pure [returns string] ($d)
+  [?if [$str-contains [$ftp--attr $d "host"] ":"]
+    [then [$concat "EPRT |2|" [$concat [$ftp--attr $d "host"] [$concat "|" [$concat [$ftp--attr $d "port"] "|"]]]]]
+    [else [$concat "EPRT |1|" [$concat [$ftp--attr $d "host"] [$concat "|" [$concat [$ftp--attr $d "port"] "|"]]]]]]]
+
+[; ftp--data — the data connection, BEFORE the transfer command: under
+   :passive dialed at the checked endpoint (net's §4.5 guard runs again —
+   the grant covers the second dial or it does not); under :active — the
+   declared opt-in — a listener on the control connection's own address,
+   announced with EPRT. ]
+[?def ftp--data scope=private impure [returns any] ($s)
+  [?if [= [$ftp--sym $s "mode"] "active"]
+    [then [?let [= $l [$ftp-data-listen $s]]
+      [?if [?match $l [case [err] true] [else false]] [then $l]
+        [else [?let [= $r [$ftp--ask [$ftp-exchange $s [$ftp--eprt $l]]]]
+          [?if [?match $r [case [err] true] [else false]] [then [?let [= $c [$ftp-data-close $l]] $r]]
+            [else [?if [$ftp--in $r 200 300] [then $l]
+              [else [?let [= $c [$ftp-data-close $l]] [$ftp--refuse $r "list"]]]]]]]]]]]
+    [else [?let [= $e [$ftp--endpoint $s]]
+      [?if [?match $e [case [err] true] [else false]] [then $e]
+        [else [$ftp-data-dial $s $e@host $e@port]]]]]]]
+
+[; ftp--ready — after the transfer command's 1xx: under :active the peer's
+   connection is accepted and must come FROM the control connection's peer
+   (CXER6818 otherwise); then the data channel is protected — PROT P was
+   accepted at open, and check-tls held both channels to it. ]
+[?def ftp--ready scope=private impure [returns any] ($s $d)
+  [?let [= $a [?if [= [$ftp--sym $s "mode"] "active"] [then [$ftp-data-accept $d]] [else $d]]]
+    [?if [?match $a [case [err] true] [else false]] [then $a]
+      [else [?if [and [= [$ftp--sym $s "mode"] "active"] [not [= [$ftp--attr $a "peer"] [$ftp--attr $s "peer"]]]]
+        [then [?let [= $c [$ftp-data-close $a]]
+          [$ftp--mode-err [$concat "a data connection from " [$concat [$ftp--attr $a "peer"]
+            [$concat " — only the control connection's peer " [$concat [$ftp--attr $s "peer"] " may connect"]]]]]]]
+        [else [$ftp-data-secure $s $a]]]]]]]
+
+[; ftp--exchange — one data exchange: the data connection, the command, its
+   1xx, the octets (read, or written and closed), the completion reply. A
+   refusal before the 1xx closes the data connection and answers the class
+   of the peer's reply. The answer is [exchange] carrying the native's
+   [chunk] and the completion [reply], for the verb to judge. ]
+[?def ftp--exchange scope=private impure [returns any] ($s $line::string $verb::string $payload $lim)
+  [?let [= $d [$ftp--data $s]]
+    [?if [?match $d [case [err] true] [else false]] [then $d]
+      [else [?let [= $r [$ftp--ask [$ftp-exchange $s $line]]]
+        [?if [?match $r [case [err] true] [else false]] [then [?let [= $c [$ftp-data-close $d]] $r]]
+          [else [?if [not [$ftp--in $r 100 200]] [then [?let [= $c [$ftp-data-close $d]] [$ftp--refuse $r $verb]]]
+            [else [?let [= $x [$ftp--ready $s $d]]
+              [?if [?match $x [case [err] true] [else false]] [then $x]
+                [else [?let [= $chunk [?if [= $payload null] [then [$ftp-data-read $x $lim]] [else [$ftp-data-write $x $payload $lim]]]]
+                            [= $closed [$ftp-data-close $x]]
+                  [?if [?match $chunk [case [err] true] [else false]] [then $chunk]
+                    [else [?if [or [= [$ftp--sym $chunk "reason"] "stall"] [= [$ftp--sym $chunk "reason"] "seconds"]]
+                      [then [?let [= $gone [$ftp-close $s]] ($chunk, [reply code=0])]]
+                      [else [?let [= $done [$ftp--ask [$ftp-exchange $s ""]]]
+                        [?if [?match $done [case [err] true] [else false]] [then ($chunk, [reply code=421 text='the control connection closed'])]
+                          [else ($chunk, $done)]]]]]]]]]]]]]]]]]]]]
+
+[; a transfer the native half STOPPED at a limit answers the bound it met,
+   judged here by check-bounds over what it observed — the octets seen, the
+   instant it started, the last instant an octet moved — at the instant it
+   stopped. ]
+[?def ftp--judge scope=private pure [returns any] ($b $chunk)
+  [?let [= $why [$ftp--sym $chunk "reason"]]
+    [?if [or [= $why "bytes"] [or [= $why "seconds"] [= $why "stall"]]]
+      [then [?let [= $v [$check-bounds $b [observed bytes=[$ftp--int $chunk "bytes" 0]
+                                                  started=[$ftp--attr $chunk "started"]
+                                                  progressed=[$ftp--attr $chunk "progressed"]]
+                          [$time:parse-rfc3339 [$ftp--attr $chunk "ended"]]]]
+        [?if [?match $v [case [err] true] [else false]] [then $v]
+          [else [$ftp--err "cx-err:CXER6815"
+                  "E_FTP_TRANSFER_TIME: the transfer stopped making progress before the stall floor could be measured in whole seconds"]]]]]
+      [else true]]]]
+
+[?def ftp--lost scope=private pure [returns element] ($offset::int $moved::int $address::string $data $why::string)
+  [?element "err"
+    [?attr "code" "cx-err:CXER6800"]
+    [?attr "message" [$concat "E_FTP_SESSION: the transfer was cut after " [$concat [$string [+ $offset $moved]]
+      [$concat " octets (" [$concat $why ") — the operation did not complete, and it resumes from the partial"]]]]]
+    [?attr "class" :unavailable]
+    [?attr "retryable" true]
+    [partial bytes=[+ $offset $moved] address=$address]
+    [?splice [?if [= $data null] [then ()] [else ([data $data])]]]]]
+
+[?def ftp--request scope=private pure [returns element] ($path::string $size::int $opts::map $direction)
+  [?let [= $a [$ftp--opt $opts "address" ""]]
+    [?if [= $a ""]
+      [then [request path=$path size=$size direction=$direction]]
+      [else [request path=$path size=$size address=$a direction=$direction]]]]]
+
+[?def ftp--done-transfer scope=private pure [returns element] ($path::string $plan)
+  [transfer path=$path offset=$plan@offset remaining=0 address=[$ftp--attr $plan "address"]
+            resumed=$plan@resumed complete=true type=:binary bytes=0]]
+
+[; ftp--mlst — MLST on the control channel: the one fact line of a 250,
+   read by read-entry; a peer without RFC 3659 cannot answer what an entry
+   is without a guess, and is :protocol. ]
+[?def ftp--mlst scope=private impure [returns any] ($s $abs::string $verb::string)
+  [?let [= $r [$ftp--ask [$ftp-exchange $s [$concat "MLST " $abs]]]]
+    [?if [?match $r [case [err] true] [else false]] [then $r]
+      [else [?if [or [= [$ftp--int $r "code" 0] 500] [or [= [$ftp--int $r "code" 0] 501] [= [$ftp--int $r "code" 0] 502]]]
+        [then [$ftp--err "cx-err:CXER6804" "E_FTP_PROTOCOL: the peer offers no MLST (RFC 3659) — an entry's kind, size and instant are never guessed from a LIST line"]]
+        [else [?if [not [$ftp--in $r 200 300]] [then [$ftp--refuse $r $verb]]
+          [else [?let [= $fl [?to-sequence [?for [in $l $r/line] [where [$str-starts-with [$string $l] " "]] [yield [$string $l]]]]]
+            [?if [= [$ftp--n $fl] 0]
+              [then [$ftp--err "cx-err:CXER6804" "E_FTP_PROTOCOL: an MLST reply carrying no fact line"]]
+              [else [$read-entry [$ftp--attr $s "root"] $abs [$first $fl]]]]]]]]]]]]]
+
+[; the REST step of a resume, judged by plan-transfer with the peer's answer
+   on the request: 350 continues, anything else is CXER6816. ]
+[?def ftp--rest scope=private impure [returns any] ($s $request $partial $plan)
+  [?if [not $plan@resumed] [then $plan]
+    [else [?let [= $r [$ftp--ask [$ftp-exchange $s [$concat "REST " [$string $plan@offset]]]]]
+      [?if [?match $r [case [err] true] [else false]] [then $r]
+        [else [$plan-transfer [request path=[$ftp--attr $request "path"]
+                                       size=[$ftp--int $request "size" 0]
+                                       address=[$ftp--attr $request "address"]
+                                       direction=[$ftp--attr $request "direction"]
+                                [reply code=[$ftp--int $r "code" 0]]]
+                              $partial]]]]]]]
+
+[; list — one directory, bounded: MLSD where the peer offers RFC 3659,
+   LIST otherwise, read by read-listing; the octets are bounded by the
+   transfer bound and the entries by the entry bound, and a listing over
+   either is refused, never truncated. ]
+[?def list scope=public impure [returns element] ($session $path::string $opts::map {})
+  [?let [= $abs [$ftp--path $session $path]]
+        [= $b [$ftp--bounds $opts]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [?if [?match $b [case [err] true] [else false]] [then $b]
+        [else [?let [= $mlsd [= [$ftp--sym $session "facts"] "true"]]
+                    [= $x [$ftp--exchange $session [$concat [?if $mlsd [then "MLSD "] [else "LIST "]] $abs] "list" null [$ftp--limits $b]]]
+          [?if [?match $x [case [err] true] [else false]] [then $x]
+            [else [?let [= $chunk [$first $x]]
+                        [= $done [$last $x]]
+                        [= $j [$ftp--judge $b $chunk]]
+              [?if [?match $j [case [err] true] [else false]] [then $j]
+                [else [?if [not [$ftp--in $done 200 300]] [then [$ftp--refuse $done "list"]]
+                  [else [?let [= $text [$bytes-to-string-utf8 [$first $chunk/data]]]
+                              [= $l [$read-listing [$ftp--attr $session "root"] [?if $mlsd [then :mlsd] [else :list]] $text $abs]]
+                    [?if [?match $l [case [err] true] [else false]] [then $l]
+                      [else [?let [= $ok [$check-bounds $b [observed entries=[$ftp--n $l/entry]]]]
+                        [?if [?match $ok [case [err] true] [else false]] [then $ok] [else $l]]]]]]]]]]]]]]]]]]]]
+
+[; stat — MLST: what the entry IS, never what it points at (§3.3). ]
+[?def stat scope=public impure [returns element] ($session $path::string $opts::map {})
+  [?let [= $abs [$ftp--path $session $path]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [$ftp--mlst $session $abs "stat"]]]]]
+
+[; get — octets from the peer, resumably: MLST for the size, the plan made
+   before an octet moves, REST where resuming (a peer refusing it is
+   CXER6816, never a restart), RETR on the data connection. `partial:`
+   ([partial bytes= address=]) and `address:` (the source's address as the
+   caller knows it) are file_surface.md §4's resume inputs; a partial that
+   already holds every octet transfers nothing (§4.3). The file ends when the
+   data connection closes and the peer says 226: a close with no 226 — a 426,
+   a 451, a lost control connection — is CXER6800, retryable, carrying the
+   [partial] a resume starts from and the octets that arrived before the
+   cut. The answer is the [transfer], the octets riding as its [data]. ]
+[?def get scope=public impure [returns element] ($session $path::string $opts::map {})
+  [?let [= $abs [$ftp--path $session $path]]
+        [= $b [$ftp--bounds $opts]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [?if [?match $b [case [err] true] [else false]] [then $b]
+        [else [?let [= $st [$ftp--mlst $session $abs "get"]]
+          [?if [?match $st [case [err] true] [else false]] [then $st]
+            [else [?let [= $req [$ftp--request $path [$ftp--int $st "size" 0] $opts :get]]
+                        [= $partial [$ftp--opt $opts "partial" [partial]]]
+                        [= $plan0 [$plan-transfer $req $partial]]
+              [?if [?match $plan0 [case [err] true] [else false]] [then $plan0]
+                [else [?if $plan0@complete [then [$ftp--done-transfer $path $plan0]]
+                  [else [?let [= $plan [$ftp--rest $session $req $partial $plan0]]
+                    [?if [?match $plan [case [err] true] [else false]] [then $plan]
+                      [else [?let [= $x [$ftp--exchange $session [$concat "RETR " $abs] "get" null [$ftp--limits $b]]]
+                        [?if [?match $x [case [err] true] [else false]] [then $x]
+                          [else [?let [= $c [$first $x]]
+                                      [= $done [$last $x]]
+                                      [= $j [$ftp--judge $b $c]]
+                                      [= $moved [$ftp--int $c "bytes" 0]]
+                            [?if [?match $j [case [err] true] [else false]] [then $j]
+                              [else [?if [not [$ftp--in $done 200 300]]
+                                [then [?let [= $k [$ftp--refuse $done "get"]]
+                                  [?if [= [$string $k@retryable] "true"]
+                                    [then [$ftp--lost $plan@offset $moved [$ftp--attr $plan "address"] [$first $c/data] [$string $k@code]]]
+                                    [else $k]]]]
+                                [else [?element "transfer"
+                                        [?attr "path" $path]
+                                        [?attr "offset" $plan@offset]
+                                        [?attr "remaining" [- $plan@remaining $moved]]
+                                        [?attr "address" [?if $plan@resumed [then [$ftp--attr $plan "address"]] [else [$ftp--attr $c "address"]]]]
+                                        [?attr "resumed" $plan@resumed]
+                                        [?attr "complete" [= $moved $plan@remaining]]
+                                        [?attr "type" :binary]
+                                        [?attr "bytes" $moved]
+                                        [data [$first $c/data]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+[; put — octets to the peer. `$source` is the octets; `partial:` is what the
+   far side already holds, its octet count checked against the peer's own
+   MLST size before a byte is written. A fresh put never overwrites — an
+   existing path is :exists before STOR is ever sent (file_surface.md F-7);
+   a resume is REST then STOR from the offset the plan computed, never APPE. ]
+[?def put scope=public impure [returns element] ($session $path::string $source $opts::map {})
+  [?let [= $abs [$ftp--path $session $path]]
+        [= $b [$ftp--bounds $opts]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [?if [?match $b [case [err] true] [else false]] [then $b]
+        [else [?let [= $far [$ftp--mlst $session $abs "stat"]]
+                    [= $absent [and [?match $far [case [err] true] [else false]] [= [$string $far@code] "cx-err:CXER6808"]]]
+          [?if [and [?match $far [case [err] true] [else false]] [not $absent]] [then $far]
+            [else [?let [= $size [$bytes-length $source]]
+                        [= $req [$ftp--request $path $size $opts :put]]
+                        [= $partial [$ftp--opt $opts "partial" [partial]]]
+                        [= $plan0 [$plan-transfer $req $partial]]
+              [?if [?match $plan0 [case [err] true] [else false]] [then $plan0]
+                [else [?let [= $ok [$check-bounds $b [observed bytes=$plan0@remaining]]]
+                            [= $held [?if $absent [then 0] [else [$ftp--int $far "size" -1]]]]
+                  [?if [?match $ok [case [err] true] [else false]] [then $ok]
+                    [else [?if [and [not $plan0@resumed] [not $absent]]
+                      [then [$ftp--class-err "cx-err:CXER6810" :exists false
+                              [$concat "E_FTP_EXISTS: put: " [$concat $abs " is already there — put never overwrites implicitly; a caller that means to replace deletes first (file_surface.md F-7)"]]]]
+                      [else [?if $plan0@complete [then [$ftp--done-transfer $path $plan0]]
+                        [else [?if [not [= $held $plan0@offset]]
+                          [then [$ftp--resume-err [$concat "the far side holds " [$concat [$string $held]
+                                  [$concat " octets and the partial says " [$concat [$string $plan0@offset]
+                                    " — the far side is not the partial the plan was made under"]]]]]]
+                          [else [?let [= $plan [$ftp--rest $session $req $partial $plan0]]
+                            [?if [?match $plan [case [err] true] [else false]] [then $plan]
+                              [else [?let [= $x [$ftp--exchange $session [$concat "STOR " $abs] "put"
+                                                  [$bytes-slice $source $plan@offset $size] [$ftp--limits $b]]]
+                                [?if [?match $x [case [err] true] [else false]] [then $x]
+                                  [else [?let [= $c [$first $x]]
+                                              [= $done [$last $x]]
+                                              [= $j [$ftp--judge $b $c]]
+                                              [= $moved [$ftp--int $c "bytes" 0]]
+                                    [?if [?match $j [case [err] true] [else false]] [then $j]
+                                      [else [?if [not [$ftp--in $done 200 300]]
+                                        [then [?let [= $k [$ftp--refuse $done "put"]]
+                                          [?if [= [$string $k@retryable] "true"]
+                                            [then [$ftp--lost $plan@offset $moved [$ftp--attr $plan "address"] null [$string $k@code]]]
+                                            [else $k]]]]
+                                        [else [?element "transfer"
+                                                [?attr "path" $path]
+                                                [?attr "offset" $plan@offset]
+                                                [?attr "remaining" [- $plan@remaining $moved]]
+                                                [?attr "address" [$ftp--attr $plan "address"]]
+                                                [?attr "resumed" $plan@resumed]
+                                                [?attr "complete" [= $moved $plan@remaining]]
+                                                [?attr "type" :binary]
+                                                [?attr "bytes" $moved]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]]
+
+[; rename — both paths resolved against the root (§3.3: RNFR and RNTO are two
+   commands and both are confined); never over an existing target (:exists). ]
+[?def rename scope=public impure [returns element] ($session $from::string $to::string $opts::map {})
+  [?let [= $p [$resolve-pair [$ftp--attr $session "root"] [$ftp--check-path $from] [$ftp--check-path $to]]]
+    [?if [?match $p [case [err] true] [else false]] [then $p]
+      [else [?let [= $there [$ftp--mlst $session $p@to "stat"]]
+        [?if [not [?match $there [case [err] true] [else false]]]
+          [then [$ftp--class-err "cx-err:CXER6810" :exists false
+                  [$concat "E_FTP_EXISTS: rename: " [$concat $p@to " is already there — rename never replaces"]]]]
+          [else [?if [not [= [$string $there@code] "cx-err:CXER6808"]] [then $there]
+            [else [?let [= $a [$ftp--step $session [$concat "RNFR " $p@from] "rename" 300 400]]
+              [?if [?match $a [case [err] true] [else false]] [then $a]
+                [else [?let [= $r [$ftp--step $session [$concat "RNTO " $p@to] "rename" 200 300]]
+                  [?if [?match $r [case [err] true] [else false]] [then $r]
+                    [else [renamed from=$p@from to=$p@to]]]]]]]]]]]]]]]]
+
+[; delete — one file (DELE), or one EMPTY directory (RMD), the kind MLST's
+   answer; neither is recursive (F-7). An absent path is :not-found and never
+   a success; the kind rides on the classification, so a 550 reads as the
+   answer it is for the command that was sent (§3.5). ]
+[?def delete scope=public impure [returns element] ($session $path::string $opts::map {})
+  [?let [= $abs [$ftp--path $session $path]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [?let [= $st [$ftp--mlst $session $abs "delete"]]
+        [?if [?match $st [case [err] true] [else false]] [then $st]
+          [else [?let [= $kind [$ftp--sym $st "kind"]]
+                      [= $r [$ftp--step $session [$concat [?if [= $kind "dir"] [then "RMD "] [else "DELE "]] $abs]
+                              "delete" 200 300 [?if [= $kind "dir"] [then "dir"] [else "file"]]]]
+            [?if [?match $r [case [err] true] [else false]] [then $r]
+              [else [deleted path=$abs kind=$st@kind]]]]]]]]]]]
+
+[; mkdir — one directory, one segment; there is no parents= (F-7). ]
+[?def mkdir scope=public impure [returns element] ($session $path::string $opts::map {})
+  [?let [= $abs [$ftp--path $session $path]]
+    [?if [?match $abs [case [err] true] [else false]] [then $abs]
+      [else [?let [= $r [$ftp--step $session [$concat "MKD " $abs] "mkdir" 200 300]]
+        [?if [?match $r [case [err] true] [else false]] [then $r]
+          [else [made path=$abs]]]]]]]]
+
+[; ── the in-process test server (ftp_test_server_notd_wasm32_emcc.v): the
+   FTPS peer the real-socket cases and a file-drop scenario boot on
+   loopback, over an in-memory tree the caller seeds, with the adversarial
+   postures the attack classes need declared on its spec ──────────────── ]
+
+[?def test-server scope=public impure [returns element] ($spec)
+  [$ftp-test-server $spec]]
+
+[?def test-server-stop scope=public impure [returns null] ($server)
+  [$ftp-test-server-stop $server]]
+
+[?def test-server-file scope=public impure [returns any] ($server $path::string)
+  [$ftp-test-server-file $server $path]]
+
+[; co-located docs (seeded — refine in place). ]
+[module-doc name=ftp
+  [scope """FTP and FTPS (RFC 959, explicit AUTH TLS and implicit TLS, both channels protected) over cx-platform/net, and the seven-verb file surface of file_surface.md instantiated over it: list, stat, get, put, rename, delete, mkdir under a bound root no path and no link escapes, resumable transfers over REST, size, time and stall bounds. Every decision is a pure def — the reply reader, the data-endpoint check that refuses the FTP bounce, the TLS posture check, the resolution, the classification of reply codes onto the contract's nine classes, the resume plan — and the nine verbs charge the net capability for both connections."""]]
+[fn-doc name=resolve scope=public purity=pure
+  [sig """($root::string $path::string) -> string"""]
+  [summary """Resolve a path lexically beneath the bound root; a path that resolves outside it raises CXER6805."""]
+  [example [code """[?lib 'cx-platform/ftp']
+[$ftp:resolve '/srv/drop' '/etc/shadow']"""] [expect """cx-err:CXER6805"""]]
+]
+[fn-doc name=read-reply scope=public purity=pure
+  [sig """($text::string) -> element"""]
+  [summary """Read one RFC 959 reply, single-line or multiline, as [reply code= text=] with one [line] per line; a reply whose closing line never arrives raises CXER6804."""]
+]
+[fn-doc name=check-data-endpoint scope=public purity=pure
+  [sig """($peer::string $reply) -> element"""]
+  [summary """The endpoint a data connection may be dialed at: the control connection's peer and only the port from a 227 or 229 reply; a 227 naming another host is the FTP bounce and raises CXER6802."""]
+]
+[fn-doc name=check-tls scope=public purity=pure
+  [sig """($posture $observed) -> bool"""]
+  [summary """True when the observed control and data channels are both TLS under a declared tls=:explicit or tls=:implicit posture; a refused AUTH TLS or a cleartext data channel raises CXER6801."""]
+]
+[fn-doc name=classify scope=public purity=pure
+  [sig """($reply) -> any"""]
+  [summary """Map an FTP reply code, read with the verb it answered, onto the file surface's nine error classes; a completion answers [classified state=:complete], an unclassified code is :protocol and not retryable."""]
+]
+[fn-doc name=plan-transfer scope=public purity=pure
+  [sig """($request $partial) -> element"""]
+  [summary """The resume plan — offset, remaining, address, TYPE I and the REST/RETR or REST/STOR pair — or CXER6816 for a partial that does not agree with the source or a peer that refuses REST."""]
+]
+[fn-doc name=resolve-pair scope=public purity=pure
+  [sig """($root::string $from::string $to::string) -> element"""]
+  [summary """Resolve BOTH of rename's paths beneath the bound root as [pair from= to=]; either one escaping raises CXER6805 — RNFR and RNTO are two commands and both are confined."""]
+]
+[fn-doc name=link-target scope=public purity=pure
+  [sig """($root::string $entry) -> string"""]
+  [summary """Resolve a listing entry's link target against the root (a relative target from the link's own directory); a target outside the root raises CXER6806, the peer's filesystem and not the caller's path."""]
+]
+[fn-doc name=check-name scope=public purity=pure
+  [sig """($name::string) -> string"""]
+  [summary """A name is one path segment: a separator, CR, LF or NUL raises CXER6807 where it enters — on FTP's line-oriented control channel a CR is a second command."""]
+]
+[fn-doc name=check-binding scope=public purity=pure
+  [sig """($b) -> element"""]
+  [summary """Judge a binding: a credential value raises CXER6310, active mode without a declared mode=:active raises CXER6818, a missing or loosened TLS posture raises CXER6801; a missing root, host, scheme or basic credential handle is reported as [findings]."""]
+]
+[fn-doc name=check-bounds scope=public purity=pure
+  [sig """($b $obs $now) -> bool"""]
+  [summary """True when an observation is inside the bounds, every bound inclusive: entries over max-entries raise CXER6813, octets over max-bytes CXER6814, a duration or a stall past the floor CXER6815; $now is an argument."""]
+]
+[fn-doc name=bind-bounds scope=public purity=pure
+  [sig """($ceiling $bounds) -> element"""]
+  [summary """The effective bounds, each the lower of the ceiling and the deployment's; a deployment raising a bound is refused CXER6813 at binding time."""]
+]
+[fn-doc name=read-listing scope=public purity=pure
+  [sig """($root::string $format $text::string $path::string) -> element"""]
+  [summary """Read MLSD (:mlsd) or LIST (:list) output as the file surface's [listing] of [entry] elements, complete or a refusal; a LIST shape this module does not recognize raises CXER6819 and is never half-read."""]
+]
+[fn-doc name=read-entry scope=public purity=pure
+  [sig """($root::string $path::string $text::string) -> element"""]
+  [summary """Read MLST's fact line as the [entry] for one path — what the entry is and never what it points at, a link's target checked against the root."""]
+]
+[fn-doc name=open scope=public purity=impure
+  [sig """($binding $opts::map) -> element"""]
+  [summary """Open an FTPS session: dial under net, TLS from the first octet or AUTH TLS, then USER/PASS, PBSZ 0, PROT P and TYPE I, both channels held to the declared posture; idempotent per binding."""]
+]
+[fn-doc name=close scope=public purity=impure
+  [sig """($session) -> null"""]
+  [summary """QUIT and close the control connection; idempotent."""]
+]
+[fn-doc name=list scope=public purity=impure
+  [sig """($session $path::string $opts::map) -> element"""]
+  [summary """List one directory beneath the root over a data connection dialed only at the control peer — MLSD where the peer offers RFC 3659, LIST otherwise — bounded by entries and octets."""]
+]
+[fn-doc name=stat scope=public purity=impure
+  [sig """($session $path::string $opts::map) -> element"""]
+  [summary """MLST one path beneath the root and answer its [entry]; a peer without RFC 3659 is refused CXER6804 rather than guessed at."""]
+]
+[fn-doc name=get scope=public purity=impure
+  [sig """($session $path::string $opts::map) -> element"""]
+  [summary """Transfer a file from the peer in TYPE I, resumably over REST from the partial the caller holds; the octets ride as the [transfer]'s [data], and a cut transfer is CXER6800 carrying the partial it resumes from."""]
+]
+[fn-doc name=put scope=public purity=impure
+  [sig """($session $path::string $source $opts::map) -> element"""]
+  [summary """Transfer octets to the peer with STOR, resumably with REST and never APPE; an existing path is :exists before a byte is sent — put never overwrites implicitly."""]
+]
+[fn-doc name=rename scope=public purity=impure
+  [sig """($session $from::string $to::string $opts::map) -> element"""]
+  [summary """RNFR then RNTO with both paths resolved beneath the root; never over an existing target."""]
+]
+[fn-doc name=delete scope=public purity=impure
+  [sig """($session $path::string $opts::map) -> element"""]
+  [summary """Delete one file (DELE) or one empty directory (RMD), the kind MLST established; never recursive, and an absent path is :not-found."""]
+]
+[fn-doc name=mkdir scope=public purity=impure
+  [sig """($session $path::string $opts::map) -> element"""]
+  [summary """Make one directory (MKD), one segment; there is no implicit parent tree."""]
+]
+[fn-doc name=test-server scope=public purity=impure
+  [sig """($spec) -> element"""]
+  [summary """Boot the in-process FTPS test server on 127.0.0.1 over an in-memory tree the spec seeds, with the TLS identity and the adversarial postures it declares."""]
+]
+[fn-doc name=test-server-stop scope=public purity=impure
+  [sig """($server) -> null"""]
+  [summary """Stop an in-process test server."""]
+]
+[fn-doc name=test-server-file scope=public purity=impure
+  [sig """($server $path::string) -> any"""]
+  [summary """The octets the in-process test server holds at a path, or null."""]
+]

@@ -1,0 +1,391 @@
+[test-suite name=db-postgres ring=2
+  [doc [#
+The db corpus on POSTGRES (RULED: DBLANE-1, DBSRV-1): every case of db.cxd that
+reaches an engine, twinned for a real postgres server
+(spec/03-approved/core/db_access.md). db.cxd grades sqlite; db_mysql.cxd
+grades mysql; this file grades postgres. The twins keep db.cxd's numbers plus
+100 (db-010 → db-110), and the two postgres cases db.cxd used to carry as
+advisory, db-026 and db-033, live here under their own ids, enforced.
+
+THE ENGINE. A case names its engine by the URL it opens, as every db case
+does. A postgres server has a port and a password only the process that
+started it knows, so a case opens the URL in CX_DB_POSTGRES_URL — `make
+real` (tooling/db_real.cx) starts the server and sets it; nothing else
+grades this file. The binary must carry the postgres engine (`-d cx_db_pg`).
+
+ISOLATION. Every table a case writes is `CREATE TEMP TABLE`: postgres drops it
+when the case's connection closes, so the cases share one server the way
+db.cxd's share nothing — the same isolation an in-memory sqlite database
+gives, and the same expectations.
+
+WHERE A TWIN DIFFERS from its sqlite case, the difference is the engine's and
+it is named on the case: postgres's placeholders are `$1 … $N` (§7.1's table),
+an untyped parameter an operator has to type is cast (`$1::int`), §7.2's
+change summary is postgres's own, an error's words and state code are the
+server's (§6, §6.1), and a malformed URL is libpq's to refuse.
+  #]]
+
+ [case id=db-110-pg-open-exec-query-close level=core grant='net env'
+  [tags db sql postgres lifecycle success dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $create [$sql-exec $c "CREATE TEMP TABLE t (x INTEGER)"]] [= $insert [$sql-exec $c "INSERT INTO t VALUES (40), (2)"]] [= $r [$sql-query $c "SELECT SUM(x) AS total FROM t"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[rows [row [total '42']]]
+#]]
+ ]
+
+ [case id=db-111-pg-exec-result-shape level=core grant='net env'
+  [tags db sql postgres sql-exec result changes last-rowid spec-7-2 dblane-1]
+  [doc [#
+db-011's twin. §7.2's postgres row: `changes` is the RETURNED row count and
+`last-rowid` is always 0 — an INSERT without RETURNING returns no row, so the
+summary of the two-row INSERT is changes=0 last-rowid=0 where sqlite's is
+changes=2 last-rowid=2.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $create [$sql-exec $c "CREATE TEMP TABLE t (x INTEGER)"]] [= $ins [$sql-exec $c "INSERT INTO t VALUES (1), (2)"]] [= $closed [$sql-close $c]] $ins]
+#]]
+  [out-text [#
+[result changes=0 last-rowid=0]
+#]]
+ ]
+
+ [case id=db-112-pg-param-binding-strings level=core grant='net env'
+  [tags db sql postgres params binding success dblane-1]
+  [doc [#
+db-012's twin: postgres's placeholders are `$1`, `$2` (§7.1's table), and a
+text parameter under `+` is typed by the statement (`::int`), because an
+untyped `$1 + $2` is ambiguous to the server.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $r [$sql-query $c "SELECT $1::int + $2::int AS s" "40" "2"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[rows [row [s '42']]]
+#]]
+ ]
+
+ [case id=db-113-pg-param-nonstring-refuses level=core grant='net env'
+  [tags db sql postgres params nonstring CXER0100 spec-7-1 dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $r [$sql-query $c "SELECT $1 AS a" 7.5e0]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message="E_OPERAND_KIND: sql-query bind parameter 1 is not a string or int scalar — parameters are string or int scalars, or [param null=true] for an absent one (db_access.md §7.1); convert explicitly (e.g. [$concat '' $v])" at='2:64']
+#]]
+ ]
+
+ [case id=db-114-pg-malformed-url level=core grant='net'
+  [tags db sql postgres sql-open malformed error dblane-1]
+  [doc [#
+db-014's twin. A postgres URL goes to libpq whole (§4.2), so a malformed one
+is libpq's to refuse, in its words: a port that is not a number. No server is
+reached.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$sql-open "postgres://cx@127.0.0.1:notaport/cx"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1101 message='E_STORE_BACKEND_UNREACHABLE: invalid integer value "notaport" for connection option "port"' at='1:1']
+#]]
+ ]
+
+ [case id=db-115-pg-open-cap-denied level=core grant='env'
+  [tags db sql postgres sql-open capability denial dblane-1]
+  [doc [#
+db-015's twin: a networked engine gates `net` at open (§5), so the grant that
+reads the URL is not the grant that opens it.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[$sql-open [$env:var 'CX_DB_POSTGRES_URL']]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=db-026-pg-runtime-state-code level=core grant='net env'
+  [tags db sql postgres error state-code CXER1120 dblane-1]
+  [doc [#
+§6.1 for postgres (RULED: 1494-a): the SQLSTATE the server reported, as
+`sqlstate=`, beside the server's own words. Advisory in db.cxd while no
+server ran; enforced here.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $r [$sql-query $c "SELEKT 1"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: syntax error at or near "SELEKT"' at='2:64' sqlstate='42601']
+#]]
+ ]
+
+ [case id=db-128-pg-constraint-violation-is-cxer1120 level=core grant='net env'
+  [tags db sql postgres constraint error CXER1120 sql-exec dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $create [$sql-exec $c "CREATE TEMP TABLE t (x INTEGER UNIQUE)"]] [= $ins [$sql-exec $c "INSERT INTO t VALUES (1), (1)"]] [= $closed [$sql-close $c]] $ins]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: duplicate key value violates unique constraint "t_x_key"' at='2:134' sqlstate='23505']
+#]]
+ ]
+
+ [case id=db-129-pg-constraint-violation-through-sql-query level=core grant='net env'
+  [tags db sql postgres constraint error CXER1120 sql-query returning dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $create [$sql-exec $c "CREATE TEMP TABLE t (x INTEGER UNIQUE)"]] [= $r [$sql-query $c "INSERT INTO t VALUES (2), (2) RETURNING x"]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: duplicate key value violates unique constraint "t_x_key"' at='2:132' sqlstate='23505']
+#]]
+ ]
+
+ [case id=db-130-pg-datatype-mismatch-state-code level=core grant='net env'
+  [tags db sql postgres error state-code sqlstate CXER1120 dblane-1]
+  [doc [#
+db-030's twin. db-030 pins §6.1's ABSENT half — a sqlite result code the
+classification table gives no class. postgres reports a SQLSTATE for every
+failure, so that half has no postgres counterpart; the same statement answers
+the server's invalid-text-representation state.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $create [$sql-exec $c "CREATE TEMP TABLE t (x INTEGER PRIMARY KEY)"]] [= $ins [$sql-exec $c "INSERT INTO t VALUES ('abc')"]] [= $closed [$sql-close $c]] $ins]
+#]]
+  [out-text [#
+[err code=cx-err:CXER1120 message='E_SQL: invalid input syntax for type integer: "abc"' at='2:139' sqlstate='22P02']
+#]]
+ ]
+
+ [case id=db-033-pg-refused-statement-rolls-back level=core grant='net env'
+  [tags db sql postgres constraint statement-effect transactions spec-9 dblane-1]
+  [doc [#
+db-031's twin (§9, 1503-b): the failing statement rolls back, the
+autocommitted seed before it stays. Advisory in db.cxd while no server ran;
+enforced here.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $create [$sql-exec $c "CREATE TEMP TABLE t (x INTEGER UNIQUE)"]] [= $seed [$sql-exec $c "INSERT INTO t VALUES (5)"]] [= $ins [?else [$sql-exec $c "INSERT INTO t VALUES (1), (1)"] [refused]]] [= $n [$sql-query $c "SELECT count(*) AS n FROM t"]] [= $closed [$sql-close $c]] $n]
+#]]
+  [out-text [#
+[rows [row [n '1']]]
+#]]
+ ]
+
+ [case id=db-132-pg-all-or-nothing-via-transaction level=core grant='net env'
+  [tags db sql postgres constraint statement-effect transactions rollback spec-9 dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $create [$sql-exec $c "CREATE TEMP TABLE t (x INTEGER UNIQUE)"]] [= $begin [$sql-exec $c 'BEGIN']] [= $seed [$sql-exec $c "INSERT INTO t VALUES (5)"]] [= $ins [?else [$sql-exec $c "INSERT INTO t VALUES (1), (1)"] [refused]]] [= $rollback [$sql-exec $c 'ROLLBACK']] [= $n [$sql-query $c "SELECT count(*) AS n FROM t"]] [= $closed [$sql-close $c]] $n]
+#]]
+  [out-text [#
+[rows [row [n '0']]]
+#]]
+ ]
+
+ [case id=db-135-pg-sql-open-consumes-a-secret-url level=core grant='net env'
+  [tags db sql postgres sql-open secret consume SEC-1 dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [?secret [$env:var 'CX_DB_POSTGRES_URL']]]] [= $r [$sql-query $c "SELECT 40 + 2 AS s"]] [= $u [$string $c@url]] [= $closed [$sql-close $c]] [probe [url $u] $r]]
+#]]
+  [out-text [#
+[probe [url ‹redacted›] [rows [row [s '42']]]]
+#]]
+ ]
+
+ [case id=db-136-pg-param-null-binds-sql-null level=core grant='net env'
+  [tags db sql postgres params binding null absent spec-7-1 dbnul-1 dblane-1]
+  [doc [#
+db-036's twin (RULED: DBNUL-1): `[param null=true]` binds postgres's NULL at
+its position — `coalesce($1, '')` answers every row, `$1 IS NULL` is true, the
+size placeholder after it binds as usual, and '' is not absence. The
+parameter an operator reads without a column beside it is typed (`$1::text`),
+and the truth value is read as an int so the answer is db-036's.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $t [$sql-exec $c "CREATE TEMP TABLE t (k TEXT PRIMARY KEY NOT NULL)"]] [= $i [$sql-exec $c "INSERT INTO t VALUES ('k-1'), ('k-2'), ('k-3')"]] [= $walk [$sql-query $c "SELECT k FROM t WHERE k > coalesce($1, '') ORDER BY k LIMIT $2" [param name=after null=true] "5"]] [= $absent [$sql-query $c "SELECT ($1::text IS NULL)::int AS absent" [param name=after null=true]]] [= $empty [$sql-query $c "SELECT ($1::text IS NULL)::int AS absent" ""]] [= $closed [$sql-close $c]] [probe [walk $walk] [absent $absent] [empty $empty]]]
+#]]
+  [out-text [#
+[probe [walk [rows [row [k k-1]] [row [k k-2]] [row [k k-3]]]] [absent [rows [row [absent '1']]]] [empty [rows [row [absent '0']]]]]
+#]]
+ ]
+
+ [case id=db-137-pg-param-null-beside-a-value-refuses level=core grant='net env'
+  [tags db sql postgres params null absent CXER0100 spec-7-1 dbnul-1 dblane-1]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $r [$sql-query $c "SELECT $1 AS a" [param name=after null=true value='k-1']]] [= $closed [$sql-close $c]] $r]
+#]]
+  [out-text [#
+[err code=cx-err:CXER0100 message='E_OPERAND_KIND: sql-query bind parameter 1 (after) declares null=true beside value= — an absent parameter carries no value (db_access.md §7.1)' at='2:64']
+#]]
+ ]
+
+ [case id=db-148-pg-exec-many-binds-each-row level=core grant='net env'
+  [tags db sql postgres sql-exec-many params binding result spec-7-5 dblane-1]
+  [doc [#
+db-048's twin (cx-platform-db#18, db_access.md §7.5): [$sql-exec-many] runs
+one statement once a row over the rows, on postgres too — each row's run is
+the engine's own (PQexecParams), its changes summed with §7.2's postgres
+meaning (the RETURNED row count, 0 for an INSERT without RETURNING) and
+last-rowid 0; rows=3 and the three rows are in the table. Red before:
+CXER0136, no callable "sql-exec-many".
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $create [$sql-exec $c "CREATE TEMP TABLE t (id INTEGER, name TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES ($1, $2)" ([1, "a"], [2, "b"], [3, "c"])]] [= $q [$sql-query $c "SELECT count(*) AS n, sum(id) AS s FROM t"]] [= $closed [$sql-close $c]] [probe $r $q]]
+#]]
+  [out-text [#
+[probe [result changes=0 last-rowid=0 rows=3] [rows [row [n '3'] [s '6']]]]
+#]]
+ ]
+ [case id=db-149-pg-exec-many-named-rows level=core grant='net env'
+  [tags db sql postgres sql-exec-many named params binding spec-7-5 dblane-1]
+  [doc [#
+db-054's twin (RULED: DECIDE-1 (4), db_access.md §7.5): named rows on postgres
+— the statement's :name placeholders are read once a call and rewritten to one
+$k an occurrence (:id twice is two $k, each bound to the row's id: postgres
+types each occurrence by its own context, here an INTEGER column and a ::text
+cast), the `::text` cast and the ':x' inside the string literal are no
+placeholders, and each row's fields are laid in that order; element rows and map
+rows mix, [param null=true] binds NULL.
+Red before: CXER0100, row 1 is not an array of parameters; red on d79e49a
+(one $k a distinct name): CXER1120 sqlstate 42P08, inconsistent types deduced
+for parameter $1.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $create [$sql-exec $c "CREATE TEMP TABLE t (id INTEGER, name TEXT, tag TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (:id, :name, :id::text || ':x' || coalesce(:name, '-'))" ([row [name "a"] [id 1]], {id: 2 name: "b"}, [row [id 3] [name [param null=true]]])]] [= $q [$sql-query $c "SELECT id, coalesce(name, '-') AS name, tag FROM t ORDER BY id"]] [= $closed [$sql-close $c]] [probe $r $q]]
+#]]
+  [out-text [#
+[probe [result changes=0 last-rowid=0 rows=3] [rows [row [id '1'] [name a] [tag 1:xa]] [row [id '2'] [name b] [tag 2:xb]] [row [id '3'] [name '-'] [tag 3:x-]]]]
+#]]
+ ]
+
+ [case id=db-150-pg-exec-many-named-row-bare-null-binds-null level=core grant='net env'
+  [tags db sql postgres sql-exec-many named params null binding spec-7-5 dblane-1]
+  [doc [#
+db-062's twin (db_access.md §7.5; design-connector45m's DECIDE-ASK 15:20 ET 12-08,
+(a), acted 15:33): on postgres a named row's bare-null field ([row [note null]], a
+map's note: null) binds the backend's NULL through the :name-rewritten
+statement, the same cell [param null=true] stores. Red before (d79e49a):
+CXER0100, row 1: field note is not a string or int scalar.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]] [= $create [$sql-exec $c "CREATE TEMP TABLE t (id INTEGER, note TEXT)"]] [= $r [$sql-exec-many $c "INSERT INTO t VALUES (:id, :note)" ([row [id 1] [note null]], {id: 2 note: null}, [row [id 3] [note [param null=true]]])]] [= $q [$sql-query $c "SELECT id, coalesce(note, '-') AS note FROM t ORDER BY id"]] [= $closed [$sql-close $c]] [probe $r $q]]
+#]]
+  [out-text [#
+[probe [result changes=0 last-rowid=0 rows=3] [rows [row [id '1'] [note '-']] [row [id '2'] [note '-']] [row [id '3'] [note '-']]]]
+#]]
+ ]
+ [case id=db-151-pg-exec-page-one-transaction level=core grant='net env'
+  [tags db sql postgres sql-exec-page transaction named spec-7-6 dblane-1]
+  [doc [#
+db-064's twin on postgres.
+https://github.com/cx-home/cx-platform-db/issues/20 (db_access.md §7.6):
+[$sql-exec-page HANDLE SQL ROWS] writes a page in its own transaction in one
+call: BEGIN, the rows as [$sql-exec-many] runs them, COMMIT, and answers
+sql-exec-many's [result]. A row the engine refuses (a duplicate key, row 2)
+rolls the page back and answers that refusal (CXER1120, row=2): the table is as
+BEGIN / exec-many / ROLLBACK leaves it, the rows before the refused one gone
+too. A refused operand (a field no placeholder names) runs no row and answers
+CXER0100. After each refusal the handle is out of the transaction and the next
+page commits.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/env' as=env]
+[?def tally ($c) [$first [$sql-query $c "SELECT count(*) AS n FROM t"]/row/n]]
+[?def page impure ($c $ins $rows) [?let [= $r [$sql-exec-page $c $ins $rows]] [?match $r [case [err @code=$k @row=$w] [$concat [$string $k] " row " [$string $w]]] [case [err @code=$k] [$string $k]] [case [result @changes=$n @rows=$m] [$concat "ok " [$string $n] " of " [$string $m]]] [else "other"]]]]
+[?def many impure ($c $ins $rows) [?let [= $r [$sql-exec-many $c $ins $rows]] [?match $r [case [err @code=$k @row=$w] [$concat [$string $k] " row " [$string $w]]] [case [err @code=$k] [$string $k]] [case [result @changes=$n @rows=$m] [$concat "ok " [$string $n] " of " [$string $m]]] [else "other"]]]]
+[?let [= $c [$sql-open [$env:var 'CX_DB_POSTGRES_URL']]]
+      [= $_t [$sql-exec $c "CREATE TEMP TABLE t (id TEXT PRIMARY KEY NOT NULL, at TEXT NOT NULL)"]]
+      [= $ins "INSERT INTO t (id, at) VALUES (:id, :at)"]
+      [= $a [$page $c $ins ([row [id "o-1"] [at "t1"]], [row [id "o-2"] [at "t2"]], [row [id "o-3"] [at "t3"]])]]
+      [= $n1 [$tally $c]]
+      [= $b [$page $c $ins ([row [id "o-4"] [at "t4"]], [row [id "o-1"] [at "dup"]], [row [id "o-5"] [at "t5"]])]]
+      [= $n2 [$tally $c]]
+      [= $b0 [$sql-exec $c "BEGIN"]]
+      [= $b3 [$many $c $ins ([row [id "o-4"] [at "t4"]], [row [id "o-1"] [at "dup"]], [row [id "o-5"] [at "t5"]])]]
+      [= $b4 [$sql-exec $c "ROLLBACK"]]
+      [= $n3 [$tally $c]]
+      [= $m [$page $c $ins ([row [id "o-6"] [at "t6"]], [row [id "o-7"] [nope "x"]])]]
+      [= $n4 [$tally $c]]
+      [= $d [$page $c $ins ([row [id "o-8"] [at "t8"]])]]
+      [= $n5 [$tally $c]]
+      [= $_x [$sql-close $c]]
+  [$str-join ($a, [$string $n1], $b, [$string $n2], $b3, [$string $n3], $m, [$string $n4], $d, [$string $n5]) " | "]]
+#]]
+  [out-text [#
+'ok 0 of 3 | 3 | cx-err:CXER1120 row 2 | 3 | cx-err:CXER1120 row 2 | 3 | cx-err:CXER0100 | 3 | ok 0 of 1 | 4'
+#]]
+ ]
+]

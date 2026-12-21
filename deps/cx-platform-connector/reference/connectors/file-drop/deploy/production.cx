@@ -1,0 +1,35 @@
+[; reference/connectors/file-drop/deploy/production.cx — THE PRODUCTION
+   DEPLOYMENT of the file-drop package (connector.md §4.6; RULED: 1466-a,
+   1430-f, SEC-1; cx-private#1814 §8).
+
+   The SAME package as the sandbox, bound to the partner's real drop: the
+   peers change, the pins change, the credentials are a vault's handles, and
+   nothing in the feature does (CK-2). A deployment may NARROW what the
+   package declares and never widen it (a binding root= beneath the
+   gateway's is legal, above it CXER6327): the transfer bounds are lowered,
+   and the ftp posture is made STRICTER — `tls=:implicit` where the package
+   declared `:explicit` (§3.14.6). The journal is durable (file://; a store, and
+   so a journal, does not live on postgres or mysql — cx-platform-store#144). ]
+[deployment name=file-drop-production
+ [runtime
+  [journal url='file://./var/production/acts' stream=acts]
+  [secrets
+   [provider name=drop kind=sealed path='./var/drop-production.sealed' key-from='env:CX_PRODUCTION_MASTER_KEY']]
+  [authz tenant=file-drop-production
+   [delegation d-drop-prod [tenant file-drop-production] [from [principal drop-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:drop/production'] [assurance :t2] [signature s]]]
+  [connectors
+   [connector feature=file-drop
+     [gateway name=drop-sftp host='drop.partner.example' port=22 user='acme-nightly'
+       [known-hosts [host name='drop.partner.example' port=22 algorithm=ssh-ed25519 fingerprint='sha2-256:published-by-the-partner']]
+       [transfer max-bytes=524288 max-seconds=30 stall-seconds=10]
+       [retry max=5 delay=1s backoff=exponential jitter=full]
+       [budget max=60 per=1m]]
+     [gateway name=drop-ftp host='ftps.partner.example' port=990 user='acme-nightly' tls=:implicit
+       [transfer max-bytes=524288 max-seconds=30 stall-seconds=10]
+       [retry max=5 delay=1s backoff=exponential jitter=full]
+       [budget max=60 per=1m]]
+     [tenant name=tenant-drop
+       [credential gateway=drop-sftp handle='handle:drop/production/sftp']
+       [credential gateway=drop-ftp handle='handle:drop/production/ftp']]]]]]

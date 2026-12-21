@@ -1,0 +1,64 @@
+$ cx tools export ../bulk-export.feature.cxd     # the agent surface
+tool bulk-export/submit-export read-only=false
+  Submit one export job. The CRM answers its id at once and builds the file later; a second submission is a second job.
+tool bulk-export/export-status read-only=true
+  Read the state of one export job: queued, running or ready.
+tool bulk-export/download-export read-only=true
+  Download the rows of one finished export job, walked page by page.
+exit=0
+
+$ cx secrets put HANDLE --deployment ../deploy/sandbox.cx   # the bearer sealed, from stdin
+[put handle='handle:crm/export-sandbox/north-bearer' provider=crm slot=active]
+exit=0
+
+$ cx flow validate export.flow.cx --env env.cx   # the ordering, as a document
+[valid flow='sha2-256:000d2de408c49f6840aa5646236ec6c28d42c2bdccb70084625289ea21cca371' steps=3 words='flow step until pivot when needs deadline attempts every' [act name='bulk-export/submit-export' resolved='sha2-256:95976f8f1041b4a99e38c1d784a583c7fdd5dd78020026612890937e29b4c067'] [act name='bulk-export/export-status' resolved='sha2-256:76a989c1af63e4d728e47af44b6cfc51ffb6a0608ebe9e8f312266e146061c2c'] [act name='bulk-export/download-export' resolved=sha2-256:cc66a7462d15c3f67cf4e5e26eb4870c483d40f3732c41b727ffadd913408e33]]
+exit=0
+
+$ cx flow run export.flow.cx --env env.cx --journal file://var/flow/   # the same verbs, ordered by the flow
+[flow-run id=flow:sha2-256:218e23b7ad7bacc029b9f3082fce323fea5a4fcd2f578abc39979d00c6ca9b92 flow=sha2-256:000d2de408c49f6840aa5646236ec6c28d42c2bdccb70084625289ea21cca371 version=1 status=:done actor=principal:example authority=cli stream=flow:sha2-256:218e23b7ad7bacc029b9f3082fce323fea5a4fcd2f578abc39979d00c6ca9b92
+  [args
+    [kind contacts]
+  ]
+  [step name=submit status=:done pivot=true ord=3 activated=2
+    [result
+      [export-job id=x-1 state=queued ready=false]
+    ]
+    [do 'bulk-export/submit-export' [kind contacts]]
+  ]
+  [until name=await-export status=:done ord=20 activated=4 iteration=3]
+  [step name=poll status=:done ord=19 activated=18 iteration=3
+    [result
+      [export-job id=x-1 state=ready ready=true]
+    ]
+    [do 'bulk-export/export-status' [job x-1]]
+  ]
+  [step name=poll status=:done ord=13 activated=12 iteration=2 superseded=true
+    [result
+      [export-job id=x-1 state=running ready=false]
+    ]
+    [do 'bulk-export/export-status' [job x-1]]
+  ]
+  [step name=poll status=:done ord=7 activated=6 iteration=1 superseded=true
+    [result
+      [export-job id=x-1 state=queued ready=false]
+    ]
+    [do 'bulk-export/export-status' [job x-1]]
+  ]
+  [step name=download status=:done ord=22 activated=21
+    [result
+      [export-file job=x-1 pages=3 rows=3
+        [export-row id=c-1 email=ada@example.test]
+        [export-row id=c-2 email=grace@example.test]
+        [export-row id=c-3 email=linus@example.test]
+      ]
+    ]
+    [do 'bulk-export/download-export' [job x-1]]
+  ]
+]
+exit=0
+
+$ curl /__exports__                              # what reached the CRM
+{"submitted":1,"polls":{"x-1":3},"downloads":{"x-1":3}}
+
+exit=0

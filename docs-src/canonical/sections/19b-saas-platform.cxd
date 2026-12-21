@@ -1,0 +1,253 @@
+[# Section 19b — designing a SaaS platform on a XAP: the recommended
+   pattern (composed features, flow on the server, projected screens, a
+   rich client component as the named exception), the two axes a client
+   customizes along, and what to weigh in the platform and the UX.
+   Design guidance over what 19 and 19a already state; cx-private 2127. #]
+
+[section id=saas-platform group='The bindings and ecosystem groups' n='19b' title='Designing a SaaS platform — features, workflow and the web'
+
+  [intro
+    """A SaaS platform built on CX has a recommended shape, and it is
+       the default for the whole platform. Features compose into a XAP.
+       Each client's process is a flow document that runs on the server.
+       Screens are projected from the commands and arrive in the browser
+       as server-rendered HTML. A rich client component is the exception:
+       it sits inside the one screen that needs it. This page says why
+       that shape suits a platform whose clients each want their own
+       version of the product, and what to weigh when you design one."""]
+
+  [child id=saas-pattern n='19b.1' title='The recommended pattern'
+    [body
+      """Every layer of the product has one home, and a client changes a
+         layer by changing data in that home. Nothing a client asks for
+         is answered by writing screen code for that client."""]
+
+    [table
+      [tr [th 'Layer'] [th 'Where it lives'] [th 'What a client changes']]
+      [tr [td 'Capability'] [td 'features composed into the XAP'] [td 'which features are composed']]
+      [tr [td 'Process'] [td 'flow documents, run on the server'] [td 'the steps, their order, who acts']]
+      [tr [td 'Rules and permissions'] [td 'the command layer and the authorization evaluator'] [td 'policy and grants']]
+      [tr [td 'Screens'] [td 'projected from commands and queries'] [td 'nothing: screens follow the rows above']]
+      [tr [td 'Appearance'] [td 'the theme and the presentation hints'] [td 'brand, labels, formats, grouping, order']]
+      [tr [td 'Rich interaction'] [td 'a named exception inside one screen'] [td 'nothing: it is the same component for every client']]]
+
+    [body
+      """Read the table from the top. Capability decides which commands
+         exist. Process arranges those commands. Rules decide who may
+         run each one. The screens are drawn from all three, so they
+         never hold a decision of their own. [[xap-distribution]] covers
+         how features compose and how the web client is served, and
+         [[ux-capability]] covers how a command becomes a form and a
+         query becomes a table."""]]
+
+  [child id=saas-two-axes n='19b.2' title='Two axes: composed features and workflow'
+    [body
+      """A client's version of the platform is two choices crossed with
+         each other. The first is **which features are composed for
+         them**. A feature is a unit of capability: its records, its
+         commands, its queries and its rules. Compose a feature for a
+         client and its forms, tables and permissions come with it,
+         because the screens are projected from the feature's own
+         definitions. The second is **how work moves through those
+         features**: which steps, in what order, who acts and under
+         which rules. That is the client's workflow."""]
+
+    [body
+      """Features supply the verbs and workflow arranges them. A flow
+         names each act by its qualified name, and validating the flow
+         reports the address every act resolved to, before anything
+         runs. A workflow can therefore use what the composition offers
+         and nothing else."""]
+    [fixture id=flow-001-validate-checkout]
+
+    [body
+      """The cross is what makes per-client customization affordable:"""]
+    [list
+      [item """**The two axes are maintained apart.** A set of features
+              and a set of workflows are two lists, each checked on its
+              own. When screens hold the logic, every pairing of a
+              feature set with a workflow can need its own screen code,
+              and the pairings are what you end up testing."""]
+      [item """**A clash shows when you compose.** Features compose into
+              one grammar and a conflict comes back as a value at
+              compose time, where you can read it."""]
+      [item """**Every client's setup has an identity.** The composed
+              grammar hashes. "What is this client running?" has a
+              one-line answer, and two clients, or two versions of one
+              client, can be compared as data."""]
+      [item """**A client's special case is a feature.** A feature can
+              use other features, so the special case is a small feature
+              above the standard ones and the standard ones stay
+              shared."""]]]
+
+  [child id=saas-workflow n='19b.3' title='Workflow per client belongs on the server'
+    [body
+      """A theme makes the product look like the client's. Workflow
+         makes it work like the client's, because it matches how their
+         business runs: who approves, in what order, under which rules.
+         It is the change clients ask for most and the one they judge a
+         platform by. Three facts put it on the server."""]
+    [list
+      [item """**The server enforces the process whatever the screen
+              does.** Every write is an intent posted to a command, and
+              the command layer decides. Process logic in the browser is
+              always a second copy."""]
+      [item """**A second copy drifts.** A screen that offers an action
+              the server then refuses, or hides a step the process
+              requires, reads to its user as a broken product."""]
+      [item """**An open tab keeps the code it loaded.** A browser
+              application runs the process it was shipped with until the
+              user reloads. A server-rendered screen shows the current
+              process on the next request, and a page that was rendered
+              before the change posts what it was rendered with and is
+              refused by the command layer."""]]
+
+    [body
+      """With the process on the server, a change to a client's flow
+         brings the matching change to their screens. Take one change: a
+         client adds a second approval."""]
+    [table
+      [tr [th 'What the client expects'] [th 'Why it follows']]
+      [tr [td 'the approval is offered to the people who may give it, and to no one else'] [td 'the emitter asks the same authorization evaluator the wire asks, so being shown and being allowed are one computation']]
+      [tr [td 'the step asks for the fields it needs'] [td "a form is projected from its command's parameters"]]
+      [tr [td 'a refused step says why'] [td 'a refused precondition renders as a form error from the command']]
+      [tr [td 'the item shows where it is in the process'] [td 'steps are members of the screen vocabulary, and each meaningful state is a URL']]
+      [tr [td 'the history shows who did what'] [td "a run's record is a journal of its transitions"]]]
+
+    [body
+      """A flow is checked from the shell before any act exists: `cx
+         flow validate` answers what it names, and `cx flow simulate`
+         is the same function as the live run over a supplied result
+         table. A client's changed process can be proven before the
+         client sees it."""]]
+
+  [child id=saas-look-feel n='19b.4' title='Look, feel and where a rich component fits'
+    [body
+      """A request for "a more customized look and feel" is three
+         requests, and each has its own answer."""]
+    [table
+      [tr [th 'Request'] [th 'What it means'] [th 'Where it is answered']]
+      [tr [td 'Look'] [td 'brand, colour, type, spacing, labels'] [td 'the theme and the presentation hints']]
+      [tr [td 'Feel'] [td 'how quickly and how directly the screen responds'] [td 'fragment swaps and live regions, and a rich component where one screen needs it']]
+      [tr [td 'Client customization'] [td 'different fields, screens and process for each client'] [td 'composed features and workflow, as above']]]
+
+    [body
+      """**Look.** Every appearance decision lives in the theme.
+         Presentation that varies by deployment rides hint claims, and
+         a hint resolves through four levels (platform, vendor, tenant,
+         surface), so a tenant restyles a field everywhere it appears
+         without touching a definition. Where a client rearranges a
+         page, each edit is a journaled command against a base
+         document, and shipping an improvement to every deployment that
+         customized the application is a replay."""]
+
+    [body
+      """**Feel.** The browser swaps fragments, so a save or a filter
+         redraws the part of the page it affects. A live feed updates
+         its region as the data changes. With the hypermedia kernel
+         absent every control still works as a plain form or link.
+         Design for round trips: group work into meaningful steps, such
+         as saving a form or applying a filter, and most business
+         screens feel immediate."""]
+
+    [body
+      """**The rich component.** Some screens are different in kind: a
+         document editor, a board of draggable cards, a drawing
+         surface. For those, JavaScript enters by explicit, named
+         exception. Keep that exception inside one step of the work. A
+         rich editor is how one step gets done. It reads what the
+         server gives it and posts intents like any other control, and
+         it never decides what the next step is."""]]
+
+  [child id=saas-thick-client n='19b.5' title='What a thick client costs a platform'
+    [body
+      """A thick client moves the screens, and with them a copy of the
+         process and the rules, into an application that runs in the
+         browser. It buys freedom of interaction on every screen. For a
+         platform that sells customization, this is what it costs."""]
+    [table
+      [tr [th 'Question'] [th 'Server-rendered default'] [th 'Thick client on every screen']]
+      [tr [td 'Where does a business rule live?'] [td 'once, at the command layer'] [td 'on the server and again in the client']]
+      [tr [td 'What does a new field cost?'] [td 'the command gains a parameter and its form gains a field'] [td 'a server change and a client change, kept in step by hand']]
+      [tr [td "What does a client's process change cost?"] [td 'a change to a flow document'] [td 'screen logic for that client, and its tests']]
+      [tr [td 'What reaches the network?'] [td 'the composed grammar and its intents'] [td 'an API wide enough to drive every screen']]
+      [tr [td 'What does an upgrade touch?'] [td 'pins, a compose and a diff of two grammars'] [td "every client's branch of the client code"]]
+      [tr [td 'Which faces are served?'] [td 'web and terminal from one tree'] [td 'the browser']]]
+
+    [body
+      """The default asks for something in return. Each interaction is
+         a request to the server, a screen needs a connection, and the
+         screen vocabulary is closed: a new member is admitted when it
+         carries meaning no existing member carries and every face can
+         render it. A screen that needs more than the vocabulary offers
+         is the case for a rich component, on that screen."""]]
+
+  [child id=saas-design n='19b.6' title='What to weigh in the design'
+    [body
+      """**The platform.**"""]
+    [list
+      [item """**Choose what clients may vary before anything else.**
+              Steps, order, who acts, rules, required fields and
+              appearance can vary. What a core record means stays
+              fixed, and that fixed core is what keeps reports and
+              upgrades working across every client."""]
+      [item """**Cut features along what clients turn on.** If a client
+              will want one capability without another, they are two
+              features."""]
+      [item """**Keep order out of features.** A feature says what can
+              be done. Workflow says when and by whom. A feature that
+              fixes the order of its own steps takes that choice from
+              every client."""]
+      [item """**Treat a client's setup as one document.** Its pinned
+              features and its flows. Upgrading a client is changing a
+              pin, composing again and reading what changed."""]
+      [item """**Decide who makes a change.** Your developers, your
+              setup team or the client's own administrator. The further
+              from a developer, the more the checks carry: validate and
+              simulate each flow against the client's composition
+              before it is live."""]
+      [item """**Give unfinished items a rule.** When a process changes,
+              an item halfway through finishes under the process it
+              started with or moves to the new one. Choose which, per
+              change."""]]
+
+    [body
+      """**The UX.**"""]
+    [list
+      [item """**Design screens by kind of step.** Fill in, review,
+              approve, wait. Every client's workflow is then built from
+              screens their users already know."""]
+      [item """**Show where an item is and what happens next.** It is
+              the question users ask most, and the process already
+              holds the answer."""]
+      [item """**Build navigation from what is composed.** Menus and
+              landing pages follow the client's features, so no one
+              meets a link to something their organization does not
+              have."""]
+      [item """**Let the theme carry the brand.** Colour, type, spacing
+              and logo give a client a product that looks like theirs,
+              and the screens stay the ones every client shares."""]
+      [item """**Name the screens where instant response matters.**
+              Dragging, typing in an editor, drawing. The list is
+              usually short, and it is the list of rich components."""]
+      [item """**Settle offline use at the start.** A screen that must
+              work without a connection needs a client that holds its
+              own data, and that is a rich component with a larger
+              brief."""]]]
+
+  [child id=saas-decide n='19b.7' title='Deciding for one screen'
+    [body
+      """The pattern is settled for the platform. The open question is
+         always about one screen: does it need a rich component?"""]
+    [list
+      [item """Say what the screen lacks, in terms of look, feel or
+              client customization. Look is the theme's and client
+              customization is composition and workflow, so neither is
+              a reason for a rich component."""]
+      [item """If it is feel, build the screen on the default first.
+              Fragment swaps and a live region answer most cases."""]
+      [item """Where the default falls short, add the component inside
+              that step, behind a clear boundary: what it takes in,
+              what it posts, what it affects."""]
+      [item """Keep every decision about what comes next on the
+              server."""]]]]

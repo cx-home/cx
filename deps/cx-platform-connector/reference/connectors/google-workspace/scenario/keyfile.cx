@@ -1,0 +1,12 @@
+# reference/connectors/google-workspace/scenario/keyfile.cx PEM — a service
+# account key file in Google's JSON layout around a PEM key made for this run:
+# the fictional account svc@gw-scenario.example, the key's id, the PKCS#8 key,
+# written to the path the second argument names.
+[?lib 'cx-stdlib/io'   as=io]
+[?lib 'cx-stdlib/env'  as=env]
+[?lib 'cx-stdlib/json' as=json]
+[?let [= $pem [$io:read-file [$nth [$env:argv] 2]]]
+  [$io:write-file [$nth [$env:argv] 3] [$json:emit {type: "service_account", project_id: "gw-scenario",
+               private_key_id: "k-scenario", private_key: $pem,
+               client_email: "svc@gw-scenario.example",
+               token_uri: "http://127.0.0.1:8811/token"}]]]

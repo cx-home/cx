@@ -1,0 +1,131 @@
+[; cx-stdlib/soap — the SOAP CODEC (spec/03-approved/stdlib/soap.md).
+
+   Sixteen defs, sixteen PURE, Ring 1: octets and values in, octets and values
+   out. It builds a SOAP envelope and reads one back, makes ONE canonical
+   reading of the two versions' faults, builds and reads the WS-Addressing
+   header, builds and reads the WS-Security header's four members, verifies the
+   signature over the Body and answers THE VERIFIED BODY, and reads a WSDL.
+
+   No transport, ever (I-3): nothing here opens a socket, reads a clock, holds
+   a handle or requires a capability. TLS is http's, through the connector
+   kit's kind=soap adapter (connector.md §3.12). Time enters as an ARGUMENT —
+   timestamp-check takes $now — and so does entropy: a nonce is supplied, never
+   drawn.
+
+   IT IS NOT A SECOND SIGNER AND NOT A SECOND XML READER. The strict reader is
+   saml.md §2.1's, the exclusive canonicalizer is saml.md §5's, and the
+   signature and digest rosters are saml.md §6's over crypto.md §3.8's
+   primitives. This module assembles WS-Security's DETACHED reference over that
+   shipped core and implements none of it.
+
+   The reader, the canonical emitter, the fault reading, the WS-Security
+   members and the WSDL transform are not expressible as pure CX bodies; they
+   forward to native primitives in vcx/code/stdlib_soap.v. Band
+   CXER6600–CXER6699 (governance.md §9.6). ]
+
+[; §2.1, §3.2 the envelope — one representation for two versions ]
+[?def parse scope=public pure [returns element] ($xml::string $opts::map {})
+  [$soap-parse $xml $opts]]
+
+[?def emit scope=public pure [returns string] ($envelope::element $opts::map {})
+  [$soap-emit $envelope $opts]]
+
+[?def envelope scope=public pure [returns element] ($body::element $opts::map {})
+  [$soap-envelope $body $opts]]
+
+[?def headers scope=public pure [returns [sequence element]] ($envelope::element $opts::map {})
+  [$soap-headers $envelope $opts]]
+
+[; §2.3, §3.4 the fault — two vocabularies, one reading ]
+[?def outcome scope=public pure [returns element] ($envelope::element)
+  [$soap-outcome $envelope]]
+
+[?def fault scope=public pure [returns element] ($envelope::element $opts::map {})
+  [$soap-fault $envelope $opts]]
+
+[; §2.4 WS-Addressing, and the one action a call has ]
+[?def action scope=public pure [returns string] ($envelope::element $opts::map {})
+  [$soap-action $envelope $opts]]
+
+[?def addressing scope=public pure [returns element] ($args::map)
+  [$soap-addressing $args]]
+
+[; §2.5 WS-Security — four members, and what each one costs ]
+[?def security scope=public pure [returns element] ($members::[sequence element] $opts::map {})
+  [$soap-security $members $opts]]
+
+[?def username-token scope=public pure [returns element] ($args::map)
+  [$soap-username-token $args]]
+
+[?def timestamp scope=public pure [returns element] ($args::map)
+  [$soap-timestamp $args]]
+
+[?def timestamp-check scope=public pure [returns element] ($envelope::element $now::datetime $opts::map {})
+  [$soap-timestamp-check $envelope $now $opts]]
+
+[?def binary-security-token scope=public pure [returns element] ($args::map)
+  [$soap-binary-security-token $args]]
+
+[; §2.6 the signature — the scope is the thing ]
+[?def sign scope=public pure [returns element] ($envelope::element $key::element $opts::map {})
+  [$soap-sign $envelope $key $opts]]
+
+[?def verify scope=public pure [returns element] ($envelope::element $keys::[sequence element] $opts::map {})
+  [$soap-verify $envelope $keys $opts]]
+
+[; §2.7 the WSDL — the description this kind ingests ]
+[?def wsdl scope=public pure [returns element] ($text::string $opts::map {})
+  [$soap-wsdl $text $opts]]
+
+[; ── co-located docs ──────────────────────────────────────────────────────── ]
+[module-doc name=soap
+  [scope """The SOAP codec: octets and values in, octets and values out. It builds a SOAP envelope and reads one back in ONE representation for both versions, makes one canonical reading of the two fault vocabularies, builds and reads the WS-Addressing header and the WS-Security header's four members, verifies the detached signature over the Body and answers the verified Body, and reads a WSDL into the service description the connector kit's ingest consumes. Every def is pure and Ring 1 — no socket, no clock, no entropy, no capability, no handle: the transport including TLS is the caller's, and the SOAP server half is not this module."""]]
+
+[fn-doc name=parse scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read SOAP octets into [envelope version= [header …] [body …]] under the strict reader's bounds; a DOCTYPE, a second Body, both envelope namespaces, two Security blocks for one role and a UsernameToken carrying both password forms are refusals."""]]
+[fn-doc name=emit scope=public purity=pure
+  [sig """-> string"""]
+  [summary """Write an envelope's octets in schema order with explicit end tags and namespace declarations where first used; emit of parse is idempotent and is NOT the canonicalizer a signature is computed over."""]]
+[fn-doc name=envelope scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Build an envelope around a body element at opts.version, carrying opts.header blocks in the order given and nothing the caller did not ask for."""]]
+[fn-doc name=headers scope=public purity=pure
+  [sig """-> [sequence element]"""]
+  [summary """The header blocks targeted at this node, refusing a mustUnderstand block whose expanded name opts.understood does not declare."""]]
+[fn-doc name=outcome scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Answer [outcome state=:ok|:fault] — SOAP admits no half-answer, so there are two arms and no third."""]]
+[fn-doc name=fault scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The canonical fault of both versions as an [err …] carrying soap-code=, the vendor's subcode verbatim, the reason for opts.lang and the detail as an element child."""]]
+[fn-doc name=action scope=public purity=pure
+  [sig """-> string"""]
+  [summary """THE action of a call — the wsa:Action header, refusing when the transport's own opts.soap-action disagrees with it."""]]
+[fn-doc name=addressing scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Build the WS-Addressing header block; ReplyTo defaults to the anonymous address and a MessageID that is not an absolute IRI is refused."""]]
+[fn-doc name=security scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Compose the WS-Security header block from its members in the profile's own order — the timestamp and the token before the signature that covers them."""]]
+[fn-doc name=username-token scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Build a UsernameToken, :plain (a password on the wire, safe under TLS and nothing else) or :digest (Base64 of SHA-1 over the decoded nonce, the created instant and the password, carrying no password at all)."""]]
+[fn-doc name=timestamp scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Build a wsu:Timestamp from the two supplied instants, refusing a window that runs backwards or is wider than the bound."""]]
+[fn-doc name=timestamp-check scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Check an envelope's timestamp against the SUPPLIED instant and the tolerated skew, answering [ok] or refusing and naming the window."""]]
+[fn-doc name=binary-security-token scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Build the X.509 BinarySecurityToken from a PEM or bare base64 certificate; the two profile URIs are fixed rather than chosen."""]]
+[fn-doc name=sign scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Sign the Body with one detached Reference to its wsu:Id under exclusive C14N; the document is checked before the key is touched, so a Body with no wsu:Id refuses for every key."""]]
+[fn-doc name=verify scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Answer THE VERIFIED Body, or refuse: the signature must cover the Body, name it once, carry exactly one Reference and use exclusive C14N alone — all checked before any digest is computed."""]]
+[fn-doc name=wsdl scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Read a WSDL into [service name= [port …] [operation …]] with each port's SOAP version from its binding namespace; a wsdl:import and an rpc/encoded binding are refused, and no operation carries an idempotency a WSDL cannot state."""]]

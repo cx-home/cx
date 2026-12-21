@@ -1,0 +1,66 @@
+# reference/connectors/inbound-webhook/scenario/door.cx BINDING TENANT PORT NONCE —
+# THE DEPLOYMENT'S DOOR, a process of its own: the loopback `[?http-service]`
+# the sandbox binding mounts the gateway's DECLARED route on, for ONE tenant
+# (connector.md §3.10.6, §3.10.7; composition.md S-29; RULED: 1430-f, 1430-e).
+#
+# The listener, the address and the TLS are the deployment's and the kit opens
+# no socket of its own: this file binds 127.0.0.1:PORT, mounts exactly the
+# route the feature's `[gateway kind=webhook path=… method=…]` declares — read
+# from the feature document, never restated — and hands every push to the
+# package's own `apply` as one receive-order act. A path the feature never
+# declared reaches no gateway: the service answers 404 (§3.10.7).
+#
+# THE BOOT IS WHERE A BINDING FAILS (§3.10.6). The journal the binding names is
+# opened and the audit sink bound on it, then the connector is OPENED for this
+# tenant — the declaration checker, the kind's fragment, the credential chain's
+# binding refusals — before the socket binds. A refused boot prints one stable
+# line and exits 1, the socket never bound.
+#
+# THE READINESS PROBE ANSWERS THIS RUN'S NONCE. `/__ping__` answers NONCE, the
+# word run.sh minted for this run, so the sender pushes only at the door it
+# booted: a door another run holds on the same port answers another word, and
+# run.sh moves to another port instead of pushing at that door
+# (cx-platform-connector#31).
+#
+# The payload bound a push is refused at is the KIT's, CXER6323 — the
+# binding's own `[bounds body-bytes=]`, measured before anything decodes the
+# body and before its MAC is looked at (§3.10.3, §3.10.7) — never a limit of
+# this listener's.
+#
+# The audit sink here is the host's OWN journal, which also lands every
+# delivery, so it is opened at the store default (full): a group flush
+# ('background' + flush-interval-ms, connector.md §4.4, RULED: AUDIT-FLUSH (a))
+# would loosen the deliveries' durability too. A deployment that wants its
+# audit records group-flushed binds a journal of their own at 'background'.
+[?lib 'cx-platform/journal'   as=journal]
+[?lib 'cx-platform/audit'     as=audit]
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-stdlib/io'          as=io]
+[?lib 'cx-stdlib/env'         as=env]
+[?lib 'cx-stdlib/format'      as=format]
+[?lib '../inbound-webhook.cx' as=hook]
+
+[?let [= $argv [$env:argv]]
+      [= $tenant [$nth $argv 3]]
+      [= $port [$str-to-int [$nth $argv 4]]]
+      [= $nonce [$nth $argv 5]]
+      [= $d [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//deployment"]]]
+      [= $f [$first [$cx:select [$cx:parse [$io:read-file "../inbound-webhook.feature.cxd"]] "//feature"]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $url [$string [$first [?for [in $x $d/runtime/journal] [yield $x]]]@url]]
+      [= $j [$journal:open $url $tenant {}]]
+      [= $sink [$audit:bind $j {stream: 'cx:audit'}]]
+      [= $host [?element "host" [?attr "tenant" $tenant] [features $f] $d $j]]
+      [= $c [?if [= [$string $g@path] '/hooks/orders'] [then [$connector:open $host 'inbound-webhook']]
+              [else [err code='cx-err:CXER6300' message='the door mounts a route the gateway does not declare']]]]
+  [?match $c
+    [case [err @code=$code]
+      [?do [$env:write-line [$format:canonical [boot deployment=[$string $d@name] tenant=$tenant refused=[$string $code]]]]
+           [$env:exit 1]]]
+    [else
+      [?http-service on=http port=$port name='inbound-webhook-door'
+        [bind-host '127.0.0.1']
+        [block true]
+        [resource [get '/__ping__'] [response status=200 [body $nonce]]]
+        [resource [post '/hooks/orders']
+          [$hook:door $g $request $host]]]]]]

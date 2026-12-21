@@ -1,0 +1,45 @@
+# flows/sim/release/probe-public-release.cx — case F-public-release of cases.cxd (https://github.com/cx-home/cx-private/issues/2144
+# item 3). scripts/publish_packages.cx downloads the flat tarballs and SHA256SUMS.txt from the PUBLIC cx-home/cx release; the
+# flow's gh-release act makes the release on origin only, so at the cut the public release was made by hand before packages.
+# GREEN: ci/release-public-gh, run for real against a gh on PATH that records its calls (nothing leaves the machine):
+#        (new) no public release yet -> 'gh release create <tag> --repo cx-home/cx --latest' with every dist/public/cx-*.tar.gz
+#        and dist/SHA256SUMS.txt, the assets read back, record [public-released …]; (again) a re-run finds the release and
+#        uploads the same files with --clobber, never a second create.
+# RED on 407b603aa9: no act ci/release-public-gh. Scratch dirs under /tmp, left for the OS.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?def j scope=private pure [returns string] ($ps) [$strings:join $ps '']]
+[?const GH "#!/bin/sh\necho \"$*\" >> \"$GH_STATE/log\"\ncase \"$1 $2\" in\n\"release view\") [ -f \"$GH_STATE/created\" ] || exit 1\n  case \"$*\" in *--json*) cat \"$GH_STATE/assets\";; esac; exit 0;;\n\"release create\") touch \"$GH_STATE/created\"; for a in \"$@\"; do case \"$a\" in dist/*) basename \"$a\" >> \"$GH_STATE/assets\";; esac; done; exit 0;;\n\"release upload\") for a in \"$@\"; do case \"$a\" in dist/*) basename \"$a\" >> \"$GH_STATE/assets\";; esac; done; exit 0;;\nesac\nexit 3\n"]
+[?const DRIVE "[?lib './flows/ci-acts.cx' as=ci]\n[$ci:release-public-gh tag='v9.9.9' from-bump='none' mode='real' publish='yes' linux='yes' preflight=[preflight notes='RELEASE_NOTES_v9.9.9.md']]\n"]
+[?def drive scope=private impure [returns string] ($d)
+  [?let [= $r [$process:run ([$env:executable-path], '--allow-all', 'drive.cx') cwd=$d
+                             env={PATH: [$j ($d, '/fakebin:', [$env:var-or-default 'PATH' ''])], HOME: [$env:var-or-default 'HOME' ''], GH_STATE: [$j ($d, '/gh')]}
+                             timeout-ms=120000]]
+        [= $o [$j ([$string $r@stdout], [$string $r@stderr])]]
+    [?if [$strings:contains $o '[public-released '] [then 'public-released'] [else [?if [$strings:contains $o 'cx-err:'] [then 'failed'] [else 'other']]]]]]
+[?def calls scope=private impure [returns any] ($d $verb)
+  [?to-sequence [?for [in $l [$strings:split [?else [$io:read-file [$j ($d, '/gh/log')]] ''] "\n"]] [where [$strings:starts-with [$string $l] $verb]] [yield [$string $l]]]]]
+[?let [= $d [$strings:trim [$string [$process:run ('mktemp', '-d', '/tmp/pubrel.XXXXXX') timeout-ms=10000]@stdout]]]
+      [= $_m [?for [in $x ('/flows', '/fakebin', '/gh', '/dist/public')] [yield [$io:make-dirs [$j ($d, $x)]]]]]
+      [= $_a [$io:write-file [$j ($d, '/flows/ci-acts.cx')] [$io:read-file 'flows/ci-acts.cx']]]
+      [= $_g [$io:write-file [$j ($d, '/fakebin/gh')] GH]]
+      [= $_x [$process:run ('chmod', '+x', [$j ($d, '/fakebin/gh')]) timeout-ms=10000]]
+      [= $_c [$io:write-file [$j ($d, '/drive.cx')] DRIVE]]
+      [= $_n [$io:write-file [$j ($d, '/RELEASE_NOTES_v9.9.9.md')] "# CX v9.9.9\n"]]
+      [= $_f [?for [in $f ('/dist/public/cx-linux-arm64.tar.gz', '/dist/public/cx-darwin-arm64.tar.gz', '/dist/SHA256SUMS.txt', '/dist/cx-v9.9.9-macos-arm64.tar.gz')]
+               [yield [$io:write-file [$j ($d, $f)] 'x']]]]
+      [= $rec1 [$drive $d]]
+      [= $cr [$calls $d 'release create']]
+      [= $line [?if [= [$count $cr] 0] [then ''] [else [$first $cr]]]]
+      [= $ws [$strings:split $line ' ']]
+      [= $repo [?let [= $is [?to-sequence [?for [in $i [$range 1 [$count $ws]]] [where [= [$nth $ws $i] '--repo']] [yield $i]]]]
+                 [?if [= [$count $is] 0] [then '-'] [else [$nth $ws [+ [$first $is] 1]]]]]]
+      [= $assets [$strings:join [?to-sequence [?for [in $w $ws] [where [$strings:starts-with $w 'dist/']] [yield [$last [$strings:split $w '/']]]]] ',']]
+      [= $f1 [$j ('[new create=', [$string [> [$count $cr] 0]], ' repo=', $repo, ' assets=', $assets, ' latest=', [$string [$strings:contains $line '--latest']], ' rec=', $rec1, ']')]]
+      [= $rec2 [$drive $d]]
+      [= $f2 [$j ('[again create=', [$string [> [$count [$calls $d 'release create']] 1]], ' upload=', [$string [> [$count [$calls $d 'release upload']] 0]], ' rec=', $rec2, ']')]]
+      [= $facts [$j ($f1, ' ', $f2)]]
+  [?let [= $_o [$io:write-line [$env:stdout] $facts]] $facts]]

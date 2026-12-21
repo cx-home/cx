@@ -183,7 +183,11 @@
 # a time — while every other step of the phase had ended by 1,189 s with the
 # box half idle. A step named here starts FIRST and runs with VJOBS = half the
 # cores (never below the pool's share); the rest keep cores / N.
-[?const WIDE ('test-vcx-suite', 'test-vcx-code')]
+# premerge-record joined them for the same cause (cx-platform-store#178): merge 473 ran it at
+# VJOBS=2 on 28 cores, and the store's own make check inside it — about 400 `v test` files, one C
+# compile each (box-p 12-08: compile 7,769 s + run 3,325 s of work) — took 6,722 s, the merge's
+# longest step by far; every other pinned repository's check is under 10 min, cx-binding-v 2,797 s.
+[?const WIDE ('test-vcx-suite', 'test-vcx-code', 'premerge-record')]
 
 # THE PREBUILD'S WIDTH (cx-private#1917). build-vcx is two compiles, libcx
 # (-prod) and cx, each one V-to-C pass and one cc of one C file, so each runs
@@ -405,8 +409,14 @@
         [= $storm0 [$str-split-whitespace [$string $p@storm]]]
         [= $tail0 [$str-split-whitespace [$string $p@tail]]]
         [= $ss [$ci:idle-split $storm0 $idle]] [= $ts [$ci:idle-split $tail0 $idle]]
-        [= $storm [$str-split-whitespace [$string $ss@run]]]
-        [= $tail [$str-split-whitespace [$string $ts@run]]]
+        [; cx tower round 44 (3): POSTMERGE_EXCLUDE (the landing train's gate steps, train<N>/sel.env SEL_STEPS) are not run again;
+           POSTMERGE_KIT=1: the train's kit is in place (tower.cx prep-build exit 0), so the prebuild does not build build-vcx ]
+        [= $exc [$str-split-whitespace [$env:var-or-default 'POSTMERGE_EXCLUDE' '']]]
+        [= $kit [= [$env:var-or-default 'POSTMERGE_KIT' ''] '1']]
+        [= $storm [$ci:postmerge-exclude-of [$str-split-whitespace [$string $ss@run]] $exc]]
+        [= $tail [$ci:postmerge-exclude-of [$str-split-whitespace [$string $ts@run]] $exc]]
+        [= $_x [?if [= [$count $exc] 0] [then null]
+                 [else [$say [$concat 'postmerge-steps: the landing train' "'" 's gate ran ' [$strings:join $exc ' '] ' — not run again (POSTMERGE_EXCLUDE, cx tower round 44 (3))']]]]]
         [= $left [$str-split-whitespace [$strings:trim [$concat [$string $ss@left] ' ' [$string $ts@left]]]]]
         [= $_i [?if [= [$count $left] 0] [then null]
                  [else [$say [$concat 'postmerge-steps: ' [$string [$count $left]] ' idle-period step(s) not in this run (flows/load.cxd [idle], UNION-1 (a)): '
@@ -414,7 +424,7 @@
         [= $n [$ci:parallel-steps]]
         [= $vj [?if [< [$floor [/ [$cores] $n]] 1] [then 1] [else [$floor [/ [$cores] $n]]]]]
         [= $slotsh ([$env:executable-path], '--allow-all', [$concat $c '/scripts/build_slot.cx'])]
-        [= $pts [$pre-targets [$c:cat2 $storm $tail]]]
+        [= $pts [$ci:postmerge-pre-of [$pre-targets [$c:cat2 $storm $tail]] $kit]]
         [= $po [$pre-old $pts]]
         [= $_reap0 [$reap-own $slot $n]]
         [= $re [$serial-step $c 'build-re2-shim' ('make', '--no-print-directory', 'build-re2-shim') 'post-merge']]

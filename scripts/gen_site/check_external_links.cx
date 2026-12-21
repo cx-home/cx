@@ -18,6 +18,14 @@
 # step does not fetch, `[expect url= status=]` rows are URLs whose answer is
 # known and accepted as it is — each with the reason on the row.
 #
+# STRICT INSIDE A SOURCE SNAPSHOT (cx-private#2131): where deps/SNAPSHOT.cxd
+# is present — the public main, which the Site workflow builds — no row that
+# accepts a 404 is in force: every link must answer, 0 dead, no 404 accepted
+# of any kind. Outside one (cx-private development, where the public main is
+# older than the tree) the 404 rows are an allowance — a mapped deps/ target
+# answers only once the snapshot is pushed. A <link rel="preconnect"> names an
+# origin to open a connection to, not a document, and is not collected.
+#
 # NOT in TEST_TARGETS (the network): it runs in .github/workflows/site.yml
 # after site-check, and in the CICD-1 flow's check step.
 #
@@ -38,6 +46,7 @@
 
 [?const MANIFEST "docs-src/site/manifest.cxd"]
 [?const LINKS "docs-src/site/links.cxd"]
+[?const SNAPSHOT "deps/SNAPSHOT.cxd"]
 [?const TIMEOUT "20s"]
 
 [?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
@@ -64,18 +73,73 @@
    other branch left unmatched (CXER3202). ]
 [?def attr-url-rx scope=public impure () [$re:compile "(?:href|src)=\"(https?://[^\"]+)\""]]
 [?def md-url-rx scope=public impure () [$re:compile "\\]\\((https?://[^) ]+)\\)"]]
+[?def preconnect-rx scope=public impure () [$re:compile "<link [^>]*rel=\"preconnect\"[^>]*>"]]
 
-[?def urls-in scope=public impure ($text)
+[?def urls-in scope=public impure ($text0)
+  [?let [= $text [$re:replace-fn [$preconnect-rx] $text0 [?fn ($m) ""]]]
   [$distinct [?for [in $m [$fp:flat-map ([$re:find-all [$attr-url-rx] $text], [$re:find-all [$md-url-rx] $text]) [?fn ($x) $x]]]
     [= $raw [$re:group $m 1]]
     [= $u [$strings:trim-end-chars [$first [$strings:split $raw "#"]] ".,;:"]]
     [where [not [= $u ""]]]
-    [yield $u]]]]
+    [yield $u]]]]]
 
 [?def host-of scope=public ($u)
   [$first [$strings:split [$strings:slice $u [+ [$strings:find $u "://"] 3] [$strings:length $u]] "/"]]]
 
+# ── the site's own pages ─────────────────────────────────────────────────
+
+# The Site workflow runs this check BEFORE it deploys. A page this run is
+# about to serve for the first time is not on the live site yet, so fetched it
+# answers 404, the run refuses, the deploy is skipped and the page is never
+# served (cx-private#2131). So a URL on the site's own host — site/CNAME —
+# whose path is a file of the assembled site/ is answered by that file: this
+# run serves it. A path that is no file of the site is fetched like any other
+# URL, and so is every other host.
+
+# own-file: the file of the assembled site that a URL on the site's own host
+# names, or "" (another host, or no such file). The path is read as a static
+# host serves it: itself, itself + .html, or its index.html.
+[?def own-file scope=public ($host $files $u)
+  [?if [or [= $host ""] [not [= [$host-of $u] $host]]]
+    [then ""]
+    [else [?let [= $rest [$strings:slice $u [+ [$strings:find $u "://"] 3] [$strings:length $u]]]
+                [= $tail [?if [> [$strings:length $rest] [+ [$strings:length $host] 1]]
+                           [then [$strings:slice $rest [+ [$strings:length $host] 2] [$strings:length $rest]]]
+                           [else ""]]]
+                [= $p [$strings:trim-end-chars [$first [$strings:split [$concat $tail "?"] "?"]] "/"]]
+                [= $cands [?if [= $p ""] [then ("index.html")]
+                            [else ($p, [$concat $p ".html"], [$concat $p "/index.html"])]]]
+                [= $hits [?for [in $c $cands] [where [$member $files $c]] [yield $c]]]
+            [?if [$empty $hits] [then ""] [else [$first $hits]]]]]]]
+
+# own-host: the host the assembled site is served on — its CNAME file's one
+# line — or "" when it has none (then nothing is the site's own).
+[?def own-host scope=public impure ($out)
+  [?let [= $f [$concat $out "/CNAME"]]
+    [?if [$io:exists $f] [then [$strings:trim [$io:read-file $f]]] [else ""]]]]
+
 # ── the allowlist ────────────────────────────────────────────────────────
+
+# in-force: an allowlist row holds on this side — inside a source snapshot
+# ($in-snapshot) no row that accepts a 404 is in force (strict).
+[?def in-force scope=public ($r $in-snapshot)
+  [not [and $in-snapshot [= [$attr $r "status" ""] "404"]]]]
+
+# allow-from: the rows of $doc in force on one side, as the run reads them.
+[?def allow-from scope=public ($doc $in-snapshot)
+  [?let [= $rows [?for [in $r $doc//expect] [where [$in-force $r $in-snapshot]] [yield $r]]]
+    {skip: [?for [in $r $doc//skip] [yield [$attr $r "host" ""]]],
+     expect: [$fp:fold [?for [in $r $rows] [where [not [= [$attr $r "url" ""] ""]]] [yield $r]] {}
+               [?fn ($acc $r) [$map:put $acc [$attr $r "url" ""] [$attr $r "status" ""]]]],
+     prefixes: [?for [in $r $rows] [where [not [= [$attr $r "prefix" ""] ""]]]
+                 [yield [pre prefix=[$attr $r "prefix" ""] status=[$attr $r "status" ""]]]],
+     n404: [$count [?for [in $r $rows] [where [= [$attr $r "status" ""] "404"]] [yield 1]]]}]]
+
+# expected-for: the status the in-force rows accept for $u ('' for none).
+[?def expected-for scope=public ($al $u)
+  [?if [$map:contains [$map:get $al "expect"] $u]
+    [then [$map:get [$map:get $al "expect"] $u]]
+    [else [$prefix-status [$map:get $al "prefixes"] $u]]]]
 
 [?def allow scope=public impure ()
   [?let [= $doc [$cx:parse [$io:read-file LINKS]]]
@@ -86,11 +150,7 @@
     [?if [not [$empty $noreason]]
       [then [?let [= $_c [$cry [$concat "check_external_links: " LINKS " row(s) without a why=: "
                                         [$strings:join $noreason " "]]]] [$env:exit 1]]]
-      [else {skip: [?for [in $r $doc//skip] [yield [$attr $r "host" ""]]],
-             expect: [$fp:fold [?for [in $r $doc//expect] [where [not [= [$attr $r "url" ""] ""]]] [yield $r]] {}
-                       [?fn ($acc $r) [$map:put $acc [$attr $r "url" ""] [$attr $r "status" ""]]]],
-             prefixes: [?for [in $r $doc//expect] [where [not [= [$attr $r "prefix" ""] ""]]]
-                         [yield [pre prefix=[$attr $r "prefix" ""] status=[$attr $r "status" ""]]]]}]]]]
+      [else [$allow-from $doc [$io:exists SNAPSHOT]]]]]]
 
 # prefix-status: the status a prefix row accepts for $u, or "" when no row
 # covers it.
@@ -173,7 +233,7 @@
                   [case [err$e] [?let [= $_c [$cry [$concat "check_external_links --self-test: REFUSED -- cannot read " CASES ": " [$string $e@message]]]] [$env:exit 2]]]
                   [else ()]]]
         [= $doc [$cx:parse $raw]]
-        [= $ids [?for [in $c $doc//case] [yield [$string $c@id]]]]
+        [= $ids [?for [in $c $doc/*] [where [$member ("case", "urls", "rows", "own") [?else [$name $c] ""]]] [yield [$string $c@id]]]]
         [= $_n [?if [= [$count $ids] 0]
                   [then [?let [= $_c [$cry [$concat "check_external_links --self-test: REFUSED -- " CASES " holds no case; a table that grades nothing vouches for nothing"]]] [$env:exit 2]]]
                   [else ()]]]
@@ -181,15 +241,42 @@
         [= $_d [?if [> [$count $dups] 0]
                   [then [?let [= $_c [$cry [$concat "check_external_links --self-test: REFUSED -- duplicate case id(s): " [$strings:join $dups " "]]]] [$env:exit 2]]]
                   [else ()]]]
-        [= $rows [?for [in $c $doc//case]
+        [= $links [$cx:parse [$io:read-file LINKS]]]
+        [= $crows [?for [in $c $doc//case]
                    [= $answers [?to-array [?for [in $a $c/a] [yield [$string $a]]]]]
                    [= $fetch [?fn ($u $n) [$nth $answers [?if [> $n [$count $answers]] [then [$count $answers]] [else $n]]]]]
                    [; a case with no planted answer is refused, never fetched (REFUTE-1 e02) ]
                    [= $r [?if [= [$count $answers] 0] [then [ans status="" tries=0]] [else [$fetch-tries [$string $c@id] $fetch false 1]]]]
-                   [= $got [?if [= [$count $answers] 0] [then "REFUSED"] [else [$verdict [$string $r@status] [$attr $c "expect" ""]]]]]
+                   [; url= snapshot=yes|no: the expected status is read from
+                      links.cxd's rows in force on that side, not planted ]
+                   [= $exp [?if [= [$attr $c "url" ""] ""] [then [$attr $c "expect" ""]]
+                             [else [$expected-for [$allow-from $links [= [$attr $c "snapshot" ""] "yes"]] [$attr $c "url" ""]]]]]
+                   [= $got [?if [= [$count $answers] 0] [then "REFUSED"] [else [$verdict [$string $r@status] $exp]]]]
                    [= $ok [and [= $got [$string $c@want]] [= [$string $r@tries] [$string $c@tries]]]]
                    [yield [row id=[$string $c@id] ok=$ok got=$got tries=[$string $r@tries]
                                want=[$string $c@want] want-tries=[$string $c@tries]]]]]
+        [; urls in= want=: the URLs a page fragment yields, space-joined ]
+        [= $urows [?for [in $c $doc//urls]
+                    [= $got [$strings:join [$urls-in [$attr $c "in" ""]] " "]]
+                    [yield [row id=[$string $c@id] ok=[= $got [$attr $c "want" ""]] got=[$concat "«" $got "»"] tries="-"
+                                want=[$concat "«" [$attr $c "want" ""] "»"] want-tries="-"]]]]
+        [; rows snapshot=yes|no status=N want=K: links.cxd's rows in force on
+           that side that accept status N — K, or at-least=K ]
+        [= $rrows [?for [in $c $doc//rows]
+                    [= $al [$allow-from $links [= [$attr $c "snapshot" ""] "yes"]]]
+                    [= $n [$count [?for [in $r $links//expect] [where [$in-force $r [= [$attr $c "snapshot" ""] "yes"]]]
+                                    [where [= [$attr $r "status" ""] [$attr $c "status" ""]]] [yield 1]]]]
+                    [= $ok [?if [= [$attr $c "at-least" ""] ""] [then [= [$string $n] [$attr $c "want" ""]]]
+                             [else [>= $n [$strings:to-number [$attr $c "at-least" ""]]]]]]
+                    [yield [row id=[$string $c@id] ok=$ok got=[$concat [$string $n] " row(s)"] tries="-"
+                                want=[$concat [$attr $c "want" [$concat "at least " [$attr $c "at-least" ""]]] " row(s)"] want-tries="-"]]]]
+        [; own host= files= url= want=: the file of the assembled site (files=,
+           space-joined) the URL names on the site's own host — '' for none ]
+        [= $orows [?for [in $c $doc//own]
+                    [= $got [$own-file [$attr $c "host" ""] [$strings:split [$attr $c "files" ""] " "] [$attr $c "url" ""]]]
+                    [yield [row id=[$string $c@id] ok=[= $got [$attr $c "want" ""]] got=[$concat "«" $got "»"] tries="-"
+                                want=[$concat "«" [$attr $c "want" ""] "»"] want-tries="-"]]]]
+        [= $rows [?for [in $g ($crows, $urows, $rrows, $orows)] [in $x $g] [yield $x]]]
         [= $_l [?for [in $r $rows]
                  [yield [$say [$concat "  " [?if $r@ok [then "ok "] [else "RED"]] " " [$string $r@id]
                                        ": " [$string $r@got] " after " [$string $r@tries] " try(ies)"
@@ -218,17 +305,18 @@
                                                [then [$concat [$map:get $m $u] " " $p]]
                                                [else $p]]]]]]]]
   [= $al [$allow]]
+  [= $host [$own-host $out]]
+  [= $files [?to-array [$files-under $out]]]
   [= $urls [?for [in $u [$map:keys $cites]] [order-by $u] [yield $u]]]
   [= $skipped [?for [in $u $urls] [where [$member [$map:get $al "skip"] [$host-of $u]]] [yield $u]]]
   [= $live [?fn ($u $n) [$status-of $u]]]
   [= $graded [?for [in $u $urls]
                [where [not [$member [$map:get $al "skip"] [$host-of $u]]]]
-               [= $r [$fetch-tries $u $live true 1]]
+               [= $own [$own-file $host $files $u]]
+               [= $r [?if [= $own ""] [then [$fetch-tries $u $live true 1]] [else [ans status="this run serves it" tries=1]]]]
                [= $status [$string $r@status]]
-               [= $expected [?if [$map:contains [$map:get $al "expect"] $u]
-                              [then [$map:get [$map:get $al "expect"] $u]]
-                              [else [$prefix-status [$map:get $al "prefixes"] $u]]]]
-               [= $word [$verdict $status $expected]]
+               [= $expected [?if [= $own ""] [then [$expected-for $al $u]] [else ""]]]
+               [= $word [?if [= $own ""] [then [$verdict $status $expected]] [else "ok"]]]
                [yield [r url=$u status=$status word=$word tries=[$string $r@tries]
                          expected=[?if [= $expected $status] [then $expected] [else ""]]]]]]
   [= $_t [?for [in $r $graded]
@@ -246,10 +334,16 @@
   [?if [$empty $dead]
     [then [?let [= $_k [$say [$concat "site-links-external: " [$string [$count $graded]] " external URL(s) fetched from "
                                       [$string [$count $pages]] " served pages, every one answered ("
+                                      [$string [$count [?for [in $r $graded] [where [= [$string $r@status] "this run serves it"]] [yield 1]]]]
+                                      " the site's own pages read from the tree, "
                                       [$string [$count $skipped]] " skipped by host, "
                                       [$string [$count [?for [in $r $graded] [where [not [= [$string $r@expected] ""]]] [yield 1]]]]
                                       " accepted as allowlisted, "
                                       [$string [$count [?for [in $r $graded] [where [not [= [$string $r@tries] "1"]]] [yield 1]]]]
-                                      " after a retried transport error)"]]]
+                                      " after a retried transport error; "
+                                      [?if [$io:exists SNAPSHOT]
+                                        [then "inside a source snapshot: strict, no 404 row in force"]
+                                        [else [$concat "outside a source snapshot: " [$string [$map:get $al "n404"]] " 404 row(s) in force as an allowance"]]]
+                                      ")"]]]
             [$env:exit 0]]]
     [else [$env:exit 1]]]]

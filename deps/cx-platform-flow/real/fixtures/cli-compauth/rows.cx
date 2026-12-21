@@ -1,0 +1,3 @@
+[flow name="rows"
+  [step name="a" pivot=true [do 'wh/ship' [line "L"]]]
+  [step name="b" [do 'wh/unpick' [line "L"]]]]

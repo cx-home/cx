@@ -1,0 +1,385 @@
+# keys.cx — R3: the keystroke harness (#787 W18).
+#
+# EVERY CHECK IN THE CAMPAIGN PAINTED TO A STRING AND ASKED WHAT IT CONTAINS
+# (register L6). A string contains its whole self; a terminal shows the last
+# N rows of it — which is how the shell painted 210 lines into a 40-row
+# window for five waves with every fixture green, and how all ten
+# owner-found defects lived in one gap (P1). This harness closes the gap the
+# only honest way: it runs the REAL shell as a child on a REAL pty at a
+# STATED SIZE, sends REAL keystrokes, and asserts on FRAMES — what a person
+# at that terminal is looking at — never on the byte stream as a whole.
+#
+# THE FRAME PROTOCOL (W23, DP4 letter (h)). The shell repaints by emitting
+# clear-home (ESC[2J ESC[H) and ends every frame with the status bar, whose
+# keymap always contains "q quit". So: a frame is the text after the LAST
+# clear-home, and it is complete when that marker has arrived AND the pty has
+# gone quiet for a settle window — a feed-triggered second repaint coalesces
+# into the same read, and nothing counts clear-homes any more. The pty master
+# is a SELECTABLE SOURCE now (`[$term:select]` takes the `[file handle=N]`
+# directly — the handle-shape unification this harness's relative-pump
+# protocol was the workaround for), so every wait is timeout-guarded: a frame
+# that never comes fails loudly at a deadline instead of hanging the harness.
+#
+# WHAT A FRAME MUST SATISFY AT (110 × 36), always, on top of each step's own
+# assertion: no more lines than the window has rows, and no line wider than
+# the window has columns (SGR stripped, so the measure is what is VISIBLE).
+#
+# Run (the store must already be up, same convention as drive.cx):
+#   vcx/target/cx --allow-read --allow-subprocess --allow-net=127.0.0.1:8790 \
+#     --allow-write --allow-clock --allow-random --allow-env \
+#     spec/03-approved/xap/demos/oriel/keys.cx
+
+[?lib 'cx-platform/ux' as=ux]
+[?lib 'cx-stdlib/term' as=term]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/re' as=re]
+[?lib 'cx-stdlib/http-client' as=http]
+
+[?def rows pure [returns int] () 36]
+[?def cols pure [returns int] () 110]
+[?def base impure [returns string] () [?else [$env:var 'CX_UX_BASE'] "http://127.0.0.1:8790"]]
+[?def clear-mark pure [returns string] () "[2J"]
+[?def frame-done pure [returns string] () "q quit"]
+
+# ── driving as a visitor over HTTP, to PREPARE state the keys then act on ──
+[?def post-as impure [returns element] ($sid::string $verb::string $body::string)
+  [$http:post [$concat [$base] "/intent/" $verb] $body
+    {headers: [?if [= $sid ""]
+                [then {Content-Type: "application/x-www-form-urlencoded"}]
+                [else {Content-Type: "application/x-www-form-urlencoded",
+                       Cookie: [$concat "__Host-oriel-sid=" $sid]}]],
+     follow-redirects: false}]]
+
+[?def sid-of pure [returns string] ($r::any)
+  [?let
+    [= $hs [?for [in $h $r//header] [where [= [$lower [$string $h@name]] "set-cookie"]] [yield [$string $h@value]]]]
+    [?if [$ux:absent $hs] [then ""]
+      [else [?let [= $v [$first $hs]]
+              [= $kv [$strings:split [$first [$strings:split $v ";"]] "="]]
+              [?if [>= [$count $kv] 2] [then [$nth $kv 2]] [else ""]]]]]]]
+
+# ── the child shell ─────────────────────────────────────────────────────────
+[; the child's net grant is DERIVED from the base (CX_UX_BASE may retarget
+   the whole harness, e.g. the CI run's port) — a hardcoded grant would
+   let the shell boot and then refuse its own server.
+   the child binary is CX_BIN when the caller sets it (test-oriel always
+   does, RULED: RS-12, RS-8, RS-7, RS-20; #1591 item K3 — this estate runs
+   from cx-platform-xap's own pinned checkout now, which carries no
+   vcx/target/cx of its own), falling back to the local relative path for a
+   plain `cx xap demos oriel` run from a built checkout. ]
+[?def hostport-of impure [returns string] ($b::string)
+  [$strings:replace [$strings:replace $b "http://" ""] "https://" ""]]
+[?def cx-bin impure [returns string] ()
+  [?else [$env:var "CX_BIN"] "vcx/target/cx"]]
+[?def spawn-shell impure [returns element] ($sid::string $route::string)
+  [$process:spawn-pty
+    ([$cx-bin], "--allow-read", [$concat "--allow-net=" [$hostport-of [$base]]],
+     "--allow-clock", "--allow-random", "--allow-write", "--allow-env",
+     "spec/03-approved/xap/demos/oriel/tui.cx")
+    env={CX_UX_BASE: [$base], CX_UX_SID: $sid, CX_UX_ROUTE: $route}
+    rows=[$rows] cols=[$cols]]]
+
+# The accumulator is BYTES and the decode is of the WHOLE buffer, never of a
+# chunk: a multi-byte box-drawing character split across two reads decodes
+# lossily per chunk into replacement characters — three where one belonged —
+# and the frame's lines measure wider than the window that painted them. The
+# first harness run failed its own width assertion on exactly that.
+[?def settle-ms pure [returns int] () 150]
+# The deadline bounds a wait that SHOULD end (a boot, a keystroke's repaint)
+# so a missing frame fails loudly instead of hanging. It is not a speed
+# assertion: at load 300-500 the loop's tick took the shell's boot past 8 s
+# and K1 read an empty frame ("1 lines in a 36-row window") from a shell that
+# painted correctly later. 60 s is the bound; a quiet box never waits on it.
+[?def deadline-ms pure [returns int] () 60000]
+
+[?def frame-complete pure [returns bool] ($buf::string)
+  [and [>= [$strings:count $buf [$clear-mark]] 1]
+       [$contains [$after-last $buf [$clear-mark]] [$frame-done]]]]
+
+[; wait (bounded) for the pty to have bytes, then take one short read. On the
+   deadline: empty bytes — the caller's frame assertion then fails VISIBLY on
+   stale content, which is what a harness owes instead of a hang. ]
+[?def await-bytes impure [returns bytes] ($pty::any)
+  [?let [= $ev [$term:select {sources: ($pty), timeout: [$deadline-ms]}]]
+    [?if [= [$name $ev] "ready"]
+      [then [$io:read-bytes $pty 65536]]
+      [else [$bytes:from-string-utf8 ""]]]]]
+
+[; drain until quiet-and-complete: whatever arrives within a settle window
+   joins the frame (the feed's trailing repaint coalesces here); quiet with an
+   incomplete tail keeps waiting up to the deadline. `?if` shape throughout so
+   every recursive call sits in TAIL position (a `?match` case body is not
+   one, and the first run proved it the hard way); a zero-byte read on a
+   ready fd is the child's EOF — return what arrived, the step's assertion
+   says the rest. ]
+[?def pump impure [returns string] ($pty::any $acc::bytes $quiet::int)
+  [$pump-for $pty $acc $quiet ""]]
+
+# pump-for — pump, and the read is not done until the text also SAYS `$want`
+# ("" = any complete frame). An act paints two frames, the post's repaint
+# (its message line) and the feed's refetch, in either order: on a loaded box
+# the feed's frame landed first and settled alone, and K4 read a complete
+# frame without the announcement that followed it.
+[?def pump-for impure [returns string] ($pty::any $acc::bytes $quiet::int $want::string)
+  [?let [= $ev [$term:select {sources: ($pty), timeout: [$settle-ms]}]]
+    [?if [= [$name $ev] "ready"]
+      [then
+        [?let [= $b [$io:read-bytes $pty 65536]]
+          [?if [= [$strings:length [$bytes:to-string-utf8-lossy $b]] 0]
+            [then [$bytes:to-string-utf8-lossy $acc]]
+            [else [$pump-for $pty [$bytes:concat ($acc, $b)] 0 $want]]]]]
+      [else
+        [?let [= $buf [$bytes:to-string-utf8-lossy $acc]]
+          [?if [and [$frame-complete $buf] [or [= $want ""] [$contains $buf $want]]]
+            [then $buf]
+            [else [?if [> $quiet [$deadline-ms]]
+                    [then $buf]
+                    [else [$pump-for $pty $acc [+ $quiet [$settle-ms]] $want]]]]]]]]]]
+
+# next-frame — a keystroke (or the boot) guarantees a repaint is coming: wait
+# for its first bytes at the deadline, then settle. Takes and returns STRINGS
+# at the step level; the byte accumulation is pump's own.
+[?def next-frame impure [returns string] ($pty::any $buf::string)
+  [$pump $pty
+    [$bytes:concat ([$bytes:from-string-utf8 $buf], [$await-bytes $pty])]
+    0]]
+
+# next-frame-saying — next-frame, read until the window also says `$want`
+# (bounded by the same deadline; a frame that never says it fails the step).
+[?def next-frame-saying impure [returns string] ($pty::any $buf::string $want::string)
+  [$pump-for $pty
+    [$bytes:concat ([$bytes:from-string-utf8 $buf], [$await-bytes $pty])]
+    0 $want]]
+
+[?def after-last pure [returns string] ($s::string $m::string)
+  [?let [= $i [$strings:rfind $s $m]]
+    [?if [not [$present $i]] [then $s]
+      [else [$strings:slice $s [+ $i [$strings:length $m]] [$strings:length $s]]]]]]
+
+# the FRAME: the text after the last clear-home, SGR and cursor sequences
+# stripped, split into visible lines.
+[?def frame-of pure [returns any] ($buf::string)
+  [?let
+    [= $raw [$after-last $buf [$clear-mark]]]
+    [= $rx  [$re:compile "\u001b\\[[0-9;?]*[A-Za-z]"]]
+    [= $txt [$re:replace $rx $raw ""]]
+    [?for [in $l [$strings:split $txt "\r\n"]] [yield $l]]]]
+
+[?def frame-text pure [returns string] ($ls::any)
+  [$reduce $ls [?fn ($a $x) [?if [= $a ""] [then $x] [else [$concat $a "\n" $x]]]] ""]]
+
+# the standing L6 assertion: the frame FITS THE WINDOW it was painted for.
+[?def fits pure [returns bool] ($ls::any)
+  [and [<= [$count $ls] [$rows]]
+       [not [$exists [?for [in $l $ls]
+                       [where [> [$strings:length $l] [$cols]]]
+                       [yield $l]]]]]]
+
+[?def send impure [returns null] ($pty::any $keys::string)
+  [$io:write-string $pty $keys]]
+
+[; quit-shell — 'q', DRAIN TO EOF, then wait. The old two-line quit (send q;
+   wait) deadlocked the moment liveness became real (the integration rebase):
+   the shell's feed wakes are actual pushes now (#852 fixed select polling a
+   registry id as a descriptor), so a repaint can be mid-write into the pty
+   exactly when the harness stops reading — the pty buffer fills, the shell
+   blocks in write() before it ever reads the 'q', and wait() blocks on a
+   child that cannot exit. A pty consumer drains until EOF before waiting;
+   the round bound keeps the drain finite against a pathological repainter. ]
+[?def drain-to-eof impure [returns null] ($pty::any $rounds::int)
+  [?if [<= $rounds 0] [then ()]
+    [else
+      [?let [= $ev [$term:select {sources: ($pty), timeout: 1000}]]
+        [?if [= [$name $ev] "ready"]
+          [then [?let [= $b [$io:read-bytes $pty 65536]]
+                  [?if [= [$bytes:length $b] 0]
+                    [then ()]
+                    [else [$drain-to-eof $pty [- $rounds 1]]]]]]
+          [; a quiet second is NOT the end: a single frame can exceed the pty
+             buffer, so the child may still be mid-refetch, about to paint one
+             more — stopping here re-arms the deadlock. Only EOF (the child
+             exited) or the round bound ends the drain. ]
+          [else [$drain-to-eof $pty [- $rounds 1]]]]]]]]
+
+[?def quit-shell impure [returns any] ($pty::any $h::any)
+  [?let [= $_q [$send $pty "q"]]
+    [?let [= $_d [$drain-to-eof $pty 100]]
+      [$process:wait $h]]]]
+
+[?def check pure [returns element] ($name::string $ok::bool $detail::string)
+  [step name=$name ok=[?if $ok [then "PASS"] [else "FAIL"]] detail=$detail]]
+
+[?let
+  [= $out [$env:stdout]]
+
+  [; ── K1  the boot frame, at a size ──────────────────────────────────────
+     The first thing the harness can say that no string-check ever could:
+     what the shell paints FITS the window it was told it has, and the
+     things a reader needs — the brand, the panel bar, the keymap, the
+     focus marker — are IN the frame, not somewhere in the scrollback. ]
+  [= $h1  [$spawn-shell "" "/"]]
+  [= $p1  [$process:pty $h1]]
+  [= $b1  [$next-frame $p1 ""]]
+  [= $f1  [$frame-of $b1]]
+  [= $t1  [$frame-text $f1]]
+  [= $k1 [$check "K1 the boot frame fits the window and orients the reader"
+           [and [$fits $f1]
+             [and [$contains $t1 "ORIEL"]
+               [and [$contains $t1 "q quit"] [$contains $t1 "▸"]]]]
+           [$concat [$string [$count $f1]] " lines in a " [$string [$rows]] "-row window; brand, keymap and focus marker all visible"]]]
+
+  [; ── K2  movement keeps the focus in the frame ──────────────────────────
+     The invisible focus ring was owner-found defect number one: the marker
+     moved below the fold and every string-assert stayed green. Five j's
+     later the marker must still be VISIBLE — the list scrolls around it. ]
+  [= $b2 [?let
+           [= $x1 [?let [= $_ [$send $p1 "j"]] [$next-frame $p1 $b1]]]
+           [= $x2 [?let [= $_ [$send $p1 "j"]] [$next-frame $p1 $x1]]]
+           [= $x3 [?let [= $_ [$send $p1 "j"]] [$next-frame $p1 $x2]]]
+           [= $x4 [?let [= $_ [$send $p1 "j"]] [$next-frame $p1 $x3]]]
+           [?let [= $_ [$send $p1 "j"]] [$next-frame $p1 $x4]]]]
+  [= $f2 [$frame-of $b2]]
+  [= $k2 [$check "K2 five moves later the focus marker is still in the frame"
+           [and [$fits $f2] [$contains [$frame-text $f2] "▸"]]
+           "the list scrolls around the selection; the marker never leaves the window"]]
+  [= $_w1 [$quit-shell $p1 $h1]]
+
+  [; ── K3  the split side panels, at a browse route ────────────────────────
+     W18's layout change, asserted where a reader would see it: a category
+     page narrows AND sorts, so the side column is TWO titled boxes — the
+     same names the panel bar uses — not one box titled by whichever block
+     came first. ]
+  [= $h3  [$spawn-shell "" "/c/kitchen/cookware"]]
+  [= $p3  [$process:pty $h3]]
+  [= $b3  [$next-frame $p3 ""]]
+  [= $f3  [$frame-of $b3]]
+  [= $t3  [$frame-text $f3]]
+  [= $k3 [$check "K3 a browse frame draws narrow and sort as their own panels"
+           [and [$fits $f3]
+             [and [$contains $t3 "┌─ narrow"]
+               [and [$contains $t3 "┌─ sort"] [$contains $t3 "┌─ results"]]]]
+           "two side boxes, each titled with the name the panel bar already used"]]
+
+  [; ── K4  a keystroke buys something ──────────────────────────────────────
+     'a' acts on the selection (two frames: the post's repaint, the feed's).
+     The frame must say what happened — the message line and the basket
+     badge both change, IN the window. ]
+  [= $b4 [?let [= $_ [$send $p3 "a"]] [$next-frame-saying $p3 $b3 "add-to-basket ✓"]]]
+  [= $f4 [$frame-of $b4]]
+  [= $t4 [$frame-text $f4]]
+  [; the act paints TWO frames — the post's repaint (message line) and the
+     feed's refetch. #871 made the server fast enough that both can land in
+     ONE read window, so the announcement is asserted against the window's
+     text (it painted) while the fit is asserted on the final frame. ]
+  [= $k4 [$check "K4 'a' adds the selected product and the frame says so"
+           [and [$fits $f4] [$contains $b4 "add-to-basket ✓"]]
+           "the message line announces the act after one keystroke"]]
+  [= $_w3 [$quit-shell $p3 $h3]]
+
+  [; ── K5  a GET that redirects lands honestly (the 303 debt) ─────────────
+     /checkout/review with an empty basket answers 303 to the basket
+     (P0-84). fetch-view follows it; until W18 the location line still
+     showed the REQUESTED path. The frame must show where the customer
+     actually IS. ]
+  [= $h5  [$spawn-shell "" "/checkout/review"]]
+  [= $p5  [$process:pty $h5]]
+  [= $b5  [$next-frame $p5 ""]]
+  [= $f5  [$frame-of $b5]]
+  [= $t5  [$frame-text $f5]]
+  [= $k5 [$check "K5 a redirected GET lands honestly, and an empty page still speaks"
+           [and [$fits $f5]
+             [and [$contains $t5 "Your basket"]
+               [and [not [$contains $t5 "Check this over"]]
+                 [$contains $t5 "Your basket is empty."]]]]
+           "requested /checkout/review empty; the frame is the basket, and the empty state is IN it"]]
+  [= $_w5 [$quit-shell $p5 $h5]]
+
+  [; ── K6/K7  CHECKOUT STEPS 2–4, DRIVEN BY KEYS ───────────────────────────
+     The carried debt, exactly as stated: the address is prepared over HTTP
+     (typing a postal address through a pty proves nothing more than K4
+     already proved about typing); shipping, payment and the commit are then
+     driven entirely by keystrokes — 'a' chooses the selected option, the
+     303s land each next step, and the last frame is the ORDER the commit
+     produced. ]
+  [= $c0   [$post-as "" "add-to-basket" "sku=CW-0001&qty=1&return=/basket"]]
+  [= $sidK [$sid-of $c0]]
+  [= $_a  [$post-as $sidK "set-address" "name=Ada+Lovelace&line1=12+Dover+Street&city=London&postcode=W1S+4LL&country=United+Kingdom"]]
+  [= $h6  [$spawn-shell $sidK "/checkout/shipping"]]
+  [= $p6  [$process:pty $h6]]
+  [= $b6  [$next-frame $p6 ""]]
+  [= $f6  [$frame-of $b6]]
+  [= $k6 [$check "K6 the shipping step frames its choices"
+           [and [$fits $f6] [$contains [$frame-text $f6] "How soon?"]]
+           "shipping options with their prices, in the frame"]]
+
+  [; choose shipping ('a' on the selected option) → payment → choose → review
+     → 'a' places the order. Every hop is a 303 the shell lands. ]
+  [= $b7a [?let [= $_ [$send $p6 "a"]] [$next-frame $p6 $b6]]]
+  [= $b7b [?let [= $_ [$send $p6 "a"]] [$next-frame $p6 $b7a]]]
+  [= $f7b [$frame-of $b7b]]
+  [= $b7c [?let [= $_ [$send $p6 "a"]] [$next-frame $p6 $b7b]]]
+  [= $f7c [$frame-of $b7c]]
+  [= $t7c [$frame-text $f7c]]
+  [= $k7 [$check "K7 shipping, payment and the commit are three keystrokes"
+           [and [$fits $f7c]
+             [and [$contains [$frame-text $f7b] "Check this over"]
+               [$contains $t7c "Order OR-"]]]
+           "a chose shipping, a chose payment and landed on review, a committed — the frame is the order"]]
+  [= $_w6 [$quit-shell $p6 $h6]]
+
+  [; ── K8  THE QUANTITY STEPS WHERE THE DECISION HAPPENS (W23 letter (i)) ──
+     The product page's buy act carries a verb-less quantity. `5` addresses
+     the form panel, `+` steps the value LOCALLY (no post — the detail pane
+     shows it), and `a` posts the act it feeds: the landing's line total is
+     the stepped quantity times the price. ]
+  [= $h8  [$spawn-shell "" "/p/CW-0001"]]
+  [= $p8  [$process:pty $h8]]
+  [= $b8  [$next-frame $p8 ""]]
+  [= $b8a [?let [= $_ [$send $p8 "5"]] [$next-frame $p8 $b8]]]
+  [= $b8b [?let [= $_ [$send $p8 "+"]] [$next-frame $p8 $b8a]]]
+  [= $f8b [$frame-of $b8b]]
+  [= $t8b [$frame-text $f8b]]
+  [= $b8c [?let [= $_ [$send $p8 "a"]] [$next-frame $p8 $b8b]]]
+  [= $f8c [$frame-of $b8c]]
+  [= $t8c [$frame-text $f8c]]
+  [; same two-frame window as K4 (#871): the act's landing (message ✓ and
+     the $256 line total) paints, then the feed's trailing repaint coalesces
+     into the SAME read window — the pump is designed to swallow it — so
+     both transients are asserted against the window; the final frame still
+     has to fit. ]
+  [= $k8 [$check "K8 plus steps the quantity locally and 'a' buys that many"
+           [and [$fits $f8b]
+             [and [$contains $t8b "Quantity      2"]
+               [and [$contains $b8c "add-to-basket ✓"] [$contains $b8c "$256.00"]]]]
+           "the detail pane shows the stepped value, the act posts it, and the line total is twice the price"]]
+  [= $_w8 [$quit-shell $p8 $h8]]
+
+  [; ── K9  THE ACCOUNT FRAMES THE SCHEDULES (W25) ──────────────────────────
+     A subscription prepared over HTTP (coffee — the domain's own motivation);
+     the account frame carries the two declared panels, says how often it
+     arrives, and the stop control is a focus stop like any other. ]
+  [= $c9   [$post-as "" "subscribe" "sku=CB-0825&interval=week&qty=1&starts=&return=/account"]]
+  [= $sid9 [$sid-of $c9]]
+  [= $h9   [$spawn-shell $sid9 "/account"]]
+  [= $p9   [$process:pty $h9]]
+  [= $b9   [$next-frame $p9 ""]]
+  [= $f9   [$frame-of $b9]]
+  [= $t9   [$frame-text $f9]]
+  [= $k9 [$check "K9 the account frames the schedule and says how often it arrives"
+           [and [$fits $f9]
+             [and [$contains $t9 "Ridge 250 g filter roast"]
+               [and [$contains $t9 "Every week"] [$contains $t9 "Repeating deliveries"]]]]
+           "the coffee arrives every week, framed in the account's own panel, at a size the window holds"]]
+  [= $_w9 [$quit-shell $p9 $h9]]
+
+  [= $steps ($k1, $k2, $k3, $k4, $k5, $k6, $k7, $k8, $k9)]
+  [= $fails [?for [in $s $steps] [where [= [$string $s@ok] "FAIL"]] [yield $s]]]
+  [= $report [keys-harness [?splice $steps]]]
+  [$io:write-line $out
+    [$concat [$cx:canonical $report] "\n"
+      [?if [$ux:absent $fails] [then "KEYS: all steps passed"]
+        [else [$concat "KEYS: " [$string [$count $fails]] " FAILED"]]]]]]

@@ -1,0 +1,625 @@
+# scripts/gen_site/report_card_selftest.cx — the report card's grading rules,
+# proved on SYNTHETIC data (a temp dir; never the live card) (cx-private#2056).
+#
+# The owner's bar for a counted row: anyone can reproduce it. So a row that
+# reads ahead, parity or behind carries its provenance — cx sha, kit, box, the
+# exact command, the reference's version, runs (3, the middle one) — on the row
+# or on its match, and the generator refuses the build naming the row when one
+# is missing. Every match and row reads one of five words (operator decision
+# CARD-WORDS-1, 11-20): ahead, parity, behind, error, not-measured. The cases:
+#
+#   A  a row reading parity with no provenance        → refused, row named
+#   B  the same row with every field                   → builds
+#   C  the fields on the match, inherited by rows      → builds
+#   D  an interpreted row whose command lacks
+#      CX_NATIVE=0 (the compiler on)                   → refused, row named
+#   E  the same on a not-measured interpreted row      → refused (any row)
+#   F  a match reading parity whose rows read
+#      not-measured                                    → refused, match named
+#   G  runs not "3 middle"                             → refused, field named
+#   G1 runs "1" with run-hours over 10 (RULED: RUNS-2033) → builds, prints '1 run'
+#   G2 runs "1" with run-hours 10 or less              → refused as G
+#   H  the render: the summary counts every word separately (a zero shows),
+#      a superseded match or row is in no count and sits in the collapsed
+#      'earlier readings' block, a not-measured match sits under 'not
+#      measured', and the page carries no met / fail / pass chip
+#   J  provenance=pending (CARD-PENDING (b)): a pending row reads the word its
+#      ratio gives (TOL-1) and shows 'provenance pending'; one reading another
+#      word (not-measured, ahead, parity for a behind ratio) is refused
+#   L  an own-bound row needs no ref-version
+#   P  bar-rule: a marker other than parity is refused
+#   W  the five words (CARD-WORDS-1): Wa a row or match word outside the five
+#      (met, fail) is refused; Wb an error row naming no failed run is
+#      refused, one naming it builds (its match reads error), a failed run on
+#      a behind row is refused; Wc a row whose recorded ratio contradicts its
+#      word under TOL-1 (ahead at 1.43, parity at 0.5, behind at 1.01, a rate
+#      behind at 1.2) is refused, a TOL-1 row with no ratio is refused, and
+#      rows that agree build; Wd a behind or ahead row's chip reads its
+#      multiplier only, always above 1, the word giving the direction:
+#      'behind: 1.43× Python' (a rate at 0.5: 'behind: 2.00× Python'), an
+#      ahead row at 0.5: 'ahead: 2.00× Python' (CARD-WORDS-2, CARD-WORDS-3 (a));
+#      Wm a match's own chip carries a row's multiplier (CARD-WORDS-4): an
+#      ahead match its least-ahead row ('ahead: 1.25× Python' of 2.00×,
+#      1.25×, 2.00×), a behind match its worst row ('behind: 1.43× Go' of
+#      1.20×, 1.43×), the reference name the row's; parity unchanged; the
+#      legend says which row it is
+#   Wn CARD-NATIVE-GATE-1 (the native path is complete, cx-private#2046): a row
+#      with its full provenance and a TOL-1 ratio reads the word its ratio
+#      gives in every category — reading not-measured with no why= is refused
+#      (Wn1, a language-native row against Go); with a why= it builds (Wn2)
+#   Wo own-bound roles (cx-private#2056 class B/C): an own-bound match names
+#      role=guard or role=diagnostic (Wo1 refused without); a guard grades and
+#      is counted, a diagnostic is listed in its own block and enters no count
+#      (summary boxes, furthest table), the legend says so (Wo2)
+#   S  CARD-SCORE-1 (operator 11-21): the scores at the top of the card — per
+#      reference pair (cx interpreted vs Python, cx native vs Go, cx native vs
+#      Python) the geometric mean of cx / reference over its ahead, parity and
+#      behind rows, for time (2 % rows), memory (5 % rows) and all, printed
+#      'ahead N×' (mean under 1, N = 1 / mean) or 'behind N×', with 'ahead on
+#      a of b rows'; superseded, not-measured and error rows and a pair with no
+#      such row ('not measured') stay out (S1); `report_card.cx scores` prints
+#      the same numbers as plain text (S2); LEVERS-1 (operator 11-21): each
+#      score stands alone (STRETCH-4: no stretch target on the card); 'Levers — what to
+#      come back for after the milestone' beside the furthest list — every row,
+#      at any status, with a lever="<what>; gain
+#      <N>×; cost <hours>h", by gain per hour (S4), one line 'no levers
+#      recorded yet' when none (S3), a lever not in that form refused (S5);
+#      S6 NATIVE-PY-DERIVED: cx native vs Python is derived per program =
+#      (native OUT / Go, the box-p-ten176b official-size rows) x (Go on box-1, the
+#      box-1-ledger rows' reference / Python, programs-10's rows at that size),
+#      geometric mean over the programs with every factor, marked derived;
+#      S7 a lever text with the retired infix range ('118.9 to 98.0') refused
+#   Lv a lever sits on the row it moves: a match's own lever= is refused
+#      naming the match (the levers list reads row lever= only); the same
+#      lever on the row, in the form, lists under "Levers"
+#   R  retired (RULED: CDM-91): a match marked retired=<ruling id> with a
+#      retired-note= prints in 'Retired comparisons' and enters no count (R3);
+#      a ruling id not of the ledger's shape (R1) or no note (R2) is refused
+#   N  HEADLINE (cx-private#2115, operator 23:4x ET 12-03 "how much native
+#      smokes python"): a [headline] block (two or three [pair] rows, each one
+#      program as cx native and as CPython, same box, same run) renders at the
+#      top of the page labelled 'not a bar reading', the times, peaks and the
+#      multipliers the generator computes (N1), and enters no count: the grades,
+#      scores and summary render byte for byte as without it (N2); a row with no
+#      run / box / build sha / Python version / log is refused naming the field
+#      (N3); fewer than five pairs or answers not equal is refused (N4); a
+#      verdict= / grade= / ratio= on a headline row is refused (it enters no
+#      grade) (N5); a headline with no data row (or no compute row) is refused (N6)
+#
+# Run (from the repository root; `make report-card-check` runs it):
+#   cx --allow-all scripts/gen_site/report_card_selftest.cx
+# Exit 0 and the count line only when every case holds.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+[?def has scope=public ($s $n) [$strings:contains $s $n]]
+
+[?const PROV "cx-sha=640852120 kit=cx-rc00-640852120 box=box-p command=\"CX_NATIVE=0 cx --allow-all prog.cx\" ref-version=\"Python 3.12.16 + pandas 3.0.6\" runs=\"3 middle\" arm=interpreted apples=yes"]
+[?const MATCH "status=parity lfl=yes evidence=\"cx-private#2056\" cx=\"cx interpreted\" vs=\"Python 3.12\" workload=w bar=b note=n"]
+
+# doc: a whole card whose language-interpreted category holds $body; the other
+# three categories are present and empty.
+[?def doc scope=public ($body)
+  [$strings:join ("[report-card name=t as-of=\"2026-11-17 09:00 ET\"",
+                  "  [category id=language-interpreted title=\"Language, interpreted\"",
+                  $body,
+                  "  ]",
+                  "  [category id=language-native title=n]",
+                  "  [category id=platform title=p]",
+                  "  [category id=own-bound title=o]",
+                  "]", "") "\n"]]
+
+# doc4: a whole card with a body for each of the four categories.
+[?def doc4 scope=public ($li $ln $pl $ob)
+  [$strings:join ("[report-card name=t as-of=\"2026-11-17 09:00 ET\"",
+                  "  [category id=language-interpreted title=\"Language, interpreted\"", $li, "  ]",
+                  "  [category id=language-native title=n", $ln, "  ]",
+                  "  [category id=platform title=p", $pl, "  ]",
+                  "  [category id=own-bound title=o", $ob, "  ]",
+                  "]", "") "\n"]]
+
+# grm: one match $id reading $st with PROV and $extra attributes, holding $rows (the GR cases).
+[?def grm scope=public ($id $st $extra $rows)
+  [$strings:join ([$strings:join ("    [match id=", $id, " status=", $st, " lfl=yes evidence=\"cx-private#2056\" cx=\"cx interpreted\" vs=\"Python 3.12\" workload=w bar=b note=n ", PROV, " ", $extra) ""], $rows, "    ]") "\n"]]
+
+[?def m1 scope=public ($mattrs $rows)
+  [$strings:join ([$strings:join ("    [match id=mA ", $mattrs) ""], $rows, "    ]") "\n"]]
+
+# gen: run the generator on $text; (exit code, stderr + stdout, page).
+[?def gen scope=public impure ($t $exe $name $text)
+  [?let [= $src [$strings:join ($t, "/", $name, ".cxd") ""]]
+        [= $out [$strings:join ($t, "/", $name, ".html") ""]]
+        [= $_w [$io:write-file $src $text]]
+        [= $argv ($exe, "--allow-read", "--allow-write", "--allow-subprocess", "scripts/gen_site/report_card.cx", "--data", $src, "--out", $out)]
+        [= $r [$process:run $argv capture=:both]]
+    [?match $r
+      [case [err$e] (127, [$string $e], "")]
+      [else ($r@exit-code, [$strings:join ([$string $r@stderr], [$string $r@stdout]) ""],
+             [?if [$io:is-file $out] [then [$io:read-file $out]] [else ""]])]]]]
+
+[?def verdict scope=public impure ($name $ok $why)
+  [?if $ok [then [?let [= $_ [$say [$strings:join ("  ", $name, " ok") ""]]] true]]
+    [else [?let [= $_ [$cry [$strings:join ("  ", $name, " SELFTEST FAILED: ", $why) ""]]] false]]]]
+
+# refused: exit 1 and every needle in the output.
+[?def refused scope=public impure ($t $exe $name $text $needles)
+  [?let [= $r [$gen $t $exe $name $text]] [= $o [$nth $r 2]]
+        [= $miss [?to-array [?for [in $n $needles] [where [not [$has $o $n]]] [yield $n]]]]
+    [$verdict $name [and [= [$first $r] 1] [$empty $miss]]
+              [$strings:join ("wanted exit 1 naming ", [$strings:join $needles " / "], "; got exit ", [$string [$first $r]], ": ", $o) ""]]]]
+
+[?def builds scope=public impure ($t $exe $name $text)
+  [?let [= $r [$gen $t $exe $name $text]]
+    [$verdict $name [= [$first $r] 0] [$strings:join ("wanted exit 0; got exit ", [$string [$first $r]], ": ", [$nth $r 2]) ""]]]]
+
+[?def and2 scope=public ($x $y) [and $x $y]]
+
+# before: needle a sits before needle b in s, both present.
+[?def before scope=public ($s $a $b)
+  [?let [= $i [?else [$strings:find $s $a] -1]] [= $j [?else [$strings:find $s $b] -1]] [and [>= $i 0] [>= $j 0] [< $i $j]]]]
+
+[?let
+  [= $exe [$string [$env:executable-path]]]
+  [= $t [$string [$io:temp-dir "report_card_selftest."]]]
+  [= $_h [$say "report_card selftest:"]]
+  [= $a [$refused $t $exe "A"
+          [$doc [$m1 MATCH "      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity]"]]
+          ("measure 'q1' of 'mA'", "no provenance", "cx-sha", "ref-version", "runs")]]
+  [= $b [$builds $t $exe "B"
+          [$doc [$m1 MATCH [$strings:join ("      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity ", PROV, "]") ""]]]]]
+  [= $c [$builds $t $exe "C"
+          [$doc [$m1 [$strings:join (MATCH, " ", PROV) ""] "      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity]"]]]]
+  [= $d [$refused $t $exe "D"
+          [$doc [$m1 MATCH [$strings:join ("      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity ",
+                                           [$strings:replace PROV "CX_NATIVE=0 cx" "cx"], "]") ""]]]
+          ("measure 'q1' of 'mA'", "CX_NATIVE=0")]]
+  [= $e [$refused $t $exe "E"
+          [$doc [$m1 [$strings:replace MATCH "status=parity" "status=not-measured"]
+                     "      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=not-measured command=\"cx prog.cx\"]"]]
+          ("measure 'q1' of 'mA'", "CX_NATIVE=0")]]
+  [= $f [$refused $t $exe "F"
+          [$doc [$m1 MATCH "      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=not-measured why=\"no provenance\"]"]]
+          ("match 'mA'", "reads parity but its rows read not-measured")]]
+  [= $g [$refused $t $exe "G"
+          [$doc [$m1 MATCH [$strings:join ("      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity ",
+                                           [$strings:replace PROV "runs=\"3 middle\"" "runs=\"1\""], "]") ""]]]
+          ("measure 'q1' of 'mA'", "runs")]]
+  # G1/G2 (RULED: RUNS-2033, operator 14:33 ET 11-21): a row whose single run takes more than
+  # 10 hours (run-hours= on the row) is accepted with runs="1" and prints '1 run' beside its
+  # value; runs="1" with run-hours 10 or less is refused as G is.
+  [= $g1r [$gen $t $exe "G1"
+            [$doc [$m1 MATCH [$strings:join ("      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity run-hours=\"13.7\" ",
+                                             [$strings:replace PROV "runs=\"3 middle\"" "runs=\"1\""], "]") ""]]]]]
+  [= $g1 [$verdict "G1 runs='1' with run-hours over 10 builds and prints '1 run' beside the value (RULED: RUNS-2033)"
+           [and [= [$first $g1r] 0] [$has [$nth $g1r 3] "<td class=\"rc-num\">1 s <span class=\"rc-muted\">1 run</span></td>"]]
+           [$strings:join ("wanted exit 0 and '1 s <span class=\"rc-muted\">1 run</span>'; got exit ", [$string [$first $g1r]], ": ", [$nth $g1r 2]) ""]]]
+  [= $g2 [$refused $t $exe "G2"
+          [$doc [$m1 MATCH [$strings:join ("      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity run-hours=\"10\" ",
+                                           [$strings:replace PROV "runs=\"3 middle\"" "runs=\"1\""], "]") ""]]]
+          ("measure 'q1' of 'mA'", "runs")]]
+  # G3/G4 (RULED: RUNS-2033 'an odd count's middle'; cx-private#2114: cx-platform-store#107's read is the
+  # middle of 49 runs): any odd count's middle builds; an even count's middle is refused as G is.
+  [= $g3r [$gen $t $exe "G3"
+            [$doc [$m1 MATCH [$strings:join ("      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity ",
+                                             [$strings:replace PROV "runs=\"3 middle\"" "runs=\"49 middle\""], "]") ""]]]]]
+  [= $g3 [$verdict "G3 runs='49 middle' (an odd count's middle) builds (RULED: RUNS-2033)"
+           [= [$first $g3r] 0]
+           [$strings:join ("wanted exit 0; got exit ", [$string [$first $g3r]], ": ", [$nth $g3r 2]) ""]]]
+  [= $g4 [$refused $t $exe "G4"
+          [$doc [$m1 MATCH [$strings:join ("      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity ",
+                                           [$strings:replace PROV "runs=\"3 middle\"" "runs=\"4 middle\""], "]") ""]]]
+          ("measure 'q1' of 'mA'", "runs")]]
+  [= $hdoc [$doc [$strings:join (
+             [$strings:join ("    [match id=g1 ", MATCH, " ", PROV) ""],
+             "      [measure row=gq1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity]",
+             "      [measure row=gq0 cx=\"9 s\" ref=\"1 s\" ratio=9.0 margin=\"2 % time\" verdict=not-measured superseded=yes]",
+             "    ]",
+             [$strings:join ("    [match id=u1 ", [$strings:replace MATCH "status=parity" "status=not-measured"]) ""],
+             "      [measure row=uq1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=not-measured why=\"no provenance\"]",
+             "      [measure row=uq2 cx=\"1 s\" ref=\"\" ratio=\"\" margin=\"2 % time\" verdict=not-measured]",
+             "    ]",
+             [$strings:join ("    [match id=s1 superseded=yes ", [$strings:replace MATCH "status=parity" "status=not-measured"]) ""],
+             "      [measure row=sq1 cx=\"5 s\" ref=\"1 s\" ratio=5.0 margin=\"2 % time\" verdict=not-measured superseded=yes]",
+             "      [measure row=sq2 cx=\"5 s\" ref=\"1 s\" ratio=5.0 margin=\"2 % time\" verdict=not-measured superseded=yes]",
+             "      [measure row=sq3 cx=\"5 s\" ref=\"1 s\" ratio=5.0 margin=\"2 % time\" verdict=not-measured superseded=yes]",
+             "    ]") "\n"]]]
+  [= $hr [$gen $t $exe "H" $hdoc]]
+  [= $pg [$nth $hr 3]]
+  [= $sec [?let [= $i [?else [$strings:find $pg "<section class=\"rc-cat\" id=\"language-interpreted\""] -1]]
+            [?if [< $i 0] [then ""] [else [$strings:slice $pg $i [$strings:length $pg]]]]]]
+  [= $h1 [$verdict "H1 builds" [= [$first $hr] 0] [$nth $hr 2]]]
+  [= $h2 [$verdict "H2 the summary counts every word separately; superseded in no count"
+           [and [$has $pg "<b>2 matches, 3 rows</b>"]
+                [$has $pg "<span class=\"rc-chip rc-ahead\">ahead <b>0</b></span><span class=\"rc-chip rc-parity\">parity <b>1</b></span><span class=\"rc-chip rc-behind\">behind <b>0</b></span><span class=\"rc-chip rc-error\">error <b>0</b></span><span class=\"rc-chip rc-not-measured\">not measured <b>2</b></span>"]
+                [$has $pg "<span class=\"rc-chip rc-parity\">parity <b>1</b></span><span class=\"rc-chip rc-behind\">behind <b>0</b></span><span class=\"rc-chip rc-error\">error <b>0</b></span><span class=\"rc-chip rc-not-measured\">not measured <b>1</b></span>"]]
+           "wanted '2 matches, 3 rows', rows parity 1 / not measured 2, matches parity 1 / not measured 1"]]
+  [= $h3 [$verdict "H3 no met, fail or pass chip on the page"
+           [and [not [$has $pg "rc-met"]] [not [$has $pg "rc-fail"]] [not [$has $pg "rc-pass"]]
+                [not [$has $pg ">met<"]] [not [$has $pg ">fail<"]] [not [$has $pg "superseded <b>"]]]
+           "wanted no met / fail / pass chip"]]
+  [= $h4 [$verdict "H4 a not-measured match sits under not measured"
+           [and [$before $sec ">g1 <" "<h3 class=\"rc-ungraded\">not measured: 1 match"] [$before $sec "<h3 class=\"rc-ungraded\">" ">u1 <"]]
+           "wanted g1 in the graded list and u1 after the not-measured heading"]]
+  [= $h5 [$verdict "H5 superseded readings collapse into earlier readings"
+           [and [$before $sec ">u1 <" "<summary class=\"rc-earlier-m\">earlier readings"]
+                [$before $sec "<summary class=\"rc-earlier-m\">earlier readings" ">s1 <"]
+                [$before $sec ">gq1<" "<summary class=\"rc-earlier\">earlier readings (1)"]
+                [$before $sec "<summary class=\"rc-earlier\">earlier readings (1)" ">gq0<"]]
+           "wanted s1 and the row gq0 inside an 'earlier readings' block"]]
+  [= $jdoc [$doc [$strings:join (
+             [$strings:join ("    [match id=p1 ", MATCH) ""],
+             "      [measure row=pq1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity provenance=pending]",
+             "      [measure row=pq2 cx=\"1 s\" ref=\"\" ratio=\"\" margin=\"2 % time\" verdict=not-measured]",
+             "    ]") "\n"]]]
+  [= $jr [$gen $t $exe "J" $jdoc]]
+  [= $jpg [$nth $jr 3]]
+  [= $j1 [$verdict "J1 a pending row whose ratio reads parity shows parity and provenance pending; a row with no reading stays not measured"
+           [and [= [$first $jr] 0]
+                [$has $jpg "(provenance pending)"]
+                [$has $jpg "<span class=\"rc-chip rc-parity\">parity</span>"]
+                [$has $jpg "<span class=\"rc-chip rc-not-measured\">not measured</span>"]]
+           [$strings:join ("exit ", [$string [$first $jr]], ": ", [$nth $jr 2]) ""]]]
+  [= $j2 [$refused $t $exe "J2"
+          [$doc [$m1 [$strings:join (MATCH, " ", PROV) ""]
+                     "      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=not-measured provenance=pending]"]]
+          ("measure 'q1' of 'mA'", "provenance=pending", "reads parity")]]
+  [= $j3 [$refused $t $exe "J3"
+          [$doc [$m1 [$strings:join (MATCH, " ", PROV) ""]
+                     "      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=ahead provenance=pending]"]]
+          ("measure 'q1' of 'mA'", "provenance=pending", "reads parity")]]
+  [= $j4 [$refused $t $exe "J4"
+          [$doc [$m1 [$strings:join (MATCH, " ", PROV) ""]
+                     "      [measure row=q1 cx=\"2 s\" ref=\"1 s\" ratio=2.0 margin=\"2 % time\" verdict=parity provenance=pending]"]]
+          ("measure 'q1' of 'mA'", "provenance=pending", "reads behind")]]
+  [= $l1 [$builds $t $exe "L"
+          [$strings:join ("[report-card name=t as-of=\"2026-11-18 03:00 ET\"",
+             "  [category id=language-interpreted title=i]",
+             "  [category id=language-native title=n]",
+             "  [category id=platform title=p]",
+             "  [category id=own-bound title=o",
+             "    [match id=oA role=guard status=ahead lfl=n/a evidence=\"cx-private#2029\" cx=c vs=\"\" workload=w bar=b note=n cx-sha=640852120 kit=k1 box=box-p command=\"v test t.v\" runs=\"5 middle\" arm=native apples=yes",
+             "      [measure row=oq1 cx=\"662 ms\" ref=\"1,000 ms\" ratio=0.662 margin=\"under 1,000 ms\" verdict=ahead]",
+             "    ]",
+             "  ]",
+             "]", "") "\n"]]]
+  [= $p5 [$refused $t $exe "P5"
+           [$doc [$m1 [$strings:join (MATCH, " bar-rule=2x ", PROV) ""]
+                      "      [measure row=p5 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 %\" verdict=parity]"]]
+           ("match 'mA'", "bar-rule")]]
+  [= $mp [$strings:join (MATCH, " ", PROV) ""]]
+  [= $wa1 [$refused $t $exe "Wa1"
+            [$doc [$m1 $mp "      [measure row=w cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 %\" verdict=met]"]]
+            ("measure 'w' of 'mA'", "verdict 'met', not one of ahead, parity, behind, error, not-measured")]]
+  [= $wa2 [$refused $t $exe "Wa2"
+            [$doc [$m1 [$strings:replace $mp "status=parity" "status=fail"] "      [measure row=w cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 %\" verdict=parity]"]]
+            ("match 'mA'", "status 'fail', not one of ahead, parity, behind, error, not-measured")]]
+  [= $wb1 [$refused $t $exe "Wb1"
+            [$doc [$m1 [$strings:replace $mp "status=parity" "status=error"] "      [measure row=w cx=\"605 s\" ref=\"145.6 s\" ratio=4.16 margin=\"2 %\" verdict=error]"]]
+            ("measure 'w' of 'mA'", "reads error but names no run that did not finish or gave a wrong answer")]]
+  [= $wb2 [$builds $t $exe "Wb2"
+            [$doc [$m1 [$strings:replace $mp "status=parity" "status=error"]
+                       [$strings:join ("      [measure row=w cx=\"605 s\" ref=\"145.6 s\" ratio=4.16 margin=\"2 %\" verdict=error failed-run=\"cx killed at 600 s (the time limit)\"]",
+                                       "      [measure row=v cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 %\" verdict=parity]") "\n"]]]]]
+  [= $wb3 [$refused $t $exe "Wb3"
+            [$doc [$m1 [$strings:replace $mp "status=parity" "status=behind"] "      [measure row=w cx=\"605 s\" ref=\"145.6 s\" ratio=4.16 margin=\"2 %\" verdict=behind failed-run=\"cx killed at 600 s\"]"]]
+            ("measure 'w' of 'mA'", "names a failed run but reads behind")]]
+  [= $wc1 [$refused $t $exe "Wc1"
+            [$doc [$m1 [$strings:replace $mp "status=parity" "status=ahead"] "      [measure row=w cx=\"1.43 s\" ref=\"1 s\" ratio=1.43 margin=\"2 %\" verdict=ahead]"]]
+            ("measure 'w' of 'mA'", "reads ahead but its ratio 1.43", "reads behind")]]
+  [= $wc2 [$refused $t $exe "Wc2"
+            [$doc [$m1 $mp "      [measure row=w cx=\"50 MB\" ref=\"100 MB\" ratio=0.5 margin=\"5 %\" verdict=parity]"]]
+            ("measure 'w' of 'mA'", "reads parity but its ratio 0.5", "reads ahead")]]
+  [= $wc3 [$refused $t $exe "Wc3"
+            [$doc [$m1 [$strings:replace $mp "status=parity" "status=behind"] "      [measure row=w cx=\"1.01 s\" ref=\"1 s\" ratio=1.01 margin=\"2 %\" verdict=behind]"]]
+            ("measure 'w' of 'mA'", "reads behind but its ratio 1.01", "reads parity")]]
+  [= $wc4 [$refused $t $exe "Wc4"
+            [$doc [$m1 [$strings:replace $mp "status=parity" "status=behind"] "      [measure row=w cx=\"1,200 rows/s\" ref=\"1,000 rows/s\" ratio=1.2 margin=\"2 %\" verdict=behind]"]]
+            ("measure 'w' of 'mA'", "reads behind but its ratio 1.2", "reads ahead")]]
+  [= $wc5 [$refused $t $exe "Wc5"
+            [$doc [$m1 $mp "      [measure row=w cx=\"1 s\" ref=\"1 s\" ratio=\"\" margin=\"2 %\" verdict=parity]"]]
+            ("measure 'w' of 'mA'", "no ratio")]]
+  [= $wcdoc [$doc [$m1 [$strings:replace $mp "status=parity" "status=behind"] [$strings:join (
+              "      [measure row=t1 cx=\"0.5 s\" ref=\"1 s\" ratio=0.5 margin=\"2 %\" verdict=ahead]",
+              "      [measure row=t2 cx=\"1.01 s\" ref=\"1 s\" ratio=1.01 margin=\"2 %\" verdict=parity]",
+              "      [measure row=t3 cx=\"1.04 MB\" ref=\"1 MB\" ratio=1.04 margin=\"5 %\" verdict=parity]",
+              "      [measure row=t4 cx=\"1.43 s\" ref=\"1 s\" ratio=1.43 margin=\"2 %\" verdict=behind]",
+              "      [measure row=t5 cx=\"500 rows/s\" ref=\"1,000 rows/s\" ratio=0.5 margin=\"2 %\" verdict=behind]") "\n"]]]]
+  [= $wcr [$gen $t $exe "Wc6" $wcdoc]]
+  [= $wcp [$nth $wcr 3]]
+  [= $wc6 [$verdict "Wc6 rows that agree with their ratio build"
+            [= [$first $wcr] 0] [$nth $wcr 2]]]
+  [= $wd [$verdict "Wd a behind or ahead row's chip carries its multiplier only, always above 1 (CARD-WORDS-2, CARD-WORDS-3 (a))"
+           [and [$has $wcp "<span class=\"rc-chip rc-behind\">behind: 1.43× Python</span>"]
+                [$has $wcp "<span class=\"rc-chip rc-behind\">behind: 2.00× Python</span>"]
+                [$has $wcp "<span class=\"rc-chip rc-ahead\">ahead: 2.00× Python</span>"]
+                [$has $wcp "<span class=\"rc-chip rc-parity\">parity</span>"]
+                [not [$has $wcp ", bar "]] [not [$has $wcp "ahead: 0."]] [not [$has $wcp "behind: 0."]]]
+           "wanted 'behind: 1.43× Python', a rate's 'behind: 2.00× Python', 'ahead: 2.00× Python', no ', bar' clause and no multiplier under 1"]]
+  [= $wmdoc [$doc [$strings:join (
+              [$m1 [$strings:replace $mp "status=parity" "status=ahead"] [$strings:join (
+                "      [measure row=a1 cx=\"0.5 s\" ref=\"1 s\" ratio=0.5 margin=\"2 %\" verdict=ahead]",
+                "      [measure row=a2 cx=\"0.8 MB\" ref=\"1 MB\" ratio=0.8 margin=\"5 %\" verdict=ahead]",
+                "      [measure row=a3 cx=\"2,000 rows/s\" ref=\"1,000 rows/s\" ratio=2.0 margin=\"2 %\" verdict=ahead]") "\n"]],
+              [$strings:replace [$strings:replace [$m1 [$strings:replace [$strings:replace $mp "status=parity" "status=behind"] "vs=\"Python 3.12\"" "vs=\"Go 1.26.1\""] [$strings:join (
+                "      [measure row=g1 cx=\"1.2 s\" ref=\"1 s\" ratio=1.2 margin=\"2 %\" verdict=behind]",
+                "      [measure row=g2 cx=\"1.43 s\" ref=\"1 s\" ratio=1.43 margin=\"2 %\" verdict=behind]",
+                "      [measure row=g3 cx=\"0.5 s\" ref=\"1 s\" ratio=0.5 margin=\"2 %\" verdict=ahead]") "\n"]] "id=mA" "id=mG"] "bar=b" "bar=g"],
+              [$strings:replace [$m1 $mp "      [measure row=p1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 %\" verdict=parity]"] "id=mA" "id=mP"]) "\n"]]]
+  [= $wmr [$gen $t $exe "Wm" $wmdoc]]
+  [= $wmp [$nth $wmr 3]]
+  [= $wm [$verdict "Wm a match's own chip carries a row's multiplier: ahead = its least-ahead row, behind = its worst row, the reference the row's (CARD-WORDS-4)"
+           [and [= [$first $wmr] 0]
+                [$has $wmp "<td>b</td><td><span class=\"rc-chip rc-ahead\">ahead: 1.25× Python</span></td></tr>"]
+                [$has $wmp "<td>g</td><td><span class=\"rc-chip rc-behind\">behind: 1.43× Go</span></td></tr>"]
+                [$has $wmp "<td>b</td><td><span class=\"rc-chip rc-parity\">parity</span></td></tr>"]
+                [$has $wmp "the match's own multiplier is its least-ahead row"]]
+           [$strings:join ("wanted the ahead match 'ahead: 1.25× Python' (least ahead of 2.00×, 1.25×, 2.00×), the Go match 'behind: 1.43× Go' (worst of 1.20×, 1.43×), parity unchanged, the legend naming the row; got exit ", [$string [$first $wmr]], ": ", [$nth $wmr 2]) ""]]]
+  [= $ngp [$strings:replace [$strings:replace $mp "vs=\"Python 3.12\"" "vs=\"Go 1.26.1\""] "ref-version=\"Python 3.12.16 + pandas 3.0.6\"" "ref-version=\"Go 1.26.1\""]]
+  [= $wn1 [$refused $t $exe "Wn1"
+            [$doc4 "" [$strings:replace [$m1 [$strings:replace $ngp "status=parity" "status=not-measured"]
+                        "      [measure row=n1 cx=\"1.43 s\" ref=\"1 s\" ratio=1.43 margin=\"2 %\" verdict=not-measured]"] "id=mA" "id=mN"] "" ""]
+            ("measure 'n1' of 'mN'", "reads not-measured", "1.43", "reads behind", "CARD-NATIVE-GATE-1")]]
+  [= $wn2 [$builds $t $exe "Wn2"
+            [$doc4 "" [$strings:replace [$m1 [$strings:replace $ngp "status=parity" "status=not-measured"]
+                        "      [measure row=n1 cx=\"1.43 s\" ref=\"1 s\" ratio=1.43 margin=\"2 %\" verdict=not-measured why=\"not like-for-like: a different size\"]"] "id=mA" "id=mN"] "" ""]]]
+  [= $obp "lfl=n/a evidence=\"cx-private#2056\" cx=\"cx interpreted\" vs=\"\" workload=w bar=b note=n cx-sha=640852120 kit=cx-rc00-640852120 box=box-p command=\"CX_NATIVE=0 cx --allow-all prog.cx\" runs=\"3 middle\" arm=interpreted apples=yes"]
+  [= $wo1 [$refused $t $exe "Wo1"
+            [$doc4 "" "" "" [$strings:join ("    [match id=oG status=not-measured ", $obp, " ]") ""]]
+            ("match 'oG'", "own-bound", "role", "guard or diagnostic")]]
+  [= $wor [$gen $t $exe "Wo2"
+            [$doc4 "" "" "" [$strings:join (
+              [$strings:join ("    [match id=oG role=guard status=parity ", $obp) ""],
+              "      [measure row=g cx=\"1 MB\" ref=\"1 MB\" ratio=1.0 margin=\"5 %\" verdict=parity]",
+              "    ]",
+              [$strings:join ("    [match id=oD role=diagnostic status=behind ", $obp) ""],
+              "      [measure row=d cx=\"2 s\" ref=\"1 s\" ratio=2.0 margin=\"2 %\" verdict=behind]",
+              "    ]") "\n"]]]]
+  [= $wop [$nth $wor 3]]
+  [= $wo2 [$verdict "Wo2 an own-bound guard grades; a diagnostic leaves the graded count, listed in its own block; the legend says so (cx-private#2056 class B/C)"
+            [and [= [$first $wor] 0]
+                 [$has $wop "<h3>own-bound</h3><p><b>1 match, 1 row</b>"]
+                 [$has $wop "<h3>all categories</h3><p><b>1 match, 1 row</b>"]
+                 [$has $wop "own-bound diagnostics: 1 match"]
+                 [not [$has $wop "rc-worst\"><thead><tr><th>match</th><th>row</th><th>cx</th><th>reference</th><th>cx ahead</th><th>cx behind</th><th>reads</th></tr></thead><tbody><tr><td>oD"]]
+                 [$has $wop "A diagnostic leaves the graded count"]]
+            [$strings:join ("wanted own-bound and all-categories boxes counting the guard only (1 match, 1 row), an 'own-bound diagnostics: 1 match' block, oD not in the furthest table, the legend line; got exit ", [$string [$first $wor]], ": ", [$nth $wor 2]) ""]]]
+  # S (CARD-SCORE-1): the scores at the top of the card, one def.
+  [= $sip [$strings:join (MATCH, " ", PROV) ""]]
+  [= $sli [$strings:join (
+            [$m1 $sip [$strings:join (
+              "      [measure row=st1 cx=\"0.5 s\" ref=\"1 s\" ratio=0.5 margin=\"2 %\" verdict=ahead]",
+              "      [measure row=st2 cx=\"500 rows/s\" ref=\"250 rows/s\" ratio=2.0 margin=\"2 %\" verdict=ahead]",
+              "      [measure row=sm1 cx=\"25 MB\" ref=\"100 MB\" ratio=0.25 margin=\"5 %\" verdict=ahead]",
+              "      [measure row=sm2 cx=\"1 MB\" ref=\"1 MB\" ratio=1.0 margin=\"5 %\" verdict=parity]",
+              "      [measure row=sx1 cx=\"9 s\" ref=\"1 s\" ratio=9.0 margin=\"2 %\" verdict=behind superseded=yes]",
+              "      [measure row=sx2 cx=\"9 s\" ref=\"1 s\" ratio=9.0 margin=\"2 %\" verdict=not-measured why=\"no provenance\"]") "\n"]],
+            [$strings:replace [$m1 [$strings:replace $sip "status=parity" "status=error"]
+              "      [measure row=se1 cx=\"605 s\" ref=\"1 s\" ratio=605 margin=\"2 %\" verdict=error failed-run=\"cx killed at 600 s\"]"] "id=mA" "id=mE"]) "\n"]]
+  [= $sln [$strings:replace [$m1 [$strings:replace $ngp "status=parity" "status=behind"] [$strings:join (
+            "      [measure row=gt1 cx=\"2 s\" ref=\"1 s\" ratio=2.0 margin=\"2 %\" verdict=behind]",
+            "      [measure row=gt2 cx=\"8 s\" ref=\"1 s\" ratio=8.0 margin=\"2 %\" verdict=behind]",
+            "      [measure row=gm1 cx=\"1 MB\" ref=\"2 MB\" ratio=0.5 margin=\"5 %\" verdict=ahead]") "\n"]] "id=mA" "id=mN"]]
+  [= $sdoc [$doc4 $sli $sln "" ""]]
+  [= $sr [$gen $t $exe "S" $sdoc]]
+  [= $sp [$nth $sr 3]]
+  [= $s1 [$verdict "S1 the scores on the page: the geometric mean of cx / reference per pair, time / memory / all, ahead or behind N× above 1, ahead on a of b rows; a pair with no graded row reads not measured (CARD-SCORE-1)"
+           [and [= [$first $sr] 0]
+                [$has $sp "<tr><td>cx interpreted vs Python</td><td id=\"mean-interpreted-py-time\" data-ratio=\"0.500000\"><span class=\"rc-chip rc-ahead\">ahead 2.00×</span> <span class=\"rc-muted\">(ahead on 2 of 2 rows)</span></td><td id=\"mean-interpreted-py-memory\" data-ratio=\"0.500000\"><span class=\"rc-chip rc-ahead\">ahead 2.00×</span> <span class=\"rc-muted\">(ahead on 1 of 2 rows)</span></td><td id=\"mean-interpreted-py-all\" data-ratio=\"0.500000\"><span class=\"rc-chip rc-ahead\">ahead 2.00×</span> <span class=\"rc-muted\">(ahead on 3 of 4 rows)</span></td></tr>"]
+                [$has $sp "<tr><td>cx native vs Go</td><td id=\"mean-native-go-time\" data-ratio=\"4.000000\"><span class=\"rc-chip rc-behind\">behind 4.00×</span> <span class=\"rc-muted\">(ahead on 0 of 2 rows)</span></td><td id=\"mean-native-go-memory\" data-ratio=\"0.500000\"><span class=\"rc-chip rc-ahead\">ahead 2.00×</span> <span class=\"rc-muted\">(ahead on 1 of 1 row)</span></td><td id=\"mean-native-go-all\" data-ratio=\"2.000000\"><span class=\"rc-chip rc-behind\">behind 2.00×</span> <span class=\"rc-muted\">(ahead on 1 of 3 rows)</span></td></tr>"]
+                [$has $sp "<tr><td>cx native vs Python</td><td id=\"mean-native-py-derived-time\"><span class=\"rc-chip rc-not-measured\">not measured</span></td><td id=\"mean-native-py-derived-memory\"><span class=\"rc-chip rc-not-measured\">not measured</span></td><td id=\"mean-native-py-derived-all\"><span class=\"rc-chip rc-not-measured\">not measured</span></td></tr>"]
+                [$before $sp "<h2>The scores</h2>" "<div class=\"rc-summary\">"]
+                [$has $sp "geometric mean"]
+                [not [$has $sp "stretch"]] [not [$has $sp "target"]]]
+           [$strings:join ("wanted interpreted ahead 2.00× time (2 of 2) / memory (1 of 2) / all (3 of 4), Go behind 4.00× time / ahead 2.00× memory / behind 2.00× all (1 of 3), native vs Python not measured, the block above the summary boxes; got exit ", [$string [$first $sr]], ": ", [$nth $sr 2]) ""]]]
+  [= $sargv ($exe, "--allow-read", "--allow-write", "scripts/gen_site/report_card.cx", "scores", "--data", [$strings:join ($t, "/S.cxd") ""])]
+  [= $scli [$process:run $sargv capture=:both]]
+  [= $sco [?match $scli [case [err$e] [$string $e]] [else [$string $scli@stdout]]]]
+  [= $s2 [$verdict "S2 `report_card.cx scores` prints the same numbers as plain text (the dispatcher's tick reads them)"
+           [and [?match $scli [case [err$e] false] [else [= $scli@exit-code 0]]]
+                [$has $sco "cx interpreted vs Python\n  time    ahead 2.00× (ahead on 2 of 2 rows)\n  memory  ahead 2.00× (ahead on 1 of 2 rows)\n  all     ahead 2.00× (ahead on 3 of 4 rows)\n"]
+                [$has $sco "cx native vs Go\n  time    behind 4.00× (ahead on 0 of 2 rows)\n  memory  ahead 2.00× (ahead on 1 of 1 row)\n  all     behind 2.00× (ahead on 1 of 3 rows)\n"]
+                [not [$has $sco "stretch"]]
+                [$has $sco "cx native vs Python\n  time    not measured\n  memory  not measured\n  all     not measured"]]
+           [$strings:join ("wanted the three pairs' plain lines; got: ", $sco) ""]]]
+  [= $s3 [$verdict "S3 a card with no lever prints the levers heading and one line 'no levers recorded yet' (LEVERS-1)"
+           [and [$has $sp "<h2>Levers — what to come back for after the milestone</h2><p class=\"rc-muted\">no levers recorded yet</p>"]
+                [$before $sp "<h2>The furthest from the bar</h2>" "<h2>Levers — what to come back for after the milestone</h2>"]
+                [$before $sp "<h2>Levers — what to come back for after the milestone</h2>" "<h2>Where cx shines</h2>"]]
+           "wanted '<h2>Levers — what to come back for after the milestone</h2>' then 'no levers recorded yet', after the furthest list and before 'Where cx shines'"]]
+  [= $slv [$strings:replace [$strings:replace [$strings:replace $sdoc
+             "row=gt1 cx=\"2 s\" ref=\"1 s\" ratio=2.0 margin=\"2 %\" verdict=behind" "row=gt1 cx=\"2 s\" ref=\"1 s\" ratio=2.0 margin=\"2 %\" verdict=behind lever=\"walker loop; gain 3×; cost 8h\""]
+             "row=st1 cx=\"0.5 s\" ref=\"1 s\" ratio=0.5 margin=\"2 %\" verdict=ahead" "row=st1 cx=\"0.5 s\" ref=\"1 s\" ratio=0.5 margin=\"2 %\" verdict=ahead lever=\"in-place fold; gain 2×; cost 2h\""]
+             "why=\"no provenance\"]" "why=\"no provenance\" lever=\"re-run with its record; gain 1.5×; cost 1h\"]"]]
+  [= $s4r [$gen $t $exe "S4" $slv]]
+  [= $s4p [$nth $s4r 3]]
+  [= $s4 [$verdict "S4 levers: every row with a lever, at any status, by gain per hour, columns match | row | now | lever | gain | cost | gain/h (LEVERS-1)"
+           [and [= [$first $s4r] 0]
+                [$has $s4p "<th>match</th><th>row</th><th>now</th><th>lever</th><th>gain</th><th>cost</th><th>gain/h</th>"]
+                [$has $s4p "<tr><td>mA</td><td>st1</td><td><span class=\"rc-chip rc-ahead\">ahead: 2.00× Python</span></td><td>in-place fold</td><td class=\"rc-num\">2.00×</td><td class=\"rc-num\">2 h</td><td class=\"rc-num\">1.00×/h</td></tr>"]
+                [$has $s4p "<tr><td>mN</td><td>gt1</td><td><span class=\"rc-chip rc-behind\">behind: 2.00× Go</span></td><td>walker loop</td><td class=\"rc-num\">3.00×</td><td class=\"rc-num\">8 h</td><td class=\"rc-num\">0.38×/h</td></tr>"]
+                [$has $s4p "<tr><td>mA</td><td>sx2</td><td><span class=\"rc-chip rc-not-measured\">not measured</span></td><td>re-run with its record</td><td class=\"rc-num\">1.50×</td><td class=\"rc-num\">1 h</td><td class=\"rc-num\">1.50×/h</td></tr>"]
+                [$before $s4p "<td>re-run with its record</td>" "<td>in-place fold</td>"]
+                [$before $s4p "<td>in-place fold</td>" "<td>walker loop</td>"]
+                [not [$has $s4p "no levers recorded yet"]]]
+           [$strings:join ("wanted sx2 (not measured, 1.50×/h), st1 (1.00×/h), gt1 (0.38×/h) in that order in the levers table; got exit ", [$string [$first $s4r]], ": ", [$nth $s4r 2]) ""]]]
+  [= $s5 [$refused $t $exe "S5"
+           [$strings:replace $slv "lever=\"walker loop; gain 3×; cost 8h\"" "lever=\"walker loop, about a day\""]
+           ("measure 'gt1' of 'mN'", "lever", "gain <N>×; cost <hours>h")]]
+  # S7 a lever's text is scanned for the retired infix range (check-no-infix-range,
+  # merge 171 prep 11-21): '118.9 to 98.0 MB' is refused naming the row.
+  [= $s7 [$refused $t $exe "S7"
+           [$strings:replace $slv "lever=\"walker loop; gain 3×; cost 8h\"" "lever=\"round pack (118.9 to 98.0 MB so far); gain 3×; cost 8h\""]
+           ("measure 'gt1' of 'mN'", "lever", "infix")]]
+  # S6 NATIVE-PY-DERIVED (operator 11-21): cx native vs Python derived per
+  # program = (native OUT / Go, box-p-ten176b) x (Go on box-1 / Python).
+  [= $dli [$strings:replace [$m1 [$strings:replace $sip "status=parity" "status=not-measured"] [$strings:join (
+            "      [measure row=\"p1 10 time\" cx=\"9 s\" ref=\"10 s\" ratio=0.9 margin=\"2 %\" verdict=not-measured why=\"compiler on\"]",
+            "      [measure row=\"p2 20 time\" cx=\"9 s\" ref=\"4,000.0 ms\" ratio=2.25 margin=\"2 %\" verdict=not-measured why=\"compiler on\"]") "\n"]] "id=mA" "id=programs-10"]]
+  [= $dln [$strings:replace [$m1 [$strings:replace $ngp "status=parity" "status=behind"] [$strings:join (
+            "      [measure row=\"p1 10 time, cx run with the native tier on (official size, box-1 ledger)\" cx=\"1 s\" ref=\"1,000.0 ms\" ratio=1.0 margin=\"2 %\" verdict=not-measured why=\"no provenance\"]",
+            "      [measure row=\"p2 20 time, cx run with the native tier on (official size, box-1 ledger)\" cx=\"1 s\" ref=\"2 s\" ratio=0.5 margin=\"2 %\" verdict=not-measured why=\"no provenance\"]",
+            "      [measure row=\"p1 10 OUT time vs Go, official size (box-p-ten176b)\" cx=\"2 s\" ref=\"1 s\" ratio=2.0 margin=\"2 %\" verdict=behind]",
+            "      [measure row=\"p2 20 (fasta output) OUT time vs Go, official size (box-p-ten176b)\" cx=\"4 s\" ref=\"1 s\" ratio=4.0 margin=\"2 %\" verdict=behind]",
+            "      [measure row=\"p3 30 OUT time vs Go, official size (box-p-ten176b)\" cx=\"3 s\" ref=\"1 s\" ratio=3.0 margin=\"2 %\" verdict=behind]",
+            "      [measure row=\"p1 10 OUT peak RSS vs Go, official size (box-p-ten176b)\" cx=\"2 MB\" ref=\"1 MB\" ratio=2.0 margin=\"5 %\" verdict=behind]") "\n"]] "id=mA" "id=programs-10-native"]]
+  [= $s6r [$gen $t $exe "S6" [$doc4 $dli $dln "" ""]]]
+  [= $s6p [$nth $s6r 3]]
+  [= $s6argv ($exe, "--allow-read", "--allow-write", "scripts/gen_site/report_card.cx", "scores", "--data", [$strings:join ($t, "/S6.cxd") ""])]
+  [= $s6c [$process:run $s6argv capture=:both]]
+  [= $s6o [?match $s6c [case [err$e] [$string $e]] [else [$string $s6c@stdout]]]]
+  [= $s6 [$verdict "S6 cx native vs Python is derived per program: (native OUT / Go, box-p-ten176b) x (Go on box-1 / Python), geometric mean over the programs with every factor, marked derived with the count and the programs left out; the note says how (NATIVE-PY-DERIVED)"
+           [and [= [$first $s6r] 0]
+                [$has $s6o "cx native vs Python\n  time    ahead 1.58× (derived: ahead on 1 of 2 programs; 1 program lacks a factor)\n  memory  not measured (derived: 1 program lacks a factor)\n  all     ahead 1.58× (derived: ahead on 1 of 2 programs; 2 programs lack a factor)\n"]
+                [$has $s6p "<tr><td>cx native vs Python</td><td id=\"mean-native-py-derived-time\" data-ratio=\"0.632456\"><span class=\"rc-chip rc-ahead\">ahead 1.58×</span> <span class=\"rc-muted\">(derived: ahead on 1 of 2 programs; 1 program lacks a factor)</span></td><td id=\"mean-native-py-derived-memory\"><span class=\"rc-chip rc-not-measured\">not measured</span> <span class=\"rc-muted\">(derived: 1 program lacks a factor)</span></td>"]
+                [$has $s6p "cx native vs Python is derived"]]
+           [$strings:join ("wanted time ahead 1.58× (p1 0.2, p2 2.0; p3 has no box-1 Go row), memory not measured (p1 has no box-1 Go peak RSS); got exit ", [$string [$first $s6r]], ": ", [$nth $s6r 2], " / scores: ", $s6o) ""]]]
+  # Lv a lever sits on the row it moves (dispatcher 09:45 11-21: the levers
+  # list reads row lever= only): a match's own lever= is refused naming the
+  # match; the same lever on its row, in the form, lists.
+  [= $lva [$refused $t $exe "Lv1"
+            [$doc [$m1 [$strings:join (MATCH, " lever=\"start-up and materialisation; gain 2×; cost 16h\" ", PROV) ""]
+                       "      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 %\" verdict=parity]"]]
+            ("match 'mA' has lever=", "the levers list reads a row's lever", "put it on the row it moves")]]
+  [= $lvr [$gen $t $exe "Lv2"
+            [$doc [$m1 [$strings:join (MATCH, " ", PROV) ""]
+                       "      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 %\" verdict=parity lever=\"start-up and materialisation; gain 2×; cost 16h\"]"]]]]
+  [= $lvp [$nth $lvr 3]]
+  [= $lv [$verdict "Lv2 the same lever on the row it moves lists under 'Levers'; no 'lever:' note line under the match"
+           [and [= [$first $lvr] 0]
+                [$has $lvp "<td>start-up and materialisation</td>"]
+                [not [$has $lvp "<p class=\"rc-note\">lever: "]]]
+           [$strings:join ("wanted the row's lever in the levers list and no match lever line; got exit ", [$string [$first $lvr]], ": ", [$nth $lvr 2]) ""]]]
+  # R retired matches (RULED: CDM-91, operator 17:18 ET 11-21): a match whose bar a ruling ruled
+  # out carries retired=<ruling id> and retired-note=; it prints in 'Retired comparisons' with its
+  # ruling and note and enters no count (R3); a bad ruling id (R1) or no note (R2) is refused.
+  [= $rret [$strings:join ("    [match id=r1 retired=CDM-1 retired-note=\"the plan was ruled out\" ", [$strings:replace MATCH "status=parity" "status=not-measured"],
+                           "\n      [measure row=rq1 cx=\"9 s\" ref=\"1 s\" ratio=9.0 margin=\"2 % time\" verdict=not-measured]\n    ]") ""]]
+  [= $rg1 [$strings:join ("    [match id=g1 ", MATCH, " ", PROV, "\n      [measure row=gq1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity]\n    ]") ""]]
+  [= $r1 [$refused $t $exe "R1" [$doc [$strings:join ($rg1, [$strings:replace $rret "retired=CDM-1" "retired=cd91"]) "\n"]]
+          ("match 'r1'", "retired=", "ruling id")]]
+  [= $r2 [$refused $t $exe "R2" [$doc [$strings:join ($rg1, [$strings:replace $rret "retired-note=\"the plan was ruled out\" " ""]) "\n"]]
+          ("match 'r1'", "retired-note=")]]
+  [= $r3r [$gen $t $exe "R3" [$doc [$strings:join ($rg1, $rret) "\n"]]]]
+  [= $r3p [$nth $r3r 3]]
+  [= $r3 [$verdict "R3 a retired match prints under 'Retired comparisons' with its ruling and note and enters no count (RULED: CDM-91)"
+           [and [= [$first $r3r] 0]
+                [$has $r3p "<h2>Retired comparisons</h2>"]
+                [$has $r3p "<b>r1</b> (language-interpreted): retired by decision CDM-1 — the plan was ruled out"]
+                [$has $r3p "<b>1 match, 1 row</b>"]
+                [not [$before $r3p ">r1 <" "<h2>Retired comparisons</h2>"]]]
+           [$strings:join ("wanted r1 only under 'Retired comparisons' with 'retired by decision CDM-1', the summary '1 match, 1 row'; got exit ", [$string [$first $r3r]], ": ", [$nth $r3r 2]) ""]]]
+  # N HEADLINE (cx-private#2115): the native-vs-Python headline block, not a bar reading.
+  [= $nhl [$strings:join (
+            "  [headline id=native-vs-python run=\"box-p-nvt, 12-04 01:00-01:40 ET\" box=\"box-p: test box\" cx-sha=006494af9 kit=\"rel-006494af9\" ref-version=\"CPython 3.12.13\" log=\"STREAMS-box-p/state/measure/nvt/t.log\" command=\"./n N vs python3.12 -I prog.python3 N\"",
+            "    [pair row=\"spectral-norm 5,500\" kind=compute cx-time=\"1.500 s\" py-time=\"150.000 s\" cx-peak=\"5.00 MB\" py-peak=\"15.00 MB\" pairs=5 answers=equal]",
+            "    [pair row=\"k-nucleotide 25,000,000\" kind=data cx-time=\"2.000 s\" py-time=\"90.000 s\" cx-peak=\"200.00 MB\" py-peak=\"100.00 MB\" pairs=5 answers=equal]",
+            "  ]") "\n"]]
+  [= $nbase [$doc [$m1 MATCH [$strings:join ("      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity ", PROV, "]") ""]]]]
+  [= $nhead "[report-card name=t as-of=\"2026-11-17 09:00 ET\"\n"]
+  [= $nwith [$strings:replace $nbase $nhead [$concat $nhead $nhl "\n"]]]
+  [= $n1r [$gen $t $exe "N1" $nwith]] [= $n1p [$nth $n1r 3]]
+  [= $n0r [$gen $t $exe "N0" $nbase]] [= $n0p [$nth $n0r 3]]
+  [= $n1 [$verdict "N1 the headline renders first on the page, labelled 'not a bar reading', with times, peaks, the computed multipliers and run / box / build / Python / log"
+           [and [= [$first $n1r] 0]
+                [$before $n1p "<h2>Headline: cx native against Python" "<h2>The grades</h2>"]
+                [$has $n1p "not a bar reading"]
+                [$has $n1p "spectral-norm 5,500"] [$has $n1p "1.500 s"] [$has $n1p "150.000 s"] [$has $n1p "100× faster"]
+                [$has $n1p "3.0× lighter"] [$has $n1p "45.0× faster"] [$has $n1p "2.0× heavier"]
+                [$has $n1p "box-p-nvt, 12-04 01:00-01:40 ET"] [$has $n1p "box-p: test box"] [$has $n1p "006494af9"]
+                [$has $n1p "CPython 3.12.13"] [$has $n1p "STREAMS-box-p/state/measure/nvt/t.log"]]
+           [$strings:join ("wanted the headline section first with its numbers and provenance; got exit ", [$string [$first $n1r]], ": ", [$nth $n1r 2]) ""]]]
+  [= $ncut [?fn ($pg) [$concat [$first [$strings:split [$nth [$strings:split $pg "<h2>The grades</h2>"] 2] "<p class=\"lede\">"]]
+                               "|" [$nth [$strings:split $pg "<div class=\"rc-summary\">"] 2]]]]
+  [= $n2 [$verdict "N2 the headline enters no count: grades, scores, summary and rows render byte for byte as without it"
+           [and [= [$first $n0r] 0] [= [$first $n1r] 0] [= [$ncut $n1p] [$ncut $n0p]]]
+           "wanted the page after the headline equal to the page of the same card without it"]]
+  [= $n3 [$refused $t $exe "N3" [$strings:replace $nwith " log=\"STREAMS-box-p/state/measure/nvt/t.log\"" ""]
+          ("headline row 'spectral-norm 5,500'", "log")]]
+  [= $n4a [$refused $t $exe "N4a" [$strings:replace $nwith "py-peak=\"15.00 MB\" pairs=5" "py-peak=\"15.00 MB\" pairs=3"]
+           ("headline row 'spectral-norm 5,500'", "five")]]
+  [= $n4b [$refused $t $exe "N4b" [$strings:replace $nwith "py-peak=\"100.00 MB\" pairs=5 answers=equal" "py-peak=\"100.00 MB\" pairs=5 answers=differ"]
+           ("headline row 'k-nucleotide 25,000,000'", "answer")]]
+  [= $n5 [$refused $t $exe "N5" [$strings:replace $nwith "kind=compute " "kind=compute verdict=ahead "]
+          ("headline row 'spectral-norm 5,500'", "verdict=", "not a bar reading")]]
+  [= $n6 [$refused $t $exe "N6" [$strings:replace $nwith "kind=data " "kind=compute "]
+          ("headline", "data row")]]
+  # AP1 (DIRECTIVE ONE-INSTRUMENT, dispatcher 10:38 ET 11-26, for cx-private#2056): a graded reading names its arm
+  # (arm=native|interpreted) and whether the comparison is like for like (apples=yes|no:<what differs>|unknown);
+  # report-card-check refuses a graded reading that carries neither, on the row or inherited from its match.
+  [= $ap1 [$refused $t $exe "AP1"
+          [$doc [$m1 MATCH [$strings:join ("      [measure row=q1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity ",
+                                           [$strings:replace PROV " arm=interpreted apples=yes" ""], "]") ""]]]
+          ("measure 'q1' of 'mA'", "arm=", "apples=")]]
+  # GR (DIRECTIVE ONE-INSTRUMENT, dispatcher 10:38 ET 11-26; operator GRADE-B-1/2/3): report_card.cx computes each
+  # live row's grade and its match's: A = the bar as written (ahead, parity); B = behind by at most 1.15x (B1) with a
+  # backlog= link on the row or match (B3: a match's b-ratio= bound instead), else open; 1.3x or more behind =
+  # soundness-class; error = defect; not-measured. A row whose arm or box is not the match's bar-arm= / bar-box= reads
+  # 'not a bar reading' and is never graded. Each graded row shows its vector vs the previous valid reading of the
+  # same row (better | worse | flat | first). The page puts the grade counts on top; `report_card.cx grades` prints them.
+  [= $grd [$doc [$strings:join (
+            [$grm "gA" "parity" "" "      [measure row=a1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity]"],
+            [$grm "gB" "behind" "backlog=\"cx-private#9001\"" "      [measure row=b1 cx=\"1.1 s\" ref=\"1 s\" ratio=1.10 margin=\"2 % time\" verdict=behind]"],
+            [$grm "gO" "behind" "" "      [measure row=o1 cx=\"1.1 s\" ref=\"1 s\" ratio=1.10 margin=\"2 % time\" verdict=behind]"],
+            [$grm "gS" "behind" "backlog=\"cx-private#9002\"" "      [measure row=s1 cx=\"1.35 s\" ref=\"1 s\" ratio=1.35 margin=\"2 % time\" verdict=behind]"],
+            [$grm "gD" "error" "" "      [measure row=d1 cx=\"\" ref=\"1 s\" ratio=\"\" margin=\"2 % time\" verdict=error failed-run=\"crash: exit code 139\"]"],
+            [$grm "gN" "parity" "bar-arm=native bar-box=box-2" "      [measure row=n1 cx=\"1 s\" ref=\"1 s\" ratio=1.0 margin=\"2 % time\" verdict=parity]"],
+            [$strings:join ([$grm "gV" "behind" "" "      [measure row=\"v1 (old read)\" cx=\"1.2 s\" ref=\"1 s\" ratio=1.20 margin=\"2 % time\" verdict=behind superseded=yes]"],
+                            "") ""],
+            "") "\n"]]]
+  [= $grd2 [$strings:replace $grd "superseded=yes]\n    ]" "superseded=yes]\n      [measure row=\"v1 (new read)\" cx=\"1.1 s\" ref=\"1 s\" ratio=1.10 margin=\"2 % time\" verdict=behind]\n    ]"]]
+  [= $grr [$gen $t $exe "GR" $grd2]] [= $grp [$nth $grr 3]]
+  [= $gr1 [$verdict "GR1 each row's grade from GRADE-B-1/2/3: A, B with backlog=, open, soundness-class (1.3x+), defect (error); the vector vs the previous reading"
+           [and [= [$first $grr] 0]
+                [$has $grp "<td>a1<"] [$has $grp "<span class=\"rc-grade rc-g-A\">A</span>"]
+                [$has $grp "<span class=\"rc-grade rc-g-B\">B</span> <a href=\"https://github.com/cx-home/cx-private/issues/9001\">backlog</a>"]
+                [$has $grp "<span class=\"rc-grade rc-g-open\">open</span>"]
+                [$has $grp "<span class=\"rc-grade rc-g-soundness-class\">soundness-class</span>"]
+                [$has $grp "<span class=\"rc-grade rc-g-defect\">defect</span>"]
+                [$has $grp "<span class=\"rc-grade rc-g-none\">not a bar reading</span>"]
+                [$has $grp "<span class=\"rc-vec\">better than the previous reading (behind 1.20×)</span>"]
+                [$has $grp "<span class=\"rc-vec\">first reading</span>"]]
+           [$strings:join ("wanted grade chips A / B + backlog link / open / soundness-class / defect / not a bar reading and the vector; got exit ", [$string [$first $grr]], ": ", [$nth $grr 2]) ""]]]
+  [= $gr2 [$verdict "GR2 the grade counts sit on top of the page (matches and rows per grade, the match's grade its worst row's)"
+           [and [$before $grp "<h2>The grades</h2>" "<h2>The scores</h2>"]
+                [$has $grp "<tr><td><span class=\"rc-grade rc-g-A\">A</span></td><td>1</td><td>1</td></tr>"]
+                [$has $grp "<tr><td><span class=\"rc-grade rc-g-B\">B</span></td><td>1</td><td>1</td></tr>"]
+                [$has $grp "<tr><td><span class=\"rc-grade rc-g-open\">open</span></td><td>2</td><td>2</td></tr>"]
+                [$has $grp "<tr><td><span class=\"rc-grade rc-g-soundness-class\">soundness-class</span></td><td>1</td><td>1</td></tr>"]
+                [$has $grp "<tr><td><span class=\"rc-grade rc-g-not-measured\">not-measured</span></td><td>0</td><td>0</td></tr>"]
+                [$has $grp "<tr><td><span class=\"rc-grade rc-g-defect\">defect</span></td><td>1</td><td>1</td></tr>"]
+                [$has $grp "<tr><td><span class=\"rc-grade rc-g-none\">not a bar reading</span></td><td>1</td><td>1</td></tr>"]]
+           "wanted 'The grades' above 'The scores' with A 1/1, B 1/1, open 2/2, soundness-class 1/1, not-measured 0/0, defect 1/1, not a bar reading 1/1"]]
+  [= $gargv ($exe, "--allow-read", "--allow-write", "scripts/gen_site/report_card.cx", "grades", "--data", [$strings:join ($t, "/GR.cxd") ""])]
+  [= $gcli [$process:run $gargv capture=:both]]
+  [= $gco [?match $gcli [case [err$e] [$string $e]] [else [$string $gcli@stdout]]]]
+  [= $gr3 [$verdict "GR3 `report_card.cx grades` prints the counts and one line a match (tower's tick reads them)"
+           [and [?match $gcli [case [err$e] false] [else [= $gcli@exit-code 0]]]
+                [$has $gco "grades: A 1 matches 1 rows; B 1 matches 1 rows; open 2 matches 2 rows; soundness-class 1 matches 1 rows; not-measured 0 matches 0 rows; defect 1 matches 1 rows; not a bar reading 1 matches 1 rows\n"]
+                [$has $gco "match gB B\n"] [$has $gco "match gS soundness-class\n"] [$has $gco "match gN not a bar reading\n"]]
+           [$strings:join ("wanted the grades line and 'match <id> <grade>' lines; got: ", $gco) ""]]]
+  [= $gr4 [$refused $t $exe "GR4" [$strings:replace $grd2 "row=a1 " "row=a1 grade=A "] ("measure 'a1' of 'gA'", "grade=", "computed")]]
+  [= $gr5 [$refused $t $exe "GR5" [$strings:replace $grd2 "backlog=\"cx-private#9001\"" "backlog=\"later\""] ("match 'gB'", "backlog=", "issue")]]
+  # P9 ANCHORS AND MEANS (cx-private 2127 P9X): each match row carries its id
+  # as its anchor, once; the headline prints its two means, computed from its
+  # pairs, each with an id and data-ratio (docs-voice-check reads them); a
+  # match id that is another anchor's id is refused.
+  [= $p9a [$verdict "P9a each match row carries its match id as its anchor (report-card.html#<match id>), once on the page"
+            [and [= [$first $n1r] 0] [$has $n1p "<tr class=\"rc-m\" id=\"mA\">"] [= [$count [$strings:split $n1p " id=\"mA\""]] 2]]
+            [$strings:join ("wanted one <tr class=\"rc-m\" id=\"mA\">; got exit ", [$string [$first $n1r]], ": ", [$nth $n1r 2]) ""]]]
+  [= $p9b [$verdict "P9b the headline prints the geometric mean of its pairs, time and peak memory, each with its id and data-ratio (cx / CPython), never typed"
+            [and [= [$first $n1r] 0]
+                 [$has $n1p "<b id=\"mean-native-py-time\" data-ratio=\"0.014907\">67.1× faster</b>"]
+                 [$has $n1p "<b id=\"mean-native-py-memory\" data-ratio=\"0.816497\">1.22× lighter</b>"]]
+            [$strings:join ("wanted time 67.1× faster (0.014907), peak 1.22× lighter (0.816497); got exit ", [$string [$first $n1r]], ": ", [$nth $n1r 2]) ""]]]
+  [= $p9c [$refused $t $exe "P9c" [$strings:replace $nbase "[match id=mA " "[match id=mean-x "]
+            ("match 'mean-x' has the id of another anchor on the page")]]
+  [= $_x [?else [$io:remove-tree $t] null]]
+  [= $all ($p9a, $p9b, $p9c, $ap1, $gr1, $gr2, $gr3, $gr4, $gr5, $a, $b, $c, $d, $e, $f, $g, $g1, $g2, $g3, $g4, $h1, $h2, $h3, $h4, $h5, $j1, $j2, $j3, $j4, $l1, $p5, $wa1, $wa2, $wb1, $wb2, $wb3, $wc1, $wc2, $wc3, $wc4, $wc5, $wc6, $wd, $wm, $wn1, $wn2, $wo1, $wo2, $s1, $s2, $s3, $s4, $s5, $s6, $s7, $lva, $lv, $r1, $r2, $r3, $n1, $n2, $n3, $n4a, $n4b, $n5, $n6)]
+  [= $fails [$count [?for [in $v $all] [where [not $v]] [yield 1]]]]
+  [?if [> $fails 0]
+    [then [?do [$cry [$strings:join ("report_card selftest: ", [$string $fails], " case(s) FAILED") ""]] [$env:exit 1]]]
+    [else [?do [$say [$strings:join ("report_card selftest: ", [$string [$count $all]], "/", [$string [$count $all]], " (refused A/D/E/F/G/G2/J2-J4/P5; G1 one run over 10 h prints '1 run' (RULED: RUNS-2033); builds B/C/L; render H1-H5: every word counted, no met/fail/pass chip, not-measured and earlier-readings blocks; J1 a pending row reads its ratio word, marked provenance pending; W the five words: Wa words outside the five, Wb error names its failed run, Wc ratio vs word under TOL-1, Wd the behind chip, Wm a match's chip carries its least-ahead or worst row's multiplier; Wn a provenanced row reads its ratio's word, the native path complete; Wo an own-bound match is a guard (graded) or a diagnostic (no count); S the scores: geometric mean per pair at the top of the card and from `report_card.cx scores`, the levers list by gain per hour; S6 cx native vs Python derived per program; S7 a lever's text carries no retired infix range; Lv a lever sits on the row it moves: a match's lever= refused, the row's lists; R a retired match (RULED: CDM-91) prints under Retired comparisons, in no count, refused without its ruling id or note; N the native-vs-Python headline (cx-private#2115): first on the page, not a bar reading, in no count, refused without run / box / build / Python / log, five pairs, equal answers, one compute and one data row, or with a grade; AP1 a graded reading names arm= and apples= (ONE-INSTRUMENT); GR grades computed per row and match (GRADE-B-1/2/3), not a bar reading off bar-arm=/bar-box=, the vector, the counts on top and from `report_card.cx grades`, a typed grade= or an issueless backlog= refused)") ""]] [$env:exit 0]]]]]

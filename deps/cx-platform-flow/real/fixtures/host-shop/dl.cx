@@ -1,0 +1,4 @@
+[flow name="dl"
+  [args [order::string]]
+  [step name="reserve" deadline=1d [do 'shop/reserve' [order $args/order]]]
+  [step name="place" pivot=true [do 'shop/confirm' [order $args/order]]]]

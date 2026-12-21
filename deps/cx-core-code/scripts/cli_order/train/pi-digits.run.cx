@@ -1,0 +1,8 @@
+[; run.cx — the program as the game runs it: `cx run.cx N` prints pi-digits's output for N
+   (the ledger times this; the graded case calls main directly) ]
+[?lib './pi-digits.cx' as=s]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=str]
+[?do [$io:write-file "/dev/stdout" [$s:main [$str:to-int [$nth [$env:argv] 2]]]]
+     [$env:exit 0]]

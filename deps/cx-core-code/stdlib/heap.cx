@@ -1,0 +1,85 @@
+[; cx-stdlib/heap — a persistent priority queue (cx-private#1818 section 43,
+   gap-262, cx-home/cx-examples#200; RULED: GAPS-1).
+
+   Full surface per spec/03-approved/stdlib/heap.md. Python's heapq as a
+   value: push answers a new heap and leaves its operand as it was; peek
+   answers the least item (absence for an empty heap), pop the heap without
+   it, pop-min the pair (least, rest), size the count, members every item
+   least first. Items order by their key — the item itself, or what an
+   optional {key: FN} answers for it, applied once per push — as `<`, [$sort]
+   and $min order values; equal keys leave in push order. A key pair with no
+   order, another options key, a pop of an empty heap and an operand no heap
+   verb answered refuse CXER0100.
+
+   The heap is a leftist tree in a map (vcx/code/stdlib_heap.v, `heap-`
+   prefixed natives): push, pop and pop-min walk and copy one O(log n) spine.
+   The key callable is applied here, in CX, so the natives need no env. ]
+
+[; §3 construct ]
+[?def empty scope=public pure [returns map] () [$heap-empty]]
+[?def of    scope=public pure [returns map] ($items::any $opts::map {})
+  [?let [= $kf [$heap-opts-key $opts 'of']]
+    [?if [$is-kind $kf :function]
+      [then [$heap-of $items [?to-array [?for [in $x $items] [yield [$kf $x]]]] $kf]]
+      [else [$heap-of $items false $kf]]]]]
+[?def push  scope=public pure [returns map] ($h::map $x::any $opts::map {})
+  [?let [= $kf [$heap-opts-key $opts 'push']]
+    [?if [$is-kind $kf :function]
+      [then [$heap-push $h $x [$kf $x] $kf]]
+      [else [$heap-push $h $x $x $kf]]]]]
+
+[; §3 read and take ]
+[?def peek    scope=public pure [returns any] ($h::map) [$heap-peek $h]]
+[?def pop     scope=public pure [returns map] ($h::map) [$heap-pop $h]]
+[?def pop-min scope=public pure [returns any] ($h::map) [$heap-pop-min $h]]
+[?def size    scope=public pure [returns int] ($h::map) [$heap-size $h]]
+[?def members scope=public pure [returns any] ($h::map) [$heap-members $h]]
+
+[fn-doc name=empty scope=public purity=pure
+  [sig """() -> map"""]
+  [summary """The heap with no items: the start of every push chain."""]
+  [example [code """[?lib 'cx-stdlib/heap' as=heap]
+[$heap:peek [$heap:push [$heap:push [$heap:empty] 3] 1]]"""] [expect """1"""]]
+]
+[fn-doc name=of scope=public purity=pure
+  [sig """(items::any, opts::map) -> map"""]
+  [summary """The heap of a sequence's or an array's items; an optional {key: FN} orders them by what it answers for each, equal keys in the items' order."""]
+  [example [code """[?lib 'cx-stdlib/heap']
+[$heap:members [$heap:of (5, 1, 4, 1, 3)]]"""] [expect """(1, 1, 3, 4, 5)"""]]
+]
+[fn-doc name=push scope=public purity=pure
+  [sig """(h::map, x::any, opts::map) -> map"""]
+  [summary """A new heap holding x besides the items of h, which is unchanged; an optional {key: FN} orders x by what it answers. O(log n)."""]
+  [example [code """[?lib 'cx-stdlib/heap' as=heap]
+[$heap:peek [$heap:push [$heap:push [$heap:empty] 3] 1]]"""] [expect """1"""]]
+]
+[fn-doc name=peek scope=public purity=pure
+  [sig """(h::map) -> any"""]
+  [summary """The least item of the heap — the earliest pushed among equal keys — or absence for an empty heap."""]
+  [example [code """[?lib 'cx-stdlib/heap' as=heap]
+[$heap:peek [$heap:push [$heap:push [$heap:empty] 3] 1]]"""] [expect """1"""]]
+]
+[fn-doc name=pop scope=public purity=pure
+  [sig """(h::map) -> map"""]
+  [summary """The heap without its least item; an empty heap refuses CXER0100. O(log n)."""]
+  [example [code """[?lib 'cx-stdlib/heap']
+([$heap:peek [$heap:pop [$heap:of (4, 2, 9)]]], [$heap:size [$heap:of (4, 2, 9)]])"""] [expect """(4, 3)"""]]
+]
+[fn-doc name=pop-min scope=public purity=pure
+  [sig """(h::map) -> any"""]
+  [summary """The pair (least item, the heap without it) — Python's heappop as a value; an empty heap refuses CXER0100."""]
+  [example [code """[?lib 'cx-stdlib/heap']
+[$first [$heap:pop-min [$heap:of (4, 2, 9)]]]"""] [expect """2"""]]
+]
+[fn-doc name=size scope=public purity=pure
+  [sig """(h::map) -> int"""]
+  [summary """The number of items in the heap."""]
+  [example [code """[?lib 'cx-stdlib/heap']
+([$heap:peek [$heap:pop [$heap:of (4, 2, 9)]]], [$heap:size [$heap:of (4, 2, 9)]])"""] [expect """(4, 3)"""]]
+]
+[fn-doc name=members scope=public purity=pure
+  [sig """(h::map) -> any"""]
+  [summary """Every item of the heap, least first, equal keys in push order (the drain heappop repeated would give)."""]
+  [example [code """[?lib 'cx-stdlib/heap']
+[$heap:members [$heap:of (5, 1, 4, 1, 3)]]"""] [expect """(1, 1, 3, 4, 5)"""]]
+]

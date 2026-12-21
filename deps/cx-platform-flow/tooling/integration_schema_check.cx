@@ -1,0 +1,14 @@
+[; tooling/integration_schema_check.cx — data/integration.cxs and data/field_map.cxs, and the schemas stdlib/flow.cx
+   carries (flow:integration-schema §4.30, flow:field-map-schema §4.31), are one text each: the file is the readable copy, the module
+   the one integration-check applies. Run from the repository root (make schema-sync). ]
+[?lib '../stdlib/flow.cx' as=flow]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def same impure ($path::string $text::string)
+  [$str-ends-with [$io:read-file $path] [$concat "\n" $text "\n"]]]
+[?let [= $a [$same "data/integration.cxs" [$flow:integration-schema]]]
+      [= $b [$same "data/field_map.cxs" [$flow:field-map-schema]]]
+  [?if [and $a $b]
+    [then [?do [$say "schema-sync OK — data/integration.cxs and data/field_map.cxs are the schemas stdlib/flow.cx applies"] [$env:exit 0]]]
+    [else [?do [$say [$concat "schema-sync FAILED — " [?if $a [then ""] [else "data/integration.cxs "]] [?if $b [then ""] [else "data/field_map.cxs "]] "differs from the text stdlib/flow.cx carries; copy the file's [schema …] text into the module"]] [$env:exit 1]]]]]

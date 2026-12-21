@@ -1,0 +1,80 @@
+# tooling/wheel_check.cx — the platform wheel installs whole (cx-private#1947 bar 1, locally).
+#
+#   cx --allow-all tooling/wheel_check.cx --libcx=PATH --python=PY>=3.10 [--platform=TAG]
+#
+# Builds the wheel from PATH with tooling/wheel.cx, makes a fresh venv with PY,
+# installs the wheel with `pip install --no-index --no-deps` (no network), then
+# imports cxlib from a directory outside this repository with LIBCX_PATH,
+# LIBCX_LIB_DIR and PYTHONPATH unset. It passes when cxlib.version() equals the
+# version the same libcx answers through LIBCX_PATH AND the library cxlib loaded
+# is the copy inside the venv's site-packages: the wheel alone is enough.
+# Exit 0 + `wheel-check OK` on a pass; exit 1 + the reason on a refusal.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/path'    as=path]
+
+[?def cat scope=public pure ($parts) [$strings:join $parts '']]
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+
+[?def flag scope=public impure ($name $d)
+  [?let [= $p [$cat ('--', $name, '=')]]
+        [= $hits [?to-sequence [?for [in $a [$env:argv]] [where [$strings:starts-with $a $p]]
+                   [yield [$strings:slice $a [+ [$strings:length $p] 1] [$strings:length $a]]]]]]
+    [?if [= [$count $hits] 0] [then $d] [else [$nth $hits 1]]]]]
+
+[?def here scope=public impure ()
+  [?let [= $d [$path:dirname [$path:dirname [$nth [$env:argv] 1]]]]
+    [?if [= $d ''] [then '.'] [else $d]]]]
+
+# run: argv in cwd with env changes; answers {ok, out, why}.
+[?def run scope=public impure ($argv $cwd $envs)
+  [?let [= $r [$process:run $argv cwd=$cwd env=$envs timeout-ms=600000]]
+    [?match $r
+      [case [err$e] {ok: false, out: '', why: [$string $e]}]
+      [else [?if [= $r@exit-code 0]
+              [then {ok: true, out: [$strings:trim [$string $r@stdout]], why: '', first: [$nth [$strings:split-lines [$strings:trim [$string $r@stdout]]] 1]}]
+              [else {ok: false, out: '', why: [$cat ([$strings:join $argv ' '], ': exit ', [$string $r@exit-code], ' ',
+                                                    [$strings:trim [$string $r@stderr]])]}]]]]]]
+
+[?def fail scope=public impure ($why) [?do [$say [$cat ('wheel-check RED: ', $why)]] [$env:exit 1]]]
+
+[?def probe scope=public pure ()
+  "import cxlib, cxlib.cx as c; print(cxlib.version()); print(c._lib._name)"]
+
+[?let
+  [= $libcx [$flag 'libcx' '']]
+  [= $py [$flag 'python' 'python3']]
+  [= $plat [$flag 'platform' [?if [$strings:ends-with $libcx '.dylib'] [then 'macosx_11_0_arm64'] [else 'manylinux_2_28_x86_64']]]]
+  [= $root [$here]]
+  [= $tmp [$io:temp-dir 'cxlib-wheel-check']]
+  [= $clean {LIBCX_PATH: null, LIBCX_LIB_DIR: null, PYTHONPATH: null, PIP_INDEX_URL: null}]
+  [?if [= $libcx ''] [then [$fail '--libcx=PATH is required']]
+    [else [?let
+      [= $pyv [$run ($py, '-c', 'import sys; print(sys.version_info >= (3, 10))') $tmp $clean]]
+      [?if [not [= $pyv.out 'True']] [then [$fail [$cat ('--python=', $py, ' is not a Python 3.10 or newer ', $pyv.why)]]]
+        [else [?let
+          [= $w [$run ([$env:executable-path], '--allow-all', [$cat ($root, '/tooling/wheel.cx')], [$cat ('--libcx=', $libcx)],
+                       '--version=0.0.0.dev0', [$cat ('--platform=', $plat)], [$cat ('--out=', $tmp, '/dist')]) $root $clean]]
+          [?if [not $w.ok] [then [$fail [$cat ('wheel.cx: ', $w.why)]]]
+            [else [?let
+              [= $venv [$cat ($tmp, '/venv')]]
+              [= $vpy [$cat ($venv, '/bin/python')]]
+              [= $mk [$run ($py, '-m', 'venv', $venv) $tmp $clean]]
+              [= $in [?if $mk.ok [then [$run ($vpy, '-m', 'pip', 'install', '-q', '--no-index', '--no-deps', $w.first) $tmp $clean]] [else $mk]]]
+              [?if [not $in.ok] [then [$fail [$cat ('the venv install: ', $in.why)]]]
+                [else [?let
+                  [= $alone [$run ($vpy, '-c', [$probe]) $tmp $clean]]
+                  [= $ref [$run ($vpy, '-c', [$probe]) $tmp {LIBCX_PATH: $libcx, LIBCX_LIB_DIR: null, PYTHONPATH: null}]]
+                  [= $al [$strings:split-lines $alone.out]] [= $rl [$strings:split-lines $ref.out]]
+                  [?if [or [not $alone.ok] [not $ref.ok]] [then [$fail [$cat ('import cxlib: ', $alone.why, ' ', $ref.why)]]]
+                    [else [?if [not [= [$nth $al 1] [$nth $rl 1]]]
+                      [then [$fail [$cat ('cxlib.version() reads ', [$nth $al 1], ' from the wheel, ', [$nth $rl 1], ' from ', $libcx)]]]
+                      [else [?if [not [and [$strings:contains [$nth $al 2] [$cat ('/', [$path:basename $tmp], '/venv/')]] [$strings:contains [$nth $al 2] '/site-packages/cxlib/libcx.']]]
+                        [then [$fail [$cat ('cxlib loaded ', [$nth $al 2], ', not the copy inside ', $venv)]]]
+                        [else [?let [= $_ [$say [$cat ('wheel-check OK: ', [$path:basename $w.first], ' in a fresh venv (', $py,
+                                                       '): cxlib.version() = ', [$nth $al 1], ' from ', [$nth $al 2])]]]
+                                [= $_r [$io:remove-tree $tmp]]
+                                [$env:exit 0]]]]]]]]]]]]]]]]]]]]]

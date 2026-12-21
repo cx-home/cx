@@ -1,0 +1,167 @@
+[test-suite name=term ring=1
+  [doc [#
+conformance fixtures for the `$term-*` native family
+(spec/03-approved/stdlib/term.md §1-§3).
+
+   `term` is a NATIVES family, not a module: there is no
+   `[?lib 'cx-stdlib/term']` to import and no call-site prefix. The six
+   primitives are reached by BARE NAME — `[$term-is-tty]`,
+   `[$term-raw-mode]`, `[$term-cooked-mode]`, `[$term-size]`,
+   `[$term-select OPTS]`, `[$term-read-event DURATION?]`. The registry row
+   (registry/modules.cxd) spells that as `ns=none kind=natives`.
+
+   WHY THIS FILE EXISTS (RULED: 1427-e). Before #1427 `term` was the one
+   approved surface in the tree with a spec and shipped code and NO graded
+   fixtures — `make placement-gate` refuses a row with no corpus, because a
+   module nothing grades is a module nothing holds to its spec.
+
+   DETERMINISM. Every fixture runs under the conformance runner, whose fd 0
+   is a PIPE and never a terminal. That is not a limitation here, it is the
+   contract §1 and §2 draw: `is-tty` is false, and the two primitives that
+   need a terminal (`raw-mode`, `size`) raise E_TERM_NOT_A_TTY = CXER3450.
+   Nothing below asserts a terminal-dependent VALUE (no rows, no cols, no
+   keystroke) — those are unreachable without a controlling tty and are the
+   half a headless corpus cannot honestly grade.
+
+   CAPABILITY POSTURE (§1). Every effect but `is-tty` is gated on `read`.
+   The ungranted arm of each one raises the standard denial
+   E_CAP_DENIED = CXER0271 (security.md §4), and the granted arm is what
+   reaches the tty check. `is-tty` observes and touches nothing, so it
+   carries no grant at all — and the first fixture is what proves that.
+
+   NOTE: no `[; … ]` comment blocks appear BETWEEN fixtures — an
+   inter-fixture comment is swallowed into the preceding fixture's out_text
+   section (the section parser reads until the next `--- ` or `===`), so all
+   prose lives in this header.
+#]]
+
+ [case id=term-001-is-tty-under-a-pipe-is-false level=core
+  [tags term is-tty no-capability]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$term-is-tty]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=term-002-is-tty-needs-no-grant level=core
+  [tags term is-tty no-capability]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?if [$term-is-tty] [then "tty"] [else "not-a-tty"]]
+#]]
+  [out-text [#
+not-a-tty
+#]]
+ ]
+
+ [case id=term-003-size-without-the-read-grant-is-denied level=core
+  [tags term size capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$term-size]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=term-004-size-granted-but-headless-is-not-a-tty level=core grant='read'
+  [tags term size CXER3450]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$term-size]
+#]]
+  [out-err [#
+cx-err:CXER3450
+#]]
+ ]
+
+ [case id=term-005-raw-mode-without-the-read-grant-is-denied level=core
+  [tags term raw-mode capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$term-raw-mode]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=term-006-raw-mode-granted-but-headless-is-not-a-tty level=core grant='read'
+  [tags term raw-mode CXER3450]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$term-raw-mode]
+#]]
+  [out-err [#
+cx-err:CXER3450
+#]]
+ ]
+
+ [case id=term-007-cooked-mode-without-the-read-grant-is-denied level=core
+  [tags term cooked-mode capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$term-cooked-mode]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=term-008-cooked-mode-outside-raw-mode-restores-nothing level=core grant='read'
+  [tags term cooked-mode idempotent]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$term-cooked-mode]
+#]]
+  [out-text [#
+null
+#]]
+ ]
+
+ [case id=term-009-read-event-without-the-read-grant-is-denied level=core
+  [tags term read-event capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$term-read-event 1ms]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=term-010-select-without-the-read-grant-is-denied level=core
+  [tags term select capability CXER0271]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[$term-select {}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+]

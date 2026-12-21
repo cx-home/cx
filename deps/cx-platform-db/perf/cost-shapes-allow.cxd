@@ -1,0 +1,7 @@
+# cost-shapes allow-list: the instances of cx-private 2167-2170 in this repository,
+# keyed by rule, file and def. It may only shrink: a fix lowers or removes its row
+# in the same merge (tooling/cost_shapes.cx of cx-tooling, cx-private#2126 check C).
+[cost-shapes-allow
+  [allow rule=R6 file='tooling/db_real.cx' def='remove' n=1 issue='https://github.com/cx-home/cx-private/issues/2168' reason='one a page, right: one docker rm a container, 3 containers' measured='counted run: TRAIN 510 test-db-real (STREAMS/state/measure/bin/train510/sel-test-db-real.log): 3 containers started (postgres, mysql, redis), 3 "removed" lines, one docker rm a container']
+  [allow rule=R6 file='tooling/db_real.cx' def='report' n=1 issue='https://github.com/cx-home/cx-private/issues/2168' reason='one a page, right: one report line a case or result' measured='counted run: TRAIN 510 test-db-real (STREAMS/state/measure/bin/train510/sel-test-db-real.log): 6 graded results, 6 PASS lines and one summary ("6 corpus file(s)"), one line a result']
+  [allow rule=R6 file='tooling/db_real.cx' def='real-server' n=1 issue='https://github.com/cx-home/cx-private/issues/2168' reason='one a page, right: test tooling, one grade run a corpus file' measured='counted run: TRAIN 510 test-db-real (STREAMS/state/measure/bin/train510/sel-test-db-real.log): 6 corpus files, 6 grade runs (census lines of 57, 18, 20, 1, 14 and 7 cases), one grade run a file']]

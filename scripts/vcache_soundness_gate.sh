@@ -85,7 +85,18 @@ else
   # quote check refuses it (measured: "error: including C files should use
   # either \"header_file.h\" or <header_file.h> quoting" on an otherwise
   # sound tree) — a real probe regression, not a cache result. Strip it.
-  _tmpdir=${TMPDIR:-/tmp}; _tmpdir=${_tmpdir%/}
+  #
+  # The root is NOT TMPDIR by default (https://github.com/cx-home/cx-private/issues/2086): the fork
+  # V links libc's legacy `realpath` (not realpath$DARWIN_EXTSN), which resolves a relative path
+  # (every probe builds `prog.v` in its cwd) by walking up from the cwd and fstat-ing the entries
+  # of each ancestor directory until it meets the child. box-2's TMPDIR (/var/folders/…/T) held
+  # 239,681 entries on 12-11, so ONE realpath took 0.02-11.5 s by where the mktemp name fell in
+  # that directory (C repro, 30 directories), and the gate ran 240-390 s or 2,677-4,478 s by the
+  # same draw (merges 470-480; every slow run's sample: real_path -> __private_getcwd -> fstatat).
+  # Under ~/.cache (22 entries) the same call is 0.007 s. VCACHE_GATE_ROOT= overrides the root;
+  # TMPDIR is the fallback when the root cannot be made.
+  _tmpdir=${VCACHE_GATE_ROOT:-${HOME:-/nonexistent}/.cache/cx-vcache-gate}; _tmpdir=${_tmpdir%/}
+  mkdir -p "$_tmpdir" 2>/dev/null || { _tmpdir=${TMPDIR:-/tmp}; _tmpdir=${_tmpdir%/}; }
   WORK=$(mktemp -d "$_tmpdir/cx-vcache-gate.XXXXXX")
   trap 'rm -rf "$WORK"' EXIT
 fi
@@ -115,11 +126,11 @@ verdict() { # $1 probe  $2 expected  $3 observed
 # $WORK (removed with it), never a pipe, so a hung compiler cannot hold one.
 vbuild() {
   _vb_label=$1; shift
-  "$V" "$@" > "$WORK/.vbuild.log" 2>&1
+  "$V" "$@" > "${VBLOG:-$WORK/.vbuild.log}" 2>&1
   _vb_rc=$?
   [ "$_vb_rc" -eq 0 ] && return 0
   echo "$_vb_label (exit $_vb_rc) — the compiler said:"
-  tail -n 40 "$WORK/.vbuild.log" | sed 's/^/    | /'
+  tail -n 40 "${VBLOG:-$WORK/.vbuild.log}" | sed 's/^/    | /'
   return "$_vb_rc"
 }
 
@@ -229,7 +240,54 @@ stat_mtime "$_pf" >/dev/null 2>&1 || {
 rm -f "$_pf"
 MUTATIONS=0
 note "preflight OK - in-place mutation and mtime snapshots both work here"
+note "work root: $WORK"
 
+# ── PROBE GROUPS SIDE BY SIDE (https://github.com/cx-home/cx-private/issues/2086) ──
+# Measured in merge 479 (c43ae9922, 12-11): the twelve groups below ran one after another,
+# 3,109 s for ~30 small -usecache builds, the longest check of the merge. Every group has its
+# own fixture dir and its own VCACHE (nothing of one group is read by another; V names its
+# .tmp.c files at random), so they run side by side: at most VCACHE_GATE_JOBS at once (default
+# 6). Each group writes its log to $WORK/.out.<g> and its counts to $WORK/.cnt.<g>; the gather
+# prints the logs in the fixed probe order and sums the counts. A group that ends without its
+# counts (a FATAL mutate exits only its subshell) makes the gate exit 2, naming the group.
+# VCACHE_GATE_GROUPS=<g …> runs a subset (the self-test's seam; the gate's mutation floor then
+# reads only a whole run). VCACHE_GATE_DIE=<g> ends that group before its first probe (seam for
+# scripts/vcache_soundness_gate_test.sh: the gather must not read a missing group as sound).
+GATE_JOBS=${VCACHE_GATE_JOBS:-6}
+GATE_GROUPS=""
+group_want() {
+  case " ${VCACHE_GATE_GROUPS:-base h1 h2 h3 h5 h6 h7 h4 po dup kc h11} " in *" $1 "*) ;; *) return 1;; esac
+  GATE_GROUPS="$GATE_GROUPS $1"
+}
+group_slot() {
+  while [ "$(jobs -rp | wc -l)" -ge "$GATE_JOBS" ]; do sleep 1; done
+}
+group_init() {
+  PASS=0; RED=0; MUTATIONS=0; VBLOG="$WORK/.vbuild.$1.log"
+  [ "${VCACHE_GATE_DIE:-}" = "$1" ] && { echo "vcache-soundness: group $1 ended by VCACHE_GATE_DIE (test seam)"; exit 2; }
+  return 0
+}
+group_end() { echo "$PASS $RED $MUTATIONS" > "$WORK/.cnt.$1"; }
+groups_gather() {
+  wait
+  _lost=""
+  for _g in $GATE_GROUPS; do
+    cat "$WORK/.out.$_g"
+    if [ -f "$WORK/.cnt.$_g" ]; then
+      read -r _p _r _m < "$WORK/.cnt.$_g"
+      PASS=$((PASS+_p)); RED=$((RED+_r)); MUTATIONS=$((MUTATIONS+_m))
+    else
+      _lost="$_lost $_g"
+    fi
+  done
+  if [ -n "$_lost" ]; then
+    echo "vcache-soundness: FATAL - probe group(s)$_lost ended without their verdicts (log above); no verdict is read from a group that did not finish"
+    exit 2
+  fi
+}
+
+if group_want base; then group_slot; (
+group_init base
 # ── hit-identity + src-invalidate ────────────────────────────────────────────
 note "hit-identity / src-invalidate"
 mkfix base
@@ -251,6 +309,10 @@ mutate mymod/mymod.v "s/'S1'/'S2'/"
 vbuild "base build3 FAILED" -usecache -o p3 prog.v
 verdict "src-invalidate" "S2" "$(./p3 2>/dev/null || echo BUILD-FAILED)"
 
+group_end base ) > "$WORK/.out.base" 2>&1 & fi
+
+if group_want h1; then group_slot; (
+group_init h1
 # ── H1 cc-identity ───────────────────────────────────────────────────────────
 note "H1 cc-identity"
 mkfix h1
@@ -275,6 +337,10 @@ s2=$(osnap)
 miss=$([ "$s1" = "$s2" ] && echo HIT || echo MISS)
 verdict "H1-cc-identity" "MISS" "$miss"
 
+group_end h1 ) > "$WORK/.out.h1" 2>&1 & fi
+
+if group_want h2; then group_slot; (
+group_init h2
 # ── H2 define-value ──────────────────────────────────────────────────────────
 note "H2 define-value"
 mkfix h2
@@ -290,6 +356,10 @@ vbuild "h2 build1 FAILED" -usecache -d lvl=one -o p1 prog.v
 vbuild "h2 build2 FAILED" -usecache -d lvl=two -o p2 prog.v
 verdict "H2-define-value" "two" "$(./p2 2>/dev/null || echo BUILD-FAILED)"
 
+group_end h2 ) > "$WORK/.out.h2" 2>&1 & fi
+
+if group_want h3; then group_slot; (
+group_init h3
 # ── H3 cross-config staleness ────────────────────────────────────────────────
 note "H3 cross-config"
 mkfix h3
@@ -309,6 +379,10 @@ vbuild "h3 B2 FAILED" -usecache -d cfgb -o pb2 prog.v
 verdict "H3-configA" "S2" "$(./pa2 2>/dev/null || echo BUILD-FAILED)"
 verdict "H3-configB" "S2" "$(./pb2 2>/dev/null || echo BUILD-FAILED)"
 
+group_end h3 ) > "$WORK/.out.h3" 2>&1 & fi
+
+if group_want h5; then group_slot; (
+group_init h5
 # ── H5 $tmpl ─────────────────────────────────────────────────────────────────
 note "H5 tmpl"
 mkfix h5
@@ -328,6 +402,10 @@ echo 'T2 @name' > "$WORK/h5/mymod/probe.txt"
 vbuild "h5 build2 FAILED" -usecache -o p2 prog.v
 verdict "H5-tmpl" "T2" "$(./p2 2>/dev/null | head -1 | cut -d' ' -f1 || echo BUILD-FAILED)"
 
+group_end h5 ) > "$WORK/.out.h5" 2>&1 & fi
+
+if group_want h6; then group_slot; (
+group_init h6
 # ── H6 $env ──────────────────────────────────────────────────────────────────
 note "H6 env"
 mkfix h6
@@ -343,6 +421,10 @@ VCACHE_GATE_PROBE_ENV=alpha vbuild "h6 build1 FAILED" -usecache -o p1 prog.v
 VCACHE_GATE_PROBE_ENV=beta vbuild "h6 build2 FAILED" -usecache -o p2 prog.v
 verdict "H6-env" "beta" "$(./p2 2>/dev/null || echo BUILD-FAILED)"
 
+group_end h6 ) > "$WORK/.out.h6" 2>&1 & fi
+
+if group_want h7; then group_slot; (
+group_init h7
 # ── H7 C header ──────────────────────────────────────────────────────────────
 note "H7 c-header"
 mkfix h7
@@ -366,6 +448,10 @@ mutate "$WORK/h7/mymod/extra.h" 's/return 1;/return 2;/'
 vbuild "h7 build2 FAILED" -usecache -o p2 prog.v
 verdict "H7-c-header" "2" "$(./p2 2>/dev/null || echo BUILD-FAILED)"
 
+group_end h7 ) > "$WORK/.out.h7" 2>&1 & fi
+
+if group_want h4; then group_slot; (
+group_init h4
 # ── H4 fail-closed on failed rebuild ─────────────────────────────────────────
 note "H4 fail-closed"
 mkfix h4
@@ -387,10 +473,10 @@ cd "$WORK/h4"; export VCACHE="$WORK/h4/.vcache"
 vbuild "h4 build1 FAILED" -usecache -o p1 prog.v
 mv "$WORK/h4/mymod/extra.h" "$WORK/h4/extra.h.saved"
 mutate mymod/mymod.v "s/'A'/'B'/"
-"$V" -usecache -o p2 prog.v > "$WORK/.vbuild.log" 2>&1
+"$V" -usecache -o p2 prog.v > "$VBLOG" 2>&1
 rc2=$?
 # a refusal here is the LOUD answer the probe accepts; its words are kept (#1660).
-[ $rc2 -ne 0 ] && { echo "h4 build2 refused (exit $rc2) — the compiler said:"; tail -n 40 "$WORK/.vbuild.log" | sed 's/^/    | /'; }
+[ $rc2 -ne 0 ] && { echo "h4 build2 refused (exit $rc2) — the compiler said:"; tail -n 40 "$VBLOG" | sed 's/^/    | /'; }
 o2=$([ -x ./p2 ] && ./p2 2>/dev/null || echo BUILD-FAILED)
 # While the cause persists, silently-stale output is the one forbidden result:
 if [ $rc2 -ne 0 ] || [ "$o2" = "B1" ]; then
@@ -402,6 +488,10 @@ mv "$WORK/h4/extra.h.saved" "$WORK/h4/mymod/extra.h"
 vbuild "h4 build3 FAILED" -usecache -o p3 prog.v
 verdict "H4-recovery" "B1" "$(./p3 2>/dev/null || echo BUILD-FAILED)"
 
+group_end h4 ) > "$WORK/.out.h4" 2>&1 & fi
+
+if group_want po; then group_slot; (
+group_init po
 # ── POISON planted .o (and the --prove-red forgery) ─────────────────────────
 note "POISON planted .o"
 mkfix po
@@ -448,6 +538,10 @@ vbuild "po build2 FAILED (loud rejection is acceptable)" -usecache -o p2 prog.v
 po_obs=$([ -x ./p2 ] && ./p2 2>/dev/null || echo BUILD-REFUSED)
 verdict "POISON" "GOOD" "$po_obs"
 
+group_end po ) > "$WORK/.out.po" 2>&1 & fi
+
+if group_want dup; then group_slot; (
+group_init dup
 # ── DUP: #572 duplicate-symbol class ─────────────────────────────────────────
 note "DUP #572 class"
 D="$WORK/dup"; rm -rf "$D"; mkdir -p "$D/ma" "$D/mb"
@@ -503,6 +597,10 @@ find "$VCACHE" -name '*.mb.o' -delete   # force on-demand fresh mb next to whate
 verdict "DUP-572-class" "a2" "$([ -x ./pb2 ] && ./pb2 2>/dev/null || echo LINK-FAILED)"
 grep -iE 'duplicate symbol' "$D/b2.log" | head -2 || true
 
+group_end dup ) > "$WORK/.out.dup" 2>&1 & fi
+
+if group_want kc; then group_slot; (
+group_init kc
 # ── KEY-CANON: one module, one key ───────────────────────────────────────────
 note "KEY-CANON builtin spelling twins"
 mkfix kc
@@ -518,6 +616,10 @@ vbuild "kc build FAILED" -usecache -o p1 prog.v
 nb=$(find "$VCACHE" -name '*.module.*builtin.o' | grep -cv 'closure' || true)
 verdict "KEY-CANON-builtin" "1" "$nb"
 
+group_end kc ) > "$WORK/.out.kc" 2>&1 & fi
+
+if group_want h11; then group_slot; (
+group_init h11
 # ── H11 LINK-SET completeness (I7) ───────────────────────────────────────────
 # The invariant the original audit did not state: every module whose symbols the
 # generated code REFERENCES must be inside a linked object or linked itself. Key
@@ -560,6 +662,10 @@ ndef=$(nm ./p1 2>/dev/null | grep -cE ' T _?builtin__closure__closure_init$' || 
 verdict "H11-no-duplicate-defs" "1" "$ndef"
 
 # ── summary ──────────────────────────────────────────────────────────────────
+group_end h11 ) > "$WORK/.out.h11" 2>&1 & fi
+
+groups_gather
+
 echo ""
 # `mutations=` is on this line ON PURPOSE (#1337). Five of the six probes
 # that reported RED in the run that filed the issue had never mutated their
@@ -575,7 +681,7 @@ echo ""
 # sed-dependent reds of #1337 came from; the sixth red, H1-cc-identity, was
 # the `stat` half, not the `sed` half.
 echo "vcache-soundness: sound=$PASS red=$RED mutations=$MUTATIONS elapsed=$((SECONDS-T0))s"
-if [ "$MODE" != "--prove-red" ] && [ "$MUTATIONS" -lt 4 ]; then
+if [ "$MODE" != "--prove-red" ] && [ -z "${VCACHE_GATE_GROUPS:-}" ] && [ "$MUTATIONS" -lt 4 ]; then
   echo "vcache-soundness: FATAL - only $MUTATIONS of the 4 fixture mutations ran."
   echo "  A mutation probe that never mutated its fixture compares the"
   echo "  UNMUTATED program against the mutated expectation. Those verdicts are"

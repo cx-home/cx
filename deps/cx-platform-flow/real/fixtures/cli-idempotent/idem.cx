@@ -1,0 +1,5 @@
+[flow name="idem"
+  [step name="a" pivot=true [do 'local-idem' [k "x"]]]
+  [step name="b" [do 'local-plain' [k "y"]]]
+  [step name="c" [do 'wh/pack' [line "L"]]]
+  [step name="d" [do 'wh/unpack' [line "L"]]]]

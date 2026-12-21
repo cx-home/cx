@@ -1,0 +1,26 @@
+{
+  "doc": "The dataset box (cx-private#2026): a cx pivots query over each sample table and over a pasted CSV, and the Table tab each answers ([$table:render], cx-core-code#256). Recorded from the native cx: the same prelude (playground.js datasetPrelude) before the same program. Read by scripts/test_playground_primer.mjs (8).",
+  "cases": [
+    {
+      "name": "lineitem",
+      "prog": "[?for [in $l $data] [= $q $l.l_quantity] [= $pr $l.l_extendedprice] [group-by ($l.l_returnflag, $l.l_linestatus)] [order-by $key]\n  [yield {l_returnflag: [$nth $key 1], l_linestatus: [$nth $key 2], sum_qty: [$sum $group/q], sum_base_price: [$sum $group/pr], count_order: $count}]]",
+      "table": "l_returnflag  l_linestatus  sum_qty  sum_base_price  count_order\nA             F              980.00      1267761.92           31\nN             O             1500.00      2153874.70           63\nR             F              655.00       899789.31           26"
+    },
+    {
+      "name": "orders",
+      "prog": "[?for [in $o $data] [= $t $o.o_totalprice] [group-by $o.o_orderpriority] [order-by $key]\n  [yield {priority: $key, orders: $count, total: [$sum $group/t]}]]",
+      "table": "priority         orders       total\n1-URGENT             12  1406533.86\n2-HIGH                9  1103519.86\n3-MEDIUM              9  1278311.16\n4-NOT SPECIFIED      20  3011052.73\n5-LOW                10  1852019.93"
+    },
+    {
+      "name": "people",
+      "prog": "[?for [in $p $data] [= $s $p.salary] [= $a $p.age] [group-by $p.dept] [order-by $key]\n  [yield {dept: $key, people: $count, payroll: [$sum $group/s], oldest: [$max $group/a]}]]",
+      "table": "dept         people   payroll  oldest\nengineering       5  39050.50      50\noperations        3  17500.50      48\nresearch          4  32151.00      60"
+    },
+    {
+      "name": "paste",
+      "csv": "id1,v1\nk0,0\nk1,1\nk2,2\nk0,3\nk1,4\nk2,5\nk0,6\nk1,7\n",
+      "prog": "[?for [in $r $data] [= $v1 $r.v1] [group-by $r.id1] [order-by $key]\n  [yield {id1: $key, v1: [$sum $group/v1], n: $count}]]",
+      "table": "id1  v1  n\nk0    9  3\nk1   12  3\nk2    7  2"
+    }
+  ]
+}

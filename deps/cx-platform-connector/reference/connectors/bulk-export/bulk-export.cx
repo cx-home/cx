@@ -1,0 +1,66 @@
+# reference/connectors/bulk-export/bulk-export.cx — THE WHOLE OF THE CONNECTOR'S
+# CODE (composition.md §3.3; connector.md §12.3, §13.2; RULED: COMP-1, 728-CK-1,
+# CK-5, CK-6, 1430-f).
+#
+# `apply` runs one committed act through the kit — `connector:open` over the
+# deployment context, then `connector:run` (or, for the download, the page
+# `connector:walk`) — and answers it in the FEATURE's nouns: an [export-job]
+# for submit-export and export-status, an [export-file] of [export-row]s for
+# download-export. Everything else — the bearer, the budget, the retry
+# envelope, the page walk and its bound, the audit record — is the engine's,
+# and the numbers it runs with are the deployment's (deploy/sandbox.cx).
+#
+# The two readers are PURE and exported, so the acceptance fixtures grade the
+# vendor's recorded answers with no socket (bulk-export.test.cxd), and the
+# scenario's flow reads what they answer: `$steps/poll/result/export-job/@ready`
+# is an attribute `job-of` wrote.
+#
+# There is no ordering here and no loop: nothing says status follows submit or
+# that the download waits. That is the consumer's (connector.md §12.3, CK-6).
+
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+# body-text — a body's text: a transport's octets (a bytes value) decoded as
+# UTF-8, a text body as itself — `$string` of bytes is its 0x literal
+# (cx-private#1843 §18), and a journalled body comes back as text.
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+
+# job-of — one export-job answer of the CRM (`{"job":…,"state":…}`) as the
+# feature's [export-job] noun; `ready=` is the one fact a consumer waits on. A
+# body that is not that shape is the language's own loud NO_MATCH, never a
+# guessed job. An [err] handed here (a refused or failed call) propagates.
+[?def job-of scope=public pure [returns element] ($answer::element)
+  [?match [$json:parse [$body-text [$first $answer/body/node()]]]
+    {job: $j, state: $s, *$rest}
+    [yield [export-job id=[$string $j] state=[$string $s] ready=[= [$string $s] 'ready']]]]]
+
+# rows-of — one downloaded page's `items` as [export-row] nouns.
+[?def rows-of scope=private pure [returns any] ($page)
+  [?for [in $x [$map-get [$json:parse [$body-text [$first $page/body/node()]]] 'items']]
+    [yield [export-row id=[$string [$map-get $x 'id']] email=[$string [$map-get $x 'email']]]]]]
+
+# file-of — one download walk (its pages, then any err the walk stopped on) as
+# an [export-file]. A walk that stopped on an err — the declared max-pages
+# bound (CXER6302), a job not ready (a 409, CXER6307) — answers THAT err and no
+# file: a clipped file is indistinguishable from a whole one (I-6, §8).
+[?def file-of scope=public pure [returns element] ($job::string $walk)
+  [?let [= $errs [?for [in $e $walk] [where [?match $e [case [err] true] [else false]]] [yield $e]]]
+        [= $pages [?for [in $r $walk] [where [?match $r [case [response] true] [else false]]] [yield $r]]]
+        [= $rows [?for [in $p $pages] [in $r [$rows-of $p]] [yield $r]]]
+    [?if [$present $errs] [then [$first $errs]]
+      [else [export-file job=$job pages=[$count $pages] rows=[$count $rows] [?splice $rows]]]]]]
+
+# apply — the §1.2 contract entry point a projected verb calls (RULED: CK-3):
+# `open` is idempotent per (deployment, feature, tenant), so it opens on every
+# call and pays for it once (§6.2).
+[?def apply scope=public impure [effects [read] [write] [net] [clock] [env]] [returns element]
+     ($verb::string $intent::element $host::element)
+  [?let [= $c [$connector:open $host 'bulk-export']]
+    [?if [= $verb 'bulk-export/download-export']
+      [then [$file-of [$string [$first [?for [in $j $intent/job] [yield $j]]]]
+                      [$connector:walk $c $verb $intent]]]
+      [else [$job-of [$connector:run $c $verb $intent]]]]]]

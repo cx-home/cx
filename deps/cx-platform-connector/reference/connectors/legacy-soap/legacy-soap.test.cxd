@@ -1,0 +1,170 @@
+[test-suite name=legacy-soap
+  [doc [#
+Acceptance fixtures for the legacy-soap reference connector — "requirements
+are the tests" (reference/connectors/README.md §2.5, §5.3; connector.md §3.12;
+RULED: 1430-f, 1430-c).
+
+Every case reads the PACKAGE's own files from the repository root, which is
+the working directory both graders pin: the feature document and the WSDL
+the gateway names (mock/service.wsdl). The recorded envelopes are the in-tree
+service's (mock/soap.cx) byte for byte. #1456's attack rows are graded by the
+codec's own corpus (conformance/stdlib/soap.cxd soap-001 … 014) and the kit's
+(connector-630 … 637); these are the package's.
+
+  001  plan reads the package's WSDL: the service, port and version it
+       states, the verb's soapAction, the Body's one child in the operation's
+       namespace with the page size as its element
+  002  the body-cursor walk: page one continues on nextCursor, page two stops
+       :absent on an EMPTY nextCursor element
+  003  a soap:Client Fault behind a 500 is NOT retryable, the 500 kept
+  004  the gateway's declared ServerBusy subcode makes a Receiver fault
+       retryable; an undeclared one does not
+  005  a UsernameToken is the kind's posture and never a value on the row:
+       a password on the gateway is CXER6310 at validate
+  006  the record names the endpoint and the action and carries no envelope
+  007  the WSDL ingested: a verb per operation, each with its effect and
+       idempotency TODO, the gateway's service, port, version and path, and
+       the address a note, never a base-url=
+  #]]
+
+  [case id=legacy-soap-001-plan-reads-the-wsdl packs=io level=core ring=1 grant='read'
+   [tags legacy-soap connector soap plan wsdl action 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/legacy-soap/legacy-soap.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-orders']] [yield $x]]]]
+      [= $c [$connector:plan $g $v [binding base-url='http://127.0.0.1:8841' wsdl=[$io:read-file './reference/connectors/legacy-soap/mock/service.wsdl']]
+               [do 'legacy-soap/list-orders']]]
+      [= $m [$first $c/message/*]]
+  [plan [$string $c@action] [$string $c@version] [$string $c@endpoint] [$string $m@name] [$string $m@ns]
+        [?splice [?for [in $x $m/*] [yield [$string $x@name]]]]]]
+#]]
+   [out-text [#
+[plan 'urn:orders:ListOrders' '1.1' 'http://127.0.0.1:8841/OrderService' 'ListOrders' 'urn:orders' 'pageSize']
+#]]
+  ]
+
+  [case id=legacy-soap-002-the-body-cursor-walk packs=io level=core ring=1 grant='read'
+   [tags legacy-soap connector soap cursor walk body 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/legacy-soap/legacy-soap.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'list-orders']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $s0 [$connector:walk-begin $p [call op=ListOrders action='urn:orders:ListOrders' endpoint='http://127.0.0.1:8841/OrderService']]]
+      [= $s1 [$connector:walk-step $p $s0 [response status=200 [body '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><o:ListOrdersResponse xmlns:o="urn:orders"><o:order id="o-1"/><o:order id="o-2"/><o:nextCursor>c2</o:nextCursor></o:ListOrdersResponse></soap:Body></soap:Envelope>']]]]
+      [= $s2 [$connector:walk-step $p [$first [?for [in $x $s1/walk-state] [yield $x]]]
+               [response status=200 [body '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><o:ListOrdersResponse xmlns:o="urn:orders"><o:order id="o-3"/><o:order id="o-4"/><o:nextCursor></o:nextCursor></o:ListOrdersResponse></soap:Body></soap:Envelope>']]]]
+  [walk [first $s1@action [?splice [?for [in $k $s1/walk-state] [yield [$string $k@cursor]]]]] [second $s2@action $s2@reason]]]
+#]]
+   [out-text [#
+[walk [first :continue 'c2'] [second :stop :absent]]
+#]]
+  ]
+
+  [case id=legacy-soap-003-a-client-fault-behind-a-500-is-not-retried level=core ring=1 grant='read' packs=time
+   [tags legacy-soap connector soap fault 500 classify 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/time']
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/legacy-soap/legacy-soap.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $e [$connector:classify
+              [response status=500 [body '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><soap:Fault><faultcode>soap:Client</faultcode><faultstring>unknown customer</faultstring></soap:Fault></soap:Body></soap:Envelope>']]
+              [$time:datetime 2026 9 14 10 0 0] {gateway: $g}]]
+  [fault [$string $e@code] $e@retryable $e@status]]
+#]]
+   [out-text [#
+[fault 'cx-err:CXER6307' false 500]
+#]]
+  ]
+
+  [case id=legacy-soap-004-the-declared-subcode-is-retryable level=core ring=1 grant='read' packs=time
+   [tags legacy-soap connector soap fault subcode retryable 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/time']
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/legacy-soap/legacy-soap.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $now [$time:datetime 2026 9 14 10 0 0]]
+      [= $busy [$connector:classify
+                 [response status=500 [body '<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:o="urn:orders"><env:Body><env:Fault><env:Code><env:Value>env:Receiver</env:Value><env:Subcode><env:Value>o:ServerBusy</env:Value></env:Subcode></env:Code><env:Reason><env:Text xml:lang="en">try later</env:Text></env:Reason></env:Fault></env:Body></env:Envelope>']]
+                 $now {gateway: $g}]]
+      [= $wedged [$connector:classify
+                 [response status=500 [body '<env:Envelope xmlns:env="http://www.w3.org/2003/05/soap-envelope" xmlns:o="urn:orders"><env:Body><env:Fault><env:Code><env:Value>env:Receiver</env:Value><env:Subcode><env:Value>o:Wedged</env:Value></env:Subcode></env:Code><env:Reason><env:Text xml:lang="en">wedged</env:Text></env:Reason></env:Fault></env:Body></env:Envelope>']]
+                 $now {gateway: $g}]]
+  [subcodes [busy $busy@retryable] [wedged $wedged@retryable]]]
+#]]
+   [out-text [#
+[subcodes [busy true] [wedged false]]
+#]]
+  ]
+
+  [case id=legacy-soap-005-a-password-on-the-row-refuses level=core ring=1 grant='read'
+   [tags legacy-soap connector soap credential inline i5 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?let [= $f [$connector:validate
+              [gateway name=orders-svc kind=soap auth=username-token wsdl='mock/service.wsdl'
+                service=OrderService port=OrderPort password='orders-secret']]]
+  [$string [$first $f/finding]@code]]
+#]]
+   [out-text [#
+'cx-err:CXER6310'
+#]]
+  ]
+
+  [case id=legacy-soap-006-the-record-names-the-action packs=io level=core ring=1 grant='read'
+   [tags legacy-soap connector soap audit action subject i5 1430-f 1430-c]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/legacy-soap/legacy-soap.feature.cxd']]//feature] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'place-order']] [yield $x]]]]
+      [= $c [$connector:plan $g $v [binding base-url='http://127.0.0.1:8841' wsdl=[$io:read-file './reference/connectors/legacy-soap/mock/service.wsdl']]
+               [do 'legacy-soap/place-order' [customer 'c-77']]]]
+      [= $a [$connector:audit-record $c
+              [response status=500 [body '<soap:Envelope xmlns:soap="http://schemas.xmlsoap.org/soap/envelope/"><soap:Body><soap:Fault><faultcode>soap:Client</faultcode><faultstring>unknown customer</faultstring></soap:Fault></soap:Body></soap:Envelope>']]
+              {kind: 'soap', gateway: 'orders-svc', verb: 'place-order', attempts: 1, tenant: 'tenant-north'}]]
+      [= $text [$cx:serialize $a]]
+  [audit [subject [$string $a@subject]]
+         [?splice [?for [in $s $a//soap] [yield [soap [$string $s@action] $s@outcome $s@fault-code $s@status]]]]
+         [envelope-absent [not [$str-contains $text 'Envelope']]]
+         [value-absent [not [$str-contains $text 'c-77']]]]]
+#]]
+   [out-text [#
+[audit [subject http://127.0.0.1:8841/OrderService#urn:orders:PlaceOrder] [soap 'urn:orders:PlaceOrder' :fault :sender 500] [envelope-absent true] [value-absent true]]
+#]]
+  ]
+
+  [case id=legacy-soap-007-the-wsdl-ingest packs=io level=core ring=1 grant='read'
+   [tags legacy-soap connector soap ingest wsdl todo idempotency 1430-f 1430-g]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $p [$connector:ingest [wsdl [$io:read-file './reference/connectors/legacy-soap/mock/service.wsdl']] {kind: 'soap', name: 'orders'}]]
+  [ingest [verbs [?splice [?for [in $v $p/feature/verbs/verb] [yield [$string $v@name]]]]]
+          [gateway [?splice [?for [in $g $p/feature/source/gateway] [yield ([$string $g@service], [$string $g@port], [$string $g@version], [$string $g@path])]]]]
+          [base-url [$count [?to-sequence $p/feature//gateway/@base-url]]]
+          [idempotent [$count [?to-sequence $p/feature//verb/@idempotent]]]
+          [todos [?splice [?for [in $t $p/feature//todo] [yield [$string $t@about]]]]]]]
+#]]
+   [out-text [#
+[ingest [verbs 'list-orders' 'place-order'] [gateway (OrderService, OrderPort, '1.1', '/OrderService')] [base-url 0] [idempotent 0] [todos 'effect' 'idempotent' 'effect' 'idempotent' 'envelope']]
+#]]
+  ]
+]

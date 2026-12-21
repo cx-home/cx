@@ -1,0 +1,42 @@
+[; data/skeletons/on-change-act.cxd — the automation skeleton `on-change-act`
+   (composition.md §3.10; RULED: AA-1, AA-2, AA-3). Shipped as DATA: the
+   scaffold (`cx xap scaffold on-change-act`), the studio's automations plane
+   and `fill` (cx-platform/flow) read this one document, and nothing carries a
+   second copy of it.
+
+   THE SHAPE. A committed act of one name, selected by `act=` on an `intent`
+   row (flow.md §4.24), whose payload changes a field to a value, leads to two
+   `:runner` steps: assign the record to a principal, then notify. The value
+   test is a `when=` guard over `$args` on each step (flow.md §4.4), never a
+   second attribute on the row.
+
+   EVERY TODO IS A TYPED, NAMED SLOT: `[slot name= kind=]`, kind one of act,
+   field, role, principal, duration, value. The flow document and the `[on …]`
+   row are carried as text because a slot also sits where CX admits only a
+   scalar or a name (an attribute value, a field element's name, a guard's
+   text); `fill` replaces every marker with its answer, parses the result and
+   answers the flow document and its `[on …]` row with no slot open — adding
+   `start=` (the filled flow's Tier-1 address) and `as=` (the binder its caller
+   names), which are the caller's and never the author's.
+
+   NOT IN ANY SKELETON: `pivot=true`, `by=:agent`, `by=:peer`, `flow=`,
+   `[compute …]` (RULED: AA-4; flow-185). With no pivot the flow is fully
+   compensable, so every act an answer names must declare `[compensates]`.
+   THE PATH TABLE. `[paths …]` is the skeleton's declared result table
+   (RULED: AA-6): the `[path name= [args …] [results …]]` the server runs
+   `simulate` over at publish, slot-marked like the two templates and filled
+   from the same answers, so a publish is refused unless its declared path
+   reaches `:done` and the studio shows that simulated overlay before the
+   commit (ux.md P0-130; flow-185). `fill` reads `[flow]` and `[on]` only.
+   Reference answers: on-change-act.answers.cxd beside this file (flow-180). ]
+[skeleton name=on-change-act trigger=intent shape='assign, then notify'
+  [flow """[flow name="on-change-act"
+  [args [[slot name=subject kind=field]::string] [[slot name=changed kind=field]::string]]
+  [step name="assign" when="$args[= $_/[slot name=changed kind=field] [slot name=to-value kind=value]]"
+        [do [slot name=assign-act kind=act] [[slot name=subject kind=field] $args/[slot name=subject kind=field]] [[slot name=assignee-field kind=field] [slot name=assignee kind=principal]]]]
+  [step name="notify" when="$args[= $_/[slot name=changed kind=field] [slot name=to-value kind=value]]"
+        [do [slot name=notify-act kind=act] [[slot name=subject kind=field] $args/[slot name=subject kind=field]]]]]"""]
+  [on """[on kind=intent intent=[slot name=stream kind=value] act=[slot name=act kind=act]]"""]
+  [paths """[paths [path name="done"
+  [args [[slot name=subject kind=field] "example"] [[slot name=changed kind=field] [slot name=to-value kind=value]]]
+  [results [step name="assign" status=:done [result [assigned]]] [step name="notify" status=:done [result [notified]]]]]]"""]]

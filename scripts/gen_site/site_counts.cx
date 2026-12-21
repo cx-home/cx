@@ -15,11 +15,39 @@
 #                                  status=extracted — the repository map's rows
 #   [$sc:count-of WHAT SELF NREFS] "modules" | "directives" | "repositories" |
 #                                  "examples" (NREFS), as the string printed
+#
+# The page "How cx is held to its word" (cx-private 2127) prints only numbers
+# counted here, each from the file that holds it (thousands grouped):
+#   conformance-suites / -cases    the .cxd files under conformance/ and each
+#                                  pinned repository's conformance/ that hold a
+#                                  [test-suite], and their [case id=…] lines
+#   corpora / corpora-cases / corpora-pass
+#                                  scripts/conformance_suites.cxd's [suite] rows
+#   docs-examples                  the sections' [fixture] (one) and [pair]
+#                                  (two) citations, as guide-snippets-check counts
+#   card-matches / card-rows / card-ahead / card-parity / card-behind /
+#   card-not-measured              the "all categories" box of the generated
+#                                  docs/report-card.html (rows, by word)
+#   card-margin-time / card-margin-memory
+#                                  the tolerances the card's own note prints
+#   card-machines / card-machine-list
+#                                  the machines the card's box= fields name:
+#                                  how many, and each with its commonest
+#                                  hardware words and the number of entries that name it
+#   workflows / workflow-runners   .github/workflows/*.yml and the runs-on
+#                                  values they name
+#   checks                         the Makefile's TEST_TARGETS words
+#   fuzz-harnesses                 scripts/fuzz_*.cx
+#   spec-documents / spec-words    the .md files under spec/03-approved and each
+#                                  pinned repository's spec/03-approved
 
 [?lib 'cx-stdlib/io'      as=io]
 [?lib 'cx-stdlib/env'     as=env]
 [?lib 'cx-stdlib/cx'      as=cx]
 [?lib 'cx-stdlib/strings' as=strings]
+
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/fp'      as=fp]
 
 [?lib './scripts/gen_docs/primer_build.cx' as=pb]
 
@@ -32,8 +60,119 @@
     [where [or [= [$string $r@name] $self] [or [= [$string [?else $r@status ""]] "extracted"] [= [$string [?else $r@status ""]] "created"]]]]
     [yield $r]]]
 
+# group3: 11846 -> "11,846".
+[?def group3 scope=public ($n)
+  [?let [= $s [$string $n]] [= $len [$strings:length $s]]
+    [?if [<= $len 3] [then $s]
+      [else [$concat [$group3 [$strings:slice $s 1 [- $len 3]]] "," [$strings:slice $s [- $len 2] $len]]]]]]
+
+[?def sum scope=public ($xs) [$fp:fold $xs 0 [?fn ($a $n) [+ $a $n]]]]
+
+# files-of: every file the globs match.
+[?def files-of scope=public impure ($globs)
+  [?to-array [?for [in $g $globs] [in $f [$io:glob $g]] [yield $f]]]]
+
+[?const CONFORMANCE-GLOBS ("conformance/**/*.cxd", "deps/*/conformance/**/*.cxd")]
+[?const SPEC-GLOBS ("spec/03-approved/**/*.md", "deps/*/spec/03-approved/**/*.md")]
+
+# suite-texts: the text of every conformance file that holds a [test-suite].
+[?def suite-texts scope=public impure ()
+  [?to-array [?for [in $f [$files-of CONFORMANCE-GLOBS]]
+               [= $t [$io:read-file $f]]
+               [where [$strings:contains $t "[test-suite "]]
+               [yield $t]]]]
+
+[?def cases-in scope=public ($t)
+  [$count [$re:find-all-text [$re:compile "(?m)^[ \\t]*\\x5Bcase id="] $t]]]
+
+[?def corpora scope=public impure ()
+  [?to-array [$cx:parse [$io:read-file "scripts/conformance_suites.cxd"]]//suite]]
+
+[?def docs-examples scope=public impure ()
+  [$sum [?to-array [?for [in $f [$io:glob "docs-src/canonical/sections/*.cxd"]]
+                     [= $d [$cx:parse [$io:read-file $f]]]
+                     [yield [+ [$count $d//fixture] [* 2 [$count $d//pair]]]]]]]]
+
+# card-box: the report card's own "all categories" summary, as its generator
+# printed it — so this page and the card cannot print two different counts.
+[?def between scope=public impure ($s $a $b)
+  [?let [= $parts [$strings:split $s $a]]
+    [?if [< [$count $parts] 2] [then [$die [$concat "'" $a "' not found in docs/report-card.html's all-categories box"]]]
+      [else [$first [$strings:split [$nth $parts 2] $b]]]]]]
+[?def card-box scope=public impure ()
+  [$between [$io:read-file "docs/report-card.html"] "<h3>all categories</h3>" "</div>"]]
+[?def card-rows-box scope=public impure ()
+  [$nth [$strings:split [$card-box] "<p class=\"rc-lbl\">rows</p>"] 2]]
+[?def card-word scope=public impure ($label)
+  [$group3 [$between [$card-rows-box] [$concat $label " <b>"] "</b>"]]]
+
+[?def card-margins scope=public impure ()
+  [$strings:split [$between [$io:read-file "docs/report-card.html"] "the tolerance (time " ";"] ", memory "]]
+
+# distinct: the values of $xs, each once, in first-seen order.
+[?def distinct scope=public ($xs)
+  [$fp:fold $xs () [?fn ($a $x)
+    [?if [> [$count [?for [in $y $a] [where [= $y $x]] [yield $y]]] 0] [then $a]
+      [else [?to-array [?for [in $l ($a, ($x))] [in $y $l] [yield $y]]]]]]]]
+[?def tally scope=public ($xs $v) [$count [?for [in $x $xs] [where [= $x $v]] [yield $x]]]]
+# commonest: the value of $xs seen most often ("" for none).
+[?def commonest scope=public ($xs)
+  [$fp:fold [$distinct $xs] "" [?fn ($best $x)
+    [?if [> [$tally $xs $x] [$tally $xs $best]] [then $x] [else $best]]]]]
+
+# box-names: the machine each box= field of the report card's data names (its
+# leading word), one per field.
+[?def card-text scope=public impure () [$io:read-file "docs-src/site/report-card.cxd"]]
+[?def box-names scope=public ($text)
+  [?to-array [?for [in $m [$re:find-all-text [$re:compile " box=\"[a-z0-9-]+"] $text]]
+               [yield [$strings:slice $m 7 [$strings:length $m]]]]]]
+# box-hardware: the hardware words a machine's fields give most often
+# ("Apple M3 Ultra, 28 cores").
+[?def box-hardware scope=public ($text $name)
+  [$commonest [?to-array [?for [in $m [$re:find-all-text [$re:compile [$concat " box=\"" $name "[: (]+[A-Z][^,;\"]*, [0-9]+ cores"]] $text]]
+                           [yield [$re:replace [$re:compile [$concat "^ box=\"" $name "[: (]+"]] $m ""]]]]]]
+[?def machine-list scope=public impure ()
+  [?let [= $text [$card-text]] [= $names [$box-names $text]]
+    [$strings:join [?to-array [?for [in $n [$distinct $names]]
+                     [yield [$concat $n " (" [$box-hardware $text $n] "; " [$group3 [$tally $names $n]] " entries)"]]]] ", "]]]
+
+[?def workflow-files scope=public impure () [$io:glob ".github/workflows/*.yml"]]
+[?def workflow-runners scope=public impure ()
+  [$distinct [?to-array [?for [in $f [$workflow-files]]
+                          [in $m [$re:find-all-text [$re:compile "runs-on: [a-z][a-z0-9.-]+"] [$io:read-file $f]]]
+                          [yield [$strings:slice $m 10 [$strings:length $m]]]]]]]
+
+[?def test-targets scope=public impure ()
+  [?to-array [?for [in $l [$strings:split-lines [$io:read-file "Makefile"]]]
+               [where [$strings:starts-with $l "TEST_TARGETS := "]]
+               [in $w [$re:find-all-text [$re:compile "\\S+"] [$strings:slice $l 17 [$strings:length $l]]]]
+               [yield $w]]]]
+
 [?def count-of scope=public impure ($what $self $nrefs)
   [?match $what
+    [case "conformance-suites" [$group3 [$count [$suite-texts]]]]
+    [case "conformance-cases" [$group3 [$sum [?to-array [?for [in $t [$suite-texts]] [yield [$cases-in $t]]]]]]]
+    [case "corpora" [$group3 [$count [$corpora]]]]
+    [case "corpora-cases" [$group3 [$sum [?to-array [?for [in $s [$corpora]] [yield [$strings:to-number [$string $s@cases]]]]]]]]
+    [case "corpora-pass" [$group3 [$sum [?to-array [?for [in $s [$corpora]] [yield [$strings:to-number [$string $s@pass]]]]]]]]
+    [case "docs-examples" [$group3 [$docs-examples]]]
+    [case "card-matches" [$group3 [$between [$card-box] "<p><b>" " matches"]]]
+    [case "card-rows" [$group3 [$between [$card-box] "matches, " " rows"]]]
+    [case "card-ahead" [$card-word "ahead"]]
+    [case "card-parity" [$card-word "parity"]]
+    [case "card-behind" [$card-word "behind"]]
+    [case "card-not-measured" [$card-word "not measured"]]
+    [case "card-margin-time" [$nth [$card-margins] 1]]
+    [case "card-margin-memory" [$nth [$card-margins] 2]]
+    [case "card-machines" [$group3 [$count [$distinct [$box-names [$card-text]]]]]]
+    [case "card-machine-list" [$machine-list]]
+    [case "workflows" [$group3 [$count [$workflow-files]]]]
+    [case "workflow-runners" [$strings:join [$workflow-runners] ", "]]
+    [case "checks" [$group3 [$count [$test-targets]]]]
+    [case "fuzz-harnesses" [$group3 [$count [$io:glob "scripts/fuzz_*.cx"]]]]
+    [case "spec-documents" [$group3 [$count [$files-of SPEC-GLOBS]]]]
+    [case "spec-words" [$group3 [$sum [?to-array [?for [in $f [$files-of SPEC-GLOBS]]
+                          [yield [$count [$re:find-all-text [$re:compile "\\S+"] [$io:read-file $f]]]]]]]]]
     [case "modules"
       [$string [$count [?for [in $m [$cx:parse [$io:read-file "registry/modules.cxd"]]//module]
                          [where [= [$string [?else $m@kind "module"]] "module"]]

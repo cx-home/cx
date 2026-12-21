@@ -5,7 +5,7 @@
 # `make check-deps-bootstrap-token`.
 #
 # Fully offline and deterministic — no dependence on this box's own git
-# config (dev2 rewrites https://github.com/ to SSH in ~/.gitconfig.local, so
+# config (box-2 rewrites https://github.com/ to SSH in ~/.gitconfig.local, so
 # a LIVE fetch here would never reproduce the reported bug the way GitHub's
 # runner does) and no dependence on network reachability either way. A spy
 # `git` on PATH intercepts only the ONE fetch this fixture's row drives and

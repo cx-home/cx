@@ -1,0 +1,46 @@
+[; cx-stdlib/image — image derivatives from an uploaded byte string: the
+   sizes and formats a product serves (avatars, photo posts, thumbnails)
+   (cx-home/cx-core-code#112, split from cx-private#1909; RULED: STREAM-1).
+
+   Full surface per spec/03-approved/stdlib/image.md. Pure: the operand is the
+   image's bytes, read first with [$io:read-file-bytes] or taken from a
+   multipart upload. info reads the header (format, upright width and height,
+   channels, EXIF orientation) without decoding; derive decodes JPEG, PNG,
+   GIF (first frame), BMP or WebP (lossy, lossless, alpha, first animation
+   frame), turns it upright by its EXIF orientation, applies a [derive …]
+   spec's crop and resize operations in order and encodes PNG, JPEG or WebP —
+   EXIF and every other metadata block dropped; psnr measures one image
+   against another in dB. The pixels never become a CX value. A frame over the
+   pixel ceiling is refused before it is decoded (the decompression-bomb guard).
+   Bytes that are not a supported image refuse CXER7401, a supported container
+   that does not decode CXER7400, a frame over the ceiling CXER7402, a spec or
+   operand the module cannot read CXER7403. WebP is libwebp, vendored
+   (WEBP-1 = (a)); the wasm build carries no codec and refuses CXER7401.
+
+   Bodies bottom out in native image- primitives (vcx/code/stdlib_image.v). ]
+
+[; §3 public surface ]
+[?def info   scope=public pure [returns element] ($image::any)             [$image-info $image]]
+[?def derive scope=public pure [returns bytes]   ($image::any $spec::element) [$image-derive $image $spec]]
+[?def psnr   scope=public pure [returns decimal] ($a::any $b::any)          [$image-psnr $a $b]]
+
+[module-doc name=image
+  [scope """Image derivatives from an uploaded byte string, pure and with no I/O: decode JPEG, PNG, GIF (first frame), BMP and WebP (lossy, lossless, alpha, the first frame of an animation); turn the frame upright by its EXIF orientation; crop; resize with a stated filter (fill, contain or cover a box); encode PNG, JPEG or WebP with every metadata block dropped. One native pass per derive — the pixels never become a CX value — and a pixel ceiling checked on the header before any decode (CXER7400-7403)."""]]
+[fn-doc name=info scope=public purity=pure
+  [sig """-> element"""]
+  [summary """The header of an image as [image format= width= height= channels= orientation=]: the container (png, jpeg, gif, bmp, webp), the size it reads upright (an EXIF orientation of 5-8 swaps the stored sides), the stored channel count and the EXIF orientation (1 when none). Nothing is decoded."""]
+  [example [code """[?lib 'cx-stdlib/image']
+[$image:info 0x89504e470d0a1a0a0000000d4948445200000008000000060802000000716748ac000000614944415478da0dcbd10000310c44c1a01421080f65511621084559942204e16efea7aa38650a955ddc728a57ae6a9f86b61ab76f93f66baac49111922dae1cf1f48ff119186bf0f80e19bff947383141b1c38d135efeb13e0b6b2d5edf25ebb77c1a373d8126a038b70000000049454e44ae426082::bytes]"""] [expect """[image format=png width=8 height=6 channels=3 orientation=1]"""]]
+]
+[fn-doc name=derive scope=public purity=pure
+  [sig """-> bytes"""]
+  [summary """The encoded bytes of a derivative: [derive format=png|jpeg|webp quality=1-100 lossless=true|false max-pixels=N [crop x= y= width= height=] [resize width= height= fit=contain|cover|fill filter=default|box|triangle|b-spline|catmull-rom|mitchell|point]] — the image decoded, turned upright, each operation applied in order, then encoded (PNG by default; JPEG and lossy WebP at quality 85 by default; lossless WebP gives every octet back; alpha is flattened onto white for JPEG). A side resize omits keeps the aspect; filter default is Mitchell when a side shrinks, Catmull-Rom when it grows."""]
+  [example [code """[?lib 'cx-stdlib/image']
+[$image:info [$image:derive 0x89504e470d0a1a0a0000000d4948445200000008000000060802000000716748ac000000614944415478da0dcbd10000310c44c1a01421080f65511621084559942204e16efea7aa38650a955ddc728a57ae6a9f86b61ab76f93f66baac49111922dae1cf1f48ff119186bf0f80e19bff947383141b1c38d135efeb13e0b6b2d5edf25ebb77c1a373d8126a038b70000000049454e44ae426082::bytes [derive format=jpeg [resize width=4]]]]"""] [expect """[image format=jpeg width=4 height=3 channels=3 orientation=1]"""]]
+]
+[fn-doc name=psnr scope=public purity=pure
+  [sig """-> decimal"""]
+  [summary """The peak signal-to-noise ratio of one image against another of the same size, in dB over every channel of both decoded upright (100.0 for identical pixels, the cap) — the golden-image measure of the module's corpus."""]
+  [example [code """[?lib 'cx-stdlib/image']
+[$image:psnr 0x89504e470d0a1a0a0000000d4948445200000008000000060802000000716748ac000000614944415478da0dcbd10000310c44c1a01421080f65511621084559942204e16efea7aa38650a955ddc728a57ae6a9f86b61ab76f93f66baac49111922dae1cf1f48ff119186bf0f80e19bff947383141b1c38d135efeb13e0b6b2d5edf25ebb77c1a373d8126a038b70000000049454e44ae426082::bytes [$image:derive 0x89504e470d0a1a0a0000000d4948445200000008000000060802000000716748ac000000614944415478da0dcbd10000310c44c1a01421080f65511621084559942204e16efea7aa38650a955ddc728a57ae6a9f86b61ab76f93f66baac49111922dae1cf1f48ff119186bf0f80e19bff947383141b1c38d135efeb13e0b6b2d5edf25ebb77c1a373d8126a038b70000000049454e44ae426082::bytes [derive format=png]]]"""] [expect """100.00"""]]
+]

@@ -1,0 +1,248 @@
+[; file-drop/drop.cx — the deployment and the acts of the file-drop job: the module the runner's
+   acts resolve through (acts.cx imports it as `drop`, so every act is `drop/<def>`, flow.md §4.1,
+   §4.23) and the operator's commands (job.cx) read the warehouse through.
+
+   THE DEPLOYMENT (booted once per process that loads this module — `cx flow serve runner.cx`, a
+   `cx flow run` by hand, and every `cx job.cx` command): the partner's SFTP and FTPS servers are
+   the protocol modules' in-process test servers (cx-platform/sftp, cx-platform/ftp) on 127.0.0.1,
+   seeded from drop/sftp and drop/ftps; the local drop is a directory. The connector kit reaches
+   the two servers through __name__.feature.cxd, the password behind each gateway a sealed
+   secrets HANDLE. ONE store (file://$FILE_DROP_DATA/store) holds the warehouse, its ledgers and
+   the data journal: every landed record is one `warehouse/landed` entry, every rejected record
+   one `orders/rejected` entry and its dead-letter one `orders.dlq` entry. The runs themselves
+   are the runner's journal's (runner.cx's [journal url=]).
+
+   THE ACTS (job.flow.cx and pipeline.flow.cx name them; the transform is transform.cx's pure
+   `validate`, which acts.cx imports as `orders`):
+     discover   extractor: check the declarations, then list the three drops for the night the
+                occurrence names
+     fetch      extractor: one file's octets, name and content address
+     contract   the two schemas the transform is validated against, with their addresses
+     land       loader: each valid record, keyed by order id, once — a record in a currency with
+                no ledger is refused, not landed. The pipeline's PIVOT
+     park       every reject and refusal onto `orders/rejected`, then the reprocess consumer:
+                what it still cannot land is dead-lettered onto `orders.dlq`
+     unread     the compensation of the three reads before the pivot: a read undoes nothing
+
+   THE REPROCESS CONSUMER (the `reprocess` group on `orders/rejected`): for each record it receives
+   it applies the transform's contract check and the loader's ledger check as they stand NOW,
+   lands the record (once, by key) when both pass, and otherwise publishes a
+   `[dead-letter stream=orders/rejected seq= group=reprocess …]` envelope carrying the record —
+   fabric.md §9.1's manual form — then acks. `redrive` publishes a dead-letter's record afresh to
+   `orders/rejected`, so a record put back after its cause is fixed reaches this same consumer.
+
+   CRASH_AT=<file name> makes the loader exit the process (exit 3) after landing the FIRST record
+   of that file — a crash inside the pivot step, the window a restart must survive without a
+   duplicate. FTPS_DOWN=1 points the FTPS gateway at a port nothing listens on: the partner's FTPS
+   server is down, discover fails after the gateway's retries, and the night fails. ]
+
+[?lib 'cx-platform/flow' as=flow]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/audit' as=audit]
+[?lib 'cx-platform/secrets' as=secrets]
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-platform/sftp' as=sftp]
+[?lib 'cx-platform/ftp' as=ftp]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/process' as=process]
+[?lib './transform.cx' as=t]
+
+[?const tenant 'acme']
+[?const actor 'service:file-drop']
+[?const operator 'principal:ops-oncall']
+[?const authority 'cap:file-drop']
+[?const data [$env:var-required "FILE_DROP_DATA"]]
+[?const drop-password 'drop-sandbox-pw']
+[?const night-attr {actor: $actor, authority: $authority}]
+[?const operator-attr {actor: $operator, authority: $authority}]
+
+[?def actor-id scope=public ()
+  [todo about=actor-id why="what `actor-id` answers in the reference app" like=file-drop]]
+[?def operator-attribution scope=public ()
+  [todo about=operator-attribution why="what `operator-attribution` answers in the reference app" like=file-drop]]
+
+[; the one top-level element named $name a document file holds (its comment is not it) ]
+[?def doc-at scope=public impure ($path $name)
+  [todo about=doc-at why="the one top-level element named $name a document file holds (its comment is not it)" like=file-drop]]
+
+[; ---- the partner's servers (in-process, loopback) ----------------------------------------------- ]
+
+[?def names-in impure ($dir)
+  [todo about=names-in why="---- the partner's servers (in-process, loopback) -----------------------------------------------" like=file-drop]]
+
+[; orders-2.json is dropped mid-transfer ONCE (`drop-at=`): the extract step's retry is real ]
+[?def sftp-tree impure ()
+  [todo about=sftp-tree why="orders-2.json is dropped mid-transfer ONCE (`drop-at=`): the extract step's retry is real" like=file-drop]]
+
+[?def ftp-tree impure ($cert $key)
+  [todo about=ftp-tree why="what `ftp-tree` answers in the reference app" like=file-drop]]
+
+[?const cert [$io:read-file [$concat $data "/drop-cert.pem"]]]
+[?const tls-key [$io:read-file [$concat $data "/drop-key.pem"]]]
+[?const sftp-server [$sftp:test-server [$sftp-tree]]]
+[?const ftp-server [$ftp:test-server [$ftp-tree $cert $tls-key]]]
+[?const ftps-port [?if [= [$env:var-or-default "FTPS_DOWN" ""] ""] [then $ftp-server@port] [else 1]]]
+
+[; ---- the deployment: gateways, sealed credentials, one store ----------------------------------- ]
+
+[?def deployment impure ()
+  [todo about=deployment why="---- the deployment: gateways, sealed credentials, one store -----------------------------------" like=file-drop]]
+
+[; the currencies the warehouse holds a ledger for when it is first opened ]
+[?const first-ledgers ("EUR", "USD")]
+
+[?def boot impure ()
+  [todo about=boot why="what `boot` answers in the reference app" like=file-drop]]
+
+[; a ledger is a store alias (the warehouse's state) and a `warehouse/ledgers` journal entry ]
+[?def open-ledger-in impure ($s $j $cur $who)
+  [todo about=open-ledger-in why="a ledger is a store alias (the warehouse's state) and a `warehouse/ledgers` journal entry" like=file-drop]]
+
+[?const ctx [$boot]]
+[?def the scope=public ($k)
+  [todo about=the why="what `the` answers in the reference app" like=file-drop]]
+[?const tls-opts {transport: {tls: {ca: $cert server-name: 'localhost'}}}]
+
+[?def open-ledger scope=public impure ($cur)
+  [todo about=open-ledger why="what `open-ledger` answers in the reference app" like=file-drop]]
+
+[; ---- the documents and their declarations --------------------------------------------------- ]
+
+[?def pipeline-doc scope=public impure ()
+  [todo about=pipeline-doc why="---- the documents and their declarations ---------------------------------------------------" like=file-drop]]
+[?def job-doc scope=public impure ()
+  [todo about=job-doc why="what `job-doc` answers in the reference app" like=file-drop]]
+[?def runner-doc scope=public impure ()
+  [todo about=runner-doc why="what `runner-doc` answers in the reference app" like=file-drop]]
+[?def pipeline-decl scope=public impure ()
+  [todo about=pipeline-decl why="what `pipeline-decl` answers in the reference app" like=file-drop]]
+[?def job-decl scope=public impure ()
+  [todo about=job-decl why="what `job-decl` answers in the reference app" like=file-drop]]
+
+[?def address-of scope=public ($text)
+  [todo about=address-of why="what `address-of` answers in the reference app" like=file-drop]]
+
+[; the two schemas the transform is validated against (__name__.pipeline.cxd's in= and out=), each
+   with its content address: every run records which ones it applied ]
+[?const input-schema-path 'schemas/drop-file.schema.json']
+[?const contract-path 'schemas/order.schema.json']
+
+[; the resolver the declarations are checked against: every row as `cx flow serve` builds it from
+   acts.cx's module tree — `drop/<def>` with the compensates= and idempotent= its def declares, the
+   transform a pure=true row (cx-platform-flow#26) — plus the two flow documents ]
+[; resolver.cxd holds the rows, declared once (rows=true: the act's result carries rows=, the volume
+   `cx integration runs` reads); each gets its callable by name here ]
+[?def act-row ($a $f)
+  [todo about=act-row why="resolver.cxd holds the rows, declared once (rows=true: the act's result carries rows=, the volume `cx integration runs` reads); each gets its callable by name here" like=file-drop]]
+
+[?def resolver scope=public impure ()
+  [todo about=resolver why="what `resolver` answers in the reference app" like=file-drop]]
+
+[; the two declarations checked against the documents they name (flow.md §4.27), plus what the
+   checks leave to the caller: the job's [run] names THIS pipeline declaration, the job document's
+   pipeline step starts the flow that declaration names, and the transform's in=/out= are the
+   schemas the contract step serves. [declared …] or [err …] naming every defect. ]
+[?def declared scope=public impure ()
+  [todo about=declared why="the two declarations checked against the documents they name (flow.md §4.27), plus what the checks leave to the caller: the job's run names THIS pipeline declaration, the job document's pipeline step starts the flow that declaration na..." like=file-drop]]
+
+[; ---- E: the extractor ------------------------------------------------------------------------ ]
+
+[?def first-err ($xs)
+  [todo about=first-err why="---- E: the extractor ------------------------------------------------------------------------" like=file-drop]]
+
+[?def listed impure ($verb)
+  [todo about=listed why="what `listed` answers in the reference app" like=file-drop]]
+
+[; the compensation of a read: nothing to undo ]
+[?def unread scope=public impure [effects] ($occurrence='' $source='')
+  [todo about=unread why="the compensation of a read: nothing to undo" like=file-drop]]
+
+[; the job's first act: the declarations checked (a night whose documents do not agree is refused
+   before anything is read), then the three drops listed. The night is the occurrence's UTC day —
+   the instant the cron binding delivers as [args [occurrence …]] (cx-platform-flow#25) ]
+[?def discover scope=public impure [effects [read] [write] [net] [clock] [env] [random] [subprocess]] [compensates unread] ($occurrence='')
+  [todo about=discover why="the job's first act: the declarations checked (a night whose documents do not agree is refused before anything is read), then the three drops listed." like=file-drop]]
+
+[?def fetched impure ($verb $path)
+  [todo about=fetched why="what `fetched` answers in the reference app" like=file-drop]]
+
+[?def fetch scope=public impure [effects [read] [write] [net] [clock] [env] [random] [subprocess]] [compensates unread] [idempotent] ($source='')
+  [todo about=fetch why="what `fetch` answers in the reference app" like=file-drop]]
+
+[?def contract scope=public impure [effects [read]] [compensates unread] ($source='')
+  [todo about=contract why="what `contract` answers in the reference app" like=file-drop]]
+
+[; ---- L: the loader ----------------------------------------------------------------------------- ]
+
+[?def append impure ($stream $event $who)
+  [todo about=append why="---- L: the loader -----------------------------------------------------------------------------" like=file-drop]]
+
+[?def alias-of scope=public impure ($name)
+  [todo about=alias-of why="what `alias-of` answers in the reference app" like=file-drop]]
+
+[?def ledgers scope=public impure ()
+  [todo about=ledgers why="what `ledgers` answers in the reference app" like=file-drop]]
+
+[; why the warehouse cannot book a record that passed the contract, '' when it can ]
+[?def refusal ($rec $books)
+  [todo about=refusal why="why the warehouse cannot book a record that passed the contract, '' when it can" like=file-drop]]
+
+[; the warehouse row of one record: what the store keeps and the journal entry carries ]
+[?def order-row ($file $address $rec)
+  [todo about=order-row why="the warehouse row of one record: what the store keeps and the journal entry carries" like=file-drop]]
+
+[; one record landed, or recognized as landed: the key is the order id. The journal entry carries
+   the row itself, so the warehouse can be rebuilt from the journal alone ]
+[?def land-one impure ($file $address $rec $who)
+  [todo about=land-one why="one record landed, or recognized as landed: the key is the order id." like=file-drop]]
+
+[?def count-of ($xs $v)
+  [todo about=count-of why="what `count-of` answers in the reference app" like=file-drop]]
+
+[?def land scope=public impure [effects [read] [write] [net] [clock] [env] [random] [subprocess]] [idempotent] ($file='' $address='' $rows='')
+  [todo about=land why="what `land` answers in the reference app" like=file-drop]]
+
+[; ---- the DLQ: rejected records, the reprocess consumer, dead-letters ------------------------ ]
+
+[; what the reprocess consumer does with one record it received: land it when the contract and
+   the ledgers take it NOW, else dead-letter it with the reason it still fails ]
+[?def reprocess-one impure ($e $contract $books $who)
+  [todo about=reprocess-one why="what the reprocess consumer does with one record it received: land it when the contract and the ledgers take it NOW, else dead-letter it with the reason it still fails" like=file-drop]]
+
+[; the `reprocess` group drains what arrived on `orders/rejected` since its last ack ]
+[?def reprocess scope=public impure ($who)
+  [todo about=reprocess why="the `reprocess` group drains what arrived on `orders/rejected` since its last ack" like=file-drop]]
+
+[; the PARK step: every reject (the transform's) and refusal (the loader's) onto
+   `orders/rejected`, once per record, then the reprocess consumer ]
+[?def park scope=public impure [effects [read] [write] [net] [clock] [env] [random] [subprocess]] [idempotent] ($file='' $address='' $rejects='' $refused='')
+  [todo about=park why="the PARK step: every reject (the transform's) and refusal (the loader's) onto `orders/rejected`, once per record, then the reprocess consumer" like=file-drop]]
+
+[; ---- the readouts ------------------------------------------------------------------------------ ]
+
+[?def warehouse scope=public impure ()
+  [todo about=warehouse why="---- the readouts ------------------------------------------------------------------------------" like=file-drop]]
+
+[?def entries scope=public impure ($stream)
+  [todo about=entries why="what `entries` answers in the reference app" like=file-drop]]
+
+[?def landed-entries scope=public impure ()
+  [todo about=landed-entries why="what `landed-entries` answers in the reference app" like=file-drop]]
+
+[?def dead-letters scope=public impure ()
+  [todo about=dead-letters why="what `dead-letters` answers in the reference app" like=file-drop]]
+
+[?def redriven scope=public impure ()
+  [todo about=redriven why="what `redriven` answers in the reference app" like=file-drop]]
+
+[; one waiting dead-letter, the way an operator reads it ]
+[?def parked-row scope=public ($p)
+  [todo about=parked-row why="one waiting dead-letter, the way an operator reads it" like=file-drop]]

@@ -1,0 +1,15 @@
+{
+  "$schema": "https://raw.githubusercontent.com/jetify-com/devbox/0.18.3/.schema/devbox.schema.json",
+  "packages": [
+    "colima@0.10.3",
+    "docker-client@29.7.2"
+  ],
+  "env": {
+    "DOCKER_HOST": "unix://$HOME/.colima/default/docker.sock"
+  },
+  "shell": {
+    "scripts": {
+      "containers": "colima status >/dev/null 2>&1 || colima start --vm-type vz --arch aarch64 --cpu 4 --memory 8 --disk 20 --activate=false"
+    }
+  }
+}

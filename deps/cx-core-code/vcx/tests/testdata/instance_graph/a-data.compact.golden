@@ -1,0 +1,14 @@
+flowchart TD
+  i0["<table class='cxp-itbl'><tr><th colspan='2'>order</th></tr><tr class=''><td class='cxp-itbl-k'>id</td><td class='cxp-itbl-v'>42</td></tr><tr class=''><td class='cxp-itbl-k'>status</td><td class='cxp-itbl-v'>:open</td></tr><tr class=''><td class='cxp-itbl-k'>total</td><td class='cxp-itbl-v'>99.5</td></tr><tr class=''><td class='cxp-itbl-k'>paid</td><td class='cxp-itbl-v'>false</td></tr><tr class=''><td class='cxp-itbl-k'>note</td><td class='cxp-itbl-v'>'needs &lt;review&gt; &amp; &quot;sign-off&quot; #35;3'</td></tr></table>"]
+  i1["<table class='cxp-itbl'><tr><th colspan='2'>customer</th></tr><tr class=''><td class='cxp-itbl-k'>name</td><td class='cxp-itbl-v'>'Ada Lovelace'</td></tr><tr class=''><td class='cxp-itbl-k'>email</td><td class='cxp-itbl-v'>'ada@example.org'</td></tr></table>"]
+  i0 --> i1
+  i2["<table class='cxp-itbl'><tr><th colspan='2'>line</th></tr><tr class=''><td class='cxp-itbl-k'>sku</td><td class='cxp-itbl-v'>'A-1'</td></tr><tr class=''><td class='cxp-itbl-k'>qty</td><td class='cxp-itbl-v'>2</td></tr><tr class=''><td class='cxp-itbl-k'>price</td><td class='cxp-itbl-v'>10</td></tr></table>"]
+  i0 --> i2
+  i3["<table class='cxp-itbl'><tr><th colspan='2'>line</th></tr><tr class=''><td class='cxp-itbl-k'>sku</td><td class='cxp-itbl-v'>'B-2'</td></tr><tr class=''><td class='cxp-itbl-k'>qty</td><td class='cxp-itbl-v'>1</td></tr><tr class=''><td class='cxp-itbl-k'>price</td><td class='cxp-itbl-v'>2.5</td></tr></table>"]
+  i0 --> i3
+  i4["<table class='cxp-itbl'><tr><th colspan='2'>greeting</th></tr><tr class='cxp-itbl-syn'><td class='cxp-itbl-k'>text</td><td class='cxp-itbl-v'>'hello'</td></tr></table>"]
+  i0 --> i4
+  i5["<table class='cxp-itbl'><tr><th colspan='2'>memo</th></tr><tr class='cxp-itbl-syn'><td class='cxp-itbl-k'>text</td><td class='cxp-itbl-v'>'a long memo string that runs well past the fort…'</td></tr></table>"]
+  i0 --> i5
+  i6["<table class='cxp-itbl'><tr><th colspan='2'>wide</th></tr><tr class=''><td class='cxp-itbl-k'>a</td><td class='cxp-itbl-v'>1</td></tr><tr class=''><td class='cxp-itbl-k'>b</td><td class='cxp-itbl-v'>2</td></tr><tr class=''><td class='cxp-itbl-k'>c</td><td class='cxp-itbl-v'>3</td></tr><tr class=''><td class='cxp-itbl-k'>d</td><td class='cxp-itbl-v'>4</td></tr><tr class=''><td class='cxp-itbl-k'>e</td><td class='cxp-itbl-v'>5</td></tr><tr class=''><td class='cxp-itbl-k'>f</td><td class='cxp-itbl-v'>6</td></tr><tr class=''><td class='cxp-itbl-k'>g</td><td class='cxp-itbl-v'>7</td></tr><tr class=''><td class='cxp-itbl-k'>h</td><td class='cxp-itbl-v'>8</td></tr><tr class=''><td class='cxp-itbl-k'>i</td><td class='cxp-itbl-v'>9</td></tr><tr class=''><td class='cxp-itbl-k'>j</td><td class='cxp-itbl-v'>10</td></tr><tr class='cxp-itbl-more'><td class='cxp-itbl-k'>+2 more</td><td class='cxp-itbl-v'></td></tr></table>"]
+  i0 --> i6

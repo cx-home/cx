@@ -1,0 +1,20 @@
+[; cx-private#2047 family A, the seam's case: impure defs whose bodies the native subset takes — fasta's
+   `write` with its lines made in place (open, one write per line, close) and a line through env:write-line.
+   `cx eff-write.cx` writes 1000 lines to standard output, then the count (the count is a constant: the top level is family D's). ]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?def line ($i) [?str "line {$i} of the seam\n"]]
+
+[?def write impure ($path $n)
+  [?let [= $out [$io:open $path "w"]]
+        [= $wrote [?loop [= $i 1]
+                    [?if [> $i $n] [then [break [- $i 1]]]
+                      [else [?let [= $w [$io:write-string $out [$line $i]]] [continue [+ $i 1]]]]]]]
+    [?let [= $c [$io:close $out]] $wrote]]]
+
+[?def say impure ($n) [$env:write-line [?str "wrote {$n} lines"]]]
+
+[?let [= $n 1000]
+  [?do [$say [$write "/dev/stdout" $n]] [$env:exit 0]]]

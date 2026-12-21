@@ -1,0 +1,40 @@
+[; reference/connectors/crm-rest/scenario/sandbox-bounded.cx — A COPY of
+   ../deploy/sandbox.cx that LOWERS the walk's bound, for the scenario's host
+   to walk a list verb into it (connector.md §2.2, §4.6, §8; RULED: WALK-1,
+   1466-a).
+
+   It is the sandbox binding with three facts changed: its name, its journal,
+   and `[bounds max-pages=2]` on crm-api — BELOW the feature's own
+   `max-pages=50`, the one direction §4.6 allows. The host performs a list
+   act as the kit's walk (WALK-1), so the contacts walk stops at page 2 of
+   the mock's three with CXER6302, and the act's answer is that err and no
+   clipped list (I-6). It is no deployment of the package — the package ships
+   two, sandbox and production — and it lives beside the scenario that boots
+   it. ]
+[deployment name=crm-rest-sandbox-bounded
+ [runtime
+  [journal url='file://./var/bounded/acts' stream=acts]
+  [secrets
+   [provider name=crm kind=sealed path='./var/crm-sandbox.sealed' key-from='env:CX_SANDBOX_MASTER_KEY']]
+  [authz tenant=crm-rest-sandbox
+   [delegation d-crm-sandbox [tenant crm-rest-sandbox] [from [principal crm-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:crm/sandbox'] [assurance :t1] [signature s]]]
+  [connectors
+   [auth-provider name=crm-oauth scheme=client-credentials token-url='http://127.0.0.1:8801/oauth/token'
+     doc='the CRM machine grant: client-credentials at the vendor token endpoint (connector.md §2.5a)']
+   [connector feature=crm-rest
+     [gateway name=crm-api base-url='http://127.0.0.1:8801'
+       schema-path='/v3/schema'
+       allow-insecure=true
+       [retry max=4 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]
+       [circuit-breaker failures=5 reset=30s]
+       [token skew=60s]
+       [budget max=600 per=1m]
+       [bounds max-pages=2]]
+     [gateway name=crm-events base-url='http://127.0.0.1:8801' allow-insecure=true]
+     [tenant name=tenant-north
+       [credential gateway=crm-api handle='handle:crm/sandbox/north-client' client-id='crm-north']
+       [credential gateway=crm-events handle='handle:crm/sandbox/north-bearer']
+       [budget gateway=crm-api max=120 per=1m]]]]]]

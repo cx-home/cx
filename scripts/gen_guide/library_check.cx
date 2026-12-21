@@ -1,0 +1,254 @@
+# scripts/gen_guide/library_check.cx — the walk-through of the guide section "Write a library
+# and share it" (cx-private#2129), a step of `make verify-playground-examples`.
+#
+# WHAT IT HOLDS. The section (docs-src/canonical/sections/06-code.cxd, [child id=write-a-library])
+# shows files and commands: a library, the programs that load it by file path, by a pinned https
+# address and as a signed package, and the commands that run each one interpreted and built. This
+# step replays them as the page writes them, in page order, in one empty directory:
+#
+#   [example file='NAME' ...]      the text is written to NAME (a later block of the same name
+#                                  replaces it, as the reader's editor does)
+#   [example lang=sh ...]          every line that starts with `$ ` is run with sh, with the cx
+#                                  under test first on PATH and CX_REGISTRY unset
+#   [output ...] after a command   what the commands of that block print on standard output
+#   [example lang=sh network=…]    a command that fetches from the page's stand-in host: shown,
+#                                  not run (counted in the first line), and held by what it
+#                                  leaves — see THE HTTPS ADDRESS
+#
+# and requires, per command block: every command exits 0; the standard output of the block is the
+# [output] under it, byte for byte (nothing, when the page shows none); a `cx build --native`
+# links at least one native function. A block that carries fails='CODE' is a refusal the page
+# states: its last command has to exit non-zero and name CODE.
+#
+# THE HTTPS ADDRESS. The page's address is a stand-in host, so no fetch can answer: `cx lock`,
+# which fetches the library and writes its hash, is shown and not run. The page then shows the
+# cx.lock it writes. When the page writes cx.lock, this step puts the file the address names (its last path segment, as written
+# from the page) into the module cache (CX_MODULE_CACHE, a directory of this run) under that
+# address and the lock's hash — where a fetch would have left it. cx checks the bytes against the
+# lock's hash on every load, so a hash on the page that is not the hash of the page's file is a
+# refused load here, and the command block fails.
+#
+# It refuses, by name: a page that is absent; a section with no file or no command; a cx with no
+# link kit beside it (never skipped: an unchecked page is a failing page).
+#
+# Run (from the tree root; the make step passes the cx it built):
+#   cx --allow-all scripts/gen_guide/library_check.cx [--page=PATH] [--expect-named=ID,ID,...]
+#   --page=PATH          the page to read (default: the guide page above)
+#   --expect-named=IDS   the self-check: exit 0 only when the command blocks named as failing are
+#                        exactly IDS (c1, c2, ... in page order).
+#                        scripts/gen_guide/library_check_cases/page.cxd is the planted page.
+# Prints one row per command block and a last line `library: N of N same, 0 differ`, or
+# `library: FAIL <id>: <why>` rows. Exit 0 all the same (or the self-check's set named exactly),
+# 1 otherwise, 2 usage or a missing input.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?const PAGE "docs-src/canonical/sections/06-code.cxd"]
+[?const SECTION "write-a-library"]
+[?const LINKED-RX [$re:compile "--native: ([1-9][0-9]*) native function"]]
+
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+
+# opt: the value of --NAME=VALUE among the arguments, else $d.
+[?def opt scope=public ($argv $name $d)
+  [?let [= $p [$concat "--" $name "="]]
+        [= $hits [?for [in $a $argv] [where [$strings:starts-with [$string $a] $p]]
+                   [yield [$strings:slice [$string $a] [+ [$strings:length $p] 1] [$strings:length [$string $a]]]]]]
+    [?if [$empty $hits] [then $d] [else [$first $hits]]]]]
+
+[?def member scope=public ($xs $x) [not [$empty [?for [in $y $xs] [where [= [$string $y] [$string $x]]] [yield $y]]]]]
+
+[?def edge scope=public ($s) [$strings:trim [$string $s]]]
+
+[?def first-line scope=public ($s)
+  [?let [= $ls [?for [in $l [$strings:split-lines [$string $s]]] [where [not [= [$strings:trim $l] ""]]] [yield $l]]]
+    [?if [$empty $ls] [then ""] [else [$first $ls]]]]]
+
+# kind-of: 'file' (an example that names a file), 'sh' (a command block), 'output', or ''.
+[?def kind-of scope=public ($n)
+  [?match $n
+    [case [output $t] "output"]
+    [case [example $t]
+      [?if [not [= [$string [?else $n@file ""]] ""]]
+        [then "file"]
+        [else [?if [= [$string [?else $n@lang ""]] "sh"]
+                [then [?if [= [$string [?else $n@network ""]] ""] [then "sh"] [else "net"]]]
+                [else ""]]]]]
+    [else ""]]]
+
+[?def text-of scope=public ($n)
+  [?match $n [case [output $t] [$string $t]] [case [example $t] [$string $t]] [else ""]]]
+
+# blocks: the section's file, command and output blocks, in page order.
+[?def blocks scope=public ($doc)
+  [?to-array [?for [in $c $doc//child] [where [= [$string $c@id] SECTION]]
+               [in $n $c//*] [where [not [= [$kind-of $n] ""]]]
+               [yield $n]]]]
+
+# commands: the lines of a command block that start with `$ `, without it.
+[?def commands scope=public ($text)
+  [?to-array [?for [in $l [$strings:split-lines [$string $text]]]
+               [where [$strings:starts-with [$strings:trim $l] "$ "]]
+               [yield [$strings:slice [$strings:trim $l] 3 [$strings:length [$strings:trim $l]]]]]]]
+
+# sh-in: run one command line with sh in $dir, the cx under test first on PATH.
+[?def sh-in scope=public impure ($cxdir $dir $cache $cmd)
+  [?let [= $script [$concat "cd '" $dir "' && export PATH='" $cxdir "':\"$PATH\" CX_MODULE_CACHE='" $cache
+                            "' && unset CX_REGISTRY && " $cmd]]
+        [= $r [$process:run ("sh", "-c", $script) timeout-ms=600000]]
+    [?match $r
+      [case [err$e] [ran cmd=$cmd rc='127' out='' err=[$string $e@message]]]
+      [else [ran cmd=$cmd rc=[$string $r@exit-code] out=[$string $r@stdout] err=[$string $r@stderr]]]]]]
+
+# seed: for every https module of a cx.lock the page wrote, put the file its address names into
+# the module cache under (address, hash) — the place a fetch leaves it. Returns '' or why not.
+[?def seed scope=public impure ($dir $cache $lock-text)
+  [?let [= $mods [?to-array [?for [in $m [$cx:parse $lock-text]//module]
+                              [where [$strings:starts-with [$string [?else $m@resolved ""]] "https://"]]
+                              [yield $m]]]]
+        [= $whys [?to-array [?for [in $m $mods] [yield
+          [?let [= $url [$string $m@resolved]]
+                [= $sri [$string [?else $m@sri ""]]]
+                [= $src [$path:join $dir [$path:basename $url]]]
+            [?if [not [$io:is-file $src]]
+              [then [$concat "cx.lock names " $url " and the page writes no " [$path:basename $url]]]
+              [else [?let [= $r [$process:run ("sh", "-c",
+                                   "mkdir -p \"$3\" && k=$(printf '%s\\0%s' \"$1\" \"$2\" | openssl dgst -sha256 -r | cut -c1-64) && test ${#k} -eq 64 && cp \"$4\" \"$3/$k.cx\"",
+                                   "seed", $url, $sri, $cache, $src) timeout-ms=60000]]
+                      [?match $r
+                        [case [err$e] [$concat "the module cache was not written: " [$string $e@message]]]
+                        [when [not [= [$string $r@exit-code] "0"]]
+                          [$concat "the module cache was not written (openssl dgst -sha256): " [$first-line $r@stderr]]]
+                        [else ""]]]]]]]]]]
+        [= $bad [?to-array [?for [in $w $whys] [where [not [= $w ""]]] [yield $w]]]]
+    [?if [$empty $bad] [then ""] [else [$first $bad]]]]]
+
+# why-not: '' when the command block holds, else the first reason it does not.
+[?def why-not scope=public ($runs $expected $fails)
+  [?let [= $n [$count $runs]]
+        [= $last [$nth $runs $n]]
+        [= $early [?to-array [?for [in $r $runs] [where [not [= [$string $r@cmd] [$string $last@cmd]]]] [yield $r]]]]
+        [= $early-bad [?to-array [?for [in $r $early] [where [not [= [$string $r@rc] "0"]]] [yield $r]]]]
+        [= $all-bad [?to-array [?for [in $r $runs] [where [not [= [$string $r@rc] "0"]]] [yield $r]]]]
+        [= $unlinked [?to-array [?for [in $r $runs]
+                       [where [and [$strings:contains [$string $r@cmd] "--native"] [= [$string $r@rc] "0"]
+                                   [$empty [$re:find-all LINKED-RX [$string $r@err]]]]]
+                       [yield $r]]]]
+        [= $got [$strings:join [?to-array [?for [in $r $runs] [where [not [= [$edge $r@out] ""]]] [yield [$edge $r@out]]]] "\n"]]
+    [?match $fails
+      [when [not [= $fails ""]]
+        [?match $last
+          [when [not [$empty $early-bad]]
+            [$concat "`" [$string [$first $early-bad]@cmd] "` exits " [$string [$first $early-bad]@rc] ": " [$first-line [$first $early-bad]@err]]]
+          [when [= [$string $last@rc] "0"]
+            [$concat "the page says `" [$string $last@cmd] "` is refused with " $fails ", and it exits 0"]]
+          [when [not [$strings:contains [$concat [$string $last@out] [$string $last@err]] $fails]]
+            [$concat "the page says `" [$string $last@cmd] "` is refused with " $fails ", and it says: "
+                     [$first-line [$concat [$string $last@err] "\n" [$string $last@out]]]]]
+          [else ""]]]
+      [when [not [$empty $all-bad]]
+        [$concat "`" [$string [$first $all-bad]@cmd] "` exits " [$string [$first $all-bad]@rc] ": "
+                 [$first-line [$concat [$string [$first $all-bad]@err] "\n" [$string [$first $all-bad]@out]]]]]
+      [when [not [$empty $unlinked]]
+        [$concat "`" [$string [$first $unlinked]@cmd] "` linked no native function"]]
+      [when [not [= $got [$edge $expected]]]
+        [$concat "the page prints " [?if [= [$edge $expected] ""] [then "nothing"] [else [$first-line $expected]]]
+                 " | the commands print " [?if [= $got ""] [then "nothing"] [else [$first-line $got]]]]]
+      [else ""]]]]
+
+# do-block: one block, in order. A file is written (and a cx.lock seeds the cache); a command
+# block is run and held to the [output] after it. Returns [row kind= id= why=].
+[?def do-block scope=public impure ($cxdir $dir $cache $bs $i $id)
+  [?let [= $b [$nth $bs $i]]
+        [= $k [$kind-of $b]]
+    [?match $k
+      [when [= $k "file"]
+        [?let [= $name [$string $b@file]]
+              [= $text [$concat [$text-of $b] "\n"]]
+              [= $_w [$io:write-file [$path:join $dir $name] $text]]
+              [= $why [?if [= $name "cx.lock"] [then [$seed $dir $cache $text]] [else ""]]]
+          [row kind="file" id=$name why=$why]]]
+      [when [= $k "sh"]
+        [?let [= $cmds [$commands [$text-of $b]]]
+              [= $expected [?if [and [< $i [$count $bs]] [= [$kind-of [$nth $bs [+ $i 1]]] "output"]]
+                             [then [$text-of [$nth $bs [+ $i 1]]]] [else ""]]]
+              [= $fails [$string [?else $b@fails ""]]]
+          [?if [$empty $cmds]
+            [then [row kind="sh" id=$id why="the block shows no command (a line that starts with `$ `)"]]
+            [else [?let [= $runs [?to-array [?for [in $c $cmds] [yield [$sh-in $cxdir $dir $cache $c]]]]]
+                        [= $why [$why-not $runs $expected $fails]]
+                        [= $_s [$say [$concat "  " [$strings:pad-end $id 5 " "]
+                                              [?if [= $why ""] [then "same  "] [else "FAIL  "]]
+                                              [$strings:join $cmds " ; "]]]]
+                    [row kind="sh" id=$id why=$why]]]]]]
+      [else [row kind="output" id="" why=""]]]]]
+
+[?def same-set scope=public ($a $b)
+  [and [= [$count $a] [$count $b]]
+       [$empty [?for [in $x $a] [where [not [$member $b $x]]] [yield $x]]]]]
+
+# sh-ids: for each block, its command id (c1, c2, ... over the command blocks), else ''.
+[?def sh-ids scope=public ($bs)
+  [?to-array [?for [in $i [$range 1 [$count $bs]]] [yield
+    [?if [= [$kind-of [$nth $bs $i]] "sh"]
+      [then [$concat "c" [$string [$count [?for [in $j [$range 1 $i]] [where [= [$kind-of [$nth $bs $j]] "sh"]] [yield $j]]]]]]
+      [else ""]]]]]]
+
+[?let
+  [= $argv [$env:argv]]
+  [= $page [$opt $argv "page" PAGE]]
+  [= $expect [$opt $argv "expect-named" ""]]
+  [= $cxbin [$env:executable-path]]
+  [= $cxdir [$path:dirname $cxbin]]
+  [= $kit [?let [= $k [$env:var-or-default "CX_NATIVE_KIT" ""]]
+            [?if [= $k ""] [then [$path:join $cxdir "native-kit"]] [else $k]]]]
+  [?match $page
+    [when [not [$io:is-file $page]]
+      ([$cry [$concat "library: no page: " $page " is absent — the section and its examples are what this step reads"]],
+       [$env:exit 1])]
+    [when [not [$io:exists $kit]]
+      ([$cry [$concat "library: no link kit at " $kit " — `make build-vcx-kit` writes it (CX_NATIVE_KIT names another); "
+                      "the built form of the section's examples was not run, so the step fails"]],
+       [$env:exit 1])]
+    [else [?let
+      [= $bs [$blocks [$cx:parse [$io:read-file $page]]]]
+      [= $ids [$sh-ids $bs]]
+      [= $n-files [$count [?for [in $b $bs] [where [= [$kind-of $b] "file"]] [yield $b]]]]
+      [= $n-sh [$count [?for [in $b $bs] [where [= [$kind-of $b] "sh"]] [yield $b]]]]
+      [= $n-net [$count [?for [in $b $bs] [where [= [$kind-of $b] "net"]] [yield $b]]]]
+      [= $_n [?if [or [= $n-files 0] [= $n-sh 0]]
+               [then ([$cry [$concat "library: " $page " has no [child id=" SECTION "] with a file and a command — "
+                                     "the section's examples are [example file=] and [example lang=sh] blocks"]],
+                      [$env:exit 1])]
+               [else 0]]]
+      [= $_h [$say [$concat "library: " $page " — " [$string $n-files] " file(s), " [$string $n-sh]
+                            " command block(s), replayed in page order"
+                            [?if [= $n-net 0] [then ""]
+                              [else [$concat "; " [$string $n-net] " command block(s) fetch from the stand-in host and are not run"]]]]]]
+      [= $tmp [$io:temp-dir "cx-library-check-"]]
+      [= $dir [$path:join $tmp "work"]]
+      [= $cache [$path:join $tmp "module-cache"]]
+      [= $_d [$io:make-dir $dir]]
+      [= $rows [?to-array [?for [in $i [$range 1 [$count $bs]]] [yield [$do-block $cxdir $dir $cache $bs $i [$nth $ids $i]]]]]]
+      [= $_rm [$io:remove-tree $tmp]]
+      [= $checked [?to-array [?for [in $r $rows] [where [not [= [$string $r@kind] "output"]]] [yield $r]]]]
+      [= $bad [?to-array [?for [in $r $checked] [where [not [= [$string $r@why] ""]]] [yield $r]]]]
+      [= $_b [?to-array [?for [in $r $bad] [yield [$say [$concat "library: FAIL " [$string $r@id] ": " [$string $r@why]]]]]]]
+      [= $_t [$say [$concat "library: " [$string [- $n-sh [$count [?for [in $r $bad] [where [= [$string $r@kind] "sh"]] [yield $r]]]]]
+                            " of " [$string $n-sh] " same, " [$string [$count $bad]] " differ"]]]
+      [?if [= $expect ""]
+        [then [$env:exit [?if [$empty $bad] [then 0] [else 1]]]]
+        [else [?let [= $want [?to-array [?for [in $x [$strings:split $expect ","]] [where [not [= [$strings:trim $x] ""]]] [yield [$strings:trim $x]]]]]
+                    [= $got [?to-array [?for [in $r $bad] [yield [$string $r@id]]]]]
+                    [= $ok [$same-set $want $got]]
+                    [= $_e [$say [$concat "library-selfcheck: " [$string [$count $got]] " of " [$string $n-sh] " named"
+                                          [?if $ok [then " — exactly the planted ones"]
+                                            [else [$concat " — WANTED " [$strings:join $want " "] ", NAMED " [$strings:join $got " "]]]]]]]
+                [$env:exit [?if $ok [then 0] [else 1]]]]]]]]]]

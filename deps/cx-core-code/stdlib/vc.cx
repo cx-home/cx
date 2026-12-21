@@ -1,0 +1,41 @@
+[; cx-stdlib/vc — verifiable credentials (spec/03-approved/stdlib/vc.md).
+   A VC IS a portable, signed, attenuating §22.2 delegation (xap.md R9): the
+   decentralized way to carry authority between DIDs, verifiable offline. The
+   PEP (§22.3) and N-TRUST-1 are unchanged — vc is the authority transport,
+   the counterpart to `did` (identity). Bodies bottom out in vc-* primitives. ]
+
+[; issue: sign a credential conveying `claim` (a §22.2 [delegation …]). ]
+[?def issue   scope=public pure   [returns element] ($issuer-did::string $issuer-key::bytes $subject-did::string $claim::element $opts::map {}) [$vc-issue $issuer-did $issuer-key $subject-did $claim $opts]]
+
+[; verify: signature + validity window + non-revocation → [vc-verification status=…]. ]
+[?def verify  scope=public pure   [returns element] ($vc::element $now::datetime $opts::map {}) [$vc-verify $vc $now $opts]]
+[?def valid   scope=public pure   [returns bool]    ($vc::element $now::datetime $opts::map {}) [$vc-valid $vc $now $opts]]
+
+[; present: package a VC for a verifier (holder proof-of-possession later). ]
+[?def present scope=public pure   [returns element] ($vc::element $opts::map {}) [$vc-present $vc $opts]]
+
+[; revocation is NOT here (RULED: RS-14): a revocation must outlive the
+   process and be seen by a second party, so it is an append to a journal and
+   a fold over one — cx-platform/vc-revocation. `verify` and `valid` still
+   take the revoked set as DATA through opts.revoked (§5), so the Ring-1 half
+   is never the thing that asks. ]
+
+[; co-located docs. ]
+[module-doc name=vc
+  [scope """Verifiable credentials: portable, signed, attenuating delegations that carry authority between DIDs and verify offline (the §22.2 delegation transport, counterpart to `did` for identity). An issuer signs a credential conveying a claim to a subject; a verifier checks its signature, validity window, and non-revocation; a holder presents it to a verifier; and a verifier is TOLD which ids are revoked through opts.revoked — recording and folding a revocation journal is cx-platform/vc-revocation's."""]]
+[fn-doc name=issue scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Sign a credential conveying a claim (a §22.2 delegation) from an issuer DID and key to a subject DID."""]
+]
+[fn-doc name=verify scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Check a credential's signature, validity window, and non-revocation as of a given time, returning a [vc-verification status=…] element."""]
+]
+[fn-doc name=valid scope=public purity=pure
+  [sig """-> bool"""]
+  [summary """Convenience boolean over verify: true iff the credential's signature, validity window, and non-revocation all hold as of the given time."""]
+]
+[fn-doc name=present scope=public purity=pure
+  [sig """-> element"""]
+  [summary """Package a verifiable credential for presentation to a verifier (holder proof-of-possession applied later)."""]
+]

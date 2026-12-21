@@ -9,6 +9,7 @@
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+SITE_MANIFEST="$ROOT/docs-src/site/manifest.cxd"
 
 TARGETS=()
 for arg in "$@"; do
@@ -78,7 +79,38 @@ for file in "${TARGETS[@]}"; do
  if [ -z "$target" ]; then continue; fi
  # Resolve relative to the markdown file's directory
  resolved="$file_dir/$target"
+ # The assembled site serves the guide's pages and the tracked pages of
+ # docs/ (the landing page, the report card) side by side at its root
+ # (scripts/gen_site/site_assemble.cx), so a docs-src/ source may name a
+ # page of docs/ by its bare name: a guide section linking the report
+ # card, the landing page linking it (cx-private#2117).
+ site_root=""
+ case "$file" in
+ docs-src/*|*/docs-src/*) site_root="$ROOT/docs/$target" ;;
+ esac
+ # A .cxd source's bare page link (`xap.html`, `repo-cx.html`) names a
+ # page `make guide` RENDERS into docs/guide/ — generated and gitignored,
+ # so in a fresh worktree it is not there and the link read as broken for
+ # that reason alone (6 of them on the 12-05 release dry run; it passed only
+ # in the release's own order, after a docs build). The site manifest
+ # (docs-src/site/manifest.cxd [files]) declares every page the site
+ # serves, one bare path per line, and `make site-check` holds the
+ # assembled tree to it — so a page declared there is resolved without a
+ # render, and a page declared nowhere still fails (cx-private#2126 item 5).
+ manifest_page=""
+ case "$file:$target" in
+ *.cxd:*/*) ;;
+ *.cxd:*.html) manifest_page="$target" ;;
+ # The front page's source is a site source too: a bare page link in it
+ # names a served page, declared in the same manifest (cx-private#2127).
+ *docs-src/site/*.md:*/*) ;;
+ *docs-src/site/*.md:*.html) manifest_page="$target" ;;
+ esac
  if [ -e "$resolved" ]; then
+ PASS=$((PASS + 1))
+ elif [ -n "$site_root" ] && [ -e "$site_root" ]; then
+ PASS=$((PASS + 1))
+ elif [ -n "$manifest_page" ] && [ -f "$SITE_MANIFEST" ] && grep -qxF "$manifest_page" "$SITE_MANIFEST"; then
  PASS=$((PASS + 1))
  else
  FAIL=$((FAIL + 1))

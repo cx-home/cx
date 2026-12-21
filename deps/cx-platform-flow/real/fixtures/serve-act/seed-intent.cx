@@ -1,0 +1,13 @@
+# A BUSY stream (flow.md §4.24, RULED: AA-2): five committed entries on
+# `orders`, of which only the two `shop/submit` acts are the row's `act=`.
+# The others — another act name, an [args …] record naming no act, a third
+# name — would each start a run under a row with no `act=`.
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?let [= $j [$journal:open "file://@DIR@/j" "cx-flow"]]
+      [= $by {actor: "principal:did:key:z6MkClerk" authority: "principal:did:key:z6MkClerk" stream: "orders"}]
+      [= $_1 [$journal:append $j [do 'shop/submit' [sku "11"] [qty 1] [order "o-sel-1"]] $by]]
+      [= $_2 [$journal:append $j [do 'shop/comment' [sku "12"] [qty 1] [order "o-not-comment"]] $by]]
+      [= $_3 [$journal:append $j [args [sku "13"] [qty 1] [order "o-not-args"]] $by]]
+      [= $_4 [$journal:append $j [do 'shop/submit' [sku "14"] [qty 2] [order "o-sel-2"]] $by]]
+  [$journal:append $j [do 'shop/cancel' [sku "15"] [qty 1] [order "o-not-cancel"]] $by]]

@@ -1,0 +1,2 @@
+[runner name="x" [journal url="file://@DIR@/j"] [env 'env.cx'] [ingress bind="127.0.0.1:@PORT@"]
+  [on kind=webhook path="/x" start="@ADDR@" as=principal:a] [courier every=1s]]

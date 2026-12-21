@@ -1,0 +1,90 @@
+[; db-cdc/apps.cx — the two operational applications whose databases are captured: the inventory
+   app (a sqlite file, $CDC_DATA/inventory.db) and the shop (postgres, $CX_ORDERS_DB_URL — or mysql
+   when that URL is a mysql:// one, the proof of cx-home/cx-platform-reference#18). They write
+   through cx-platform-db's engines and stamp `updated_at` on every write; a delete is a
+   tombstone (`deleted = 1`).
+
+     cx apps.cx seed      both tables created and filled: 4 stock rows, 4 orders
+     cx apps.cx day       the next day's writes: stock moves, an order paid, an order cancelled
+                          and tombstoned, a new order, and one bad order (a negative total)
+     cx apps.cx ship      the third day: an order shipped, and the bad order corrected
+     cx apps.cx drift     the fourth day: a stock quantity changed WITHOUT stamping `updated_at`,
+                          and an order hard-DELETED — the two writes a polled capture misses
+     cx apps.cx fifth     the fifth day, after the change schema's version 2: a stock move and a
+                          new order (the cycle that publishes under the new version)
+     FILL=N cx apps.cx fill   both tables replaced by N stock rows and N orders (measure.cx)
+     cx apps.cx engine    the order database's engine, version and change-log settings, as the
+                          server reports them (the mysql proof's first line of evidence)
+
+   Every instant is fixed (the data's, never a clock's), so a capture's watermark is the data's. ]
+
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?def inventory-url impure ()
+  [todo about=inventory-url why="what `inventory-url` answers in the reference app" like=db-cdc]]
+[?def orders-url impure ()
+  [todo about=orders-url why="what `orders-url` answers in the reference app" like=db-cdc]]
+[?def mysql impure ()
+  [todo about=mysql why="what `mysql` answers in the reference app" like=db-cdc]]
+
+[; the order table in the engine's SQL: mysql keys a VARCHAR (a TEXT column takes no key) and
+   upserts by ON DUPLICATE KEY UPDATE; both hold the same values, so a row reads alike on either ]
+[?def orders-table impure ()
+  [todo about=orders-table why="the order table in the engine's SQL: mysql keys a VARCHAR (a TEXT column takes no key) and upserts by ON DUPLICATE KEY UPDATE; both hold the same values, so a row reads alike on either" like=db-cdc]]
+
+[?def stock impure ($db $id $name $qty $at $deleted)
+  [todo about=stock why="what `stock` answers in the reference app" like=db-cdc]]
+
+[?def order impure ($db $id $customer $total $status $at $deleted)
+  [todo about=order why="what `order` answers in the reference app" like=db-cdc]]
+
+[?def seed impure ()
+  [todo about=seed why="what `seed` answers in the reference app" like=db-cdc]]
+
+[?def day impure ()
+  [todo about=day why="what `day` answers in the reference app" like=db-cdc]]
+
+[; the third day: o-2 shipped (a status the warehouse has no stage for yet), and o-6 corrected at
+   the source — its total fixed — so the next capture reads it again ]
+[; the fifth day: sku-5 restocked and a new order o-7, the writes the cycle under the change schema's
+   second version publishes (cx-home/cx-platform-reference#19) ]
+[?def fifth impure ()
+  [todo about=fifth why="the fifth day: sku-5 restocked and a new order o-7, the writes the cycle under the change schema's second version publishes (cx-home/cx-platform-reference#19)" like=db-cdc]]
+
+[?def ship impure ()
+  [todo about=ship why="what `ship` answers in the reference app" like=db-cdc]]
+
+[; the fourth day, two writes the POLLED capture cannot see: sku-2's quantity changed by a write
+   that stamps no `updated_at` (a captured column changed, its version column not — a batch fix
+   run straight against the table), and o-3 hard-DELETED (no tombstone). A log-based capture sees
+   both; reconciliation sees both whichever capture runs. On mysql — the source the mysql proof
+   is about (cx-home/cx-platform-reference#18) — the order table takes an unstamped write too
+   (o-1's total), so both kinds of drift are that server's and its binary log carries both. ]
+[?def drift impure ()
+  [todo about=drift why="the fourth day, two writes the POLLED capture cannot see: sku-2's quantity changed by a write that stamps no `updated_at` (a captured column changed, its version column not — a batch fix run straight against the table), and o-3 hard-DELE..." like=db-cdc]]
+
+[; FILL=N: both tables REPLACED by N stock rows and N orders (sku-1..sku-N, o-1..o-N), one statement
+   a table, for the reconciliation measurement (measure.cx); measure_store.cx lands the same rows ]
+[?def fill impure ($n)
+  [todo about=fill why="FILL=N: both tables REPLACED by N stock rows and N orders (sku-1..sku-N, o-1..o-N), one statement a table, for the reconciliation measurement (measure.cx); measure_store.cx lands the same rows" like=db-cdc]]
+
+[; the order database as its server reports itself: on mysql its version and the four binary-log
+   settings log-based capture reads (sync.md §3.4.3), on postgres its version and wal_level ]
+[?def engine impure ()
+  [todo about=engine why="the order database as its server reports itself: on mysql its version and the four binary-log settings log-based capture reads (sync.md §3.4.3), on postgres its version and wal_level" like=db-cdc]]
+
+[; BULK=N more stock rows and orders, for the README's measurement ]
+[?def bulk impure ($n)
+  [todo about=bulk why="BULK=N more stock rows and orders, for the README's measurement" like=db-cdc]]
+
+[?match [?else [$nth [?to-sequence [$env:argv]] 2] 'seed']
+  [case 'seed' [$seed]]
+  [case 'bulk' [$bulk [$str-to-int [$env:var-required "BULK"]]]]
+  [case 'day' [$day]]
+  [case 'ship' [$ship]]
+  [case 'drift' [$drift]]
+  [case 'fifth' [$fifth]]
+  [case 'fill' [$fill [$str-to-int [$env:var-required "FILL"]]]]
+  [case 'engine' [$engine]]
+  [else [usage 'cx apps.cx seed|day|ship|drift|fifth|bulk|fill|engine']]]

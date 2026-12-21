@@ -1,0 +1,36 @@
+[; saas-sync/pipeline.flow.cx — THE PIPELINE: one Ledgerly resource, Extract → Transform → Load.
+   Declared by __name__.pipeline.cxd (flow.md §4.27): extract, transform (in=/out= the two
+   schemas), load, park.
+
+     extract    the EXTRACTOR: one incremental sync of the resource (cx-platform/sync over the
+                ledgerly connector feature): only what changed since the watermark is read, each
+                record appended as a delta to the resource's journal stream, the watermark
+                advanced. The deltas THIS sync appended are the step's result
+     contract   the two schemas, each with its content address: the delta schema every delta is
+                checked against on the way in, and the warehouse contract
+                (schemas/billing.cxs), whose record type for the resource every record is
+                checked against on the way out
+     transform  the TRANSFORM: transform.cx's pure `to-rows` — deltas checked, records typed and
+                checked against the contract
+     load       the LOADER: each valid row into the warehouse (a columnar store, Parquet) keyed by
+                its id; a version already landed lands nothing, a newer version replaces the row.
+                One journal entry per row. The run's PIVOT, idempotent by (id, version)
+     park       each row that fails the contract, with its reasons, onto the `billing.dlq` stream
+
+   job.flow.cx runs it once per resource, pinned by this document's content address. ]
+[flow name="ledgerly-pipeline"
+  [args [resource::string] [run::string]]
+  [step name="extract"
+        [do 'ledgerly/sync' [resource $args/resource] [run $args/run]]]
+  [step name="contract"
+        [do 'billing/contract' [resource $args/resource]]]
+  [step name="transform" needs="extract contract"
+        [compute 'billing/to-rows'
+          [resource $args/resource]
+          [deltas $steps/extract/result/synced/@deltas]
+          [input $steps/contract/result/contract/@input-text]
+          [schema $steps/contract/result/contract/@text]]]
+  [step name="load" needs="transform" pivot=true
+        [do 'warehouse/upsert' [resource $args/resource] [rows $steps/transform/result/rows/@json]]]
+  [step name="park" needs="load"
+        [do 'billing-dlq/park' [resource $args/resource] [rejects $steps/transform/result/rows/@rejects]]]]

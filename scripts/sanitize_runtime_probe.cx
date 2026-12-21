@@ -1,0 +1,47 @@
+# scripts/sanitize_runtime_probe.cx — does the sanitizer runtime of a C compiler start on this host?
+# (cx-private#2084). test-vcx-sanitize runs it first, with the compiler its cli is built with.
+#
+# It compiles a C hello world with the step's own sanitizers (-fsanitize=address,undefined) and runs
+# it under a short limit. On box-1 (macOS 26.6.2) the Nix clang 21.1.8 that devbox puts on PATH as
+# `cc` links compiler-rt 21.1.8's ASan runtime, and a program built with it never reaches main:
+# `sample` shows __asan::InitializeShadowMemory -> get_dyld_hdr -> dyld_shared_cache_iterate_text_swift
+# -> _Block_copy -> malloc -> the ASan malloc zone -> AsanInitFromRtl, spinning on the init mutex
+# its own caller holds. The step then read "serve57.cx never bound port 9031", which named the
+# symptom, not the cause; this probe names the cause and stops the step before any build.
+#
+#   cx --allow-all scripts/sanitize_runtime_probe.cx CC     exit 0 the runtime starts, 2 it does not
+#                                                          (or the hello world does not build)
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/process' as=p]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const limit-ms 15000]
+
+[?def say impure ($s) [$env:write-line $s]]
+[?def die impure ($s) [?do [$io:write-line [$env:stderr] $s] [$env:exit 2]]]
+[?def first-line pure ($s) [?let [= $ls [$str:split [$str:trim $s] "\n"]] [?if [= [$count $ls] 0] [then ''] [else [$nth $ls 1]]]]]
+
+[?let [= $args [?to-sequence [?drop 1 [$env:argv]]]]
+      [= $cc [?if [> [$count $args] 0] [then [$nth $args 1]] [else "cc"]]]
+      [= $mkt ("mktemp", "-d", [?str "{[$env:var-or-default 'TMPDIR' '/tmp']}/cx-sanitize-probe.XXXXXX"])]
+      [= $dir [$str:trim [$string [$p:run $mkt capture={stdout: :pipe, stderr: :inherit}]@stdout]]]
+      [= $w [$io:write-file [?str "{$dir}/hello.c"] "#include <stdio.h>\nint main(void) { puts(\"sanitizer runtime started\"); return 0; }\n"]]
+      [= $rmv ("rm", "-rf", $dir)]
+      [= $verv ($cc, "--version")]
+      [= $ver [?else [$first-line [$string [$p:run $verv capture=:both timeout-ms=30000]@stdout]] "?"]]
+      [= $buildv ($cc, "-fsanitize=address,undefined", "-g", "-o", [?str "{$dir}/hello"], [?str "{$dir}/hello.c"])]
+      [= $b [$p:run $buildv capture=:both timeout-ms=120000]]
+      [= $built [?match $b [case [err$e] false] [else [= $b@exit-code 0]]]]
+      [= $c1 [?if $built [then null]
+               [else [?do [$p:run $rmv capture=:both]
+                          [$die [?str "sanitize-probe: {$cc} ({$ver}) could not build an ASan + UBSan hello world: {[?match $b [case [err$e] [$string $e@message]] [else [$first-line [$string $b@stderr]]]]}"]]]]]]
+      [= $runv ([?str "{$dir}/hello"],)]
+      [= $r [$p:run $runv capture=:both timeout-ms=$limit-ms env={ASAN_OPTIONS: "detect_leaks=0:abort_on_error=1"}]]
+      [= $rm [$p:run $rmv capture=:both]]
+      [= $why [?match $r [case [err$e] [$string $e@message]] [else [$str:join ('exit ', [$string $r@exit-code]) '']]]]
+      [= $ok [?match $r [case [err$e] false] [else [and [= $r@exit-code 0] [$str:contains [$string $r@stdout] "sanitizer runtime started"]]]]]
+  [?if $ok
+    [then [?do [$say [?str "sanitize-probe: the sanitizer runtime of {$cc} ({$ver}) starts on this host"]] [$env:exit 0]]]
+    [else [$die [?str "sanitize-probe: the sanitizer runtime of {$cc} ({$ver}) hangs at start-up on this host (an ASan + UBSan hello world did not print within {[$idiv $limit-ms 1000]} s: {$why}); test-vcx-sanitize builds its cli with SANITIZE_HOST_CC (cx-private#2084)"]]]]]

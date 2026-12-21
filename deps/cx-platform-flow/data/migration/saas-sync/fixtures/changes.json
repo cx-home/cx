@@ -1,0 +1,4 @@
+[{"id": "i-2", "customer": "c-1", "amount": 340.5, "currency": "EUR", "status": "paid", "updated_at": "2026-10-05T10:00:00Z"},
+ {"id": "i-6", "customer": "c-2", "amount": 760.0, "currency": "EUR", "status": "open", "updated_at": "2026-10-05T10:05:00Z", "po": "PO-4471"},
+ {"id": "i-7", "customer": "c-9", "amount": -5.0, "currency": "GBP", "status": "open", "updated_at": "2026-10-05T10:10:00Z"},
+ {"id": "i-8", "customer": "c-3", "amount": 210.0, "currency": "USD", "status": "open", "updated_at": "2026-10-05T10:15:00Z", "po": "PO-4480"}]

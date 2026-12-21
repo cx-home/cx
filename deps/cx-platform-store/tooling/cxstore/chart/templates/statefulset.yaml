@@ -1,0 +1,106 @@
+# A self-joining StatefulSet: every pod runs `cx store-serve --k8s-pod`, which
+# reads its ordinal from POD_NAME, keeps its identity seed and node id in its
+# volume, and starts as --init (pod 0 of a fresh cluster) or --join through
+# pod 0 (store_k8s_pod_entry). updateStrategy OnDelete: the operator restarts
+# one node at a time once it has drained (store_operator_step).
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}
+  labels:
+    app.kubernetes.io/name: cxstore
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  serviceName: {{ .Release.Name }}-hl
+  replicas: {{ .Values.replicas }}
+  podManagementPolicy: OrderedReady
+  updateStrategy:
+    type: OnDelete
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: cxstore
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: cxstore
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      terminationGracePeriodSeconds: 60
+      containers:
+        - name: cx-store
+          image: "{{ .Values.image.repository }}:{{ .Values.image.tag }}"
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["cx"]
+          # the grant: a pod dials its peers at their private addresses, which
+          # only --allow-all or a literal-IP --allow-net scope reaches (net.md
+          # §4.5); see values.yaml grant
+          args: ["store-serve", "--k8s-pod"{{ range .Values.grant }}, {{ . | quote }}{{ end }}]
+          env:
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            - name: CX_STORE_CLUSTER
+              value: {{ .Values.cluster | default .Release.Name | quote }}
+            - name: CX_STORE_GROUPS
+              value: {{ join " " .Values.groups | quote }}
+            - name: CX_STORE_REPLICAS
+              value: {{ .Values.replicas | quote }}
+            - name: CX_STORE_DATA_DIR
+              value: /var/lib/cxstore
+            - name: CX_STORE_JOIN_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .Release.Name }}-join
+                  key: secret
+            {{- if .Values.tls.enabled }}
+            # the mounted <release>-tls Secret: [tls] serves tls.crt / tls.key,
+            # every xsps:// dial trusts ca.crt (cx-private#2036 S7 piece 7)
+            - name: CX_STORE_TLS_DIR
+              value: /etc/cxstore/tls
+            {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.ports.http }}
+            - name: xsp
+              containerPort: {{ .Values.ports.xsp }}
+          readinessProbe:
+            exec:
+              {{- if .Values.tls.enabled }}
+              command: ["cx", "store-health", "--url", "https://127.0.0.1:{{ .Values.ports.http }}/cx-store/v1/ready"]
+              {{- else }}
+              command: ["cx", "store-health", "--url", "http://127.0.0.1:{{ .Values.ports.http }}/cx-store/v1/ready"]
+              {{- end }}
+            periodSeconds: 5
+          volumeMounts:
+            - name: data
+              mountPath: /var/lib/cxstore
+            {{- if .Values.tls.enabled }}
+            - name: tls
+              mountPath: /etc/cxstore/tls
+              readOnly: true
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}
+      {{- if .Values.tls.enabled }}
+      volumes:
+        - name: tls
+          secret:
+            secretName: {{ .Release.Name }}-tls
+      {{- end }}
+  volumeClaimTemplates:
+    - metadata:
+        name: data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        {{- if .Values.storage.storageClassName }}
+        storageClassName: {{ .Values.storage.storageClassName }}
+        {{- end }}
+        resources:
+          requests:
+            storage: {{ .Values.storage.size }}

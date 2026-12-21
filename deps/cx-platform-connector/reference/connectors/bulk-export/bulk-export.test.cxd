@@ -1,0 +1,327 @@
+[test-suite name=bulk-export
+  [doc [#
+Acceptance fixtures for the bulk-export reference connector — "requirements
+are the tests" (reference/connectors/README.md §5.3; composition.md §3.3;
+connector.md §12.3; RULED: COMP-1, WF-18, CK-6, 1430-f).
+
+Every case reads the PACKAGE's own documents — the feature declaration, the
+sandbox deployment, the package code and the consumer's flow document — from
+the repository root, the working directory both graders pin: this
+repository's `make corpus` (`cx corpus --manual-clock`), and the front door's
+acceptance-fixture runner (the `connectors` suite of conformance/gates.cxd).
+
+They are HERMETIC: no port, no socket, no wall clock. The vendor's answers are
+crm-rest's mock bytes, recorded (`../crm-rest/mock/crm.cx`, the /v3/exports
+routes), read through the package's own pure readers; the flow runs under the
+manual clock, so a durable `every=` wait and a `deadline=` are timers the case
+advances. The same three verbs over a real socket are the scenario
+(scenario/run.sh + expected.txt), which verify-examples grades.
+
+  001  the job's state transitions, as data: submit answers queued, and the
+       three polls answer queued, running, ready — `ready=` flips once
+  002  the download walk: page=1 upward, stops on the empty page 3, and the
+       walk folds to one [export-file] of three [export-row]s
+  003  a download is never clipped: the deployment's max-pages=5 tightens the
+       feature's 10, and a walk that stopped on its bound answers CXER6302 and
+       no file
+  004  the verbs stand alone (CK-6): the feature validates with no flow, and a
+       download before the job is ready is the CRM's 409 — CXER6307, not
+       retryable — never a silently empty file
+  005  the ordering is a document: export.flow.cx validates against the three
+       acts, and without `pivot=true` on the submit it refuses CXER4954 — the
+       vendor offers no way to withdraw a job, so it cannot be compensated
+  006  the run record with the `until` iterations (WF-18): three polls, each
+       recorded in the parent with iteration=N, the latest unmarked, then the
+       download bound to the submit's job id
+  007  the `every=` wait is a durable timer: after the first poll the run
+       parks :retrying with wait=1s, a bare tick changes nothing, and the
+       timer firing under the manual clock opens iteration 2
+  008  a deadline expiry refuses loud: a job that never leaves `running` is
+       polled until the until's deadline=20s fires — :failed
+       reason=:deadline — and because the submit is the pivot the run is
+       :incomplete, visible, with nothing re-submitted
+#]]
+
+  [case id=bulk-export-001-job-state-transitions level=core ring=1 grant='read'
+   [tags bulk-export connector async-export state export-job COMP-1 1492]
+   [; The mock's answers, byte for byte: the 202 of POST /v3/exports, then the
+      first three GET /v3/exports/status answers for that job. `job-of` reads
+      each into the feature's [export-job] noun, and `ready=` is the one fact
+      a consumer waits on. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib './reference/connectors/bulk-export/bulk-export.cx' as=bx]
+[?let [= $answers ([response status=202 [body '{"job":"x-1","state":"queued"}']],
+                   [response status=200 [body '{"job":"x-1","state":"queued"}']],
+                   [response status=200 [body '{"job":"x-1","state":"running"}']],
+                   [response status=200 [body '{"job":"x-1","state":"ready"}']])]
+  [transitions [?splice [?for [in $a $answers] [yield [$bx:job-of $a]]]]]]
+#]]
+   [out-text [#
+[transitions [export-job id=x-1 state=queued ready=false] [export-job id=x-1 state=queued ready=false] [export-job id=x-1 state=running ready=false] [export-job id=x-1 state=ready ready=true]]
+#]]
+  ]
+
+  [case id=bulk-export-002-download-walk packs=io level=core ring=1 grant='read'
+   [tags bulk-export connector pagination page walk download export-row COMP-1 1492]
+   [; The download verb's own [paginate style=page] from the feature document,
+      planned against the sandbox binding, walked over the mock's three
+      recorded pages: page=1 upward, :continue twice, :stop :empty on page 3.
+      `file-of` folds the walk — its pages, then no err — into one
+      [export-file] of the three rows. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/bulk-export/bulk-export.cx' as=bx]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/bulk-export/bulk-export.feature.cxd']]//feature] [yield $x]]]]
+      [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/bulk-export/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+      [= $g [$first [?for [in $x $f/source/gateway] [where [= [$string $x@name] 'crm-exports']] [yield $x]]]]
+      [= $v [$first [?for [in $x $f/verbs/verb] [where [= [$string $x@name] 'download-export']] [yield $x]]]]
+      [= $b [$first [?for [in $x $d//connector/gateway] [where [= [$string $x@name] 'crm-exports']] [yield $x]]]]
+      [= $p [$connector:paginate-of $g $v]]
+      [= $req [$connector:plan $g $v $b [do 'bulk-export/download-export' [job 'x-1']]]]
+      [= $p1 [response status=200 [body '{"items":[{"id":"c-1","email":"ada@example.test"},{"id":"c-2","email":"grace@example.test"}]}']]]
+      [= $p2 [response status=200 [body '{"items":[{"id":"c-3","email":"linus@example.test"}]}']]]
+      [= $p3 [response status=200 [body '{"items":[]}']]]
+      [= $s0 [$connector:walk-begin $p $req]]
+      [= $s1 [$connector:walk-step $p $s0 $p1]]
+      [= $s2 [$connector:walk-step $p [$first [?for [in $x $s1/walk-state] [yield $x]]] $p2]]
+      [= $s3 [$connector:walk-step $p [$first [?for [in $x $s2/walk-state] [yield $x]]] $p3]]
+  [download-walk
+    [first [$string [$first [?for [in $x $s0/request] [yield $x]]]@url]]
+    [step $s1@action [$string [$first [?for [in $x $s1/request] [yield $x]]]@url]]
+    [step $s2@action [$string [$first [?for [in $x $s2/request] [yield $x]]]@url]]
+    [step $s3@action $s3@reason]
+    [$bx:file-of 'x-1' ($p1, $p2, $p3)]]]
+#]]
+   [out-text [#
+[download-walk [first 'http://127.0.0.1:8802/v3/exports/file?job=x-1&page=1&per-page=2'] [step :continue 'http://127.0.0.1:8802/v3/exports/file?job=x-1&page=2&per-page=2'] [step :continue 'http://127.0.0.1:8802/v3/exports/file?job=x-1&page=3&per-page=2'] [step :stop :empty] [export-file job=x-1 pages=3 rows=3 [export-row id=c-1 email='ada@example.test'] [export-row id=c-2 email='grace@example.test'] [export-row id=c-3 email='linus@example.test']]]
+#]]
+  ]
+
+  [case id=bulk-export-003-download-never-clipped packs=io level=core ring=1 grant='read'
+   [tags bulk-export connector bound max-pages I-6 download COMP-1 1492]
+   [; §8 and I-6: the walk's bound is a refusal, never a truncation. The
+      sandbox deployment's `[bounds max-pages=5]` is BELOW the feature's own
+      max-pages=10 — a tightening, the only direction §4.6 allows — and a
+      walk that stopped on that bound carries CXER6302 after its last page,
+      so `file-of` answers the err and no file: a clipped file would read
+      exactly like a whole one. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/bulk-export/bulk-export.cx' as=bx]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/bulk-export/bulk-export.feature.cxd']]//feature] [yield $x]]]]
+      [= $d [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/bulk-export/deploy/sandbox.cx']]//deployment] [yield $x]]]]
+      [= $declared [$string [$first [?for [in $x $f//verb[= $_@name 'download-export']/paginate] [yield $x]]]@max-pages]]
+      [= $tightened [$string [$first [?for [in $x $d//connector/gateway/bounds] [yield $x]]]@max-pages]]
+      [= $page [response status=200 [body '{"items":[{"id":"c-1","email":"ada@example.test"}]}']]]
+      [= $clipped [$bx:file-of 'x-1' ($page, $page, $page, $page, $page,
+                                       [err code='cx-err:CXER6302' message='E_CONNECTOR_WALK_BOUND' pages=5])]]
+  [bound declared=$declared tightened=$tightened
+         tightening=[< [$str-to-int $tightened] [$str-to-int $declared]]
+         file=[?match $clipped [case [err @code=$c] [$string $c]] [else 'answered']]]]
+#]]
+   [out-text [#
+[bound declared='10' tightened='5' tightening=true file=cx-err:CXER6302]
+#]]
+  ]
+
+  [case id=bulk-export-004-verbs-stand-alone level=core ring=1 packs=time grant='read'
+   [tags bulk-export connector CK-6 validate classify 409 not-ready COMP-1 1492]
+   [; connector.md §12.3 (RULED: CK-6): the verbs stand alone, and the
+      ordering is the consumer's. The feature validates with no finding and
+      no flow anywhere in it, the package requires no flow library, and a
+      verb used out of order answers LOUD: the mock's 409 for a download of a
+      job that is not ready classifies to CXER6307, retryable=false, so the
+      send envelope returns it at once (cx-platform-connector#4) and no empty
+      file is ever produced. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/connector']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/time']
+[?lib './reference/connectors/bulk-export/bulk-export.cx' as=bx]
+[?let [= $f [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/bulk-export/bulk-export.feature.cxd']]//feature] [yield $x]]]]
+      [= $pkg [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/bulk-export/package.cxd']]//package] [yield $x]]]]
+      [= $findings [$connector:validate $f]]
+      [= $e [$connector:classify [response status=409 [body '{"error":"export not ready"}']] [$time:datetime 2026 9 26 10 0 0]]]
+  [stand-alone
+    [findings [$count $findings]]
+    [requires [?splice [?for [in $r $pkg/requires/require] [yield [$string $r@library]]]]]
+    [download-too-soon [code [$string $e@code]] [status $e@status] [retryable [$string $e@retryable]]
+                       [file [?match [$bx:file-of 'x-2' ($e)] [case [err @code=$c] [$string $c]] [else 'answered']]]]]]
+#]]
+   [out-text [#
+[stand-alone [findings 0] [requires cx-connector] [download-too-soon [code cx-err:CXER6307] [status 409] [retryable 'false'] [file cx-err:CXER6307]]]
+#]]
+  ]
+
+  [case id=bulk-export-005-the-ordering-is-a-document packs=io level=core grant='read'
+   [tags bulk-export flow validate pivot CXER4954 until CK-6 WF-18 COMP-1 1492]
+   [; The consumer's flow document (scenario/export.flow.cx) validates
+      against a resolver of the three acts — submit-export neither
+      idempotent nor paired with a compensator, the two reads plain — and
+      uses the closed vocabulary's `until`. The same document WITHOUT
+      `pivot=true` on its submit refuses CXER4954: a flow with no pivot must
+      be fully compensable (flow.md §4.7), and a job the vendor cannot
+      withdraw has no compensator. That is why the submit IS the pivot. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/flow']
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $src [$io:read-file './reference/connectors/bulk-export/scenario/export.flow.cx']]
+      [= $e [resolver [act name='bulk-export/submit-export'   resolved='sha2-256:e1']
+                      [act name='bulk-export/export-status'   resolved='sha2-256:e2']
+                      [act name='bulk-export/download-export' resolved='sha2-256:e3']]]
+      [= $ok [$flow:validate [$first [?for [in $x [$cx:parse $src]//flow] [yield $x]]] $e]]
+      [= $bare [$flow:validate [$first [?for [in $x [$cx:parse [$str-replace $src 'name="submit" pivot=true' 'name="submit"']]//flow] [yield $x]]] $e]]
+  [ordering
+    [valid steps=[$string $ok@steps] words=[$string $ok@words]]
+    [without-pivot [?match $bare [case [err @code=$c] [$string $c]] [else 'valid']]]]]
+#]]
+   [out-text [#
+[ordering [valid steps='3' words='flow step until pivot when needs deadline attempts every'] [without-pivot cx-err:CXER4954]]
+#]]
+  ]
+
+  [case id=bulk-export-006-the-until-iterations packs=io level=core grant='read'
+   [tags bulk-export flow simulate until iteration record WF-18 WF-42 COMP-1 1492]
+   [; flow.md §4.18 (RULED: WF-18), over the mock's recorded answers read by
+      the package's own readers: the n-th poll answers the mock's n-th state —
+      queued, running, ready — so the `until` exits on iteration 3. Every
+      iteration is recorded IN THE PARENT with iteration=N — the latest
+      unmarked, the earlier two superseded — and the download's intent is
+      bound, at activation, to the job id the submit recorded (WF-42).
+      `simulate` parks on a durable timer exactly as a live run does (§3), so
+      this reading runs the consumer's document with its `every=` wait taken
+      out; case 007 grades the wait itself on the document as written. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/flow']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/bulk-export/bulk-export.cx' as=bx]
+[?def row-of scope=private pure [returns element] ($s)
+  [row [$string $s@name] [$string $s@status] [$string $s@iteration]
+       [?if [$present $s@superseded] [then superseded] [else latest]]
+       [?splice [?for [in $j $s/result/export-job] [yield [$string $j@state]]]]]]
+[?def answer scope=private pure [returns element] ($state::string)
+  [$bx:job-of [response status=200 [body [$concat '{"job":"x-1","state":"' $state '"}']]]]]
+[?let [= $src [$io:read-file './reference/connectors/bulk-export/scenario/export.flow.cx']]
+      [= $doc [$first [?for [in $x [$cx:parse [$str-replace $src ' every=1s' '']]//flow] [yield $x]]]]
+      [= $e [resolver [act name='bulk-export/submit-export'   resolved='sha2-256:e1']
+                      [act name='bulk-export/export-status'   resolved='sha2-256:e2']
+                      [act name='bulk-export/download-export' resolved='sha2-256:e3']]]
+      [= $file [$bx:file-of 'x-1' ([response status=200 [body '{"items":[{"id":"c-1","email":"ada@example.test"},{"id":"c-2","email":"grace@example.test"}]}']],
+                                   [response status=200 [body '{"items":[{"id":"c-3","email":"linus@example.test"}]}']],
+                                   [response status=200 [body '{"items":[]}']])]]
+      [= $sim [$flow:simulate $doc [args [kind 'contacts']] [results
+                [step name="submit" status=:done [result [$bx:job-of [response status=202 [body '{"job":"x-1","state":"queued"}']]]]]
+                [step name="poll" iteration=1 status=:done [result [$answer 'queued']]]
+                [step name="poll" iteration=2 status=:done [result [$answer 'running']]]
+                [step name="poll" status=:done [result [$answer 'ready']]]
+                [step name="download" status=:done [result $file]]] {env: $e}]]
+      [= $rec $sim/flow-run]
+  [run [$string $rec@status]
+    [?splice [?for [in $s $rec/*] [where [$present $s@name]] [yield [$row-of $s]]]]
+    [download-bound [?splice $rec/step[= $_@name "download"]/do]]
+    [downloaded rows=[$string [$first $rec/step[= $_@name "download"]/result/export-file]@rows]]]]
+#]]
+   [out-text [#
+[run 'done' [row 'submit' 'done' '' 'latest' 'queued'] [row 'await-export' 'done' '3' 'latest'] [row 'poll' 'done' '3' 'latest' 'ready'] [row 'poll' 'done' '2' 'superseded' 'running'] [row 'poll' 'done' '1' 'superseded' 'queued'] [row 'download' 'done' '' 'latest'] [download-bound [do 'bulk-export/download-export' [job x-1]]] [downloaded rows='3']]
+#]]
+  ]
+
+  [case id=bulk-export-007-every-is-a-durable-wait packs=platform level=core gate=enforced grant='read'
+   [tags bulk-export flow start advance until every wait sched durable WF-18 1314-c1 COMP-1 1492]
+   [; `every=1s` on the until is a DURABLE wait (flow.md §4.18; RULED: WF-18,
+      1314-c1): after the first poll answers `queued` the run PARKS
+      :retrying with wait=1s and a `wait` timer armed :coalesce beside the
+      construct's own `deadline` one-shot. A bare courier tick changes
+      nothing; the timer firing under the manual clock opens iteration 2.
+      The acts are the package's readers over the mock's recorded bytes. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/bulk-export/bulk-export.cx' as=bx]
+[?def submit-act impure [effects] ($kind='') [$bx:job-of [response status=202 [body '{"job":"x-1","state":"queued"}']]]]
+[?def status-act impure [effects] ($job='') [$bx:job-of [response status=200 [body '{"job":"x-1","state":"queued"}']]]]
+[?def download-act impure [effects] ($job='') [$bx:file-of $job ([response status=200 [body '{"items":[]}']])]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/bulk-export/scenario/export.flow.cx']]//flow] [yield $x]]]]
+      [= $s [$store:open "mem://bulk-export-007"]]
+      [= $j [$journal:attach $s "crm"]]
+      [= $e [resolver [act name='bulk-export/submit-export'   resolved='sha2-256:e1' [fn $submit-act]]
+                      [act name='bulk-export/export-status'   resolved='sha2-256:e2' [fn $status-act]]
+                      [act name='bulk-export/download-export' resolved='sha2-256:e3' [fn $download-act]]]]
+      [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" nonce: "n7" stream: "export:x-1"}]
+      [= $r1 [$flow:start $j $doc [args [kind 'contacts']] $o]]
+      [= $id [$string $r1@id]]
+      [= $arms [?to-sequence [?for [in $en [$journal:since $j 1]]
+                  [in $flat [?to-sequence [?for [in $x [$cx:select $en "//sched-intent"]]
+                    [where [= [$string $x/status] "pending"]]
+                    [yield [intent kind=[$first [$tail [$str-split [$string $x/name] ":await-export:"]]] on-missed=[$string $x/on-missed]]]]]] [yield $flat]]]]
+      [= $tick [$flow:advance $j $id () $o]]
+      [= $t1 [$sched:test-clock-advance [$time:duration-s 1]]]
+      [= $r2 [$flow:status $j $id {stream: "export:x-1"}]]
+  [probe [parked [$string $r1@status] [?splice $r1/until]]
+         [arms [?splice $arms]]
+         [tick-changes-nothing [= [$cx:hash $tick] [$cx:hash $r1]]]
+         [after-1s [?splice [?for [in $u $r2/until] [yield [until status=[$string $u@status] iteration=[$string $u@iteration]]]]]]]]
+#]]
+   [out-text [#
+[probe [parked 'running' [until name=await-export status=:retrying activated=4 iteration=1 wait::duration=1s]] [arms [intent kind=deadline on-missed=fire-all] [intent kind=wait on-missed=coalesce]] [tick-changes-nothing true] [after-1s [until status=retrying iteration='2']]]
+#]]
+  ]
+
+  [case id=bulk-export-008-a-deadline-expiry-refuses-loud packs=platform level=core gate=enforced grant='read'
+   [tags bulk-export flow start advance until deadline incomplete pivot sched WF-18 1314-c3 COMP-1 1492]
+   [; A job that never leaves `running`: the until polls, parks on its 1s
+      wait, and the clock is moved past its deadline=20s — armed ONCE, on
+      iteration 1, so it bounds the whole construct (flow.md §4.8, §4.18;
+      RULED: 1314-c3). The deadline fires and the until is :failed
+      reason=:deadline — LOUD, recorded, never an empty download. The submit
+      is the pivot and is :done, so nothing before it can be compensated:
+      the run is :incomplete with incomplete= visible (§4.7), the download
+      :waiting, and the job is never silently re-submitted. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/sched']
+[?lib 'cx-stdlib/time']
+[?lib 'cx-stdlib/io' as=io]
+[?lib './reference/connectors/bulk-export/bulk-export.cx' as=bx]
+[?def submit-act impure [effects] ($kind='') [$bx:job-of [response status=202 [body '{"job":"x-1","state":"queued"}']]]]
+[?def status-act impure [effects] ($job='') [$bx:job-of [response status=200 [body '{"job":"x-1","state":"running"}']]]]
+[?def download-act impure [effects] ($job='') [$bx:file-of $job ([response status=200 [body '{"items":[]}']])]]
+[?let [= $doc [$first [?for [in $x [$cx:parse [$io:read-file './reference/connectors/bulk-export/scenario/export.flow.cx']]//flow] [yield $x]]]]
+      [= $s [$store:open "mem://bulk-export-008"]]
+      [= $j [$journal:attach $s "crm"]]
+      [= $e [resolver [act name='bulk-export/submit-export'   resolved='sha2-256:e1' [fn $submit-act]]
+                      [act name='bulk-export/export-status'   resolved='sha2-256:e2' [fn $status-act]]
+                      [act name='bulk-export/download-export' resolved='sha2-256:e3' [fn $download-act]]]]
+      [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" nonce: "n8" stream: "export:x-1"}]
+      [= $r1 [$flow:start $j $doc [args [kind 'contacts']] $o]]
+      [= $id [$string $r1@id]]
+      [= $t1 [$sched:test-clock-advance [$time:duration-s 21]]]
+      [= $r2 [$flow:advance $j $id () $o]]
+      [= $r3 [$flow:status $j $id {stream: "export:x-1"}]]
+      [= $polls [?for [in $c $r3/step] [where [= [$string $c@name] 'poll']] [yield $c]]]
+  [probe [run [$string $r3@status] counted=[$present $r3@incomplete]]
+         [?splice [?for [in $c $r3/*] [where [and [$present $c@name] [not [= [$string $c@name] 'poll']]]]
+                    [yield [row [$string $c@name] [$string $c@status] [$string $c@reason]]]]]
+         [polled every=[$string [$first $polls/result/export-job]@state] more-than-once=[> [$count $polls] 1]
+                 under-the-bound=[< [$count $polls] 30]]]]
+#]]
+   [out-text [#
+[probe [run counted=true incomplete] [row 'submit' 'done' ''] [row 'await-export' 'failed' 'deadline'] [row 'download' 'waiting' ''] [polled every=running more-than-once=true under-the-bound=true]]
+#]]
+  ]
+]

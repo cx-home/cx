@@ -48,13 +48,13 @@ The integrator's reading within YAML-1's bar (565N-1, not an id the grammar pars
 
 > RULING owner 2026-10-13T19:08:19Z (via integrator, PYYAML-1 = (a), gaps2's ASK 18:48:09Z): download PyYAML==6.0.3 from PyPI (one wheel, the hash pinned in cx-examples baseline/requirements.txt — verify the hash) into a scratch venv on /opt/homebrew/opt/python@3.12/bin/python3.12 3.12.15; YAML-1's Python column runs there; state the version on every row.
 
-## SCHED-1 — nothing that loads dev2 runs in a usage pause; landable work pushes before the fill
+## SCHED-1 — nothing that loads box-2 runs in a usage pause; landable work pushes before the fill
 
-> RULING owner 2026-10-13T19:14:04Z (via integrator, SCHED-1 = (a); BRIDGE-1 = (a)): NO bridge on extra usage this pause. Everything landable pushes BEFORE the fill (~20:20Z). After the last PASSED tick the box stays QUIET for #1917's three remaining union rows (~1.5 h at load <= 8): in this pause NO detached build, gate, deps-sync, suite, V build or rows chain runs on dev2 — watchers and posting scripts only (HOLD-1917 as written). Each stream's WRAP-UP PAUSED block names what it would have armed and arms NOTHING that loads the box; GitHub-side CI runs are fine. Relaunch at the 23:30Z reset.
+> RULING owner 2026-10-13T19:14:04Z (via integrator, SCHED-1 = (a); BRIDGE-1 = (a)): NO bridge on extra usage this pause. Everything landable pushes BEFORE the fill (~20:20Z). After the last PASSED tick the box stays QUIET for #1917's three remaining union rows (~1.5 h at load <= 8): in this pause NO detached build, gate, deps-sync, suite, V build or rows chain runs on box-2 — watchers and posting scripts only (HOLD-1917 as written). Each stream's WRAP-UP PAUSED block names what it would have armed and arms NOTHING that loads the box; GitHub-side CI runs are fine. Relaunch at the 23:30Z reset.
 
 ## BRIDGE-1 — no bridge on extra usage in the 10-13 19:xxZ pause
 
-> RULING owner 2026-10-13T19:14:04Z (via integrator, SCHED-1 = (a); BRIDGE-1 = (a)): NO bridge on extra usage this pause. Everything landable pushes BEFORE the fill (~20:20Z). After the last PASSED tick the box stays QUIET for #1917's three remaining union rows (~1.5 h at load <= 8): in this pause NO detached build, gate, deps-sync, suite, V build or rows chain runs on dev2 — watchers and posting scripts only (HOLD-1917 as written). Each stream's WRAP-UP PAUSED block names what it would have armed and arms NOTHING that loads the box; GitHub-side CI runs are fine. Relaunch at the 23:30Z reset.
+> RULING owner 2026-10-13T19:14:04Z (via integrator, SCHED-1 = (a); BRIDGE-1 = (a)): NO bridge on extra usage this pause. Everything landable pushes BEFORE the fill (~20:20Z). After the last PASSED tick the box stays QUIET for #1917's three remaining union rows (~1.5 h at load <= 8): in this pause NO detached build, gate, deps-sync, suite, V build or rows chain runs on box-2 — watchers and posting scripts only (HOLD-1917 as written). Each stream's WRAP-UP PAUSED block names what it would have armed and arms NOTHING that loads the box; GitHub-side CI runs are fine. Relaunch at the 23:30Z reset.
 
 ## OVER-4 — tens of dollars of extra usage may extend a window past the fill to finish a landing or a close
 
@@ -70,7 +70,7 @@ The integrator's reading within YAML-1's bar (565N-1, not an id the grammar pars
 
 ## SCALE-1 — #1923's scaling-efficiency bar: CPU per unit at k <= 1.3x k=1 through the P-core count; above it, cx's CPU per unit <= Python's at the same k
 
-> RULING owner 2026-10-13T23:30:07Z (via integrator, SCALE-1 = (b), core's DECISION-ASK 23:04:52Z on #1923's scaling-efficiency row): CPU per unit of work at k <= 1.3x k=1 through k = the box's P-core count (20 on dev2, 8 on ep-2); above it, cx's CPU per unit <= Python's at the same k. Every other #1923 bar unchanged (wall and memory better than Python at every k; sound). Record the P-core count on each row.
+> RULING owner 2026-10-13T23:30:07Z (via integrator, SCALE-1 = (b), core's DECISION-ASK 23:04:52Z on #1923's scaling-efficiency row): CPU per unit of work at k <= 1.3x k=1 through k = the box's P-core count (20 on box-2, 8 on ep-2); above it, cx's CPU per unit <= Python's at the same k. Every other #1923 bar unchanged (wall and memory better than Python at every k; sound). Record the P-core count on each row.
 
 ## QUIET-1917 — a quiet mode without a restart for #1917's union rows after the in-flight landings and a PASSED tick
 

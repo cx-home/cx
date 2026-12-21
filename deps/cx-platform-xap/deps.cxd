@@ -1,0 +1,80 @@
+[deps
+  [doc [#
+The repositories cx-platform-xap builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+K3 (this repository's own leave, RULED: RS-12, RS-8, RS-7, RS-20): xap's
+repos.cxd row pins='cx-platform-net cx-platform-mail cx-platform-identity
+cx-platform-store cx-platform-db cx-platform-fabric'. Five of those six are
+their own repository, pinned below at cx-private's OWN deps.cxd rows for them
+(the same sha and v-fork cx-private itself builds against, so xap and
+cx-private agree on what store/identity/net/mail/db are). The sixth, fabric,
+has not had its own leave yet (impl/cx-F-extract-fabric is running): its V
+module still compiles from cx-private's own vcx/fabric/ at this repository's
+head pin, so it is not a separate row -- the cx-private row's module= list
+names cx-platform/fabric for exactly that reason, beside `code` (Ring 1 core,
+never extracted) and the cx-stdlib/* namespaces xap's own bench/, examples/
+and reference/ programs import (surveyed by grep over every .cx file this
+repository carries; two hits excluded as not real imports -- a codegen
+template's own '?lib' string literal with an interpolated name, and the
+examples/platform/together/sso-flow-xap/ demo's relative imports of
+../../../../deps/cx-platform-{flow,sso}/..., which name repositories xap does
+NOT pin -- flagged in REPORT-REPO.md, not solved here). A row moves out of
+the cx-private line the day fabric's own leave pushes it.
+
+Re-derived 2026-09-24 for D65d (RULED: D65d, RS-31): XSP is a product. The
+XSP-AUTH calculus and its registration left cx-private's vcx/code and
+cx-platform-identity for cx-platform-xsp's V module vcx/xsp/ (`module xsp`):
+the composer, vcx/xap/ring2_register.v, calls xsp.xsp_auth_ring2_register()
+and the host's two auth files import the calculus from `xsp` (the import
+blocks are the only change), so cx-platform-xsp gets a row with its v-fork,
+and identity's and store's rows move to the commits that import it the same
+way -- the shas cx-private pins.
+
+Re-pinned 2026-10-04 (cx-private#1768; RULED: RS-7, RS-36): the cx-private
+row pinned the pre-split front door for `cx-platform/fabric` and twenty-three
+cx-stdlib modules. cx's registry/modules.cxd names cx-platform-fabric as
+fabric's home and cx-core-code as every cx-stdlib module's, so the row became
+those two -- cx-core-code at its main, cx-platform-fabric at the commit that
+re-pins fabric the same way. Every other row moves to the commit that re-pins
+that repository (net, mail, identity, store, db, xsp); each v-fork is the one
+cx's own row records for that repository.
+
+Re-pinned 2026-10-08 (cx-private#1898; cx-core-code#103): cx-stdlib/ft,
+cx-stdlib/sasl and cx-stdlib/xsp moved home to cx-core-code (embeds of the cx
+binary, beside the rest of cx-stdlib). Their names leave the store and mail
+rows and join the cx-core-code row, now at core main c2c6db76 (the first main
+that carries them); cx-stdlib/xsp, which vcx/xap/ and the umbrella test import,
+was named by no row before. The store, mail and xsp shas stay: the modules
+their rows still name are where those commits carry them.
+#]]
+
+  [dep repo=cx-core-code sha=c2c6db76712649697c77af69a2267c18af2dea06 module='cx-stdlib/bytes cx-stdlib/crypto cx-stdlib/cx cx-stdlib/did cx-stdlib/env cx-stdlib/format cx-stdlib/fp cx-stdlib/ft cx-stdlib/hash cx-stdlib/html cx-stdlib/http-client cx-stdlib/io cx-stdlib/json cx-stdlib/log cx-stdlib/math cx-stdlib/oidc cx-stdlib/path cx-stdlib/process cx-stdlib/random cx-stdlib/re cx-stdlib/sasl cx-stdlib/strings cx-stdlib/term cx-stdlib/time cx-stdlib/url cx-stdlib/xsp' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-net sha=d20611d0fdc7723630ab1f255df0aed0d3d34c6d module='cx-platform/net cx-platform/http' v-fork=4660968c34e3609368f309ebd92e1d68c86fef66]
+  [dep repo=cx-platform-mail sha=73424b295b883c7662df7816a795b585d3cb41fb module='cx-platform/imap cx-platform/smtp' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-identity sha=3e7ae2dc8308ccd3bbb99a61226d21cfd4548f94 module='cx-platform/session cx-platform/authz-store cx-platform/did-web cx-platform/vc-revocation' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-store sha=c6e2e34263712faa49253ff1dcaad91f1ec6bbe2 module='cx-platform/store cx-platform/journal cx-platform/live cx-platform/audit' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-db sha=07873f3347e1b1528afb674c94f5d938616fb861 module='db sql redis' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-fabric sha=c52d00d54a4abbdf204f46eb877ba790962d4be3 module='cx-platform/fabric' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-platform-xsp sha=7a82049eb8789be0a40c0951fda341e26450be27 module='cx-platform/xsp-auth' v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+]

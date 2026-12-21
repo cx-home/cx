@@ -46,6 +46,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `1170-e` | [rulings_2026_09_08_playground_output_pin_1170.md](rulings_2026_09_08_playground_output_pin_1170.md) | 1170-d / 1170-e / 1170-f — the mermaid gate joins the matrix (RULED, Fable 2026-09-09 05:07 ET) |
 | `1170-f` | [rulings_2026_09_08_playground_output_pin_1170.md](rulings_2026_09_08_playground_output_pin_1170.md) | 1170-d / 1170-e / 1170-f — the mermaid gate joins the matrix (RULED, Fable 2026-09-09 05:07 ET) |
 | `1170-g` | [rulings_2026_09_09_playground_expect_check_1170g.md](rulings_2026_09_09_playground_expect_check_1170g.md) | RULED: 1170-g — §C4 is EXACT: an optional `[expect [#…#]]` per example pins a substring of its output; the note↔output check reads that field, never the prose |
+| `1170-h` | [rulings_2026_11_17_seq4_pin_resync_172.md](rulings_2026_11_17_seq4_pin_resync_172.md) | RULED: 1170-h — pin-seq-let-bound-spine-fanout re-syncs to example 172's corrected bytes |
 | `1172-q1` | [rulings_2026_09_04_head_bind_whole_element_1172.md](rulings_2026_09_04_head_bind_whole_element_1172.md) | Question 1172-Q1 — what does `[NAME$x]` mean? |
 | `1173-b` | [rulings_2026_09_17_owner_decisions_0345z.md](rulings_2026_09_17_owner_decisions_0345z.md) | Owner decisions 2026-09-17 ~03:45Z — three of the integrator's declines reversed: libcx-sync gets an inline pump (1387-b), sets get a module (1173-b), closure's bound gets a default (1174-b); #1389's close confirmed |
 | `1173-c` | [rulings_2026_09_18_owner_decisions_2345z.md](rulings_2026_09_18_owner_decisions_2345z.md) | Owner decisions 2026-09-18 ~23:45Z — the set module's code band (1173-c); the deployment binding's spelling enters connector.md §4.6 (1466-a); the adapter contract gains a `binding-of` hook (1483-a) |
@@ -399,6 +400,8 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `attru-1` | [rulings_2026_10_01_owner_decisions_l153_l156.md](rulings_2026_10_01_owner_decisions_l153_l156.md) | ATTRU-1 — a bare URL in an attribute value is the data ring's string; a CXPath needs `$` (L154 = (a); #1578) |
 | `axiom-1` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | Owner decisions 2026-10-14 (morning to evening): WATCH-1, STORE-133, SCALE-1910, REFPIN-1, SPEND-1, UNION-1, AXIOM-1, the evaluator's path to native (EVAL-1 … EVAL-4), BAR-139, BAR-15, GOLEDG-1 |
 | `axiom-1` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | AXIOM-1 — the documentation opens the why page with the owner's axiom statement, verbatim |
+| `axiom-2` | [rulings_2026_12_20_axiom_2_axiom_wording.md](rulings_2026_12_20_axiom_2_axiom_wording.md) | Operator decision 2026-12-20: the axiom's new wording (AXIOM-2) |
+| `axiom-2` | [rulings_2026_12_20_axiom_2_axiom_wording.md](rulings_2026_12_20_axiom_2_axiom_wording.md) | AXIOM-2 — the documentation carries the axiom in the operator's wording of 2026-12-20, verbatim |
 | `bap-1` | [rulings_2026_10_18_cxmach_rpg_bsr_bap_gatepg_bslot.md](rulings_2026_10_18_cxmach_rpg_bsr_bap_gatepg_bslot.md) | BAP-1 — (a): scripts/test_binding_api_parity.sh is ported to cx, its argument and skip paths proven by a run, the four-binding drive by its rendered text |
 | `bar-139` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | Owner decisions 2026-10-14 (morning to evening): WATCH-1, STORE-133, SCALE-1910, REFPIN-1, SPEND-1, UNION-1, AXIOM-1, the evaluator's path to native (EVAL-1 … EVAL-4), BAR-139, BAR-15, GOLEDG-1 |
 | `bar-139` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | BAR-139 — (relayed as BAR139 = (c)) cx-core-code#139 closes on the measured read cost with its floor restated; the first library call's 1 MB is #140 |
@@ -416,6 +419,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `bc-4` | [rulings_2026_08_22_bug_campaign.md](rulings_2026_08_22_bug_campaign.md) | BC-4 (4a) — the v0.16.0 cut WAITS on this campaign |
 | `bex-1` | [rulings_2026_09_27_owner_decisions_l41_l44.md](rulings_2026_09_27_owner_decisions_l41_l44.md) | Owner decisions 2026-09-27 — Letters 41–45: the call spread (SPREAD-1), the orders-db partial (ODB-1), R-1492 as graded (BEX-1), the bus audit subject (BUS-1), no new agents (PACE-2) |
 | `bex-1` | [rulings_2026_09_27_owner_decisions_l41_l44.md](rulings_2026_09_27_owner_decisions_l41_l44.md) | BEX-1 — R-1492 merges as graded; the socket-driven flow follows cx-platform-flow#12 (Letter 43 = (a)) |
+| `bgfl-1` | [rulings_2026_12_08_jrnapp_1_journal_append_all.md](rulings_2026_12_08_jrnapp_1_journal_append_all.md) | BGFL-1 — store.md §10.1, a background job's flush |
 | `bind-1` | [rulings_2026_09_30_owner_decision_l122.md](rulings_2026_09_30_owner_decision_l122.md) | BIND-1 — the binding form is not changed; #1719 closes on this evaluation as its record (L122 = (c)) |
 | `bounds-1` | [rulings_2026_10_13_owner_decisions_flags_repin_multicore.md](rulings_2026_10_13_owner_decisions_flags_repin_multicore.md) | BOUNDS-1 — bounds checks stay on in the product (Letter 4 = (a)) |
 | `bp-1` | [rulings_2026_08_20_binding_axes.md](rulings_2026_08_20_binding_axes.md) | BP-1 — binding paths carry the value-meaningful compact steps only |
@@ -433,6 +437,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `budget-1` | [rulings_2026_09_27_owner_decisions_l52_l54.md](rulings_2026_09_27_owner_decisions_l52_l54.md) | BUDGET-1 — the vendor budget is per process under one host per tenant; §4.3 says so (L54 = (a)) |
 | `bus-1` | [rulings_2026_09_27_owner_decisions_l41_l44.md](rulings_2026_09_27_owner_decisions_l41_l44.md) | Owner decisions 2026-09-27 — Letters 41–45: the call spread (SPREAD-1), the orders-db partial (ODB-1), R-1492 as graded (BEX-1), the bus audit subject (BUS-1), no new agents (PACE-2) |
 | `bus-1` | [rulings_2026_09_27_owner_decisions_l41_l44.md](rulings_2026_09_27_owner_decisions_l41_l44.md) | BUS-1 — the bus audit record's subject (Letter 44 = (a)) |
+| `bytes-75` | [rulings_2026_12_08_bytes_75.md](rulings_2026_12_08_bytes_75.md) | BYTES-75: what is decided |
 | `ca-1` | [rulings_2026_09_03_canonical_act_form_1260.md](rulings_2026_09_03_canonical_act_form_1260.md) | CA-1 — the canonical act form — RECOMMENDED: (a) |
 | `ca-1` | [rulings_2026_09_03_workflow_789.md](rulings_2026_09_03_workflow_789.md) | 1260 CA-1..CA-4 were ruled. Branch |
 | `ca-2` | [rulings_2026_09_03_canonical_act_form_1260.md](rulings_2026_09_03_canonical_act_form_1260.md) | CA-2 — how a flow step carries its act — RECOMMENDED: (a) |
@@ -444,7 +449,9 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `capadr-1` | [rulings_2026_09_27_owner_decisions_l58.md](rulings_2026_09_27_owner_decisions_l58.md) | Owner decisions 2026-09-27 (evening) — Letter 58: a feature's gate is the feature's (GATE-1), the boot report names each seeded basis (CAPADR-1) |
 | `capadr-1` | [rulings_2026_09_27_owner_decisions_l58.md](rulings_2026_09_27_owner_decisions_l58.md) | CAPADR-1 — the boot report prints each seeded basis (L58.3 = (a)) |
 | `capex-1` | [rulings_2026_09_28_integrator_decisions_l64_l70.md](rulings_2026_09_28_integrator_decisions_l64_l70.md) | CAPEX-1 — `[capture]` is exempt from the connector's credential scan (L70 = (a)) |
+| `card-2114` | [rulings_2026_12_04_card_2114_close_writes_card_row.md](rulings_2026_12_04_card_2114_close_writes_card_row.md) | RULED: CARD-2114 — a close on a measured bar writes its row to the report card |
 | `cbkey-1` | [rulings_2026_09_28_owner_decisions_l80_l84.md](rulings_2026_09_28_owner_decisions_l80_l84.md) | CBKEY-1 — a computed `name=` keys resilience state by its evaluated value (L82 = (a)) |
+| `cdm-91` | [rulings_2026_11_21_cdm_91_retire_match.md](rulings_2026_11_21_cdm_91_retire_match.md) | CDM-91 — a report-card match whose bar a ruling ruled out is retired, named with that ruling, and enters no count |
 | `cfg-1` | [rulings_2026_09_13_claude_context_audit.md](rulings_2026_09_13_claude_context_audit.md) | RULED: CFG-1 — the agent-context layers get ONE stated precedence, the load-bearing agent rules become tracked repo content, and the stale config is removed |
 | `cg-1` | [rulings_2026_09_05_constraint_grammar_1308.md](rulings_2026_09_05_constraint_grammar_1308.md) | Rulings 2026-09-05 — #1308 the feature grammar as a CONSTRAINT grammar (CG-1..CG-7) |
 | `cg-1` | [rulings_2026_09_05_constraint_grammar_1308.md](rulings_2026_09_05_constraint_grammar_1308.md) | CG-1 — `kind=cardinality` (#1301) — RULED (a) |
@@ -598,6 +605,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `dbnul-1` | [rulings_2026_09_28_owner_decisions_l89_l90.md](rulings_2026_09_28_owner_decisions_l89_l90.md) | DBLANE-1 — DBNUL-1 merges on sqlite's proof; a real-server lane grades every db case on postgres and mysql (L89 = (a)) |
 | `dbspec-1` | [rulings_2026_09_30_integrator_decisions_l119.md](rulings_2026_09_30_integrator_decisions_l119.md) | DBSPEC-1 — the stale sentences of db_access.md §2, §7.2, §9 and §12 are trued, each with the case ids that hold it (L119 = (a), delegated) |
 | `dbsrv-1` | [rulings_2026_09_29_integrator_decisions_l110.md](rulings_2026_09_29_integrator_decisions_l110.md) | DBSRV-1 — the container runtime comes from devbox; the step runs the vendors' images (L110 = (b′)) |
+| `decide-1` | [rulings_2026_12_08_decide_1_4_sql_exec_many_named_rows.md](rulings_2026_12_08_decide_1_4_sql_exec_many_named_rows.md) | DECIDE-1 (4) — what is decided |
 | `deleg-3` | [rulings_2026_09_30_integrator_decisions_l126_l140.md](rulings_2026_09_30_integrator_decisions_l126_l140.md) | Integrator decisions 2026-09-30 — Letters 126 to 140, taken under DELEG-3: the eleven design issues and the three bugs that needed a decision, and the sftp module's SSH transport, each at the long-term-best option |
 | `deleg-3` | [rulings_2026_09_30_integrator_decisions_l141_l142.md](rulings_2026_09_30_integrator_decisions_l141_l142.md) | Integrator decisions 2026-09-30 — Letters 141 and 142, taken under DELEG-3: the two readers of a bare head that BARE-1's round found unfixed |
 | `deleg-3` | [rulings_2026_09_30_integrator_decisions_l143_l144.md](rulings_2026_09_30_integrator_decisions_l143_l144.md) | Integrator decisions 2026-09-30 — Letters 143 and 144, taken under DELEG-3 on the owner's "we want to speed up where possible": the merge flow admits a branch behind a head that moved only the ledger or other repositories' pins, and READY branches land from a queue the loop consumes |
@@ -717,9 +725,10 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `fmt-2` | [rulings_2026_09_17_integrator_decisions.md](rulings_2026_09_17_integrator_decisions.md) | Integrator decisions, 2026-09-17 — the Ring 0 rulings owed (1363-b, 1387-a, FMT-2, GRADER-1, 1150-a, 1250-b) |
 | `fmt-2` | [rulings_2026_10_01_owner_decisions_l153_l156.md](rulings_2026_10_01_owner_decisions_l153_l156.md) | FMT-3 — FMT-2 gains the two break sites it lacks; a formatter places every comment it reads (L156 = (a); #1436) |
 | `fmt-3` | [rulings_2026_10_01_owner_decisions_l153_l156.md](rulings_2026_10_01_owner_decisions_l153_l156.md) | FMT-3 — FMT-2 gains the two break sites it lacks; a formatter places every comment it reads (L156 = (a); #1436) |
+| `frame-1` | [rulings_2026_12_07_frame_1_served_frame_bound.md](rulings_2026_12_07_frame_1_served_frame_bound.md) | FRAME-1 (a) — `[fabric-session]` carries `max-frame-bytes=N`; the client reads and sends within it |
 | `frst-1` | [rulings_2026_10_04_owner_direction_newer_bugs_and_overspend.md](rulings_2026_10_04_owner_direction_newer_bugs_and_overspend.md) | FRST-1 — `first`, `last`, `head`, `tail` and `nth` read a single data element by content arity, the reading 1262-a gave `count`, `exists` and `empty`; code.md §6.3 names them beside it (Letter 181 = (b), the owner, 2026-10-04 ~04:3xZ: "1b") |
-| `fw-1` | [rulings_2026_09_24_flow_waves_v018_fw1.md](rulings_2026_09_24_flow_waves_v018_fw1.md) | RULED: FW-1, FW-2 — every named landing of `flow.md` lands in v0.18, end-user automation authoring (#1498) with it, and the v0.18.0 tag waits for them while the repo split lands (owner, 2026-09-24, in session on dev2) |
-| `fw-2` | [rulings_2026_09_24_flow_waves_v018_fw1.md](rulings_2026_09_24_flow_waves_v018_fw1.md) | RULED: FW-1, FW-2 — every named landing of `flow.md` lands in v0.18, end-user automation authoring (#1498) with it, and the v0.18.0 tag waits for them while the repo split lands (owner, 2026-09-24, in session on dev2) |
+| `fw-1` | [rulings_2026_09_24_flow_waves_v018_fw1.md](rulings_2026_09_24_flow_waves_v018_fw1.md) | RULED: FW-1, FW-2 — every named landing of `flow.md` lands in v0.18, end-user automation authoring (#1498) with it, and the v0.18.0 tag waits for them while the repo split lands (owner, 2026-09-24, in session on box-2) |
+| `fw-2` | [rulings_2026_09_24_flow_waves_v018_fw1.md](rulings_2026_09_24_flow_waves_v018_fw1.md) | RULED: FW-1, FW-2 — every named landing of `flow.md` lands in v0.18, end-user automation authoring (#1498) with it, and the v0.18.0 tag waits for them while the repo split lands (owner, 2026-09-24, in session on box-2) |
 | `ga-1` | [rulings_2026_08_20_guest_attach.md](rulings_2026_08_20_guest_attach.md) | Ruling GA-1 (2026-08-20) — attach-guest: the anonymous-floor transport (#857, owner "857a") |
 | `gaps-1` | [rulings_2026_10_05_owner_direction_gaps_wave_2.md](rulings_2026_10_05_owner_direction_gaps_wave_2.md) | GAPS-2 — wave 2 of the gap letters, GAPS-1's shape, the defects first |
 | `gaps-1` | [rulings_2026_10_05_owner_direction_python_comparison_gaps.md](rulings_2026_10_05_owner_direction_python_comparison_gaps.md) | GAPS-1 — the gap letters are the release's first work; a letter's case file is its fixture and goes green whole; the spec sentence each gap needs moves under this page |
@@ -727,6 +736,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `gate-1` | [rulings_2026_09_27_owner_decisions_l58.md](rulings_2026_09_27_owner_decisions_l58.md) | Owner decisions 2026-09-27 (evening) — Letter 58: a feature's gate is the feature's (GATE-1), the boot report names each seeded basis (CAPADR-1) |
 | `gate-1` | [rulings_2026_09_27_owner_decisions_l58.md](rulings_2026_09_27_owner_decisions_l58.md) | GATE-1 — the `[requires cap:…]` gate stays on `apply`, one per feature (L58.2 = (a)) |
 | `gatepg-1` | [rulings_2026_10_18_cxmach_rpg_bsr_bap_gatepg_bslot.md](rulings_2026_10_18_cxmach_rpg_bsr_bap_gatepg_bslot.md) | GATEPG-1 — (a): the stream landing gate runs the playground and site steps whenever a union touches the wasm32 backend, the playground or docs-src, and the backend equality check whenever it touches a backend |
+| `gather-2037` | [rulings_2026_12_01_gather_2037.md](rulings_2026_12_01_gather_2037.md) | GATHER-2037 (b) — the gather's quarter is counted from the last writer back; the whole gather lasts at most one flush's time, at most the store's `gather-max-ms` (8 ms by default) |
 | `ge-0` | [rulings_2026_09_05_grammar_expression_env.md](rulings_2026_09_05_grammar_expression_env.md) | Rulings 2026-09-05 — the grammar-expression environment (GE-0..GE-3) |
 | `ge-0` | [rulings_2026_09_05_grammar_expression_env.md](rulings_2026_09_05_grammar_expression_env.md) | GE-0 — the caller-dependence is a DEFECT — RULED (a) |
 | `ge-1` | [rulings_2026_09_05_grammar_expression_env.md](rulings_2026_09_05_grammar_expression_env.md) | GE-1 — which modules a grammar expression may read — RULED (a) |
@@ -761,6 +771,8 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `httpto-1` | [rulings_2026_09_29_integrator_decisions_l111_l118.md](rulings_2026_09_29_integrator_decisions_l111_l118.md) | HTTPTO-1 — a non-duration `timeout=` is refused by name, and `duration_to_ns` is bounded for every caller (L111 = (a), delegated; #1702) |
 | `hyg-1` | [rulings_2026_08_20_hygiene_695.md](rulings_2026_08_20_hygiene_695.md) | Ruling HYG-1 (2026-08-20) — #695 stale-inventory reconciliation (pre-cut hygiene sweep) |
 | `idcol-1` | [rulings_2026_10_04_owner_decisions_l187_l193.md](rulings_2026_10_04_owner_decisions_l187_l193.md) | IDCOL-1 — code.md §3.5's collision sentence is narrowed to what can collide: a def is reached only as `$name`, a directive as `[?name`, a clause head bare (Letter 189 = (a); cx-core-data#23) |
+| `idiom-1` | [rulings_2026_10_23_idiom_1_idiom_batch.md](rulings_2026_10_23_idiom_1_idiom_batch.md) | Ruling 2026-10-23: the idiom batch's seven spec questions (IDIOM-1) |
+| `idiom-1` | [rulings_2026_10_23_idiom_1_idiom_batch.md](rulings_2026_10_23_idiom_1_idiom_batch.md) | IDIOM-1 — the seven decisions |
 | `idsh-1` | [rulings_2026_10_04_integrator_decisions_l182_l185.md](rulings_2026_10_04_integrator_decisions_l182_l185.md) | IDSH-1 — the ledger indexer refuses an id-shaped token it cannot parse, and the historical owner-letter shape becomes a parsed shape (Letter 185 = (a); #1767) |
 | `incl-1` | [rulings_2026_09_30_integrator_decisions_l126_l140.md](rulings_2026_09_30_integrator_decisions_l126_l140.md) | INCL-1 — program-time includes are judged by the granted roots (L138 = (a); #1556) |
 | `int-1` | [rulings_2026_09_12_integrator_decisions.md](rulings_2026_09_12_integrator_decisions.md) | INT-1 — why |
@@ -775,6 +787,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `int-19` | [rulings_2026_09_15_websocket_stream_placement_int19.md](rulings_2026_09_15_websocket_stream_placement_int19.md) | Integrator decision 2026-09-15 — where the WebSocket frame codec, the upgrade and `kind=stream` live (RULED: INT-19) |
 | `int-20` | [rulings_2026_09_15_owner_decisions_1830z.md](rulings_2026_09_15_owner_decisions_1830z.md) | Owner decisions 2026-09-15 ~18:30Z — "1a 2a 3a 4a" (RULED: INT-20, 1503-b, 1502-b, 1457-a) |
 | `int-3` | [rulings_2026_09_14_owner_letters_1451b_m2_patterns.md](rulings_2026_09_14_owner_letters_1451b_m2_patterns.md) | Owner letters 2026-09-14 ~19:20Z — "1c 2a 3a" (RULED: 1451-b, INT-3 addendum 2, COMP-1 addendum) |
+| `ioemf-1` | [rulings_2026_11_22_ioemf_1_io_errno.md](rulings_2026_11_22_ioemf_1_io_errno.md) | IOEMF-1 — EMFILE / ENFILE answer CXER3413 E_IO_TOO_MANY_OPEN; every other unnamed errno answers CXER3414 E_IO_OS; nothing defaults to E_IO_NOT_FOUND |
 | `ir-1934` | [rulings_2026_10_14_owner_decision_ir1934_native_ir_shape.md](rulings_2026_10_14_owner_decision_ir1934_native_ir_shape.md) | Owner decision 2026-10-14 evening: the native IR's shape (IR-1934) |
 | `ir-1934` | [rulings_2026_10_14_owner_decision_ir1934_native_ir_shape.md](rulings_2026_10_14_owner_decision_ir1934_native_ir_shape.md) | IR-1934 — (relayed as IR1934 = (a)(a)(a)) the resolution IR evolves the compiled-def tree in place; generated code calls a flat C-ABI table; the walker's 24-byte value everywhere, unboxed only where shape facts prove a number |
 | `isw-1` | [rulings_2026_08_21_issue_sweep_893.md](rulings_2026_08_21_issue_sweep_893.md) | ISW-1 — the sweep's scope and its per-issue dispositions |
@@ -784,6 +797,9 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `isw-1` | [rulings_2026_08_21_issue_sweep_893.md](rulings_2026_08_21_issue_sweep_893.md) | ISW-1.4 — #899: the `/Name` → `//Name` source rewrite RETIRES |
 | `isw-1` | [rulings_2026_08_21_issue_sweep_893.md](rulings_2026_08_21_issue_sweep_893.md) | ISW-1.5 — #894: the missing comma in an array literal |
 | `jinja-1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) | JINJA-1 — one pip download of Jinja2 into a venv on the PYBASE-1 interpreter for the template comparison |
+| `jrnapp-1` | [rulings_2026_12_08_jrnapp_1_journal_append_all.md](rulings_2026_12_08_jrnapp_1_journal_append_all.md) | JRNAPP-1 — `$journal:append-all` and the payload in the run record |
+| `jrnrun-1` | [rulings_2026_12_08_jrnrun_1_lane_default_151.md](rulings_2026_12_08_jrnrun_1_lane_default_151.md) | Dispatcher decision 2026-12-08 14:31 ET: the journal's run lane is the product default (JRNRUN-1) |
+| `jrnrun-1` | [rulings_2026_12_08_jrnrun_1_lane_default_151.md](rulings_2026_12_08_jrnrun_1_lane_default_151.md) | JRNRUN-1 — what is ruled |
 | `keyv-1` | [rulings_2026_09_30_integrator_decisions_l126_l140.md](rulings_2026_09_30_integrator_decisions_l126_l140.md) | KEYV-1 — the declarable key vocabulary stays bound to its ruled trigger; #1199 is the one item put to the owner at the cut (L132 = (b)) |
 | `kit-1` | [rulings_2026_09_26_owner_decisions_designs_l26_l29.md](rulings_2026_09_26_owner_decisions_designs_l26_l29.md) | Owner decisions 2026-09-26 — the four designs of Letters 26–29: the connector kit (KIT-1…KIT-6), cross-company (XCO-1…XCO-5), the minimal keystore (SEC-1), the host's four choices (HOST-1…HOST-4) |
 | `kit-1` | [rulings_2026_09_26_owner_decisions_designs_l26_l29.md](rulings_2026_09_26_owner_decisions_designs_l26_l29.md) | KIT-1 — a reference connector declares one verb per kit mechanism it proves |
@@ -794,6 +810,12 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `kit-5` | [rulings_2026_09_26_owner_decisions_designs_l26_l29.md](rulings_2026_09_26_owner_decisions_designs_l26_l29.md) | KIT-5 — the binding's values are live |
 | `kit-6` | [rulings_2026_09_26_owner_decisions_designs_l26_l29.md](rulings_2026_09_26_owner_decisions_designs_l26_l29.md) | Owner decisions 2026-09-26 — the four designs of Letters 26–29: the connector kit (KIT-1…KIT-6), cross-company (XCO-1…XCO-5), the minimal keystore (SEC-1), the host's four choices (HOST-1…HOST-4) |
 | `kit-6` | [rulings_2026_09_26_owner_decisions_designs_l26_l29.md](rulings_2026_09_26_owner_decisions_designs_l26_l29.md) | KIT-6 — the design pages tell the truth |
+| `kname-1` | [rulings_2026_11_12_kname_kernel_names.md](rulings_2026_11_12_kname_kernel_names.md) | Ruling 2026-11-12: the plan report names `:add`, `:sub`, `:filter`, `:map-build` and `:lookup` kernels (KNAME-1, KNAME-2, KNAME-3) |
+| `kname-1` | [rulings_2026_11_12_kname_kernel_names.md](rulings_2026_11_12_kname_kernel_names.md) | KNAME-1 — `:add` and `:sub` |
+| `kname-2` | [rulings_2026_11_12_kname_kernel_names.md](rulings_2026_11_12_kname_kernel_names.md) | Ruling 2026-11-12: the plan report names `:add`, `:sub`, `:filter`, `:map-build` and `:lookup` kernels (KNAME-1, KNAME-2, KNAME-3) |
+| `kname-2` | [rulings_2026_11_12_kname_kernel_names.md](rulings_2026_11_12_kname_kernel_names.md) | KNAME-2 — `:filter` |
+| `kname-3` | [rulings_2026_11_12_kname_kernel_names.md](rulings_2026_11_12_kname_kernel_names.md) | Ruling 2026-11-12: the plan report names `:add`, `:sub`, `:filter`, `:map-build` and `:lookup` kernels (KNAME-1, KNAME-2, KNAME-3) |
+| `kname-3` | [rulings_2026_11_12_kname_kernel_names.md](rulings_2026_11_12_kname_kernel_names.md) | KNAME-3 — `:map-build` and `:lookup` |
 | `kube-1` | [rulings_2026_10_14_owner_decisions_784_tier_801_visibility.md](rulings_2026_10_14_owner_decisions_784_tier_801_visibility.md) | KUBE-1 — (relayed as K8S-1 = (b)) a Kubernetes operator ships in v0.18 beside the self-joining cluster and the Helm chart |
 | `kwarr-1` | [rulings_2026_10_04_owner_decisions_l187_l193.md](rulings_2026_10_04_owner_decisions_l187_l193.md) | KWARR-1 — a keyword literal (`true`, `false`, `null`) followed by `,` is an array literal; L83 is amended so an array headed by a keyword has one canonical spelling (Letter 188 = (a); cx-core-data#25) |
 | `labels-1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) | LABELS-1 — cx-private#1836, #1837, #801 and #784 are v0.18 work as labeled and enter the streams' lists |
@@ -809,6 +831,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `load-1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) | Owner decisions 2026-10-13 evening – 2026-10-14 early: PGO-1, LOOPBIN-1, SCALE-1, RACE-1, LOAD-1, the bridges and the quiet mode, YAML/PyYAML/Jinja2 baselines, MYCDC-1 |
 | `load-1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) | QUIET-1 — two build-free rows slots per window (superseded the same hour by LOAD-1) |
 | `load-1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) | LOAD-1 — rows at any load, cx and Python interleaved, medians, load stated; builds at nice 10; the BOX claim is the only exclusion (supersedes QUIET-1) |
+| `log-151` | [rulings_2026_12_08_log_151.md](rulings_2026_12_08_log_151.md) | LOG-151 — what is approved |
 | `lswap-1` | [rulings_2026_09_29_integrator_decisions_l106_l108.md](rulings_2026_09_29_integrator_decisions_l106_l108.md) | LSWAP-1 — the loop swap happens in one gap, the old loop unloaded first (L106 = (a), delegated) |
 | `lt-1` | [rulings_2026_08_26_diagram_let_node_ids_1036.md](rulings_2026_08_26_diagram_let_node_ids_1036.md) | LT-1 — the defect |
 | `lt-2` | [rulings_2026_08_26_diagram_let_node_ids_1036.md](rulings_2026_08_26_diagram_let_node_ids_1036.md) | LT-2 — the fix is a threaded counter, because the alternatives do not cover siblings |
@@ -820,7 +843,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `madm-1` | [rulings_2026_09_30_integrator_decisions_l143_l144.md](rulings_2026_09_30_integrator_decisions_l143_l144.md) | MADM-1 — the merge flow admits a branch behind the head when the head's diff since the branch's merge-base is confined to ledger additions and to pin rows of repositories the branch did not move (L143 = (a)) |
 | `madm-2` | [rulings_2026_10_01_owner_decision_l160.md](rulings_2026_10_01_owner_decision_l160.md) | MADM-2 — a branch behind a head whose extra diff is only generated output is admitted (L160 = (a)) |
 | `mapc-1` | [rulings_2026_09_30_integrator_decisions_l145_l147.md](rulings_2026_09_30_integrator_decisions_l145_l147.md) | MAPC-1 — the map carrier becomes persistent: a hash-trie in cx-core-data, O(log N) put (L146 = (a); #1692 part 3) |
-| `mcore-1` | [rulings_2026_10_13_owner_decisions_flags_repin_multicore.md](rulings_2026_10_13_owner_decisions_flags_repin_multicore.md) | MCORE-1 — the multi-core epic (#1923): scaling ledgers to k=56 on dev2 with Python multiprocessing baselines, the stress corpus as a ledger, sanitizer and perturbation builds, a multi-core row in the loop's union; Go-level performance by v2.0 or earlier through #1836's items 2 and 4; v0.18 does not tune the tree walker further |
+| `mcore-1` | [rulings_2026_10_13_owner_decisions_flags_repin_multicore.md](rulings_2026_10_13_owner_decisions_flags_repin_multicore.md) | MCORE-1 — the multi-core epic (#1923): scaling ledgers to k=56 on box-2 with Python multiprocessing baselines, the stress corpus as a ledger, sanitizer and perturbation builds, a multi-core row in the loop's union; Go-level performance by v2.0 or earlier through #1836's items 2 and 4; v0.18 does not tune the tree walker further |
 | `mexa-1` | [rulings_2026_09_30_integrator_decisions_l126_l140.md](rulings_2026_09_30_integrator_decisions_l126_l140.md) | MEXA-1 — `sign`, `round`, `truncate`, `clamp` and `gcd` answer exactly on decimal and bigint (L128 = (a); #1070) |
 | `move-1` | [rulings_2026_10_14_owner_decisions_784_tier_801_visibility.md](rulings_2026_10_14_owner_decisions_784_tier_801_visibility.md) | MOVE-1 — (D3 (a)) replica moves are membership changes inside the slot group; ownership moves of one aggregate are PLACE-2's freeze → ingest → join → CAS flip |
 | `mque-1` | [rulings_2026_09_30_integrator_decisions_l143_l144.md](rulings_2026_09_30_integrator_decisions_l143_l144.md) | MQUE-1 — READY branches land from a queue the post-merge loop consumes in its own gap (L144 = (a)) |
@@ -910,6 +933,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `play-2` | [rulings_2026_09_29_owner_direction_docs_5of5.md](rulings_2026_09_29_owner_direction_docs_5of5.md) | PLAY-2 — the playground's own 5 of 5, inside the nine criteria above |
 | `play-3` | [rulings_2026_10_01_owner_decision_play3.md](rulings_2026_10_01_owner_decision_play3.md) | PLAY-3 — two readings: data and code; a former query example is re-filed by what it is |
 | `pnat-1` | [rulings_2026_10_04_integrator_decisions_l161_l176_l180.md](rulings_2026_10_04_integrator_decisions_l161_l176_l180.md) | PNAT-1 — one declared corpus tag names the platform natives a case reads, and the embed profile's grade skips such a case by that name (Letter 178 = (a)) |
+| `poll-1` | [rulings_2026_12_07_poll_1_served_poll_turn.md](rulings_2026_12_07_poll_1_served_poll_turn.md) | POLL-1 (a) — the served tier's poll is one negotiated verb turn: `[poll sub=N]` answers after a pump pass of that subscription that began after every earlier frame of the connection was applied |
 | `pool-1` | [rulings_2026_10_13_owner_decisions_flags_repin_multicore.md](rulings_2026_10_13_owner_decisions_flags_repin_multicore.md) | POOL-1 — workers run on a bounded pool of OS threads with executors multiplexed over it, not one OS thread per `[?worker]` (Letter 6 = (a); #1923) |
 | `pq-1` | [rulings_2026_08_26_playground_quality_992.md](rulings_2026_08_26_playground_quality_992.md) | PQ-1 — the ERD row comment carries a VALUE, and the `@` sigil is retired |
 | `pq-2` | [rulings_2026_08_26_playground_quality_992.md](rulings_2026_08_26_playground_quality_992.md) | PQ-2 — every ERD column token is forced to a valid ATTRIBUTE_WORD |
@@ -953,8 +977,8 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `race-1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) | RACE-1 — after a GREEN landing gate, a head move of other streams' files only is merge + push, no rebuild |
 | `refl-1` | [rulings_2026_09_30_integrator_decisions_l150.md](rulings_2026_09_30_integrator_decisions_l150.md) | REFL-1 — the gate-protocol partition of code.md §11.4 is spelled `reference-only`; the governance row follows; the allowance retires (L150 = (a)) |
 | `refpin-1` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | Owner decisions 2026-10-14 (morning to evening): WATCH-1, STORE-133, SCALE-1910, REFPIN-1, SPEND-1, UNION-1, AXIOM-1, the evaluator's path to native (EVAL-1 … EVAL-4), BAR-139, BAR-15, GOLEDG-1 |
-| `refpin-1` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | REFPIN-1 — (relayed as REFPIN = (b)) cx-platform-reference stays dev1's; the items that need its re-pin wait for dev1 |
-| `refs-784` | [rulings_2026_10_14_owner_decisions_784_tier_801_visibility.md](rulings_2026_10_14_owner_decisions_784_tier_801_visibility.md) | REFS-784 — the reference installs on dev2 are approved; versions recorded in the rows |
+| `refpin-1` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | REFPIN-1 — (relayed as REFPIN = (b)) cx-platform-reference stays box-1's; the items that need its re-pin wait for box-1 |
+| `refs-784` | [rulings_2026_10_14_owner_decisions_784_tier_801_visibility.md](rulings_2026_10_14_owner_decisions_784_tier_801_visibility.md) | REFS-784 — the reference installs on box-2 are approved; versions recorded in the rows |
 | `reprm-1` | [rulings_2026_09_30_integrator_decisions_l126_l140.md](rulings_2026_09_30_integrator_decisions_l126_l140.md) | REPRM-1 — W8's measurement runs in v0.18 and its finding is fixed in v0.18 (L129 = (b), amended by SHIP-1; #1119) |
 | `rflow-1` | [rulings_2026_09_28_owner_decisions_l94_l104.md](rulings_2026_09_28_owner_decisions_l94_l104.md) | RFLOW-1 — the whole CI/CD as five cx flow documents, the design's nine choices (L96…L104 = (a)) |
 | `rload-1` | [rulings_2026_09_30_integrator_decisions_l126_l140.md](rulings_2026_09_30_integrator_decisions_l126_l140.md) | RLOAD-1 — the R2.2 release step loads each staged library (L130 = (a); #1131) |
@@ -997,7 +1021,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `rpg-1` | [rulings_2026_10_18_cxmach_rpg_bsr_bap_gatepg_bslot.md](rulings_2026_10_18_cxmach_rpg_bsr_bap_gatepg_bslot.md) | RPG-1 — (a): the R2.2 profile gate is one cx program, scripts/r22_profile_gate.cx, and every caller runs it, the Linux container body included |
 | `rs-1` | [rulings_2026_09_21_repo_split_1589.md](rulings_2026_09_21_repo_split_1589.md) | RS-1…RS-12 — the multi-repo split of cx-private (owner, 2026-09-21; shape approved in session) |
 | `rs-12` | [rulings_2026_09_21_repo_split_1589.md](rulings_2026_09_21_repo_split_1589.md) | RS-1…RS-12 — the multi-repo split of cx-private (owner, 2026-09-21; shape approved in session) |
-| `rs-13` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) | RS-13…RS-25 — the repo split's follow-up decisions (owner, 2026-09-22/23, in session on dev2) |
+| `rs-13` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) | RS-13…RS-25 — the repo split's follow-up decisions (owner, 2026-09-22/23, in session on box-2) |
 | `rs-13` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) | RS-13 — `authz` splits along the store-auth design line (owner: D14a) |
 | `rs-14` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) | RS-14 — did/vc's impure remainder gets modules named for what leaves (owner: D15b) |
 | `rs-15` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) | RS-15 — the xsp `auth-*` defs become `cx-platform/xsp-auth` (owner: D16a) |
@@ -1010,9 +1034,9 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `rs-22` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) | RS-22 — `authz-store` and `vc-revocation` stay in `cx-platform-identity` (owner: D24a) |
 | `rs-23` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) | RS-23 — the decision half gets a pure `open` over an in-memory trust store (owner: D25b) |
 | `rs-24` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) | RS-24 — `vcx/platform` splits by product, one V module per V product (owner: D28a) |
-| `rs-25` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) | RS-13…RS-25 — the repo split's follow-up decisions (owner, 2026-09-22/23, in session on dev2) |
+| `rs-25` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) | RS-13…RS-25 — the repo split's follow-up decisions (owner, 2026-09-22/23, in session on box-2) |
 | `rs-25` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) | RS-25 — the mock adapter is declared by the kit's own CX, and the compile-time gate retires (owner: D30d) |
-| `rs-26` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | RS-26…RS-31 — five spec-sentence authorizations, the afternoon letters, documentation and CI/CD, the documentation voice and the evening letters (owner, 2026-09-23, in session on dev2) |
+| `rs-26` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | RS-26…RS-31 — five spec-sentence authorizations, the afternoon letters, documentation and CI/CD, the documentation voice and the evening letters (owner, 2026-09-23, in session on box-2) |
 | `rs-27` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | RS-27 — the afternoon letters of 2026-09-23 (owner: D49a, D50a, D51d, D52a, D53a) |
 | `rs-27` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | Not decided here (RS-27) |
 | `rs-28` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | RS-28 — one site, thin repositories, and cx created by the recipe (owner: D57a, D58a, D59a) |
@@ -1021,7 +1045,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `rs-29` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | Not decided here (RS-28, RS-29) |
 | `rs-30` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | RS-30 — the documentation voice (owner, 2026-09-23 ~16:4xZ) |
 | `rs-30` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | Not decided here (RS-30, RS-31) |
-| `rs-31` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | RS-26…RS-31 — five spec-sentence authorizations, the afternoon letters, documentation and CI/CD, the documentation voice and the evening letters (owner, 2026-09-23, in session on dev2) |
+| `rs-31` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | RS-26…RS-31 — five spec-sentence authorizations, the afternoon letters, documentation and CI/CD, the documentation voice and the evening letters (owner, 2026-09-23, in session on box-2) |
 | `rs-31` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | RS-31 — the evening letters of 2026-09-23 (owner: D54c, D55c, D56a, D62a, D63a, D64c, D65d, D66a, D67a, D68a, D69b, D70a1, D71a, D72a, D73a, D74c, D75a, D76c, D77d, D78a) |
 | `rs-31` | [rulings_2026_09_23_spec_sentence_letters.md](rulings_2026_09_23_spec_sentence_letters.md) | Not decided here (RS-30, RS-31) |
 | `rs-32` | [rulings_2026_09_24_front_door_letters.md](rulings_2026_09_24_front_door_letters.md) | RS-32 — the front-door letters of 2026-09-24 (owner: D79a, D80a, D81a, D82a, D83a, D84a) |
@@ -1033,6 +1057,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `rs-38` | [rulings_2026_09_26_fixture_backed_sentences_rs38.md](rulings_2026_09_26_fixture_backed_sentences_rs38.md) | RS-38 — a flow-ladder wave may state, inside its ruled section, the exact semantics its fixtures grade (owner: Letter 18 = (a), 2026-09-26) |
 | `rs-38` | [rulings_2026_09_28_integrator_decisions_l64_l70.md](rulings_2026_09_28_integrator_decisions_l64_l70.md) | 1690, #1498, #1434, PIVOT-2, SYNC-3, SYNC-6, KIT4-1, KIT4-2, RS-38, D83a, K10.** |
 | `rsize-1` | [rulings_2026_10_03_owner_decision_l175.md](rulings_2026_10_03_owner_decision_l175.md) | RSIZE-1 — the round is sized to the window, and the pause is the box's time (L175 = (b)) |
+| `rss-22` | [rulings_2026_12_08_rss_22.md](rulings_2026_12_08_rss_22.md) | RSS-22 — what is approved |
 | `rt-1` | [rulings_2026_09_27_owner_decisions_l52_l54.md](rulings_2026_09_27_owner_decisions_l52_l54.md) | Owner decisions 2026-09-27 (afternoon) — Letters 52, 53 and 54: XCO's two readings (ACK-1, RT-1), a list verb through the host walks every page (WALK-1), the vendor budget is per process (BUDGET-1) |
 | `rt-1` | [rulings_2026_09_27_owner_decisions_l52_l54.md](rulings_2026_09_27_owner_decisions_l52_l54.md) | RT-1 — the `[runtime …]` rows' sentence and the delegated-intent frame are written in the host rounds, fixture-backed (L52.2 = (a)) |
 | `rtmem-1` | [rulings_2026_09_30_integrator_decisions_l151.md](rulings_2026_09_30_integrator_decisions_l151.md) | RTMEM-1 — #1119 closes when RSS ÷ live ≤ 2.5× at parse peak holds on both reads, met in the V fork's collector; RP-6 stays trigger-bound (L151 = (a)) |
@@ -1043,12 +1068,13 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `run-5` | [rulings_2026_09_19_owner_decisions_0445z.md](rulings_2026_09_19_owner_decisions_0445z.md) | Owner decisions 2026-09-19 ~04:45Z — a failed run reports every red class (RUN-2); the daily full union runs on an idle runner (RUN-3); an escalated branch runs the computed selection pre-merge (RUN-4); the run log carries step timing and the timings file (RUN-5); the two agents and their order (AGENTS-1); the budget step stays open until it measures (1562-a) |
 | `run-5` | [rulings_2026_09_26_owner_decisions_l35_l39.md](rulings_2026_09_26_owner_decisions_l35_l39.md) | Owner decisions 2026-09-26 (evening) — Letters 35, 37, 38 and 39: the site token (SITE-1), the pace past the weekly meter (PACE-1), shared-slot steps beside a selected run (RUN-5), #1498 stays in v0.18 (SD-2) |
 | `run-5` | [rulings_2026_09_26_owner_decisions_l35_l39.md](rulings_2026_09_26_owner_decisions_l35_l39.md) | RUN-5 — a shared-slot step may run beside a SELECTED loop run under load 20 (Letter 38 = (a)) |
+| `runs-2033` | [rulings_2026_11_21_runs_2033_one_run.md](rulings_2026_11_21_runs_2033_one_run.md) | RUNS-2033 — a report-card row whose single run takes more than 10 hours is accepted with one run, shown as '1 run' |
 | `scale-1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) | Owner decisions 2026-10-13 evening – 2026-10-14 early: PGO-1, LOOPBIN-1, SCALE-1, RACE-1, LOAD-1, the bridges and the quiet mode, YAML/PyYAML/Jinja2 baselines, MYCDC-1 |
 | `scale-1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) | SCALE-1 — #1923's scaling-efficiency bar: CPU per unit at k <= 1.3x k=1 through the P-core count; above it, cx's CPU per unit <= Python's at the same k |
 | `scale-1910` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | Owner decisions 2026-10-14 (morning to evening): WATCH-1, STORE-133, SCALE-1910, REFPIN-1, SPEND-1, UNION-1, AXIOM-1, the evaluator's path to native (EVAL-1 … EVAL-4), BAR-139, BAR-15, GOLEDG-1 |
 | `scale-1910` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | SCALE-1910 — (relayed as SCALE1910 = (a)) #1910's k=8 bar stays 1.3x k=1 as written; plat cuts the k=8 hand-off |
 | `scale-784` | [rulings_2026_10_14_owner_decisions_784_tier_801_visibility.md](rulings_2026_10_14_owner_decisions_784_tier_801_visibility.md) | SCALE-784 — the sizes the cost models and the 10x ledger use: 1,000 tenants, 10 M aggregates, 1 B entries, 1 TB per store; 16 stores |
-| `sched-1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) | SCHED-1 — nothing that loads dev2 runs in a usage pause; landable work pushes before the fill |
+| `sched-1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) | SCHED-1 — nothing that loads box-2 runs in a usage pause; landable work pushes before the fill |
 | `sd-1` | [rulings_2026_09_15_views_group_vg3_schema_sd1.md](rulings_2026_09_15_views_group_vg3_schema_sd1.md) | Owner letters 2026-09-15 ~01:20Z — the fourth clause of `[views]`, and the schema-as-data feature kind (RULED: VG-3, SD-1) |
 | `sd-2` | [rulings_2026_09_26_owner_decisions_l35_l39.md](rulings_2026_09_26_owner_decisions_l35_l39.md) | Owner decisions 2026-09-26 (evening) — Letters 35, 37, 38 and 39: the site token (SITE-1), the pace past the weekly meter (PACE-1), shared-slot steps beside a selected run (RUN-5), #1498 stays in v0.18 (SD-2) |
 | `sd-2` | [rulings_2026_09_26_owner_decisions_l35_l39.md](rulings_2026_09_26_owner_decisions_l35_l39.md) | SD-2 — #1498 stays in v0.18 (Letter 39 = (b)) |
@@ -1095,6 +1121,9 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `soapt-1` | [rulings_2026_10_04_integrator_decisions_l161_l176_l180.md](rulings_2026_10_04_integrator_decisions_l161_l176_l180.md) | SOAPT-1 — connector-649 follows connector.md §3.12.9: the WSDL ingest's authoring TODOs for a two-operation WSDL are five, and the case is enforced (Letter 161 = (a)) |
 | `soapv-1` | [rulings_2026_09_30_integrator_decisions_l126_l140.md](rulings_2026_09_30_integrator_decisions_l126_l140.md) | SOAPV-1 — #1595 closes on the trued soap version spelling (L139 = (a)) |
 | `spawnf-1` | [rulings_2026_09_29_integrator_decisions_l111_l118.md](rulings_2026_09_29_integrator_decisions_l111_l118.md) | SPAWNF-1 — an exec-time ENOENT is the same refusal a pre-spawn one is, as a round of its own (L114 = (a), delegated; #1630) |
+| `spec-1` | [rulings_2026_12_07_spec_1_connector_features.md](rulings_2026_12_07_spec_1_connector_features.md) | SPEC-1 — the five features, as designed |
+| `spec-2` | [rulings_2026_12_08_spec_2_connector_refused_symbol.md](rulings_2026_12_08_spec_2_connector_refused_symbol.md) | SPEC-2 (a) — what changes |
+| `spec-3` | [rulings_2026_12_08_spec_3_sql_exec_many.md](rulings_2026_12_08_spec_3_sql_exec_many.md) | SPEC-3 — what is approved |
 | `spend-1` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | Owner decisions 2026-10-14 (morning to evening): WATCH-1, STORE-133, SCALE-1910, REFPIN-1, SPEND-1, UNION-1, AXIOM-1, the evaluator's path to native (EVAL-1 … EVAL-4), BAR-139, BAR-15, GOLEDG-1 |
 | `spend-1` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | SPEND-1 — no spend beyond the 5-hour windows: no bridging, a drain of low tens of dollars only to finish a landing within minutes of done |
 | `spf-1` | [rulings_2026_08_21_supervise_profile_and_python.md](rulings_2026_08_21_supervise_profile_and_python.md) | SPF-1 — a unique id is not a scheduler's to lend; a missing pack refuses at composition |
@@ -1113,6 +1142,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `sqlpar-1` | [rulings_2026_10_15_owner_decision_sqlpar1_sqlite_par_readers.md](rulings_2026_10_15_owner_decision_sqlpar1_sqlite_par_readers.md) | SQLPAR-1 — (a): the #1923 workload holds one read transaction per worker share in both runtimes; and a v0.18 issue so cx [par] readers of one SQLite file do not serialize by default, never by immutable opens |
 | `sse-1` | [rulings_2026_08_20_sse_downstream.md](rulings_2026_08_20_sse_downstream.md) | Ruling SSE-1 (2026-08-20) — the v1 web binding's SSE downstream: negotiated XSP-envelope carriage (owner "1b") |
 | `sshl-1` | [rulings_2026_09_30_integrator_decisions_l126_l140.md](rulings_2026_09_30_integrator_decisions_l126_l140.md) | SSHL-1 — the sftp module's SSH transport is libssh2 behind the V fork, mbedtls its crypto backend (L140 = (a); #1457) |
+| `stage-75` | [rulings_2026_12_08_stage_75.md](rulings_2026_12_08_stage_75.md) | STAGE-75: what is decided |
 | `store-133` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | Owner decisions 2026-10-14 (morning to evening): WATCH-1, STORE-133, SCALE-1910, REFPIN-1, SPEND-1, UNION-1, AXIOM-1, the evaluator's path to native (EVAL-1 … EVAL-4), BAR-139, BAR-15, GOLEDG-1 |
 | `store-133` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) | STORE-133 — (relayed as STORE133 = (b)) cx-core-code#133 stays open under PARITY-1 until equal-or-better; it closes when #1923's per-hop lock fix lands |
 | `stream-1` | [rulings_2026_10_05_owner_direction_stream.md](rulings_2026_10_05_owner_direction_stream.md) | STREAM-1 — the continuous stream |
@@ -1133,6 +1163,8 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `sync-9` | [rulings_2026_09_27_owner_decisions_l55.md](rulings_2026_09_27_owner_decisions_l55.md) | SYNC-9 — two waves (L55.9 = (a)) |
 | `synct-1` | [rulings_2026_09_28_integrator_decisions_l64_l70.md](rulings_2026_09_28_integrator_decisions_l64_l70.md) | SYNCT-1 — SYNC wave 2a's four choices get sentences in their sections (L67 = (a)) |
 | `ta-1` | [rulings_2026_08_21_surface_closeout.md](rulings_2026_08_21_surface_closeout.md) | TA-1 — the type annotation is GLUED, and the reader enforces it (#911) |
+| `table-1` | [rulings_2026_10_23_table_1_table_surface.md](rulings_2026_10_23_table_1_table_surface.md) | Ruling 2026-10-23: cx-stdlib/table lands its surface ahead of its rows (TABLE-1) |
+| `table-1` | [rulings_2026_10_23_table_1_table_surface.md](rulings_2026_10_23_table_1_table_surface.md) | TABLE-1 — the decision |
 | `tail-1` | [rulings_2026_10_04_owner_direction_newer_bugs_and_overspend.md](rulings_2026_10_04_owner_direction_newer_bugs_and_overspend.md) | TAIL-1 — #804, #1321 and #1008 join v0.18 as a sub-epic near the tail of the close-out; #1125 joins the release at prio:medium (the owner, 2026-10-04 ~04:4xZ) |
 | `td-1` | [rulings_2026_08_26_playground_tree_detail_1001.md](rulings_2026_08_26_playground_tree_detail_1001.md) | TD-1 — the defect, restated as measured |
 | `td-2` | [rulings_2026_08_26_playground_tree_detail_1001.md](rulings_2026_08_26_playground_tree_detail_1001.md) | TD-2 — the fix reads the contract THROUGH the function the tables already use |
@@ -1486,15 +1518,19 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `1453-id` | [rulings_2026_09_15_integrator_decisions_int15.md](rulings_2026_09_15_integrator_decisions_int15.md) |
 | `1478-a` | [rulings_2026_09_15_int13_downstream_requests.md](rulings_2026_09_15_int13_downstream_requests.md) |
 | `1494-a` | [rulings_2026_09_15_int13_downstream_requests.md](rulings_2026_09_15_int13_downstream_requests.md), [rulings_2026_09_17_integrator_decisions.md](rulings_2026_09_17_integrator_decisions.md) |
+| `163-add-sub` | [rulings_2026_11_12_kname_kernel_names.md](rulings_2026_11_12_kname_kernel_names.md) |
+| `163-op` | [rulings_2026_11_12_kname_kernel_names.md](rulings_2026_11_12_kname_kernel_names.md) |
 | `170-cfg` | [rulings_2026_09_09_diagram_node_id_ordinals_1349.md](rulings_2026_09_09_diagram_node_id_ordinals_1349.md) |
 | `171-seq-mid` | [rulings_2026_09_08_let_cascade_lint_1170.md](rulings_2026_09_08_let_cascade_lint_1170.md), [rulings_2026_09_08_seq4_pin_page_sync_1170.md](rulings_2026_09_08_seq4_pin_page_sync_1170.md) |
-| `172-seq` | [rulings_2026_08_26_wasm_eval_sweep.md](rulings_2026_08_26_wasm_eval_sweep.md), [rulings_2026_09_08_let_cascade_lint_1170.md](rulings_2026_09_08_let_cascade_lint_1170.md), [rulings_2026_09_08_seq4_pin_page_sync_1170.md](rulings_2026_09_08_seq4_pin_page_sync_1170.md) |
+| `172-seq` | [rulings_2026_08_26_wasm_eval_sweep.md](rulings_2026_08_26_wasm_eval_sweep.md), [rulings_2026_09_08_let_cascade_lint_1170.md](rulings_2026_09_08_let_cascade_lint_1170.md), [rulings_2026_09_08_seq4_pin_page_sync_1170.md](rulings_2026_09_08_seq4_pin_page_sync_1170.md), [rulings_2026_11_17_seq4_pin_resync_172.md](rulings_2026_11_17_seq4_pin_resync_172.md) |
 | `182-cpu-min` | [rulings_2026_08_24_0170_campaign.md](rulings_2026_08_24_0170_campaign.md) |
 | `1869-csv` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) |
 | `191-map` | [rulings_2026_09_10_doc_top_postfix_ascription_1361.md](rulings_2026_09_10_doc_top_postfix_ascription_1361.md) |
 | `192-cbc` | [rulings_2026_09_11_saml_xml_encryption_1400_1401.md](rulings_2026_09_11_saml_xml_encryption_1400_1401.md) |
 | `192-map` | [rulings_2026_09_09_diagram_node_id_ordinals_1349.md](rulings_2026_09_09_diagram_node_id_ordinals_1349.md) |
 | `1926-s1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) |
+| `1989-g3` | [rulings_2026_10_23_pgp158_openpgp_fixtures.md](rulings_2026_10_23_pgp158_openpgp_fixtures.md) |
+| `1989-q4a` | [rulings_2026_10_23_pgp158_openpgp_fixtures.md](rulings_2026_10_23_pgp158_openpgp_fixtures.md) |
 | `2026-mm` | [rulings_2026_09_09_xap_correction_taxonomy_1310.md](rulings_2026_09_09_xap_correction_taxonomy_1310.md) |
 | `2026-vs` | [rulings_2026_09_09_flow_activation_seq_1316c1.md](rulings_2026_09_09_flow_activation_seq_1316c1.md) |
 | `256-cbc` | [rulings_2026_09_11_saml_xml_encryption_1400_1401.md](rulings_2026_09_11_saml_xml_encryption_1400_1401.md) |
@@ -1565,7 +1601,10 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `af-9` | [partition_I5_audit.md](partition_I5_audit.md), [partition_corpus_audit.md](partition_corpus_audit.md) |
 | `af-9a` | [partition_I5_audit.md](partition_I5_audit.md) |
 | `af-9b` | [partition_I5_audit.md](partition_I5_audit.md) |
+| `apples-75` | [rulings_2026_12_08_audit_flush.md](rulings_2026_12_08_audit_flush.md), [rulings_2026_12_08_bytes_75.md](rulings_2026_12_08_bytes_75.md), [rulings_2026_12_08_stage_75.md](rulings_2026_12_08_stage_75.md) |
 | `arch-0916` | [rulings_2026_09_16_integrator_decisions.md](rulings_2026_09_16_integrator_decisions.md), [rulings_2026_09_18_owner_decisions_1640z.md](rulings_2026_09_18_owner_decisions_1640z.md) |
+| `ask-2` | [partition_remediation_register.md](partition_remediation_register.md) |
+| `bar-302` | [rulings_2026_11_22_ioemf_1_io_errno.md](rulings_2026_11_22_ioemf_1_io_errno.md) |
 | `bf-1` | [partition_I2_extraction.md](partition_I2_extraction.md), [partition_I5_stream22_cleanroom.md](partition_I5_stream22_cleanroom.md) |
 | `bsd-1` | [rulings_2026_10_16_ecsig_1.md](rulings_2026_10_16_ecsig_1.md) |
 | `choice-1` | [rulings_2026_08_21_array_separator.md](rulings_2026_08_21_array_separator.md), [rulings_2026_09_09_fmt_fingerprint_underscores_1347.md](rulings_2026_09_09_fmt_fingerprint_underscores_1347.md) |
@@ -1603,6 +1642,8 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `d90a` | [rulings_2026_09_25_llm_front_door_k11a.md](rulings_2026_09_25_llm_front_door_k11a.md) |
 | `d99z9` | [rulings_2026_10_04_integrator_decisions_l182_l185.md](rulings_2026_10_04_integrator_decisions_l182_l185.md) |
 | `dbvol-1` | [rulings_2026_10_01_owner_decision_l160.md](rulings_2026_10_01_owner_decision_l160.md), [rulings_2026_10_01_owner_decision_overage.md](rulings_2026_10_01_owner_decision_overage.md) |
+| `design-2114` | [rulings_2026_12_04_card_2114_close_writes_card_row.md](rulings_2026_12_04_card_2114_close_writes_card_row.md) |
+| `design-70` | [rulings_2026_12_07_spec_1_connector_features.md](rulings_2026_12_07_spec_1_connector_features.md) |
 | `dist-1` | [rulings_2026_09_01_adoption_campaign.md](rulings_2026_09_01_adoption_campaign.md) |
 | `dist-2` | [rulings_2026_09_01_adoption_campaign.md](rulings_2026_09_01_adoption_campaign.md), [rulings_2026_09_06_connector_is_a_feature_728.md](rulings_2026_09_06_connector_is_a_feature_728.md) |
 | `dl-39` | [rulings_2026_10_16_ecsig_1.md](rulings_2026_10_16_ecsig_1.md) |
@@ -1650,12 +1691,14 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `ds-7a` | [rulings_2026_08_20_designer_studio.md](rulings_2026_08_20_designer_studio.md) |
 | `ds-8a` | [rulings_2026_08_20_designer_studio.md](rulings_2026_08_20_designer_studio.md) |
 | `ds-9a` | [rulings_2026_08_20_designer_studio.md](rulings_2026_08_20_designer_studio.md) |
+| `ecma-376` | [rulings_2026_10_23_idiom_1_idiom_batch.md](rulings_2026_10_23_idiom_1_idiom_batch.md) |
 | `edl-1a` | [rulings_2026_08_21_diagram_vector_data.md](rulings_2026_08_21_diagram_vector_data.md), [rulings_2026_08_21_table_image.md](rulings_2026_08_21_table_image.md), [rulings_2026_08_22_gate_hygiene.md](rulings_2026_08_22_gate_hygiene.md) |
 | `flake-1` | [rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md](rulings_2026_10_14_owner_decisions_watch_spend_union_axiom_eval_native.md) |
 | `ga-1a` | [rulings_2026_08_20_guest_attach.md](rulings_2026_08_20_guest_attach.md) |
 | `ga-1b` | [rulings_2026_08_20_guest_attach.md](rulings_2026_08_20_guest_attach.md) |
 | `gql-1` | [rulings_2026_09_12_integrator_decisions.md](rulings_2026_09_12_integrator_decisions.md), [rulings_2026_09_14_connector_transports_1430c.md](rulings_2026_09_14_connector_transports_1430c.md) |
 | `half-1` | [rulings_2026_09_16_integrator_decisions.md](rulings_2026_09_16_integrator_decisions.md) |
+| `hold-1` | [rulings_2026_12_07_spec_1_connector_features.md](rulings_2026_12_07_spec_1_connector_features.md), [rulings_2026_12_08_spec_2_connector_refused_symbol.md](rulings_2026_12_08_spec_2_connector_refused_symbol.md) |
 | `hold-1917` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) |
 | `http-429` | [partition_remediation_register.md](partition_remediation_register.md) |
 | `idle-1` | [rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md](rulings_2026_10_14_owner_decisions_pgo_loopbin_scale_bridges.md) |
@@ -1690,6 +1733,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `lang-1` | [rulings_2026_10_18_cxmach_rpg_bsr_bap_gatepg_bslot.md](rulings_2026_10_18_cxmach_rpg_bsr_bap_gatepg_bslot.md) |
 | `letter-1` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) |
 | `letter-2` | [rulings_2026_09_22_repo_split_followups.md](rulings_2026_09_22_repo_split_followups.md) |
+| `module-1` | [rulings_2026_12_08_log_151.md](rulings_2026_12_08_log_151.md) |
 | `nt-3a` | [rulings_2026_08_26_diagram_nested_tables_1031.md](rulings_2026_08_26_diagram_nested_tables_1031.md) |
 | `nt-3b` | [rulings_2026_08_26_diagram_nested_tables_1031.md](rulings_2026_08_26_diagram_nested_tables_1031.md) |
 | `nt-3c` | [rulings_2026_08_26_diagram_nested_tables_1031.md](rulings_2026_08_26_diagram_nested_tables_1031.md) |
@@ -1724,6 +1768,7 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `readr-1` | [rulings_2026_10_01_owner_decision_l160.md](rulings_2026_10_01_owner_decision_l160.md), [rulings_2026_10_01_owner_decision_overage.md](rulings_2026_10_01_owner_decision_overage.md) |
 | `refr-1` | [rulings_2026_10_04_integrator_decisions_l161_l176_l180.md](rulings_2026_10_04_integrator_decisions_l161_l176_l180.md) |
 | `refute-1` | [rulings_2026_10_02_owner_decision_l172.md](rulings_2026_10_02_owner_decision_l172.md), [rulings_2026_10_03_owner_decision_l175.md](rulings_2026_10_03_owner_decision_l175.md), [rulings_2026_10_04_integrator_decisions_l161_l176_l180.md](rulings_2026_10_04_integrator_decisions_l161_l176_l180.md), [rulings_2026_10_04_integrator_decisions_l182_l185.md](rulings_2026_10_04_integrator_decisions_l182_l185.md), [rulings_2026_10_04_integrator_decisions_l186_l190.md](rulings_2026_10_04_integrator_decisions_l186_l190.md), [rulings_2026_10_05_owner_direction_python_comparison_gaps.md](rulings_2026_10_05_owner_direction_python_comparison_gaps.md), [rulings_2026_10_05_owner_direction_stream.md](rulings_2026_10_05_owner_direction_stream.md) |
+| `repr-91` | [rulings_2026_11_21_cdm_91_retire_match.md](rulings_2026_11_21_cdm_91_retire_match.md) |
 | `rfc-7540` | [rulings_2026_08_20_h2_surface.md](rulings_2026_08_20_h2_surface.md) |
 | `ring-1` | [batch_796_post_gate_defects.md](batch_796_post_gate_defects.md), [partition_I3_ring12_split.md](partition_I3_ring12_split.md) |
 | `ring-2` | [partition_I3_ring12_split.md](partition_I3_ring12_split.md) |
@@ -1812,4 +1857,4 @@ A commit subject ends `(RULED: <id>)`; this is how that id resolves.
 | `xsp-1` | [partition_campaign_PLAN.md](partition_campaign_PLAN.md) |
 | `xsp-3` | [partition_campaign_PLAN.md](partition_campaign_PLAN.md) |
 
-*400 ledger pages; 996 ids declared, 436 cited only.*
+*426 ledger pages; 1021 ids declared, 449 cited only.*

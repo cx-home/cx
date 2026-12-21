@@ -1,0 +1,1 @@
+Fixture issue 19: the bar is card row fxword (q1 time).

@@ -1,0 +1,10 @@
+[; scheduled-batch/job.decl.cx — THE JOB, DECLARED (flow.md §4.27, cx-platform-flow#19): job.flow.cx
+   by its Tier-1 address, and the three sub-flow steps that each run the pipeline, each naming its
+   source's pipeline declaration (pipeline.decl.cx) by ITS address. `cx job.cx check` answers
+   job-check over it; `cx job.cx status` reads the day's run through job-readout. The job's
+   composition is the flow's own vocabulary — needs= for the join — so the declaration adds no
+   composition word. ]
+[job name="daily-sales-report" flow=:todo
+  [run step="sales" pipeline=:todo]
+  [run step="catalog" pipeline=:todo]
+  [run step="rates" pipeline=:todo]]

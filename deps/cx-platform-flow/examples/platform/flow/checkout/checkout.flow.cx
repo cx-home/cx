@@ -1,0 +1,29 @@
+# A checkout, as a flow DOCUMENT.
+#
+# The document is DATA: a closed vocabulary, no `[?lib]` of its own, and
+# every act named by its qualified name in the canonical
+# `[do 'ns/verb' [field value]…]` form (`platform/flow.md` §2.1, §2.3). That
+# separation is the point — the same document runs against a different
+# `--env` module tree without an edit, and its content address does not
+# depend on which one.
+#
+# `[args …]` DECLARES the argument types, so `--qty=3` arrives as an int and
+# `--unit=9.50` as a decimal. A value that fails the declaration refuses
+# `cx-err:CXER4965` and names the flag; nothing inside an act has to cast.
+#
+# `needs=` names the preceding siblings a construct waits for and relaxes
+# document order (§4.19) — order is a DAG, not a level schedule.
+#
+# THE PIVOT. A flow with no pivot must be fully compensable: every pre-pivot
+# step's command has to declare a `[compensates]` pairing, and `validate`
+# refuses the document otherwise (`cx-err:CXER4954`). `check` is the
+# irreversible point here, so it says so; every construct after it is
+# forward-only (§4.7).
+[flow name="checkout" stall-after=15m
+  [args [sku::string] [qty::int] [unit::decimal]]
+  [step name="check" pivot=true
+        [do 'orders/check-order' [sku $args/sku] [qty $args/qty]]]
+  [step name="price" needs="check"
+        [do 'orders/price-order' [qty $args/qty] [unit $args/unit]]]
+  [step name="confirm" needs="price"
+        [do 'orders/confirm-order' [sku $args/sku] [total $steps/price/result/priced/@total]]]]

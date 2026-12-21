@@ -1,0 +1,47 @@
+# reference/connectors/crm-rest/scenario/library.cx DEPLOYMENT TENANT — THE
+# LIBRARY FACE of the package's `apply` (connector.md §1.2 I-11, §13.2; RULED:
+# WALK-1, CK-3).
+#
+# A connector reached from a program and from a XAP host is one act with two
+# faces. This file is the program's: it calls the package's own `apply` — the
+# def the host calls for every act it performs through POST /intent — with a
+# `$host` it builds itself from the same feature document and deployment
+# binding (the keystore opened from the binding's rows, the audit sink bound
+# on a memory journal), and prints, for each list verb, what the act ANSWERS:
+# its pages and every item on them. The host's transcript shows the same
+# walk from the host's side — the pages its journal records per act.
+[?lib 'cx-platform/audit'   as=audit]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/env'       as=env]
+[?lib 'cx-stdlib/json'      as=json]
+[?lib '../crm-rest.cx'      as=crm]
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+# body-text — a body's text: a transport's octets (a bytes value) decoded as
+# UTF-8, a text body as itself — `$string` of bytes is its 0x literal
+# (cx-private#1843 §18), and a journalled body comes back as text.
+[?def body-text scope=private pure [returns string] ($b)
+  [?if [= [$kind-of $b] :bytes] [then [$bytes:to-string-utf8-lossy $b]] [else [$string $b]]]]
+
+
+[?def ids scope=private pure [returns string] ($pages)
+  [$str-join [?to-sequence [?for [in $r $pages] [in $i [$map-get [$json:parse [$body-text [$first $r/body/node()]]] "items"]]
+                             [yield [$string [$map-get $i "id"]]]]] ' ']]
+
+[?def answer scope=private impure [effects [read] [write] [net] [clock] [env]] [returns element] ($verb::string $host)
+  [?let [= $a [$crm:apply [$concat 'crm-rest/' $verb] [?element "do" [$concat 'crm-rest/' $verb]] $host]]
+    [?match $a
+      [case [err @code=$c] [answer verb=$verb refused=[$string $c]]]
+      [else [answer verb=$verb pages=[$count $a] items=[$ids $a]]]]]]
+
+[?let [= $argv [$env:argv]]
+      [= $tenant [$nth $argv 3]]
+      [= $d [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//deployment"]]]
+      [= $f [$first [$cx:select [$cx:parse [$io:read-file "../crm-rest.feature.cxd"]] "//feature"]]]
+      [= $u [$audit:unbind]]
+      [= $j [$journal:open "mem://crm-rest-library" $tenant {durability: 'background', flush-interval-ms: '10'}]]
+      [= $b [$audit:bind $j {tenant: $tenant}]]
+      [= $host [?element "host" [?attr "tenant" $tenant] [features $f] $d]]
+  [library deployment=[$string $d@name] tenant=$tenant
+    [?splice [?for [in $v ('list-contacts', 'list-events', 'list-orders', 'list-audit')] [yield [$answer $v $host]]]]]]

@@ -1,0 +1,474 @@
+# cost_shapes.cx — check C of cx-private#2126: a merge check for the cost shapes a text scan
+# of cx code can find (the rules R1-R6 and R8 of the measured scan, cxscan.py of 12-08).
+#
+#   cx --allow-read tooling/cost_shapes.cx [--allow perf/cost-shapes-allow.cxd] PATH...
+#   cx --allow-read --allow-write tooling/cost_shapes.cx --write-allow OUT.cxd PATH...
+#   --drop R1,R4         leave the named rules out of the rule set: their instances are not
+#                        reported, and a row of theirs (for a file the scan read) is named by
+#                        LOWER. For a shape core has made linear and holds with a growth row.
+#   The two switches are also read from the environment — COST_SHAPES_DROP=R1,R4 and
+#   COST_SHAPES_REQUIRE_MEASURED=1 — when the run may read it (--allow-env; a run without
+#   that grant does not read them). --drop on the command line wins over the environment;
+#   a switch taken from the environment is said in one line on stderr.
+#   --require-measured   every row of the allow-list must say why it stays: reason='…' or
+#                        measured='<growth row name> <ratio> <core sha>'. A row with neither
+#                        prints UNMEASURED and its key (rule|file|def), and the run exits 1.
+#
+# PATH is a .cx file or a directory (every **/*.cx under it, less the scope below; --scope
+# applies the scope to named files too, as a merge naming its changed files wants). Prints one
+# line an instance:  RULE<TAB>file:line<TAB>def<TAB>detail.
+#
+# Exit 0 when every instance is covered by a row of the allow-list and no row of a file the
+# scan read reads above what it finds (a row of a file not read is not judged); 1 when an instance has no row (a NEW instance of a known shape) or a
+# row is above the scan (the list may only shrink: lower the row in the same merge); 2 on a
+# usage error or a file the scan cannot read whole (an unbalanced or over-deep def is
+# refused, never skipped).
+#
+# The rules (each a shape a measured issue names; the instances found on 12-08 are the
+# lists of cx-private 2167-2170):
+#  R1 TAIL-WALK    a self-recursive def passes [$tail $x] to itself: the rest is copied each
+#                  step (store 161).                                        -> cx-private#2167
+#  R2 SPLICE-BUILD a self-recursive def builds its answer by [?splice] of its own call, wherever
+#                  the splice stands in the literal, or passes itself a literal whose [?splice]
+#                  is not its first member: what is built is copied each step (4.4x to 8.7x a
+#                  doubling). A literal that starts with a [?splice] grows in place and is not
+#                  reported, whatever follows (1.6x to 2.0x a doubling).    -> cx-private#2167
+#  R3 CONCAT-ACC   a self-recursive def passes [$concat $acc ...] to itself.  -> cx-private#2167
+#  R4 MAP-ACC      a self-recursive def passes [$map-put $acc ...] to itself (core 375).
+#                                                                           -> cx-private#2167
+#  R5 CHAR-LOOP    a self-recursive def reads one character a call (core 315). -> cx-private#2170
+#  R6 EFFECT-LOOP  a durable / network / sql verb inside a [?for] body or a recursive def,
+#                  directly or through a same-file def up to three calls deep
+#                  (connector 75, db 18, store 26).                         -> cx-private#2168
+#  R8 RENDER-PARSE a value rendered to text and parsed again in one expression, or
+#                  canonicalised a record inside a [?for] (core-data 94, core 376).
+#                                                                           -> cx-private#2169
+#
+# How it reads code: strings and comments are blanked first; a def, a call and a [?for] are
+# found whole by one native regular expression that matches brackets balanced to a fixed
+# depth (DEPTH below), so the scan never walks the text a character at a time. A def deeper
+# than DEPTH is refused (exit 2) by name.
+#
+# The allow-list (perf/cost-shapes-allow.cxd in each repository):
+#   [cost-shapes-allow
+#     [allow rule=R1 file='stdlib/x.cx' def='x--walk' n=1 issue='https://...']]
+# keyed by rule, file and def (not by line, so an edit above a def does not move it); n is the
+# number of instances of that rule in that def.
+#
+# THE RULE SET a list was written against is named in the list, on its root:
+#   [cost-shapes-allow rule-set=2 …]      (absent = 1; no list = 1; any other number exits 2)
+#   1  the rules as first shipped: R2 reports every [?splice] in a recursive call's arguments,
+#      R1 and R4 are in.
+#   2  R2 reports only what costs (a splice that is not the first member of its literal, a
+#      splice outside a parenthesised literal, a spliced recursive call), and R1 and R4 are out:
+#      core made those shapes linear and holds them with growth rows. A row of R1 or R4, and a
+#      row of a splice-first accumulator, is named by LOWER.
+# So a repository moves from 1 to 2 by one commit to its own list (rule-set=2 and the LOWER rows
+# removed), whenever it likes; the tool's pin and the repository's pin need not move together.
+# --drop adds to the list's rule set. The run says the rule set in force in one line on stderr.
+#
+# A row may carry reason='…' (why the shape is
+# right here) or measured='…' (the growth row that holds it); --require-measured asks for one.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/set'     as=set]
+[?lib 'cx-stdlib/cx'      as=cx]
+[?lib 'cx-stdlib/fp'      as=fp]
+
+# bracket depths tried in turn: a form is read with the shallowest pattern that reads it whole
+# (a regular expression's run grows with its depth, and most forms are shallow)
+[?def tiers scope=private pure () (64, 96, 160)]
+
+# the scope: directories whose .cx is not shipped code (bench, examples, tests, mocks, the
+# repo's own scripts and spec examples, vendored trees) and the template's deps_sync.cx.
+[?def skip-segments scope=private pure ()
+  ("bench", "examples", "scripts", "spec", "vcx", "deps", "third_party", "node_modules",
+   "mock", "test", "tests", "cost_shapes")]
+
+[?def rule-issue scope=private pure ($r)
+  [?match $r
+    [case "R5" "https://github.com/cx-home/cx-private/issues/2170"]
+    [case "R6" "https://github.com/cx-home/cx-private/issues/2168"]
+    [case "R8" "https://github.com/cx-home/cx-private/issues/2169"]
+    [else "https://github.com/cx-home/cx-private/issues/2167"]]]
+
+[?def rule-label scope=private pure ($r)
+  [?match $r
+    [case "R1" "R1 TAIL-WALK"] [case "R2" "R2 SPLICE-BUILD"] [case "R3" "R3 CONCAT-ACC"] [case "R4" "R4 MAP-ACC"]
+    [case "R5" "R5 CHAR-LOOP"] [case "R6" "R6 EFFECT-LOOP"] [else "R8 RENDER-PARSE"]]]
+
+# ── the patterns ────────────────────────────────────────────────────────────
+
+# brackets balanced to depth $d, as one regular expression (built on the depth, not a list)
+[?def bal scope=private pure ($d::int)
+  [?if [<= $d 1] [then "\\[[^\\[\\]]*\\]"]
+    [else [$strings:join ("\\[(?:[^\\[\\]]|", [$bal [- $d 1]], ")*\\]") ""]]]]
+
+[?def inner scope=private pure ($d) [$strings:join ("(?:[^\\[\\]]|", [$bal [- $d 1]], ")*") ""]]
+
+# the tiered patterns, compiled once a run: a def, a [?for], a call — each whole
+[?def patterns scope=private pure ()
+  [?let [= $ins [?for [in $d [$tiers]] [yield [$inner $d]]]]
+    [px [defs [?splice [?for [in $in $ins] [yield [$re:compile [$strings:join ("\\[\\?def\\s+[\\w:.-]+", $in, "\\]") ""]]]]]]
+        [fors [?splice [?for [in $in $ins] [yield [$re:compile [$strings:join ("\\[\\?for\\b", $in, "\\]") ""]]]]]]
+        [calls [?splice [?for [in $in $ins] [yield [$re:compile [$strings:join ("\\A\\[\\$[\\w:.-]+(?:\\s", $in, ")?\\]") ""]]]]]]]]]
+
+# the forms of $text read whole at the shallowest tier that finds $want of them
+[?def forms-tiered scope=private pure ($rxs $lit $text $base $want)
+  [?let [= $a [$all-forms [$nth $rxs 1] $lit $text $base]]
+    [?if [= [$count $a] $want] [then $a]
+      [else [?let [= $b [$all-forms [$nth $rxs 2] $lit $text $base]]
+              [?if [= [$count $b] $want] [then $b] [else [$all-forms [$nth $rxs 3] $lit $text $base]]]]]]]]
+
+# the defs of $s: the whole text at the shallowest tier when that reads every def head; else
+# each top-level form (a line at column 0 and the indented or blank lines after it, one native
+# pass) at its own shallowest tier; a form that no tier reads whole sends the whole text back
+# through the tiers
+[?def defs-of scope=private pure ($rxs $head-rx $s $heads)
+  [?let [= $whole [$all-forms [$nth $rxs 1] "[?def" $s 1]]
+    [?if [= [$count $whole] $heads] [then $whole] [else [$defs-by-chunk $rxs $head-rx $s $heads]]]]]
+
+[?def defs-by-chunk scope=private pure ($rxs $head-rx $s $heads)
+  [?let [= $chunks [$re:find-all [$re:compile "(?m)^[^\\s][^\\n]*(?:\\n(?:[ \\t][^\\n]*)?)*"] $s]]
+        [= $per [?for [in $c $chunks]
+                  [= $t [$re:group $c 0]]
+                  [= $want [$count [$re:find-all-text $head-rx $t]]]
+                  [where [> $want 0]]
+                  [= $fs [$forms-tiered $rxs "[?def" $t $c@start $want]]
+                  [yield [chunk ok=[= [$count $fs] $want] [?splice $fs]]]]]
+        [= $got [$sum [?for [in $c $per] [yield [$count $c/form]]]]]
+    [?if [and [= $got $heads] [= [$count [?for [in $c $per] [where [not $c@ok]] [yield 1]]] 0]]
+      [then [?for [in $c $per] [in $f $c/form] [yield $f]]]
+      [else [$forms-tiered $rxs "[?def" $s 1 $heads]]]]]
+
+# the whole call that starts at $p in $text, at the shallowest tier that reads it (each tier is
+# anchored at the call's own bracket, so a deeper call costs one failed try, not a search); the
+# rest of $text when none does
+[?def call-at scope=private pure ($rxs $text $p)
+  [?let [= $rest [$strings:slice $text $p [$strings:length $text]]]
+        [= $a [$re:find [$nth $rxs 1] $rest]]
+    [?if [$present $a] [then [$re:group $a 0]]
+      [else [?let [= $b [$re:find [$nth $rxs 2] $rest]]
+        [?if [$present $b] [then [$re:group $b 0]]
+          [else [?let [= $c [$re:find [$nth $rxs 3] $rest]]
+            [?if [$present $c] [then [$re:group $c 0]] [else $rest]]]]]]]]]]
+
+[?def effect-alt scope=private pure ()
+  "journal:append|journal:flush|journal:commit|store:put-doc|store:put|store:delete|store:commit|sql-exec|sql:exec|sql-query|sql:query|db:exec|db:query|db:put|fabric:publish|bus:publish|audit:emit|io:write|io:append|io:write-bytes|io:fsync|http:send|http:get|http:post|kv:put|ledger:append"]
+
+# a sequence literal whose first member is a [?splice], whole (parentheses nested four deep):
+# it grows in place, so its splices are not R2's
+[?def splice-first-rx scope=private pure ()
+  [?let [= $p1 "\\([^()]*\\)"]
+        [= $p2 [$strings:join ("\\((?:[^()]|", $p1, ")*\\)") ""]]
+        [= $p3 [$strings:join ("\\((?:[^()]|", $p2, ")*\\)") ""]]
+    [$re:compile [$strings:join ("\\(\\s*\\[\\?splice\\b(?:[^()]|", $p3, ")*\\)") ""]]]]
+
+[?def known-rules scope=private pure () ("R1", "R2", "R3", "R4", "R5", "R6", "R8")]
+
+[?def nl scope=private pure ($t) [$strings:count $t "\n"]]
+
+# ── one file ────────────────────────────────────────────────────────────────
+
+# the text with every string body and line comment blanked, a [# raw #] body dropped and a
+# [; comment] element kept whole (so a '#' or an apostrophe in its prose is not read as code);
+# newlines kept, so lines hold. One template pass does it; only a file where a blanked literal
+# spans lines (the newline count moves) takes the pass that keeps each literal's newlines.
+[?def strip-rx scope=private pure ()
+  [$re:compile [$strings:join (
+    "(\")(?:[^\"\\\\]|\\\\[\\s\\S])*(\"|$)",
+    "|(\\[;(?:[^\\[\\]]|", [$bal 6], ")*\\])",
+    "|(\\[#)[\\s\\S]*?(#\\]|$)",
+    "|(^|[\\s\\[(,={:])(')(?:[^'\\\\]|\\\\[\\s\\S])*('|$)",
+    "|(^|[ \\t\\n])#[^\\n]*") ""]]]
+
+[?def stripped scope=private pure ($raw)
+  [?let [= $fast [$re:replace [$strip-rx] $raw "$1$2$3$4$5$6$7$8$9"]]
+    [?if [= [$nl $fast] [$nl $raw]] [then $fast] [else [$stripped-slow $raw]]]]]
+
+[?def stripped-slow scope=private pure ($raw)
+  [$re:replace-fn [$strip-rx] $raw
+    [?fn ($m) [?let [= $t [$re:group $m 0]] [= $k [$strings:repeat "\n" [$nl $t]]]
+                    [= $c1 [$strings:slice $t 1 1]] [= $c2 [?if [> [$strings:length $t] 1] [then [$strings:slice $t 2 2]] [else ""]]]
+      [?if [= $c1 "\""] [then [$concat "\"" $k "\""]]
+        [else [?if [= [$concat $c1 $c2] "[;"] [then $t]
+          [else [?if [= [$concat $c1 $c2] "[#"] [then [$concat "[#" $k "#]"]]
+            [else [?if [= $c1 "'"] [then [$concat "'" $k "'"]]
+              [else [?if [= $c2 "'"] [then [$concat $c1 "'" [$strings:repeat "\n" [$nl [$strings:slice $t 2 [$strings:length $t]]]] "'"]]
+                [else $k]]]]]]]]]]]]]]
+
+# the whole balanced forms matched by $head-rx in $text, as [form at=<codepoint start in
+# $text> name= text=]: one find-all, a match element a form (no capture group, so RE2 stays
+# on its DFA); the def name from the head of the match.
+[?def forms scope=private pure ($rx $text $base)
+  [?let [= $ms [$re:find-all $rx $text]]
+        [= $head-rx [$re:compile "^\\[\\?def\\s+[\\w:.-]+"]]
+    [?for [in $m $ms]
+      [= $t [$re:group $m 0]]
+      [= $h [$first [$re:find-all-text $head-rx $t]]]
+      [yield [form at=[+ $base [- $m@start 1]]
+                   name=[?if [$present $h] [then [$strings:trim [$strings:slice $h 6 [$strings:length $h]]]] [else ""]]
+                   text=$t]]]]]
+
+# the forms nested one level inside each form of $outer (the text after its first character)
+[?def nested scope=private pure ($rx $lit $outer)
+  [$fp:flat-map $outer [?fn ($f)
+    [?let [= $t [$strings:slice [$string $f@text] 2 [$strings:length [$string $f@text]]]]
+      [?if [$strings:contains $t $lit] [then [$forms $rx $t [+ $f@at 1]]] [else ()]]]]]]
+
+# every form at any depth up to four levels of nesting (defs in defs, fors in fors); a text
+# without the head literal $lit is not searched
+[?def all-forms scope=private pure ($rx $lit $text $base)
+  [?if [not [$strings:contains $text $lit]] [then ()]
+    [else
+      [?let [= $l1 [$forms $rx $text $base]]
+            [= $l2 [$nested $rx $lit $l1]]
+            [= $l3 [$nested $rx $lit $l2]]
+            [= $l4 [$nested $rx $lit $l3]]
+        ([?splice $l1], [?splice $l2], [?splice $l3], [?splice $l4])]]]]
+
+# the calls in $t as a set of '[$name' tokens (native: no loop over the calls)
+[?def call-set scope=private pure ($t) [$set:of [$re:find-all-text [$re:compile "\\[\\$[\\w:.-]+"] $t]]]
+
+# the first, in name order, of the calls in $calls (less $self) that reach an effect verb
+[?def via scope=private pure ($calls $self $eff)
+  [?let [= $v [$first [$sort [$set:members [$set:intersection [$set:remove $calls $self] $eff]]]]]
+    [?if [$present $v] [then [$strings:slice $v 3 [$strings:length $v]]] [else ()]]]]
+
+[?def size scope=private pure ($s) [$count [$set:members $s]]]
+
+[?def first-match scope=private pure ($rx $t) [$first [$re:find-all $rx $t]]]
+
+# one instance: [hit rule= at= def= detail=]
+[?def hit scope=private pure ($rule $at $name $detail) [hit rule=$rule at=$at def=$name detail=$detail]]
+
+[?def scan-text scope=private pure ($px $s $split)
+  [?let
+    [= $def-rxs $px/defs/*]
+    [= $for-rxs $px/fors/*]
+    [= $call-rxs $px/calls/*]
+    [= $for-head-rx [$re:compile "\\[\\?for\\b"]]
+    [= $eff-rx [$re:compile [$concat "\\[\\$(" [$effect-alt] ")\\b"]]]
+    [= $canon-rx [$re:compile "\\[\\$(cx:canonical|json:encode|json:render|cx:render|crypto:sha256|cx:hash)\\b"]]
+    [= $rp-rx [$re:compile "\\[\\$(cx:parse|json:parse|json:decode|cx:read|xml:parse)\\s+\\[\\$(string|cx:render|json:render|json:encode|cx:canonical|xml:render)\\b"]]
+    [= $char-rx [$re:compile "\\[\\$str-slice\\s+(\\$[\\w-]+)\\s+(\\$[\\w-]+)\\s+(\\$[\\w-]+)\\]|\\[\\$(str-char-at|bytes:at|bytes:get|str-nth)\\b"]]
+    [= $concat-rx [$re:compile "\\[\\$(concat|str-join|jn\\d?|str-concat)\\s+\\$"]]
+    [= $acc-rx [$re:compile "\\[\\$(tail|concat|str-join|jn\\d?|str-concat|map-put|map:put|map-merge)\\b|\\[\\?splice\\b"]]
+    [= $mapput-rx [$re:compile "\\[\\$(map-put|map:put|map-merge)\\b"]]
+    [= $sf-rx [$splice-first-rx]]
+    [= $head-names [?for [in $h [$re:find-all-text [$re:compile "\\[\\?def\\s+[\\w:.-]+"] $s]] [yield [$strings:trim [$strings:slice $h 6 [$strings:length $h]]]]]]
+    [= $heads [$count $head-names]]
+    [= $defs [$defs-of $def-rxs [$re:compile "\\[\\?def\\s+[\\w:.-]+"] $s $heads]]
+    [= $n [$count $defs]]
+    [= $toks [?for [in $d $defs] [yield [$concat "[$" [$string $d@name]]]]]
+    [= $cs [?for [in $d $defs] [yield [$call-set [$string $d@text]]]]]
+    # effect reach through same-file defs, three calls deep (each round from the round before)
+    [= $e0 [$set:of [?for [in $k [$range 1 $n]] [where [$present [$first-match $eff-rx [$string [$nth $defs $k]@text]]]] [yield [$nth $toks $k]]]]]
+    [= $step [?fn ($e) [$set:of [?for [in $k [$range 1 $n]]
+               [where [or [$set:contains $e [$nth $toks $k]]
+                          [> [$size [$set:intersection [$set:remove [$nth $cs $k] [$nth $toks $k]] $e]] 0]]]
+               [yield [$nth $toks $k]]]]]]
+    [= $eff [$step [$step [$step $e0]]]]
+    [= $hits [$fp:flat-map [$range 1 $n] [?fn ($k)
+      [?let
+        [= $d [$nth $defs $k]] [= $tok [$nth $toks $k]] [= $calls-k [$nth $cs $k]]
+        [= $name [$string $d@name]] [= $body [$string $d@text]] [= $at $d@at]
+        [= $rec-hits
+          [?if [not [$set:contains $calls-k $tok]] [then ()]
+            [else
+              [?let
+                [= $en [$re:escape $name]]
+                # a call's extent is read only when the body holds a token R1-R4 look for
+                [= $starts [?if [$present [$re:find $acc-rx $body]]
+                             [then [$re:find-all [$re:compile [$concat "\\[\\$" $en "[\\s\\]]"]] $body]]
+                             [else ()]]]
+                [= $calls [?for [in $m $starts]
+                            [yield [form at=[+ $at [- $m@start 1]] text=[$call-at $call-rxs $body $m@start]]]]]
+                [= $per-call [$fp:flat-map $calls [?fn ($c)
+                  [?let [= $t [$string $c@text]]
+                    ([?if [$strings:contains $t "[$tail"] [then [$hit "R1" $c@at $name "recursive call takes [$tail …]"]] [else ()]],
+                     [?if [$present [$first-match $concat-rx $t]] [then [$hit "R3" $c@at $name "recursive call takes [$concat $acc …]"]] [else ()]],
+                     [?if [$present [$first-match $mapput-rx $t]] [then [$hit "R4" $c@at $name "recursive call takes [$map-put …]"]] [else ()]],
+                     [?if [and [$strings:contains $t "[?splice"] [or [not $split] [$strings:contains [$re:replace $sf-rx $t "()"] "[?splice"]]]
+                       [then [$hit "R2" $c@at $name [?if $split [then "accumulator built by a [?splice] that is not the first member of its literal"]
+                                                               [else "accumulator built by [?splice] in the recursive call"]]]] [else ()]])]]]]
+                [= $sp-rx [$re:compile [$strings:join ("\\(\\s*[^()]*\\[\\?splice\\s+\\[\\$", $en, "\\b") ""]]]
+                [= $sp-hits [?for [in $m [$re:find-all $sp-rx $body]]
+                              [yield [$hit "R2" [+ $at [- $m@start 1]] $name "(first, [?splice (recursive call)])"]]]]
+                [= $ch [$first [?for [in $m [$re:find-all $char-rx $body]]
+                                 [where [or [!= [$re:group $m 4] ""] [= [$re:group $m 2] [$re:group $m 3]]]]
+                                 [yield $m]]]]
+                [= $ch-hits [?if [$present $ch] [then ([$hit "R5" [+ $at [- $ch@start 1]] $name "one character a recursive call"])] [else ()]]]
+                [= $em [$first-match $eff-rx $body]]
+                [= $via [$via $calls-k $tok $eff]]
+                [= $eff-hits
+                  [?if [$present $em]
+                    [then ([$hit "R6" [+ $at [- $em@start 1]] $name [$concat "recursive def calls " [$strings:slice [$re:group $em 0] 2 [$strings:length [$re:group $em 0]]]]])]
+                    [else [?if [$present $via]
+                            [then ([$hit "R6" $at $name [$concat "recursive def reaches an effect verb through $" $via]])]
+                            [else ()]]]]]
+                ([?splice $per-call], [?splice $sp-hits], [?splice $ch-hits], [?splice $eff-hits])]]]]
+        [= $fors [$forms-tiered $for-rxs "[?for" $body $at [$count [$re:find-all-text $for-head-rx $body]]]]
+        [= $for-hits [$fp:flat-map $fors [?fn ($f)
+          [?let [= $t [$string $f@text]]
+                [= $em [$first-match $eff-rx $t]]
+                [= $via [$via [$call-set $t] $tok $eff]]
+                [= $cm [$first-match $canon-rx $t]]
+            ([?if [$present $em]
+               [then [$hit "R6" $f@at $name [$concat "[?for] body calls " [$strings:slice [$re:group $em 0] 2 [$strings:length [$re:group $em 0]]]]]]
+               [else [?if [$present $via] [then [$hit "R6" $f@at $name [$concat "[?for] body reaches an effect verb through $" $via]]] [else ()]]]],
+             [?if [$present $cm]
+               [then [$hit "R8" $f@at $name [$concat "[?for] body calls " [$strings:slice [$re:group $cm 0] 2 [$strings:length [$re:group $cm 0]]] " a record"]]]
+               [else ()]])]]]]
+        [= $rp-hits [?for [in $m [$re:find-all $rp-rx $body]]
+                      [yield [$hit "R8" [+ $at [- $m@start 1]] $name
+                                   [$concat "render then parse: " [$strings:slice [$re:group $m 0] 2 [$strings:length [$re:group $m 0]]]]]]]]
+        ([?splice $rec-hits], [?splice $for-hits], [?splice $rp-hits])]]]]
+    [scan heads=$heads defs=[$count $defs]
+          missing=[$strings:join [$set:members [$set:difference [$set:of $head-names] [$set:of [?for [in $d $defs] [yield [$string $d@name]]]]]] " "] [?splice $hits]]]]
+
+# line of a codepoint position in $s: only asked for an instance, never for every def
+[?def line-at scope=private pure ($s $at)
+  [+ 1 [$nl [$strings:slice $s 1 [- $at 1]]]]]
+
+[?def scan-file scope=private impure ($px $f $split)
+  [?let [= $s [$stripped [$io:read-file $f]]]
+        [= $r [$scan-text $px $s $split]]
+    [?if [!= [$string $r@heads] [$string $r@defs]]
+      [then [file path=$f bad=[$concat "found " [$string $r@heads] " [?def] heads but read "
+                                       [$string $r@defs] " whole defs (an unbalanced def, or one deeper than "
+                                       [$string [$nth [$tiers] 3]] " brackets): " [$string $r@missing]]]]
+      [else [file path=$f
+              [?splice [$distinct [?for [in $h $r/hit]
+                [yield [hit rule=$h@rule line=[$line-at $s $h@at] def=$h@def detail=$h@detail]]]]]]]]]]
+
+# ── the files ───────────────────────────────────────────────────────────────
+
+[?def in-scope scope=private pure ($p)
+  [?let [= $segs [$strings:split $p "/"]]
+    [and [= [$count [?for [in $g $segs] [where [> [$count [?for [in $k [$skip-segments]] [where [= $k $g]] [yield 1]]] 0]] [yield 1]]] 0]
+         [!= [$nth $segs [$count $segs]] "deps_sync.cx"]]]]
+
+[?def norm scope=private pure ($p) [?if [$strings:starts-with $p "./"] [then [$strings:slice $p 3 [$strings:length $p]]] [else $p]]]
+
+[?def files-of scope=private impure ($p)
+  [?if [$io:is-directory $p]
+    [then [$sort [?for [in $f [$io:glob [?if [= $p "."] [then "**/*.cx"] [else [$concat $p "/**/*.cx"]]]]]
+                   [= $n [$norm $f]]
+                   [where [$in-scope $n]]
+                   [yield $n]]]]
+    [else ([$norm $p])]]]
+
+# ── the command ─────────────────────────────────────────────────────────────
+
+[?def say scope=private impure ($s) [$env:write-line $s]]
+[?def cry scope=private impure ($s) [$env:write-error-line $s]]
+
+[?def key scope=private pure ($rule $file $def) [$concat $rule "|" $file "|" $def]]
+
+[?def allow-row scope=private pure ($k $n)
+  [?let [= $p [$strings:split $k "|"]]
+    [$concat "  [allow rule=" [$nth $p 1] " file='" [$nth $p 2] "' def='" [$nth $p 3] "' n="
+             [$string $n] " issue='" [$rule-issue [$nth $p 1]] "']"]]]
+
+[?let
+  [= $argv [$env:argv]]
+  [= $args [?for [in $i [$range 2 [$count $argv]]] [yield [$nth $argv $i]]]]
+  [= $allow-ix [$first [?for [in $i [$range 1 [$count $args]]] [where [= [$nth $args $i] "--allow"]] [yield $i]]]]
+  [= $write-ix [$first [?for [in $i [$range 1 [$count $args]]] [where [= [$nth $args $i] "--write-allow"]] [yield $i]]]]
+  [= $drop-ix [$first [?for [in $i [$range 1 [$count $args]]] [where [= [$nth $args $i] "--drop"]] [yield $i]]]]
+  [= $opt-ix [$set:of [$fp:flat-map [?for [in $i ($allow-ix, $write-ix, $drop-ix)] [where [$present $i]] [yield $i]] [?fn ($i) ($i, [+ $i 1])]]]]
+  [= $scope [> [$count [?for [in $a $args] [where [= $a "--scope"]] [yield 1]]] 0]]
+  [= $flag-measured [> [$count [?for [in $a $args] [where [= $a "--require-measured"]] [yield 1]]] 0]]
+  # the environment is read only when the run may read it (a denied read is an error value
+  # with a code; a text or nothing has none)
+  [= $env-ok [!= [$count ([$env:var "COST_SHAPES_DROP"], [probe code=1])/@code] 2]]
+  [= $env-drop [?if $env-ok [then [?let [= $v [$env:var "COST_SHAPES_DROP"]] [?if [$present $v] [then [$strings:trim [$string $v]]] [else ""]]]] [else ""]]]
+  [= $env-measured [?if $env-ok [then [?let [= $v [$env:var "COST_SHAPES_REQUIRE_MEASURED"]] [and [$present $v] [= [$strings:trim [$string $v]] "1"]]]] [else false]]]
+  # the allow-list, read once: its root names the rule set it was written against
+  [= $allow-doc [?if [and [$present $allow-ix] [< $allow-ix [$count $args]]] [then [$cx:parse [$io:read-file [$nth $args [+ $allow-ix 1]]]]] [else ()]]]
+  [= $allow-root [?if [$present $allow-doc]
+                   [then [?let [= $r [$first $allow-doc/cost-shapes-allow]] [?if [$present $r] [then $r] [else $allow-doc]]]]
+                   [else ()]]]
+  [= $rule-set [?if [and [$present $allow-root] [$present $allow-root@rule-set]] [then [$strings:trim [$string $allow-root@rule-set]]] [else "1"]]]
+  [= $rule-set-from [?if [$present $allow-ix]
+                      [then [?if [and [$present $allow-root] [$present $allow-root@rule-set]]
+                              [then [$concat "rule-set= of " [$nth $args [+ $allow-ix 1]]]]
+                              [else [$concat [$nth $args [+ $allow-ix 1]] " names none"]]]]
+                      [else "no allow-list given"]]]
+  [= $split [= $rule-set "2"]]
+  [= $drop-from [?if [$present $drop-ix] [then "flag"] [else [?if [!= $env-drop ""] [then "env"] [else "none"]]]]]
+  [= $need-measured [or $flag-measured $env-measured]]
+  [= $dropped [?match $drop-from
+                [case "flag" [?if [< $drop-ix [$count $args]] [then [$strings:split [$nth $args [+ $drop-ix 1]] ","]] [else ()]]]
+                [case "env"  [$strings:split $env-drop ","]]
+                [else ()]]]
+  [= $drop-bad [?for [in $d $dropped] [where [= [$count [?for [in $k [$known-rules]] [where [= $k $d]] [yield 1]]] 0]] [yield $d]]]
+  [= $drop-set [$set:of ([?splice $dropped], [?splice [?if $split [then ("R1", "R4")] [else ()]]])]]
+  [= $paths [?for [in $i [$range 1 [$count $args]]] [where [not [$set:contains $opt-ix $i]]] [where [!= [$nth $args $i] "--scope"]] [where [!= [$nth $args $i] "--require-measured"]] [yield [$nth $args $i]]]]
+  [?if [and [!= $rule-set "1"] [!= $rule-set "2"]]
+    [then [?let [= $_u [$cry [$concat "cost-shapes: usage: " $rule-set-from " says rule-set=" $rule-set "; this scanner knows rule sets 1 and 2"]]] [$env:exit 2]]]
+    [else
+  [?if [or [= [$count $paths] 0] [> [$count $drop-bad] 0] [and [$present $drop-ix] [= [$count $dropped] 0]]]
+    [then [?let [= $_u [$cry "usage: cx --allow-read tooling/cost_shapes.cx [--allow ALLOW.cxd] [--write-allow OUT.cxd] [--scope] [--drop R1,R4] [--require-measured] PATH...   (--drop takes rule names of R1 R2 R3 R4 R5 R6 R8)"]] [$env:exit 2]]]
+    [else
+      [?let
+        [= $_n1 [?match $drop-from
+                  [case "env"  [$cry [$concat "cost-shapes: COST_SHAPES_DROP=" $env-drop " from the environment: those rules are left out"]]]
+                  [else ()]]]
+        [= $_n0 [$cry [$concat "cost-shapes: rule set " $rule-set " (" $rule-set-from ")"
+                               [?if $split [then ": R2 reports a splice that is not first and a spliced recursive call; R1 and R4 are out"] [else ""]]]]]
+        [= $_n2 [?if $flag-measured [then ()]
+                  [else [?if $env-measured [then [$cry "cost-shapes: COST_SHAPES_REQUIRE_MEASURED=1 from the environment: every row must carry reason= or measured="]] [else ()]]]]]
+        [= $files [?for [in $f [$fp:flat-map $paths [?fn ($p) [$files-of $p]]]] [where [or [not $scope] [$in-scope $f]]] [yield $f]]]
+        [= $file-set [$set:of $files]]
+        [= $px [$patterns]]
+        [= $read [?for [in $f $files] [yield [$scan-file $px $f $split]]]]
+        [= $bad [?for [in $r $read] [where [$present $r@bad]] [yield $r]]]
+        [= $hits [?for [in $r $read] [where [not [$present $r@bad]]] [in $h $r/hit]
+                   [where [not [$set:contains $drop-set [$string $h@rule]]]]
+                   [yield [hit rule=$h@rule file=$r@path line=$h@line def=$h@def detail=$h@detail
+                               key=[$key $h@rule $r@path $h@def]]]]]
+        [= $sorted [?for [in $h $hits] [order-by $h@rule $h@file $h@line] [yield $h]]]
+        [= $keys [$distinct [?for [in $h $sorted] [yield [$string $h@key]]]]]
+        [= $found [?for [in $k $keys] [yield [kc k=$k n=[$count [?for [in $h $hits] [where [= [$string $h@key] $k]] [yield 1]]]]]]]
+        [= $rows [?if [$present $allow-ix]
+                   [then [?for [in $a $allow-doc//allow]
+                           [yield [kc k=[$key [$string $a@rule] [$string $a@file] [$string $a@def]] n=$a@n file=[$string $a@file]
+                                      why=[$concat [?if [$present $a@reason] [then [$strings:trim [$string $a@reason]]] [else ""]]
+                                                   [?if [$present $a@measured] [then [$strings:trim [$string $a@measured]]] [else ""]]]]]]]
+                   [else ()]]]
+        [= $row-n [?fn ($k) [$sum [?for [in $r $rows] [where [= [$string $r@k] $k]] [yield $r@n]]]]]
+        [= $found-n [?fn ($k) [$sum [?for [in $f $found] [where [= [$string $f@k] $k]] [yield $f@n]]]]]
+        [= $new-keys [?for [in $f $found] [where [> $f@n [$row-n [$string $f@k]]]] [yield [$string $f@k]]]]
+        [= $new-set [$set:of $new-keys]]
+        [= $lower [?for [in $r $rows] [where [$set:contains $file-set [$string $r@file]]] [where [< [$found-n [$string $r@k]] $r@n]] [yield $r]]]
+        [= $_out [?for [in $h $sorted]
+                   [yield [$say [$concat [?if [$set:contains $new-set [$string $h@key]] [then "NEW "] [else ""]]
+                                         [$rule-label [$string $h@rule]] "\t" [$string $h@file] ":" [$string $h@line]
+                                         "\t" [$string $h@def] "\t" [$string $h@detail]]]]]]
+        [= $_low [?for [in $r $lower]
+                   [yield [$say [$concat "LOWER " [$string $r@k] ": the row allows " [$string $r@n] ", the scan reads "
+                                         [$string [$found-n [$string $r@k]]] " — lower the row in this merge (the list may only shrink)"]]]]]
+        [= $unmeasured [?if $need-measured [then [?for [in $r $rows] [where [= [$string $r@why] ""]] [yield $r]]] [else ()]]]
+        [= $_unm [?for [in $r $unmeasured]
+                   [yield [$say [$concat "UNMEASURED " [$string $r@k] ": the row has neither reason= nor measured= — say why it stays, or fix the def and remove the row"]]]]]
+        [= $_bad [?for [in $b $bad] [yield [$cry [$concat "cost-shapes: cannot read " [$string $b@path] ": " [$string $b@bad]]]]]]
+        [= $_w [?if [$present $write-ix]
+                 [then [$io:write-file [$nth $args [+ $write-ix 1]]
+                         [$concat "# cost-shapes allow-list: the instances of cx-private 2167-2170 in this repository,\n"
+                                  "# keyed by rule, file and def. It may only shrink: a fix lowers or removes its row\n"
+                                  "# in the same merge (tooling/cost_shapes.cx of cx-tooling, cx-private#2126 check C).\n"
+                                  [?if $split [then "[cost-shapes-allow rule-set=2\n"] [else "[cost-shapes-allow\n"]]
+                                  [$strings:join [?for [in $f $found] [yield [$allow-row [$string $f@k] $f@n]]] "\n"]
+                                  "]\n"]]]
+                 [else ()]]]
+        [= $_s [$cry [$concat "cost-shapes: " [$string [$count $hits]] " instance(s) in " [$string [$count $files]]
+                              " file(s); " [$string [$count $new-keys]] " new (rule, file, def) key(s); "
+                              [$string [$count $lower]] " row(s) to lower; " [$string [$count $bad]] " file(s) unread"
+                              [?if $need-measured [then [$concat "; " [$string [$count $unmeasured]] " row(s) unmeasured"]] [else ""]]]]]
+        [?if [> [$count $bad] 0] [then [$env:exit 2]]
+          [else [?if [or [> [$count $new-keys] 0] [> [$count $lower] 0] [> [$count $unmeasured] 0]] [then [$env:exit 1]] [else [$env:exit 0]]]]]]]]]]]

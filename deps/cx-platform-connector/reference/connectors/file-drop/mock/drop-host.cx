@@ -1,0 +1,107 @@
+# reference/connectors/file-drop/mock/drop-host.cx — THE MOCK SYSTEMS and THE
+# DEPLOYMENT CONTEXT the file-drop scenario runs in (reference/connectors/
+# README.md §2.4, §5.2; connector.md §3.13.6, §3.14.6; sync.md §4.6, §6.2;
+# RULED: 1430-f, 1430-e, SEC-1; cx-private#1814 §8, #1471).
+#
+# THE MOCKS are the two in-process test servers the protocol modules ship
+# (cx-platform/sftp's SSH/SFTP v3 server and cx-platform/ftp's FTPS server,
+# both on 127.0.0.1 on a port they pick), seeded with the SAME drop: three
+# CSV files under /drop/in. No vendor is named and none is reached (1085-e).
+#
+# THE HOST is built the way a deployment host builds one (xap distribution
+# §6.3.1): the installed feature document, a `[deployment]` binding BOTH
+# gateways — host, port and user per gateway, the sftp gateway's known-hosts
+# row pinned to the key the test server answered (there is no
+# trust-on-first-use, sftp.md S-2), each credential a HANDLE whose value is
+# sealed in a `kind=sealed` provider, never on a row (I-5) — and ONE store
+# with the journal attached to it, so the watermark stream, the index
+# documents and the adapter stream the deltas land on (`file-drop/drop`)
+# share one binding. The audit sink is bound on that journal.
+
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?lib 'cx-platform/audit']
+[?lib 'cx-platform/secrets']
+[?lib 'cx-platform/sftp']
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/path']
+[?lib 'cx-stdlib/process']
+
+# The partner's account on both servers. A test value, sealed behind the
+# gateway handles before any connector sees it.
+[?def drop-password scope=public pure [returns string] () 'drop-sandbox-pw']
+
+# sftp-tree — the SSH/SFTP test server's spec: the user, the root, the inbox
+# and the three files (sftp_test_server_notd_wasm32_emcc.v's rows).
+[?def sftp-tree scope=public pure [returns element] ()
+  [sftp-tree
+    [user name=drop password=[$drop-password]]
+    [dir path='/drop']
+    [dir path='/drop/in']
+    [file path='/drop/in/orders-1.csv' "id,total\no-1,41.00\no-2,12.50\n"]
+    [file path='/drop/in/orders-2.csv' "id,total\no-3,7.25\n"]
+    [file path='/drop/in/orders-3.csv' "id,total\no-4,3.00\n"]]]
+
+# ftp-tree — the FTPS test server's spec: explicit AUTH TLS with the loopback
+# certificate scenario/run.sh generated, the same user and the same drop.
+[?def ftp-tree scope=public pure [returns element] ($cert::string $key::string)
+  [ftp-test-server tls=:explicit cert=$cert key=$key
+    [user name=drop password=[$drop-password]]
+    [dir path='/drop']
+    [dir path='/drop/in']
+    [file path='/drop/in/orders-1.csv' data="id,total\no-1,41.00\no-2,12.50\n"]
+    [file path='/drop/in/orders-2.csv' data="id,total\no-3,7.25\n"]
+    [file path='/drop/in/orders-3.csv' data="id,total\no-4,3.00\n"]]]
+
+[?def feature scope=public impure [effects [read]] [returns element] ($root::string)
+  [$first [?for [in $x [$cx:parse [$io:read-file [$path:join $root "file-drop.feature.cxd"]]]//feature] [yield $x]]]]
+
+# known-hosts — the ONE pinned row for the sftp server: host and port, the
+# algorithm and the fingerprint it answered (sftp.md §2.1).
+[?def known-hosts scope=public pure [returns element] ($sftp)
+  [known-hosts [host name='127.0.0.1' port=$sftp@port algorithm=$sftp@algorithm fingerprint=[$string $sftp@fingerprint]]]]
+
+[?def deployment scope=public pure [returns element] ($sealed::string $key::string $sftp $ftp)
+  [deployment name=file-drop-sandbox
+    [runtime
+      [secrets [provider name=drop kind=sealed path=$sealed key-from=$key]]
+      [authz tenant=file-drop-sandbox
+        [delegation d-drop [tenant file-drop-sandbox] [from [principal drop-operator]] [to [module 'cx-platform/connector']]
+          [capabilities [secrets:resolve]] [over 'handle:drop/sandbox'] [assurance :t1] [signature s]]]
+      [connectors
+        [connector feature=file-drop
+          [gateway name=drop-sftp host='127.0.0.1' port=$sftp@port user='drop' [$known-hosts $sftp]]
+          [gateway name=drop-ftp host='127.0.0.1' port=$ftp@port user='drop']
+          [tenant name=tenant-drop
+            [credential gateway=drop-sftp handle='handle:drop/sandbox/sftp']
+            [credential gateway=drop-ftp handle='handle:drop/sandbox/ftp']]]]]]]
+
+# host — the whole context for one process: `$root` is the package directory,
+# `$dir` a directory this process may write (the master key, the sealed
+# store), `$sftp` / `$ftp` the two servers' answers, `$store-url` the one store
+# the journal is attached to.
+[?def host scope=public impure [effects [read] [write] [random] [subprocess] [env] [clock]] [returns element]
+     ($root::string $dir::string $sftp $ftp $store-url::string)
+  [?let [= $kf [$path:join $dir "master.key"]]
+        [= $kw [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+        [= $km [$process:run ("chmod", "600", $kf)]]
+        [= $dep [$deployment [$path:join $dir "drop.sealed"] [$concat "file:" $kf] $sftp $ftp]]
+        [= $s [$store:open $store-url]]
+        [= $j [$journal:attach $s "tenant-drop"
+                {declare: [adapter-stream stream="file-drop/drop" rung=":snapshot-diff" writer="service:file-drop-sync"]}]]
+        [= $u [$audit:unbind]]
+        [= $b [$audit:bind $j {tenant: "tenant-drop"}]]
+        [= $ks [$secrets:open $dep]]
+        [= $p1 [$secrets:put $ks 'handle:drop/sandbox/sftp' [$drop-password]]]
+        [= $p2 [$secrets:put $ks 'handle:drop/sandbox/ftp' [$drop-password]]]
+    [?element "host" [?attr "tenant" "tenant-drop"] [features [$feature $root]] $dep $j $s]]]
+
+# remove — the PARTNER takes a file out of the drop, through its own session
+# (not the connector's: a different credential handle, so a different
+# session, sftp.md §2.1's idempotence key).
+[?def remove scope=public impure [effects [net]] [returns any] ($sftp $rel::string)
+  [?let [= $sess [$sftp:open [binding host='127.0.0.1' port=$sftp@port root='/drop' user='drop'
+                               known-hosts='drop-known-hosts' auth='password' credential='handle:partner']
+                   {known-hosts: [$known-hosts $sftp], credential: [$drop-password]}]]
+    [?if [?match $sess [case [err] true] [else false]] [then $sess]
+      [else [?let [= $r [$sftp:delete $sess $rel]] [= $c [$sftp:close $sess]] $r]]]]]

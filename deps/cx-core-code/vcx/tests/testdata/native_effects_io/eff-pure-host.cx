@@ -1,0 +1,14 @@
+[; cx-private#2047, a pure def's call beside an effect call (fasta's write: str:slice inside its line step): a pure
+   call the native code makes through the evaluator, its answer read opaque, may stand in a unit with an effect call
+   — it can leave the run only on an err (an error-class leave). `cx eff-pure-host.cx` writes the slices, a line each. ]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const alu 'GGCCGGGCGCGGTGGCTCACGCCTGTAATCCCAGCACTTTGG']
+
+[?def show impure ($n)
+  [?loop [= $i 1]
+    [?if [> $i $n] [then [break $n]]
+      [else [?let [= $w [$env:write-line [$str:slice $alu $i [+ $i 5]]]] [continue [+ $i 1]]]]]]]
+
+[?do [$show 30] [$env:exit 0]]

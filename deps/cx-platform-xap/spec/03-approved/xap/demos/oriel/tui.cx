@@ -1,0 +1,1493 @@
+# The store, in a terminal — the SECOND renderer, runnable (#787 W5, retargeted at ORIEL in W13).
+#
+# A SEPARATE PROCESS from the server, and a real client of it: it holds no
+# runtime, fetches the SEMANTIC TREE over HTTP (`Accept: application/cx`),
+# renders it with `cx-x/ux-tui`, posts intents to the same `POST /intent/<verb>`
+# the browser posts to, and rides the same SSE topic. The server has ONE
+# projection; which renderer runs is a content negotiation.
+#
+#   server   cx --allow-read --allow-net --allow-clock --allow-random spec/03-approved/xap/demos/oriel/serve.cx
+#   web      a browser at http://127.0.0.1:8790/
+#   terminal cx --allow-read --allow-net --allow-write spec/03-approved/xap/demos/oriel/tui.cx     ← this
+#
+# ── WHY IT IS NOT THE D3 VIEWER ─────────────────────────────────────────────
+#
+# `spec/03-approved/xap/demos/d3-guestbook-web/tui.cx` clears the screen and
+# `write-line`s the server's view tree verbatim. That proves the wire. It does
+# not exercise the vocabulary, because printing a value is not rendering it —
+# nothing there could fail to lay out, and nothing could disagree with the web
+# face.
+#
+# This is a lazygit-class surface (owner bar, 2026-08-17): the alternate
+# screen, panels sized from the live window, a document-order focus ring moved
+# from the keyboard, inline editing, incremental filtering, drill-down on
+# Enter, live repaint from the feed, and a footer keymap. Everything it can do
+# is derived from the semantic tree — there is no per-screen code here, and
+# pointing it at a different surface document would need no edits.
+#
+# ── THE ONE LOOP ────────────────────────────────────────────────────────────
+#
+# `[$term:select]` waits on the FIRST READY of keystrokes ∪ the SSE fd ∪ a
+# timer, over one `poll(2)`. That is the primitive #28/#29 were filed for and
+# the reason this client needs neither polling nor a second thread: a keypress
+# and a server push arrive in the same loop, so "pages never poll" (P0-44)
+# holds in a terminal exactly as it does in a browser.
+#
+# It is also `cx-stdlib/term`'s first consumer in the tree. Until now the module
+# was a seam with nothing on the other side of it.
+
+[?lib 'cx-platform/ux' as=ux]
+[?lib 'cx-platform/ux-tui' as=tui]
+[?lib 'cx-stdlib/term' as=term]
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/url' as=url]
+[?lib 'cx-stdlib/strings' as=strings]
+
+# ── the wire ────────────────────────────────────────────────────────────────
+
+# base — which surface to attach to. `CX_UX_BASE` picks it, so one client
+# drives either demo without an edit: the W1 storefront on :8787 or the
+# projected shop console on :8788.
+[?def surface-name impure [returns string] ()
+  [?else [$env:var "CX_UX_TITLE"] "ORIEL"]]
+
+[?def base scope=public impure [returns string] ()
+  [?else [$env:var "CX_UX_BASE"] "http://127.0.0.1:8790"]]
+
+# fetch-view — GET a route as the SEMANTIC TREE. The server answers
+# `Accept: application/cx` with `[ux:view [route][feature][path]
+# [ux:render-ctx …] [ux:tree …]]`: the tree, its fragment context, and the
+# render context. Everything this client needs to render and to act, and
+# nothing about how a browser would have done it.
+[; THE SHELL HOLDS A SESSION, because the store it drives has a basket. The
+   cookie value IS the session id (N-SESSION-5), so "holding a session" is
+   holding one string and sending it back — which is all a browser does too.
+   It is acquired once at startup and threaded; a client that re-acquired it
+   per request would get a new basket per keystroke. ]
+[?def session-of impure [returns string] ()
+  [?let [= $r [$http:get [$concat [$base] "/"] {headers: {Accept: "application/cx"}}]]
+    [?match $r
+      [case [err @code=$c] ""]
+      [else [?let
+              [= $hs [?for [in $h $r//header]
+                       [where [= [$lower [$string $h@name]] "set-cookie"]]
+                       [yield [$string $h@value]]]]
+              [?if [$ux:absent $hs] [then ""]
+                [else [?let [= $v [$first $hs]]
+                        [= $kv [$strings:split [$first [$strings:split $v ";"]] "="]]
+                        [?if [>= [$count $kv] 2] [then [$nth $kv 2]] [else ""]]]]]]]]]]
+
+[?def cookie-headers pure [returns map] ($sid::string)
+  [?if [= $sid ""]
+    [then {Accept: "application/cx"}]
+    [else {Accept: "application/cx", Cookie: [$concat "__Host-oriel-sid=" $sid]}]]]
+
+[?def fetch-view impure [returns any] ($path::string $sid::string)
+  [?let [= $r [$http:get [$concat [$base] $path] {headers: [$cookie-headers $sid]}]]
+    [?match $r
+      [case [err @code=$c] [ux:view [route $path] [feature ""] [path "/"] [ux:render-ctx]
+                             [ux:tree [ux:error [ux:text "the surface is not reachable — is serve.cx running?"]]]]]
+      [else [$cx:parse [$http:body-text $r]]]]]]
+
+# post-intent — the SAME wire the browser's form posts to (P0-18). The answer
+# is a semantic fragment; this client shows its text and re-reads the route.
+[; post-intent — the SAME wire the browser's form posts to (P0-18), and the
+   same two answer shapes (P0-80): a fragment when fragment carriage is
+   declared, and `303 See Other` to the affected state's URL when it is not.
+   THIS CLIENT DECLARES NO FRAGMENT CARRIAGE, so it always gets the 303 — and
+   it was parsing the empty body of one as a document, which RAISES. That is
+   why acting from the terminal did nothing: every intent committed on the
+   server and the shell died on the answer.
+   Following the Location is not a nicety here; it is the client half of the
+   protocol the store implements. A browser does exactly this, which is the
+   point of answering with a location in the first place. ]
+[?def post-intent impure [returns element] ($verb::string $fields::any $sid::string)
+  [?let
+    [= $r [$http:post [$concat [$base] "/intent/" $verb] [$form-encode $fields]
+            {headers: [$post-headers $sid], follow-redirects: false}]]
+    [?match $r
+      [case [err @code=$c] [posted [?attr "to" ""] [?attr "say" "the intent could not be posted"]]]
+      [else
+        [?let
+          [= $txt [$http:body-text $r]]
+          [posted [?attr "to" [$location-of $r]]
+                  [?attr "say" [?if [= $txt ""] [then ""] [else [$answer-text [$cx:parse $txt]]]]]]]]]]]
+
+[?def location-of pure [returns string] ($r::any)
+  [?let [= $hs [?for [in $h $r//header]
+                 [where [= [$lower [$string $h@name]] "location"]]
+                 [yield [$string $h@value]]]]
+    [?if [$ux:absent $hs] [then ""] [else [$strip-origin [$first $hs]]]]]]
+
+[; the Location is absolute; this client navigates by PATH, so the origin is
+   trimmed rather than re-parsed — it is our own base by construction. ]
+[?def strip-origin pure [returns string] ($u::string)
+  [?let [= $i [$strings:find $u "://"]]
+    [?if [not [$present $i]] [then $u]
+      [else [?let [= $j [$strings:find-from $u "/" [+ $i 3]]]
+              [?if [not [$present $j]] [then "/"] [else [$strings:slice $u $j [$strings:length $u]]]]]]]]]
+
+[?def post-headers pure [returns map] ($sid::string)
+  [?if [= $sid ""]
+    [then {Accept: "application/cx", Content-Type: "application/x-www-form-urlencoded"}]
+    [else {Accept: "application/cx", Content-Type: "application/x-www-form-urlencoded",
+           Cookie: [$concat "__Host-oriel-sid=" $sid]}]]]
+
+[?def form-encode pure [returns string] ($fields::any)
+  [$reduce [?for [in $f $fields]
+             [yield [$concat [$url:encode [$string $f@name]] "="
+                             [$url:encode [$string $f@value]]]]]
+    [?fn ($acc $s) [?if [= $acc ""] [then $s] [else [$concat $acc "&" $s]]]] ""]]
+
+# with-query — the route re-fetched under a filter term. The browser's
+# debounced `hx-get` hits the fragment endpoint; this client re-reads the
+# route with the same query, because a terminal has no fragment to swap into
+# — it has a tree to replace. Same query parameter, same server code path.
+[?def with-query pure [returns string] ($route::string $name::string $v::string)
+  [?if [= $v ""]
+    [then $route]
+    [else [$concat $route "?" [$url:encode $name] "=" [$url:encode $v]]]]]
+
+# ── the view document's parts ───────────────────────────────────────────────
+
+[?def view-tree pure [returns any] ($v::any)
+  [?let [= $t [$ux:first-child $v "ux:tree"]]
+    [?if [$ux:absent $t]
+      [then [ux:text ""]]
+      [else [?let [= $k $t/*] [?if [$ux:absent $k] [then [ux:text ""]] [else [$first $k]]]]]]]]
+
+[?def view-ctx pure [returns map] ($v::any)
+  {route:   [$string [$ux:first-child $v "route"]],
+   feature: [$string [$ux:first-child $v "feature"]],
+   path:    [$string [$ux:first-child $v "path"]],
+   bind:    [$ux:first-child $v "ux:render-ctx"]}]
+
+# ── the shell's chrome ──────────────────────────────────────────────────────
+
+[?def keymap scope=public pure [returns any] ()
+  ([key key="1-9" does="panel"], [key key="↑↓ jk" does="item"],
+   [key key="←→" does="in item"], [key key="enter" does="open"],
+   [key key="a" does="add"], [key key="[ ]" does="page"],
+   [key key="- +" does="qty"], [key key="z" does="zoom"],
+   [key key="/" does="search"], [key key="g" does="reload"],
+   [key key="q" does="quit"])]
+
+# frame — the whole screen: a title line, the painted surface, a message line,
+# and the footer keymap. The surface is painted at the LIVE window width, so a
+# resize repaints and never re-fetches: geometry is a paint-time input.
+# RAW MODE NEEDS \r\n, and this is the shell's business rather than the
+# renderer's. `cfmakeraw` turns off ONLCR, the output post-processing that maps
+# a bare newline to carriage-return-newline — so `\n` moves the cursor DOWN
+# without returning it to column 0, and every line starts where the previous
+# one ended. On a wide terminal that reads as a staircase with the panel
+# borders drifting rightwards and blank-looking rows in between, which is
+# exactly what it looked like.
+#
+# The painter stays newline-joined: it produces LINES, and what terminates a
+# line on a particular tty is the shell's problem. A golden fixture would be
+# wrong to carry \r.
+[?def crlf pure [returns string] ($ls::any)
+  [$reduce $ls [?fn ($acc $x) [?if [= $acc ""] [then $x] [else [$concat $acc "\r\n" $x]]]] ""]]
+
+[; cursor — WHERE YOU ARE AND WHAT YOU ARE ON. A ring of 79 stops with no
+   readout is a cursor you have to find by scanning, every time. The mark on
+   the element says "here"; this says "here, out of how many, and what happens
+   if you press Enter" — which is the question a first-time reader actually
+   has. lazygit puts the same line at the bottom for the same reason. ]
+[?def cursor pure [returns string] ($fs::any $fi::int $th::any)
+  [?if [= [$count $fs] 0]
+    [then ""]
+    [else
+      [?let
+        [= $n [$count $fs]]
+        [= $i [+ [$wrap-i [- $fi 1] $n] 1]]
+        [= $f [$nth $fs $i]]
+        [= $what [?let [= $c [$ux:str-or $f@card ""]]
+                   [?if [= $c ""] [then [$kind-word [$ux:str-or $f@kind ""]]] [else $c]]]]
+        [$tui:style [$concat " \u25b8 " [$panel-of $f] "  \u2502  " $what
+                             "   \u2502   " [$verbs-of $fs $fi]]
+                    $th "accent" true]]]]]
+
+[; the kind, in the reader's words rather than the tree's. `t:facetval` is what
+   the renderer calls it; "filter" is what it does. ]
+[?def kind-word pure [returns string] ($k::string)
+  [?match $k
+    [case "t:navitem"  "menu"]
+    [case "t:link"     "link"]
+    [case "t:trow"     "row"]
+    [case "t:crumb"    "breadcrumb"]
+    [case "t:facetval" "narrow by this"]
+    [case "t:sortopt"  "sort by this"]
+    [case "t:page"     "page"]
+    [case "t:step"     "checkout step"]
+    [case "t:aside"    "close"]
+    [case "t:action"   "button"]
+    [case "t:submit"   "submit"]
+    [case "t:quantity"  "quantity  (- / + to change)"]
+    [case "t:filter"   "search box  (just type)"]
+    [case "t:input"    "text box  (just type)"]
+    [case "t:select"   "choice"]
+    [else $k]]]
+
+[; ═══ THE TERMINAL LAYOUT ═══════════════════════════════════════════════════
+   REBUILT FROM NOTHING, because everything before this painted the SURFACE
+   DOCUMENT and then decorated it. A border around a scrolled web page is not a
+   panel, a nav bar rendered as a row of links inside that border is not a
+   header, and a hero paragraph occupying eight rows of a forty-row terminal is
+   a browser's idea of what matters.
+
+   A terminal layout is not a document. It is a FIXED GEOMETRY of panels that
+   the reader learns once and then stops thinking about — which is the whole of
+   why lazygit and k9s are navigable. So the shell no longer paints the tree;
+   it CLASSIFIES the tree into slots and lays the slots out itself:
+
+     header    the nav, the location, the search prompt — one or two lines,
+               never a panel, because you do not navigate INTO chrome.
+     sidebar   the narrowing and the ordering: the things that change what the
+               list contains.
+     main      the list. Whatever the surface is ABOUT — a grid, a table, a
+               form. This is where the terminal opens and where it spends its
+               rows.
+     detail    the selected item, in full. lazygit's right pane: a list is only
+               navigable when you can see what you have selected without
+               leaving the list.
+     message   what just happened.
+     keys      what you can do.
+
+   The classification is by ELEMENT NAME and nothing else, so it holds for any
+   surface the projection produces: a form with no list opens in `main`; a
+   dashboard of three tables gets three panels; a page with no facets simply
+   has no sidebar and the list takes the width.
+
+   PROSE IS DROPPED. A blurb, a hero, a marketing paragraph is content a
+   browser has room for and a terminal does not, and keeping it was the reason
+   six rows of a category page said nothing. It is not lost — it is in the
+   detail pane when it belongs to the selection. ]
+
+[; ── W23: SLOT-OF IS RETIRED ─────────────────────────────────────────────────
+   The name→slot classification table died with it. What remains is not a
+   classifier:
+     • the SIDE COLUMN exists only where the tree DECLARES it — a panel named
+       narrow or sort (P0-101). Nothing is guessed into the side any more; a
+       panel-less surface that narrows paints its narrowing IN THE FLOW,
+       visible, in document order.
+     • `main-kind` is the shell's rendering knowledge of what a terminal
+       spends its rows on — the blocks a k9s-class layout paints in the list
+       panel. Facet and sort join it exactly so a panel-less surface degrades
+       to visible-in-flow rather than to silently dropped.
+     • prose keeps its own slot as the FALLBACK: dropped when main has real
+       content (a hero paragraph is a browser's idea of what matters),
+       painted when it is all the page has (the W18 empty-basket defect).
+     • chrome (nav, crumbs, filter, steps, status) never reaches a panel: the
+       shell paints its own header, location and message lines from the tree,
+       and none of those elements is a container, so collection walks past
+       them. ]
+[?def main-kind pure [returns bool] ($n::string)
+  [$ux:has-str ("t:grid", "t:table", "t:form", "t:list", "t:facet", "t:sort") $n]]
+
+[; the tree is a nest of regions and cards; the slots are the blocks INSIDE
+   them. This flattens past the containers so a facet three regions deep still
+   lands in the sidebar. ]
+[; the hits are WRAPPED and read back with the descendant axis, because
+   `[?splice]` is not legal in a `[yield]` slot and a recursive collector
+   otherwise yields sequences of sequences. One wrapper, one `//hit`, flat. ]
+[?def slot-blocks pure [returns any] ($t::any $slot::string)
+  [?let
+    [= $box [$collect-slot $t $slot]]
+    [= $bs [?for [in $h $box//hit] [yield [$first $h/*]]]]
+    [; a LONE main panel dissolves into the shell's own frame (the frame IS
+       the group — browse's results); SEVERAL keep their own titled boxes,
+       because when there are groups the grouping is content (W25's account:
+       schedules and returns, P0-101's case-file argument). ]
+    [?if [= $slot "main"]
+      [then [?if [= [$count $bs] 1]
+              [then [?let [= $b0 [$first $bs]]
+                      [?if [= [$name $b0] "t:panel"]
+                        [then [?for [in $k $b0/*] [yield $k]]]
+                        [else $bs]]]]
+              [else $bs]]]
+      [else $bs]]]]
+
+[; A PANEL IS A SLOT DEFINITION, NOT A BLOCK TO CLASSIFY (P0-101). Where a
+   tree declares panels, the shell reads the grouping instead of guessing it:
+   a panel's whole subtree lands in the slot its NAME maps to — this shell's
+   own geography keeps narrow and sort in the side column and everything else
+   in main — and its children are contributed wholesale, never re-classified.
+   The name→slot classification table this used to fall back on is RETIRED
+   (W23): the side column exists only where a panel declares it. ]
+[?def panel-slot pure [returns string] ($t::any)
+  [?let [= $n [$ux:str-or $t@name ""]]
+    [?if [$ux:has-str ("narrow", "sort") $n] [then $n] [else "main"]]]]
+
+[?def collect-all pure [returns any] ($t::any)
+  [?if [$ux:seq-child $t]
+    [then [hits [?for [in $m $t] [yield [$collect-all $m]]]]]
+    [else [hits [hit $t]]]]]
+
+[?def collect-slot pure [returns any] ($t::any $slot::string)
+  [?if [$ux:seq-child $t]
+    [then [hits [?for [in $m $t] [yield [$collect-slot $m $slot]]]]]
+    [else
+      [?if [= [$name $t] "t:panel"]
+        [then [?if [= [$panel-slot $t] $slot]
+                [; the side slots dissolve a panel into the shell's own boxes
+                   (it draws narrow/sort itself); MAIN keeps the panel whole —
+                   slot-blocks decides whether it paints its own frame. ]
+                [then [?if [= $slot "main"]
+                        [then [hits [hit $t]]]
+                        [else [hits [?for [in $k $t/*] [yield [$collect-all $k]]]]]]]
+                [else [hits]]]]
+        [else
+          [?if [and [= $slot "main"] [$main-kind [$name $t]]]
+            [then [hits [hit $t]]]
+            [else [?if [and [= $slot "prose"] [= [$name $t] "t:para"]]
+                    [then [hits [hit $t]]]
+                    [else [?if [$container $t]
+                            [then [hits [?for [in $k $t/*] [yield [$collect-slot $k $slot]]]]]
+                            [else [hits]]]]]]]]]]]]
+
+[?def container pure [returns bool] ($t::any)
+  [$ux:has-str ("t:region", "t:card", "t:aside") [$name $t]]]
+
+# ── drawing ─────────────────────────────────────────────────────────────────
+
+[?def blank-lines pure [returns any] ($n::int $w::int)
+  [?if [<= $n 0] [then ()] [else [?for [in $i [$range 1 $n]] [yield [$strings:repeat " " $w]]]]]]
+
+[; a panel CLIPS in both directions. Padding without truncating is why one
+   long line in the sidebar drew straight through its own border. ]
+[?def fit pure [returns string] ($l::string $w::int)
+  [?if [> [$tui:vis-len $l] $w]
+    [then [$concat [$strings:slice $l 1 [- $w 1]] "\u2026"]]
+    [else [$tui:pad-vis $l $w]]]]
+
+[?def clip-lines pure [returns any] ($ls::any $n::int $w::int)
+  [?let [= $have [$count $ls]]
+    [?for [in $i [$range 1 $n]]
+      [yield [?if [<= $i $have] [then [$fit [$nth $ls $i] $w]]
+               [else [$strings:repeat " " $w]]]]]]]
+
+[; a panel: a titled border, its contents clipped to the box, and `i of n` when
+   the panel holds a selection. The focused one is drawn in the focus tone —
+   which is the whole of "where am I", and it is one attribute. ]
+[?def draw-panel pure [returns any] ($title::string $ls::any $w::int $h::int
+                                     $on::bool $at::int $n::int $th::any)
+  [?let
+    [= $tone [?if $on [then "focus"] [else "border"]]]
+    [= $cnt  [?if [> $n 0] [then [$concat " " [$string $at] " of " [$string $n] " "]] [else ""]]]
+    [= $lead [$concat "\u250c\u2500 " $title " "]]
+    [= $fill [- [- $w [$tui:vis-len $lead]] [+ [$tui:vis-len $cnt] 1]]]
+    [= $top  [$tui:style [$concat $lead [$strings:repeat "\u2500" [?if [< $fill 0] [then 0] [else $fill]]]
+                                 $cnt "\u2510"] $th $tone true]]
+    [= $bot  [$tui:style [$concat "\u2514" [$strings:repeat "\u2500" [- $w 2]] "\u2518"] $th $tone true]]
+    [= $bar  [$tui:style "\u2502" $th $tone true]]
+    [= $body [$clip-lines $ls [- $h 2] [- $w 4]]]
+    [?let [= $box [pl [l [?attr "v" $top]]
+                      [?splice [?for [in $x $body]
+                                 [yield [l [?attr "v" [$concat $bar " " $x " " $bar]]]]]]
+                      [l [?attr "v" $bot]]]]
+      [?for [in $x $box/*] [yield [$ux:str-or $x@v ""]]]]]]
+
+[; two columns, zipped. The shorter one is padded so the frame stays square. ]
+[; stack — two painted line runs, one above the other. The strings ride a
+   carrier so the concatenation is a tree read, not a hand-rolled fold. ]
+[?def stack pure [returns any] ($a::any $b::any)
+  [?let [= $box [st [?splice [?for [in $x $a] [yield [l [?attr "v" $x]]]]]
+                    [?splice [?for [in $x $b] [yield [l [?attr "v" $x]]]]]]]
+    [?for [in $x $box/*] [yield [$string $x@v]]]]]
+
+[?def beside pure [returns any] ($a::any $b::any $wa::int $wb::int)
+  [?let
+    [= $n [?let [= $x [$count $a]] [= $y [$count $b]] [?if [> $x $y] [then $x] [else $y]]]]
+    [?for [in $i [$range 1 $n]]
+      [yield [$concat [?if [<= $i [$count $a]] [then [$tui:pad-vis [$nth $a $i] $wa]] [else [$strings:repeat " " $wa]]]
+                      [?if [<= $i [$count $b]] [then [$nth $b $i]] [else ""]]]]]]]
+
+# ── the slots, painted ──────────────────────────────────────────────────────
+
+[?def slot-lines pure [returns any] ($t::any $slot::string $opts::map $w::int)
+  [?let
+    [= $bs [$slot-blocks $t $slot]]
+    [; the painter takes its width from OPTS, not from an argument. Passing a
+       width that nothing read is why the sidebar drew at the full terminal
+       width and straight through its own border. ]
+    [= $o2 [$cx:merge $opts {width: $w}]]
+    [= $box [sl [?for [in $b $bs]
+                  [yield [blk [?for [in $ln [$tui:lines-of $b $o2]]
+                                [yield [l [?attr "v" $ln]]]]]]]]]
+    [?for [in $x $box//l] [yield [$ux:str-or $x@v ""]]]]]
+
+[; with no breadcrumb — a home page, a form — the header says what the surface
+   IS, taken from its own first heading. A bare brand name tells a reader
+   nothing they did not already know. ]
+[?def title-of pure [returns string] ($tt::any)
+  [?let [= $hs $tt//t:heading]
+    [?if [$ux:absent $hs] [then ""] [else [?let [= $h0 [$first $hs]] [$strings:trim [$string $h0]]]]]]]
+
+[; the panel NAME a slot holds, taken from the first block in it — so the list
+   is called what its contents are called and not what the cursor is doing. ]
+[?def slot-panel pure [returns string] ($tt::any $slot::string)
+  [?let [= $bs [$slot-blocks $tt $slot]]
+    [?if [$ux:absent $bs]
+      [then $slot]
+      [else [?let [= $b0 [$first $bs]]
+              [?if [= [$name $b0] "t:panel"]
+                [then [$lower [$ux:str-or $b0@label "main"]]]
+                [else [$block-panel [$name $b0]]]]]]]]]
+
+[?def block-panel pure [returns string] ($n::string)
+  [?match $n
+    [case "t:grid"  "results"] [case "t:table" "results"]
+    [case "t:list"  "results"] [case "t:form"  "form"]
+    [case "t:facet" "narrow"]  [case "t:sort"  "sort"]
+    [case "t:list"  "items"]
+    [else $n]]]
+
+[; a multi-step flow is WHERE YOU ARE, so it goes where the location goes.
+   Painting it as a block inside the form cost a row and buried it. ]
+[?def steps-line pure [returns string] ($tt::any)
+  [?let [= $ss $tt//t:step]
+    [?if [$ux:absent $ss]
+      [then ""]
+      [else [$reduce [?for [in $x $ss]
+                       [yield [?let [= $st [$ux:str-or $x@state "ahead"]]
+                                [?if [= $st "current"]
+                                  [then [$strings:upper [$string $x]]]
+                                  [else [?if [= $st "done"] [then [$concat [$string $x] " \u2713"]]
+                                          [else [$string $x]]]]]]]]
+              [?fn ($a $b) [?if [= $a ""] [then $b] [else [$concat $a "  \u203a  " $b]]]] ""]]]]]
+
+[?def where-line pure [returns string] ($tt::any)
+  [?let [= $cs $tt//t:crumb]
+    [?if [$ux:absent $cs]
+      [then ""]
+      [else [$reduce [?for [in $c $cs] [yield [$strings:trim [$tui:inline $c {color: false}]]]]
+              [?fn ($a $b) [?if [= $a ""] [then $b] [else [$concat $a " / " $b]]]] ""]]]]]
+
+# ── the screen ──────────────────────────────────────────────────────────────
+
+[?def frame pure [returns string] ($tt::any $route::string $msg::string $opts::map $w::int $h::int
+                                   $fs::any $fi::int $zoom::string $title::string)
+  [?let
+    [= $th   [$tui:base-theme]]
+    [= $here [$panel-of [$at $fs $fi]]]
+
+    [; the header: brand and location on one line, the panel index on the next.
+       Chrome is a LINE, never a panel — you do not navigate into it, you jump
+       to it with a number. ]
+    [; the header line is the LOCATION, not the menu. The menu is panel [1] and
+       reachable by number; repeating it here cost a row and said nothing. ]
+    [= $loc  [?let [= $st [$steps-line $tt]]
+               [?if [= $st ""] [then [$where-line $tt]] [else $st]]]]
+    [= $bar  [$panel-bar $fs $fi $th]]
+
+    [= $sw   [?if [> $w 100] [then 30] [else [?if [> $w 76] [then 26] [else 0]]]]]
+    [= $narrow [$slot-lines $tt "narrow" $opts [- $sw 4]]]
+    [= $sortl  [$slot-lines $tt "sort"   $opts [- $sw 4]]]
+    [= $has-n  [not [$ux:absent $narrow]]]
+    [= $has-s  [not [$ux:absent $sortl]]]
+    [= $has-side [and [> $sw 0] [or $has-n $has-s]]]
+    [= $mw   [?if $has-side [then [- $w $sw]] [else $w]]]
+
+    [; the rows the panels get: everything the chrome and the footer do not. ]
+    [= $rows [?let [= $r [- $h 8]] [?if [< $r 5] [then 5] [else $r]]]]
+
+    [= $main [?let [= $m0 [$slot-lines $tt "main" $opts [- $mw 4]]]
+               [?if [$ux:absent $m0]
+                 [then [$slot-lines $tt "prose" $opts [- $mw 4]]]
+                 [else $m0]]]]
+    [= $det  [$detail-lines $fs $fi $tt $opts [- $w 4]]]
+
+    [; PANELS SIZE TO WHAT IS IN THEM. A list of six departments in a panel
+       twenty rows tall is dead space where a reader expects information, and
+       lazygit never shows it: its panels are as tall as they need to be and the
+       rest of the window goes to whatever else is on screen. So the list asks
+       for its content plus its border, the detail asks for its own, and what is
+       left over goes to the list — which is the one that grows. ]
+    [= $dwant [+ [$count $det] 2]]
+    [= $mwant [+ [$count $main] 2]]
+    [= $dh   [?if [> $dwant [$idiv $rows 2]] [then [$idiv $rows 2]]
+               [else [?if [< $dwant 4] [then 4] [else $dwant]]]]]
+    [= $lh   [?let [= $x [- $rows $dh]]
+               [?if [> $x $mwant] [then [?if [< $mwant 6] [then 6] [else $mwant]]] [else $x]]]]
+    [= $mtop [$focus-window $main [- $lh 2] $opts]]
+
+    [; EACH PANEL IS TITLED WITH ITS OWN NAME AND LIT WHEN IT HOLDS THE CURSOR.
+       The list was titled with whatever panel had focus, so standing in the
+       facets renamed the results panel "narrow" — and only the list was ever
+       drawn as focused, so moving into the sidebar left the highlight behind.
+       "Which panel am I in" is the question a bordered layout exists to answer
+       and it was answering it wrongly. ]
+    [= $mname [$slot-panel $tt "main"]]
+    [= $lpanel [$draw-panel $mname $mtop $mw $lh [= $here $mname]
+                            [$panel-pos $fs $fi $mname] [$panel-count $fs $mname] $th]]
+    [; two side panels when the page narrows AND sorts — each titled with the
+       name the panel bar already used, each lit only when it holds the
+       cursor. The narrow panel sizes to its content (capped so the sort
+       panel keeps at least its border and a row) and the sort panel takes
+       the rest, so the two together always fill exactly the main panel's
+       height and `beside` stays aligned. ]
+    [= $spanel [?if $has-side
+                 [then [?if [and $has-n $has-s]
+                         [then [?let
+                                 [= $want [+ [$count $narrow] 2]]
+                                 [= $cap  [- $lh 4]]
+                                 [= $nh   [?if [> $want $cap] [then $cap] [else $want]]]
+                                 [$stack
+                                   [$draw-panel "narrow" $narrow $sw $nh [= $here "narrow"]
+                                                [$panel-pos $fs $fi "narrow"] [$panel-count $fs "narrow"] $th]
+                                   [$draw-panel "sort" $sortl $sw [- $lh $nh] [= $here "sort"]
+                                                [$panel-pos $fs $fi "sort"] [$panel-count $fs "sort"] $th]]]]
+                         [else [?if $has-n
+                                 [then [$draw-panel "narrow" $narrow $sw $lh [= $here "narrow"]
+                                                    [$panel-pos $fs $fi "narrow"] [$panel-count $fs "narrow"] $th]]
+                                 [else [$draw-panel "sort" $sortl $sw $lh [= $here "sort"]
+                                                    [$panel-pos $fs $fi "sort"] [$panel-count $fs "sort"] $th]]]]]]
+                 [else ()]]]
+    [= $dpanel [$draw-panel "detail" $det $w $dh false 0 0 $th]]
+
+    [= $band [?if $has-side [then [$beside $spanel $lpanel $sw $mw]] [else $lpanel]]]
+
+    [$concat
+      [$tui:clear-home]
+      [$tui:style [$tui:pad-vis [$concat " " $title "   "
+                                  [?if [= $loc ""] [then [$title-of $tt]] [else $loc]]] $w]
+                  $th "heading" true] "\r\n"
+      " " $bar
+      [?if [= $zoom ""] [then ""] [else [$tui:style "   zoomed" $th "focus" true]]] "\r\n"
+      [$crlf $band] "\r\n"
+      [$crlf $dpanel] "\r\n"
+      [?if [= $msg ""] [then ""] [else [$concat [$tui:style [$concat " " $msg] $th "tone-info" true] "\r\n"]]]
+      [$tui:status-bar [$keymap] $w $opts]]]]
+
+[; the list scrolls inside its own panel, around the selected row. ]
+[?def focus-window pure [returns any] ($ls::any $rows::int $opts::map)
+  [?let
+    [= $n [$count $ls]]
+    [= $at [$focus-line $ls]]
+    [?if [or [<= $rows 0] [<= $n $rows]]
+      [then $ls]
+      [else
+        [?let
+          [= $want [- $at [$cast [/ $rows 3] :int]]]
+          [= $top  [?if [< $want 1] [then 1]
+                     [else [?if [> [+ $want $rows] [+ $n 1]] [then [+ [- $n $rows] 1]] [else $want]]]]]
+          [?for [in $i [$range $top [+ $top [- $rows 1]]]] [yield [$nth $ls $i]]]]]]]]
+
+[?def focus-line pure [returns int] ($ls::any)
+  [?let [= $hits [?for [in $i [$range 1 [$count $ls]]]
+                   [= $l [$nth $ls $i]]
+                   [where [$contains $l "\u25b8"]]
+                   [yield $i]]]
+    [?if [$ux:absent $hits] [then 1] [else [$first $hits]]]]]
+
+[; THE DETAIL PANE — what lazygit's right side is for. A list is navigable only
+   when the selection explains itself without leaving the list. The content is
+   the selected item's OWN card, painted whole: every field the projection gave
+   it, including the prose the layout drops from the list. ]
+[?def detail-lines pure [returns any] ($fs::any $fi::int $tt::any $opts::map $w::int)
+  [?let
+    [= $f    [$at $fs $fi]]
+    [= $card [$ux:str-or $f@card ""]]
+    [= $c    [?if [= $card ""] [then ()] [else [$card-by-name $tt $card]]]]
+    [?if [$ux:found $c]
+      [then [$card-body-lines $c [$cx:merge $opts {width: $w}]]]
+      [; A SELECTION THAT IS NOT A CARD STILL EXPLAINS ITSELF. Standing on a
+         facet, a sort option, a page or a menu entry, "nothing selected" is
+         wrong — something IS selected, it just is not an item with fields. So
+         the pane says what the thing is and what activating it will do, which
+         is the same question the pane answers for a product and the reason a
+         detail pane is worth its rows. ]
+      [else [$stop-detail [$at $fs $fi] [$tui:base-theme] [?else $opts.color false]]]]]]
+
+[?def stop-detail pure [returns any] ($f::any $th::any $col::bool)
+  [?let
+    [= $kind [$kind-word [$ux:str-or $f@kind ""]]]
+    [= $to   [$ux:str-or $f@href ""]]
+    [= $verb [$ux:str-or $f@verb ""]]
+    [= $box [sd
+              [l [?attr "v" [$tui:style $kind $th "heading" $col]]]
+              [?for [in $x ($to)]
+                [where [not [= $x ""]]]
+                [yield [l [?attr "v" [$concat "  "
+                            [$tui:style [$tui:pad-vis "goes to" 14] $th "muted" $col] $x]]]]]
+              [?for [in $x ($verb)]
+                [where [not [= $x ""]]]
+                [yield [l [?attr "v" [$concat "  "
+                            [$tui:style [$tui:pad-vis "posts" 14] $th "muted" $col] $x]]]]]]]
+    [?for [in $x $box//l] [yield [$ux:str-or $x@v ""]]]]]
+
+[; THE DETAIL PANE IS BUILT, NOT RE-PAINTED. Painting the card's children back
+   through the renderer gave a box inside a box, and `[$name]` on a card's
+   children raises anyway — a `[?splice]`d body arrives as one sequence child,
+   not as siblings.
+   So the pane is assembled from what the item DECLARES: its name, then every
+   field it carries, then its prose. That is also the better pane: a terminal
+   detail view is a fact sheet, and the picture and the buy control belong to
+   the item's own page. ]
+[?def card-body-lines pure [returns any] ($c::any $opts::map)
+  [?let
+    [= $th [$tui:base-theme]]
+    [= $col [?else $opts.color false]]
+    [= $name [$card-title $c]]
+    [= $box [dl
+              [l [?attr "v" [$tui:style $name $th "heading" $col]]]
+              [?for [in $f $c//t:field]
+                [yield [l [?attr "v" [$concat "  "
+                            [$tui:style [$tui:pad-vis [$ux:str-or $f@label ""] 14] $th "muted" $col]
+                            [$strings:trim [$tui:inline $f {color: false}]]]]]]]
+              [; a FIELD-MODE quantity (W23 letter (i)) is a fact of the item
+                 the reader must SEE before stepping it — value and bounds,
+                 with the keys that change it named right here. ]
+              [?for [in $q $c//t:quantity]
+                [where [= [$ux:str-or $q@verb ""] ""]]
+                [yield [l [?attr "v" [$concat "  "
+                            [$tui:style [$tui:pad-vis [$ux:str-or $q@label "Quantity"] 14] $th "muted" $col]
+                            [$ux:str-or $q@value "1"]
+                            [$tui:style [$concat "  (" [$ux:str-or $q@min "1"] ".." [$ux:str-or $q@max "?"]
+                                                 ", - and + change it)"] $th "muted" $col]]]]]]
+              [?for [in $p $c//t:para]
+                [yield [l [?attr "v" [$concat "  " [$strings:trim [$string $p]]]]]]]]]
+    [?for [in $x $box//l] [yield [$ux:str-or $x@v ""]]]]]
+
+[?def card-by-name pure [returns any] ($tt::any $name::string)
+  [?let [= $hits [?for [in $c $tt//t:card]
+                   [where [= [$card-title $c] $name]] [yield $c]]]
+    [?if [$ux:absent $hits] [then ()] [else [$first $hits]]]]]
+
+[; the SAME spelling the focus record uses. `inline` now marks a focused link,
+   so a title taken through it carries the cursor glyph and matches nothing. ]
+[?def card-title pure [returns string] ($c::any)
+  [?let [= $hs $c//t:heading]
+    [?if [$ux:absent $hs] [then ""]
+      [else [?let [= $h0 [$first $hs]] [$strings:trim [$string $h0]]]]]]]
+
+# ── focus ───────────────────────────────────────────────────────────────────
+
+[?def focus-id-at pure [returns string] ($fs::any $i::int)
+  [?if [= [$count $fs] 0]
+    [then ""]
+    [else [?let [= $f [$nth $fs [+ [$wrap-i [- $i 1] [$count $fs]] 1]]] [$string $f@id]]]]]
+
+[; wrap-i — the ring index, wrapping in BOTH directions. `[/ a b]` is not
+   integer division in CX (`[/ -1 3]` is -0.333…), so the quotient is
+   truncated explicitly; without that the computed index arrives at `[$nth]`
+   as a float and the refusal names the wrong argument. ]
+[?def wrap-i pure [returns int] ($a::int $n::int)
+  [?let [= $q [$cast [/ $a $n] :int]]
+    [= $r [- $a [* $n $q]]]
+    [?if [< $r 0] [then [+ $r $n]] [else $r]]]]
+
+[?def focused-el pure [returns any] ($fs::any $id::string)
+  [?let [= $h [?for [in $f $fs] [where [= [$string $f@id] $id]] [yield $f]]]
+    [?if [$exists $h] [then [$first $h]] [else [t:focus id="" kind="" name="" verb="" href=""]]]]]
+
+# index-of-kind — the ring position of the first focusable of a kind. `/`
+# jumps to the filter with it, which is the fzf reflex and the single largest
+# usability gap between a terminal table and a browser one.
+[?def index-of-kind pure [returns int] ($fs::any $kind::string)
+  [?let
+    [= $hits [?for [in $i [$range 1 [$count $fs]]]
+               [= $f [$nth $fs $i]]
+               [where [= [$string $f@kind] $kind]]
+               [yield $i]]]
+    [?if [$exists $hits] [then [$cast [$first $hits] :int]] [else 0]]]]
+
+# stop-at — the next or previous PANEL boundary from where the ring is now.
+#
+# TWO SCALES OF MOVEMENT, which is the thing a flat ring cannot give you. A
+# table with twenty rows puts twenty tab stops between the operator and the
+# form underneath it, and no amount of polish on the individual stops fixes
+# that. `tab` stays fine-grained; `n`/`p` step panel to panel. Both wrap, for
+# the same reason the ring does.
+[?def stop-at pure [returns int] ($tt::any $fi::int $dir::int)
+  [?let
+    [= $stops [$tui:panel-stops $tt]]
+    [= $idx   [?for [in $s $stops] [yield [$cast $s@i :int]]]]
+    [?if [$ux:absent $idx]
+      [then $fi]
+      [else
+        [?if [> $dir 0]
+          [then [?let [= $after [?for [in $i $idx] [where [> $i $fi]] [yield $i]]]
+                  [?if [$ux:absent $after] [then [$first $idx]] [else [$first $after]]]]]
+          [else [?let [= $before [?for [in $i $idx] [where [< $i $fi]] [yield $i]]]
+                  [?if [$ux:absent $before]
+                    [then [$nth $idx [$count $idx]]]
+                    [else [$nth $before [$count $before]]]]]]]]]]]
+
+# ── editing ─────────────────────────────────────────────────────────────────
+#
+# The overlay is a VALUE, rebuilt per keystroke — no mutation, which is what
+# lets the loop carry it as declared `[?loop]` state. A form's submitted
+# fields are read back OUT of the rendered terminal tree, so what is sent is
+# exactly what is displayed.
+
+[?def set-value pure [returns any] ($vals::any $name::string $text::string)
+  [?let [= $c [vals [?for [in $v $vals] [where [not [= [$string $v@name] $name]]] [yield $v]]
+                    [val [?attr "name" $name] [?attr "text" $text]]]]
+    $c//val]]
+
+[?def get-value pure [returns string] ($vals::any $name::string)
+  [?let [= $h [?for [in $v $vals] [where [= [$string $v@name] $name]] [yield [$string $v@text]]]]
+    [?if [$exists $h] [then [$first $h]] [else ""]]]]
+
+[?def chop pure [returns string] ($s::string)
+  [?if [<= [$string-length $s] 1] [then ""] [else [$substring $s 1 [- [$string-length $s] 1]]]]]
+
+# control-name — the name a focusable edits, if it edits one.
+[?def control-name pure [returns string] ($f::any)
+  [?match [$ux:str-or $f@kind ""]
+    [case "t:input"  [$ux:str-or $f@name ""]]
+    [case "t:filter" [$ux:str-or $f@name ""]]
+    [else ""]]]
+
+[?def is-filter pure [returns bool] ($f::any) [= [$ux:str-or $f@kind ""] "t:filter"]]
+
+# ── activation ──────────────────────────────────────────────────────────────
+#
+# `[break]`/`[continue]` are loop clause-heads, so a helper cannot return one.
+# `activate` therefore returns the NEXT STATE as data and the loop rebinds
+# from it — which is the better shape anyway: what Enter does on a focusable
+# is a pure function of the focusable, and the loop stays the only thing that
+# iterates.
+
+[?def activate impure [returns element] ($tt::any $cur::any $route::string $vals::any $fi::int $sid::string)
+  [?match [$ux:str-or $cur@kind ""]
+
+    [; NAVIGATION — every focusable that carries an href. Drill-down needed no
+       new vocabulary (the key column projects an ordinary link and this
+       renderer activates it from the row), and neither did any of the members
+       W10 added: a facet value, a sort option, a page link, a crumb, a done
+       step and an aside's dismiss are all just places to go.
+
+       This list was three cases long and the store gave it six more. The
+       renderer had been painting facets and pages as focus stops since W10 and
+       the SHELL did nothing when you pressed Enter on one — the ring offered a
+       stop that led nowhere, which is the inert-but-rendered failure the
+       vocabulary refuses and the shell had reintroduced. ]
+    [case "t:navitem"  [$goto [$ux:str-or $cur@href ""] $route $vals $fi]]
+    [case "t:link"     [$goto [$ux:str-or $cur@href ""] $route $vals $fi]]
+    [case "t:trow"     [$goto [$ux:str-or $cur@href ""] $route $vals $fi]]
+    [case "t:crumb"    [$goto [$ux:str-or $cur@href ""] $route $vals $fi]]
+    [case "t:facetval" [$goto [$ux:str-or $cur@href ""] $route $vals $fi]]
+    [case "t:sortopt"  [$goto [$ux:str-or $cur@href ""] $route $vals $fi]]
+    [case "t:page"     [$goto [$ux:str-or $cur@href ""] $route $vals $fi]]
+    [case "t:step"     [$goto [$ux:str-or $cur@href ""] $route $vals $fi]]
+    [case "t:aside"    [$goto [$ux:str-or $cur@href ""] $route $vals $fi]]
+
+    [; a submit collects the enclosing form's fields OUT OF THE RENDERED TREE
+       — hidden fields included, which is how a CSRF token would ride along —
+       and posts them to the same intent wire the browser posts to. ]
+    [case "t:submit"
+     [?let
+       [= $fid [$after [$ux:str-or $cur@id ""] 5]]
+       [= $fs  [$tui:form-inputs $tt $fid]]
+       [= $vb  [$form-verb $tt $fid]]
+       [= $ans [$post-intent $vb $fs $sid]]
+       [$after-post $ans $vb $route $vals $fi]]]
+
+    [; AN ACTION POSTS ITS PARAMETERS. It was posting the verb and nothing else,
+       so "Add to basket" reached the command layer without a SKU and was
+       refused — correctly, and for the projection's mistake rather than the
+       customer's. The params are on the element (P0-56); the focus record only
+       carries the id, so the element is looked up by it.
+
+       A confirming action is a NAVIGATION, not a post (P0-67): it goes to the
+       confirmation view, which is a real place, and the post lives there. ]
+    [; P0-99: an unavailable action is a focus stop that DOES NOT ACTIVATE and
+       announces its reason in the status line — the same answer the quantity
+       gives at a bound ("already at the lowest"), generalized. The check
+       reads the element, not the focus record: a record wide enough to carry
+       availability would be a second copy of the element. ]
+    [case "t:action"
+     [?let [= $a [$action-by-focus $tt [$ux:str-or $cur@id ""]]]
+       [?if [and [$ux:found $a] [= [$ux:str-or $a@available "true"] "false"]]
+         [then [$next-state $route [$ux:str-or $a@reason "not available right now"]
+                 $fi false false $vals]]
+         [else
+           [?if [not [= [$ux:str-or $cur@href ""] ""]]
+             [then [$goto [$ux:str-or $cur@href ""] $route $vals $fi]]
+             [else
+               [?let [= $vb [$ux:str-or $cur@verb ""]]
+                 [= $ans [$post-intent $vb [$action-fields $tt [$ux:str-or $cur@id ""]] $sid]]
+                 [$after-post $ans $vb $route $vals $fi]]]]]]]]
+
+    [else [$next-state $route "" $fi false false $vals]]]]
+
+[; …-by-focus — the element the ring is on. `focusables` flattens the tree to
+   focus RECORDS carrying (id, kind, name, verb, href, card), which is all a
+   ring needs and not enough to act: the parameters live on the element. One
+   lookup by focus id closes the gap without widening the record, because a
+   focus record describing a whole element would be a second copy of it. ]
+[; THE TYPED AXIS, not `//*` and a name test. `$tt//*` walks every node in the
+   tree including the ones that are not elements, and `[$name]` on one of those
+   RAISES — which killed the whole keystroke: the intent never posted, the
+   repaint never happened, and the screen simply did not move. A key that does
+   nothing visible is the worst possible failure, because there is nothing to
+   report and nothing to read.
+   `//t:action` asks the tree for the thing by name, which is what the axis is
+   for, and it is a fraction of the work on a page with a thousand nodes. ]
+[?def action-by-focus pure [returns any] ($tt::any $fid::string)
+  [?let [= $hits [?for [in $e $tt//t:action]
+                   [where [= [$ux:str-or $e@focus ""] $fid]] [yield $e]]]
+    [?if [$ux:absent $hits] [then ()] [else [$first $hits]]]]]
+
+[?def quantity-by-focus pure [returns any] ($tt::any $fid::string)
+  [?let [= $hits [?for [in $e $tt//t:quantity]
+                   [where [= [$ux:str-or $e@focus ""] $fid]] [yield $e]]]
+    [?if [$ux:absent $hits] [then ()] [else [$first $hits]]]]]
+
+[; `[t:param name= value=]` is exactly the shape `form-encode` wants, which is
+   not luck: the terminal action carries its parameters as children and the web
+   form carries them as hidden fields, and both are the same `[ux:param]`. ]
+[?def action-fields pure [returns any] ($tt::any $fid::string)
+  [?let [= $a [$action-by-focus $tt $fid]]
+    [?if [not [$ux:found $a]]
+      [then ()]
+      [; a FIELD-MODE quantity child (W23 letter (i)) rides the act's post as
+         one more field; the rendered value already carries the shell's local
+         steps, so what is sent is exactly what is displayed. ]
+      [else [?let [= $box [af [?splice [?for [in $p $a/t:param] [yield $p]]]
+                              [?splice [?for [in $q $a/t:quantity]
+                                         [where [= [$ux:str-or $q@verb ""] ""]]
+                                         [yield [t:param [?attr "name" [$ux:str-or $q@name "qty"]]
+                                                         [?attr "value" [$ux:str-or $q@value "1"]]]]]]]]
+              [?for [in $x $box/*] [yield $x]]]]]]]
+
+# step-qty — `-` and `+` on a focused quantity, which is what a keyboard has
+# instead of two adjacent buttons. The bounds are on the element, so a step
+# past one is refused HERE rather than by the command layer: the control knows
+# its own range and saying so is faster and kinder than a round trip.
+[?def step-qty impure [returns element] ($tt::any $cur::any $route::string $vals::any
+                                        $fi::int $sid::string $delta::int)
+  [?let
+    [= $st [$quantity-by-focus $tt [$ux:str-or $cur@id ""]]]
+    [?if [not [$ux:found $st]]
+      [then [$next-state $route "" $fi false false $vals]]
+      [else
+        [?let
+          [= $v  [+ [$cast [$ux:str-or $st@value "1"] :int] $delta]]
+          [= $lo [$cast [$ux:str-or $st@min "0"] :int]]
+          [= $hi [$cast [$ux:str-or $st@max "999"] :int]]
+          [?if [or [< $v $lo] [> $v $hi]]
+            [then [$next-state $route
+                    [?if [< $v $lo] [then "already at the lowest"] [else "no more in stock"]]
+                    $fi false false $vals]]
+            [else
+              [; FIELD MODE (W23 letter (i)): no verb, so no wire — the step
+                 is a LOCAL edit the repaint shows and the enclosing act
+                 posts. With a verb it stays P0-102: every step is an intent. ]
+              [?if [= [$ux:str-or $st@verb ""] ""]
+                [then [$next-state $route [$concat "quantity " [$string $v]] $fi false false
+                        [$set-value $vals [$ux:str-or $st@name "qty"] [$string $v]]]]
+                [else
+                  [?let
+                    [= $fields [$qty-fields $st $v]]
+                    [= $ans [$post-intent [$ux:str-or $st@verb ""] $fields $sid]]
+                    [$after-post $ans [$concat "quantity " [$string $v]] $route $vals $fi]]]]]]]]]]]
+
+[?def qty-fields pure [returns any] ($st::any $v::int)
+  [?let
+    [= $box [qf [?splice [?for [in $p $st/t:param] [yield $p]]]
+                [t:param [?attr "name" [$ux:str-or $st@name "qty"]] [?attr "value" [$string $v]]]]]
+    [?for [in $x $box/*] [yield $x]]]]
+
+[; ── THE NAVIGATION MODEL ────────────────────────────────────────────────────
+   REBUILT, because three rounds of patching a control ring did not make it
+   navigable and the owner was right about why: this is a k9s-class surface and
+   it had a browser's tab order.
+
+   A browser's model is a RING OF CONTROLS: tab visits every focusable in
+   document order. That is correct for a browser, where a pointer exists and
+   tab is the fallback. lazygit and k9s use a different model entirely —
+   PANELS, an ITEM SELECTED inside one, and VERBS ON KEYS that act on the
+   selection — because a keyboard is the only input and walking 79 controls to
+   reach the third one that matters is not navigation.
+
+   The tree already carries everything the item model needs and the shell was
+   throwing it away: `focusables` stamps each stop with the CARD it sits in, so
+   a product card's title link and its buy control are already known to be two
+   controls of ONE item. So:
+
+     PANEL   derived from the stop's kind — the menu, the search box, the
+             breadcrumb, the facets, the sort, the results, the pager, a form.
+             `tab` moves between panels; there are five or six of them, not 79.
+     ITEM    a card, when the panel has cards (a product, with its title and
+             its buy control); otherwise the stop itself (a facet value IS an
+             item). Up/down move between ITEMS, never between controls.
+     VERB    what the selection can do, bound to a key and named in the footer.
+             `enter` opens it; `a` adds it to the basket. The controls of the
+             selected item are the verbs available — read off the item, not
+             hard-coded, so a member that arrives with a new verb appears here
+             without an edit.
+
+   This is why "I cannot add to basket" was not a bug in the buy control. Each
+   card is TWO stops, and up/down were stepping by the grid's column count —
+   so they walked title, button, title, button diagonally across the grid and
+   the buy controls were reachable only by accident. ]
+
+[; ── PANELS AS ADDRESSES, NOT AS A TRAVERSAL ─────────────────────────────────
+   lazygit's move, and the reason it is navigable at all: the panels are
+   NUMBERED and always on screen, and you press the number. You never traverse
+   to get somewhere. `tab`-through-panels was still a traversal — better than
+   79 controls and still wrong, because "the facets are in the way" is exactly
+   what a traversal means.
+   This has to generalise past a store, so nothing here knows what a facet is:
+   the panel list is DERIVED from the focus stops the tree produced, numbered
+   in document order, and the bar across the top is a projection of that list.
+   A surface with a form and a table gets two panels; this one gets six; a
+   dashboard with nine gets nine. The keys are the same. ]
+[; ── ZOOM (tmux's `prefix z`) ────────────────────────────────────────────────
+   THE ANSWER TO "TOO MANY CARDS ON A SCREEN". tmux lets you blow one pane up
+   to fill the window and put it back; it is the single most-used key in the
+   program because a dense layout is only dense until you need one part of it.
+   Here it is general in a way it could not be in tmux: a panel is DERIVED from
+   the tree, so `z` on the results paints only the grid, `z` on the facets
+   paints only the facets, and a surface nobody has written yet gets the same
+   key for whatever panels it turns out to have.
+   The projection is untouched — this is the shell choosing what to paint out
+   of a tree it was given whole, which is the same thing the viewport does one
+   level down. ]
+[?def panel-blocks pure [returns any] ($tt::any $panel::string)
+  [?match $panel
+    [case "results"    $tt//t:grid]
+    [case "narrow"     $tt//t:facet]
+    [case "sort"       $tt//t:sort]
+    [case "pages"      $tt//t:pager]
+    [case "breadcrumb" $tt//t:crumbs]
+    [case "menu"       $tt//t:nav]
+    [case "search"     $tt//t:filter]
+    [else ()]]]
+
+[; a table or a list is a results panel too — a surface with no grid still has
+   the thing it is about, and zoom has to find it. ]
+[?def zoom-tree pure [returns any] ($tt::any $panel::string)
+  [?let
+    [= $bs [$panel-blocks $tt $panel]]
+    [?if [$ux:absent $bs]
+      [then [?let [= $ts $tt//t:table]
+              [?if [$ux:absent $ts] [then $tt] [else [t:region [?splice $ts]]]]]]
+      [else [t:region [?splice $bs]]]]]]
+
+[?def panels-of pure [returns any] ($fs::any)
+  [?let
+    [= $box [ps [?splice [?for [in $f $fs] [yield [p [?attr "v" [$panel-of $f]]]]]]]]
+    [$distinct [?for [in $x $box/*] [yield [$ux:str-or $x@v ""]]]]]]
+
+[; the first stop of panel N, so a number key is an ADDRESS. ]
+[?def panel-entry pure [returns int] ($fs::any $n::int)
+  [?let
+    [= $ns [$panels-of $fs]]
+    [?if [or [< $n 1] [> $n [$count $ns]]]
+      [then 0]
+      [else [?let [= $want [$nth $ns $n]]
+              [?let [= $hits [?for [in $i [$range 1 [$count $fs]]]
+                               [= $f [$nth $fs $i]]
+                               [where [= [$panel-of $f] $want]] [yield $i]]]
+                [?if [$ux:absent $hits] [then 0] [else [$first $hits]]]]]]]]]
+
+[; panel-bar — the numbered strip, with the panel you are in marked and each
+   one carrying its own `i of n`. This is the single most orienting thing on
+   the screen and it costs one line. ]
+[?def panel-bar pure [returns string] ($fs::any $fi::int $th::any)
+  [?let
+    [= $ns [$panels-of $fs]]
+    [= $here [$panel-of [$at $fs $fi]]]
+    [$reduce [?for [in $i [$range 1 [$count $ns]]]
+               [= $nm [$nth $ns $i]]
+               [yield [$panel-tab $nm $i [= $nm $here] [$panel-count $fs $nm]
+                                  [$panel-pos $fs $fi $nm] $th]]]
+      [?fn ($a $b) [?if [= $a ""] [then $b] [else [$concat $a "  " $b]]]] ""]]]
+
+[?def panel-tab pure [returns string] ($nm::string $i::int $on::bool $n::int $at::int $th::any)
+  [?let
+    [; the count lives in the PANEL's own title, where lazygit puts it. Carrying
+       it here as well said the same number twice on adjacent lines. ]
+    [= $t [$concat "[" [$string $i] "] " $nm]]
+    [?if $on
+      [then [$tui:style $t $th "focus" true]]
+      [else [$tui:style $t $th "muted" true]]]]]
+
+[?def panel-count pure [returns int] ($fs::any $nm::string)
+  [$count [$distinct [?for [in $f $fs] [where [= [$panel-of $f] $nm]] [yield [$item-of $f]]]]]]
+
+[?def panel-pos pure [returns int] ($fs::any $fi::int $nm::string)
+  [?let
+    [= $items [$distinct [?for [in $f $fs] [where [= [$panel-of $f] $nm]] [yield [$item-of $f]]]]]
+    [= $here [$item-of [$at $fs $fi]]]
+    [?let [= $hits [?for [in $i [$range 1 [$count $items]]]
+                     [where [= [$nth $items $i] $here]] [yield $i]]]
+      [?if [$ux:absent $hits] [then 1] [else [$first $hits]]]]]]
+
+[?def panel-of pure [returns string] ($f::any)
+  [?match [$ux:str-or $f@kind ""]
+    [case "t:navitem"  "menu"]
+    [case "t:filter"   "search"]
+    [case "t:crumb"    "breadcrumb"]
+    [case "t:facetval" "narrow"]
+    [case "t:sortopt"  "sort"]
+    [case "t:page"     "pages"]
+    [case "t:link"     "results"]
+    [case "t:action"   "results"]
+    [case "t:trow"     "results"]
+    [else "form"]]]
+
+[; the ITEM a stop belongs to: its card when it has one, otherwise the stop's
+   own id. Two stops share an item exactly when they share a card. ]
+[; A CONTROL IS ITS OWN ITEM. Grouping by card is right for a product — a
+   title and a buy control are two controls of one thing — and WRONG for a
+   form, where every field is in the same card and grouping made the whole form
+   one item that up and down could not move inside. The unit of selection is
+   the thing a reader thinks of as "one": one product, one facet, one FIELD. ]
+[?def item-of pure [returns string] ($f::any)
+  [?if [$ux:has-str ("t:input", "t:select", "t:filter", "t:submit", "t:quantity")
+                    [$ux:str-or $f@kind ""]]
+    [then [$ux:str-or $f@id ""]]
+    [else [?let [= $c [$ux:str-or $f@card ""]]
+            [?if [= $c ""] [then [$ux:str-or $f@id ""]] [else [$concat [$panel-of $f] "/" $c]]]]]]]
+
+[?def at pure [returns any] ($fs::any $i::int)
+  [?let [= $n [$count $fs]]
+    [?if [= $n 0] [then ()] [else [$nth $fs [+ [$wrap-i [- $i 1] $n] 1]]]]]]
+
+[; move-item — the next stop whose ITEM differs, in the given direction. This
+   is up/down: one product, not one control. ]
+[?def move-item pure [returns int] ($fs::any $fi::int $dir::int)
+  [?let
+    [= $n [$count $fs]]
+    [?if [= $n 0] [then $fi]
+      [else [?let [= $here [$item-of [$at $fs $fi]]]
+              [$scan-item $fs $fi $dir $here 1 $n]]]]]]
+
+[?def scan-item pure [returns int] ($fs::any $fi::int $dir::int $here::string $step::int $n::int)
+  [?if [> $step $n]
+    [then $fi]
+    [else [?let [= $k [+ $fi [* $dir $step]]]
+            [?if [= [$item-of [$at $fs $k]] $here]
+              [then [$scan-item $fs $fi $dir $here [+ $step 1] $n]]
+              [else $k]]]]]]
+
+[; move-panel — the first stop of the next PANEL. `tab` between five panels
+   instead of 79 controls is the whole difference. ]
+[?def move-panel pure [returns int] ($fs::any $fi::int $dir::int)
+  [?let
+    [= $n [$count $fs]]
+    [?if [= $n 0] [then $fi]
+      [else [?let [= $here [$panel-of [$at $fs $fi]]]
+              [$scan-panel $fs $fi $dir $here 1 $n]]]]]]
+
+[?def scan-panel pure [returns int] ($fs::any $fi::int $dir::int $here::string $step::int $n::int)
+  [?if [> $step $n]
+    [then $fi]
+    [else [?let [= $k [+ $fi [* $dir $step]]]
+            [?if [= [$panel-of [$at $fs $k]] $here]
+              [then [$scan-panel $fs $fi $dir $here [+ $step 1] $n]]
+              [else [?if [> $dir 0] [then $k] [else [$panel-head $fs $k]]]]]]]]]
+
+[; going backwards lands on the panel's FIRST stop, not its last — a panel you
+   enter from the bottom reads backwards. ]
+[?def panel-head pure [returns int] ($fs::any $k::int)
+  [?let [= $p [$panel-of [$at $fs $k]]]
+    [?if [= [$panel-of [$at $fs [- $k 1]]] $p] [then [$panel-head $fs [- $k 1]]] [else $k]]]]
+
+[; the controls of the SELECTED ITEM. These are the verbs the footer offers and
+   the keys act on — read off the item rather than hard-coded, so a member that
+   arrives carrying a new verb shows up here without an edit. ]
+[?def item-stops pure [returns any] ($fs::any $fi::int)
+  [?let [= $here [$item-of [$at $fs $fi]]]
+    [?for [in $f $fs] [where [= [$item-of $f] $here]] [yield $f]]]]
+
+[?def item-stop-of-kind pure [returns any] ($fs::any $fi::int $kind::string)
+  [?let [= $hits [?for [in $f [$item-stops $fs $fi]]
+                   [where [= [$ux:str-or $f@kind ""] $kind]] [yield $f]]]
+    [?if [$ux:absent $hits] [then ()] [else [$first $hits]]]]]
+
+[; `a` is a VERB on a key, and the verb is add: when the selection's own item
+   carries no action, the page's add act is what the reader means — standing
+   on the quantity they just stepped, the act it feeds (W23 letter (i)). ]
+[?def ring-add-stop pure [returns any] ($fs::any)
+  [?let [= $hits [?for [in $f $fs]
+                   [where [and [= [$ux:str-or $f@kind ""] "t:action"]
+                               [= [$ux:str-or $f@verb ""] "add-to-basket"]]]
+                   [yield $f]]]
+    [?if [$ux:absent $hits] [then ()] [else [$first $hits]]]]]
+
+[?def index-of-id pure [returns int] ($fs::any $id::string)
+  [?let [= $hits [?for [in $i [$range 1 [$count $fs]]]
+                   [= $f [$nth $fs $i]]
+                   [where [= [$ux:str-or $f@id ""] $id]] [yield $i]]]
+    [?if [$ux:absent $hits] [then 1] [else [$first $hits]]]]]
+
+[; verbs-of — the footer's right-hand side: what the selection can do, in the
+   reader's words. ]
+[?def verbs-of pure [returns string] ($fs::any $fi::int)
+  [?let
+    [= $ss [$item-stops $fs $fi]]
+    [= $go [?for [in $f $ss] [where [not [= [$ux:str-or $f@href ""] ""]]] [yield $f]]]
+    [= $ac [?for [in $f $ss] [where [not [= [$ux:str-or $f@verb ""] ""]]] [yield $f]]]
+    [$concat
+      [?if [$ux:absent $go] [then ""] [else "enter open   "]]
+      [?if [$ux:absent $ac] [then ""]
+        [else [?let [= $a0 [$first $ac]] [$concat "a " [$ux:label-of-name [$ux:str-or $a0@verb ""]] "   "]]]]]]]
+
+[?def go-page impure [returns element] ($tt::any $route::string $vals::any $fi::int $dir::int)
+  [?let
+    [= $ps [?for [in $p $tt//t:page] [yield $p]]]
+    [?if [$ux:absent $ps]
+      [then [$next-state $route "there are no more pages here" $fi false false $vals]]
+      [else
+        [?let
+          [= $cur [$current-page-index $ps]]
+          [= $to  [+ $cur $dir]]
+          [?if [or [< $to 1] [> $to [$count $ps]]]
+            [then [$next-state $route
+                    [?if [< $to 1] [then "already on the first page"] [else "already on the last page"]]
+                    $fi false false $vals]]
+            [else [?let [= $p [$nth $ps $to]]
+                    [$goto [$ux:str-or $p@href ""] $route $vals $fi]]]]]]]]]
+
+[?def current-page-index pure [returns int] ($ps::any)
+  [?let [= $hits [?for [in $i [$range 1 [$count $ps]]]
+                   [= $p [$nth $ps $i]]
+                   [where [= [$ux:str-or $p@current "false"] "true"]]
+                   [yield $i]]]
+    [?if [$ux:absent $hits] [then 1] [else [$first $hits]]]]]
+
+[; after-post — WHERE THE ANSWER SAYS TO GO. The store answers a committed
+   intent with the location the change produced (P0-80): the basket for a
+   basket change, the order for a placed order. Landing there is the whole
+   difference between "something happened somewhere" and seeing it. ]
+[?def after-post pure [returns element] ($ans::any $what::string $route::string $vals::any $fi::int)
+  [?let
+    [= $to  [$ux:str-or $ans@to ""]]
+    [= $say [$ux:str-or $ans@say ""]]
+    [= $msg [?if [= $say ""] [then [$concat $what " \u2713"]] [else [$concat $what ": " $say]]]]
+    [; LAND IN THE CONTENT. -1 tells the loop to derive the primary entry,
+       exactly as at boot — landing on stop 1 parked every 303 arrival in the
+       MENU, so the next 'a' acted on a nav item and checkout stalled at the
+       payment step. Found by the W18 keystroke harness driving checkout. ]
+    [?if [= $to ""]
+      [then [$next-state $route $msg $fi true false ()]]
+      [else [$next-state $to $msg -1 true false ()]]]]]
+
+[; primary-entry — the panel a surface is ABOUT. The results if it has any,
+   otherwise the first panel that is not chrome. Derived, so a surface with a
+   form and no results opens in the form. ]
+[?def primary-entry pure [returns int] ($fs::any)
+  [?let
+    [= $ns [$panels-of $fs]]
+    [= $want [?if [$ux:has-str $ns "results"] [then "results"]
+               [else [?if [$ux:has-str $ns "form"] [then "form"]
+                       [else [?if [$ux:absent $ns] [then ""] [else [$first $ns]]]]]]]]
+    [?let [= $hits [?for [in $i [$range 1 [$count $fs]]]
+                     [= $f [$nth $fs $i]]
+                     [where [= [$panel-of $f] $want]] [yield $i]]]
+      [?if [$ux:absent $hits] [then 1] [else [$first $hits]]]]]]
+
+[?def move-in-item pure [returns int] ($fs::any $fi::int $dir::int)
+  [?let
+    [= $here [$item-of [$at $fs $fi]]]
+    [= $k [+ $fi $dir]]
+    [?if [= [$item-of [$at $fs $k]] $here] [then $k] [else $fi]]]]
+
+[?def to-panel pure [returns element] ($fs::any $fi::int $n::int $route::string $vals::any
+                                       $cur::any $cn::string)
+  [?if [not [= $cn ""]]
+    [then [$type-into $route $vals $fi $cur $cn [$string $n]]]
+    [else [?let [= $to [$panel-entry $fs $n]]
+            [?if [= $to 0]
+              [then [$next-state $route "there is no such panel here" $fi false false $vals]]
+              [else [$next-state $route "" $to false false $vals]]]]]]]
+
+[?def goto pure [returns element] ($href::string $route::string $vals::any $fi::int)
+  [?if [= $href ""]
+    [then [$next-state $route "" $fi false false $vals]]
+    [; -1 = the primary entry of wherever this lands, same rule as boot. ]
+    [else [$next-state $href [$concat "→ " $href] -1 true false ()]]]]
+
+# after — the tail of a string past a fixed prefix length (`sub:` is 4, so the
+# form id starts at 5).
+[?def after pure [returns string] ($s::string $at::int)
+  [?if [< [$string-length $s] $at] [then ""] [else [$substring $s $at [- [$string-length $s] [- $at 1]]]]]]
+
+[?def form-verb pure [returns string] ($tt::any $fid::string)
+  [?let [= $h [?for [in $f $tt//t:form] [where [= [$string $f@id] $fid]] [yield [$string $f@verb]]]]
+    [?if [$exists $h] [then [$first $h]] [else ""]]]]
+
+# answer-text — the intent's own words. The UX layer never restates a rule
+# (P0-17), and neither does this client: whatever the command layer chose to
+# say is what the operator reads.
+[?def answer-text pure [returns string] ($ans::any)
+  [?let [= $t [$flatten-text [$view-tree $ans]]]
+    [?if [= $t ""] [then "ok"] [else $t]]]]
+
+[?def flatten-text pure [returns string] ($el::any)
+  [?if [$ux:seq-child $el]
+    [then [$join-sp [?for [in $m $el] [yield [$flatten-text $m]]]]]
+    [else
+      [?if [$exists $el/*]
+        [then [$join-sp [?for [in $k $el/*] [yield [$flatten-text $k]]]]]
+        [else [$string $el]]]]]]
+
+[?def join-sp pure [returns string] ($xs::any)
+  [$reduce $xs [?fn ($a $b) [?if [= $a ""] [then $b] [else [?if [= $b ""] [then $a] [else [$concat $a " " $b]]]]]] ""]]
+
+# ── the key dispatch ────────────────────────────────────────────────────────
+#
+# One function, one returned NEXT STATE. `[break]`/`[continue]` are loop
+# clause-heads, so a helper cannot issue them — which turns out to be the
+# better shape: what a key does is a pure function of (key, focus, state), the
+# loop stays the only thing that iterates, and the body stays shallow enough
+# to read. The first version nested the dispatch inline and the brackets got
+# away from it, silently re-parenting the whole program into a `pure` def —
+# a purity violation at startup with no line number.
+
+[?def next-state pure [returns element] ($route::string $msg::string $fi::int $reload::bool $quit::bool $vals::any)
+  [next [?attr "route" $route] [?attr "msg" $msg] [?attr "fi" [$string $fi]]
+        [?attr "reload" [?if $reload [then "true"] [else "false"]]]
+        [?attr "quit" [?if $quit [then "true"] [else "false"]]]
+        [vals [?splice $vals]]]]
+
+[?def edited pure [returns element] ($nx::element) [$ux:first-child $nx "vals"]]
+[?def edits pure [returns any] ($nx::element) [$ux:child-elements [$edited $nx] "val"]]
+
+# on-key — the whole keymap. A filter edit sets `reload`, because narrowing IS
+# a re-read under the same query parameter the browser's debounced hx-get
+# sends; a form edit does not, because the overlay is the client's until it is
+# submitted.
+[?def on-key impure [returns element] ($sid::string $k::string $ctrl::bool $route::string $vals::any
+                                       $fi::int $fs::any $cur::any $cn::string $tt::any $w::int)
+  [?if [and $ctrl [= $k "c"]]
+    [then [$next-state $route "" $fi false true $vals]]
+    [else
+      [?match $k
+        [case "q"      [$next-state $route "" $fi false true $vals]]
+        [case "escape" [$next-state $route "" $fi false true $vals]]
+        [; PANELS with tab, ITEMS with the arrows. Five panels beat 79 controls,
+           and one product beats one control. ]
+        [case "tab"    [$next-state $route "" [$move-panel $fs $fi 1] false false $vals]]
+        [case "backtab" [$next-state $route "" [$move-panel $fs $fi -1] false false $vals]]
+        [case "down"   [$next-state $route "" [$move-item $fs $fi 1] false false $vals]]
+        [case "up"     [$next-state $route "" [$move-item $fs $fi -1] false false $vals]]
+        [case "j"      [$next-state $route "" [$move-item $fs $fi 1] false false $vals]]
+        [case "k"      [$next-state $route "" [$move-item $fs $fi -1] false false $vals]]
+        [; ←→ move WITHIN the selected item — its title, then its buy control.
+           "you jump to other cards before navigating within the card" was this
+           missing: up/down moved between items and nothing moved inside one,
+           so the only way to a card's second control was to overshoot. ]
+        [case "right"  [$next-state $route "" [$move-in-item $fs $fi 1] false false $vals]]
+        [case "left"   [$next-state $route "" [$move-in-item $fs $fi -1] false false $vals]]
+        [; ── PAGINATION, DIRECTLY. The pager is the last stops of the ring, so
+           it was reachable only by walking past everything else — or by ↑ from
+           the top, which nobody guesses. `[` and `]` go to it. ]
+        [case "["      [$go-page $tt $route $vals $fi -1]]
+        [case "]"      [$go-page $tt $route $vals $fi 1]]
+        [; A VERB ON A KEY, acting on the SELECTION — which is the whole k9s
+           model and the reason "add to basket" was unreachable. The control it
+           activates is the selected ITEM's own, found by kind, so this key
+           works on a product card, on a basket line, and on anything else that
+           arrives carrying an action. ]
+        [case "a"
+          [?let [= $act [$item-stop-of-kind $fs $fi "t:action"]]
+            [?if [not [$ux:found $act]]
+              [then [?if [= $cn ""]
+                      [; the page's ADD act is the second look (W23 letter
+                         (i)): standing on the quantity you just stepped, `a`
+                         finds the buy act it feeds — the two are one
+                         decision, split across two stops. Typing wins first:
+                         a text control keeps its own `a`. ]
+                      [then [?let [= $pact [$ring-add-stop $fs]]
+                              [?if [$ux:found $pact]
+                                [then [$activate $tt $pact $route $vals
+                                                 [$index-of-id $fs [$ux:str-or $pact@id ""]] $sid]]
+                                [else [$next-state $route "nothing here to add" $fi false false $vals]]]]]
+                      [else [$type-into $route $vals $fi $cur $cn "a"]]]]
+              [else [$activate $tt $act $route $vals
+                               [$index-of-id $fs [$ux:str-or $act@id ""]] $sid]]]]]
+        [; A NUMBER IS A PANEL ADDRESS. Guarded on the focused control being a
+           text one, so typing a digit into a search box still types it. ]
+        [case "1" [$to-panel $fs $fi 1 $route $vals $cur $cn]]
+        [case "2" [$to-panel $fs $fi 2 $route $vals $cur $cn]]
+        [case "3" [$to-panel $fs $fi 3 $route $vals $cur $cn]]
+        [case "4" [$to-panel $fs $fi 4 $route $vals $cur $cn]]
+        [case "5" [$to-panel $fs $fi 5 $route $vals $cur $cn]]
+        [case "6" [$to-panel $fs $fi 6 $route $vals $cur $cn]]
+        [case "7" [$to-panel $fs $fi 7 $route $vals $cur $cn]]
+        [case "8" [$to-panel $fs $fi 8 $route $vals $cur $cn]]
+        [case "9" [$to-panel $fs $fi 9 $route $vals $cur $cn]]
+        [case "z"      [$next-state $route "ZOOM" $fi false false $vals]]
+        [case "g"      [$next-state $route "reloaded" $fi true false $vals]]
+        [case "n"      [$next-state $route "" [$stop-at $tt $fi 1] false false $vals]]
+        [case "p"      [$next-state $route "" [$stop-at $tt $fi -1] false false $vals]]
+        [case "/"
+          [?let [= $fx [$index-of-kind $fs "t:filter"]]
+            [$next-state $route "filter" [?if [> $fx 0] [then $fx] [else $fi]] false false $vals]]]
+        [case "backspace"
+          [?if [= $cn ""]
+            [then [$next-state $route "" $fi false false $vals]]
+            [else [$edit-to $route $fi $cur $cn [$set-value $vals $cn [$chop [$get-value $vals $cn]]]]]]]
+        [; ENTER OPENS THE SELECTION. If the ring is on a control that is not the
+           item's opener — the buy control, say — enter still opens the item,
+           because "enter" on a selected product means "show me the product". ]
+        [case "enter"
+          [?let [= $go [$item-stop-of-kind $fs $fi "t:link"]]
+            [?if [$ux:found $go]
+              [then [$activate $tt $go $route $vals $fi $sid]]
+              [else [$activate $tt $cur $route $vals $fi $sid]]]]]
+        [; a bounded quantity is stepped, not typed. `-`/`+` when the ring is on
+           one, and they fall through to the ordinary text-edit path when it is
+           not — so typing a minus into a filter still works. ]
+        [case "minus" [?if [= [$ux:str-or $cur@kind ""] "t:quantity"]
+                        [then [$step-qty $tt $cur $route $vals $fi $sid -1]]
+                        [else [$type-into $route $vals $fi $cur $cn "-"]]]]
+        [case "plus"  [?if [= [$ux:str-or $cur@kind ""] "t:quantity"]
+                        [then [$step-qty $tt $cur $route $vals $fi $sid 1]]
+                        [else [$type-into $route $vals $fi $cur $cn "+"]]]]
+        [else
+          [?if [and [= [$ux:str-or $cur@kind ""] "t:quantity"] [$ux:has-str ("-", "+", "=") $k]]
+            [then [$step-qty $tt $cur $route $vals $fi $sid [?if [= $k "-"] [then -1] [else 1]]]]
+            [else [$type-into $route $vals $fi $cur $cn $k]]]]]]]]
+
+[?def type-into pure [returns element] ($route::string $vals::any $fi::int $cur::any $cn::string $k::string)
+  [?if [or [= $cn ""] [not [= [$string-length $k] 1]]]
+    [then [$next-state $route "" $fi false false $vals]]
+    [else [$edit-to $route $fi $cur $cn [$set-value $vals $cn [$concat [$get-value $vals $cn] $k]]]]]]
+
+[?def edit-to pure [returns element] ($route::string $fi::int $cur::any $cn::string $nv::any)
+  [?if [$is-filter $cur]
+    [then [$next-state [$with-query [$strip-query $route] $cn [$get-value $nv $cn]] "" $fi true false $nv]]
+    [else [$next-state $route "" $fi false false $nv]]]]
+
+# strip-query — a filter re-read REPLACES the query, never appends to it.
+#
+# The hand-reconciliation this carried is RETIRED by #1177: `[$strings:find]`
+# and `[$substring]` now index the SAME 1-based space, so there is no
+# origin mismatch left to compensate for. The old note explained why the
+# prefix length equalled the index and why subtracting one broke every
+# second keystroke — true then, and exactly the class of reasoning the
+# ruling exists to delete.
+#
+# Now: `$i` is the 1-based position of "?", so the prefix is [1, $i-1].
+# Absent "?" is the absence channel, not a sentinel, so the guard is a
+# presence test — which also fixes the old `[> $i 0]`, whose `0` had
+# quietly doubled as both "not found" and "found at the front".
+[?def strip-query pure [returns string] ($route::string)
+  [?let [= $i [$strings:find $route "?"]]
+    [?if [$present $i] [then [$substring $route 1 [- $i 1]]] [else $route]]]]
+
+# ── the loop ────────────────────────────────────────────────────────────────
+
+[?let
+  [= $out [$env:stdout]]
+  [?if [not [$term:is-tty]]
+    [then [$io:write-line $out "cx-x/ux-tui: stdin is not a terminal — run this from a tty."]]
+    [else
+      [?let
+        [= $_a [$io:write-string $out [$tui:alt-screen-on]]]
+        [= $_r [$term:raw-mode]]
+        [; SHARE A VISITOR WITH THE BROWSER. The cookie value IS the session id,
+           so `CX_UX_SID=<the browser's cookie>` makes both faces the same
+           shopper — which is what a reviewer wants when comparing them, and
+           which is otherwise impossible to arrange because two clients are two
+           visitors BY DESIGN (spec §11: state follows the session, and two
+           sessions are two baskets). Without it the terminal gets its own
+           basket, correctly, and confusingly. ]
+        [= $sid [?let [= $e [?else [$env:var "CX_UX_SID"] ""]]
+                  [?if [= $e ""] [then [$session-of]] [else $e]]]]
+        [; ONE held-open stream, opened once — AS THIS VISITOR (W24, P0-44):
+           the topic is the visitor's own basket stream, so the connection
+           must carry the same cookie every other request carries, or the
+           shell subscribes to a stranger's silence. ]
+        [= $sse [$http:sse-connect [$concat [$base] "/stream"]
+                  [?if [= $sid ""]
+                    [then {reconnect: false}]
+                    [else {reconnect: false,
+                           headers: {Cookie: [$concat "__Host-oriel-sid=" $sid]}}]]]]
+        [= $end
+          [?loop
+            [= $route [?else [$env:var "CX_UX_ROUTE"] "/"]]
+            [= $view  [$fetch-view $route $sid]]
+            [= $vals  ()]
+            [= $msg   ""]
+            [; OPEN IN THE CONTENT, not in the menu. k9s starts you in the
+               resource list, not in its header — the menu is where you go when
+               you want to leave, and starting there means every session begins
+               by traversing away from it. ]
+            [= $fi    -1]
+            [; the zoomed panel, or "" for the whole surface. LAST, because
+               `[continue]` is positional and every call site passes the
+               bindings in declaration order. ]
+            [= $zoom  ""]
+            [?let
+              [= $size [$term:size]]
+              [; a pty can report zero columns (a `script`-wrapped run does).
+                 Painting into a zero-width window collapses every border, so
+                 the width is floored rather than trusted. ]
+              [= $w    [$max ([$cast $size@cols :int], 72)]]
+              [= $h    [$max ([$cast $size@rows :int], 12)]]
+              [= $ctx  [$view-ctx $view]]
+              [; THE LANDED ROUTE. fetch-view follows redirects transparently
+                 (a checkout step with an unmet precondition answers 303 to
+                 the nearest satisfiable place, P0-84), so the requested path
+                 and the page on screen can differ — and the location line
+                 was showing the request. The view document carries its OWN
+                 route; that is the truth, and everything downstream (the
+                 location line, relative navigation, reloads) uses it. ]
+              [= $lroute [?let [= $vr [$ux:str-or [?else $ctx.route ()] ""]]
+                           [?if [= $vr ""] [then $route] [else $vr]]]]
+              [= $tt   [$tui:lower [$view-tree $view] $ctx {values: $vals}]]
+              [= $fs   [$tui:focusables $tt]]
+              [; the ring is always the WHOLE surface's — zoom changes what is
+                 painted, never what exists, so leaving a zoomed panel is a
+                 key press rather than a re-derivation. ]
+              [= $pt   [?if [= $zoom ""] [then $tt] [else [$zoom-tree $tt $zoom]]]]
+              [= $fi2  [?if [= $fi -1] [then [$primary-entry $fs]] [else $fi]]]
+              [= $fid  [$focus-id-at $fs $fi2]]
+              [= $opts {width: $w, color: true, focus: $fid, values: $vals, theme: [$tui:base-theme]}]
+              [= $_p   [$io:write-string $out [$frame $pt $lroute $msg $opts $w $h $fs $fi2 $zoom [$surface-name]]]]
+              [= $ev   [$term:select {keys: true, sources: ($sse)}]]
+              [= $cur  [$focused-el $fs $fid]]
+              [= $cn   [$control-name $cur]]
+              [?if [= [$name $ev] "key"]
+                [then
+                  [?let
+                    [= $nx [$on-key $sid [$string $ev@name] [$ux:has-str $ev//mods "ctrl"]
+                                    $lroute $vals $fi2 $fs $cur $cn $tt $w]]
+                    [= $nr [$string $nx@route]]
+                    [?if [= [$string $nx@quit] "true"]
+                      [then [break "quit"]]
+                      [else
+                        [continue $nr
+                                  [?if [= [$string $nx@reload] "true"] [then [$fetch-view $nr $sid]] [else $view]]
+                                  [$edits $nx]
+                                  [?if [= [$string $nx@msg] "ZOOM"] [then ""] [else [$string $nx@msg]]]
+                                  [$cast $nx@fi :int]
+                                  [; ZOOM FOLLOWS THE PANEL. `z` toggles it; moving to another panel
+                                     while zoomed zooms THAT one, because "one panel at a time" is a mode
+                                     the reader chose and jumping out of it silently is the surprise.
+                                     tmux unzooms instead — right there, where the panes are a fixed
+                                     geometry you are navigating; wrong here, where the panels are a list
+                                     you are reading one of. ]
+                                  [?if [= [$string $nx@msg] "ZOOM"]
+                                    [then [?if [= $zoom ""] [then [$panel-of [$at $fs $fi2]]] [else ""]]]
+                                    [else [?if [= $zoom ""] [then ""]
+                                            [else [$panel-of [$at $fs [$cast $nx@fi :int]]]]]]]]]]]]
+                [else
+                  [; a server push, or a resize. Event-driven either way: there
+                     is no timer anywhere in this loop, so P0-44's "pages never
+                     poll" holds in a terminal exactly as in a browser. ]
+                  [?if [= [$name $ev] "ready"]
+                    [; ONE event per wake, by [?receive] (U1.8a — the ruled
+                       spelling; sse-events is a single-use whole-stream walk
+                       and the old [$first] over it was refused the moment
+                       the feed actually spoke, which W24's first real push
+                       proved the hard way). The event's content is not read:
+                       the view refetch IS the reaction. ]
+                    [then [?let [= $_e [?receive from=$sse max=1 deadline=1000]]
+                            [continue $lroute [$fetch-view $lroute $sid] $vals "feed: the surface changed" $fi2 $zoom]]]
+                    [else [continue $lroute $view $vals $msg $fi2 $zoom]]]]]]]]
+        [= $_c [$term:cooked-mode]]
+        [= $_o [$io:write-string $out [$tui:alt-screen-off]]]
+        [$io:write-line $out [$concat "cx-x/ux-tui: " [$string $end]]]]]]]

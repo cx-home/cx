@@ -1,0 +1,141 @@
+# reference/connectors/order-pipeline/order-pipeline.cx — THE WHOLE OF THE BUS
+# CONNECTOR'S CODE (reference/connectors/README.md §2.3; connector.md §3.18,
+# §13.2; RULED: 1430-f, 1430-e, 728-CK-1, CK-3, CK-6).
+#
+# `apply` runs one committed act of the order-events feature through the kit —
+# `connector:open` over the deployment context, then `connector:run` for an
+# act and `connector:walk` for the read — and answers it in the shapes a flow
+# records (flow.md §2.2): an act answers the journal LOCATOR TRIPLE of the one
+# message it published, `[entry stream= seq= hash=]`, which the runner records
+# on the step as its `[effect …]`; the read answers an [order-event] noun.
+# Everything else — the subject confinement, the consumer group and its
+# cumulative ack, the dead-letter policy, the message bound, the audit record —
+# is the engine's (§3.18), and the fabric it runs over is the deployment's.
+#
+# THE SUBJECT IS NARROWED HERE, never widened. The gateway declares the
+# pattern `cx.orders.*`; each act publishes on one subject beneath it
+# (`subject-of`), which the kit confines at plan (§3.18.7). A decision and its
+# withdrawal share `cx.orders.approved`; an order event and its retraction
+# share `cx.orders.<event>` — the tombstone is on the SAME subject as the fact
+# it answers.
+#
+# A COMPENSATOR NAMES WHAT IT REVERSES BY LOCATOR, never by a bare hash (L156).
+# `withdraw` and `retract` are invoked with the SAME fields as the act they
+# reverse (flow.md §4.8), so each finds that act's message on the effect's own
+# stream — the durable fabric stream IS a journal stream (§3.18.2) — and
+# publishes a tombstone carrying `[compensates stream= seq= hash=]` and no
+# `[supersedes]`: an `:assertion` beside the fact, never a rewrite of it
+# (journal.md §2.9). A compensator that finds nothing to reverse refuses loud
+# (CXER0100), so a wind-back never succeeds by accident.
+#
+# The readers are PURE and exported, so the acceptance fixtures grade the
+# kit's recorded outcomes with no fabric at all (order-pipeline.test.cxd).
+# There is no ordering here: which verb follows which is the flow's (CK-6).
+
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-platform/journal' as=journal]
+
+# field-of — one field of an intent or a message as a string, '' when absent.
+[?def field-of scope=private pure [returns string] ($el $nm::string)
+  [?let [= $xs [?for [in $x $el/*] [where [= [$name $x] $nm]] [yield $x]]]
+    [?if [= [$count $xs] 0] [then ''] [else [$string [$first $xs]]]]]]
+
+# subject-of — the ONE subject beneath `cx.orders.*` an act of this feature
+# publishes on: a decision and its withdrawal on `cx.orders.approved`, an
+# order event and its retraction on `cx.orders.<event>`.
+[?def subject-of scope=public pure [returns string] ($verb::string $intent)
+  [?if [or [= $verb 'order-events/approve'] [= $verb 'order-events/withdraw']]
+    [then 'cx.orders.approved']
+    [else [$concat 'cx.orders.' [$field-of $intent 'event']]]]]
+
+# receipt-of — fabric's receipt for one published message, as the journal
+# locator triple a flow records on the step (flow.md §2.2, the L156 rule). A
+# refused or failed publish answers its err.
+[?def receipt-of scope=public pure [returns element] ($outcome)
+  [?match $outcome
+    [case [err] $outcome]
+    [case [outcome @stream=$s @seq=$n @hash=$h] [entry stream=$s seq=$n hash=$h]]]]
+
+# head-of — the subject a message carries: the head atom of its `[do …]`.
+[?def head-of scope=private pure [returns string] ($d)
+  [$string [$first $d/node()]]]
+
+# tombstoned — does this message answer another (a withdrawal, a retraction)?
+[?def tombstoned scope=private pure [returns bool] ($d)
+  [> [$count [?for [in $x $d/*] [where [= [$name $x] 'compensates']] [yield $x]]] 0]]
+
+# same-fields — does message `$d` carry every field of `$intent` unchanged?
+[?def same-fields scope=private pure [returns bool] ($d $intent)
+  [= [$count [?for [in $f $intent/*] [where [not [= [$field-of $d [$name $f]] [$string $f]]]] [yield $f]]] 0]]
+
+# forward-of — the message a compensator reverses, found on the effect's own
+# stream: the latest entry on `$subject` carrying the act's fields and no
+# tombstone of its own. Answers the [compensates stream= seq= hash=] link, or
+# a loud operand fault (CXER0100) when the stream holds nothing to reverse.
+[?def forward-of scope=public pure [returns element] ($entries $subject::string $intent)
+  [?let [= $hits [?for [in $e $entries] [in $d $e/event/do]
+                   [where [and [= [$head-of $d] $subject] [and [not [$tombstoned $d]] [$same-fields $d $intent]]]]
+                   [yield $e]]]
+    [?if [= [$count $hits] 0]
+      [then [err code='cx-err:CXER0100'
+                 message=[$concat 'E_OPERAND: no message on ' [$concat $subject ' carries these fields and no tombstone — there is nothing to reverse']]]]
+      [else [?let [= $e [$last $hits]]
+              [compensates stream=[$string $e@stream] seq=$e@seq hash=[$string $e@hash]]]]]]]
+
+# consumed-of — one consume walk (its batches, then any err it stopped on) as
+# the [order-event] the verb was asked for: the message on `cx.orders.<event>`
+# carrying the order and no tombstone, with its sequence and its CONTENT
+# ADDRESS — the hash of the message itself, which is what a reader compares
+# against what was published. A walk that stopped on an err answers that err;
+# a walk that read no such message is a loud operand fault (CXER0100), so a
+# step that waits for delivery fails and its `attempts=` decides the rest.
+[?def consumed-of scope=public pure [returns element] ($intent $walk)
+  [?let [= $errs [?for [in $e $walk] [where [?match $e [case [err] true] [else false]]] [yield $e]]]
+        [= $subject [$concat 'cx.orders.' [$field-of $intent 'event']]]
+        [= $order [$field-of $intent 'order']]
+        [= $hits [?for [in $o $walk] [in $m $o/message] [in $d $m/do]
+                   [where [and [= [$head-of $d] $subject] [and [not [$tombstoned $d]] [= [$field-of $d 'order'] $order]]]]
+                   [yield [order-event order=$order event=[$field-of $intent 'event'] seq=$m@seq address=[$cx:hash $d]]]]]
+    [?if [$present $errs] [then [$first $errs]]
+      [else [?if [= [$count $hits] 0]
+        [then [err code='cx-err:CXER0100'
+                   message=[$concat 'E_OPERAND: the group read no ' [$concat $subject [$concat ' event for order ' $order]]]]]
+        [else [$first $hits]]]]]]]
+
+# stream-of — the journal stream the deployment binds this feature's gateway
+# to: where its messages land and where a compensator finds what it reverses.
+[?def stream-of scope=private pure [returns string] ($host)
+  [?let [= $gs [?for [in $c $host//deployment//connector] [where [= [$string $c@feature] 'order-events']]
+                 [in $g $c/gateway] [where [= [$string $g@name] 'order-events']] [yield $g]]]
+    [?if [= [$count $gs] 0] [then 'order-events'] [else [$string [$first $gs]@stream]]]]]
+
+# narrowed — the act's intent with the subject it publishes on, and — for a
+# compensator — the tombstone's link to the message it reverses.
+[?def narrowed scope=private pure [returns element] ($verb::string $intent $subject::string $link)
+  [?element 'do' [$string [$first $intent/node()]]
+    [?splice $intent/*]
+    [subject $subject]
+    [?splice [?to-sequence $link]]]]
+
+# apply — the §1.2 contract entry point a projected verb calls (RULED: CK-3):
+# `open` is idempotent per (deployment, feature, tenant), so it opens on every
+# call and pays for it once (§6.2).
+[?def apply scope=public impure [effects [read] [write] [net] [clock] [env]] [returns element]
+     ($verb::string $intent::element $host::element)
+  [?let [= $c [$connector:open $host 'order-events']]
+        [= $s [$subject-of $verb $intent]]
+    [?if [= $verb 'order-events/consume']
+      [then [$consumed-of $intent [$connector:walk $c $verb $intent]]]
+      [else [?if [or [= $verb 'order-events/withdraw'] [= $verb 'order-events/retract']]
+        [then [?let [= $link [$forward-of [$journal:since [$first $host/journal] 1 [$stream-of $host]] $s $intent]]
+          [$receipt-of [$connector:run $c $verb [$narrowed $verb $intent $s $link]]]]]
+        [else [$receipt-of [$connector:run $c $verb [$narrowed $verb $intent $s ()]]]]]]]]]
+
+# readout — the order events INGESTED on the deployment's stream as they were
+# valid at `$t`, never re-read from the bus (the fold KIT-3 rules).
+[?def readout scope=public impure [effects [read] [net]] [returns element]
+     ($host::element $t::datetime)
+  [readout title='Order events' tenant=$host@tenant
+    [kv k='events'
+        v=[$journal:fold [$first $host/journal] [?fn ($n $e) [+ $n 1]] 0 [$stream-of $host]
+                         {valid-at: $t}]]]]

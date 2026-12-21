@@ -1,0 +1,2 @@
+[flow name=impostor version=1
+  [step name=a [do 'demo/a']]]

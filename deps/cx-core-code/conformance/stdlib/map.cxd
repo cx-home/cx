@@ -1,0 +1,617 @@
+[test-suite name=map ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/map (spec/03-approved/stdlib/map.md;
+#925, RULED: PYE-1).
+
+   The XPath 3.1 §17.1 operation family over CXDM maps. Key identity
+   everywhere is the (kind, image) pair (cxdm §2.6): an int key 1 and a
+   string key '1' are two keys, and every row that touches identity pins
+   both. Maps are immutable — constructors return NEW maps. Each program
+   imports the bundled module via [?lib 'cx-stdlib/map'] then calls
+   [$map:fn args].
+#]]
+
+ # ── read ──
+ [case id=map-001-get-present level=core
+  [tags map get read]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:get {port: 8080, host: 'x'} 'port']
+#]]
+  [out-text [# 8080 #]]
+ ]
+ [case id=map-002-get-absent-is-empty level=core
+  [tags map get absence 584]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:get {a: 1} 'zz']
+#]]
+  [out-text [# () #]]
+ ]
+ [case id=map-003-get-kind-strict level=core
+  [tags map get identity kind 927]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[?let [= $m {1: iv, '1': sv}] ([$map:get $m 1], [$map:get $m '1'])]
+#]]
+  [out-text [# (iv, sv) #]]
+ ]
+ [case id=map-004-keys-typed level=core
+  [tags map keys identity kind]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:keys {1: iv, '1': sv, b: 2}]
+#]]
+  [out-text [# (1, '1', b) #]]
+ ]
+ [case id=map-005-size-and-contains level=core
+  [tags map size contains]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[?let [= $m {a: 1, b: 2}] ([$map:size $m], [$map:contains $m 'b'], [$map:contains $m 'q'], [$map:contains {1: x} '1'])]
+#]]
+  [out-text [# (2, true, false, false) #]]
+ ]
+
+ # ── construct ──
+ [case id=map-006-put-appends-and-replaces level=core
+  [tags map put construct order]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[?let [= $m {a: 1, b: 2}] ([$map:put $m 'c' 3], [$map:put $m 'a' 9], $m)]
+#]]
+  [out-text [# ({a: 1, b: 2, c: 3}, {a: 9, b: 2}, {a: 1, b: 2}) #]]
+ ]
+ [case id=map-007-entry level=core
+  [tags map entry construct]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:entry 'k' 7]
+#]]
+  [out-text [# {k: 7} #]]
+ ]
+ [case id=map-008-merge-later-wins level=core
+  [tags map merge construct order]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:merge ({a: 1, b: 2}, {b: 9, c: 3})]
+#]]
+  [out-text [# {a: 1, b: 9, c: 3} #]]
+ ]
+ [case id=map-009-remove-and-miss-identity level=core
+  [tags map remove construct]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+([$map:remove {a: 1, b: 2} 'a'], [$map:remove {a: 1} 'zz'])
+#]]
+  [out-text [# ({b: 2}, {a: 1}) #]]
+ ]
+
+ # ── traverse ──
+ [case id=map-010-for-each level=core
+  [tags map for-each traverse fn]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:for-each {a: 1, b: 2} [?fn ($k $v) ($k, [* $v 10])]]
+#]]
+  [out-text [# ((a, 10), (b, 20)) #]]
+ ]
+
+ [case id=map-016-033-equal-maps-traverse-their-own-insertion-order level=core
+  [tags map keys values for-each order equality 33]
+  [title "'cx-core-code#33 (STREAM-1 reading): keys, values and for-each read a map in its runtime (insertion) order, run- and host-invariant; = and cx:hash compare maps order-free, so two equal maps traverse differently and an order-free reading sorts the keys'"]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+[?let [= $m {b: 1, a: 2}] [= $n {a: 2, b: 1}]
+  ([= $m $n], [= [$cx:hash $m] [$cx:hash $n]],
+   [$map:keys $m], [$map:keys $n], [$map:values $m],
+   [$map:for-each $m [?fn ($k $v) $k]],
+   [= [$sort [$map:keys $m]] [$sort [$map:keys $n]]])]
+#]]
+  [out-text [#
+(true, true, (b, a), (a, b), (1, 2), (b, a), true)
+#]]
+ ]
+
+ # ── seams + refusals ──
+ [case id=map-011-data-seam-mapnode level=core
+  [tags map data-seam cx-parse]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[?let [= $m [$cx:parse '{x: 41}']] [$map:get $m 'x']]
+#]]
+  [out-text [# 41 #]]
+ ]
+ [case id=map-012-non-map-refuses level=core
+  [tags map refusal]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:size [1, 2]]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+
+ # ── computed keys (#1138 / FE-6 acceptance) ──
+ # The KEY is an ordinary expression, so `get` IS the computed-key read.
+ # Its miss answers the ABSENCE channel, which is what makes it compose with
+ # [?else]; the core language's `$m.$k` step reads the same entry and fails
+ # loud instead (conformance/code.cxd program-computed-step-*). Both flavors
+ # are pinned so neither can drift into the other.
+ [case id=map-013-get-computed-key level=core
+  [tags map get computed-key issue-1138 fe-6]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[?let [= $m {'+': plus, '-': minus}] [= $k '-'] [$map:get $m $k]]
+#]]
+  [out-text [# minus #]]
+ ]
+ [case id=map-014-get-computed-key-miss-composes-with-else level=core
+  [tags map get computed-key absence else issue-1138 fe-6 584]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[?let [= $m {'+': plus}] [= $k 'zz']
+  ([$present [$map:get $m $k]], [?else [$map:get $m $k] :default])]
+#]]
+  [out-text [# (false, :default) #]]
+ ]
+ [case id=map-015-get-nonscalar-key-refuses level=core
+  [tags map get computed-key refusal cxdm-2-6 issue-1138 fe-6 CKEY-1]
+  [title [#a non-key KEY refuses CXER0100 — an element; RULED: CKEY-1 re-pins the sequence (1, 2), which is now a compound key the map lacks (absence), where it refused#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[?let [= $m {'+': plus}] ([$present [$map:get $m (1, 2)]], [$map:get $m [node]]@code)]
+#]]
+  [out-text [#
+(false, 'cx-err:CXER0100')
+#]]
+ ]
+
+ # ── fn-doc examples (guide-check backing, verbatim) ──
+ [case id=map-101-doc-get level=core
+  [tags map fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:get {port: 8080} 'port']
+#]]
+  [out-text [# 8080 #]]
+ ]
+ [case id=map-102-doc-keys level=core
+  [tags map fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:keys {a: 1, b: 2}]
+#]]
+  [out-text [# (a, b) #]]
+ ]
+ [case id=map-103-doc-size level=core
+  [tags map fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:size {a: 1, b: 2}]
+#]]
+  [out-text [# 2 #]]
+ ]
+ [case id=map-104-doc-contains level=core
+  [tags map fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:contains {a: 1} 'a']
+#]]
+  [out-text [# true #]]
+ ]
+ [case id=map-105-doc-put level=core
+  [tags map fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:put {a: 1} 'b' 2]
+#]]
+  [out-text [# {a: 1, b: 2} #]]
+ ]
+ [case id=map-106-doc-entry level=core
+  [tags map fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:entry 'a' 1]
+#]]
+  [out-text [# {a: 1} #]]
+ ]
+ [case id=map-107-doc-merge level=core
+  [tags map fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:merge ({a: 1, b: 2}, {b: 9, c: 3})]
+#]]
+  [out-text [# {a: 1, b: 9, c: 3} #]]
+ ]
+ [case id=map-108-doc-remove level=core
+  [tags map fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:remove {a: 1, b: 2} 'a']
+#]]
+  [out-text [# {b: 2} #]]
+ ]
+ [case id=map-109-doc-for-each level=core
+  [tags map fn-doc example]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:for-each {a: 1, b: 2} [?fn ($k $v) $v]]
+#]]
+  [out-text [# (1, 2) #]]
+ ]
+
+ # ── SPECINV-1 ──
+ [case id=map-110-get-agrees-with-computed-member-access level=core
+  [tags map get computed-key agreement kind-strict specinv]
+  [; §2: map:get and the language read $m.$k answer the same entry for every
+     (map, key) pair — kind-strict, so int 1 and string 1 are two keys — and
+     a miss is a miss to both, which an else supplies. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[?let [= $m {1: one-int, '1': one-string, 'a b': spaced, x: 2.50}]
+  [agree hits=[$count [?for [in $k (1, '1', 'a b', 'x')] [where [$eq [$map:get $m $k] $m.$k]] [yield 1]]]
+         miss=[?let [= $k 'zz'] [$eq [?else [$map:get $m $k] :miss] [?else $m.$k :miss]]]]]
+#]]
+  [out-text [# [agree hits=4 miss=true] #]]
+ ]
+
+ # ── cx-private#1809 section 41 (RULED: GAPS-1) ──
+ [case id=map-values-001-the-values-in-key-order level=core
+  [tags map values GAPS-1 issue-1809 gap-141]
+  [title gap-141 (#1809): map:values answers the values in key order, beside map:keys]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+[$map:values {a: 1, b: 2}]
+#]]
+  [out-text [#
+(1, 2)
+#]]
+ ]
+
+ [case id=map-values-002-sum-of-values-and-the-empty-map level=core
+  [tags map values sum empty GAPS-1 issue-1809 gap-141]
+  [title gap-141 (#1809): the values total with $sum (Python sum(d.values())); the empty map has no values]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+([$sum [$map:values {x: 10, y: 5, z: 7}]], [$count [$map:values {}]], [$map:values [$map:put {b: 1} 'a' 2]])
+#]]
+  [out-text [#
+(22, 0, (1, 2))
+#]]
+ ]
+
+ [case id=map-doc-values-gaps level=core
+  [tags map fn-doc example GAPS-1 issue-1809 gap-141]
+  [title [#gap-141 (cx-private#1809): the fn-doc example in stdlib/map.cx, graded (guide-check backs every example)#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:values {a: 1, b: 2}]
+#]]
+  [out-text [#
+(1, 2)
+#]]
+ ]
+
+ # ── cx-private#1820 section 2 (RULED: GAPS-2) ──
+ [case id=map-put-gap267-amortized-growth level=core grant='clock'
+  [tags map put performance GAPS-2 issue-1820 gap-267]
+  [title [#gap-267 (#1820): map:put grows amortized, not quadratically — 16,000 puts cost at most 16x what 2,000 cost (linear is 8x and measures ~7x; the quadratic copy-per-put this guards against is 64x). Until cx-private#1917 the case compared 2,000 puts with a 2,000-step fold of + and bounded the ratio at 60x; that ratio is a memory-bound loop against an ALU-bound one, measured 33-38x on a quiet box and over 60x in a loaded suite (shard stdlib-2, gate 3c6ff3001 and priv's gate-1010c), so it graded the box, not the growth. Both windows here are the same put loop, so contention scales both alike.#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/prof' as=prof]
+[?lib 'cx-stdlib/map' as=map]
+[?let [= $t0 [$prof:now-cpu-ns]]
+      [= $small [?reduce [$range 1 2000] [using [?fn ($m $i) [$map:put $m $i $i]]] [init {}]]]
+      [= $t1 [$prof:now-cpu-ns]]
+      [= $large [?reduce [$range 1 16000] [using [?fn ($m $i) [$map:put $m $i $i]]] [init {}]]]
+      [= $t2 [$prof:now-cpu-ns]]
+  ([$map:size $small], [$map:size $large], [<= [- $t2 $t1] [* 16 [- $t1 $t0]]])]
+#]]
+  [out-text [#
+(2000, 16000, true)
+#]]
+ ]
+ [case id=map-ckey-001-literal-and-get level=core
+  [tags map compound key literal get sequence array CKEY-1 issue-1809 gap-110]
+  [title [#CKEY-1 (cxdm §2.6): a map literal keyed by a sequence and by an array; map:get reads each by its canonical key, and (3, 4), [3, 4], ('3', 4) and (3, 4.0) are four other keys (no widening, no image coercion)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+[?let [= $m {(3, 4): :visited, [1, 'a']: 2, x: 1}]
+  ([$map:get $m (3, 4)], [$map:get $m [1, 'a']], [$present [$map:get $m [3, 4]]], [$present [$map:get $m ('3', 4)]], [$present [$map:get $m (3, 4.0)]])]
+#]]
+  [out-text [#
+(:visited, 2, false, false, false)
+#]]
+ ]
+ [case id=map-ckey-002-contains-put-remove-entry level=core
+  [tags map compound key contains put remove entry size CKEY-1]
+  [title [#CKEY-1: map:contains, map:put (replacing in place), map:remove and map:entry take a compound key; a put of an equal key replaces, never adds#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+[?let [= $m [$map:put {} (1, 2) 'a']]
+  ([$map:contains $m (1, 2)], [$map:contains $m [1, 2]], [$map:put $m (1, 2) 'b'], [$map:remove [$map:put $m [1, 2] 'c'] (1, 2)], [$map:entry [(1, 2), 3] 'x'], [$map:size [$map:put $m (1, 2) 'z']])]
+#]]
+  [out-text [#
+(true, false, {(1, 2): b}, {[1, 2]: c}, {[(1, 2), 3]: x}, 1)
+#]]
+ ]
+ [case id=map-ckey-003-keys-and-for-each-read-back level=core
+  [tags map compound key keys for-each read-back CKEY-1]
+  [title [#CKEY-1: map:keys and map:for-each hand a compound key back as the value that built it — it equals the literal and counts its members#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+[?let [= $m {(1, 2): 'a', [3, 'x']: 'b'}]
+  ([= [$first [$map:keys $m]] (1, 2)], [$count [$first [$map:keys $m]]], [$map:for-each $m [?fn ($k $v) [= $k [3, 'x']]]])]
+#]]
+  [out-text [#
+(true, 2, (false, true))
+#]]
+ ]
+ [case id=map-ckey-004-for-map-and-to-map level=core
+  [tags map compound key for-map yield-map to-map CKEY-1]
+  [title [#CKEY-1: [?for-map] keys an entry by a yielded pair and [?to-map] by a pair's compound key#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+([?for-map [in $p ((1, 2), (3, 4))] [yield-map $p [$sum $p]]], [?to-map (([1, 2], 'a'), ([3, 4], 'b'))])
+#]]
+  [out-text [#
+({(1, 2): 3, (3, 4): 7}, {[1, 2]: a, [3, 4]: b})
+#]]
+ ]
+ [case id=map-ckey-005-for-map-repeated-compound-key-refuses level=core
+  [tags map compound key for-map duplicate CXERMAP-DUPKEY CKEY-1]
+  [title [#CKEY-1 with gap-148: a compound key yielded twice by [?for-map] refuses CXERMAP-DUPKEY, as a scalar key does#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?for-map [in $p ([1, 2], [1, 2])] [yield-map $p 1]]
+#]]
+  [out-err [# cx-err:CXER0100 #]]
+ ]
+ [case id=map-ckey-006-entry-computed-compound-key level=core
+  [tags map compound key entry computed CKEY-1]
+  [title [#CKEY-1: a computed [?entry] key that is a pair or an array keys the entry by it#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?let [= $k (1, 2)] {[?entry $k 'a'], [?entry [3, 4] 'b']}]
+#]]
+  [out-text [#
+{(1, 2): a, [3, 4]: b}
+#]]
+ ]
+ [case id=map-ckey-007-entry-repeated-compound-key-refuses level=core
+  [tags map compound key entry duplicate CXERMAP-DUPKEY CKEY-1]
+  [title [#CKEY-1: two [?entry] keys with equal canonical bytes refuse W014 CXERMAP-DUPKEY#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?let [= $k (1, 2)] {[?entry $k 'a'], [?entry (1, 2) 'b']}]
+#]]
+  [out-err [# cx-err:CXER0100 #]]
+ ]
+ [case id=map-ckey-008-pattern-takes-a-compound-key level=core
+  [tags map compound key pattern match rest CKEY-1]
+  [title [#CKEY-1: a map pattern names a compound key as a literal writes it; (3, 4) does not match [3, 4]; the rest binds the other entries#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?let [= $m {(3, 4): :visited, x: 1}]
+  ([?match $m [case {(3, 4): $v} $v] [else 'no']], [?match $m [case {[3, 4]: $v} $v] [else 'no']], [?match $m [case {(3, 4): $v, *$rest} $rest] [else 'no']])]
+#]]
+  [out-text [#
+(:visited, no, {x: 1})
+#]]
+ ]
+ [case id=map-ckey-009-non-key-member-refuses level=core
+  [tags map compound key refusal atom null element map err CKEY-1]
+  [title [#CKEY-1: a compound key holding an atom, null, an element, a map or an err is not a key — every map verb refuses CXER0100, the err never vanishes#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+([$map:get {} (1, :a)]@code, [$map:put {} [1, null] 1]@code, [$map:contains {} (1, [e])]@code, [$map:entry [1, {}] 1]@code, [?match [$map:get {} (1, [err code=x message=y])] [case [err] 'refused'] [else 'kept']])
+#]]
+  [out-text [#
+('cx-err:CXER0100', 'cx-err:CXER0100', 'cx-err:CXER0100', 'cx-err:CXER0100', refused)
+#]]
+ ]
+ [case id=map-ckey-010-literal-with-a-non-key-member-refuses level=core
+  [tags map compound key literal refusal atom CXERMAP-BADKEY CKEY-1]
+  [title [#CKEY-1: a map literal whose compound key holds an atom refuses at parse, as {:k: 1} does#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+{(1, :k): 1}
+#]]
+  [out-err [# cx-err:CXER0100 #]]
+ ]
+ [case id=map-ckey-011-equality-is-by-canonical-key level=core
+  [tags map compound key equality order sequence array string CKEY-1]
+  [title [#CKEY-1: map equality reads compound keys by their canonical bytes — order-independent, (1, 2) is not [1, 2], and neither is the string '(1, 2)'#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+([= {(1, 2): 'a', 3: 'b'} {3: 'b', (1, 2): 'a'}], [= {(1, 2): 'a'} {[1, 2]: 'a'}], [= {(1, 2): 'a'} {'(1, 2)': 'a'}], [= {[(1, 2), 3]: 'a'} {[(1, 2), 3]: 'a'}])
+#]]
+  [out-text [#
+(true, false, false, true)
+#]]
+ ]
+ [case id=map-ckey-012-json-emit-refuses-a-compound-key level=core
+  [tags map compound key json boundary refusal CKEY-1]
+  [title [#CKEY-1: json:emit refuses a map holding a compound key by name (E_COMPOUND_KEY_AT_BOUNDARY), never writing the key's image as a string key#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=str]
+([$json:emit {(1, 2): 'a'}]@code, [?match [$json:emit {k: {[1, 2]: 'a'}}] [case [err message=$m] ([$present [$str:find $m 'E_COMPOUND_KEY_AT_BOUNDARY']], [$present [$str:find $m '[1, 2]']])] [else 'no refusal']], [$json:emit {k: 1}])
+#]]
+  [out-text [#
+('cx-err:CXER0100', (true, true), '{"k":1}')
+#]]
+ ]
+ [case id=map-ckey-013-csv-emit-refuses-a-compound-key level=core
+  [tags map compound key csv boundary refusal CKEY-1 REFUTE-1]
+  [title [#CKEY-1 (REFUTE-1 r-001): csv:emit refuses a row map holding a compound key by name, never writing its image as a header#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/csv' as=csv]
+[$csv:emit ({(1, 2): 'a', [3]: 'b'})]@code
+#]]
+  [out-text [#
+'cx-err:CXER0100'
+#]]
+ ]
+ [case id=map-ckey-014-merges-keep-a-string-key-apart-from-a-compound-key level=core
+  [tags map compound key meta with-scope merge CKEY-1 REFUTE-1]
+  [title [#CKEY-1 (REFUTE-1 r-002, r-003): the stacked [?meta] merge and the [?with-scope] merge keep the string key '(1, 2)' and the compound key (1, 2) as two keys#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+([$map:size [$meta-of [?meta {(1, 2): 'outer'} [?meta {'(1, 2)': 's'} 5]]]], [?with-scope {'(1, 2)': 'outer'} [?with-scope {(1, 2): 'inner'} [?test-current-scope]]])
+#]]
+  [out-text [#
+(2, '(1, 2)=inner,(1, 2)=outer')
+#]]
+ ]
+ [case id=map-ckey-015-compound-key-declares-no-field level=core
+  [tags map compound key declaration refusal CKEY-1 REFUTE-1]
+  [title [#CKEY-1 (REFUTE-1 r-004): a declaration-only entry takes a scalar key — {(1, 2): ::int} refuses in the program reading as it does in the data reading#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+{(1, 2): ::int, a: ::int}
+#]]
+  [out-err [# cx-err:CXER0100 #]]
+ ]
+ [case id=map-ckey-016-a-call-in-a-compound-key-literal-refuses level=core
+  [tags map compound key literal call refusal CKEY-1 REFUTE-1]
+  [title [#CKEY-1 (REFUTE-1 r-005): a compound key literal is key scalars — a call inside it refuses by name rather than reading as the text it spells; a computed key is [?entry]#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+{[$cx:hash 1]: 1}
+#]]
+  [out-err [# cx-err:CXER0100 #]]
+ ]
+ [case id=map-ckey-017-computed-member-step-agrees-with-get level=core
+  [tags map compound key computed step get agree CKEY-1 REFUTE-1]
+  [title [#CKEY-1 (REFUTE-1 r-006): $m.$k with $k a compound key reads the entry map:get reads (map.md: the two agree on every pair)#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+[?let [= $m {(1, 2): 'a', [3]: 'b'}] [= $k (1, 2)] [= $j [3]] ([$map:get $m $k], $m.$k, $m.$j)]
+#]]
+  [out-text [#
+(a, a, b)
+#]]
+ ]
+ [case id=map-ckey-018-non-finite-float-keys-nothing level=core
+  [tags map compound key float infinity refusal CKEY-1 REFUTE-1]
+  [title [#CKEY-1 (REFUTE-1 r-007): a non-finite float has no canonical form and keys nothing — bare, as a one-member sequence, or through [?entry]#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+[?let [= $inf [* 1.0e308 10.0e0]] ([$map:put {} $inf 'a']@code, [$map:put {} ($inf) 'a']@code)]
+#]]
+  [out-text [#
+('cx-err:CXER0100', 'cx-err:CXER0100')
+#]]
+ ]
+ [case id=map-ckey-019-entry-of-a-non-finite-float-refuses level=core
+  [tags map entry float infinity refusal CKEY-1 REFUTE-1]
+  [title [#CKEY-1 (REFUTE-1 r-007): [?entry] of a non-finite float refuses, where it became the string key '+inf.0'#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?let [= $inf [* 1.0e308 10.0e0]] {[?entry $inf 1]}]
+#]]
+  [out-err [# cx-err:CXER0100 #]]
+ ]
+ [case id=map-ckey-020-entry-int-key-collides-with-the-literal-int-key level=core
+  [tags map entry duplicate int CXERMAP-DUPKEY CKEY-1 REFUTE-1]
+  [title [#REFUTE-1 r-008: an [?entry 3] key and the literal key 3 (or (3)) are one key — W014, where the map held 3 twice and its canonical form refused itself#]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+{(3): 'x', [?entry 3 'a']}
+#]]
+  [out-err [# cx-err:CXER0100 #]]
+ ]
+
+ [case id=map-core197-entries-walk-as-pairs level=core gate=enforced
+  [tags map entries for pattern core197]
+  [title [#cx-core-code#197 — map:entries answers the (key, value) pairs in key order, so [?for [in ($k, $v) …]] walks a map's entries#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+([$map:entries {a: 1, b: 2}], [?for [in ($k, $v) [$map:entries {a: 1, b: 2}]] [yield [?str '{$k}={$v}']]], [$count [$map:entries {}]])
+#]]
+  [out-text [#
+(((a, 1), (b, 2)), 'a=1', 'b=2', 0)
+#]]
+ ]
+
+ [case id=map-doc-entries-example level=core gate=enforced
+  [tags map entries fn-doc-example guide-check]
+  [title [#the fn-doc example of map:entries, verbatim#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/map']
+[$map:entries {a: 1, b: 2}]
+#]]
+  [out-text [#
+((a, 1), (b, 2))
+#]]
+ ]
+
+ [case id=map-shaped-literal-001-a-compiled-record-reads-as-the-plain-map level=core gate=enforced
+  [tags map record shape compiled issue-examples-249]
+  [title [#cx-examples#249: a map literal of plain string keys that a compiled def builds (a [?loop] carrying a record) is the same value as the plain map — equal to the literal, the same render, keys, get, put of an absent and of a present key, member reads and entries — and a literal holding a function value still calls it#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/map' as=map]
+[?def rec ($n) [?loop [= $k 0] [= $r {a: 0, b: 'x'}]
+  [?if [= $k $n] [then [break $r]] [else [continue [+ $k 1] {a: [+ $r.a 1], b: $r.b}]]]]]
+[?def withfn ($n) [?let [= $f [?fn ($x) [+ $x $n]]] [= $m {a: $n, f: $f}] [= $g $m.f] [$g $m.a]]]
+[?let [= $s [$rec 3]] [= $p {a: 3, b: 'x'}]
+  ([= $s $p], $s, [$map:keys $s], [$map:get $s 'b'], [$map:put $s 'c' true], [$map:put $s 'a' 9], $s.a, $s.b, [$withfn 4], [$map:entries $s])]
+#]]
+  [out-text [#
+(true, {a: 3, b: x}, (a, b), x, {a: 3, b: x, c: true}, {a: 9, b: x}, 3, x, 8, ((a, 3), (b, x)))
+#]]
+ ]
+
+]

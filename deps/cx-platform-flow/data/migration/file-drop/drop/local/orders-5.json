@@ -1,0 +1,3 @@
+[{"id": "o-10", "customer": "jon", "total": 5.00, "currency": "EUR"},
+ {"id": "o-11", "customer": "", "total": -3, "currency": "gbp"},
+ {"id": "o-13", "customer": "lou", "total": 22.40, "currency": "GBP"}]

@@ -1,0 +1,38 @@
+# tooling/test_v_long.txt (cx-platform-store#178) — the main batch's long files, LONGEST FIRST: test_v_pool.sh
+# starts them before every other file. Seconds = compile + run on box-p (VJOBS=4, 12-08; a compile over 60 s
+# read as 20 s, the batch's median, being a loaded reading). Order only: a gone file is skipped, an
+# unnamed one still runs. Refresh from a test-v log's OK lines when the long runners change.
+tests/store_group_test.v                                     # 401 s
+store/store_journal_live_flat_2037_test.v                    # 332 s
+store/journal_run_dir_window_151_test.v                      # 292 s (box-1 12-14, run only; cx-platform-store#178 TRAIN 517 row)
+store/store_sfilt_open_2037_test.v                           # 284 s
+store/store_group_host_sim_test.v                            # 237 s
+store/store_resident_bound_test.v                            # 229 s
+store/store_xsp_read_release_test.v                          # 176 s
+store/journal_run_seal_151_test.v                            # 161 s (box-1 12-14, run only; cx-platform-store#178 TRAIN 517 row)
+store/store_fault_inject_test.v                              # 151 s
+store/store_operator_kind_verdict_test.v                     # 122 s
+store/store_put_shaped_list_test.v                           # 120 s
+store/store_xsp_idle_window_139_test.v                       # 118 s
+store/journal_run_erase_cost_176_test.v                      # 82 s (box-1 12-14, run only; cx-platform-store#178 TRAIN 517 row)
+store/store_group_core_test.v                                # 87 s
+store/store_group_compact_test.v                             # 84 s
+store/store_kidx_2037_test.v                                 # 83 s
+tests/store_core_umbrella_test.v                             # 80 s
+store/store_sfprec_2037_test.v                               # 73 s
+store/store_cklean_2037_test.v                               # 69 s
+cxstore/pack_foldlean_2037_test.v                            # 65 s
+store/store_xsp_handshake_offlock_139_test.v                 # 64 s
+cxstore/pack_flushlean_2037_test.v                           # 64 s
+store/store_sfregrow_2037_test.v                             # 56 s
+store/journal_run_erase_compact_180_test.v                   # ~55 s (439 s on box-1 12-14 with the 768,000 arms, now out of the suite; cx-platform-store#178)
+store/store_stack_filter_test.v                              # 53 s
+store/store_foldquiet_2037_test.v                            # 53 s
+store/store_pgwire_bind_run_test.v                           # 50 s
+tests/store_remote_umbrella_test.v                           # 47 s
+store/store_col_cache_test.v                                 # 47 s
+store/store_ckcover_2037_test.v                              # 44 s
+store/store_pgwire_test.v                                    # 41 s
+store/store_ft_index_test.v                                  # 38 s
+store/store_leanapp_open_2037_test.v                         # 37 s
+store/store_col_delta_test.v                                 # 37 s

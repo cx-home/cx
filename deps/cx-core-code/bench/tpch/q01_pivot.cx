@@ -1,0 +1,37 @@
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/csv' as=csv]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/strings' as=str]
+[; TPC-H q1 as the cross-tab (cx pivots, cx-core-code#250): q01.cx's query with the line status as the column
+   axis — one row per return flag, a column per line status ("F", "O") holding that cell's sums, means and count
+   (null for a cell with no lines). Prints the query's milliseconds, then each present cell as q01.cx prints its
+   row — flag, status, then the values joined by '|' — so its lines are q01.cx's lines. ]
+[?let [= $dir [$nth [$env:argv] 2]]
+      [= $lr [$csv:rows [$io:open [?str "{$dir}/lineitem.csv"] "r"]]]
+      [= $li [?for [in $r $lr]
+               [yield {l_returnflag: $r.l_returnflag, l_linestatus: $r.l_linestatus, l_shipdate: $r.l_shipdate,
+                       l_quantity: [cast $r.l_quantity :decimal], l_extendedprice: [cast $r.l_extendedprice :decimal],
+                       l_discount: [cast $r.l_discount :decimal], l_tax: [cast $r.l_tax :decimal]}]]]
+      [= $t0 [$time:monotonic-now]]
+      [= $ans [?to-array [?for [in $l $li]
+                [where [<= $l.l_shipdate "1998-09-02"]]
+                [= $qty $l.l_quantity] [= $price $l.l_extendedprice] [= $disc $l.l_discount]
+                [= $dp [* $l.l_extendedprice [- 1 $l.l_discount]]]
+                [= $ch [* [* $l.l_extendedprice [- 1 $l.l_discount]] [+ 1 $l.l_tax]]]
+                [group-by $l.l_returnflag]
+                [pivot-by $l.l_linestatus in ("F", "O")]
+                [order-by $key]
+                [yield {l_returnflag: $key,
+                        sum_qty: [$sum $group/qty], sum_base_price: [$sum $group/price],
+                        sum_disc_price: [$sum $group/dp], sum_charge: [$sum $group/ch],
+                        avg_qty: [$avg $group/qty {precision: 18 mode: :half-up}],
+                        avg_price: [$avg $group/price {precision: 18 mode: :half-up}],
+                        avg_disc: [$avg $group/disc {precision: 18 mode: :half-up}],
+                        count_order: $count}]]]]
+      [= $t1 [$time:monotonic-now]]
+  [?do [$env:write-line [$string [/ [- $t1 $t0] 1000000.0e0]]]
+       [?to-array [?for [in $a $ans] [in $s ("F", "O")] [= $c [$map:get $a $s]] [where [not [= $c null]]]
+         [yield [$env:write-line [?str "{$a.l_returnflag}|{$s}|{[$str:join [?to-array [?for [in $v [$map:values $c]] [yield [$string $v]]]] "|"]}"]]]]]
+       [$env:exit 0]]]

@@ -1,0 +1,6 @@
+flowchart TD
+  prog(["program"])
+  eff_ffi_open[["ffi-open"]]
+  cap_ffi{{"ffi --allow-ffi"}}
+  prog --> eff_ffi_open
+  eff_ffi_open --> cap_ffi

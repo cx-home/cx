@@ -1,0 +1,7 @@
+[runner name="dl2"
+  [journal url="file://@DIR@/jempty"]
+  [docs url="file://@DIR@/flows"]
+  [env 'env.cx']
+  [ingress bind="127.0.0.1:@PORT2@"]
+  [on kind=webhook path="/x" start="@ADDR@" as=principal:binder]
+  [courier every=200ms]]

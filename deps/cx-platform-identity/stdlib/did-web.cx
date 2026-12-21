@@ -1,0 +1,29 @@
+[; cx-platform/did-web — resolving a `did:web` (spec/03-approved/platform/did-web.md).
+   RULED: RS-14. `did:key` and `did:peer` are self-describing and resolve
+   offline, so the whole of `cx-stdlib/did` is Ring 1. A `did:web` is
+   org/domain-anchored: its document is fetched from
+   `https://<domain>/…/did.json` over the HTTP client, which is a socket, so
+   by the membership test (cx_partition.md §10) the verb is not Ring 1 and it
+   does not sit inside a Ring-1 module as a verb that resolves only when the
+   platform module happens to be linked. It is this module — one verb.
+   `[$did:resolve]` on a `did:web` refuses with CXER-DID-WEB-ELSEWHERE and
+   names this import. Bodies bottom out in the did-web-* native primitive
+   (vcx/platform/stdlib_did_web.v). ]
+
+[; resolve: GET the did.json for a `did:web`, validate that the document
+   describes the DID that was asked for, and return
+   [did-document resolved-via=web [id …] [source …]] — the validated id plus
+   the parsed source document, from which callers read verification methods.
+   Net-gated: a denial arrives as the capability err itself (CXER0271), a
+   non-2xx or absent response as CXER-DID-RESOLVE-FAILED, and a document that
+   does not describe the requested DID as CXER-DID-DOC-MISMATCH. A DID of any
+   other method is CXER-DID-MALFORMED pointing back at [$did:resolve]. ]
+[?def resolve scope=public impure [returns element] ($did::string $opts::map {}) [$did-web-resolve $did $opts]]
+
+[; co-located docs. ]
+[module-doc name=did-web
+  [scope """Resolving a did:web — the one DID method whose document is not derivable from the identifier and has to be fetched. The verb GETs https://<domain>/…/did.json over the net-gated HTTP client, checks that the document describes the DID that was asked for, and returns the validated id beside the parsed source document. Every other method is self-describing and resolves offline in cx-stdlib/did, which is where a did:key or did:peer belongs and where this module refuses to answer."""]]
+[fn-doc name=resolve scope=public purity=impure
+  [sig """-> element"""]
+  [summary """Fetch and validate the DID document of a did:web over a net-gated HTTPS GET, returning [did-document resolved-via=web …]; a DID of any other method is refused by name and pointed back at cx-stdlib/did."""]
+]

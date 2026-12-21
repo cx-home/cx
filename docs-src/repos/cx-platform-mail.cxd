@@ -5,43 +5,32 @@
 
 [repo name=cx-platform-mail
   [intro
-    """Both halves of mail, each in one call. `cx-platform-mail`
-       is SMTP and IMAP as a CX program meets them: a submission client that
-       dials, greets, upgrades, authenticates, sends and quits in one verb, a
-       mailbox client that connects and reads by UID in one verb, the two
-       server cores a CX process serves either protocol from, and the SASL
-       registry they share — byte-pinned to the RFC vectors."""]
+    """SMTP and IMAP, each in one call. In `cx-platform-mail`,
+       `submit` dials, greets, upgrades, authenticates, sends and quits.
+       `connect` opens a mailbox and reads by UID. Two server cores serve
+       either protocol from a CX process, and the SASL registry they share
+       is pinned byte for byte to the RFC vectors."""]
   [body
-    """The common way a mail client is broken is a step its author forgot, so
-       `submit` and `connect` have no steps to forget: there is no separate
-       STARTTLS verb, no login verb, no ENABLE verb. Partial acceptance is a
-       value — `submit` answers a row per recipient — and the IMAP surface
-       is UID-only, because a sequence number renumbers on every EXPUNGE and
-       a client that computed one is a client about to act on the wrong
-       message."""]
+    """There is no separate STARTTLS, login or ENABLE verb, so there is no
+       step to forget. `submit` answers a row per recipient, so partial
+       acceptance is a value. IMAP is UID-only: a sequence number renumbers
+       on every EXPUNGE."""]
   [body
-    """The server cores decide meaning and open nothing, which is what lets
-       the corpus grade them without a socket: the message terminator and
-       its near-misses, dot-stuffing and its inverse, the RFC 5321 minimums
-       for line, path and recipient counts, size claims that overflow, AUTH
-       refused on a cleartext connection under a TLS policy. `sasl` carries
-       the mechanism registry for both: PLAIN, OAUTHBEARER and XOAUTH2
-       emission pinned to the published vectors, the GS2 refusals, and a
-       downgrade — a token offered to a password-only server, or the reverse
-       — refused before a credential is sent."""]
+    """The server cores decide meaning and open nothing, so the corpus runs
+       them without a socket: the message terminator and its near-misses,
+       dot-stuffing, the RFC 5321 minimums, size claims that overflow, AUTH
+       refused on cleartext under a TLS policy. `sasl` holds PLAIN,
+       OAUTHBEARER and XOAUTH2 pinned to the published vectors, and refuses a
+       downgrade (a token offered to a password-only server, or the reverse)
+       before a credential is sent."""]
   [gives
-    """Three modules: the two protocols, in the platform group, and `sasl`, a
-       Ring 1 module that keeps its `cx-stdlib` namespace because a program
-       imports it the same way whichever repository carries it. Each links to
-       the reference page projected from the module's own documentation."""]
+    """Three modules: the two protocols, in the platform group, and `sasl`,
+       a Ring 1 module that keeps its `cx-stdlib` name."""]
   [try
-    """The first exchange of RFC 4616 §4, derived by hand in the case and
-       graded byte for byte: the PLAIN initial response for `tim`, as the
-       wire carries it and as the decoded octets, the two NULs where the
-       standard puts them."""]
+    """The first exchange of RFC 4616 §4: the PLAIN initial response for
+       `tim`, on the wire and decoded, with the two NULs in place."""]
   [fixture id=sasl-001-plain-rfc4616-tim-vector]
   [status
-    """The mail repository builds on the wire and is built on by the
-       application host; the front door compiles its V module from the pin,
-       and the module's own initialisation registers the two pure server
-       cores with the language, so the core names no product."""]]
+    """Mail builds on the wire, and the application host builds on it. The
+       front door compiles its V module from the pin, which registers the two
+       server cores with the language."""]]

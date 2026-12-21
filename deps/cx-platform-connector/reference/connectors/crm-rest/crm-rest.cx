@@ -1,0 +1,33 @@
+# reference/connectors/crm-rest/crm-rest.cx — THE WHOLE OF THE CONNECTOR'S CODE
+# (reference/connectors/README.md §2.1; connector.md §13.2; RULED: 1430-f,
+# 728-CK-1, CK-5, 1085-e; cx-private#1481).
+#
+# A CONNECTOR IS A DECLARATION. This file is the code entry the kit's ingest
+# emits for any connector (`[package-skeleton … [code entry=crm-rest.cx …]]`,
+# connector.md §6.3) — two defs, each one line into the kit's defaults, kept
+# here byte for byte as the ingest writes them below this header:
+#
+#   apply   — `connector:apply`: open (idempotent per deployment, feature,
+#             tenant), then an OBSERVE verb WALKS every page under the one stop
+#             rule, `[seen]` and `max-pages=` (RULED: WALK-1) and answers the
+#             pages, or the first err the walk carried and no pages (I-6); the
+#             one act verb, create-contact, is one `run`.
+#   readout — `connector:readout`: what the connector DID, read off the host
+#             journal's `cx:audit` stream (its records, announced and refused),
+#             never off the CRM.
+#
+# Everything else — the token, the four walks, the 429, the budget, the
+# backoff, the audit record — is the engine's (cx-platform/connector), and the
+# numbers it runs with are the deployment's (deploy/sandbox.cx,
+# deploy/production.cx). There is no retry code here, no backoff, no sleep, no
+# token bucket and no cursor arithmetic (I-4).
+
+[?lib 'cx-platform/connector' as=connector]
+
+[?def apply scope=public impure [effects [read] [write] [net] [clock] [env]] [returns any]
+     ($verb::string $intent::element $host::element)
+  [$connector:apply $host 'crm-rest' $verb $intent]]
+
+[?def readout scope=public impure [effects [read] [net]] [returns element]
+     ($host::element $t::datetime)
+  [$connector:readout $host 'crm-rest' $t]]

@@ -1,0 +1,38 @@
+[; ported by claude-opus-5-5 (agent, 2026-10-05); re-pinned 4e72dbc26 (2026-10-06) ]
+[; binary-trees — a node of depth 0 is the empty array, a node of depth d is the pair of two
+   nodes of depth d-1, built bottom-up as values; checking a tree counts its nodes. The stretch
+   tree is built and dropped, the long-lived tree is kept while, at each even depth d from 4 to
+   the deepest, 2^(deepest-d+4) trees are built and checked. Those depths are independent, so
+   they run under [par], where the game's entries use a worker pool. ]
+
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const min-depth 4]
+
+[?def tree ($depth)
+  [?if [= $depth 0]
+    [then []]
+    [else [?let [= $d [- $depth 1]] [[$tree $d], [$tree $d]]]]]]
+
+[?def check ($node)
+  [?match $node
+    [case [$left, $right] [+ 1 [$check $left] [$check $right]]]
+    [else 1]]]
+
+[; the line of one depth: how many trees, and the sum of their checks ]
+[?def depth-line ($deepest $depth)
+  [?let [= $trees [$pow 2 [+ [- $deepest $depth] $min-depth]]]
+        [= $checks [$sum [?for [in $_ [$range 1 $trees]] [yield [$check [$tree $depth]]]]]]
+    [?str "{$trees}\t trees of depth {$depth}\t check: {$checks}"]]]
+
+[?def main scope=public ($n)
+  [?let [= $deepest [$max ([+ $min-depth 2], $n)]]
+        [= $stretch [+ $deepest 1]]
+        [= $stretch-line [?str "stretch tree of depth {$stretch}\t check: {[$check [$tree $stretch]]}"]]
+        [= $long-lived [$tree $deepest]]
+        [= $depths [$range $min-depth $deepest 2]]
+    [$str:join ($stretch-line,
+                [?splice [?map $depths [using [$depth-line $deepest _]] [par]]],
+                [?str "long lived tree of depth {$deepest}\t check: {[$check $long-lived]}"],
+                '')
+               "\n"]]]

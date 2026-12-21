@@ -1,0 +1,6 @@
+[paths
+  [path name="done"
+    [args [invoice "INV-11"] [account "acct-2"]]
+    [results [step name="remind" status=:done [result [told to=acct-2 about=INV-11]]]
+             [step name="charge" status=:done [result [charge invoice=INV-11 account=acct-2 paid=true]]]
+             [step name="settle" status=:done [result [paid invoice=INV-11]]]]]]

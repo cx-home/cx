@@ -1,0 +1,73 @@
+[; n-body — the Jovian planets around the sun, advanced N steps of 0.01 days by symplectic
+   Euler: every body's velocity takes the pull of every other body (in body order, the order
+   the game's pair loop applies them), then every position moves by its new velocity. The sun
+   first takes the momentum that makes the system's total zero; the energy is reported before
+   and after, to nine places. A step is a new array of bodies; nothing is updated in place. ]
+
+[?lib 'cx-stdlib/math' as=math]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const pi 3.14159265358979323e0]
+[?const solar-mass [* 4.0e0 $pi $pi]]
+[?const days-per-year 365.24e0]
+[?const dt 0.01e0]
+
+[?def body ($x $y $z $vx $vy $vz $mass)
+  {x: $x, y: $y, z: $z,
+   vx: [* $vx $days-per-year], vy: [* $vy $days-per-year], vz: [* $vz $days-per-year],
+   mass: [* $mass $solar-mass]}]
+
+[?const planets [
+  [$body 0.0e0 0.0e0 0.0e0 0.0e0 0.0e0 0.0e0 1.0e0],
+  [$body 4.84143144246472090e+00 -1.16032004402742839e+00 -1.03622044471123109e-01
+         1.66007664274403694e-03 7.69901118419740425e-03 -6.90460016972063023e-05
+         9.54791938424326609e-04],
+  [$body 8.34336671824457987e+00 4.12479856412430479e+00 -4.03523417114321381e-01
+         -2.76742510726862411e-03 4.99852801234917238e-03 2.30417297573763929e-05
+         2.85885980666130812e-04],
+  [$body 1.28943695621391310e+01 -1.51111514016986312e+01 -2.23307578892655734e-01
+         2.96460137564761618e-03 2.37847173959480950e-03 -2.96589568540237556e-05
+         4.36624404335156298e-05],
+  [$body 1.53796971148509165e+01 -2.59193146099879641e+01 1.79258772950371181e-01
+         2.68067772490389322e-03 1.62824170038242295e-03 -9.51592254519715870e-05
+         5.15138902046611451e-05]]]
+
+[?def squared ($dx $dy $dz) [+ [* $dx $dx] [* $dy $dy] [* $dz $dz]]]
+
+[; BODY's velocity after the pull of each of OTHERS, in order ]
+[?def pulled ($body $others)
+  [?reduce $others
+    [using [?fn ($v $o)
+      [?let [= $dx [- $o.x $body.x]] [= $dy [- $o.y $body.y]] [= $dz [- $o.z $body.z]]
+            [= $pull [* $o.mass [* $dt [$math:pow [$squared $dx $dy $dz] -1.5e0]]]]
+        {vx: [+ $v.vx [* $dx $pull]], vy: [+ $v.vy [* $dy $pull]], vz: [+ $v.vz [* $dz $pull]]}]]]
+    [init {vx: $body.vx, vy: $body.vy, vz: $body.vz}]]]
+
+[?def advance ($bodies)
+  [?for-array [in ($i, $b) [?enumerate $bodies]]
+    [= $v [$pulled $b [?for [in ($j, $o) [?enumerate $bodies]] [where [!= $j $i]] [yield $o]]]]
+    [yield {x: [+ $b.x [* $dt $v.vx]], y: [+ $b.y [* $dt $v.vy]], z: [+ $b.z [* $dt $v.vz]],
+            vx: $v.vx, vy: $v.vy, vz: $v.vz, mass: $b.mass}]]]
+
+[; the sun moving against the planets' momentum ]
+[?def offset ($bodies)
+  [?let [= $sun [$first $bodies]]
+        [= $p [?fn ($k) [?reduce $bodies [using [?fn ($sum $b) [- $sum [* [$map:get $b $k] $b.mass]]]] [init 0.0e0]]]]
+    [?to-array ({x: $sun.x, y: $sun.y, z: $sun.z,
+                 vx: [/ [$p 'vx'] $sun.mass], vy: [/ [$p 'vy'] $sun.mass], vz: [/ [$p 'vz'] $sun.mass],
+                 mass: $sun.mass},
+                [?splice [?drop 1 $bodies]])]]]
+
+[?def energy ($bodies)
+  [?let [= $potential [?reduce [?for [in ($i, $a) [?enumerate $bodies]] [in ($j, $b) [?enumerate $bodies]] [where [< $i $j]]
+                                 [yield [/ [* $a.mass $b.mass] [$math:pow [$squared [- $a.x $b.x] [- $a.y $b.y] [- $a.z $b.z]] 0.5e0]]]]
+                        [using [- _ _]] [init 0.0e0]]]
+    [?reduce $bodies [using [?fn ($e $b) [+ $e [/ [* $b.mass [$squared $b.vx $b.vy $b.vz]] 2.0e0]]]] [init $potential]]]]
+
+[?def main scope=public ($n)
+  [?let [= $start [$offset $planets]]
+        [= $end [?loop [= $k 0] [= $bodies $start]
+                  [?if [= $k $n] [then [break $bodies]] [else [continue [+ $k 1] [$advance $bodies]]]]]]
+    [$str:format "{:.9f}\n{:.9f}\n" ([$energy $start], [$energy $end])]]]
+

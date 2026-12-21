@@ -1,0 +1,80 @@
+# real/progs/race.cx MODE JDIR — one process of the racing-advancers program,
+# over the `file://JDIR` journal. MODE is:
+#
+#   seed    — the `:started` transition at position 0 of the run's home
+#             stream. ANY capability holder may write it (flow.md §4.5), so a
+#             process of its own does, and no advancer is privileged by
+#             having created the run.
+#   advance — ONE courier: exactly one [$flow:advance], then exit. The act is
+#             idempotent AT ITS EFFECT POINT: an append at expect-pos 0 to the
+#             step's own stream, answering the entry already there when the
+#             append refuses (CXER1114) — which is what [idempotent] means at
+#             an effect that crosses processes; the in-process dedup registry
+#             does not.
+#   verify  — the record, one effect count per step, the `:done` transition
+#             count and the home stream's hash chain, on one line.
+#
+# The flow under test: three `:runner` steps, the last the pivot, each
+# performing the same journaled act with its own step name as the field.
+[?lib 'cx-platform/flow'    as=flow]
+[?lib 'cx-platform/store'   as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/env'       as=env]
+
+[?def jdir scope=private impure () [$nth [$env:argv] 3]]
+[?def fr-doc scope=private pure [returns element] ()
+  [$cx:parse "[flow name='race' [args [order::string]] [step name='s1' [do 'fx/one' [step \"s1\"]]] [step name='s2' [do 'fx/one' [step \"s2\"]]] [step name='s3' pivot=true [do 'fx/one' [step \"s3\"]]]]"]]
+[?def fr-journal scope=private impure [returns element] ()
+  [$journal:open [$concat "file://" [$jdir]] "acme"]]
+[?def fr-id scope=private pure [returns string] ($doc)
+  [$concat "flow:" [$cx:hash [flow-run-id [flow [$cx:hash $doc]] [actor "did:key:z6Mk"] [nonce "race"]]]]]
+
+[?def do-seed impure ()
+  [?let [= $doc [$fr-doc]]
+        [= $j [$fr-journal]]
+        [= $id [$fr-id $doc]]
+        [= $t0 [flow-transition run=$id status=:started flow=[$cx:hash $doc] version=1 stream="run:race"
+                 actor="did:key:z6Mk" authority="cap:sha2-256:c1" [args [order "o-1"]]
+                 [step name="s1"] [step name="s2"] [step name="s3" pivot=true]]]
+        [= $r [$journal:append $j $t0 {actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" stream: "run:race" expect-pos: 0}]]
+    [seeded id=$id ok=[$name $r]]]]
+
+[?def fx-undo impure [effects [read] [write]] ($step='')
+  [undone step=[$string $step]]]
+[?def fx-once impure [effects [read] [write]] [compensates fx-undo] ($step='')
+  [?let [= $j [$fr-journal]]
+        [= $s [$concat "fx:" [$string $step]]]
+        [= $r [$journal:append $j [effect-done step=[$string $step]]
+                {actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" stream: $s expect-pos: 0}]]
+    [?match $r [case [err] [$journal:read $j 1 $s]] [else $r]]]]
+
+[?def do-advance impure ()
+  [?let [= $doc [$fr-doc]]
+        [= $j [$fr-journal]]
+        [= $e [resolver [act name='fx/one' resolved='sha2-256:11' compensates='fx/undo' [fn $fx-once]]]]
+        [= $id [$fr-id $doc]]
+        [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:sha2-256:c1" stream: "run:race"}]
+        [= $r [$flow:advance $j $id () $o]]
+    [courier status=$r@status]]]
+
+[?def do-verify impure ()
+  [?let [= $doc [$fr-doc]]
+        [= $j [$fr-journal]]
+        [= $id [$fr-id $doc]]
+        [= $rec [$flow:status $j $id {stream: "run:race"}]]
+        [= $ts [?to-sequence [?for [in $en [$journal:since $j 1 "run:race"]]
+                 [in $flat [?to-sequence [?for [in $t [$cx:select $en "//flow-transition"]] [yield $t]]]] [yield $flat]]]]
+        [= $dones [?to-sequence [?for [in $t $ts]
+                    [where [and [not [= [$string $t@step] ""]] [= [$string $t@status] "done"]]]
+                    [yield $t]]]]
+    [verify run=$rec@status done-transitions=[$count $dones]
+      fx-s1=[$count [$journal:since $j 1 "fx:s1"]]
+      fx-s2=[$count [$journal:since $j 1 "fx:s2"]]
+      fx-s3=[$count [$journal:since $j 1 "fx:s3"]]
+      chain=[$string [$first [$cx:select [$journal:verify $j {stream: "run:race"}] "@valid"]]]]]]
+
+[?let [= $mode [$nth [$env:argv] 2]]
+  [?if [= $mode "seed"] [then [$do-seed]]
+    [else [?if [= $mode "advance"] [then [$do-advance]]
+      [else [?if [= $mode "verify"] [then [$do-verify]]
+        [else [err code='cx-err:CXER0100' message='race.cx: MODE is seed, advance or verify']]]]]]]]

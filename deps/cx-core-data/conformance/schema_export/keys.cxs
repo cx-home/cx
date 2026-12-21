@@ -1,0 +1,14 @@
+[; RULED: EN-2 P14 — the `[keys …]` key-domain closure (schema.md §7.2)
+   projects onto JSON Schema `propertyNames` (and `required`, for the
+   `[req]` totality claim). The three projectable clause kinds and the
+   subset/total split are all exercised here.]
+[schema of=cfg mode=strict]
+[cfg
+ [elem optable [card "1..1"]]
+ [elem flags [card "1..1"]]
+ [elem headers [card "1..1"]]
+ [elem slots [card "1..1"]]]
+[type optable::[map string int] [keys [enum plus minus times]]]
+[type flags::[map string bool] [keys [enum read write exec] [req]]]
+[type headers::[map string string] [keys [pattern '^x-.*'] [len 3 40]]]
+[type slots::[map int string]]

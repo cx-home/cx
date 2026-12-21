@@ -1,0 +1,442 @@
+[test-suite name=did ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/did (spec/03-approved/stdlib/did.md).
+Authored at the I3 open (partition corpus audit gap G14): did.md previously
+had V-tests only; these fixtures pin the module surface itself. Ring 1 since
+RS-14 (the membership move), which is what every fixtured lane here already
+was: pure and offline. The ONE verb that dialled — resolving a did:web —
+left for cx-platform/did-web with the case that exercised it (023, now
+did-web-001); what 023 pins here now is the NAMED refusal that points at it.
+
+   DETERMINISM: keys are fixed literals, never generated. Golden material
+   (the same convention as vcx/tests/stdlib_did_test.v):
+     seed-1 = 0102…1f20 (bytes 1..32)
+       pub-1  = 79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664
+       did-1  = did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7
+     seed-2 = 4041…5e5f (bytes 0x40..0x5f)
+       pub-2  = 2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d
+       did-2  = did:key:z6Mkgxj2R3HLtQRpPnvfvpuKEceSqf3tZHBjdmZ3fFz3JHGG
+   ed25519-sign is deterministic, so signatures over fixed challenges pin.
+   Every case is offline (the air-gapped did:key/did:peer:0 posture, §6) and
+   nothing here can reach a network at all: the one network-touching surface
+   moved to cx-platform/did-web, and case 023 pins that this module refuses a
+   did:web by name instead of dialling.
+
+   SPEC-FINDINGS pinned as shipped (fixture-before-fix):
+   - document/key-of on a non-self-describing method reports
+     CXER-DID-NOT-SELF-DESCRIBING even for methods outside the §2 v1 set
+     (did:ion) — CXER-DID-METHOD-UNSUPPORTED fires only at resolve
+     (cases 014/022 pin both sides of that split).
+   - the #740 finding (a net denial surfacing as itself rather than wrapped
+     in a CXER-DID-DOC-MISMATCH `message=panic` envelope) moved with the
+     verb: it is pinned in conformance/platform/did-web.cxd, which is where
+     the fetch now lives.
+
+   Id ranges:
+     001-003  key-create (+ peer-create) construction + bad-length
+     004-008  parse (key/web/peer) + malformed negatives
+     009-010  method
+     011-014  document: did:key full shape, did:peer id, not-self-describing
+     015-017  key-of: round-trip, peer, non-Ed25519 multicodec
+     018-020  verify-control: pass, wrong signer, stale challenge
+     021-023  resolve: offline did:key, unsupported method, did:web refused
+              here by name (the fetch is did-web.cxd's)
+     024-025  peer-create golden + key-of on did:web
+#]]
+
+ [case id=did-001-key-create-golden level=core gate=enforced
+  [tags did key-create multibase]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[?lib 'cx-stdlib/bytes']
+[$did:key-create [$bytes:from-hex "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664"]]
+#]]
+  [out-text [#
+'did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7'
+#]]
+ ]
+
+ [case id=did-002-key-create-second-key level=core gate=enforced
+  [tags did key-create determinism]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[?lib 'cx-stdlib/bytes']
+[$did:key-create [$bytes:from-hex "2543b92ff1095511476adc8369db6ddc933665a11978dda1404ee1066ca9559d"]]
+#]]
+  [out-text [#
+'did:key:z6Mkgxj2R3HLtQRpPnvfvpuKEceSqf3tZHBjdmZ3fFz3JHGG'
+#]]
+ ]
+
+ [case id=did-003-key-create-bad-length level=core gate=enforced
+  [tags did key-create negative key-length]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[?lib 'cx-stdlib/bytes']
+[$did:key-create [$bytes:from-hex "0102030405"]]
+#]]
+  [out-text [#
+[err code=cx-err:CXER-DID-KEY-UNSUPPORTED message='did/key-create: Ed25519 public key must be 32 bytes, got 5' at='3:1']
+#]]
+ ]
+
+ [case id=did-004-parse-did-key level=core gate=enforced
+  [tags did parse structural]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:parse "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7"]
+#]]
+  [out-text [#
+[did method=key id=z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7 raw=did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7]
+#]]
+ ]
+
+ [case id=did-005-parse-did-web-multisegment level=core gate=enforced
+  [tags did parse web]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:parse "did:web:example.com:agents:radar"]
+#]]
+  [out-text [#
+[did method=web id='example.com:agents:radar' raw='did:web:example.com:agents:radar']
+#]]
+ ]
+
+ [case id=did-006-parse-did-peer-0 level=core gate=enforced
+  [tags did parse peer numalgo-0]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:parse "did:peer:0z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7"]
+#]]
+  [out-text [#
+[did method=peer id='0z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7' raw='did:peer:0z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7']
+#]]
+ ]
+
+ [case id=did-007-parse-malformed level=core gate=enforced
+  [tags did parse negative CXER-DID-MALFORMED]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:parse "not-a-did"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER-DID-MALFORMED message='did/parse: not a valid DID: not-a-did' at='2:1']
+#]]
+ ]
+
+ [case id=did-008-parse-missing-id level=core gate=enforced
+  [tags did parse negative CXER-DID-MALFORMED]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:parse "did:key"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER-DID-MALFORMED message='did/parse: not a valid DID: did:key' at='2:1']
+#]]
+ ]
+
+ [case id=did-009-method-key level=core gate=enforced
+  [tags did method]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:method "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7"]
+#]]
+  [out-text [#
+key
+#]]
+ ]
+
+ [case id=did-010-method-web level=core gate=enforced
+  [tags did method web]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:method "did:web:example.com"]
+#]]
+  [out-text [#
+web
+#]]
+ ]
+
+ [case id=did-011-document-did-key-full-shape level=core gate=enforced
+  [tags did document did-document offline]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:document "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7"]
+#]]
+  [out-text [#
+[did-document [id did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7] [verification-method [vm id='did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7#z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7' type=Ed25519VerificationKey2020 controller=did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7 public-key-multibase=z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7]] [authentication did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7#z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7] [assertion-method did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7#z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7]]
+#]]
+ ]
+
+ [case id=did-012-document-did-peer-id level=core gate=enforced
+  [tags did document peer offline cxpath]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[?let [= $d [$did:document "did:peer:0z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7"]] $d/id]
+#]]
+  [out-text [#
+'did:peer:0z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7'
+#]]
+ ]
+
+ [case id=did-013-document-did-web-not-self-describing level=core gate=enforced
+  [tags did document negative CXER-DID-NOT-SELF-DESCRIBING]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:document "did:web:example.com"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER-DID-NOT-SELF-DESCRIBING message='did/document: web is not self-describing — use resolve' at='2:1']
+#]]
+ ]
+
+ [case id=did-014-document-unsupported-method level=core gate=enforced
+  [tags did document negative spec-finding]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:document "did:ion:abc123"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER-DID-NOT-SELF-DESCRIBING message='did/document: ion is not self-describing — use resolve' at='2:1']
+#]]
+ ]
+
+ [case id=did-015-key-of-roundtrip level=core gate=enforced
+  [tags did key-of roundtrip]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$did:key-of "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7"]]
+#]]
+  [out-text [#
+'79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664'
+#]]
+ ]
+
+ [case id=did-016-key-of-did-peer level=core gate=enforced
+  [tags did key-of peer]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-hex [$did:key-of "did:peer:0z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7"]]
+#]]
+  [out-text [#
+'79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664'
+#]]
+ ]
+
+ [case id=did-017-key-of-non-ed25519 level=core gate=enforced
+  [tags did key-of negative CXER-DID-KEY-UNSUPPORTED]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:key-of "did:key:zQ3shokFTS3brHcDQrn82RUDfCZESWL1ZdCEJwekUDPQiYBme"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER-DID-KEY-UNSUPPORTED message='did/key-of: cx-err:CXER-DID-KEY-UNSUPPORTED for did:key:zQ3shokFTS3brHcDQrn82RUDfCZESWL1ZdCEJwekUDPQiYBme' at='2:1']
+#]]
+ ]
+
+ [case id=did-018-verify-control-pass level=core gate=enforced
+  [tags did verify-control proof-of-control offline]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $chal [$bytes:from-string-utf8 "nonce-42"]]
+  [= $sig [$crypto:ed25519-sign [$bytes:from-hex "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"] $chal]]
+  [$did:verify-control "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7" $chal $sig]]
+#]]
+  [out-text [#
+true
+#]]
+ ]
+
+ [case id=did-019-verify-control-wrong-signer level=core gate=enforced
+  [tags did verify-control negative]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $chal [$bytes:from-string-utf8 "nonce-42"]]
+  [= $sig [$crypto:ed25519-sign [$bytes:from-hex "404142434445464748494a4b4c4d4e4f505152535455565758595a5b5c5d5e5f"] $chal]]
+  [$did:verify-control "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7" $chal $sig]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=did-020-verify-control-stale-challenge level=core gate=enforced
+  [tags did verify-control negative challenge-freshness]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[?lib 'cx-stdlib/crypto']
+[?lib 'cx-stdlib/bytes']
+[?let [= $sig [$crypto:ed25519-sign [$bytes:from-hex "0102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20"] [$bytes:from-string-utf8 "nonce-OLD"]]]
+  [$did:verify-control "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7" [$bytes:from-string-utf8 "nonce-42"] $sig]]
+#]]
+  [out-text [#
+false
+#]]
+ ]
+
+ [case id=did-021-resolve-did-key-offline level=core gate=enforced
+  [tags did resolve offline cxpath]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[?let [= $d [$did:resolve "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7"]] $d/id]
+#]]
+  [out-text [#
+'did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7'
+#]]
+ ]
+
+ [case id=did-022-resolve-unsupported-method level=core gate=enforced
+  [tags did resolve negative CXER-DID-METHOD-UNSUPPORTED]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:resolve "did:ion:abc123"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER-DID-METHOD-UNSUPPORTED message='did/resolve: unsupported method ion' at='2:1']
+#]]
+ ]
+
+ [case id=did-023-resolve-did-web-refused-here level=core gate=enforced
+  [tags did resolve web negative CXER-DID-WEB-ELSEWHERE rs-14]
+  [doc [#
+RS-14: `resolve` of a `did:web` fetches a document over HTTPS, which is a
+socket, so it is not this module's. The refusal is NAMED and it names the
+import that answers — a Ring-1 program never silently gets a verb that
+resolves only when the platform module happens to be linked. The fetch
+itself is fixtured in conformance/platform/did-web.cxd.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:resolve "did:web:example.com"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER-DID-WEB-ELSEWHERE message="did/resolve: did:web resolution dials the network and is not part of Ring-1 `cx-stdlib/did` — use [?lib 'cx-platform/did-web'] and [$did-web:resolve did:web:example.com] (RULED: RS-14)" at='2:1']
+#]]
+ ]
+
+ [case id=did-024-peer-create-golden level=core gate=enforced
+  [tags did peer-create numalgo-0]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[?lib 'cx-stdlib/bytes']
+[$did:peer-create [$bytes:from-hex "79b5562e8fe654f94078b112e8a98ba7901f853ae695bed7e0e3910bad049664"]]
+#]]
+  [out-text [#
+'did:peer:0z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7'
+#]]
+ ]
+
+ [case id=did-025-key-of-did-web-not-self-describing level=core gate=enforced
+  [tags did key-of web negative CXER-DID-NOT-SELF-DESCRIBING]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:key-of "did:web:example.com"]
+#]]
+  [out-text [#
+[err code=cx-err:CXER-DID-NOT-SELF-DESCRIBING message='did/key-of: cx-err:CXER-DID-NOT-SELF-DESCRIBING for did:web:example.com' at='2:1']
+#]]
+ ]
+
+ [case id=did-026-unknown-option-key-refused level=core gate=enforced
+  [tags did resolve options unknown-key negative 1812 gap-172]
+  [title [#cx-private#1812 gap-172: an unknown option key is refused by name#]]
+  [doc [#
+README §4.1 (RULED: GAPS-1): an options map's key set is closed. `resolve`
+reads no option key — a did:key resolves offline from the identifier alone —
+so a key handed to it (here an imagined resolver endpoint) would be dropped
+silently; it is refused by name under CXER0100, the module having no
+options-error code.
+#]]
+  [in-cx [#
+[empty]
+#]]
+  [in-code [#
+[?lib 'cx-stdlib/did']
+[$did:resolve "did:key:z6MkneMkZqwqRiU5mJzSG3kDwzt9P8C59N4NGTfBLfSGE7c7" {resolver: "https://resolver.example"}]
+#]]
+  [out-err [#
+cx-err:CXER0100
+#]]
+ ]
+]

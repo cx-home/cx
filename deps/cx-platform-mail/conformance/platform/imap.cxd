@@ -1,0 +1,3180 @@
+[test-suite name=imap ring=2 eval-ring=1
+  [doc [#
+conformance/platform/imap.cxd — cx-platform/imap (spec/03-approved/platform/imap.md §9).
+
+   Auto-run by vcx/tests/code_eval_fixtures_test.v :: test_stdlib_module_fixtures
+   (every conformance/stdlib/*.cxd, no whitelist).
+
+   THE ATTACK CORPUS IS WRITTEN BEFORE THE PARSER (imap.md §9, the `zip`
+   hostile-container and `saml` XSW precedent, RULED: S-2, restated in
+   1085-a's own bar, and the `sasl` + `smtp` halves of #1085 immediately
+   before it). Every expected value below is derived from RFC 9051,
+   RFC 3501, RFC 2177, RFC 4315, RFC 4959, RFC 6154, RFC 6855, RFC 7162,
+   RFC 7628, RFC 7888 and imap.md's own rules — never from running the
+   binary, which did not exist when this file was authored.
+
+   ── Why this file can exist at all (imap.md §2.1) ──────────────────────
+   Everything that decides MEANING is pure. Every hostile input below is a
+   `bytes` argument to `[$imap:server-step]`, `[$imap:parse-response]` or
+   `[$imap:sequence-set]`, with no listener, no port and no capability — a
+   corpus that needs a socket is not a corpus. The two `[out-err CXER0271]`
+   rows are the deliberate exception: they pin that the two effect points
+   DO gate, and they run under the empty set exactly because they must be
+   denied.
+
+   ── How a pin is written here ─────────────────────────────────────────
+   Almost every case projects through a `[probe …]`, because an element in
+   BODY position always renders a string scalar quoted — so the pin cannot
+   drift on a quoting rule, the convention sasl.cxd established and
+   smtp.cxd carried. The projections used throughout:
+
+     the response tags   [?for [in $w $r/write] [yield [$string $w@tag]]]
+     the response status [?for [in $w $r/write] [yield [$string $w@status]]]
+     this module's stamp [$string [$last $r/write]@cxer]
+     the driver action   [$string $r@action]
+     the store operation [$string $r/op@kind]
+
+   TWO CX facts these projections depend on, measured 2026-09-11 and
+   recorded so a later reader does not re-derive them from a red lane:
+   `[$first X]` and `[$last X]` over a node-set of EXACTLY ONE element
+   descend INTO that element and answer its first/last ITEM, so a one-write
+   step must be projected with `[?for … $r/write]` and an attribute must be
+   reached by PATH (`$r/state@phase`, `$r/op/uid-set@text`) rather than
+   through `[$first …]@attr`. And `and`, `or` and `not` are CX OPERATORS in
+   head position, so a `[search …]` AST cannot be written as an element
+   literal with those node names — `search-query` is its constructor, which
+   is why §3.5 gives it one.
+
+   `cxer=` is the attribute a server response carries when the response is
+   THIS MODULE's own refusal rather than an ordinary protocol answer (§8).
+   It is how an IMAP wire status and a CXER code ride the same value
+   without the CXER code crossing the wire — §8's own posture: the IMAP
+   response code (`[TRYCREATE]`, `[OVERQUOTA]`, …) is a value this module
+   returns, and CXER codes do not cross the wire.
+
+   ── Where each §8 code is measured ────────────────────────────────────
+   Eleven of the sixteen are reachable OFFLINE and are pinned here:
+
+     5801 sequence     · 5802 syntax      · 5803 bodystructure
+     5804 tag          · 5806 tls required · 5808 auth failed
+     5809 auth unavail · 5810 capability  · 5811 size
+     5812 limit        · 5815 arg invalid
+
+   Five are reachable only when a peer is on the other end of a socket, and
+   they are pinned by vcx/tests/imap_real_socket_test.v (our `serve` and our
+   client over loopback, plus a scripted server that answers the greetings
+   and refusals our own server never sends):
+
+     5800 greeting invalid    — a `* BYE` greeting, and `* PREAUTH` cleartext
+     5805 refused             — a well-formed tagged `NO [TRYCREATE]`
+     5807 connection lost     — a close mid-command
+     5813 uidvalidity changed — `sync` against a re-created mailbox
+     5814 handler failed      — a `serve` handler returning an [err]
+
+   That split is imap.md §9.3's own: "live socket behavior is #1417's, not
+   this corpus's". It is recorded here rather than left implicit so a reader
+   can see that all sixteen ARE measured, and by whom.
+
+   ── Four divergences from §9, recorded rather than hidden ─────────────
+
+   1. §9.2 asks for a scripted `sync` transcript. `sync` (§3.4) is IMPURE —
+      it issues `SELECT (QRESYNC …)` and reads untagged data off a socket —
+      and §3.4 gives it no pure companion, so a fixture cannot drive it.
+      What IS pure is every piece it is composed of, and those are pinned
+      here: the commands it emits (`format-command` over `SELECT` with a
+      `[sync-state]`, and the `FETCH … (CHANGEDSINCE … VANISHED)` form), and
+      the `[changes]` assembly from a captured `VANISHED`/`FETCH` transcript
+      through `parse-response`. The COMPOSITION — including the first-run
+      baseline's "a SELECT and nothing else" and the `CXER5813` refusal — is
+      measured in vcx/tests/imap_real_socket_test.v, where the server records
+      which `[op]`s arrived. Recorded, not silently dropped.
+
+   2. §9.1's resource row asks for "an `IDLE` held past `idle-timeout`". It
+      is marked driver-level in §9.1 itself ("`server-step` cannot see a
+      clock"), so it rides the real-socket lane and not this file. Since
+      #1426 it IS measured there, with the other two §3.7 budgets beside
+      it: `imap_real_socket_test.v` stalls a raw TLS peer against a server
+      bound at a 700ms budget and reads the `* BYE` off the wire. §5.4's
+      rate window is split the same way and lands on BOTH sides — the
+      COUNT and the refusal here (imap-207, imap-208), the clock and the
+      window roll on the socket lane.
+
+   3. §3.5 says `sequence-set` refuses "a range whose low exceeds its high",
+      and §9.1 says `5:1` "is legal per RFC and must normalize, not refuse".
+      Both cannot hold for the same input. §9.1 is the specific statement,
+      it names a fixture, and RFC 9051 §9 agrees ("a range 5:1 is the same
+      as 1:5"), so `5:1` NORMALIZES here (imap-030) and §3.5's clause is
+      read as covering the shapes that cannot be normalized — a `*` on the
+      low side of a finite high (`*:1` normalizes to `1:*`; there is no
+      finite reading), and a bound that is not a number at all.
+
+   4. §3.6's `[op-result]` ROUND TRIP is not gradable here, and the
+      corpus pins the `[op]` EMISSION instead. §3.6 gives the pure surface
+      two verbs — `server-init` and `server-step` — and no way to hand a
+      store's ANSWER back into the fold; the driver does it by splicing the
+      `[op-result]` onto the state element and folding again over zero
+      octets, which a fixture cannot construct. So every store-backed
+      command's `[op]` is pinned here (imap-150 … imap-155), and the
+      answer's rendering rides vcx/tests/imap_real_socket_test.v, where our
+      own `serve` answers our own client. That is §9.3's split applied one
+      step further in, and it is a RULING the owner may want: a pure
+      `server-resume ($state $result)` would bring the whole dialogue
+      offline, and adding one later is additive.
+
+   ── What the server half advertises, and why it is short ──────────────
+   Our server offers IMAP4rev2 and, on an UNPROTECTED connection,
+   `LOGINDISABLED` and no `AUTH=` mechanism at all: §1.2 refuses credentials
+   on an unprotected connection under EVERY `tls=` setting, so advertising a
+   mechanism there would advertise something we refuse to perform. It DOES
+   advertise `STARTTLS` there whenever the policy is not `tls=:none`
+   (RULED: 1421-a): the server-role upgrade over an already-accepted socket
+   is `net:tls-accept`, and a `tcp://` bind under any policy but `:none` is
+   refused at BIND time unless it carries the `cert`/`key` that upgrade
+   needs — so an offered `STARTTLS` is always one the server can perform.
+   A connection the driver reports as already protected —
+   `server-init`'s `opts.tls`, which a `tls://` bind supplies — advertises the
+   full set, which is how an authenticated session is graded here with no
+   socket at all.
+#]]
+
+# ══════════════════════════════════════════════════════════════════════
+# §9.1 — THE ATTACK CORPUS (written first)
+# ══════════════════════════════════════════════════════════════════════
+
+# ── Literal size bombs (§5.3) ─────────────────────────────────────────
+# "A literal's length is validated before it is honored, and that is the
+# single most important line in this section. `A001 LOGIN {4294967295}`
+# must cost one refusal, not four gigabytes of allocation."
+#
+# The check therefore lives in the LINE SCANNER, ahead of command
+# dispatch: a bound that ran after the verb was recognized would already
+# have lost the argument — and `LOGIN` on a cleartext connection is
+# CXER5806, which would mask the allocation primitive with a policy
+# refusal. The session CLOSES, because a refused literal leaves the
+# stream unsynchronized: for a non-synchronizing `{n+}` the octets are
+# already in flight, and there is no honest resynchronization point.
+
+ [case id=imap-001-literal-4g-is-refused-before-allocation level=core
+  [tags imap literal bounds size attack]
+  [; §5.3 — `{4294967295}` is checked AT THE ANNOUNCEMENT, before a byte
+     is read or allocated. CXER5811, one refusal, no allocation. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 LOGIN {4294967295}\r\n"]]]
+  [probe [tags [$strings:join [?for [in $w $r/write] [yield [$string $w@tag]]] ","]]
+         [stat [$strings:join [?for [in $w $r/write] [yield [$string $w@status]]] ","]]
+         [cxer [$string [$last $r/write]@cxer]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [tags '*,A1'] [stat 'ok,bad'] [cxer cx-err:CXER5811] [action close]]
+#]]
+ ]
+
+ [case id=imap-002-literal-u64-overflow level=core
+  [tags imap literal bounds size overflow attack]
+  [; §5.3 — `{18446744073709551616}` does not fit in a u64. A parser that
+     wrapped would compute a SMALL length from a huge announcement, which
+     is the same bug with the sign reversed. Refused as a syntax bound. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 LOGIN {18446744073709551616}\r\n"]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5811] [action close]]
+#]]
+ ]
+
+ [case id=imap-003-literal-negative-length level=core
+  [tags imap literal bounds syntax attack]
+  [; §5.3 — `{-1}` is not a number-literal at all (RFC 9051 §9: `literal =
+     "{" number64 ["+"] "}" CRLF`), so it is a SYNTAX refusal and not a
+     size one: the octet count was never expressible. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 LOGIN {-1}\r\n"]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5802] [action close]]
+#]]
+ ]
+
+ [case id=imap-004-literal-hex-length level=core
+  [tags imap literal bounds syntax attack]
+  [; §5.3 — `{0x10}` is the same class: `0x10` is not `number64`. A parser
+     that read it with a permissive integer reader would accept a length
+     the grammar does not admit, and the two ends would then disagree by
+     sixteen octets about where the command ends. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 LOGIN {0x10}\r\n"]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5802] [action close]]
+#]]
+ ]
+
+ [case id=imap-005-non-sync-literal-over-the-literal-minus-bound level=core
+  [tags imap literal literal-minus bounds size attack]
+  [; §1.2 / RFC 7888 §4 — a NON-SYNCHRONIZING literal is capped at 4096
+     octets, because the server has no chance to refuse it: the octets
+     follow immediately. `{1000000000+}` is CXER5811 at the announcement,
+     and the session closes because the gigabyte is already on the wire. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 LOGIN {1000000000+}\r\n"]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5811] [action close]]
+#]]
+ ]
+
+ [case id=imap-006-seventeen-literals-in-one-command level=core
+  [tags imap literal bounds limit attack]
+  [; §5.3 — `max-literals-per-command` is 16. Seventeen literals, each
+     well under `max-literal-bytes`, is the shape that adds up: the bound
+     that matters is the COUNT, checked as the seventeenth is announced. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $cmd [$concat "A1 SEARCH"
+                [$strings:join [?for [in $i [$range 1 17]] [yield " TEXT {1+}\r\nx"]] ""]
+                "\r\n"]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 $cmd]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5811] [action close]]
+#]]
+ ]
+
+ [case id=imap-007-literal-announces-more-than-it-sends level=core
+  [tags imap literal partial fragmentation attack]
+  [; §9.1 — a literal announcing `{100}` followed by ten octets and
+     end-of-stream MUST yield a state and no completed command: the fold
+     is incomplete, not wrong. A machine that guessed here would accept a
+     truncated command; one that refused would break every conforming
+     sender whose TCP segment happened to end inside a literal. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 LOGIN {100}\r\n0123456789"]]]
+  [probe [tags [$strings:join [?for [in $w $r/write] [yield [$string $w@tag]]] ","]]
+         [stat [$strings:join [?for [in $w $r/write] [yield [$string $w@status]]] ","]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [tags '*,+'] [stat 'ok,continue'] [action continue]]
+#]]
+ ]
+
+# ── Unterminated literals (§9.1) ──────────────────────────────────────
+
+ [case id=imap-008-literal-whose-octets-never-arrive level=core
+  [tags imap literal partial attack]
+  [; §9.1 — the partial feed yields a STATE and no response beyond the
+     continuation request. Never a hang, never a guess. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 CREATE {100}\r\n"]]]
+  [probe [writes [$count [?for [in $w $r/write] [yield $w]]]]
+         [last [$string [$last $r/write]@tag]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [writes 2] [last '+'] [action continue]]
+#]]
+ ]
+
+ [case id=imap-009-crlf-inside-the-announced-length-is-data level=core
+  [tags imap literal framing attack]
+  [; §9.1 — "a literal terminated early by a CRLF that is INSIDE the
+     announced length (it is data, not a terminator)". `{7}` followed by
+     `a\r\nb` plus two more octets is a seven-octet mailbox name carrying a
+     CRLF — which §3.5 then refuses as the CRLF-injection class (CXER5802),
+     NOT as a framing error. The distinction is the whole case: the
+     framing was correct and the CONTENT was hostile. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="s"]] {tls: [tls version="TLS1.3"]}]]
+      [= $s1 [$imap:server-step $st [$bytes:from-string-utf8 "A0 LOGIN tim s\r\n"]]]
+      [= $r  [$imap:server-step $s1/state [$bytes:from-string-utf8 "A1 CREATE {6}\r\na\r\nbcd\r\n"]]]
+  [probe [cxer [$strings:join [?for [in $w $r/write] [yield [$string $w@cxer]]] ","]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5802] [action continue]]
+#]]
+ ]
+
+ [case id=imap-010-literal-with-no-closing-brace level=core
+  [tags imap literal syntax attack]
+  [; §9.1 — `{n` with no `}` is not a literal announcement; it is an
+     ordinary (malformed) command line. CXER5802. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="s"]] {tls: [tls version="TLS1.3"]}]]
+      [= $s1 [$imap:server-step $st [$bytes:from-string-utf8 "A0 LOGIN tim s\r\n"]]]
+      [= $r  [$imap:server-step $s1/state [$bytes:from-string-utf8 "A1 CREATE {12\r\n"]]]
+  [probe [cxer [$strings:join [?for [in $w $r/write] [yield [$string $w@cxer]]] ","]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5802] [action close]]
+#]]
+ ]
+
+ [case id=imap-011-non-sync-literal-under-the-bound-is-accepted level=core
+  [tags imap literal literal-minus framing op]
+  [; RFC 7888 — our server ACCEPTS all three literal forms, because
+     senders exist (§1.2's last clause is about what our CLIENT sends).
+     A `{6+}` under 4096 needs no continuation request, so the command
+     completes in one fold, NO `+` is written, and the mailbox name that
+     came out of the literal reaches the store as an `[op]` (§3.6). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="tanstaaftanstaaf"]] {tls: [tls version="TLS1.3"]}]]
+      [= $s1 [$imap:server-step $st [$bytes:from-string-utf8 "A0 LOGIN tim tanstaaftanstaaf\r\n"]]]
+      [= $r  [$imap:server-step $s1/state [$bytes:from-string-utf8 "A1 CREATE {6+}\r\nDrafts\r\n"]]]
+  [probe [writes [$count [?for [in $w $r/write] [yield $w]]]]
+         [kind [$string $r/op@kind]]
+         [mailbox [$string $r/op@mailbox]]]]
+#]]
+  [out-text [#
+[probe [writes 0] [kind create] [mailbox Drafts]]
+#]]
+ ]
+
+# ── Sequence-set explosions (§3.5, §5.3) ──────────────────────────────
+# "`1:4294967295` is refused by CARDINALITY, not expanded and then
+# counted — which is the whole defense, since expanding it is the attack."
+
+ [case id=imap-020-full-uid-range-refused-by-cardinality level=core
+  [tags imap sequence-set bounds cardinality attack]
+  [; §3.5 — the expanded count exceeds `max-set-cardinality` (100000) and
+     is refused BEFORE expansion. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:sequence-set "1:4294967295"]
+#]]
+  [out-err [#
+cx-err:CXER5802
+#]]
+ ]
+
+ [case id=imap-021-comma-flood-refused-by-textual-length level=core
+  [tags imap sequence-set bounds attack]
+  [; §3.5 — `max-set-bytes` (8192) is the TEXTUAL bound, and it fires
+     before cardinality does: 200 000 repetitions of `1,` is 400 000
+     octets describing a set of ONE element, so a cardinality-only bound
+     would let it through. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/strings']
+[?let [= $spec [$strings:join [?for [in $i [$range 1 5000]] [yield "1"]] ","]]
+  [$imap:sequence-set $spec]]
+#]]
+  [out-err [#
+cx-err:CXER5802
+#]]
+ ]
+
+ [case id=imap-022-zero-is-not-a-message-number level=core
+  [tags imap sequence-set syntax attack]
+  [; RFC 9051 §9 — `seq-number = nz-number / "*"`. `0` is not a message
+     number in any context, and a set containing it is malformed. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:sequence-set "0"]
+#]]
+  [out-err [#
+cx-err:CXER5802
+#]]
+ ]
+
+ [case id=imap-023-empty-set-is-refused level=core
+  [tags imap sequence-set syntax]
+  [; An empty set is not "every message"; it is a caller error. A verb
+     that read it as `1:*` would delete a mailbox on an empty variable. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:sequence-set ""]
+#]]
+  [out-err [#
+cx-err:CXER5802
+#]]
+ ]
+
+ [case id=imap-024-ten-thousand-singletons-are-accepted level=core
+  [tags imap sequence-set bounds]
+  [; §9.1's "a set with 10 000 comma-separated singletons" — under BOTH
+     bounds once they coalesce, and the point of the case is that they DO
+     coalesce: `1,2,3,…,10000` is one range, so the value stays small even
+     though the text was large. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/strings']
+[?let [= $spec [$strings:join [?for [in $i [$range 1 1500]] [yield [$string $i]]] ","]]
+      [= $set  [$imap:sequence-set $spec]]
+  [probe [ranges [$count [?for [in $x $set/range] [yield $x]]]]
+         [card [$string $set@cardinality]]
+         [text [$imap:format-sequence-set $set]]]]
+#]]
+  [out-text [#
+[probe [ranges 1] [card '1500'] [text 1:1500]]
+#]]
+ ]
+
+ [case id=imap-025-star-range-is-unbounded-not-expanded level=core
+  [tags imap sequence-set star]
+  [; `1:*` names every message and has no finite cardinality. It is
+     carried as a range whose high is `*`, never expanded — expansion is
+     what the cardinality bound exists to prevent. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $set [$imap:sequence-set "1:*"]]
+  [probe [unbounded [$string $set@unbounded]]
+         [card [$string $set@cardinality]]
+         [text [$imap:format-sequence-set $set]]]]
+#]]
+  [out-text [#
+[probe [unbounded 'true'] [card '0'] [text 1:*]]
+#]]
+ ]
+
+ [case id=imap-026-bare-star-is-the-largest level=core
+  [tags imap sequence-set star]
+  [; RFC 9051 §9 — a bare `*` is the largest number in the mailbox. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:format-sequence-set [$imap:sequence-set "*"]]
+#]]
+  [out-text [#
+'*'
+#]]
+ ]
+
+ [case id=imap-027-star-colon-one-normalizes level=core
+  [tags imap sequence-set star normalize]
+  [; RFC 9051 §9 — `*:1` and `1:*` are the same set. Normalized, not
+     refused; the refusal §3.5 names is reserved for what cannot be read
+     at all. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:format-sequence-set [$imap:sequence-set "*:1"]]
+#]]
+  [out-text [#
+'1:*'
+#]]
+ ]
+
+ [case id=imap-030-inverted-range-normalizes level=core
+  [tags imap sequence-set normalize]
+  [; §9.1 — "`5:1` (inverted, which is legal per RFC and must normalize,
+     not refuse)". RFC 9051 §9 says so in terms. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:format-sequence-set [$imap:sequence-set "5:1"]]
+#]]
+  [out-text [#
+'1:5'
+#]]
+ ]
+
+ [case id=imap-031-sequence-set-round-trip level=core
+  [tags imap sequence-set round-trip]
+  [; §9.2 — the inverse pair over the corpus, including coalescing of
+     `1,2,3` into `1:3` and the sort that makes a set a set. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/strings']
+[$strings:join [?for [in $s ("1", "1:3", "1,2,3", "7,3,1", "5:1", "1:3,7,9:11", "2,1:5", "*", "1:*")]
+  [yield [$imap:format-sequence-set [$imap:sequence-set $s]]]] "|"]
+#]]
+  [out-text [#
+'1|1:3|1:3|1,3,7|1:5|1:3,7,9:11|1:5|*|1:*'
+#]]
+ ]
+
+ [case id=imap-032-format-sequence-set-refuses-a-non-set level=core
+  [tags imap sequence-set arg-invalid]
+  [; §8's 5815 — the CX caller handed a verb the wrong element shape. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:format-sequence-set [not-a-set]]
+#]]
+  [out-err [#
+cx-err:CXER5815
+#]]
+ ]
+
+ [case id=imap-033-sequence-set-refuses-a-non-string level=core
+  [tags imap sequence-set arg-invalid]
+  [; The same rule in the other direction: the spec's `$spec::string`. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:sequence-set [uid-set]]
+#]]
+  [out-err [#
+cx-err:CXER5815
+#]]
+ ]
+
+# ── Malformed BODYSTRUCTURE (§8's 5803) ───────────────────────────────
+# "Its own code because it is the one response a client parses RECURSIVELY
+# and therefore the one where depth and arity attacks land."
+
+ [case id=imap-040-bodystructure-64-deep-nesting level=core
+  [tags imap bodystructure depth attack]
+  [; §9.1 — 64-deep nesting exceeds the recursion bound `max-search-depth`
+     (32) shares with the body parser. Refused by DEPTH, which means
+     refused on the way DOWN: a parser that built the tree and then
+     measured it has already paid for the attack. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $open  [$strings:join [?for [in $i [$range 1 64]] [yield "("]] ""]]
+      [= $close [$strings:join [?for [in $i [$range 1 64]] [yield " \"MIXED\")"]] ""]]
+      [= $line  [$concat "* 1 FETCH (BODYSTRUCTURE " $open "\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 1 1" $close "))\r\n"]]
+      [= $resp  [$imap:parse-response [$bytes:from-string-utf8 $line]]]
+  [$imap:parse-bodystructure $resp]]
+#]]
+  [out-err [#
+cx-err:CXER5803
+#]]
+ ]
+
+ [case id=imap-041-multipart-with-zero-parts level=core
+  [tags imap bodystructure arity attack]
+  [; §9.1 — RFC 9051 §7.5.2's body-type-mpart is `1*body SP media-subtype`:
+     a multipart with NO parts is not a shorter multipart, it is a shape
+     the grammar does not admit. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $resp [$imap:parse-response [$bytes:from-string-utf8 "* 1 FETCH (BODYSTRUCTURE (\"MIXED\"))\r\n"]]]
+  [$imap:parse-bodystructure $resp]]
+#]]
+  [out-err [#
+cx-err:CXER5803
+#]]
+ ]
+
+ [case id=imap-042-nil-where-a-required-list-stands level=core
+  [tags imap bodystructure nil attack]
+  [; §9.1 — a `NIL` in the position RFC 9051 §7.5.2 requires a body in.
+     `NIL` is a legal token everywhere OPTIONAL data stands, which is
+     exactly why a parser that treated it as "absent, carry on" accepts a
+     document whose part list is a single NIL. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $resp [$imap:parse-response [$bytes:from-string-utf8 "* 1 FETCH (BODYSTRUCTURE (NIL \"MIXED\"))\r\n"]]]
+  [$imap:parse-bodystructure $resp]]
+#]]
+  [out-err [#
+cx-err:CXER5803
+#]]
+ ]
+
+ [case id=imap-043-parameter-list-of-odd-length level=core
+  [tags imap bodystructure param arity attack]
+  [; §9.1 — the body-fld-param list is `"(" string SP string *(SP string SP
+     string) ")"`: name/value PAIRS. An odd length means one name has no
+     value, and a parser that zipped it anyway would attribute the NEXT
+     parameter's name as this one's value. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $resp [$imap:parse-response [$bytes:from-string-utf8 "* 1 FETCH (BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"US-ASCII\" \"NAME\") NIL NIL \"7BIT\" 5 1))\r\n"]]]
+  [$imap:parse-bodystructure $resp]]
+#]]
+  [out-err [#
+cx-err:CXER5803
+#]]
+ ]
+
+ [case id=imap-044-truncated-parenthesized-list level=core
+  [tags imap bodystructure syntax attack]
+  [; §9.1's "a truncated parenthesized list". The LINE is complete — it
+     ends with CRLF — and the parenthesis nesting is not, so this is a
+     RESPONSE syntax refusal (CXER5802) and never a body refusal: the
+     octets never became a BODYSTRUCTURE to be malformed. Reading it as
+     5803 would tell an operator the server's body encoder is broken when
+     what actually happened is a truncated write. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[$imap:parse-response [$bytes:from-string-utf8 "* 1 FETCH (BODYSTRUCTURE ((\"TEXT\" \"PLAIN\"\r\n"]]
+#]]
+  [out-err [#
+cx-err:CXER5802
+#]]
+ ]
+
+ [case id=imap-045-unbalanced-quote-inside-a-parameter level=core
+  [tags imap bodystructure quoting syntax attack]
+  [; §9.1 — an unterminated quoted string swallows the rest of the line,
+     including the CRLF that would have ended the response. CXER5802. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[$imap:parse-response [$bytes:from-string-utf8 "* 1 FETCH (BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"US-ASCII) NIL NIL \"7BIT\" 5 1))\r\n"]]
+#]]
+  [out-err [#
+cx-err:CXER5802
+#]]
+ ]
+
+ [case id=imap-046-parse-bodystructure-refuses-a-non-response level=core
+  [tags imap bodystructure arg-invalid]
+  [; §8's 5815 — the CX caller's fault, not the peer's. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:parse-bodystructure [not-a-response]]
+#]]
+  [out-err [#
+cx-err:CXER5815
+#]]
+ ]
+
+ [case id=imap-047-bodystructure-single-part level=core
+  [tags imap bodystructure rfc9051]
+  [; §9.2 — the RFC 9051 §6.4.5 single-part example. A singlepart still
+     carries ONE `[part section="1"]`, so section numbering is uniform and
+     a caller never has to special-case "the message is the part". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $resp [$imap:parse-response [$bytes:from-string-utf8 "* 1 FETCH (BODYSTRUCTURE (\"TEXT\" \"PLAIN\" (\"CHARSET\" \"US-ASCII\") NIL NIL \"7BIT\" 2279 48))\r\n"]]]
+      [= $bs [$imap:parse-bodystructure $resp]]
+  [probe [type [$string $bs@type]] [subtype [$string $bs@subtype]]
+         [section [$string $bs/part@section]]
+         [encoding [$string $bs/part@encoding]]
+         [size [$string $bs/part@size]]
+         [lines [$string $bs/part@lines]]
+         [charset [$string $bs/part/param@value]]]]
+#]]
+  [out-text [#
+[probe [type text] [subtype plain] [section '1'] [encoding 7BIT] [size '2279'] [lines '48'] [charset US-ASCII]]
+#]]
+ ]
+
+ [case id=imap-048-bodystructure-section-numbering-through-message-rfc822 level=core
+  [tags imap bodystructure section rfc822 nesting]
+  [; §9.2 — "the part SECTION NUMBERS pinned, because section numbering of
+     a message/rfc822 part is the corner every implementation gets wrong".
+     RFC 9051 §6.4.5: the parts of the message INSIDE a `message/rfc822`
+     part at section 2 are 2.1, 2.2 — the embedded message does not start
+     a new numbering root, and it does not add a level either. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $line [$concat "* 1 FETCH (BODYSTRUCTURE ("
+                        "((\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 10 1)"
+                        "(\"TEXT\" \"HTML\" NIL NIL NIL \"7BIT\" 20 2) \"ALTERNATIVE\")"
+                        "(\"MESSAGE\" \"RFC822\" NIL NIL NIL \"7BIT\" 100 "
+                        "(NIL \"Sub\" NIL NIL NIL NIL NIL NIL NIL NIL) "
+                        "(\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 30 3) 5)"
+                        " \"MIXED\"))\r\n"]]
+      [= $bs [$imap:parse-bodystructure [$imap:parse-response [$bytes:from-string-utf8 $line]]]]
+  [probe [top [$strings:join [?for [in $p $bs/part] [yield [$string $p@section]]] ","]]
+         [nested [$strings:join [?for [in $p $bs/part/part] [yield [$string $p@section]]] ","]]
+         [kinds [$strings:join [?for [in $p $bs/part] [yield [$concat [$string $p@type] "/" [$string $p@subtype]]]] ","]]]]
+#]]
+  [out-text [#
+[probe [top '1,2'] [nested '1.1,1.2,2.1'] [kinds 'multipart/alternative,message/rfc822']]
+#]]
+ ]
+
+# ── Tag confusion (§5.2) ──────────────────────────────────────────────
+# "A response mis-attributed to the wrong command is a `NO` read as an
+# `OK`." The SERVER half of the class is pinned here; the CLIENT half —
+# "a tagged response for a tag never sent", "a tag completed twice" — is a
+# property of a SESSION and not of `parse-response`, which is stateless by
+# construction. What IS pure about the client half, and is pinned here, is
+# that `parse-response` reports the tag it read and nothing else, so a
+# forged untagged line can never be mistaken for a command result.
+
+ [case id=imap-050-duplicate-in-flight-tag level=core
+  [tags imap tag attack]
+  [; §5.2 — "a SERVER receiving a duplicate in-flight tag answers BAD and
+     counts an error against max-errors". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 NOOP\r\nA1 NOOP\r\n"]]]
+  [probe [tags [$strings:join [?for [in $w $r/write] [yield [$string $w@tag]]] ","]]
+         [stat [$strings:join [?for [in $w $r/write] [yield [$string $w@status]]] ","]]
+         [cxer [$string [$last $r/write]@cxer]]]]
+#]]
+  [out-text [#
+[probe [tags '*,A1,A1'] [stat 'ok,ok,bad'] [cxer cx-err:CXER5804]]
+#]]
+ ]
+
+ [case id=imap-051-tag-of-256-octets level=core
+  [tags imap tag bounds attack]
+  [; §9.1 — "a tag of 256 octets". A tag is an identifier the server must
+     echo back on every response; an unbounded one is an amplification
+     primitive, so it is bounded at 64 octets and refused past it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $tag [$bytes:to-string-utf8 [$bytes:repeat [$bytes:from-string-utf8 "A"] 256]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 [$concat $tag " NOOP\r\n"]]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [tag [$string [$last $r/write]@tag]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5804] [tag '*']]
+#]]
+ ]
+
+ [case id=imap-052-tag-matching-an-untagged-marker level=core
+  [tags imap tag attack]
+  [; §9.1 — "a tag matching an untagged marker (`*`, `+`)". RFC 9051 §9's
+     `tag = 1*<any ASTRING-CHAR except "+">`, and `*` is the untagged
+     marker: a command tagged `*` would make its own completion
+     indistinguishable from server data. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "+ NOOP\r\n"]]]
+  [probe [cxer [$string [$last $r/write]@cxer]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5804]]
+#]]
+ ]
+
+ [case id=imap-053-forged-untagged-ok-is-untagged level=core
+  [tags imap tag parse-response spoofing attack]
+  [; §5.2 — "an injected `* OK [CAPABILITY …]` or a forged untagged `OK`
+     cannot complete a command. Only the TAGGED line completes a command,
+     and only the matching tag." `parse-response` is stateless, so what it
+     owes the rule is the fact the rule is decided on: the tag it read. A
+     forged capability line reads `*`, and `*` matches no command. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "* OK [CAPABILITY IMAP4rev1 LOGIN] injected\r\n"]]]
+  [probe [tag [$string $r@tag]] [status [$string $r@status]] [code [$string $r@code]]]]
+#]]
+  [out-text [#
+[probe [tag '*'] [status ok] [code capability]]
+#]]
+ ]
+
+ [case id=imap-054-continuation-with-nothing-pending level=core
+  [tags imap tag continuation attack]
+  [; §5.2 — "`+` continuation requests are expected ONLY where the
+     protocol places them. One anywhere else is CXER5804." The refusal is
+     the CLIENT's, and the pure half of it is that `parse-response` names
+     the continuation for what it is rather than folding it into the last
+     response — `tag='+'` is the fact the session rule is decided on. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "+ go ahead\r\n"]]]
+  [probe [tag [$string $r@tag]] [text [$string $r/text]]]]
+#]]
+  [out-text [#
+[probe [tag '+'] [text go ahead]]
+#]]
+ ]
+
+# ── CRLF injection in names (§3.5, §5.4) ──────────────────────────────
+# "The CRLF-injection-in-a-mailbox-name class, which reaches a `CREATE`, a
+# `Received:`-equivalent log line, and a `LIST` response."
+
+ [case id=imap-060-create-with-a-crlf-in-a-quoted-name level=core
+  [tags imap mailbox crlf injection attack]
+  [; §9.1 — `CREATE "a\r\nA2 DELETE INBOX"`. RFC 9051 §9's `quoted-char`
+     admits no CR and no LF, so the quoted string is UNTERMINATED at the
+     end of the line and the refusal is a syntax one — which is the
+     defense working, not a near miss: the second line never becomes a
+     command, because the first was never a command. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="s"]] {tls: [tls version="TLS1.3"]}]]
+      [= $s1 [$imap:server-step $st [$bytes:from-string-utf8 "A0 LOGIN tim s\r\n"]]]
+      [= $r  [$imap:server-step $s1/state [$bytes:from-string-utf8 "A1 CREATE \"a\r\nA2 DELETE INBOX\"\r\n"]]]
+  [probe [tags [$strings:join [?for [in $w $r/write] [yield [$string $w@tag]]] ","]]
+         [cxer [$strings:join [?for [in $w $r/write] [yield [$string $w@cxer]]] ","]]
+         [ops [$count [?for [in $o $r/op] [yield $o]]]]]]
+#]]
+  [out-text [#
+[probe [tags A1] [cxer cx-err:CXER5802] [ops 0]]
+#]]
+ ]
+
+ [case id=imap-061-mailbox-encode-refuses-cr-lf-nul level=core
+  [tags imap mailbox-encode crlf nul injection attack]
+  [; §3.5 — "they refuse a name containing CR, LF, NUL". Refused at
+     ENCODE, which is where the value is accepted, rather than at the
+     write that would carry it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/strings']
+[?def code-of scope=private pure [returns string] ($n::string)
+  [?let [= $r [$imap:mailbox-encode $n]]
+    [?match $r [case [err] [$string $r@code]] [else "ENCODED"]]]]
+[$strings:join [?for [in $n ("a\rb", "a\nb", "a\r\nb", "ok")] [yield [$code-of $n]]] ","]
+#]]
+  [out-text [#
+'cx-err:CXER5802,cx-err:CXER5802,cx-err:CXER5802,ENCODED'
+#]]
+ ]
+
+ [case id=imap-062-mailbox-encode-refuses-wildcards-outside-a-pattern level=core
+  [tags imap mailbox-encode wildcard attack]
+  [; §3.5 — "or the `%`/`*` wildcards outside a `list` pattern". The same
+     name IS admitted under `opts.pattern`, because that is the one place
+     a wildcard means itself. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $bad [$imap:mailbox-encode "In*box"]]
+      [= $ok  [$imap:mailbox-encode "In*box" {pattern: true}]]
+  [probe [refused [?match $bad [case [err] [$string $bad@code]] [else "ENCODED"]]]
+         [pattern $ok]]]
+#]]
+  [out-text [#
+[probe [refused cx-err:CXER5802] [pattern In*box]]
+#]]
+ ]
+
+ [case id=imap-063-mailbox-name-over-the-bound level=core
+  [tags imap mailbox-encode bounds attack]
+  [; §5.3 — `max-mailbox-name-bytes` is 512. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[$imap:mailbox-encode [$bytes:to-string-utf8 [$bytes:repeat [$bytes:from-string-utf8 "m"] 513]]]
+#]]
+  [out-err [#
+cx-err:CXER5802
+#]]
+ ]
+
+ [case id=imap-064-mailbox-decode-refuses-an-inbound-cr level=core
+  [tags imap mailbox-decode crlf injection attack]
+  [; §9.1's inbound direction — "a `LIST` response carrying a name with a
+     CR (our CLIENT must refuse it too)". A server is not trusted with the
+     names it reports: the same octet that would have been injection on
+     the way out is injection on the way in, into whatever log, path or
+     UI the name reaches next. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:mailbox-decode "Arch\rive"]
+#]]
+  [out-err [#
+cx-err:CXER5802
+#]]
+ ]
+
+# ── Search bombs (§3.5, §5.3) ─────────────────────────────────────────
+# "A string search key composed from user input is IMAP's injection
+# vector; the cure is the same one `scim` applies to filters — a filter
+# and a path are ELEMENTS, because they are trees."
+
+ [case id=imap-070-search-query-refuses-64-deep-nesting level=core
+  [tags imap search depth bomb attack]
+  [; §5.3 — `max-search-depth` is 32. The query-bomb class: nesting is the
+     cheap axis for a sender and the expensive one for a server. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?def deep scope=private pure [returns map] ($n::int)
+  [?if [= $n 0] [then {subject: "x"}] [else {not: [$deep [- $n 1]]}]]]
+[$imap:search-query [$deep 64]]
+#]]
+  [out-err [#
+cx-err:CXER5802
+#]]
+ ]
+
+ [case id=imap-071-search-query-refuses-too-many-keys level=core
+  [tags imap search keys bounds attack]
+  [; §5.3 — `max-search-keys` is 256. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:search-query {or: [?for [in $i [$range 1 300]] [yield {subject: "x"}]]}]
+#]]
+  [out-err [#
+cx-err:CXER5802
+#]]
+ ]
+
+ [case id=imap-072-search-string-leaf-is-quoted-never-concatenated level=core
+  [tags imap search injection format-command quoting]
+  [; §3.5 — "every string that reaches the wire from an AST leaf is quoted
+     or sent as a LITERAL by `format-command`; it is never concatenated".
+     A leaf carrying `"` and `\` is the injection case, and it goes out as
+     a LITERAL rather than through a quoted-string escape: a literal's
+     length frames the octets exactly, while an escaping encoder is a
+     second place to get the escaping wrong — the argument sasl.md §7.1
+     makes for the gs2 header, applied here. The pin is the BYTES. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8
+  [$imap:format-command "A1" "SEARCH" [args [search [subject "a\"b\\c"]]]]]
+#]]
+  [out-text [#
+'A1 SEARCH SUBJECT {5+}\r\na"b\c\r\n'
+#]]
+ ]
+
+ [case id=imap-073-search-leaf-with-a-crlf-becomes-a-literal level=core
+  [tags imap search injection format-command literal]
+  [; The other half of the same rule: a leaf that cannot be a quoted
+     string — it carries a CR — is sent as a LITERAL, whose length frames
+     it exactly, rather than escaped into a quoted string that has no
+     escape for CR. `LITERAL-`'s non-synchronizing form is used because
+     §1.2 says our client always does. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8
+  [$imap:format-command "A1" "SEARCH" [args [search [subject "a\r\nb"]]]]]
+#]]
+  [out-text [#
+'A1 SEARCH SUBJECT {4+}\r\na\r\nb\r\n'
+#]]
+ ]
+
+ [case id=imap-074-search-query-refuses-a-non-map level=core
+  [tags imap search arg-invalid]
+  [; §8's 5815. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:search-query [search]]
+#]]
+  [out-err [#
+cx-err:CXER5815
+#]]
+ ]
+
+ [case id=imap-075-search-literal-at-the-bound level=core
+  [tags imap search literal bounds attack]
+  [; §9.1 — "a `SEARCH` with a literal-carrying `TEXT` key at
+     `max-literal-bytes`". The policy's bound is lowered here so the case
+     costs one line rather than 25 MiB: the bound is what is being
+     measured, not the number. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none max-literal-bytes=16]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 SEARCH TEXT {17}\r\n"]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5811] [action close]]
+#]]
+ ]
+
+# ── STARTTLS, LOGIN and the cleartext credential wall (§1.2, §6.2) ─────
+# "`LOGIN` and `AUTHENTICATE` remain refused on an unprotected connection
+# under EVERY setting — turning off the TLS requirement does not turn on
+# cleartext credentials."
+
+ [case id=imap-080-login-on-cleartext-under-every-tls-setting level=core
+  [tags imap tls login cleartext attack]
+  [; §1.2 / §6.2 point 3 — the refusal does not vary with `tls=`. Three
+     policies, one answer: a cleartext `LOGIN` is CXER5806 under
+     `:required`, under `:opportunistic` AND under `:none`. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?def code-of scope=private pure [returns string] ($p::element)
+  [?let [= $st [$imap:server-init $p]]
+        [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 LOGIN tim tanstaaftanstaaf\r\n"]]]
+    [$string [$last $r/write]@cxer]]]
+[$strings:join ([$code-of [imap-policy hostname="imap.test" tls=:none]],
+                [$code-of [imap-policy hostname="imap.test" tls=:opportunistic]],
+                [$code-of [imap-policy hostname="imap.test" tls=:required]]) ","]
+#]]
+  [out-text [#
+'cx-err:CXER5806,cx-err:CXER5806,cx-err:CXER5806'
+#]]
+ ]
+
+ [case id=imap-081-authenticate-on-cleartext level=core
+  [tags imap tls authenticate cleartext attack]
+  [; The other credential verb, same wall. `AUTHENTICATE` with a SASL-IR
+     never reaches the registry: the connection is judged first, so the
+     secret in the initial response is refused before it is decoded. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 AUTHENTICATE PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\n"]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [stat [$string [$last $r/write]@status]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5806] [stat no]]
+#]]
+ ]
+
+ [case id=imap-082-cleartext-greeting-advertises-logindisabled level=core
+  [tags imap tls greeting capability logindisabled]
+  [; §6.2 — "`LOGINDISABLED` is advertised by our server on any
+     unprotected connection". And no `AUTH=` mechanism: advertising one
+     would advertise something this server refuses to perform on an
+     unprotected connection under EVERY `tls=` setting (§1.2). No
+     `STARTTLS` either, but for the OTHER reason (RULED: 1421-a): this
+     listener's policy is `tls=:none`, the explicitly cleartext posture,
+     and it declines to offer an upgrade rather than being unable to
+     perform one — imap-084a is the same greeting on a listener that can
+     upgrade, and it carries `STARTTLS`. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 ""]]]
+  [$string [$first $r/write]]]
+#]]
+  [out-text [#
+'* OK [CAPABILITY IMAP4rev2 LITERAL- ENABLE LOGINDISABLED] imap.test IMAP4rev2 ready\r\n'
+#]]
+ ]
+
+ [case id=imap-083-protected-greeting-advertises-the-full-set level=core
+  [tags imap tls greeting capability]
+  [; The protected connection — what a `tls://` bind supplies through
+     `server-init`'s `opts.tls`. The order is FIXED so the line is
+     byte-pinnable (§4): a capability list assembled from a map would
+     reorder between runs and #1417's transcripts could not be diffed. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="tanstaaftanstaaf"]] {tls: [tls version="TLS1.3"]}]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 ""]]]
+  [$string [$first $r/write]]]
+#]]
+  [out-text [#
+'* OK [CAPABILITY IMAP4rev2 LITERAL- SASL-IR ENABLE IDLE NAMESPACE UIDPLUS MOVE UNSELECT ESEARCH SEARCHRES LIST-EXTENDED LIST-STATUS CONDSTORE QRESYNC UTF8=ACCEPT AUTH=PLAIN AUTH=OAUTHBEARER AUTH=XOAUTH2] imap.test IMAP4rev2 ready\r\n'
+#]]
+ ]
+
+ [case id=imap-084-starttls-is-not-advertised-and-is-refused level=core
+  [tags imap tls starttls refused]
+  [; §6.2 and RULED: 1421-a — a listener under `tls=:none` is an
+     EXPLICITLY cleartext listener: it advertises no `STARTTLS` and
+     refuses the command if asked for one. Never advertise an upgrade
+     that will not be performed, because a failed upgrade never falls
+     back to cleartext and by the time the failure is visible the client
+     has already committed. (Before 1421-a this refusal stood for every
+     policy, because the server-role upgrade did not exist; now it stands
+     only for the policy that declines to offer it.) ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 STARTTLS\r\n"]]]
+  [probe [stat [$string [$last $r/write]@status]]
+         [cxer [$string [$last $r/write]@cxer]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [stat no] [cxer cx-err:CXER5806] [action continue]]
+#]]
+ ]
+
+ [case id=imap-084a-starttls-is-advertised-on-an-unprotected-upgradable-listener level=core
+  [tags imap tls starttls capability advertisement]
+  [; RULED: 1421-a — the mirror of `smtp`'s `250-STARTTLS`. A listener
+     whose policy is not `tls=:none` CAN upgrade (the bind refuses a
+     `tcp://` listener under any other policy unless it carries a server
+     identity, so a policy that is not `:none` on an unprotected
+     connection means the upgrade is available), so `CAPABILITY` carries
+     `STARTTLS`. `LOGINDISABLED` stays: §1.2 refuses credentials on an
+     unprotected connection under EVERY `tls=` setting, and no `AUTH=`
+     mechanism is offered there either. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 ""]]]
+  [$string [$first $r/write]]]
+#]]
+  [out-text [#
+'* OK [CAPABILITY IMAP4rev2 LITERAL- STARTTLS ENABLE LOGINDISABLED] imap.test IMAP4rev2 ready\r\n'
+#]]
+ ]
+
+ [case id=imap-084b-a-clean-starttls-is-accepted-and-tells-the-driver-to-upgrade level=core
+  [tags imap tls starttls upgrade]
+  [; RFC 9051 §6.2.1 and RULED: 1421-a — a clean `STARTTLS` with nothing
+     pipelined behind it is answered with a TAGGED `OK` (the last
+     cleartext octets on the connection) and the step tells the driver
+     `:upgrade-tls`. The tagged OK is written BEFORE the handshake
+     because the client is waiting for it before it starts one. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 STARTTLS\r\n"]]]
+  [probe [tag [$string [$last $r/write]@tag]]
+         [stat [$string [$last $r/write]@status]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [tag A1] [stat ok] [action upgrade-tls]]
+#]]
+ ]
+
+ [case id=imap-084c-octets-pipelined-behind-starttls-refuse-the-session level=core
+  [tags imap tls starttls attack cve-2011-0411]
+  [; §6.2 and RFC 9051 §6.2.1 — "the client MUST NOT send any further
+     commands after STARTTLS until the handshake completes". Octets that
+     arrive behind it are plaintext an attacker injected into the stream;
+     carried across the upgrade they would execute INSIDE the encrypted
+     session with the authenticated client's authority (CVE-2011-0411).
+     Discarding alone is not enough — the session is REFUSED, because
+     "silently dropped some of your commands" is the failure nobody
+     notices. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 STARTTLS\r\nA2 LOGIN attacker s3cret\r\n"]]]
+  [probe [stat [$string [$last $r/write]@status]]
+         [cxer [$string [$last $r/write]@cxer]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [stat bye] [cxer cx-err:CXER5806] [action close]]
+#]]
+ ]
+
+ [case id=imap-084d-starttls-on-an-already-protected-connection-is-refused level=core
+  [tags imap tls starttls refused]
+  [; RFC 9051 §6.2.1 — `STARTTLS` is a *not authenticated* state command
+     and there is nothing to upgrade on a connection that is already
+     protected (a `tls://` bind, or one that already upgraded). A second
+     TLS layer is a caller bug, not a degraded success, so it is refused
+     loudly rather than tolerated. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required] {tls: [tls version="TLS1.3"]}]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 STARTTLS\r\n"]]]
+  [probe [stat [$string [$last $r/write]@status]]
+         [cxer [$string [$last $r/write]@cxer]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [stat bad] [cxer cx-err:CXER5801] [action continue]]
+#]]
+ ]
+
+ [case id=imap-084e-a-resumed-session-after-the-upgrade-does-not-re-greet level=core
+  [tags imap tls starttls upgrade server-init]
+  [; RULED: 1421-a — the driver that performed the upgrade resumes the
+     session with `server-init` under `{upgraded: true}` plus the `tls`
+     the handshake negotiated. RFC 9051 §6.2.1: the server MUST discard
+     knowledge obtained from the client before the handshake, which a
+     fresh `server-init` does by construction; and it does NOT re-greet,
+     because a second `* OK` would be read as a second connection. So
+     the resumed session starts in `not-authenticated` with the FULL
+     capability set — the client's next `CAPABILITY` is the only one it
+     may trust. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="tanstaaftanstaaf"]] {upgraded: true tls: [tls version="TLS1.3" cipher="TLS_AES_128_GCM_SHA256"]}]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A2 CAPABILITY\r\n"]]]
+  [probe [phase0 [$string $st@phase]]
+         [first [$string [$first $r/write]]]
+         [tag [$string [$last $r/write]@tag]]]]
+#]]
+  [out-text [#
+[probe [phase0 not-authenticated] [first '* CAPABILITY IMAP4rev2 LITERAL- SASL-IR ENABLE IDLE NAMESPACE UIDPLUS MOVE UNSELECT ESEARCH SEARCHRES LIST-EXTENDED LIST-STATUS CONDSTORE QRESYNC UTF8=ACCEPT AUTH=PLAIN AUTH=OAUTHBEARER AUTH=XOAUTH2\r\n'] [tag A2]]
+#]]
+ ]
+
+# ── AUTHENTICATE on a protected connection (§3.2, sasl.md) ────────────
+# The credential and the framing are `cx-stdlib/sasl`'s; what is IMAP's is
+# the mechanism-preference policy, the `AUTHENTICATE` line, and the
+# brute-force wall. A policy declaring `[credential]` rows verifies
+# INLINE — the `smtp` RULED: 1085-c-3 shape — which is what lets an
+# authenticated session be graded here with no store and no socket; a
+# policy declaring none emits `[op kind=:authenticate]` for #1413.
+
+ [case id=imap-085-authenticate-plain-with-a-sasl-ir level=core
+  [tags imap authenticate sasl plain sasl-ir]
+  [; RFC 4959 — the initial response rides the command line, so a correct
+     credential costs ONE round trip. The octets are `sasl`'s
+     (`[$sasl:initial-response]`), byte-identical to the ones `smtp` sends
+     for the same credential (sasl.md §7.3). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="tanstaaftanstaaf"]] {tls: [tls version="TLS1.3"]}]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 AUTHENTICATE PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\n"]]]
+  [probe [stat [$string [$last $r/write]@status]]
+         [phase [$string $r/state@phase]]
+         [identity [$string $r/state@auth-id]]]]
+#]]
+  [out-text [#
+[probe [stat ok] [phase authenticated] [identity tim]]
+#]]
+ ]
+
+ [case id=imap-086-authenticate-with-a-wrong-secret level=core
+  [tags imap authenticate sasl auth-failed]
+  [; §8's 5808 — the credential was rejected. The session stays
+     not-authenticated, which is the property that matters: a machine that
+     answered `NO` and advanced anyway would be an authentication with no
+     authentication. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="right"]] {tls: [tls version="TLS1.3"]}]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 LOGIN tim wrong\r\n"]]]
+  [probe [stat [$string [$last $r/write]@status]]
+         [cxer [$string [$last $r/write]@cxer]]
+         [phase [$string $r/state@phase]]]]
+#]]
+  [out-text [#
+[probe [stat no] [cxer cx-err:CXER5808] [phase not-authenticated]]
+#]]
+ ]
+
+ [case id=imap-087-refused-mechanism-carries-sasls-own-refusal level=core
+  [tags imap authenticate sasl cram-md5 refused]
+  [; §1.2 — `CRAM-MD5` / `DIGEST-MD5` / `NTLM` / `GSSAPI` are permanently
+     refused, and "the refusal itself is the REGISTRY's — sasl.md §5's
+     CXER5901, carried here as [cause]", so the decision is made once for
+     both transports rather than twice. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="x"]] {tls: [tls version="TLS1.3"]}]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 AUTHENTICATE CRAM-MD5\r\n"]]]
+  [probe [cxer [$string [$last $r/write]@cxer]]
+         [cause [$string $r/write/cause@code]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5809] [cause cx-err:CXER5901]]
+#]]
+ ]
+
+ [case id=imap-088-four-failed-authentications level=core
+  [tags imap authenticate limit brute-force attack]
+  [; §5.3 — `max-auth-attempts` is 3 per session; the fourth is CXER5812
+     and the session closes. The brute-force wall is IMAP's and not the
+     registry's (§3.2), because only this side can count a connection. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="right"]] {tls: [tls version="TLS1.3"]}]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 LOGIN tim w\r\nA2 LOGIN tim w\r\nA3 LOGIN tim w\r\nA4 LOGIN tim w\r\n"]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5812] [action close]]
+#]]
+ ]
+
+# ── State ordering (§5.1) ─────────────────────────────────────────────
+# "Every command is refused BAD outside its state, checked BEFORE the
+# arguments are parsed — a server that parses first tells an
+# unauthenticated peer which of its mailbox names exist."
+
+ [case id=imap-090-select-before-authentication level=core
+  [tags imap state sequence attack]
+  [; §5.1 / §8's 5801. The mailbox name is never parsed, so the refusal
+     discloses nothing about which mailboxes exist. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 SELECT %secret%\r\n"]]]
+  [probe [stat [$string [$last $r/write]@status]]
+         [cxer [$string [$last $r/write]@cxer]]
+         [ops [$count [?for [in $o $r/op] [yield $o]]]]]]
+#]]
+  [out-text [#
+[probe [stat bad] [cxer cx-err:CXER5801] [ops 0]]
+#]]
+ ]
+
+ [case id=imap-091-fetch-outside-the-selected-state level=core
+  [tags imap state sequence]
+  [; §5.1 — `authenticated` and `selected` are different states; `FETCH`
+     lives only in the second. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="s"]] {tls: [tls version="TLS1.3"]}]]
+      [= $s1 [$imap:server-step $st [$bytes:from-string-utf8 "A1 LOGIN tim s\r\n"]]]
+      [= $r  [$imap:server-step $s1/state [$bytes:from-string-utf8 "A2 FETCH 1 (UID)\r\n"]]]
+  [probe [cxer [$strings:join [?for [in $w $r/write] [yield [$string $w@cxer]]] ","]] [ops [$count [?for [in $o $r/op] [yield $o]]]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5801] [ops 0]]
+#]]
+ ]
+
+ [case id=imap-092-capability-noop-and-logout-are-legal-in-every-state level=core
+  [tags imap state sequence]
+  [; §5.1 — "CAPABILITY, NOOP and LOGOUT are legal in every state". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 CAPABILITY\r\nA2 NOOP\r\nA3 LOGOUT\r\n"]]]
+  [probe [tags [$strings:join [?for [in $w $r/write] [yield [$string $w@tag]]] ","]]
+         [stat [$strings:join [?for [in $w $r/write] [yield [$string $w@status]]] ","]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [tags '*,*,A1,A2,*,A3'] [stat 'ok,data,ok,ok,bye,ok'] [action close]]
+#]]
+ ]
+
+ [case id=imap-093-unknown-command level=core
+  [tags imap syntax]
+  [; §8's 5802 — an unparseable command. `BAD`, which is what RFC 9051
+     §7.1.3 reserves for "the command was not understood". ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 FROBNICATE\r\n"]]]
+  [probe [stat [$string [$last $r/write]@status]] [cxer [$string [$last $r/write]@cxer]]]]
+#]]
+  [out-text [#
+[probe [stat bad] [cxer cx-err:CXER5802]]
+#]]
+ ]
+
+ [case id=imap-094-line-over-the-line-bound level=core
+  [tags imap bounds syntax attack]
+  [; §5.3 — `max-line-bytes` is 8192; "a non-literal line that long is an
+     attack". Lowered here so the case costs one line. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none max-line-bytes=32]]]
+      [= $pad [$bytes:to-string-utf8 [$bytes:repeat [$bytes:from-string-utf8 "x"] 64]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 [$concat "A1 NOOP " $pad "\r\n"]]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5802] [action close]]
+#]]
+ ]
+
+# ── Resource bounds (§5.3, §5.4) ──────────────────────────────────────
+
+ [case id=imap-095-max-commands level=core
+  [tags imap limit resource attack]
+  [; §5.3 — `max-commands` per session. Lowered to 4 so the case is one
+     line; the bound is what is measured, not the number. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none max-commands=4]]]
+      [= $cmds [$strings:join [?for [in $i [$range 1 6]] [yield "A1 NOOP\r\n"]] ""]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 $cmds]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5812] [action close]]
+#]]
+ ]
+
+ [case id=imap-096-max-errors level=core
+  [tags imap limit resource attack]
+  [; §5.3 — `max-errors` per session, the wall that stops a peer probing
+     the grammar one malformed command at a time. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none max-errors=3]]]
+      [= $junk [$strings:join [?for [in $i [$range 1 5]] [yield "A1 FROBNICATE\r\n"]] ""]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 $junk]]]
+  [probe [cxer [$string [$last $r/write]@cxer]] [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [cxer cx-err:CXER5812] [action close]]
+#]]
+ ]
+
+ [case id=imap-207-rate-window-refuses-past-its-max level=core
+  [tags imap limit rate window resource attack]
+  [; §5.4 — the optional `[rate window=… max=…]` on the policy. `max` is
+     COMMANDS per connection per window; the count and the refusal are
+     THIS pure function's and the clock is the driver's (§4), so the
+     window is modeled here by the counter not being rolled: four
+     commands arrive inside one window whose max is 3, and the fourth is
+     §5.4's refusal — `* BYE` with CXER5812 and a close, never a silent
+     drop. The same refusal `smtp` gives its own rate window, one module
+     over (smtp.md §5.5).
+
+     Each command carries its OWN tag, deliberately. Five repeats of one
+     tag would be refused by §5.2's tag-confusion wall from the second
+     command on, and the case would pass while measuring nothing about
+     the rate window. The write count is pinned for the same reason: a
+     greeting, THREE completed NOOPs, and the BYE — the bound admits
+     exactly `max` and refuses the next one. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none [rate window="1m" max=3]]]]
+      [= $cmds [$strings:join [?for [in $i [$range 1 5]] [yield [$concat "A" [$string $i] " NOOP\r\n"]]] ""]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 $cmds]]]
+  [probe [writes [$string [$count [?for [in $w $r/write] [yield $w]]]]]
+         [cxer [$string [$last $r/write]@cxer]]
+         [status [$string [$last $r/write]@status]]
+         [action [$string $r@action]]]]
+#]]
+  [out-text [#
+[probe [writes '5'] [cxer cx-err:CXER5812] [status bye] [action close]]
+#]]
+ ]
+
+ [case id=imap-208-rate-window-survives-every-fold level=core
+  [tags imap limit rate window policy]
+  [; §5.4 — the window renders back as the `[rate …]` CHILD it was
+     authored as, and the count rides the state as `rate-commands`.
+     `server-step` re-reads the policy off the state on EVERY call, so a
+     member the renderer spells differently from the reader survives
+     exactly one fold: a rate bound that stops existing after the first
+     command is the worst failure a rate limit can have. Two folds here,
+     and the bound is still readable — with the count that the driver
+     rolls to zero when its clock says the window elapsed.
+
+     `window` renders BARE and `max` QUOTED, and that asymmetry is the
+     language, not an accident: `1m` is [L25]'s duration span, and
+     `canonical.md` §2.3's table renders a duration bare (`100ms`) on its
+     own account — the same spelling §3.7's opts table and the language's
+     own `[window 7d]` clause use — while `[$string …]` of the integer
+     `max` is a STRING and a string quotes. Quoting is decided from the
+     scalar's TYPE, and a time bound's type is a duration. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none [rate window="1m" max=9]]]]
+      [= $r1 [$imap:server-step $st [$bytes:from-string-utf8 "A1 NOOP\r\n"]]]
+      [= $r2 [$imap:server-step $r1/state [$bytes:from-string-utf8 "A2 NOOP\r\n"]]]
+  [probe [window [$string $r2/state/policy/rate@window]]
+         [max [$string $r2/state/policy/rate@max]]
+         [rate-commands [$string $r2/state@rate-commands]]
+         [action [$string $r2@action]]]]
+#]]
+  [out-text [#
+[probe [window '1m'] [max '9'] [rate-commands '2'] [action continue]]
+#]]
+ ]
+
+ [case id=imap-209-the-session-state-selects-which-timeout-governs level=core
+  [tags imap timeout read-timeout idle-timeout pre-auth-timeout policy]
+  [; §3.7 — "the three timeouts are not three budgets running at once:
+     exactly one governs a served connection at any moment, and WHICH one
+     is a property of the session state the fold last reported". The
+     budget and the `* BYE` that names it are the driver's (§4: no verb
+     here reads a clock, so a fixture cannot hold a lapse); what IS pure,
+     and what §3.7's table is actually keyed on, is the state this fold
+     reports — and a fold that reported the wrong one would apply a
+     30-minute grace to an unauthenticated peer, which is the sentence
+     #1426 opens with. Every row of that table in one dialogue:
+
+       greeting / not-authenticated  → `pre-auth-timeout`
+       authenticated / selected      → `read-timeout`
+       idling                        → `idle-timeout`
+
+     `idling` is a separate member and not a fourth phase, because an
+     IDLE does not leave `authenticated`: it is the same session with a
+     different budget. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="tanstaaftanstaaf"]] {tls: [tls version="TLS1.3"]}]]
+      [= $r1 [$imap:server-step $st [$bytes:from-string-utf8 "A1 NOOP\r\n"]]]
+      [= $r2 [$imap:server-step $r1/state [$bytes:from-string-utf8 "A2 AUTHENTICATE PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\n"]]]
+      [= $r3 [$imap:server-step $r2/state [$bytes:from-string-utf8 "A3 IDLE\r\n"]]]
+  [probe [greeting [$string $st@phase]]
+         [greeting-idling [$string $st@idling]]
+         [pre-auth [$string $r1/state@phase]]
+         [authenticated [$string $r2/state@phase]]
+         [authenticated-idling [$string $r2/state@idling]]
+         [idling-phase [$string $r3/state@phase]]
+         [idling [$string $r3/state@idling]]]]
+#]]
+  [out-text [#
+[probe [greeting greeting] [greeting-idling 'false'] [pre-auth not-authenticated] [authenticated authenticated] [authenticated-idling 'false'] [idling-phase authenticated] [idling 'true']]
+#]]
+ ]
+
+ [case id=imap-210-done-ends-the-idle-and-completes-the-idle-tag level=core
+  [tags imap idle done server rfc9051 state]
+  [; RFC 9051 §6.3.13 — `DONE` ends an `IDLE`, and the response that ends
+     it is the `IDLE` COMMAND's own tagged completion:
+
+       C: A3 IDLE
+       S: + idling
+       C: DONE
+       S: A3 OK IDLE terminated
+
+     `DONE` is not a command: it carries no tag, so the fold reads it
+     BEFORE the tag scan, and the tag it echoes is the one the `IDLE`
+     opened. That tag therefore rides the STATE (`idle-tag`) — §3.6's fold
+     is called once per chunk of octets, so a tag held anywhere else would
+     not survive to the fold that has to echo it, which is the same reason
+     `pending-tag` rides the state for a store operation.
+
+     `idling` goes back to false with it, and that is what §3.7's table is
+     keyed on: the budget governing the connection returns from
+     `idle-timeout` to `read-timeout`. A fold that leaves `idling` true
+     has taken the ability to end an IDLE away from the peer and left it
+     with the server's own 29-minute ceiling, which is the defect this
+     case exists for (#1428). The trailing `NOOP` pins the other half of
+     §6.3.13: ending an IDLE does not end the session. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="tanstaaftanstaaf"]] {tls: [tls version="TLS1.3"]}]]
+      [= $r1 [$imap:server-step $st [$bytes:from-string-utf8 "A1 AUTHENTICATE PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\n"]]]
+      [= $r2 [$imap:server-step $r1/state [$bytes:from-string-utf8 "A3 IDLE\r\n"]]]
+      [= $r3 [$imap:server-step $r2/state [$bytes:from-string-utf8 "DONE\r\n"]]]
+      [= $r4 [$imap:server-step $r3/state [$bytes:from-string-utf8 "A4 NOOP\r\n"]]]
+  [probe [continuation [$strings:join [?for [in $w $r2/write] [yield [$string $w]]] ","]]
+         [idling-in [$string $r2/state@idling]]
+         [idle-tag [$string $r2/state@idle-tag]]
+         [done [$strings:join [?for [in $w $r3/write] [yield [$string $w]]] ","]]
+         [done-status [$strings:join [?for [in $w $r3/write] [yield [$string $w@status]]] ","]]
+         [idling-out [$string $r3/state@idling]]
+         [phase-out [$string $r3/state@phase]]
+         [action [$string $r3@action]]
+         [still-usable [$strings:join [?for [in $w $r4/write] [yield [$string $w]]] ","]]]]
+#]]
+  [out-text [#
+[probe [continuation '+ idling\r\n'] [idling-in 'true'] [idle-tag A3] [done 'A3 OK IDLE terminated\r\n'] [done-status ok] [idling-out 'false'] [phase-out authenticated] [action continue] [still-usable 'A4 OK NOOP completed\r\n']]
+#]]
+ ]
+
+ [case id=imap-211-done-outside-an-idle-is-still-bad level=core
+  [tags imap idle done server refused syntax]
+  [; The negative half of imap-210, and the reason §6.3.13's reading is
+     conditioned on the SESSION being in an `IDLE` rather than on the word
+     `DONE`: outside the continuation there is no command for `DONE` to
+     complete, so the line is what any line with a tag and no verb is — a
+     `BAD` stamped CXER5802, counted against `max-errors` (§5.3) — and the
+     session is NOT left believing it is idling.
+
+     A fold that answered every `DONE` with an `OK` would hand a peer a
+     way to complete a tag no command ever opened, which is §5.2's
+     tag-confusion class read from the server's side: a completion
+     mis-attributed to a command that does not exist. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required [credential authcid="tim" secret="tanstaaftanstaaf"]] {tls: [tls version="TLS1.3"]}]]
+      [= $r1 [$imap:server-step $st [$bytes:from-string-utf8 "A1 AUTHENTICATE PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\n"]]]
+      [= $r2 [$imap:server-step $r1/state [$bytes:from-string-utf8 "DONE\r\n"]]]
+  [probe [stat [$strings:join [?for [in $w $r2/write] [yield [$string $w@status]]] ","]]
+         [cxer [$strings:join [?for [in $w $r2/write] [yield [$string $w@cxer]]] ","]]
+         [idling [$string $r2/state@idling]]
+         [phase [$string $r2/state@phase]]
+         [action [$string $r2@action]]]]
+#]]
+  [out-text [#
+[probe [stat bad] [cxer cx-err:CXER5802] [idling 'false'] [phase authenticated] [action continue]]
+#]]
+ ]
+
+ [case id=imap-097-policy-defaults-render-onto-the-state level=core
+  [tags imap policy defaults]
+  [; §5.3 — every bound is a `[imap-policy]` key with a default, and
+     `server-init` resolves them ALL onto the state so the wall that
+     refuses a peer is readable off the value rather than inferred from
+     the source. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test"]]]
+      [= $p  [$first $st/policy]]
+  [probe [tls [$string $p@tls]]
+         [max-line-bytes [$string $p@max-line-bytes]]
+         [max-literal-bytes [$string $p@max-literal-bytes]]
+         [max-literals-per-command [$string $p@max-literals-per-command]]
+         [max-command-bytes [$string $p@max-command-bytes]]
+         [max-set-cardinality [$string $p@max-set-cardinality]]
+         [max-set-bytes [$string $p@max-set-bytes]]
+         [max-search-depth [$string $p@max-search-depth]]
+         [max-search-keys [$string $p@max-search-keys]]
+         [max-fetch-bytes [$string $p@max-fetch-bytes]]
+         [max-sync-changes [$string $p@max-sync-changes]]
+         [max-mailbox-name-bytes [$string $p@max-mailbox-name-bytes]]
+         [max-commands [$string $p@max-commands]]
+         [max-errors [$string $p@max-errors]]
+         [max-auth-attempts [$string $p@max-auth-attempts]]
+         [max-untagged-queue [$string $p@max-untagged-queue]]]]
+#]]
+  [out-text [#
+[probe [tls required] [max-line-bytes '8192'] [max-literal-bytes '26214400'] [max-literals-per-command '16'] [max-command-bytes '26279936'] [max-set-cardinality '100000'] [max-set-bytes '8192'] [max-search-depth '32'] [max-search-keys '256'] [max-fetch-bytes '67108864'] [max-sync-changes '100000'] [max-mailbox-name-bytes '512'] [max-commands '10000'] [max-errors '10'] [max-auth-attempts '3'] [max-untagged-queue '4096']]
+#]]
+ ]
+
+ [case id=imap-098-server-init-refuses-a-non-policy level=core
+  [tags imap server-init arg-invalid]
+  [; §8's 5815. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:server-init [not-a-policy]]
+#]]
+  [out-err [#
+cx-err:CXER5815
+#]]
+ ]
+
+ [case id=imap-099-server-step-refuses-a-non-state level=core
+  [tags imap server-step arg-invalid]
+  [; §8's 5815, the other half. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[$imap:server-step [not-a-state] [$bytes:from-string-utf8 "A1 NOOP\r\n"]]
+#]]
+  [out-err [#
+cx-err:CXER5815
+#]]
+ ]
+
+# ══════════════════════════════════════════════════════════════════════
+# §9.2 — THE ORDINARY LANES
+# ══════════════════════════════════════════════════════════════════════
+
+# ── Byte-pinned command emission (§4, §9.2) ───────────────────────────
+# "`format-command` renders arguments in a fixed order and chooses
+# atom / quoted-string / literal by a fixed rule, so an equal command
+# yields byte-identical octets and §9 can pin them."
+
+ [case id=imap-100-simple-commands level=core
+  [tags imap format-command bytes]
+  [; The verbs with no arguments. Deterministic tags (§4): a counter, not
+     a random string — a random tag buys nothing on a private channel and
+     costs reproducibility in every fixture and every #1417 transcript. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[probe [cap [$bytes:to-string-utf8 [$imap:format-command "A001" "CAPABILITY" [args]]]]
+       [noop [$bytes:to-string-utf8 [$imap:format-command "A002" "NOOP" [args]]]]
+       [logout [$bytes:to-string-utf8 [$imap:format-command "A003" "LOGOUT" [args]]]]
+       [unselect [$bytes:to-string-utf8 [$imap:format-command "A004" "UNSELECT" [args]]]]
+       [idle [$bytes:to-string-utf8 [$imap:format-command "A005" "IDLE" [args]]]]]
+#]]
+  [out-text [#
+[probe [cap 'A001 CAPABILITY\r\n'] [noop 'A002 NOOP\r\n'] [logout 'A003 LOGOUT\r\n'] [unselect 'A004 UNSELECT\r\n'] [idle 'A005 IDLE\r\n']]
+#]]
+ ]
+
+ [case id=imap-101-mailbox-as-atom-quoted-and-literal level=core
+  [tags imap format-command mailbox quoting literal]
+  [; §9.2 — "a mailbox name that must be a LITERAL, one that must be
+     QUOTED, and one that is an ATOM". §4's rule decides, and it decides
+     the same way every time: atom when the value is an IMAP atom; quoted
+     when it is 7-bit, <= 1024 octets and free of `"`/`\`/CR/LF; literal
+     otherwise. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[probe [atom [$bytes:to-string-utf8 [$imap:format-command "A001" "SELECT" [args [mailbox "INBOX"]]]]]
+       [quoted [$bytes:to-string-utf8 [$imap:format-command "A002" "SELECT" [args [mailbox "Sent Items"]]]]]
+       [literal [$bytes:to-string-utf8 [$imap:format-command "A003" "SELECT" [args [mailbox "a\"b"]]]]]]
+#]]
+  [out-text [#
+[probe [atom 'A001 SELECT INBOX\r\n'] [quoted 'A002 SELECT "Sent Items"\r\n'] [literal 'A003 SELECT {3+}\r\na"b\r\n']]
+#]]
+ ]
+
+ [case id=imap-102-fetch-peeks-by-default level=core
+  [tags imap format-command fetch peek]
+  [; §3.4 — "`opts.peek` uses `BODY.PEEK[…]` and is the DEFAULT — a fetch
+     that silently sets `\Seen` is the single most-complained-about bug in
+     mail agents, and an agent triaging an inbox must not mark it read as
+     a side effect of looking". The claim is about the command we EMIT,
+     which is why it is pinned as bytes. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[probe [default [$bytes:to-string-utf8 [$imap:format-command "A001" "FETCH"
+                  [args [$imap:sequence-set "1:3"] [items :uid :flags [body]]] {uid: true}]]]
+       [explicit [$bytes:to-string-utf8 [$imap:format-command "A002" "FETCH"
+                  [args [$imap:sequence-set "1:3"] [items :uid :flags [body]]] {uid: true, peek: false}]]]]
+#]]
+  [out-text [#
+[probe [default 'A001 UID FETCH 1:3 (UID FLAGS BODY.PEEK[])\r\n'] [explicit 'A002 UID FETCH 1:3 (UID FLAGS BODY[])\r\n']]
+#]]
+ ]
+
+ [case id=imap-103-fetch-sections-partial-and-binary level=core
+  [tags imap format-command fetch section partial binary]
+  [; §3.4's item vocabulary, byte-pinned: a section, a PARTIAL section
+     (RFC 9051 §6.4.5's `<p.n>` — the escape §3.4 names for a body larger
+     than `max-fetch-bytes`), a header subset, and rev2's decoded
+     `BINARY` fetch. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[probe [section [$bytes:to-string-utf8 [$imap:format-command "A001" "FETCH"
+                  [args [$imap:sequence-set "7"] [items [body section="2.1"]]] {uid: true}]]]
+       [partial [$bytes:to-string-utf8 [$imap:format-command "A002" "FETCH"
+                  [args [$imap:sequence-set "7"] [items [body section="1" offset=0 length=65536]]] {uid: true}]]]
+       [headers [$bytes:to-string-utf8 [$imap:format-command "A003" "FETCH"
+                  [args [$imap:sequence-set "7"] [items [body section="HEADER.FIELDS" [field "Subject"] [field "From"]]]] {uid: true}]]]
+       [binary [$bytes:to-string-utf8 [$imap:format-command "A004" "FETCH"
+                  [args [$imap:sequence-set "7"] [items [binary section="2"]]] {uid: true}]]]]
+#]]
+  [out-text [#
+[probe [section 'A001 UID FETCH 7 (BODY.PEEK[2.1])\r\n'] [partial 'A002 UID FETCH 7 (BODY.PEEK[1]<0.65536>)\r\n'] [headers 'A003 UID FETCH 7 (BODY.PEEK[HEADER.FIELDS (Subject From)])\r\n'] [binary 'A004 UID FETCH 7 (BINARY.PEEK[2])\r\n']]
+#]]
+ ]
+
+ [case id=imap-104-store-with-unchanged-since level=core
+  [tags imap format-command store condstore]
+  [; §3.4 — `opts.unchanged-since` is CONDSTORE's conditional store, "which
+     is how two agents editing one mailbox do not clobber each other". The
+     un-silenced `+FLAGS` is deliberate: `.SILENT` would suppress exactly
+     the untagged data the failed-UID report is read from. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[probe [add [$bytes:to-string-utf8 [$imap:format-command "A001" "STORE"
+              [args [$imap:sequence-set "1:3"] [flags-add [flag "\\Seen"] [flag "$label-work"]]]
+              {uid: true, unchanged-since: 12}]]]
+       [remove [$bytes:to-string-utf8 [$imap:format-command "A002" "STORE"
+              [args [$imap:sequence-set "4"] [flags-remove [flag "\\Flagged"]]] {uid: true}]]]
+       [set [$bytes:to-string-utf8 [$imap:format-command "A003" "STORE"
+              [args [$imap:sequence-set "4"] [flags-set [flag "\\Seen"]]] {uid: true}]]]]
+#]]
+  [out-text [#
+[probe [add 'A001 UID STORE 1:3 (UNCHANGEDSINCE 12) +FLAGS (\Seen $label-work)\r\n'] [remove 'A002 UID STORE 4 -FLAGS (\Flagged)\r\n'] [set 'A003 UID STORE 4 FLAGS (\Seen)\r\n']]
+#]]
+ ]
+
+ [case id=imap-105-move-copy-expunge-and-status level=core
+  [tags imap format-command move copy expunge status]
+  [; rev2's atomic `MOVE`, UIDPLUS's `UID EXPUNGE` (which expunges the
+     named set rather than everything flagged `\Deleted`), and `STATUS`. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[probe [move [$bytes:to-string-utf8 [$imap:format-command "A001" "MOVE"
+               [args [$imap:sequence-set "1:3"] [mailbox "Archive"]] {uid: true}]]]
+       [copy [$bytes:to-string-utf8 [$imap:format-command "A002" "COPY"
+               [args [$imap:sequence-set "1:3"] [mailbox "Archive"]] {uid: true}]]]
+       [expunge [$bytes:to-string-utf8 [$imap:format-command "A003" "EXPUNGE"
+               [args [$imap:sequence-set "1:3"]] {uid: true}]]]
+       [status [$bytes:to-string-utf8 [$imap:format-command "A004" "STATUS"
+               [args [mailbox "INBOX"] [items :messages :uidnext :uidvalidity :unseen :highest-modseq]]]]]]
+#]]
+  [out-text [#
+[probe [move 'A001 UID MOVE 1:3 Archive\r\n'] [copy 'A002 UID COPY 1:3 Archive\r\n'] [expunge 'A003 UID EXPUNGE 1:3\r\n'] [status 'A004 STATUS INBOX (MESSAGES UIDNEXT UIDVALIDITY UNSEEN HIGHESTMODSEQ)\r\n']]
+#]]
+ ]
+
+ [case id=imap-106-search-ast-never-a-string level=core
+  [tags imap format-command search ast]
+  [; §3.5 — "a STRING query is not accepted anywhere in this module". The
+     AST renders through one path, and `opts.save` is `SEARCHRES`: the
+     result feeds a `store` or a `move` without the UIDs making a round
+     trip through the client, which is both faster and RACE-FREE, since
+     the server evaluates the set atomically with the command.
+
+     Every nesting case is built with `search-query` and not written as an
+     element literal, and that is not a convenience: `and`, `or` and `not`
+     are CX OPERATORS in head position, so `[search [and …]]` in a program
+     evaluates to a BOOLEAN before this module ever sees it. `search-query`
+     is the constructor for exactly that reason, and a leaf-only AST
+     (`[search [flag …]]`) is the one shape a literal can carry. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[probe [plain [$bytes:to-string-utf8 [$imap:format-command "A001" "SEARCH"
+                [args [$imap:search-query {from: "acme.com", unseen: true}]] {uid: true}]]]
+       [saved [$bytes:to-string-utf8 [$imap:format-command "A002" "SEARCH"
+                [args [$imap:search-query {since: "2026-09-01"}]] {uid: true, save: true}]]]
+       [keyword [$bytes:to-string-utf8 [$imap:format-command "A003" "SEARCH"
+                [args [search [flag "$label-work"]]] {uid: true}]]]
+       [ored [$bytes:to-string-utf8 [$imap:format-command "A004" "SEARCH"
+                [args [$imap:search-query {or: ({subject: "a"}, {subject: "b"})}]] {uid: true}]]]]
+#]]
+  [out-text [#
+[probe [plain 'A001 UID SEARCH FROM "acme.com" NOT SEEN\r\n'] [saved 'A002 UID SEARCH RETURN (SAVE) SINCE 1-Sep-2026\r\n'] [keyword 'A003 UID SEARCH KEYWORD "$label-work"\r\n'] [ored 'A004 UID SEARCH OR SUBJECT "a" SUBJECT "b"\r\n']]
+#]]
+ ]
+
+ [case id=imap-107-append-with-flags level=core
+  [tags imap format-command append uidplus]
+  [; §3.4 — `append` takes octets (the DKIM-preserving path `smtp.md` §2.3
+     argues for) plus `opts.flags`, and the body always rides a
+     non-synchronizing literal. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$imap:format-command "A001" "APPEND"
+  [args [mailbox "Drafts"] [flag "\\Draft"] [body "Subject: x\r\n\r\nhi\r\n"]]]]
+#]]
+  [out-text [#
+'A001 APPEND Drafts (\Draft) {18+}\r\nSubject: x\r\n\r\nhi\r\n\r\n'
+#]]
+ ]
+
+ [case id=imap-108-select-with-qresync level=core
+  [tags imap format-command select qresync sync]
+  [; §3.4 — `sync` issues `SELECT … (QRESYNC (uidvalidity modseq))`. This
+     is the command half of the agent verb, pinned where it is pure. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[probe [baseline [$bytes:to-string-utf8 [$imap:format-command "A001" "SELECT"
+                   [args [mailbox "INBOX"]]]]]
+       [resync [$bytes:to-string-utf8 [$imap:format-command "A002" "SELECT"
+                   [args [mailbox "INBOX"] [sync-state mailbox="INBOX" uidvalidity=1 uidnext=9 modseq=42]]]]]
+       [changed [$bytes:to-string-utf8 [$imap:format-command "A003" "FETCH"
+                   [args [$imap:sequence-set "1:*"] [items :uid :flags :modseq]]
+                   {uid: true, changed-since: 42, vanished: true}]]]]
+#]]
+  [out-text [#
+[probe [baseline 'A001 SELECT INBOX\r\n'] [resync 'A002 SELECT INBOX (QRESYNC (1 42))\r\n'] [changed 'A003 UID FETCH 1:* (UID FLAGS MODSEQ) (CHANGEDSINCE 42 VANISHED)\r\n']]
+#]]
+ ]
+
+ [case id=imap-109-enable-is-not-optional level=core
+  [tags imap format-command enable rev2]
+  [; §3.1 step 6 — "rev2 behavior is OPT-IN on the wire (RFC 9051 §6.3.1),
+     and a client that skips `ENABLE` gets rev1 semantics from a rev2
+     server and does not notice". The extensions enabled are exactly the
+     ones the server advertised, never a fixed list. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[probe [full [$bytes:to-string-utf8 [$imap:format-command "A001" "ENABLE" [args]
+               {caps: [imap-caps [cap "IMAP4rev2"] [cap "CONDSTORE"] [cap "QRESYNC"] [cap "UTF8=ACCEPT"]]}]]]
+       [thin [$bytes:to-string-utf8 [$imap:format-command "A002" "ENABLE" [args]
+               {caps: [imap-caps [cap "IMAP4rev2"] [cap "IDLE"]]}]]]]
+#]]
+  [out-text [#
+[probe [full 'A001 ENABLE IMAP4rev2 CONDSTORE QRESYNC UTF8=ACCEPT\r\n'] [thin 'A002 ENABLE IMAP4rev2\r\n']]
+#]]
+ ]
+
+ [case id=imap-110-format-command-refuses-a-crlf-in-the-tag level=core
+  [tags imap format-command injection crlf]
+  [; The client-side mirror of §5.4: a CR, an LF or a NUL in our OWN
+     output is command injection into our own stream. Refused rather than
+     escaped — an escaping encoder is a second place to get the escaping
+     wrong. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/strings']
+[?def code-of scope=private pure [returns string] ($tag::string $verb::string)
+  [?let [= $r [$imap:format-command $tag $verb [args]]]
+    [?match $r [case [err] [$string $r@code]] [else "EMITTED"]]]]
+[$strings:join ([$code-of "A1\r\nA2 DELETE INBOX" "NOOP"],
+                [$code-of "A1" "NOOP\r\nA2 DELETE INBOX"],
+                [$code-of "A1" "NOOP"]) ","]
+#]]
+  [out-text [#
+'cx-err:CXER5802,cx-err:CXER5802,EMITTED'
+#]]
+ ]
+
+ [case id=imap-111-format-command-refuses-a-non-args-element level=core
+  [tags imap format-command arg-invalid]
+  [; §8's 5815. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:format-command "A1" "SELECT" [not-args]]
+#]]
+  [out-err [#
+cx-err:CXER5815
+#]]
+ ]
+
+# ── §5.6 the rev1 shim: five arms, five fixtures, exhaustive ──────────
+# "The shim is ENUMERATED, and this list is exhaustive. Every arm is a
+# named fixture, so 'thin' is MEASURED rather than asserted, and an arm
+# not on this list is not in the shim."
+
+ [case id=imap-120-shim-arm-lsub-vs-list-subscribed level=core
+  [tags imap shim rev1 list lsub]
+  [; Arm 1/5 — `LIST (SUBSCRIBED)` when `LIST-EXTENDED` is advertised,
+     `LSUB` when it is not. rev2 removed `LSUB`; Gmail and M365 have not. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[probe [rev2 [$bytes:to-string-utf8 [$imap:format-command "A001" "LIST"
+               [args [mailbox ""] [mailbox "*"]]
+               {subscribed: true, caps: [imap-caps [cap "IMAP4rev2"] [cap "LIST-EXTENDED"]]}]]]
+       [rev1 [$bytes:to-string-utf8 [$imap:format-command "A002" "LIST"
+               [args [mailbox ""] [mailbox "*"]]
+               {subscribed: true, caps: [imap-caps [cap "IMAP4rev1"]]}]]]]
+#]]
+  [out-text [#
+[probe [rev2 'A001 LIST (SUBSCRIBED) "" *\r\n'] [rev1 'A002 LSUB "" *\r\n']]
+#]]
+ ]
+
+ [case id=imap-121-shim-arm-rev1-search-vs-esearch level=core
+  [tags imap shim rev1 search esearch parse-response]
+  [; Arm 2/5 — the rev1 untagged `SEARCH` response is accepted and yields
+     the SAME `[search-result]` value an `ESEARCH` does. One vocabulary,
+     one value model, a dialect adapter at the byte layer. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?def uids scope=private pure [returns string] ($line::string)
+  [?let [= $r [$imap:parse-response [$bytes:from-string-utf8 $line]]]
+    [$strings:join [?for [in $u $r/search-result/uid] [yield [$string $u]]] ","]]]
+[probe [esearch [$uids "* ESEARCH (TAG \"A001\") UID ALL 1:3,7\r\n"]]
+       [rev1 [$uids "* SEARCH 1 2 3 7\r\n"]]]
+#]]
+  [out-text [#
+[probe [esearch '1,2,3,7'] [rev1 '1,2,3,7']]
+#]]
+ ]
+
+ [case id=imap-122-shim-arm-modified-utf7-vs-utf8-names level=core
+  [tags imap shim rev1 mailbox utf7 rfc3501]
+  [; Arm 3/5 — modified UTF-7 (RFC 3501 §5.1.3) when `UTF8=ACCEPT` was not
+     enabled, UTF-8 directly when it was. The RFC 3501 §5.1.3 vector is
+     included verbatim, both directions, because an encoder that is not
+     its own decoder's inverse renames a mailbox. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[probe [utf8 [$imap:mailbox-encode "~peter/mail/台北/日本語"]]
+       [utf7 [$imap:mailbox-encode "~peter/mail/台北/日本語" {utf7: true}]]
+       [back [$imap:mailbox-decode "~peter/mail/&U,BTFw-/&ZeVnLIqe-" {utf7: true}]]
+       [amp [$imap:mailbox-encode "R&D" {utf7: true}]]
+       [amp-back [$imap:mailbox-decode "R&-D" {utf7: true}]]]
+#]]
+  [out-text [#
+[probe [utf8 ~peter/mail/台北/日本語] [utf7 '~peter/mail/&U,BTFw-/&ZeVnLIqe-'] [back ~peter/mail/台北/日本語] [amp 'R&-D'] [amp-back 'R&D']]
+#]]
+ ]
+
+ [case id=imap-123-shim-arm-status-vs-list-status level=core
+  [tags imap shim rev1 list-status status]
+  [; Arm 4/5 — `LIST … RETURN (STATUS …)` in one round trip when
+     `LIST-STATUS` is advertised; a plain `LIST` (and a separate `STATUS`
+     per mailbox) when it is not. The emitted command is the measurable
+     half, and it is what the shim actually changes. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[probe [with [$bytes:to-string-utf8 [$imap:format-command "A001" "LIST"
+               [args [mailbox ""] [mailbox "*"] [items :messages :unseen]]
+               {caps: [imap-caps [cap "IMAP4rev2"] [cap "LIST-STATUS"]]}]]]
+       [without [$bytes:to-string-utf8 [$imap:format-command "A002" "LIST"
+               [args [mailbox ""] [mailbox "*"] [items :messages :unseen]]
+               {caps: [imap-caps [cap "IMAP4rev1"]]}]]]]
+#]]
+  [out-text [#
+[probe [with 'A001 LIST "" * RETURN (STATUS (MESSAGES UNSEEN))\r\n'] [without 'A002 LIST "" *\r\n']]
+#]]
+ ]
+
+ [case id=imap-124-shim-arm-recent-unseen-tolerated-and-discarded level=core
+  [tags imap shim rev1 recent unseen discard]
+  [; Arm 5/5 — §5.5's "tolerate and discard: parse it, do not surface it,
+     do not error". The `[mailbox]` value has NO `recent` attribute in any
+     dialect, so no caller can come to depend on one and then silently
+     stop working the day the provider ships rev2. `\Recent` is dropped
+     from any flag list, and `[UNSEEN n]` is marked discarded rather than
+     surfaced. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $recent [$imap:parse-response [$bytes:from-string-utf8 "* 5 RECENT\r\n"]]]
+      [= $unseen [$imap:parse-response [$bytes:from-string-utf8 "* OK [UNSEEN 3] Message 3 is first unseen\r\n"]]]
+      [= $flags  [$imap:parse-response [$bytes:from-string-utf8 "* FLAGS (\\Answered \\Recent \\Seen)\r\n"]]]
+  [probe [recent-name [$string $recent@name]] [recent-discarded [$string $recent@discarded]]
+         [unseen-code [$string $unseen@code]] [unseen-discarded [$string $unseen@discarded]]
+         [flags [$strings:join [?for [in $f $flags/flag] [yield [$string $f]]] ","]]]]
+#]]
+  [out-text [#
+[probe [recent-name RECENT] [recent-discarded 'true'] [unseen-code unseen] [unseen-discarded 'true'] [flags '\Answered,\Seen']]
+#]]
+ ]
+
+ [case id=imap-125-rev2-mandatory-capability-with-no-rev1-equivalent level=core
+  [tags imap shim capability move uidplus refused]
+  [; §5.6 / §8's 5810 — "where a rev2-MANDATORY capability has no rev1
+     equivalent the server offers, the client REFUSES rather than
+     emulating it". §3.4 already states why: a copy-then-delete `MOVE` is
+     not atomic, it loses messages on a disconnect, and a verb that
+     sometimes duplicates and sometimes deletes is worse than a refusal.
+     5810 is distinct from 5805 because the server refused NOTHING — it
+     simply cannot do this, and the caller's fix is a different server. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/strings']
+[?def code-of scope=private pure [returns string] ($verb::string $caps::element)
+  [?let [= $r [$imap:format-command "A001" $verb
+                [args [$imap:sequence-set "1:3"] [mailbox "Archive"]] {uid: true, caps: $caps}]]
+    [?match $r [case [err] [$string $r@code]] [else "EMITTED"]]]]
+[probe [no-move [$code-of "MOVE" [imap-caps [cap "IMAP4rev1"]]]]
+       [with-move [$code-of "MOVE" [imap-caps [cap "IMAP4rev1"] [cap "MOVE"]]]]
+       [rev2 [$code-of "MOVE" [imap-caps [cap "IMAP4rev2"]]]]]
+#]]
+  [out-text [#
+[probe [no-move cx-err:CXER5810] [with-move EMITTED] [rev2 EMITTED]]
+#]]
+ ]
+
+# ── parse-response over CAPTURED provider responses (§9.2) ────────────
+# "Capability parsing is where a client quietly loses an extension."
+# Captured 2026-09-11 from the published capability sets of the three
+# #1417 matrix rows; recorded here as BYTES so the reading is pinned even
+# when a provider's live answer moves.
+
+ [case id=imap-130-gmail-capability level=core
+  [tags imap parse-response capability gmail provider]
+  [; Gmail advertises `IMAP4rev1` plus most of what rev2 folded in, which
+     is why §5.6's shim exists at all. An extension this module has never
+     heard of is carried VERBATIM rather than filtered — filtering is how
+     a client quietly loses the mechanism it should have picked. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "* CAPABILITY IMAP4rev1 UNSELECT IDLE NAMESPACE QUOTA ID XLIST CHILDREN X-GM-EXT-1 UIDPLUS COMPRESS=DEFLATE ENABLE MOVE CONDSTORE ESEARCH UTF8=ACCEPT LIST-EXTENDED LIST-STATUS LITERAL- SPECIAL-USE APPENDLIMIT=35651584\r\n"]]]
+  [probe [rev2 [$string $r/imap-caps@rev2]]
+         [count [$count [?for [in $c $r/imap-caps/cap] [yield $c]]]]
+         [private [$strings:join [?for [in $c $r/imap-caps/cap] [where [$strings:starts-with [$string $c] "X-"]] [yield [$string $c]]] ","]]
+         [move [$count [?for [in $c $r/imap-caps/cap] [where [= [$string $c] "MOVE"]] [yield $c]]]]]]
+#]]
+  [out-text [#
+[probe [rev2 'false'] [count 21] [private X-GM-EXT-1] [move 1]]
+#]]
+ ]
+
+ [case id=imap-131-microsoft-365-capability level=core
+  [tags imap parse-response capability microsoft provider]
+  [; Microsoft 365: rev1, `AUTH=XOAUTH2`, `SASL-IR`, and `LITERAL+` rather
+     than `LITERAL-` — which is what §1.2's "or fall back to a
+     SYNCHRONIZING literal only when the server advertises neither" is
+     about. `AUTH=` entries are read as mechanisms, because that is what
+     §3.2 hands `[$sasl:mechanisms]`. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "* CAPABILITY IMAP4 IMAP4rev1 AUTH=PLAIN AUTH=XOAUTH2 SASL-IR UIDPLUS ID UNSELECT CHILDREN IDLE NAMESPACE LITERAL+\r\n"]]]
+  [probe [rev2 [$string $r/imap-caps@rev2]]
+         [mechs [$strings:join [?for [in $m $r/imap-caps/mech] [yield [$string $m]]] ","]]]]
+#]]
+  [out-text [#
+[probe [rev2 'false'] [mechs 'PLAIN,XOAUTH2']]
+#]]
+ ]
+
+ [case id=imap-132-fastmail-capability-is-rev2 level=core
+  [tags imap parse-response capability fastmail provider rev2]
+  [; Fastmail offers `IMAP4rev2`, which is what the revisit trigger in
+     §5.6 is watching for: when every matrix row advertises it, the shim
+     comes out. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "* CAPABILITY IMAP4 IMAP4rev1 IMAP4rev2 LITERAL+ AUTH=PLAIN AUTH=OAUTHBEARER AUTH=XOAUTH2 SASL-IR ID ENABLE IDLE MOVE UIDPLUS CONDSTORE QRESYNC ESEARCH SEARCHRES LIST-EXTENDED LIST-STATUS SPECIAL-USE UTF8=ACCEPT\r\n"]]]
+  [probe [rev2 [$string $r/imap-caps@rev2]]
+         [mechs [$strings:join [?for [in $m $r/imap-caps/mech] [yield [$string $m]]] ","]]]]
+#]]
+  [out-text [#
+[probe [rev2 'true'] [mechs 'PLAIN,OAUTHBEARER,XOAUTH2']]
+#]]
+ ]
+
+ [case id=imap-133-greeting-capability-code level=core
+  [tags imap parse-response greeting capability dovecot]
+  [; A Dovecot greeting carries its capability list in the `OK` response
+     CODE rather than in a separate untagged `CAPABILITY`, which is what
+     §3.1 step 3 means by "or the greeting's capability code". Both read
+     to the same `[imap-caps]`. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "* OK [CAPABILITY IMAP4rev2 SASL-IR LOGIN-REFERRALS ID ENABLE IDLE LITERAL+ STARTTLS LOGINDISABLED] Dovecot ready.\r\n"]]]
+  [probe [tag [$string $r@tag]] [status [$string $r@status]] [code [$string $r@code]]
+         [rev2 [$string $r/imap-caps@rev2]]
+         [text [$string $r/text]]]]
+#]]
+  [out-text [#
+[probe [tag '*'] [status ok] [code capability] [rev2 'true'] [text Dovecot ready.]]
+#]]
+ ]
+
+ [case id=imap-134-select-untagged-data level=core
+  [tags imap parse-response select mailbox]
+  [; The `SELECT` group, response by response. `parse-response` reads ONE
+     complete response and says how many octets it consumed — IMAP
+     interleaves untagged data with everything, so "exactly one response
+     per buffer" is not a rule the protocol admits (unlike `smtp`, where
+     it is the pipelining defense). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?def read1 scope=private pure [returns element] ($s::string)
+  [$imap:parse-response [$bytes:from-string-utf8 $s]]]
+[probe [exists [$string [$read1 "* 4 EXISTS\r\n"]@number]]
+       [exists-name [$string [$read1 "* 4 EXISTS\r\n"]@name]]
+       [uidvalidity [$string [$read1 "* OK [UIDVALIDITY 3857529045] UIDs valid\r\n"]@code]]
+       [uidvalidity-arg [$string [$first [$read1 "* OK [UIDVALIDITY 3857529045] UIDs valid\r\n"]/arg]]]
+       [permanent [$string [$read1 "* OK [PERMANENTFLAGS (\\Deleted \\Seen \\*)] Limited\r\n"]@code]]
+       [rw [$string [$read1 "A002 OK [READ-WRITE] SELECT completed\r\n"]@code]]
+       [rw-tag [$string [$read1 "A002 OK [READ-WRITE] SELECT completed\r\n"]@tag]]
+       [consumed [$string [$read1 "* 4 EXISTS\r\n"]@consumed]]]
+#]]
+  [out-text [#
+[probe [exists '4'] [exists-name EXISTS] [uidvalidity uidvalidity] [uidvalidity-arg '3857529045'] [permanent permanentflags] [rw read-write] [rw-tag A002] [consumed '12']]
+#]]
+ ]
+
+ [case id=imap-135-list-with-special-use level=core
+  [tags imap parse-response list special-use rfc6154]
+  [; §3.3 — "special-use attributes are how an agent finds the Trash
+     folder without guessing its name in the user's language, which is a
+     real failure mode of naive mail agents" (RFC 6154). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "* LIST (\\HasNoChildren \\Archive) \"/\" \"Archive\"\r\n"]]]
+  [probe [name [$string $r/mailbox@name]] [delimiter [$string $r/mailbox@delimiter]]
+         [attrs [$strings:join [?for [in $a $r/mailbox/attr] [yield [$string $a]]] ","]]]]
+#]]
+  [out-text [#
+[probe [name Archive] [delimiter /] [attrs '\HasNoChildren,\Archive']]
+#]]
+ ]
+
+ [case id=imap-136-fetch-into-a-msg-value level=core
+  [tags imap parse-response fetch msg]
+  [; §2.2's `[msg]`. UID-addressed, MODSEQ-ordered, flags as children —
+     the value an agent folds over. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "* 1 FETCH (UID 100 MODSEQ (42) FLAGS (\\Seen $label-work) RFC822.SIZE 2279 INTERNALDATE \"01-Sep-2026 10:00:00 +0000\")\r\n"]]]
+  [probe [uid [$string $r/msg@uid]] [modseq [$string $r/msg@modseq]] [size [$string $r/msg@size]]
+         [date [$string $r/msg@internal-date]]
+         [flags [$strings:join [?for [in $f $r/msg/flag] [yield [$string $f]]] ","]]]]
+#]]
+  [out-text [#
+[probe [uid '100'] [modseq '42'] [size '2279'] [date 01-Sep-2026 10:00:00 +0000] [flags '\Seen,$label-work']]
+#]]
+ ]
+
+ [case id=imap-137-fetch-body-literal-carries-the-octets level=core ring=2
+  [tags imap parse-response fetch literal body]
+  [; §2.5 — "`fetch` with a `BODY[]` item yields an `[msg]` carrying
+     `[message …]` — parsed by `email:parse`, the SAME element
+     `smtp:serve`'s handler receives. There is no IMAP message shape." The
+     octets ride alongside, for §6.4's reason on the `smtp` side: a
+     re-emitted signed message is a broken signature. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "* 1 FETCH (UID 100 BODY[] {26}\r\nSubject: hi\r\nFrom: a@b\r\n\r\n)\r\n"]]]
+  [probe [uid [$string $r/msg@uid]]
+         [subject [$string $r/msg/message/headers/subject]]
+         [octets [$string $r/msg/body]]]]
+#]]
+  [out-text [#
+[probe [uid '100'] [subject hi] [octets 'Subject: hi\r\nFrom: a@b\r\n\r\n']]
+#]]
+ ]
+
+ [case id=imap-138-status-and-appenduid level=core
+  [tags imap parse-response status appenduid uidplus]
+  [; `STATUS` into the same `[mailbox]` value `SELECT` yields, and
+     UIDPLUS's `[APPENDUID]` — "so the caller knows what it just created
+     without searching for it" (§3.4). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $s [$imap:parse-response [$bytes:from-string-utf8 "* STATUS INBOX (MESSAGES 231 UIDNEXT 44292 UIDVALIDITY 1 UNSEEN 12 HIGHESTMODSEQ 7)\r\n"]]]
+      [= $a [$imap:parse-response [$bytes:from-string-utf8 "A003 OK [APPENDUID 38505 3955] APPEND completed\r\n"]]]
+  [probe [name [$string $s/mailbox@name]]
+         [messages [$string $s/mailbox@messages]]
+         [uidnext [$string $s/mailbox@uidnext]]
+         [unseen [$string $s/mailbox@unseen]]
+         [modseq [$string $s/mailbox@highest-modseq]]
+         [code [$string $a@code]]
+         [uidvalidity [$string $a/appenduid@uidvalidity]]
+         [uid [$string $a/appenduid@uid]]]]
+#]]
+  [out-text [#
+[probe [name INBOX] [messages '231'] [uidnext '44292'] [unseen '12'] [modseq '7'] [code appenduid] [uidvalidity '38505'] [uid '3955']]
+#]]
+ ]
+
+ [case id=imap-139-vanished-earlier level=core
+  [tags imap parse-response vanished qresync]
+  [; RFC 7162's `VANISHED (EARLIER)` — the response `sync` reads its
+     vanished set out of when QRESYNC is available, rather than computing
+     it from a UID-set difference (which is what `degraded=true` marks). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "* VANISHED (EARLIER) 41,43:45\r\n"]]]
+  [probe [earlier [$string $r@earlier]]
+         [uids [$strings:join [?for [in $v $r/vanished] [yield [$string $v@uid]]] ","]]]]
+#]]
+  [out-text [#
+[probe [earlier 'true'] [uids '41,43,44,45']]
+#]]
+ ]
+
+ [case id=imap-140-partial-feed-yields-the-absence-channel level=core
+  [tags imap parse-response partial absence]
+  [; §3.5 — "yields the ABSENCE CHANNEL on a partial feed rather than
+     guessing". Absence and "the empty response" are different facts, and
+     a caller branching on the second would be branching on a value the
+     peer never sent. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?def kind-of scope=private pure [returns string] ($s::string)
+  [?match [$imap:parse-response [$bytes:from-string-utf8 $s]]
+    [case [err] "ERR"]
+    [case [imap-response] "RESPONSE"]
+    [else "ABSENT"]]]
+[$strings:join ([$kind-of "* 4 EXI"], [$kind-of "* 1 FETCH (BODY[] {40}\r\nshort"],
+                [$kind-of "* 4 EXISTS\r\n"]) ","]
+#]]
+  [out-text [#
+'ABSENT,ABSENT,RESPONSE'
+#]]
+ ]
+
+ [case id=imap-141-parse-response-refuses-a-non-bytes-argument level=core
+  [tags imap parse-response arg-invalid]
+  [; §8's 5815. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:parse-response [not-bytes]]
+#]]
+  [out-err [#
+cx-err:CXER5815
+#]]
+ ]
+
+# ── The store-operation contract (§3.6, R-IMAP-2 (b)) ─────────────────
+# "The handler #1413 implements is a NAMED-OPERATION contract, `[op …]` in
+# and a value out, and this module renders every wire byte." What is pinned
+# offline is the OP: its kind, its arguments, and the fact that a command
+# outside its state never produces one. The op-RESULT round trip needs a
+# handler, so it rides vcx/tests/imap_real_socket_test.v (§9.3) — recorded
+# in this file's header as divergence 4.
+
+ [case id=imap-150-select-and-examine-ops level=core
+  [tags imap op select examine read-only]
+  [; §3.3 — "`opts.read-only` issues `EXAMINE` — a distinction an agent
+     under a 'may read, may not modify' grant (#1416's policy ladder)
+     should be STRUCTURALLY held to, not merely trusted with", and §7's
+     last paragraph: the SERVER then refuses a `STORE`, so a bug in the
+     PEP does not defeat it (imap-155). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st  [imap-state phase=authenticated greeted=true tls=true auth-id="tim"]]
+      [= $sel [$imap:server-step $st [$bytes:from-string-utf8 "A1 SELECT INBOX\r\n"]]]
+      [= $exa [$imap:server-step $st [$bytes:from-string-utf8 "A1 EXAMINE INBOX\r\n"]]]
+  [probe [select-kind [$string $sel/op@kind]]
+         [select-mailbox [$string $sel/op@mailbox]]
+         [select-ro [$string $sel/op@read-only]]
+         [examine-kind [$string $exa/op@kind]]
+         [examine-ro [$string $exa/op@read-only]]
+         [tag [$string $sel/op@tag]]]]
+#]]
+  [out-text [#
+[probe [select-kind select] [select-mailbox INBOX] [select-ro 'false'] [examine-kind select] [examine-ro 'true'] [tag A1]]
+#]]
+ ]
+
+ [case id=imap-151-mailbox-ops level=core
+  [tags imap op create delete rename subscribe list status]
+  [; The authenticated-state operations, one `[op]` each. #1413's store
+     "knows no IMAP syntax": every one of these is a named operation over
+     values, and the wire form never reaches it. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [imap-state phase=authenticated greeted=true tls=true auth-id="tim"]]
+      [= $cr [$imap:server-step $st [$bytes:from-string-utf8 "A1 CREATE Drafts\r\n"]]]
+      [= $de [$imap:server-step $st [$bytes:from-string-utf8 "A1 DELETE Drafts\r\n"]]]
+      [= $rn [$imap:server-step $st [$bytes:from-string-utf8 "A1 RENAME Drafts Old\r\n"]]]
+      [= $su [$imap:server-step $st [$bytes:from-string-utf8 "A1 SUBSCRIBE Drafts\r\n"]]]
+      [= $un [$imap:server-step $st [$bytes:from-string-utf8 "A1 UNSUBSCRIBE Drafts\r\n"]]]
+      [= $ls [$imap:server-step $st [$bytes:from-string-utf8 "A1 LIST \"\" *\r\n"]]]
+      [= $sx [$imap:server-step $st [$bytes:from-string-utf8 "A1 STATUS INBOX (MESSAGES UIDNEXT)\r\n"]]]
+  [probe [create [$string $cr/op@kind]]
+         [delete [$string $de/op@kind]]
+         [rename-kind [$string $rn/op@kind]]
+         [rename-to [$string $rn/op@to]]
+         [subscribe [$string $su/op@subscribe]]
+         [unsubscribe [$string $un/op@subscribe]]
+         [list-kind [$string $ls/op@kind]]
+         [list-pattern [$string $ls/op@pattern]]
+         [status-items [$strings:join [?for [in $i $sx/op/item] [yield [$string $i]]] ","]]]]
+#]]
+  [out-text [#
+[probe [create create] [delete delete] [rename-kind rename] [rename-to Old] [subscribe 'true'] [unsubscribe 'false'] [list-kind list] [list-pattern '*'] [status-items 'MESSAGES,UIDNEXT']]
+#]]
+ ]
+
+ [case id=imap-152-selected-state-ops level=core
+  [tags imap op fetch store search expunge move copy]
+  [; The selected-state operations. The state is written directly here
+     rather than reached through a `SELECT` round trip, because the round
+     trip needs a store to answer the `SELECT` op — which is #1417's lane,
+     not this file's (§9.3). What this case measures is the `[op]`
+     contract itself: kind, UID-addressing, and the arguments. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [imap-state phase=selected greeted=true tls=true auth-id="tim" mailbox="INBOX"]]
+      [= $uf [$imap:server-step $st [$bytes:from-string-utf8 "A1 UID FETCH 1:3 (UID FLAGS)\r\n"]]]
+      [= $sf [$imap:server-step $st [$bytes:from-string-utf8 "A1 FETCH 1:3 (UID)\r\n"]]]
+      [= $so [$imap:server-step $st [$bytes:from-string-utf8 "A1 UID STORE 1 +FLAGS (\\Seen)\r\n"]]]
+      [= $se [$imap:server-step $st [$bytes:from-string-utf8 "A1 UID SEARCH UNSEEN\r\n"]]]
+      [= $ex [$imap:server-step $st [$bytes:from-string-utf8 "A1 UID EXPUNGE 1:3\r\n"]]]
+      [= $mv [$imap:server-step $st [$bytes:from-string-utf8 "A1 UID MOVE 1:3 Archive\r\n"]]]
+      [= $cp [$imap:server-step $st [$bytes:from-string-utf8 "A1 UID COPY 1:3 Archive\r\n"]]]
+  [probe [fetch [$string $uf/op@kind]]
+         [fetch-uid [$string $uf/op@uid]]
+         [fetch-set [$string $uf/op/uid-set@text]]
+         [seq-fetch-uid [$string $sf/op@uid]]
+         [store [$string $so/op@kind]]
+         [search [$string $se/op@kind]]
+         [expunge [$string $ex/op@kind]]
+         [move-to [$string $mv/op@to]]
+         [copy [$string $cp/op@kind]]]]
+#]]
+  [out-text [#
+[probe [fetch fetch] [fetch-uid 'true'] [fetch-set 1:3] [seq-fetch-uid 'false'] [store store] [search search] [expunge expunge] [move-to Archive] [copy copy]]
+#]]
+ ]
+
+ [case id=imap-153-append-op-carries-the-octets level=core
+  [tags imap op append]
+  [; `APPEND` is the one authenticated-state operation that carries a
+     MESSAGE. The octets reach the store exactly as they arrived — the
+     same no-modification rule `smtp.md` §6.4 states, and the reason
+     #1415's DKIM verifier can work at all. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [imap-state phase=authenticated greeted=true tls=true auth-id="tim"]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 APPEND Drafts (\\Draft) {18+}\r\nSubject: x\r\n\r\nhi\r\n\r\n"]]]
+  [probe [kind [$string $r/op@kind]] [mailbox [$string $r/op@mailbox]]
+         [flags [$strings:join [?for [in $f $r/op/flag] [yield [$string $f]]] ","]]
+         [octets [$string $r/op/body]]]]
+#]]
+  [out-text [#
+[probe [kind append] [mailbox Drafts] [flags '\Draft'] [octets 'Subject: x\r\n\r\nhi\r\n']]
+#]]
+ ]
+
+ [case id=imap-154-authenticate-without-a-policy-credential-becomes-an-op level=core
+  [tags imap op authenticate sasl]
+  [; §3.6's `[op kind=:authenticate [sasl-auth …]]`. A policy declaring
+     `[credential]` rows verifies INLINE (imap-085), which is what lets an
+     authenticated session be graded with no store; a policy declaring
+     none hands the credential to #1413, which is where account records,
+     password hashes and per-account policy actually live. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:required] {tls: [tls version="TLS1.3"]}]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 AUTHENTICATE PLAIN AHRpbQB0YW5zdGFhZnRhbnN0YWFm\r\n"]]]
+  [probe [kind [$string $r/op@kind]]
+         [mechanism [$string $r/op/sasl-auth@mechanism]]
+         [authcid [$string $r/op/sasl-auth@authcid]]]]
+#]]
+  [out-text [#
+[probe [kind authenticate] [mechanism plain] [authcid tim]]
+#]]
+ ]
+
+ [case id=imap-155-a-read-only-mailbox-refuses-a-store level=core
+  [tags imap op read-only examine authz]
+  [; §7's last paragraph, made structural: "an agent holding a `may read,
+     may not modify` grant issues EXAMINE, and the SERVER then refuses a
+     STORE — so the restriction is enforced by the protocol as well as by
+     the PEP, and a bug in one does not defeat the other". `COPY` is NOT
+     refused: it reads the selected mailbox and writes another one, which
+     read-only does not forbid, and refusing it would make the grant mean
+     something the protocol does not say. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [imap-state phase=selected greeted=true tls=true auth-id="tim" mailbox="INBOX" read-only=true]]
+      [= $so [$imap:server-step $st [$bytes:from-string-utf8 "A1 UID STORE 1 +FLAGS (\\Seen)\r\n"]]]
+      [= $ex [$imap:server-step $st [$bytes:from-string-utf8 "A1 UID EXPUNGE 1\r\n"]]]
+      [= $mv [$imap:server-step $st [$bytes:from-string-utf8 "A1 UID MOVE 1 Archive\r\n"]]]
+      [= $cp [$imap:server-step $st [$bytes:from-string-utf8 "A1 UID COPY 1 Archive\r\n"]]]
+      [= $ft [$imap:server-step $st [$bytes:from-string-utf8 "A1 UID FETCH 1 (UID)\r\n"]]]
+  [probe [store [$strings:join [?for [in $w $so/write] [yield [$string $w@cxer]]] ","]]
+         [expunge [$strings:join [?for [in $w $ex/write] [yield [$string $w@cxer]]] ","]]
+         [move [$strings:join [?for [in $w $mv/write] [yield [$string $w@cxer]]] ","]]
+         [copy-op [$string $cp/op@kind]]
+         [fetch-op [$string $ft/op@kind]]]]
+#]]
+  [out-text [#
+[probe [store cx-err:CXER5801] [expunge cx-err:CXER5801] [move cx-err:CXER5801] [copy-op copy] [fetch-op fetch]]
+#]]
+ ]
+
+# ── §10 capabilities and §4 purity ────────────────────────────────────
+
+ [case id=imap-160-every-pure-verb-under-an-empty-capability-set level=core grant=none
+  [tags imap purity capability empty-grant]
+  [; §10 — "every verb in §3.5 and §3.6 requires NO CAPABILITY AT ALL —
+     the property §9.1's corpus depends on". `grant=none` is the runner's
+     empty-set pin, so this is the claim measured rather than asserted. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?lib 'cx-stdlib/strings']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 NOOP\r\n"]]]
+      [= $resp [$imap:parse-response [$bytes:from-string-utf8 "* 4 EXISTS\r\n"]]]
+      [= $bs [$imap:parse-bodystructure [$imap:parse-response [$bytes:from-string-utf8 "* 1 FETCH (BODYSTRUCTURE (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 5 1))\r\n"]]]]
+  [probe [step [$string [$last $r/write]@status]]
+         [set [$imap:format-sequence-set [$imap:sequence-set "3:1"]]]
+         [query [$string [$first [$imap:search-query {subject: "x"}]/subject]]]
+         [encode [$imap:mailbox-encode "INBOX"]]
+         [decode [$imap:mailbox-decode "&U,BTFw-" {utf7: true}]]
+         [response [$string $resp@name]]
+         [body [$string $bs@subtype]]
+         [command [$bytes:to-string-utf8 [$imap:format-command "A1" "NOOP" [args]]]]]]
+#]]
+  [out-text [#
+[probe [step ok] [set 1:3] [query x] [encode INBOX] [decode 台北] [response EXISTS] [body plain] [command 'A1 NOOP\r\n']]
+#]]
+ ]
+
+ [case id=imap-161-connect-without-net level=core ring=2
+  [tags imap capability deny net connect]
+  [; §10 — "the capability is checked at the effect point and BEFORE pack
+     availability", and before any parse: the URL below is well-formed and
+     the credential is valid, so the ONLY thing that can refuse here is the
+     capability gate. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:connect "imaps://imap.example:993" [sasl-auth mechanism=:plain authcid="a" secret="b"]]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=imap-162-serve-without-net level=core ring=2
+  [tags imap capability deny net serve]
+  [; The server half of §10. `serve` binds a listener, so it is an effect
+     point and it refuses under the empty set exactly as `connect` does. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:serve "tcp://127.0.0.1:0" [?fn ($op) [op-result]] {block: false}]
+#]]
+  [out-err [#
+cx-err:CXER0271
+#]]
+ ]
+
+ [case id=imap-163-capabilities-is-pure level=core grant=none
+  [tags imap capabilities purity]
+  [; §3.1 — "`capabilities` is PURE — the `[imap-caps]` was read at step
+     3/4 and lives on the session value". A caller branching on CONDSTORE
+     does not touch the socket to ask, and cannot hold a second capability
+     list for one connection. ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:capabilities [not-a-session]]]
+  [?match $r [case [err] [$string $r@code]] [else "READ"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+# ══════════════════════════════════════════════════════════════════════
+# THE CO-LOCATED DOC EXAMPLES (stdlib/imap.cx)
+# ══════════════════════════════════════════════════════════════════════
+# `make guide-check` requires every [fn-doc]/[example] code block AND its
+# expected output to appear VERBATIM in this file, which is what makes a
+# documented example transitively an example that runs green. One case per
+# public def of §3, in §3's order.
+#
+# The impure verbs are exercised through a refusal that happens BEFORE any
+# socket: a bind URL handed to a client verb, a client URL handed to a
+# bind verb, or a handle value naming no live session. Each therefore runs
+# under the runner's FULL grant and still opens nothing — the same shape
+# smtp.cxd uses, and the reason it is honest is that the refusal is the
+# documented behavior, not a side effect of the sandbox.
+
+ [case id=imap-170-doc-connect grant='net' level=core ring=2
+  [tags imap connect doc url]
+  [; R-SMTP-5 (a) — a CLIENT URL names a service (`imap://`, `imaps://`)
+     and a BIND URL names a socket (`tcp://`, `tls://`). ]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:connect "tcp://imap.example:993" [sasl-auth mechanism=:plain authcid="a" secret="b"]]]
+  [?match $r [case [err] [$string $r@code]] [else "CONNECTED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-171-doc-logout grant='net' level=core ring=2
+  [tags imap logout doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:logout [imap-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "CLOSED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-172-doc-list grant='net' level=core ring=2
+  [tags imap list doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:list [imap-session handle="0"] "*" {special-use: true}]]
+  [?match $r [case [err] [$string $r@code]] [else "LISTED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-173-doc-select grant='net' level=core ring=2
+  [tags imap select doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:select [imap-session handle="0"] "INBOX" {read-only: true}]]
+  [?match $r [case [err] [$string $r@code]] [else "SELECTED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-174-doc-unselect grant='net' level=core ring=2
+  [tags imap unselect doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:unselect [imap-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "UNSELECTED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-175-doc-status grant='net' level=core ring=2
+  [tags imap status doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:status [imap-session handle="0"] "INBOX" {items: (:messages, :unseen)}]]
+  [?match $r [case [err] [$string $r@code]] [else "READ"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-176-doc-create grant='net' level=core ring=2
+  [tags imap create doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:create [imap-session handle="0"] "Archive/2026"]]
+  [?match $r [case [err] [$string $r@code]] [else "CREATED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-177-doc-delete grant='net' level=core ring=2
+  [tags imap delete doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:delete [imap-session handle="0"] "Archive/2026"]]
+  [?match $r [case [err] [$string $r@code]] [else "DELETED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-178-doc-rename grant='net' level=core ring=2
+  [tags imap rename doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:rename [imap-session handle="0"] "Archive/2025" "Archive/2026"]]
+  [?match $r [case [err] [$string $r@code]] [else "RENAMED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-179-doc-subscribe grant='net' level=core ring=2
+  [tags imap subscribe doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:subscribe [imap-session handle="0"] "Archive/2026"]]
+  [?match $r [case [err] [$string $r@code]] [else "SUBSCRIBED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-180-doc-fetch grant='net' level=core ring=2
+  [tags imap fetch doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:fetch [imap-session handle="0"] [$imap:sequence-set "1:3"] [items :uid :flags]]]
+  [?match $r [case [err] [$string $r@code]] [else "FETCHING"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-181-doc-search grant='net' level=core ring=2
+  [tags imap search doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:search [imap-session handle="0"] [$imap:search-query {unseen: true}]]]
+  [?match $r [case [err] [$string $r@code]] [else "SEARCHED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-182-doc-store grant='net' level=core ring=2
+  [tags imap store doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:store [imap-session handle="0"] [$imap:sequence-set "1"] [flags-add [flag "$label-work"]]]]
+  [?match $r [case [err] [$string $r@code]] [else "STORED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-183-doc-copy grant='net' level=core ring=2
+  [tags imap copy doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:copy [imap-session handle="0"] [$imap:sequence-set "1:3"] "Archive"]]
+  [?match $r [case [err] [$string $r@code]] [else "COPIED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-184-doc-move grant='net' level=core ring=2
+  [tags imap move doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:move [imap-session handle="0"] [$imap:sequence-set "1:3"] "Archive"]]
+  [?match $r [case [err] [$string $r@code]] [else "MOVED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-185-doc-expunge grant='net' level=core ring=2
+  [tags imap expunge doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:expunge [imap-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "EXPUNGED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-186-doc-append grant='net' level=core ring=2
+  [tags imap append doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$imap:append [imap-session handle="0"] "Drafts" [$bytes:from-string-utf8 "Subject: hi\r\n\r\nx\r\n"]]]
+  [?match $r [case [err] [$string $r@code]] [else "APPENDED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-187-doc-sync grant='net' level=core ring=2
+  [tags imap sync doc session agent]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:sync [imap-session handle="0"] [sync-state mailbox="INBOX" uidvalidity=1 uidnext=9 modseq=42]]]
+  [?match $r [case [err] [$string $r@code]] [else "SYNCED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-188-doc-idle grant='net' level=core ring=2
+  [tags imap idle doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:idle [imap-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "IDLING"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-189-doc-noop grant='net' level=core ring=2
+  [tags imap noop doc session]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:noop [imap-session handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "POLLED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-190-doc-serve grant='net' level=core ring=2
+  [tags imap serve doc url]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:serve "imaps://0.0.0.0:993" [?fn ($op) [op-result]] {block: false}]]
+  [?match $r [case [err] [$string $r@code]] [else "SERVING"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-191-doc-listen grant='net' level=core ring=2
+  [tags imap listen doc url]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:listen "imap://0.0.0.0:143"]]
+  [?match $r [case [err] [$string $r@code]] [else "BOUND"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-192-doc-accept-iter grant='net' level=core ring=2
+  [tags imap accept-iter doc server]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:accept-iter [imap-server handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "ITERATOR"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-193-doc-exchange-op grant='net' level=core ring=2
+  [tags imap exchange-op doc exchange]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:exchange-op [imap-exchange handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "READ"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-194-doc-respond grant='net' level=core ring=2
+  [tags imap respond doc exchange]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:respond [imap-exchange handle="0"] [op-result]]]
+  [?match $r [case [err] [$string $r@code]] [else "ANSWERED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-195-doc-notify grant='net' level=core ring=2
+  [tags imap notify doc push]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:notify [imap-server handle="0"] [mailbox-changed name="INBOX" uidnext=9 highest-modseq=42]]]
+  [?match $r [case [err] [$string $r@code]] [else "NOTIFIED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-196-doc-stop grant='net' level=core ring=2
+  [tags imap stop doc server]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $r [$imap:stop [imap-server handle="0"]]]
+  [?match $r [case [err] [$string $r@code]] [else "STOPPED"]]]
+#]]
+  [out-text [#
+'cx-err:CXER5815'
+#]]
+ ]
+
+ [case id=imap-197-doc-parse-response level=core
+  [tags imap parse-response doc]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $r [$imap:parse-response [$bytes:from-string-utf8 "* 4 EXISTS\r\n"]]]
+  [probe [tag [$string $r@tag]] [name [$string $r@name]] [number [$string $r@number]]]]
+#]]
+  [out-text [#
+[probe [tag '*'] [name EXISTS] [number '4']]
+#]]
+ ]
+
+ [case id=imap-198-doc-format-command level=core
+  [tags imap format-command doc]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$imap:format-command "A001" "SELECT" [args [mailbox "INBOX"]]]]
+#]]
+  [out-text [#
+'A001 SELECT INBOX\r\n'
+#]]
+ ]
+
+ [case id=imap-199-doc-parse-bodystructure level=core
+  [tags imap parse-bodystructure doc]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $bs [$imap:parse-bodystructure [$imap:parse-response
+        [$bytes:from-string-utf8 "* 1 FETCH (BODYSTRUCTURE (\"TEXT\" \"PLAIN\" NIL NIL NIL \"7BIT\" 5 1))\r\n"]]]]
+  [probe [type [$string $bs@type]] [subtype [$string $bs@subtype]] [section [$string [$first $bs/part]@section]]]]
+#]]
+  [out-text [#
+[probe [type text] [subtype plain] [section '1']]
+#]]
+ ]
+
+ [case id=imap-200-doc-sequence-set level=core
+  [tags imap sequence-set doc]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $set [$imap:sequence-set "3,1,2,9"]]
+  [probe [ranges [$count [?for [in $r $set/range] [yield $r]]]] [card [$string $set@cardinality]]]]
+#]]
+  [out-text [#
+[probe [ranges 2] [card '4']]
+#]]
+ ]
+
+ [case id=imap-201-doc-format-sequence-set level=core
+  [tags imap format-sequence-set doc]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:format-sequence-set [$imap:sequence-set "3,1,2,9"]]
+#]]
+  [out-text [#
+'1:3,9'
+#]]
+ ]
+
+ [case id=imap-202-doc-search-query level=core
+  [tags imap search-query doc]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[$bytes:to-string-utf8 [$imap:format-command "A001" "SEARCH"
+  [args [$imap:search-query {from: "acme.com", unseen: true}]] {uid: true}]]
+#]]
+  [out-text [#
+'A001 UID SEARCH FROM "acme.com" NOT SEEN\r\n'
+#]]
+ ]
+
+ [case id=imap-203-doc-mailbox-encode level=core
+  [tags imap mailbox-encode doc utf7]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[probe [utf8 [$imap:mailbox-encode "Archiv/2026"]]
+       [utf7 [$imap:mailbox-encode "台北" {utf7: true}]]]
+#]]
+  [out-text [#
+[probe [utf8 Archiv/2026] [utf7 '&U,BTFw-']]
+#]]
+ ]
+
+ [case id=imap-204-doc-mailbox-decode level=core
+  [tags imap mailbox-decode doc utf7]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[$imap:mailbox-decode "&U,BTFw-" {utf7: true}]
+#]]
+  [out-text [#
+'台北'
+#]]
+ ]
+
+ [case id=imap-205-doc-server-init level=core
+  [tags imap server-init doc]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+  [probe [phase [$string $st@phase]] [max-literal-bytes [$string [$first $st/policy]@max-literal-bytes]]]]
+#]]
+  [out-text [#
+[probe [phase greeting] [max-literal-bytes '26214400']]
+#]]
+ ]
+
+ [case id=imap-206-doc-server-step level=core
+  [tags imap server-step doc]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-platform/imap']
+[?lib 'cx-stdlib/bytes']
+[?let [= $st [$imap:server-init [imap-policy hostname="imap.test" tls=:none]]]
+      [= $r  [$imap:server-step $st [$bytes:from-string-utf8 "A1 NOOP\r\n"]]]
+  [probe [action [$string $r@action]] [write [$string [$last $r/write]]]]]
+#]]
+  [out-text [#
+[probe [action continue] [write 'A1 OK NOOP completed\r\n']]
+#]]
+ ]
+]

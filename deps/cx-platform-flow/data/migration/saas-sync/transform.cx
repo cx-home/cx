@@ -1,0 +1,48 @@
+[; saas-sync/transform.cx — THE TRANSFORM: the deltas one sync appended, to warehouse rows, pure.
+
+   VALIDATED IN AND OUT with cx:validate, against the two schemas the pipeline's declaration names
+   (__name__.pipeline.cxd, `in=` and `out=`):
+     in    schemas/delta.cxs — each delta the extractor recorded: op create or change, its version
+           address, the record as served (every value text), closed. A delta that breaks it is ONE
+           reject, whole.
+     out   schemas/billing.cxs — the warehouse contract, one record type per resource; the typed
+           record is checked wrapped in [billing …]. A record that breaks it is a reject with every
+           violation as its reasons.
+
+   Each delta carries the record the API served (every value text). `to-rows` types it — `amount`
+   a number, the rest strings — and keeps the delta's op and version address. The answer is
+   [rows valid=N rejected=M json=<valid rows> rejects=<rejects with every reason>]: the loader
+   lands `json=`, the DLQ parks `rejects=`. ]
+
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+
+[?def number-or-text ($s)
+  [todo about=number-or-text why="what `number-or-text` answers in the reference app" like=saas-sync]]
+
+[; one served record, typed: every field as text, `amount` as a number ]
+[?def typed ($record)
+  [todo about=typed why="one served record, typed: every field as text, `amount` as a number" like=saas-sync]]
+
+[; the record type a resource's records are: customers -> customer, invoices -> invoice ]
+[?def kind-of ($resource)
+  [todo about=kind-of why="the record type a resource's records are: customers -> customer, invoices -> invoice" like=saas-sync]]
+
+[; a record map as the element the schemas declare: [KIND field=value …], fields in key order, each
+   value written as its own literal and read back ]
+[?def as-element ($kind $record)
+  [todo about=as-element why="a record map as the element the schemas declare: KIND field=value …, fields in key order, each value written as its own literal and read back" like=saas-sync]]
+
+[; a served delta as the delta schema's element (a value that is not a map is kept as text, so the
+   schema names what is wrong with it) ]
+[?def delta-element ($kind $d)
+  [todo about=delta-element why="a served delta as the delta schema's element (a value that is not a map is kept as text, so the schema names what is wrong with it)" like=saas-sync]]
+
+[?def reasons-of ($violations)
+  [todo about=reasons-of why="what `reasons-of` answers in the reference app" like=saas-sync]]
+
+[; THE TRANSFORM. `$deltas` the JSON the extractor recorded: [{op, address, record}]; `$input` the
+   delta schema's text, `$schema` the contract's. ]
+[?def to-rows scope=public pure [returns element] ($resource='' $deltas='' $input='' $schema='')
+  [todo about=to-rows why="THE TRANSFORM." like=saas-sync]]

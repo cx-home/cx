@@ -1,0 +1,72 @@
+[deps
+  [doc [#
+The repositories cx-platform-xsp builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `v-fork` is carried by a V repository's row and names the V-fork commit
+it was built against, so two repositories compiled into one binary can be shown
+to have agreed. `url` is only needed when the remote is not this repository's
+own origin with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE, opened by .github/workflows/bump-pins.yml when a lower repository
+releases. A red bump stays open here; the producer keeps moving. Nothing waits
+on `cx`.
+
+A repository that pins nothing carries this document with no rows. That is a
+state, not a missing file.
+
+THIS REPOSITORY'S PINS (RULED: D65d; the three-row shape of cx-platform-mail
+and cx-platform-fabric). vcx/xsp/ (`module xsp`) imports `code` and `cx`, and
+V's own encoding.base58 / crypto.ed25519 / crypto.sha256 (v-fork):
+
+  cx-core-code  for `code` -- the core's V module (the node accessors,
+                the arg_* readers, the crypto and did helpers, mk_err,
+                ring2_builtin_register and register_bundled_embed, all `pub`
+                there). Until 2026-10-14 this row was cx-private's (below).
+  cx-core-data  for `cx` -- the data format's V module (Ring 0).
+
+`stdlib/xsp-auth.cx` imports no module at the CX layer
+(every `[?lib …]` in it sits inside an [fn-doc [example …]] string), so no
+row names a cx-stdlib/cx-platform namespace. D65d's letter names cx-platform-net
+among xsp's pins for the push-down surface over its connections; nothing here
+imports net yet, so it is not pinned -- a pin nothing reads is a seam with no
+consumer. It gains its row with the first import.
+
+Re-labelled 2026-10-06 (cx-private#1768, #1802 ruled (a)): cx-core-code has
+its own repository now and `code` ships from it, so this row no longer names
+it. The row stays, labelled `cx-private` (spec §2's "the repository's own
+name"), for the one thing only the front door declares: the COMPOSITION
+`code` compiles in (`code` $embed_file()s every platform repository's bundled
+source by front-door-relative paths, this repository's own among them, so
+pinning cx-core-code directly would need every platform repository pinned
+here -- the cycle cx-private#1801). cx-private's repos-allocation-gate names
+this repository on its composition allow-list.
+
+Re-pinned 2026-10-14 (cx-platform-xsp#2, the shape cx-platform-fabric took at
+cx-private#1768; RULED: RS-7): the cx-private row pinned the pre-split front
+door (e06bf168b), whose `code` was cx-private's own vcx/code and has no
+register_bundled_embed, so vcx/xsp/ stopped compiling. cx-core-code has its
+repository now and its `code` embeds only its own stdlib, so the #1801 cycle
+above is gone: the row is cx-core-code at the commit cx's release/0.18 pins
+(80e70f1e5), and cx-core-data moves to cx's pin with it (1782871de). The
+build's nested sync of cx-private's own pins goes with that row. Each v-fork
+is the one cx's own row records.
+#]]
+
+  [dep repo=cx-core-code
+       sha=80e70f1e5d8b9fe181062a6e4585eead13b4258a
+       module=cx-core-code
+       v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+  [dep repo=cx-core-data
+       sha=1782871de0b063e8902897f1aa5abe54930ca02e
+       module=cx-core-data
+       v-fork=27cbbcdb10d2f8b208e530d17ec78488dfb7999f]
+]

@@ -1,0 +1,7 @@
+[; run.cx — the program as the game runs it: `cx run.cx N` prints fasta's output for N, a line at a
+   time (the ledger times this; the graded case calls main directly) ]
+[?lib './fasta.cx' as=s]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?do [$s:write "/dev/stdout" [$str:to-int [$nth [$env:argv] 2]]]
+     [$env:exit 0]]

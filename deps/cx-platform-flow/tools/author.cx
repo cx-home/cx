@@ -1,0 +1,275 @@
+# tools/author.cx — the AUTHORING AGENT's tool set (flow.md §4.29;
+# cx-platform-flow#1, WF-13). Every public def here is a COMMAND whose only
+# effects are reading the archetype home and one environment variable, so the
+# stream-18 projection (`cx tools export tools/author.cx`, and
+# tools/author-serve.cx's live `tools/list`) marks each one read-only, and an
+# agent drafts, checks and draws a flow without being able to change
+# anything: a document leaves this tool set as a VALUE the agent hands back.
+#
+# THE HOME. CX_FLOW_AUTHOR_HOME (default `archetypes`) is a directory holding
+# `catalog.cxd` — `[archetypes env='<ENV.cx>' [archetype name= flow= paths=
+# [summary …]]…]` — the archetype documents and paths tables it names, and the
+# ENV program the documents resolve through. The env is the tenant's composed
+# grammar as `cx flow … --env` reads it (§4.1): its own command defs and the
+# public command defs of each `[?lib '<path>' as=<ns>]`, named `<ns>/<def>`.
+#
+# ONE RESOLVER, DERIVED HERE THE CLI'S WAY. The rows `validate` and
+# `simulate` read are derived from the env's source in CX — `cx:ast` gives
+# each def's verbatim text and clauses, and a row's `resolved=` is the
+# sha2-256 of that text, the address `cx flow validate` answers (the CLI's
+# flow_cli_tier1). real/author.cx holds the two derivations equal on every
+# archetype. A path-form import is read relative to the home (`cx flow`
+# reads it relative to the working directory, and the archetypes run from
+# their home); a `pkg:` import — a deployment's feature package — is
+# refused naming itself, never skipped (§4.29's stated limit).
+[?lib 'cx-platform/flow' as=flow]
+[?lib 'cx-platform/tools' as=tools]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/cx' as=cx]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/diagram' as=dg]
+
+# ── the home ──────────────────────────────────────────────────────────────
+[?def a--home scope=private impure [returns string] ()
+  [$env:var-or-default 'CX_FLOW_AUTHOR_HOME' 'archetypes']]
+
+[?def a--path scope=private impure [returns string] ($rel::string)
+  [?if [$strings:starts-with $rel '/'] [then $rel] [else [$concat [$a--home] '/' $rel]]]]
+
+[?def a--read-doc scope=private impure [returns any] ($rel::string)
+  [?match [$io:read-file [$a--path $rel]]
+    [case [err$e] $e]
+    [case $t [$cx:parse $t]]]]
+
+[?def a--catalog scope=private impure [returns any] ()
+  [?let [= $c [$a--read-doc 'catalog.cxd']]
+    [?match $c
+      [case [err] $c]
+      [else [$first [$cx:select $c "//archetypes"]]]]]]
+
+# ── the resolver, from the env's source ───────────────────────────────────
+[?def a--addr scope=private pure [returns string] ($src::string)
+  [$concat 'sha2-256:' [$hash:sha256-hex [$bytes:from-string-utf8 $src]]]]
+
+# one def's row: a command (an [effects] clause present — the §12.2.7
+# discriminator) answers an act row; a Ring-1 pure def without one a
+# `pure=true` row (§4.4a); anything else none.
+[?def a--row scope=private pure [returns any] ($ns::string $d $docs)
+  [?let [= $nm [?if [= $ns ''] [then $d/name] [else [$concat $ns '/' $d/name]]]]
+        [= $cmd [$exists $d/effects]]
+    [?if [not $cmd]
+      [then [?if [= $d/purity 'pure']
+              [then ([act [?attr 'name' $nm] [?attr 'resolved' [$a--addr $d/source]] [?attr 'pure' true]],)]
+              [else ()]]]
+      [else ([act [?attr 'name' $nm] [?attr 'resolved' [$a--addr $d/source]]
+                [?attr [?if [$exists $d/compensates] [then 'compensates'] [else ()]]
+                       [?if [= $ns ''] [then [$string $d/compensates]] [else [$concat $ns '/' [$string $d/compensates]]]]]
+                [?attr [?if [and [$exists $d/idempotent] [= $d/idempotent true]] [then 'idempotent'] [else ()]] true]
+                [?attr [?if [and [$exists $d/requires] [$f--nonempty $d/requires]] [then 'requires'] [else ()]]
+                       [$strings:join [?for [in $r [?if [$exists $d/requires] [then $d/requires] [else ()]]] [yield [$string $r]]] ' ']]
+                [?splice [$a--fields $d]]
+                [?splice [$a--summary $d/name $docs]]],)]]]]
+
+[?def f--nonempty scope=private pure [returns bool] ($s)
+  [> [$count [?for [in $x $s] [yield $x]]] 0]]
+
+# the act's fields — what a step's [do …] may carry, one child per field
+# (§2.1): a field with no default is required.
+[?def a--fields scope=private pure [returns any] ($d)
+  [?to-sequence [?for [in $p [?if [$exists $d/params] [then $d/params] [else ()]]]
+    [yield [field [?attr 'name' $p/name]
+                  [?attr [?if [$exists $p/type] [then 'type'] [else ()]] [?if [$exists $p/type] [then $p/type] [else '']]]
+                  [?attr [?if [$exists $p/default] [then 'optional'] [else ()]] true]]]]]]
+
+[?def a--summary scope=private pure [returns any] ($name $docs)
+  [?to-sequence [?for [in $t $docs]
+    [where [= [$string [$cx:parse $t]@name] [$string $name]]]
+    [yield [summary [$string [$first [$cx:select [$cx:parse $t] "summary"]]]]]]]]
+
+# one module's rows: every PUBLIC def (an import answers its public surface),
+# or every def of the env program itself.
+[?def a--module-rows scope=private pure [returns any] ($ns::string $src::string $public-only::bool)
+  [?let [= $ast [$json:parse [$cx:ast $src]]]
+        [= $docs [?if [$exists $ast/docs] [then $ast/docs] [else ()]]]
+    [?to-sequence [?for [in $d [?if [$exists $ast/defs] [then $ast/defs] [else ()]]]
+      [where [or [not $public-only] [= [?if [$exists $d/scope] [then $d/scope] [else 'public']] 'public']]]
+      [in $r [$a--row $ns $d $docs]] [yield $r]]]]]
+
+[?def a--env-rows scope=private impure [returns any] ()
+  [?let [= $cat [$a--catalog]]
+    [?match $cat [case [err] $cat]
+      [else [?let [= $envsrc [$io:read-file [$a--path [$string $cat@env]]]]
+        [?match $envsrc [case [err] $envsrc]
+          [else [?let [= $ast [$json:parse [$cx:ast $envsrc]]]
+                      [= $libs [?if [$exists $ast/libs] [then $ast/libs] [else ()]]]
+                      [= $pkg [?to-sequence [?for [in $l $libs] [where [$strings:starts-with [$string $l/resolver] 'pkg:']] [yield $l/resolver]]]]
+            [?if [$f--nonempty $pkg]
+              [then [$a--err 'cx-err:CXER4965' [$concat 'the authoring env imports a feature package (' [$strings:join $pkg ', '] "): the authoring tools derive acts from path-form imports and the env's own defs only (flow.md §4.29); validate a deployment's composed grammar with `cx flow validate --env` or the deployment host"]]]
+              [else [?to-sequence (
+                [?splice [?for [in $l $libs] [where [= [$string $l/resolver_kind] 'file']]
+                  [in $r [$a--module-rows [$string $l/as] [$io:read-file [$a--path [$string $l/resolver]]] true]] [yield $r]]],
+                [?splice [$a--module-rows '' $envsrc false]])]]]]]]]]]]]
+
+# the [resolver …] element `validate` and `simulate` take: the rows' shape
+# only — the act descriptions (fields, summary) are dropped, and no row
+# carries a callable, which is all a static check reads (§4.1).
+[?def a--resolver scope=private impure [returns any] ()
+  [?let [= $rows [$a--env-rows]]
+    [?match $rows [case [err] $rows]
+      [else [?element 'resolver' [?splice [?for [in $r $rows] [yield [?element 'act' [?splice [$attrs $r]]]]]]]]]]]
+
+# a refusal value. Built here rather than as `[err … message=[$concat …]]`
+# inside a public command: the stream-18 projection silently drops a command
+# whose body carries a call as an attribute value (cx-platform-agent#3).
+[?def a--err scope=private pure [returns any] ($code::string $message::string)
+  [err code=$code message=$message]]
+
+# ── reading what the agent hands in ───────────────────────────────────────
+[?def a--flow-of scope=private pure [returns any] ($text::string)
+  [?match [$cx:parse $text]
+    [case [err] [$cx:parse $text]]
+    [case $d [?let [= $fs [$cx:select $d "//flow"]]
+      [?if [$f--nonempty $fs] [then [$first $fs]]
+        [else [$a--err 'cx-err:CXER4952' 'the text holds no [flow …] document (flow.md §2.1)']]]]]]]
+
+# ── the public tool set ───────────────────────────────────────────────────
+[?def archetypes scope=public impure [effects [read] [env]] [returns any] ()
+  [?let [= $cat [$a--catalog]]
+    [?match $cat [case [err] $cat]
+      [else [?element 'archetypes'
+        [?splice [?for [in $a [$cx:select $cat "archetype"]]
+          [yield [?let [= $doc [$a--read-doc [$string $a@flow]]]
+                       [= $fl [$a--flow-of [$io:read-file [$a--path [$string $a@flow]]]]]
+            [archetype [?attr 'name' [$string $a@name]] [?attr 'flow' [$cx:hash $fl]]
+              [?attr 'steps' [$count [$cx:select $fl "//step"]]]
+              [?splice [$cx:select $a "summary"]]
+              [?splice [$cx:select $fl "args"]]
+              [acts [?splice [?for [in $d [$cx:select $fl "//do"]] [yield [act [?attr 'name' [$string [$first [?to-sequence $d/node()]]]]]]]]]]]]]]]]]]]
+
+[?def archetype scope=public impure [effects [read] [env]] [returns any] ($name::string)
+  [?let [= $cat [$a--catalog]]
+    [?match $cat [case [err] $cat]
+      [else [?let [= $hit [?to-sequence [?for [in $a [$cx:select $cat "archetype"]] [where [= [$string $a@name] $name]] [yield $a]]]]
+        [?if [not [$f--nonempty $hit]]
+          [then [$a--err 'cx-err:CXER4952' [$concat 'no archetype `' $name '` — the catalog holds: '
+                                      [$strings:join [?for [in $a [$cx:select $cat "archetype"]] [yield [$string $a@name]]] ', ']]]]
+          [else [?let [= $a [$first $hit]]
+            [archetype [?attr 'name' $name]
+              [?splice [$cx:select $a "summary"]]
+              [$a--flow-of [$io:read-file [$a--path [$string $a@flow]]]]
+              [?splice [$cx:select [$a--read-doc [$string $a@paths]] "//paths"]]]]]]]]]]]
+
+# the vocabulary an author writes in, read from the module's own spec at call
+# time (§2.3's closed vocabulary, §4.4's guards and §4.6's performer axis) — never a second,
+# hand-kept copy. CX_FLOW_AUTHOR_SPEC names the file (default: this
+# repository's flow.md, relative to the working directory).
+[?def a--section scope=private pure [returns string] ($text::string $from::string $upto::string)
+  [?let [= $lines [$strings:split $text "\n"]]
+        [= $n [$count $lines]]
+        [= $starts [?to-sequence [?for [in $i [$range 1 $n]] [where [$strings:starts-with [$nth $lines $i] $from]] [yield $i]]]]
+    [?if [not [$f--nonempty $starts]] [then '']
+      [else [?let [= $s [$first $starts]]
+                  [= $ends [?to-sequence [?for [in $i [$range [+ $s 1] $n]] [where [$strings:starts-with [$nth $lines $i] $upto]] [yield $i]]]]
+                  [= $e [?if [$f--nonempty $ends] [then [- [$first $ends] 1]] [else $n]]]
+        [$strings:join [?for [in $i [$range $s $e]] [yield [$nth $lines $i]]] "\n"]]]]]]
+
+[?def vocabulary scope=public impure [effects [read] [env]] [returns any] ()
+  [?let [= $t [$io:read-file [$env:var-or-default 'CX_FLOW_AUTHOR_SPEC' 'spec/03-approved/platform/flow.md']]]
+    [?match $t [case [err] $t]
+      [else [$concat [$a--section $t '### §2.3.' '**The growth rule'] "\n\n" [$a--section $t '### §4.4.' '**The record binding rule']
+                     "\n\n" [$a--section $t '### §4.6.' '### §4.7.']]]]]]
+
+[?def acts scope=public impure [effects [read] [env]] [returns any] ()
+  [?let [= $rows [$a--env-rows]]
+    [?match $rows [case [err] $rows]
+      [else [?element 'acts' [?splice [?for [in $r $rows] [where [not [$exists $r@pure]]]
+        [yield [?element 'act' [?splice [?for [in $at [$attrs $r]] [where [not [= [$string $at@name] 'resolved']]] [yield $at]]]
+                 [?splice [?to-sequence $r/node()]]]]]]]]]]]
+
+[?def validate scope=public impure [effects [read] [env]] [returns any] ($document::string)
+  [?let [= $fl [$a--flow-of $document]] [= $e [$a--resolver]]
+    [?match $fl [case [err] $fl]
+      [else [?match $e [case [err] $e] [else [$flow:validate $fl $e]]]]]]]
+
+[?def simulate scope=public impure [effects [read] [env]] [returns any] ($document::string $paths::string)
+  [?let [= $fl [$a--flow-of $document]] [= $e [$a--resolver]] [= $ps [$cx:parse $paths]]
+    [?match $fl [case [err] $fl]
+      [else [?match $e [case [err] $e]
+        [else [?match $ps [case [err] $ps]
+          [else [?element 'simulated'
+            [?splice [?for [in $p [$cx:select $ps "//path"]]
+              [yield [?let [= $s [$flow:simulate $fl [$first [$cx:select $p "args"]] [$first [$cx:select $p "results"]] {env: $e}]]
+                [?match $s
+                  [case [err] [path [?attr 'name' [$string $p@name]] $s]]
+                  [else [?let [= $run [$first [$cx:select $s "flow-run"]]]
+                    [path [?attr 'name' [$string $p@name]] [?attr 'status' $run@status]
+                      [?splice [?for [in $st [$cx:select $run "step"]]
+                        [yield [step [?attr 'name' [$string $st@name]] [?attr 'status' $st@status]]]]]]]]]]]]]]]]]]]]]]
+
+[?def diagram scope=public impure [effects [read] [env]] [returns any] ($document::string $level::string='compact')
+  [?let [= $fl [$a--flow-of $document]]
+    [?match $fl [case [err] $fl] [else [$dg:flow-diagram $fl $level]]]]]
+
+# ── the normal form (§4.29.3) ─────────────────────────────────────────────
+# Attribute order is part of a document's bytes (canonical.md), and it means
+# nothing to the runner; the normal form fixes one order per word so two
+# authors — or an author and an agent — who wrote the same flow write the
+# same bytes. Known attributes first, in the order below; any other keeps
+# its relative order after them. Children: [args] first under [flow]; under a
+# step, [bounds], then the act ([do]/[compute]), then [args], then
+# [escalate]; anything else keeps its place after them.
+[?const a--attr-order ('name', 'version', 'stall-after', 'calendar', 'needs', 'flow', 'by', 'to', 'quorum',
+                       'when', 'deadline', 'pivot', 'attempts', 'every', 'tolerate', 'over', 'as')]
+[?const a--kid-order ('args', 'bounds', 'do', 'compute', 'escalate')]
+
+[?def a--rank scope=private pure [returns int] ($order $k::string)
+  [?let [= $hit [?to-sequence [?for [in $i [$range 1 [$count $order]]] [where [= [$nth $order $i] $k]] [yield $i]]]]
+    [?if [$f--nonempty $hit] [then [$first $hit]] [else 1000]]]]
+
+[?def a--is-el scope=private pure [returns bool] ($x)
+  [?match [$name $x] [case [err] false] [else true]]]
+
+# a stable sort by rank (a rank is -1, 0..20 or 1000): each rank's members in
+# their original order, ranks ascending.
+[?def a--sorted scope=private pure [returns any] ($xs $key)
+  [?let [= $keyed [?to-sequence [?for [in $x $xs] [yield ([$key $x], $x)]]]]
+        [= $ranks (-1, [?splice [$range 0 20]], 1000)]
+    [?to-sequence [?for [in $r $ranks] [in $p $keyed] [where [= [$first $p] $r]] [yield [$nth $p 2]]]]]]
+
+# only the structural words are rewritten — a flow, step, until, branch or
+# map; every other element (the act, its fields, [args], [escalate], …) is
+# carried verbatim, annotations and all.
+[?def a--structural scope=private pure [returns bool] ($n::string)
+  [or [= $n 'flow'] [= $n 'step'] [= $n 'until'] [= $n 'branch'] [= $n 'map']]]
+
+[?def a--norm scope=private pure [returns any] ($n)
+  [?if [not [and [$a--is-el $n] [$a--structural [$name $n]]]] [then $n]
+    [else [?element [$name $n]
+      [?splice [$a--sorted [$attrs $n] [?fn ($a) [$a--rank $a--attr-order [$string $a@name]]]]]
+      [?splice [?for [in $c [$a--sorted [?to-sequence $n/node()] [?fn ($c) [?if [$a--is-el $c] [then [$a--rank $a--kid-order [$name $c]]] [else -1]]]]]
+        [yield [$a--norm $c]]]]]]]]
+
+[?def normalize scope=public pure [effects] [returns any] ($document::string)
+  [?let [= $fl [$a--flow-of $document]]
+    [?match $fl [case [err] $fl] [else [$a--norm $fl]]]]]
+
+[fn-doc name=archetypes scope=public purity=impure
+  [summary """List the flow archetypes in the catalog — each one's name, summary, declared [args], the acts its steps name and its Tier-1 address. Start a draft from the closest archetype."""]]
+[fn-doc name=archetype scope=public purity=impure
+  [summary """One archetype by name: its summary, its [flow …] document and its [paths …] table (named [args] + [results] per path) for simulate."""]]
+[fn-doc name=vocabulary scope=public purity=impure
+  [summary """The flow vocabulary, from the module's own spec: the closed set of words a [flow …] document may use (flow.md §2.3), how a when= guard is written (§4.4) and the performer axis — by=:principal / :agent / :peer, to=, quorum=, [bounds], [escalate] (§4.6). Read it before drafting."""]]
+[fn-doc name=acts scope=public purity=impure
+  [summary """The acts this tenant's composed grammar offers — the only heads a step's [do 'ns/verb' …] may name. Each act lists its fields (one [do] child per field, an optional one may be left empty for the performer to supply), its [compensates] pairing (every step before the pivot needs one) and whether it is idempotent (attempts= needs it)."""]]
+[fn-doc name=validate scope=public purity=impure
+  [summary """Validate a flow document (CX text) against the tenant's acts: answers [valid flow=<address> steps=N words=… [act name= resolved=]…] or an [err code= message=] naming what to fix."""]]
+[fn-doc name=simulate scope=public purity=impure
+  [summary """Dry-run a flow document over a [paths [path name= [args …] [results [step name= status= [result …]]…]]…] table: answers each path's final run status and every step's status. A path is the red/green test of a draft; it touches no journal."""]]
+[fn-doc name=diagram scope=public purity=impure
+  [summary """Draw a flow document as a Mermaid flowchart (level min, compact or full)."""]]
+[fn-doc name=normalize scope=public purity=pure
+  [summary """Rewrite a flow document in the normal form — one attribute order and one child order per word (flow.md §4.29) — so the same flow is always the same bytes. Hand back the normalized text."""]]

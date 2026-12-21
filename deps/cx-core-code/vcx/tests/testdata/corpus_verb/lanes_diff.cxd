@@ -1,0 +1,35 @@
+[test-suite name=corpus-verb-lanes-diff ring=0
+
+ [# A `cx diff` suite, graded by `cx corpus` (RULED: RS-31, D55c): [in-a …] /
+    [in-b …] judged on [expected-unified …] / [expected-summary …] by the diff
+    lane, the core diff_lint_conform.v grades with. Until D55c the verb refused
+    this shape by name (exit 2). Cases copied from conformance/diff.cxd. #]
+
+ [case id=corpus-verb-diff-001 level=core
+  [tags corpus-verb diff equiv]
+  [in-a [#
+[server host=localhost]
+#]]
+  [in-b [#
+[server host=localhost]
+#]]
+  [expected-unified [##]]
+  [expected-summary [#
+no changes
+#]]
+ ]
+
+ [case id=corpus-verb-diff-002 level=core
+  [tags corpus-verb diff equiv attribute-order]
+  [in-a [#
+[server host=localhost tls=true port=8080]
+#]]
+  [in-b [#
+[server tls=true port=8080 host=localhost]
+#]]
+  [expected-unified [##]]
+  [expected-summary [#
+no changes
+#]]
+ ]
+]

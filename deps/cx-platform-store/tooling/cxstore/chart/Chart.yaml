@@ -1,0 +1,5 @@
+apiVersion: v2
+name: cxstore
+description: A self-joining cx store cluster (cx-private#2036 row O3, slice S7 piece 5). Pod 0 starts the cluster, every other pod joins it; each pod's identity and node id live in its volume.
+type: application
+version: 0.1.0

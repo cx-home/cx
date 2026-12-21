@@ -1,0 +1,7 @@
+$ cx --allow-read session.cx
+[login [principal [principal id='barbara@example.com' [tenant id='https://rp.example']]] [tenant [tenant id='https://rp.example']] [groups 'staff' 'storefront-admins'] [valid true]]
+exit=0
+
+$ cx --allow-read tampering.cx
+[refusals [outcome change='a key set that is not the provider' band=cx-err:CXER4801 cause=cx-err:CXER5402] [outcome change='a clock past the Conditions window' band=cx-err:CXER4801 cause=cx-err:CXER5406] [outcome change='an audience that is another service' band=cx-err:CXER4801 cause=cx-err:CXER5406] [outcome change='the subject changed after signing' band=cx-err:CXER4801 cause=cx-err:CXER5403] [outcome change='a Status changed OUTSIDE the signature' band=ACCEPTED cause=none]]
+exit=0

@@ -1,0 +1,117 @@
+# real/real_kit.cx — what every real-socket program of this repository shares.
+#
+# WHY PROGRAMS AND NOT CASES. A `.cxd` case is ONE program in ONE process; the
+# four claims these programs grade are about a REAL loopback round trip between
+# two processes (an MCP client and server, an A2A server and client, an
+# Ollama-shaped chat endpoint), so they cannot be one. They were four V test
+# files that only compiled against cx's own test harness, which is why cx had
+# to run them for this repository; as CX programs they run with a released `cx`
+# and nothing else (RULED: RS-31, owner D64c — a package repository tests
+# itself in CX; cx keeps only tests of its own verbs).
+#
+# THE SHAPE, one rule per program file: run from the repository root
+# (`[?lib './real/real_kit.cx']` resolves against the working directory),
+# with CX_BIN naming the cx under test — the program spawns THAT binary for every
+# server and client, so the binary graded is the one the caller named, never
+# one found on PATH. Each case answers a `[real-case name=… [fail …]*]`;
+# `report` prints one PASS/FAIL line per case and exits 1 when any case
+# failed, 2 when CX_BIN is missing. There is no skip: a skipped program and a
+# passing program would print the same line.
+[?lib 'cx-stdlib/io'          as=io]
+[?lib 'cx-stdlib/env'         as=env]
+[?lib 'cx-stdlib/process'     as=process]
+[?lib 'cx-stdlib/http-client' as=hc]
+[?lib 'cx-stdlib/strings'     as=strings]
+[?lib 'cx-stdlib/time'        as=time]
+
+# cat: one string from a tuple of parts; say/cry: a line to stdout/stderr.
+[?def cat scope=public ($parts) [$strings:join [?to-sequence [?for [in $p $parts] [yield [$string $p]]]] '']]
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+
+
+# cx: the binary under test. Absent is a usage error the report turns into 2.
+[?def cx scope=public impure [returns string] () [$env:var-or-default "CX_BIN" ""]]
+
+# port: the program's own 800-wide band, salted with the pid and the millisecond
+# clock so two programs started together land apart (the bands never overlap:
+# llm 20000, mcp 21000, mcp-server 22000, a2a 23000).
+[?def port scope=public impure [returns int] ($base::int)
+  [+ $base [% [+ [* [$env:pid] 7919] [$time:to-unix-ms [$time:now]]] 800]]]
+
+[?def scratch scope=public impure [returns string] ($tag::string) [$io:temp-dir [$cat ('cx-agent-real-', $tag, '-')]]]
+
+[?def read-or-empty scope=public impure [returns string] ($p::string)
+  [?else [$io:read-file $p] ""]]
+
+# spawn: a server as its own process, its stdout and stderr to $log.out and
+# $log.err (two files: one file opened twice would overwrite itself).
+[?def spawn scope=public impure [returns element] ($argv $log::string)
+  [$process:spawn $argv stdin=:discard stdout=[$cat ($log, '.out')] stderr=[$cat ($log, '.err')]]]
+
+# log-of: what a spawned server wrote, both streams.
+[?def log-of scope=public impure [returns string] ($log::string)
+  [$cat ([$read-or-empty [$cat ($log, '.out')]], [$read-or-empty [$cat ($log, '.err')]])]]
+
+# stop: kill and reap. A server that already exited is not an error here.
+[?def stop scope=public impure ($h)
+  [?let [= $k [?else [$process:kill $h] null]]
+        [= $w [?else [$process:wait $h] null]]
+    null]]
+
+# up: the server answers HTTP at $url within $n tries 100ms apart. Any answer
+# at all counts — a 404 is a bound listener; only a refused dial is "down".
+[?def up scope=public impure [returns bool] ($url::string $n::int)
+  [?if [= $n 0] [then false]
+    [else [?let [= $r [$hc:post $url "{}" {timeout: 1s}]]
+      [?match $r
+        [case [err] [?let [= $_ [?sleep 100ms]] [$up $url [- $n 1]]]]
+        [else true]]]]]]
+
+# client: run a cx client to completion and answer its stdout, retrying on a
+# transport flake — a CXER3100 (a half-read body) or an empty answer means
+# the client met a listener not yet warm; the server accepts again, so each
+# retry is a fresh round trip. A real reply returns on the first attempt.
+[?def client scope=public impure [returns string] ($argv $n::int)
+  [?let [= $r [$process:run $argv timeout-ms=30000]]
+        [= $out [$cat ([?else $r@stdout ""], [?else $r@stderr ""])]]
+    [?if [or [= $n 1]
+             [and [not [= [$strings:trim $out] ""]]
+                  [not [$strings:contains $out "CXER3100"]]
+                  [not [$strings:contains $out "E_JSON_MALFORMED"]]]]
+      [then $out]
+      [else [?let [= $_ [?sleep 150ms]] [$client $argv [- $n 1]]]]]]]
+
+# expect: () when the claim holds, else the failure line.
+[?def expect scope=public pure ($ok $msg) [?if $ok [then ()] [else [$string $msg]]]]
+
+# verdict: a case's answer from its tuple of expectations.
+[?def verdict scope=public pure [returns element] ($name::string $checks)
+  [real-case name=$name
+    [?splice [?to-sequence [?for [in $c $checks] [where [$present $c]] [yield [fail $c]]]]]]]
+
+[?def line-of scope=public pure [returns string] ($c)
+  [?match $c
+    [case [err] [$cat ('FAIL (the case raised ', $c@code, ') ', $c@message)]]
+    [else [?if [= [$count $c/fail] 0]
+      [then [$cat ('PASS ', $c@name)]]
+      [else [$cat ('FAIL ', $c@name, ' — ',
+                   [$strings:join [?to-sequence [?for [in $f $c/fail] [yield [$string [$text $f]]]]] ' | '])]]]]]]
+
+# report: print every case's line, then exit 1 on any failure.
+[?def report scope=public impure ($program::string $cases)
+  [?let [= $lines [?to-sequence [?for [in $c $cases] [yield [$line-of $c]]]]]
+        [= $bad [$count [?to-sequence [?for [in $l $lines] [where [$strings:starts-with $l 'FAIL']] [yield $l]]]]]
+        [= $_p [?to-sequence [?for [in $l $lines] [yield [$say $l]]]]]
+    [?if [> $bad 0]
+      [then [?let [= $_c [$cry [$cat ($program, ': ', $bad, ' of ', [$count $lines], ' case(s) FAILED')]]]
+                  [= $_x [$env:exit 1]] null]]
+      [else [?let [= $_o [$say [$cat ($program, ' OK — ', [$count $lines], ' case(s)')]]]
+                  [= $_x [$env:exit 0]] null]]]]]
+
+# require-cx: exit 2 naming CX_BIN when it is not set — never a skip.
+[?def require-cx scope=public impure ($program::string)
+  [?if [= [$cx] ""]
+    [then [?let [= $_c [$cry [$cat ($program, ': CX_BIN is not set — name the cx under test (the program spawns it for every server and client)')]]]
+                [= $_x [$env:exit 2]] null]]
+    [else null]]]

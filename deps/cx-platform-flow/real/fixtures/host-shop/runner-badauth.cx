@@ -1,0 +1,8 @@
+[runner name="shop-host"
+  [journal url="file://@DIR@/j-serve-gated"]
+  [docs url="file://@DIR@/flows-gated"]
+  [env 'env-gated.cx']
+  [store url="file://@DIR@/serve-gated-store"]
+  [ingress bind="127.0.0.1:@SPORT@"]
+  [on kind=webhook path="/gated" start="@ADDR@" as=@BINDER@ authority=@BINDER@]
+  [courier every=150ms]]

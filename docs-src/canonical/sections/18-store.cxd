@@ -16,8 +16,8 @@
   [intro
     """The CX Store is the platform's persistence spine: a
        **content-addressed object store** behind one document API. The
-       same code runs against an in-memory store, a file on disk, an
-       SQLite file, an S3 bucket, or a production daemon — you pick the
+       same code runs against an in-memory store, a directory on disk,
+       an S3 bucket, or a production daemon — you pick the
        substrate with a URL at open time and nothing else changes. It
        is specified in the store spec
        (`spec/03-approved/platform/store.md`); this section teaches the
@@ -77,10 +77,15 @@
       [tr [th 'URL'] [th 'substrate'] [th 'grant needed']]
       [tr [td 'mem://'] [td 'in-process memory'] [td 'none — capability-free']]
       [tr [td 'file:///path'] [td 'local directory (pack format)'] [td '--allow-read / --allow-write']]
-      [tr [td 'sqlite:///path.db'] [td 'single SQLite file'] [td '--allow-read / --allow-write']]
       [tr [td 's3://bucket/prefix'] [td 'S3-compatible object storage'] [td '--allow-net']]
-      [tr [td 'http(s):// · ftp:// · sftp://'] [td 'remote backends'] [td '--allow-net']]
       [tr [td 'cx-store://name/ · cx-store+xsp://host:port/name/'] [td 'the service daemon over THE store wire (next subsections)'] [td '--allow-net=host:port']]]
+    [note
+      """A store does not live on `sqlite://`, `postgres://`, `mysql://`,
+         `sftp://`, WebDAV, `ftp://`, `ftps://` or `http(s)://`: the open
+         refuses each `CXER1100` before any grant is asked
+         (cx-platform-store#144). A FILE at any of those places — a cx
+         data file or any other — is read, written and updated with the
+         same `cx-stdlib/io` calls as a local path."""]
     [note
       """By default a store decomposes each document into a Merkle
          graph of shared subtree objects — identical subtrees across
@@ -157,7 +162,7 @@
     [fixture id=store-ro-001-readonly-put]
     [fixture id=store-001-open-cap-denied]
     [body
-      """**One writer per local root.** A `file://`, `sqlite://` or
+      """**One writer per local root.** A `file://` or
          local columnar root admits ONE writable handle plus any number
          of read-only ones — across processes as much as within one. A
          second writable open in the same process returns a handle over
@@ -251,7 +256,7 @@
               content."""]
       [item """**Restore** is a `clone` back into a fresh store; every
               hash re-verifies on read."""]
-      [item """**A substrate move** (file to sqlite, dev `mem://` to prod
+      [item """**A substrate move** (file to s3, dev `mem://` to prod
               `s3://`, embedded to daemon) is a `migrate`; document
               identity is universal, so nothing that references a hash
               changes."""]
@@ -361,7 +366,8 @@ ready"""]
     [table
       [tr [th 'transport'] [th 'client URL scheme'] [th 'role']]
       [tr [td 'XSP store profile'] [td 'cx-store:// (TLS) · cx-store+xsp:// (cleartext dev)'] [td 'THE CX-to-CX store wire (spec/03-approved/platform/store.md §6.4)']]
-      [tr [td 'gRPC — HTTP/2 + protobuf'] [td 'cx-store+grpc:// (TLS: cx-store+grpcs://)'] [td 'the integration edge for gRPC-speaking systems — opt-in second listener ([grpc enabled=true addr=…]) with normative profile parity and per-call XSP-AUTH (spec/03-approved/misc/cxstore-grpc.md)']]]
+      [tr [td 'gRPC — HTTP/2 + protobuf'] [td 'cx-store+grpc:// (TLS: cx-store+grpcs://)'] [td 'the integration edge for gRPC-speaking systems — opt-in second listener ([grpc enabled=true addr=…]) with normative profile parity and per-call XSP-AUTH (spec/03-approved/misc/cxstore-grpc.md)']]
+      [tr [td 'Postgres wire — the SQL facade'] [td 'any PostgreSQL client: host, port, database = the mount'] [td 'read-mostly SQL for tools — opt-in listener ([pgwire enabled=true addr=… [user …]]): psql, DBeaver and the stock JDBC driver connect, browse the standard pg_catalog and run the SQL facade, each query decided by the same XSP-AUTH grants (spec/03-approved/platform/store.md §6.6). The page for it: [SQL tools over a cx store](sql-tools.html)']]]
     [body
       """Only the scheme on `[$store:open]` changes — a client cannot
          tell the transports apart above the URL. Three runnable,
@@ -379,6 +385,19 @@ ready"""]
               daemon config exposing one store on a gRPC listener, and a
               client driving put/get/list/query/modify through
               `cx-store+grpc://`."""]
+      [item """`pgwire-sample/` — a store in DBeaver: `seed.cx` builds a
+              small store (customers, products, orders — int, numeric,
+              bool and text columns), and `run.sh` serves it on loopback
+              over the Postgres wire with one read-only user whose
+              password comes from `CX_PGSAMPLE_PASSWORD`, then prints the
+              connection fields (host `127.0.0.1`, port `55432`, database
+              `sample`, user `reader`). DBeaver's stock PostgreSQL driver
+              needs no properties: its navigator lists the database, the
+              `public` schema, every table and its typed columns from
+              `pg_catalog`, the data tab shows rows, and the SQL editor
+              runs the facade (`WHERE`, `ORDER BY`, `GROUP BY` with
+              `count` and `sum`, joins). The README lists queries to try
+              with their answers."""]
       [item """`dir-sync/` — a directory tree of `.cxd` files gains
               content addressing, dedup, history, and name-based lookup:
               `ingest.cx` walks and stores, `materialize.cx` writes the
@@ -424,7 +443,7 @@ ready"""]
       """[?lib 'cx-platform/store' as=store]
 [$store:open-opts 'mem://' [map encrypt-key-id='tenant-a']]"""]
     [output
-      """[err code=cx-err:CXER1100 message='E_STORE_UNRESOLVED_BACKEND: encryption-at-rest (encrypt-key-id) is supported on the sealing substrates — `file://…` (pack, the default), `file://…?encoding=object-per-key`, `sqlite://…`, or `s3://…` (got scheme=mem); refusing to store plaintext for mem://']"""]
+      """[err code=cx-err:CXER1100 message='E_STORE_UNRESOLVED_BACKEND: encryption-at-rest (encrypt-key-id) is supported on the sealing substrates — `file://…` (pack, the default), `file://…?encoding=object-per-key`, or `s3://…` (got scheme=mem); refusing to store plaintext for mem://']"""]
     [body
       """KEK rotation is a shipped operator verb: `cx store-rotate-kek`
          re-wraps every envelope's data key under a new tenant KEK —

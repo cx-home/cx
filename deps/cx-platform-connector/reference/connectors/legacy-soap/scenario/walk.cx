@@ -1,0 +1,14 @@
+# scenario/walk.cx — list-orders, a BODY-CURSOR walk over the real service:
+# every request authenticated by a digest UsernameToken the codec built from
+# the sealed credential and the service verified, two pages of two, the
+# second stopped :absent where the nextCursor element is empty (§3.12.2).
+[?lib '../legacy-soap.cx' as=ls]
+[?lib '../mock/soap-host.cx' as=sh]
+[?let [= $h [$sh:host '..' './var' 'http://127.0.0.1:8841']]
+      [= $w [$ls:apply 'legacy-soap/list-orders' [do 'legacy-soap/list-orders'] $h]]
+  [?match $w
+    [case [err @code=$c] [walk refused=[$string $c]]]
+    [else [walk pages=[$count $w]
+            [?splice [?for [in $p $w] [yield [page state=$p@state status=$p@status]]]]
+            [orders [?splice [$ls:orders $w]]]
+            [readout orders=[$string [$first [$ls:readout $h $w]/kv]@v]]]]]]

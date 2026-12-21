@@ -1,0 +1,37 @@
+# growth rows: checks A and D of https://github.com/cx-home/cx-private/issues/2126
+# (cx-tooling tooling/growth_census.cx, `make growth`). A row runs [$perf:growth BODY N] in a
+# child cx: the verb at n, 2n and 4n items, each warmed, then counted; steps, bytes and flushes
+# must each grow 2.2x or less a doubling, or the row names the issue its growth is filed on.
+# A public verb has a row or a reason. A merge runs `make growth BASE=<rev>`: only the verbs
+# new since <rev> must have one (rule 12: a new public verb lands with its rows); the verbs
+# that predate the census get theirs from piece 6 (the client's path first).
+[growth-rows
+  [row file='stdlib/perf.cx' def='count' n=200
+       body="[?fn ($n) [$perf:count [?fn () [$count [?for-array [in $i [$range 1 $n]] [yield [* $i $i]]]]]]]"]
+  [row file='stdlib/http-client.cx' def='get' n=1000 allow='--allow-read --allow-random --allow-net=127.0.0.1'
+       prelude="[?lib './stdlib/http-client.cx' as=http] [?lib 'cx-stdlib/bytes' as=bytes] [?lib './bench/growth/http_fixtures.cx' as=hf]"
+       body="[?let [= $s [$hf:serve (1000, 2000, 4000) 8]] [?fn ($n) [$bytes:length [$http:get [$concat $s@url '/' [$string $n]]]/body]]]"]
+  [row file='stdlib/http-client.cx' def='send' n=1000 allow='--allow-read --allow-random --allow-net=127.0.0.1'
+       prelude="[?lib './stdlib/http-client.cx' as=http] [?lib 'cx-stdlib/bytes' as=bytes] [?lib './bench/growth/http_fixtures.cx' as=hf]"
+       body="[?let [= $s [$hf:serve () 8]] [= $c [$http:client]] [= $bs [?to-map [?zip ('1000', '2000', '4000') [?for [in $k (1000, 2000, 4000)] [yield [$hf:lines $k]]]]]] [?fn ($n) [$http:send $c [request method='POST' url=[$concat $s@url '/in'] [body [$map-get $bs [$string $n]]]]]]]"]
+  # kernel shapes (https://github.com/cx-home/cx-private/issues/2167, DESIGN-2167 slice S2): a walk that
+  # passes [$tail] to itself and an accumulator that grows through its own argument are linear
+  # since the 12-09 core change; these rows hold them at 2.2x or less, so the cost-shape scanner
+  # can stop reporting them (rules R1 and R4, and R2's splice-first form). They sit under
+  # perf:count because the census keys a row by a public verb; name= says which shape a row reads.
+  [row file='stdlib/perf.cx' def='count' name='tail-walk-built-sequence' n=4000
+       prelude="[?def gw-walk pure ($xs $n) [?if [= [$count $xs] 0] [then $n] [else [$gw-walk [$tail $xs] [+ $n [$first $xs]]]]]]"
+       body="[?fn ($n) [$gw-walk [$range 1 $n] 0]]"]
+  [row file='stdlib/perf.cx' def='count' name='tail-walk-json-array' n=4000
+       prelude="[?lib 'cx-stdlib/strings' as=strings] [?lib 'cx-stdlib/json' as=json] [?def gw-walk pure ($xs $n) [?if [= [$count $xs] 0] [then $n] [else [$gw-walk [$tail $xs] [+ $n [$first $xs]]]]]]"
+       body="[?fn ($n) [$gw-walk [$json:parse [$concat '[' [$strings:join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$string $i]]]] ','] ']']] 0]]"]
+  [row file='stdlib/perf.cx' def='count' name='tail-walk-parsed-cx-sequence' n=4000
+       prelude="[?lib 'cx-stdlib/strings' as=strings] [?lib 'cx-stdlib/cx' as=cx] [?def gw-walk pure ($xs $n) [?if [= [$count $xs] 0] [then $n] [else [$gw-walk [$tail $xs] [+ $n [$first $xs]]]]]]"
+       body="[?fn ($n) [$gw-walk [$cx:parse [$concat '(' [$strings:join [?to-sequence [?for [in $i [$range 1 $n]] [yield [$string $i]]]] ', '] ')']] 0]]"]
+  [row file='stdlib/perf.cx' def='count' name='splice-first-accumulator' n=4000
+       prelude="[?def gw-build pure ($i $n $acc) [?if [> $i $n] [then $acc] [else [$gw-build [+ $i 1] $n ([?splice $acc], $i)]]]]"
+       body="[?fn ($n) [$count [$gw-build 1 $n ()]]]"]
+  [row file='stdlib/perf.cx' def='count' name='map-put-accumulator' n=4000
+       prelude="[?def gw-map pure ($i $n $acc) [?if [> $i $n] [then $acc] [else [$gw-map [+ $i 1] $n [$map-put $acc [$string $i] $i]]]]]"
+       body="[?fn ($n) [$count [$gw-map 1 $n {}]]]"]
+  [reason file='stdlib/perf.cx' def='growth' why='runs its body at n, 2n and 4n: the growth judged is the body row, not its own']]

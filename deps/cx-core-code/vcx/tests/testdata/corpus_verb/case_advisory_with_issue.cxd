@@ -1,0 +1,29 @@
+[test-suite name=corpus-verb-case-advisory-with-issue ring=1
+
+ [# An advisory case that names its issue is graded as before (RULED: QUAL-1
+    (b), ADVIS-1): case 004 fails and is reported ADVISORY-RED without
+    setting the exit status, and its issue= is the reference the
+    advisory-audit step resolves. The reference is a fixture's, not a real
+    issue: this file tests the runner, and the audit walks corpora, not the
+    runner's testdata. #]
+
+ [case id=corpus-verb-adv-issue-004-advisory-with-issue level=core gate=advisory issue='example/fixture#1'
+  [tags corpus-verb advisory-issue]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+
+ [case id=corpus-verb-adv-issue-005-enforced-passes level=core
+  [tags corpus-verb advisory-issue]
+  [in-code [#
+[+ 2 2]
+#]]
+  [out-text [#
+4
+#]]
+ ]
+]

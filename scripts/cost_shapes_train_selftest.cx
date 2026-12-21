@@ -1,0 +1,164 @@
+# scripts/cost_shapes_train_selftest.cx (cx-private#2126 piece P11; the bar of cx-private#2167) —
+# scripts/cost_shapes_train.cx, the train's cost checks, proved on a planted root: a temporary cx-private
+# shape (deps.cxd + deps/fix, one pinned repository with the cost-shapes / growth / budget targets of
+# every repository's Makefile and its perf/*.cxd rows), the pin moved by one planted commit a case.
+#
+# THE PROPERTIES
+#   1. clean: the pin moves to a commit with a new [?for] verb and its growth row: exit 0, GREEN
+#   2. a copying fold (a splice build, R2): exit 1, 'RED fix cost-shapes'
+#   3. a per-record flush (a journal append inside a [?for], R6): exit 1, 'RED fix cost-shapes'
+#   4. +10 % steps in a verb with a budget row: exit 1, 'RED fix budget', its row OVER in steps
+#   5. the pin does not move: exit 0, 'no pin moved'
+#   6. a base the root cannot read: exit 2 (a refusal, never 'nothing to run')
+#   7. deps/fix at a commit that is not its pin: exit 2
+#   8. an accumulator grown by [$concat] a call (R3): exit 1, 'RED fix cost-shapes'
+#   9. the three planted costs (2, 8, 4) are each named: the rule and the def, or the budget row's def and over=steps
+#  10. budget is off by default: the +10 % plant of 4 with no --budget is not run, exit 0, and the step says
+#      'budget NOT RUN' in one line (cases 1-9 run with --budget)
+#  11. a moved pin whose Makefile lost its cost-shapes target (the old pin had it): exit 1, 'target removed'
+#  12. a moved pin whose Makefile had no cost-shapes target before or after: exit 0, named on a SKIPPED line
+#
+#   cx --allow-all scripts/cost_shapes_train_selftest.cx      (or: make cost-shapes-train-selftest)
+# The tools are this tree's deps/cx-tooling (COST_SHAPES_TOOLING=<dir> names another).
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/path'    as=path]
+
+[?def cat scope=private pure ($parts) [$strings:join $parts '']]
+[?def say scope=private impure ($s) [$env:write-line $s]]
+[?def has scope=private pure ($s $n) [$strings:contains $s $n]]
+
+[?def git scope=private impure ($dir $args)
+  [$process:run ('git', '-C', $dir, [?splice $args]) timeout-ms=60000]]
+[?def head-of scope=private impure ($dir) [$strings:trim [$string [$git $dir ('rev-parse', 'HEAD')]@stdout]]]
+[?def commit scope=private impure ($dir $msg)
+  [?let [= $_a [$git $dir ('add', '-A')]]
+        [= $_c [$git $dir ('-c', 'user.name=selftest', '-c', 'user.email=selftest@invalid', 'commit', '-q', '-m', $msg)]]
+    [$head-of $dir]]]
+
+# the targets every repository's Makefile carries (cx-tooling's stanza), the tools given by the caller
+[?const FIX-MAKEFILE "CX_BIN ?= cx\n.PHONY: cx-present cost-shapes growth budget\ncx-present:\n\t@test -x '$(CX_BIN)'\n\ncost-shapes: cx-present\n\t@if [ -n '$(BASE)' ]; then \\\n\t  files=$$(git diff --name-only --diff-filter=d '$(BASE)'...HEAD -- '*.cx'); \\\n\t  if [ -z \"$$files\" ]; then echo 'cost-shapes: no .cx file changed since $(BASE)'; exit 0; fi; \\\n\t  '$(CX_BIN)' --allow-read '$(COST_SHAPES)' --allow perf/cost-shapes-allow.cxd --scope $$files; \\\n\telse '$(CX_BIN)' --allow-read '$(COST_SHAPES)' --allow perf/cost-shapes-allow.cxd .; fi\n\ngrowth: cx-present\n\t@if [ -n '$(BASE)' ]; then \\\n\t  files=$$(git diff --name-only --diff-filter=d '$(BASE)'...HEAD -- '*.cx'); \\\n\t  if [ -z \"$$files\" ]; then echo 'growth: no .cx file changed since $(BASE)'; exit 0; fi; \\\n\t  '$(CX_BIN)' --allow-read --allow-subprocess --allow-env '$(GROWTH_CENSUS)' --rows perf/growth.cxd --base '$(BASE)' --scope $$files; \\\n\telse '$(CX_BIN)' --allow-read --allow-subprocess --allow-env '$(GROWTH_CENSUS)' --rows perf/growth.cxd .; fi\n\nbudget: cx-present\n\t@'$(CX_BIN)' --allow-read --allow-subprocess --allow-env $(if $(BUDGET_WRITE),--allow-write) '$(BUDGET_CHECK)' --rows perf/budget.cxd $(if $(BUDGET_WRITE),--write)\n"]
+
+[?const WALK "[?def walk scope=public pure ($xs) [$count [?for-array [in $x $xs] [yield [* $x 2]]]]]\n"]
+# +10 % steps: the walk again over a tenth of the items (3,316 steps against the row's 3,004)
+[?const WALK-MORE "[?def walk scope=public pure ($xs) [$count [?for-array [in $x $xs] [yield [* $x 2]]]] [$count [?for-array [in $x [$range 1 [cast [/ [$count $xs] 10] :int]]] [yield [* $x 2]]]]]\n"]
+[?const HALVE "[?def halve scope=public pure ($xs) [$count [?for-array [in $x $xs] [yield [/ $x 2]]]]]\n"]
+[?const FOLD "[?def doubled scope=public pure ($xs)\n  [?if [$empty $xs] [then ()]\n    [else ([* [$first $xs] 2], [?splice [$doubled [$nth-rest $xs]]])]]]\n"]
+[?const CONCAT "[?def glue scope=public pure ($xs $acc)\n  [?if [$empty $xs] [then $acc]\n    [else [$glue [$nth-rest $xs] [$concat $acc 'abcdefgh']]]]]\n"]
+[?const FLUSH "[?def append-each scope=public impure ($j $records)\n  [?for [in $r $records] [yield [$journal:append $j $r]]]]\n"]
+
+[?def row scope=private pure ($def $body)
+  [$cat ("  [row file='stdlib/fix.cx' def='", $def, "' n=200 prelude=\"[?lib './stdlib/fix.cx' as=fix]\" body=\"", $body, "\"]\n")]]
+[?def growth-rows scope=private pure ($extra)
+  [$cat ("[growth-rows\n", [$row 'walk' '[?fn ($n) [$fix:walk [$range 1 $n]]]'], $extra, "]\n")]]
+
+# run — the check on (root, base): both streams into one log; a map {rc, out}
+[?def run scope=private impure ($t $check $root $base $tooling) [$run-with $t $check $root $base $tooling ('--budget')]]
+[?def run-with scope=private impure ($t $check $root $base $tooling $more)
+  [?let [= $log [$cat ($t, '/.run.log')]] [= $_c [$io:write-file $log '']]
+        [= $r [$process:run ([$env:executable-path], '--allow-read', '--allow-subprocess', '--allow-env', '--allow-clock', $check,
+                             '--root', $root, '--base', $base, '--tooling', $tooling, [?splice $more])
+                            cwd=$t capture={stdout: {append: $log}, stderr: :stdout} timeout-ms=600000]]
+    {rc: [?match $r [case [err$e] 127] [else $r@exit-code]], out: [?else [$io:read-file $log] '']}]]
+
+# pin — the root's deps.cxd names deps/fix at <sha>; deps/fix checked out there
+[?def pin scope=private impure ($root $fix $sha)
+  [?let [= $_w [$io:write-file [$cat ($root, '/deps.cxd')] [$cat ("[deps\n  [dep repo=fix sha=", $sha, " module=fix]\n]\n")]]]
+    [$git $fix ('checkout', '-q', $sha)]]]
+
+[?def verdict scope=private impure ($n $what $r $rc $want)
+  [?let [= $ok [and [= [$string $r.rc] [$string $rc]] [$has $r.out $want]]]
+        [= $last [?let [= $ls [?to-array [?for [in $l [$strings:split [$strings:trim $r.out] "\n"]] [where [$strings:contains $l 'RED ']] [yield $l]]]]
+                  [?if [> [$count $ls] 0] [then [$first $ls]] [else [$last [$strings:split [$strings:trim $r.out] "\n"]]]]]]
+        [= $_s [$say [$cat ([?if $ok [then 'PASS'] [else 'FAIL']], ' ', [$string $n], '. ', $what, ' (exit ', [$string $r.rc], '): ', $last)]]]
+        [= $_o [?if $ok [then ()] [else [$say [$cat ('   want exit ', [$string $rc], ' and "', $want, "\"; got:\n", $r.out)]]]]]
+    $ok]]
+
+# named — every needle is in the output
+[?def named scope=private impure ($n $what $outs $needles)
+  [?let [= $all [$strings:join $outs "\n"]]
+        [= $miss [?to-array [?for [in $k $needles] [where [not [$has $all $k]]] [yield $k]]]]
+        [= $ok [$empty $miss]]
+        [= $_s [$say [$cat ([?if $ok [then 'PASS'] [else 'FAIL']], ' ', [$string $n], '. ', $what, ': ',
+                            [?if $ok [then [$strings:join $needles ' | ']] [else [$cat ('not in the output: ', [$strings:join $miss ' | '], "\n", $all)]]])]]]
+    $ok]]
+
+[?let [= $self [$path:absolute [$nth [$env:argv] 1]]]
+      [= $tree [$path:dirname [$path:dirname $self]]]
+      [= $check [$cat ($tree, '/scripts/cost_shapes_train.cx')]]
+      [= $tooling [$env:var-or-default 'COST_SHAPES_TOOLING' [$cat ($tree, '/deps/cx-tooling')]]]
+      [= $t [$io:temp-dir 'cx-cost-shapes-train.']]
+      [= $root [$cat ($t, '/root')]]
+      [= $fix [$cat ($root, '/deps/fix')]]
+      [= $_d [$io:make-dirs [$cat ($fix, '/perf')]]]
+      [= $_d2 [$io:make-dirs [$cat ($fix, '/stdlib')]]]
+      [= $_i [$git $fix ('init', '-q')]]
+      [= $_m [$io:write-file [$cat ($fix, '/Makefile')] FIX-MAKEFILE]]
+      [= $_s [$io:write-file [$cat ($fix, '/stdlib/fix.cx')] WALK]]
+      [= $_a [$io:write-file [$cat ($fix, '/perf/cost-shapes-allow.cxd')] "[cost-shapes-allow\n]\n"]]
+      [= $_g [$io:write-file [$cat ($fix, '/perf/growth.cxd')] [$growth-rows '']]]
+      [= $_b [$io:write-file [$cat ($fix, '/perf/budget.cxd')]
+               "[budget-rows\n  [row file='stdlib/fix.cx' def='walk' prelude=\"[?lib './stdlib/fix.cx' as=fix]\" body=\"[?fn () [$fix:walk [$range 1 1000]]]\"]\n]\n"]]
+      [; the budget row's counts, recorded the way a repository records them ]
+      [= $_r [$process:run ('make', '--no-print-directory', '-C', $fix, 'budget', 'BUDGET_WRITE=1', [$cat ('CX_BIN=', [$env:executable-path])],
+                            [$cat ('BUDGET_CHECK=', $tooling, '/tooling/budget_check.cx')]) timeout-ms=120000]]
+      [= $a0 [$commit $fix 'fix: walk, its rows']]
+      [; each case one commit on a0 ]
+      [= $case [?fn ($name $src $growth)
+                 [?let [= $_c [$git $fix ('checkout', '-q', '-B', $name, $a0)]]
+                       [= $_s [$io:write-file [$cat ($fix, '/stdlib/fix.cx')] $src]]
+                       [= $_g [$io:write-file [$cat ($fix, '/perf/growth.cxd')] $growth]]
+                   [$commit $fix $name]]]]
+      [= $clean [$case 'clean' [$cat (WALK, HALVE)] [$growth-rows [$row 'halve' '[?fn ($n) [$fix:halve [$range 1 $n]]]']]]]
+      [= $fold [$case 'fold' [$cat (WALK, FOLD)] [$growth-rows [$row 'doubled' '[?fn ($n) [$count [$fix:doubled [$range 1 $n]]]]']]]]
+      [= $flush [$case 'flush' [$cat (WALK, FLUSH)]
+                  [$growth-rows "  [reason file='stdlib/fix.cx' def='append-each' why='the selftest plants it for cost-shapes R6']\n"]]]
+      [= $more [$case 'more' WALK-MORE [$growth-rows '']]]
+      [= $glue [$case 'glue' [$cat (WALK, CONCAT)]
+                 [$growth-rows "  [reason file='stdlib/fix.cx' def='glue' why='the selftest plants it for cost-shapes R3']\n"]]]
+      [; the root: deps.cxd at a0 is the base commit ]
+      [= $_p0 [$pin $root $fix $a0]]
+      [= $_ri [$git $root ('init', '-q')]]
+      [= $base [$commit $root 'root: deps.cxd at a0']]
+      [= $r1 [?let [= $_p [$pin $root $fix $clean]] [$run $t $check $root $base $tooling]]]
+      [= $r2 [?let [= $_p [$pin $root $fix $fold]] [$run $t $check $root $base $tooling]]]
+      [= $r3 [?let [= $_p [$pin $root $fix $flush]] [$run $t $check $root $base $tooling]]]
+      [= $r4 [?let [= $_p [$pin $root $fix $more]] [$run $t $check $root $base $tooling]]]
+      [= $r5 [?let [= $_p [$pin $root $fix $a0]] [$run $t $check $root $base $tooling]]]
+      [= $r6 [?let [= $_p [$pin $root $fix $clean]] [$run $t $check $root 'no-such-base' $tooling]]]
+      [= $r7 [?let [= $_p [$pin $root $fix $clean]] [= $_c [$git $fix ('checkout', '-q', $fold)]] [$run $t $check $root $base $tooling]]]
+      [= $r8 [?let [= $_p [$pin $root $fix $glue]] [$run $t $check $root $base $tooling]]]
+      [= $r10 [?let [= $_p [$pin $root $fix $more]] [$run-with $t $check $root $base $tooling ()]]]
+      [; a Makefile with no cost-shapes target: one commit on a0 (the target removed), one more on top (never there) ]
+      [= $nomk [?let [= $_c [$git $fix ('checkout', '-q', '-B', 'nomk', $a0)]]
+                     [= $_m [$io:write-file [$cat ($fix, '/Makefile')] [$strings:replace FIX-MAKEFILE "\ncost-shapes: cx-present" "\nno-cost-shapes: cx-present"]]]
+                 [$commit $fix 'nomk']]]
+      [= $nomk2 [?let [= $_s [$io:write-file [$cat ($fix, '/stdlib/fix.cx')] [$cat (WALK, HALVE)]]]
+                      [= $_g [$io:write-file [$cat ($fix, '/perf/growth.cxd')] [$growth-rows [$row 'halve' '[?fn ($n) [$fix:halve [$range 1 $n]]]']]]]
+                  [$commit $fix 'nomk2']]]
+      [= $r11 [?let [= $_p [$pin $root $fix $nomk]] [$run $t $check $root $base $tooling]]]
+      [= $base2 [?let [= $_p [$pin $root $fix $nomk]] [$commit $root 'root: deps.cxd at nomk']]]
+      [= $r12 [?let [= $_p [$pin $root $fix $nomk2]] [$run $t $check $root $base2 $tooling]]]
+      [= $oks ([$verdict 1 'clean: a new [?for] verb and its growth row' $r1 0 'GREEN'],
+               [$verdict 2 'a copying fold (splice build)' $r2 1 'RED fix cost-shapes'],
+               [$verdict 3 'a per-record flush (journal append in a [?for])' $r3 1 'RED fix cost-shapes'],
+               [$verdict 4 '+10 % steps in a budgeted verb' $r4 1 'over=steps'],
+               [$verdict 5 'no pin moved' $r5 0 'no pin moved'],
+               [$verdict 6 'a base the root cannot read' $r6 2 'REFUSED'],
+               [$verdict 7 'deps/fix not at its pin' $r7 2 'REFUSED'],
+               [$verdict 8 'an accumulator grown by [$concat] a call' $r8 1 'RED fix cost-shapes'],
+               [$named 9 'the three planted costs named' ($r2.out, $r8.out, $r4.out) ('R2', 'doubled', 'R3', 'glue', 'walk', 'over=steps')],
+               [and [$verdict 10 'budget off by default: the +10 % plant is not run' $r10 0 'budget NOT RUN']
+                    [$named 10 'and no budget check ran' ($r10.out) ('GREEN 2 checks')]],
+               [and [$verdict 11 'a moved pin lost its cost-shapes target' $r11 1 'RED fix cost-shapes']
+                    [$named 11 'and the removal is named' ($r11.out) ('fix cost-shapes rc=1 target removed')]],
+               [and [$verdict 12 'a moved pin never had a cost-shapes target' $r12 0 'GREEN']
+                    [$named 12 'and the skip is named' ($r12.out) ('fix SKIPPED cost-shapes')]])]
+      [= $bad [$count [?for [in $o $oks] [where [not $o]] [yield 1]]]]
+      [= $_rm [?if [and [= $bad 0] [not [$env:has-var 'COST_SHAPES_TRAIN_SELFTEST_KEEP']]] [then [$io:remove-tree $t]] [else [$say [$cat ('kept: ', $t)]]]]]
+  [?if [= $bad 0]
+    [then [?do [$say [$cat ('cost-shapes-train selftest: ', [$string [$count $oks]], ' of ', [$string [$count $oks]], ' pass')]] [$env:exit 0]]]
+    [else [?do [$say [$cat ('cost-shapes-train selftest: ', [$string $bad], ' of ', [$string [$count $oks]], ' FAIL')]] [$env:exit 1]]]]]

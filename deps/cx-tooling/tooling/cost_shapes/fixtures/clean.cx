@@ -1,0 +1,10 @@
+# CLEAN: the forms the rules teach. No instance: walk with [?for], fetch with
+# $nth, build with a comprehension, one batch write after the loop. The text
+# below names every shape only inside a comment or a string, which the scan
+# never reads: [$total [$tail $xs]] [$journal:append $j $r]
+[?def total ($xs) [$sum [?for [in $x $xs] [yield $x]]]]
+[?def doubled ($xs) [?for [in $x $xs] [yield [* $x 2]]]]
+[?def third ($xs) [$nth $xs 3]]
+[?def append-page ($j $records) [$journal:append-all $j [?for [in $r $records] [yield $r]]]]
+[?def say ($xs) "[$say [$tail $xs]] [$cx:parse [$string $v]]"]
+[$total (1, 2, 3)]

@@ -1,0 +1,9 @@
+Name: libpq
+Description: PostgreSQL libpq library
+Url: https://www.postgresql.org/
+Version: 14.24
+Requires:
+Requires.private: libssl libcrypto
+Cflags: -I/usr/include/postgresql
+Libs: -L/usr/lib/aarch64-linux-gnu -lpq
+Libs.private:  -lpgcommon -lpgport -lgssapi_krb5 -lm -lldap

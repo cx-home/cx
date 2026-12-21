@@ -1,0 +1,44 @@
+$ curl /health
+status=200
+
+$ curl /saml/metadata                        # what the identity provider imports
+status=200
+starts=<md:EntityDescriptor 
+
+$ curl /auth/login?return-to=/invoices        # begin + park + 302 out
+status=302
+
+$ curl /auth/login?return-to=https://evil.example    # the open redirect
+status=400
+
+$ curl /auth/login?return-to=//evil.example   # ... and the protocol-relative one
+status=400
+
+$ curl /auth/callback?state=NEVER-ISSUED      # a state this deployment never minted
+status=400
+
+$ curl /saml/acs -d SAMLResponse=..&RelayState=https://evil.example
+status=400
+
+$ curl /scim/Users                            # no bearer
+status=401
+
+$ curl /scim/Users -H "Authorization: Bearer wrong"
+status=401
+
+$ curl /scim/Users -H "Authorization: Bearer <the configured token>"
+status=200
+
+$ curl -X POST /scim/Users  -H "Authorization: Bearer <token>"  (provisioning)
+status=201
+
+$ curl /scim/Users/alice -H "Authorization: Bearer <token>"
+status=200
+
+$ curl /auth/frontchannel-logout?sid=S1&iss=...   # an (iss, sid) bound to nothing
+status=200
+
+$ curl /auth/logout                           # always clears, even with no session
+status=302
+
+exit=0

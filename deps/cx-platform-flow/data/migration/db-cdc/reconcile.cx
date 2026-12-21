@@ -1,0 +1,123 @@
+[; db-cdc/reconcile.cx — THE RECONCILIATION, a library: a CX copy compared with its SOURCE database,
+   per table and partition (a reconcile.cxd says how). db-cdc's job runs it every cycle after
+   `apply`; reverse-sync runs it after every reverse sync, where the store is the writer and the
+   legacy table the copy kept current — the comparison is the same either way.
+
+   Per table and partition (a range of the key's numeric part, `width=` keys wide): the row count and
+   the sum, modulo 2^60, of every live row's hash — order-independent — on the source through the
+   gateway and on the store's rows (tombstones excluded, as the source's deleted rows are). A
+   partition that differs is read again on both sides, row by row, to name its first differing keys.
+
+   CTX is {store: the store, connector: a function answering the open connector, feature: the
+   feature's name (its verbs are `<feature>/<verb>`), decl: the [reconcile] declaration}.
+
+     [$rc:reconciled CTX RUN]  [reconciled run= partitions= source-rows= store-rows= drift=
+                                 [partition source= keys= source-rows= store-rows= source-sum=
+                                  store-sum= first-keys=]…], or the first err a source answered
+     [$rc:side CTX SIDE]       one side alone (`source` or `store`): [side name= [table source=
+                                 partitions= rows= sum=]…] ]
+
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+[?def tables ($ctx)
+  [todo about=tables why="what `tables` answers in the reference app" like=db-cdc]]
+[?def part-width ($ctx)
+  [todo about=part-width why="what `part-width` answers in the reference app" like=db-cdc]]
+[?def first-keys-n ($ctx)
+  [todo about=first-keys-n why="what `first-keys-n` answers in the reference app" like=db-cdc]]
+[?def columns-of ($t)
+  [todo about=columns-of why="what `columns-of` answers in the reference app" like=db-cdc]]
+
+[; the rows a source scan call answers at most: its statement's LIMIT ]
+[?const scan-page 10000]
+[?const modulus 1152921504606846976]
+
+[; a row's captured columns, by name, in the declaration's order (a source row's children are its
+   columns, a warehouse row's its fields: the same names, the same text) ]
+[?def values-of ($cols $row)
+  [todo about=values-of why="a row's captured columns, by name, in the declaration's order (a source row's children are its columns, a warehouse row's its fields: the same names, the same text)" like=db-cdc]]
+
+[; a row's hash: the first 60 bits of the SHA-256 of its captured columns joined by U+001F ]
+[?def row-hash ($vals)
+  [todo about=row-hash why="a row's hash: the first 60 bits of the SHA-256 of its captured columns joined by U+001F" like=db-cdc]]
+
+[; the numeric part of a key (`sku-17` is 17), and the partition it falls in ]
+[?def key-number ($t $id)
+  [todo about=key-number why="the numeric part of a key (`sku-17` is 17), and the partition it falls in" like=db-cdc]]
+[?def part-of ($t $w $id)
+  [todo about=part-of why="what `part-of` answers in the reference app" like=db-cdc]]
+[?def part-keys ($t $w $p)
+  [todo about=part-keys why="what `part-keys` answers in the reference app" like=db-cdc]]
+
+[; one row into a side's partitions: {partition: (rows, sum)} ]
+[?def acc-row ($acc $p $h)
+  [todo about=acc-row why="one row into a side's partitions: {partition: (rows, sum)}" like=db-cdc]]
+
+[?def acc-rows ($t $w $cols $acc $rows)
+  [todo about=acc-rows why="what `acc-rows` answers in the reference app" like=db-cdc]]
+
+[; CTX with the connector opened once (`conn`): every call of a reconciliation goes through it ]
+[?def opened impure ($ctx)
+  [todo about=opened why="CTX with the connector opened once (`conn`): every call of a reconciliation goes through it" like=db-cdc]]
+
+[; F over CTX with the table's source calls on ONE connection: a connector `session` on the gateway
+   the table's `via=` names (cx-platform-connector#39), its connector the session's; a table with no
+   `via=` calls as before, a connection a call ]
+[?def in-session impure ($ctx $t $f)
+  [todo about=in-session why="F over CTX with the table's source calls on ONE connection: a connector `session` on the gateway the table's `via=` names (cx-platform-connector#39), its connector the session's; a table with no `via=` calls as before, a connection a call" like=db-cdc]]
+
+[?def gateway-rows impure ($ctx $verb $args)
+  [todo about=gateway-rows why="what `gateway-rows` answers in the reference app" like=db-cdc]]
+
+[; THE SOURCE SIDE of one table: its live rows walked by key, a page a call, through the gateway;
+   {partition: (rows, sum)}, or the err a call answered ]
+[?def source-side impure ($ctx $t $w)
+  [todo about=source-side why="THE SOURCE SIDE of one table: its live rows walked by key, a page a call, through the gateway; {partition: (rows, sum)}, or the err a call answered" like=db-cdc]]
+
+[; the warehouse rows of one table: every `<source>/<id>` alias, listed once a reconcile ]
+[?def table-aliases ($all $t)
+  [todo about=table-aliases why="the warehouse rows of one table: every `<source>/<id>` alias, listed once a reconcile" like=db-cdc]]
+
+[?def alias-id ($t $a)
+  [todo about=alias-id why="what `alias-id` answers in the reference app" like=db-cdc]]
+
+[; a warehouse row, or () when it is a tombstone ]
+[?def live-row impure ($ctx $a)
+  [todo about=live-row why="a warehouse row, or () when it is a tombstone" like=db-cdc]]
+
+[; THE STORE SIDE of one table: {partition: (rows, sum)} over its live warehouse rows ]
+[?def store-side impure ($ctx $t $w $aliases)
+  [todo about=store-side why="THE STORE SIDE of one table: {partition: (rows, sum)} over its live warehouse rows" like=db-cdc]]
+
+[?def hex60 ($n)
+  [todo about=hex60 why="what `hex60` answers in the reference app" like=db-cdc]]
+
+[; one partition's rows on each side, by key, and the first keys whose rows differ (missing on a
+   side, or another hash), in key order ]
+[?def first-differing impure ($ctx $t $w $p $aliases)
+  [todo about=first-differing why="one partition's rows on each side, by key, and the first keys whose rows differ (missing on a side, or another hash), in key order" like=db-cdc]]
+
+[?def sorted-parts ($a $b)
+  [todo about=sorted-parts why="what `sorted-parts` answers in the reference app" like=db-cdc]]
+
+[?def side-of ($m $p)
+  [todo about=side-of why="what `side-of` answers in the reference app" like=db-cdc]]
+
+[; one table reconciled: [table source= partitions= source-rows= store-rows= [partition …]…], a partition for each that differs ]
+[?def reconcile-table impure ($ctx $t $w $all)
+  [todo about=reconcile-table why="one table reconciled: table source= partitions= source-rows= store-rows= partition ……, a partition for each that differs" like=db-cdc]]
+
+[; every table reconciled: [reconciled run= partitions= source-rows= store-rows= drift= [partition …]…],
+   or the first err a source answered ]
+[?def reconciled scope=public impure ($ctx0 $run)
+  [todo about=reconciled why="every table reconciled: reconciled run= partitions= source-rows= store-rows= drift= partition ……, or the first err a source answered" like=db-cdc]]
+
+[; ONE SIDE alone, for an auditor or a measurement: each table's partitions, rows and whole-table
+   checksum (the sum of its partitions' sums) ]
+[?def side scope=public impure ($ctx0 $side)
+  [todo about=side why="ONE SIDE alone, for an auditor or a measurement: each table's partitions, rows and whole-table checksum (the sum of its partitions' sums)" like=db-cdc]]

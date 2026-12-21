@@ -1,0 +1,5 @@
+[flow name="cross"
+  [args [order::string]]
+  [step name="ship" by=:peer to=peer:did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT
+        [do 'carrier/confirm' [order $args/order]]]
+  [step name="invoice" pivot=true [do 'carrier/invoice' [order $args/order]]]]

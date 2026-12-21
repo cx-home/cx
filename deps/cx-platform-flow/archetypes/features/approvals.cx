@@ -1,0 +1,32 @@
+# archetypes/features/approvals.cx — the `approvals/…` acts the flow archetypes bind (flow.md §4.29).
+# A STAND-IN for the standard feature set's approvals verbs: the set is authored and
+# published elsewhere (xap_feature_distribution_market.md §9 item 10), so the
+# archetypes are graded here against this act surface — the same names, fields
+# and [compensates]/[idempotent] declarations a tenant's composed grammar
+# carries. Each act answers its record; nothing here reaches a real system.
+
+[?def request scope=public impure [effects [write]] [compensates withdraw] [returns element]
+  ($subject::string $requester::string $amount::decimal)
+  [requested subject=$subject requester=$requester amount=$amount]]
+
+[?def withdraw scope=public impure [effects [write]] [returns element]
+  ($subject::string $requester::string $amount::decimal)
+  [withdrawn subject=$subject]]
+
+[?def decide scope=public impure [effects [write]] [compensates revoke] [returns element]
+  ($subject::string $decision::any=null)
+  [decided subject=$subject decision=$decision]]
+
+[?def revoke scope=public impure [effects [write]] [returns element]
+  ($subject::string $decision::any=null)
+  [revoked subject=$subject]]
+
+[?def apply scope=public impure [effects [write]] [returns element]
+  ($subject::string)
+  [applied subject=$subject]]
+
+[fn-doc name=request scope=public purity=impure [summary """Open an approval request for a subject; compensated by withdraw."""]]
+[fn-doc name=withdraw scope=public purity=impure [summary """Withdraw an open approval request (the compensator of approvals/request)."""]]
+[fn-doc name=decide scope=public purity=impure [summary """Record the approver decision on a subject; the performer supplies decision. Compensated by revoke."""]]
+[fn-doc name=revoke scope=public purity=impure [summary """Revoke a recorded decision (the compensator of approvals/decide)."""]]
+[fn-doc name=apply scope=public purity=impure [summary """Apply the approved change to its subject — the irreversible commitment of an approval."""]]

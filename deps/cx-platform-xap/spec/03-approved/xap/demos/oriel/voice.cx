@@ -1,0 +1,301 @@
+# voice.cx — the THIRD RENDERER probe (#787 W19, audit H5 / condition 3).
+#
+# The renderer-agnostic claim was tested by two renderers that were built by
+# the same hands in the same waves — the audit's H5 verdict was "untested,
+# not false", and its condition: run a third face over the existing CONTENT
+# NORMAL FORM before the thesis is stated as proven anywhere external.
+#
+# This is that face: a SERIAL renderer — utterances in reading order, no
+# screen, no geometry, no panels, no focus. What a voice assistant or a
+# screen-reader pipeline would say. It is deliberately the smallest honest
+# renderer: it consumes `[$ux:content-of]` output ONLY — never the semantic
+# tree, never either renderer's lowering — because the whole claim under
+# test is that the normal form carries everything a face needs.
+#
+# THE PROBE'S OWN GATE is the design's founding principle applied to itself:
+# a member this face cannot speak is a loud utterance (UNSPOKEN:<name>),
+# never a silent drop — the completeness diff H6 built for verbs, applied to
+# the vocabulary itself. Silence rules exist and are STATED: c:param is
+# payload, not prose (a screen reader does not read hidden POST bodies);
+# c:hidden likewise; an empty c:status is P0-93's correct first paint; a
+# decorative image (alt="") is silence the author declared.
+#
+# Run (the store must be up, drive.cx's convention):
+#   vcx/target/cx --allow-read --allow-net=127.0.0.1:8790 --allow-write \
+#     --allow-clock --allow-random spec/03-approved/xap/demos/oriel/voice.cx
+
+[?lib 'cx-platform/ux' as=ux]
+[?lib 'cx-stdlib/http-client' as=http]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def base impure [returns string] () [?else [$env:var 'CX_UX_BASE'] "http://127.0.0.1:8790"]]
+
+[?def get-view-as impure [returns any] ($sid::string $path::string)
+  [?let [= $r [$http:get [$concat [$base] $path]
+                {headers: [?if [= $sid ""]
+                            [then {Accept: "application/cx"}]
+                            [else {Accept: "application/cx",
+                                   Cookie: [$concat "__Host-oriel-sid=" $sid]}]]}]]
+    [?match $r
+      [case [err @code=$c] [err code=offline message=[$concat "GET " $path " failed"]]]
+      [else [$cx:parse [$http:body-text $r]]]]]]
+
+[?def vtree pure [returns any] ($v::any)
+  [?let [= $t [$ux:first-child $v "ux:tree"]]
+    [?if [$ux:absent $t]
+      [then [ux:text ""]]
+      [else [?let [= $k $t/*] [?if [$ux:absent $k] [then [ux:text ""]] [else [$first $k]]]]]]]]
+
+[?def post-as impure [returns element] ($sid::string $verb::string $body::string)
+  [$http:post [$concat [$base] "/intent/" $verb] $body
+    {headers: [?if [= $sid ""]
+                [then {Content-Type: "application/x-www-form-urlencoded"}]
+                [else {Content-Type: "application/x-www-form-urlencoded",
+                       Cookie: [$concat "__Host-oriel-sid=" $sid]}]],
+     follow-redirects: false}]]
+
+[?def sid-of pure [returns string] ($r::any)
+  [?let
+    [= $hs [?for [in $h $r//header] [where [= [$lower [$string $h@name]] "set-cookie"]] [yield [$string $h@value]]]]
+    [?if [$ux:absent $hs] [then ""]
+      [else [?let [= $v [$first $hs]]
+              [= $kv [$strings:split [$first [$strings:split $v ";"]] "="]]
+              [?if [>= [$count $kv] 2] [then [$nth $kv 2]] [else ""]]]]]]]
+
+[?def oid-of pure [returns string] ($r::any)
+  [?let
+    [= $hs [?for [in $h $r//header] [where [= [$lower [$string $h@name]] "location"]] [yield [$string $h@value]]]]
+    [?if [$ux:absent $hs] [then ""]
+      [else [?let [= $loc [$first $hs]]
+              [= $i [$strings:rfind $loc "/"]]
+              [$strings:slice $loc [+ $i 1] [$strings:length $loc]]]]]]]
+
+# ── the serial face ──────────────────────────────────────────────────────────
+# speak — a content tree becomes utterances, carried on a wrapper element and
+# read back flat (the refusal-carrier discipline, reused).
+
+[?def say pure [returns element] ($s::string) [u [?attr "v" $s]]]
+
+[?def utterances pure [returns any] ($c::any)
+  [?let [= $box [ubox [$speak $c]]]
+    [?for [in $u $box//u]
+      [where [not [= [$string $u@v] ""]]]
+      [yield [$string $u@v]]]]]
+
+[?def speak-kids pure [returns any] ($c::any)
+  [uk [?for [in $k $c/*] [yield [$speak $k]]]]]
+
+[?def body-text pure [returns string] ($c::any)
+  [?if [$ux:found $c/*] [then ""] [else [$string $c]]]]
+
+[?def speak pure [returns any] ($c::any)
+  [?if [$ux:seq-child $c]
+    [then [uk [?for [in $m $c] [yield [$speak $m]]]]]
+    [else [$speak-el $c]]]]
+
+[?def speak-el pure [returns any] ($c::any)
+  [?match [$name $c]
+    [; wrappers from the normal form's own flattening ]
+    [case "c:seq"     [$speak-kids $c]]
+    [case "c:ks"      [$speak-kids $c]]
+    [case "c:k"       [$speak-kids $c]]
+
+    [case "c:region"  [$speak-kids $c]]
+    [case "c:card"    [$speak-kids $c]]
+    [case "c:heading" [uk [$say [$concat "Section: " [$body-text $c]]] [$speak-kids $c]]]
+    [case "c:text"    [$say [$string $c]]]
+    [case "c:field"   [uk [$say [$concat [$ux:str-or $c@label ""] ": " [$body-text $c]]]
+                          [$speak-kids $c]]]
+    [; a tone is meaning: warn and danger are said, ok and info and neutral
+       ride the text alone — a voice that says "ok" before every good thing
+       is a voice nobody leaves on. ]
+    [case "c:badge"
+      [?let [= $t [$ux:str-or $c@tone "neutral"]]
+        [$say [?if [$ux:has-str ("warn", "danger") $t]
+                [then [$concat "Warning: " [$string $c]]]
+                [else [$string $c]]]]]]
+    [case "c:list"    [$speak-kids $c]]
+    [case "c:item"    [$speak-kids $c]]
+    [case "c:table"   [$speak-kids $c]]
+    [case "c:columns" [$say [$reduce [?for [in $k $c/*] [yield [$string $k]]]
+                              [?fn ($a $x) [?if [= $a ""] [then [$concat "Columns: " $x]] [else [$concat $a ", " $x]]]] ""]]]
+    [case "c:column"  [$say ""]]
+    [case "c:rows"    [$speak-kids $c]]
+    [case "c:row"     [$speak-kids $c]]
+    [case "c:cell"    [$say [$body-text $c]]]
+    [case "c:nav"     [$speak-kids $c]]
+    [case "c:nav-item" [$say [$concat "Link: " [$body-text $c]]]]
+    [case "c:link"    [$say [$concat "Link: " [$body-text $c]]]]
+
+    [; THE ACT, in all three states the campaign ruled: plain, confirming
+       (P0-67 — "asks first" is content, the restatement lives at its URL),
+       and unavailable with its why (P0-99). The params are payload and are
+       deliberately not read aloud. ]
+    [case "c:action"
+      [?let [= $lbl [$ux:str-or $c@label ""]]
+        [?if [= [$ux:str-or $c@available "true"] "false"]
+          [then [$say [$concat "Button, unavailable — " [$ux:str-or $c@reason ""] ": " $lbl]]]
+          [else [?if [= [$ux:str-or $c@confirm ""] "true"]
+                  [then [$say [$concat "Button, asks first: " $lbl]]]
+                  [else [$say [$concat "Button: " $lbl]]]]]]]]
+    [case "c:param"   [$say ""]]
+
+    [case "c:form"    [uk [$say [$concat "Form: " [$ux:str-or $c@verb ""]]] [$speak-kids $c]]]
+    [case "c:input"
+      [uk [$say [$concat "Field " [$ux:str-or $c@label ""]
+                  [?if [= [$ux:str-or $c@required "false"] "true"] [then ", required"] [else ""]]
+                  [?if [= [$body-text $c] ""] [then ""] [else [$concat ", currently " [$body-text $c]]]]
+                  [?if [= [$ux:str-or $c@error ""] ""] [then ""] [else [$concat ". Problem: " [$string $c@error]]]]]]
+          [$speak-kids $c]]]
+    [case "c:hidden"  [$say ""]]
+    [case "c:submit"  [$say [$concat "Button: " [$body-text $c]]]]
+    [case "c:error"   [uk [$say "Error."] [$speak-kids $c]]]
+    [case "c:notice"  [uk [$say [$concat "Notice: " [$body-text $c]]] [$speak-kids $c]]]
+    [case "c:select"
+      [uk [$say [$concat "Choice " [$ux:str-or $c@label ""]
+                  [?if [= [$ux:str-or $c@value ""] ""] [then ""] [else [$concat ", currently " [$string $c@value]]]]]]
+          [$speak-kids $c]]]
+    [case "c:option"  [$say [$concat "Option: " [$body-text $c]]]]
+    [case "c:group"   [uk [$say [$concat "Group: " [$ux:str-or $c@label ""]]] [$speak-kids $c]]]
+    [case "c:filter"  [$say [$concat "Search field: " [$ux:str-or $c@label ""]]]]
+
+    [; the depiction speaks its DESCRIPTION — the member's whole reason to
+       carry alt as content. alt="" is silence the author declared (P0-95). ]
+    [case "c:media"
+      [?let [= $alt [$ux:str-or $c@alt ""]]
+        [$say [?if [= $alt ""] [then ""] [else [$concat "Image: " $alt]]]]]]
+    [case "c:grid"    [$speak-kids $c]]
+
+    [case "c:steps"
+      [uk [$say [$concat "Progress, now at " [$ux:str-or $c@current ""] ":"]] [$speak-kids $c]]]
+    [case "c:step"
+      [$say [$concat [$body-text $c]
+              [?match [$ux:str-or $c@state "ahead"]
+                [case "done"    " — done, and still editable"]
+                [case "current" " — you are here"]
+                [else           " — ahead"]]]]]
+    [case "c:quantity"
+      [uk [$say [$concat "Quantity " [$ux:str-or $c@label ""] ": " [$ux:str-or $c@value ""]
+                        ", between " [$ux:str-or $c@min ""] " and " [$ux:str-or $c@max ""]]]
+          [$speak-kids $c]]]
+    [case "c:breadcrumb"
+      [$say [$reduce [?for [in $k $c/*] [yield [$string $k]]]
+              [?fn ($a $x) [?if [= $a ""] [then [$concat "You are at: " $x]] [else [$concat $a ", then " $x]]]] ""]]]
+    [case "c:crumb"   [$say ""]]
+    [case "c:pager"
+      [uk [$say [$concat "Page " [$ux:str-or $c@page ""] " of " [$ux:str-or $c@pages ""]
+                        ", " [$ux:str-or $c@total ""] " items"]]
+          [$speak-kids $c]]]
+    [case "c:page-link" [$say [$concat "Link: page " [$ux:str-or $c@n ""]]]]
+    [case "c:facet"
+      [uk [$say [$concat "Narrow by " [$ux:str-or $c@label ""] ":"]] [$speak-kids $c]]]
+    [case "c:facet-value"
+      [$say [$concat [$body-text $c] ", " [$ux:str-or $c@count ""] " items"
+              [?if [= [$ux:str-or $c@selected "false"] "true"] [then ", selected"] [else ""]]]]]
+    [case "c:sort"
+      [uk [$say [$concat "Order by " [$ux:str-or $c@label ""] ":"]] [$speak-kids $c]]]
+    [case "c:sort-option"
+      [$say [$concat "Option: " [$body-text $c]
+              [?if [= [$ux:str-or $c@selected "false"] "true"] [then ", chosen"] [else ""]]]]]
+    [case "c:aside"
+      [?if [= [$ux:str-or $c@open "false"] "true"]
+        [then [uk [$say [$concat [$ux:str-or $c@label ""] ", open:"]] [$speak-kids $c]]]
+        [else [$say [$concat [$ux:str-or $c@label ""] ", closed"]]]]]
+    [case "c:status"
+      [?if [= [$body-text $c] ""]
+        [then [$say ""]]
+        [else [$say [$concat "Announcement: " [$body-text $c]]]]]]
+
+    [; P0-101: the label announced once, before the group's members — the
+       grouping the visual faces draw as a rail or a box, spoken. W19's probe
+       observed this face flattening where the visual faces group; the panel
+       member is what un-flattens it. ]
+    [case "c:panel"   [uk [$say [$concat [$ux:str-or $c@label ""] ":"]] [$speak-kids $c]]]
+
+    [; THE GATE: a member this face cannot speak refuses loudly. ]
+    [else [$say [$concat "UNSPOKEN:" [$name $c]]]]]]
+
+[?def spoken impure [returns any] ($sid::string $path::string)
+  [$utterances [$ux:content-of [$vtree [$get-view-as $sid $path]]]]]
+
+[?def joined pure [returns string] ($us::any)
+  [$reduce $us [?fn ($a $x) [?if [= $a ""] [then $x] [else [$concat $a "\n" $x]]]] ""]]
+
+[?def unspoken-in pure [returns any] ($us::any)
+  [?for [in $u $us] [where [$strings:starts-with $u "UNSPOKEN:"]] [yield $u]]]
+
+[?def check pure [returns element] ($name::string $ok::bool $detail::string)
+  [step name=$name ok=[?if $ok [then "PASS"] [else "FAIL"]] detail=$detail]]
+
+[?let
+  [= $out [$env:stdout]]
+
+  [; the same driven journey the coverage walker makes, because a voice
+     face's routes have states too. ]
+  [= $c0   [$post-as "" "add-to-basket" "sku=CW-0001&qty=1&return=/basket"]]
+  [= $sid  [$sid-of $c0]]
+  [= $_a   [$post-as $sid "set-address" "name=Ada+Lovelace&line1=12+Dover+Street&city=London&postcode=W1S+4LL&country=United+Kingdom"]]
+  [= $_s   [$post-as $sid "choose-shipping" "code=express"]]
+  [= $_p   [$post-as $sid "choose-payment" "code=card"]]
+
+  [; ── V1  every route SPEAKS — the completeness half ─────────────────────
+     Eleven live routes, one prepared session; the union of their content
+     forms exercises every member the storefront emits, and a member without
+     a speaking rule is a loud UNSPOKEN, never a silent drop. ]
+  [= $routes ("/", "/c/kitchen", "/c/kitchen/cookware", "/search?q=Brack",
+              "/p/CW-0001", "/p/CW-0027", "/basket", "/basket/empty",
+              "/checkout/address", "/checkout/shipping", "/checkout/payment",
+              "/checkout/review", "/account")]
+  [= $walks [wbox [?splice [?for [in $r $routes]
+                             [yield [w [?attr "r" $r]
+                                      [?splice [?for [in $u [$spoken $sid $r]]
+                                                 [yield [u [?attr "v" $u]]]]]]]]]]]
+  [= $allu [?for [in $u $walks//u] [yield [$string $u@v]]]]
+  [= $bad  [$unspoken-in $allu]]
+  [= $v1 [$check "V1 thirteen live routes speak, and nothing is silently unspeakable"
+           [and [$ux:absent $bad] [> [$count $allu] 100]]
+           [$concat [$string [$count $allu]] " utterances over " [$string [$count $routes]]
+                    " routes; " [$string [$count $bad]] " unspoken"]]]
+
+  [; ── V2  the product page says what a buyer needs ───────────────────────── ]
+  [= $pu [$joined [$spoken $sid "/p/CW-0001"]]]
+  [= $v2 [$check "V2 the product page speaks its price and its buy control"
+           [and [$contains $pu "Button: Add to basket"]
+                [and [$contains $pu "Price: $128.00"] [$contains $pu "Image: "]]]
+           "price, depiction and the act, in reading order"]]
+
+  [; ── V3  P0-99 survives its third face ──────────────────────────────────── ]
+  [= $ou [$joined [$spoken $sid "/p/CW-0027"]]]
+  [= $v3 [$check "V3 an unavailable act says so and says why, out loud"
+           [$contains $ou "Button, unavailable — Out of stock: Add to basket"]
+           "the control keeps its place, its label and its reason in a face with no screen"]]
+
+  [; ── V4  the basket speaks its quantities and bounds ─────────────────────
+     W22 (audit letter h): /basket is the basket as PAGE content — the aside no
+     longer rides its own page — so the quantity speaks from /basket and the
+     aside's open state speaks from where the aside now lives: a product page
+     with the basket open. ]
+  [= $bu [$joined [$spoken $sid "/basket"]]]
+  [= $au [$joined [$spoken $sid "/p/CW-0001?basket=open"]]]
+  [= $v4 [$check "V4 the basket speaks the quantity, its bounds, and the aside state"
+           [and [$contains $bu "Quantity Quantity: 1, between 1 and"]
+                [$contains $au "Your basket, open:"]]
+           "c:quantity's value/min/max from the basket page; c:aside's open state from the product page it rides"]]
+
+  [; ── V5  review restates the commitment, spoken ─────────────────────────── ]
+  [= $ru [$joined [$spoken $sid "/checkout/review"]]]
+  [= $v5 [$check "V5 the review step restates the commitment before the act"
+           [and [$contains $ru "Total: "]
+             [and [$contains $ru "Button: Place the order"]
+               [$contains $ru "you are here"]]]
+           "the total, the commit control and the position, all spoken"]]
+
+  [= $steps ($v1, $v2, $v3, $v4, $v5)]
+  [= $fails [?for [in $s $steps] [where [= [$string $s@ok] "FAIL"]] [yield $s]]]
+  [= $report [voice-probe [?splice $steps]]]
+  [$io:write-line $out
+    [$concat [$cx:canonical $report] "\n"
+      [?if [$ux:absent $fails] [then "VOICE: all steps passed"]
+        [else [$concat "VOICE: " [$string [$count $fails]] " FAILED"]]]]]]

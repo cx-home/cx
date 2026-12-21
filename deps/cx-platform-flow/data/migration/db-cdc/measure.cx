@@ -1,0 +1,81 @@
+[; db-cdc/measure.cx [N] — the README's load figures. Not part of the scenario. Needs
+   CX_ORDERS_DB_URL naming an EMPTY postgres database (make measure-check starts one from
+   services.cxd for each run). It prints one cx document, each row a time-like figure and the
+   measured process's peak resident set (/usr/bin/time -l). make measure-check runs it
+   (`cx migration measure-check`).
+
+     cycle             the scenario's first day plus N more stock rows and N more orders (`BULK=N
+                       cx apps.cx bulk`), then ONE cycle (`RUN=cycle-1 cx job.cx run`): captured
+                       from sqlite and postgres, published to the fabric stream, applied to the
+                       store, every row's lineage resolved, the warehouse reconciled; changes
+                       applied a second over the cycle's wall time
+     reconcile-source  RECONCILIATION at $RECONCILE_ROWS rows a table (1 000 000 unless set):
+     reconcile-store   that many stock rows in sqlite and orders in postgres (`FILL=… cx apps.cx
+                       fill`, which replaces the tables), the same rows landed in the store
+                       (measure_store.cx), then each SIDE reconciled alone, its own measured
+                       process — `cx job.cx reconcile source` (both tables through the gateway)
+                       and `cx job.cx reconcile store` (both tables' warehouse rows); rows a second
+                       over each one's wall time. ok=yes needs every table counted whole on both
+                       sides and its two checksums equal.
+     publish-undeclared  the publish path (cx-home/cx-platform-reference#19): $PUBLISH_EVENTS stamped
+     publish-declared    change events (2 000 unless set) published one by one on `cdc/changes` in a
+                       fresh file:// store (measure_publish.cx), each its own measured process — on
+                       the stream undeclared (the current publish figure) and declared (every
+                       publish also checks the event's `schema=` against the recorded versions,
+                       fabric.md §9.3); events a second over each one's wall time
+
+   Landing the store's rows takes longer than reconciling them, and depends only on the cx, the
+   lander and the row count, so the landed store is kept under ../.work/db-cdc-measure/<key>/
+   (key: the sha-256 of those three) and each run reconciles a copy-on-write clone of it (macOS's
+   `/bin/cp -c`, APFS; devbox puts GNU cp, which has no clone flag, first on the PATH) — the
+   measured processes are the two reconciliations, never the landing.
+
+   Run from db-cdc/:  CX_ORDERS_DB_URL=postgres://… CX=../.pin/bin/cx cx --allow-env --allow-read --allow-write --allow-subprocess measure.cx 1000 ]
+
+[?lib 'cx-platform/migration' as=r]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+[?lib 'cx-stdlib/map' as=map]
+[?lib 'cx-stdlib/hash' as=hash]
+[?lib 'cx-stdlib/bytes' as=bytes]
+
+[; the rows measure_store.cx lands in one process ]
+[?const slice 200000]
+
+[; ---- the cycle ------------------------------------------------------------------------------- ]
+
+[?def cycle-row impure ($cx $n)
+  [todo about=cycle-row why="---- the cycle -------------------------------------------------------------------------------" like=db-cdc]]
+
+[; ---- the reconciliation ---------------------------------------------------------------------- ]
+
+[; the landed store for ROWS rows a table: ../.work/db-cdc-measure/<key>/store, landed here when no
+   finished one is kept ]
+[?def landed-store impure ($cx $rows)
+  [todo about=landed-store why="the landed store for ROWS rows a table: ../.work/db-cdc-measure/<key>/store, landed here when no finished one is kept" like=db-cdc]]
+
+[; one side reconciled alone, measured: {exit:, wall:, rss:, doc: [side …] or ()} ]
+[?def side impure ($cx $data $name)
+  [todo about=side why="one side reconciled alone, measured: {exit:, wall:, rss:, doc: side … or ()}" like=db-cdc]]
+
+[?def table-of ($s $source)
+  [todo about=table-of why="what `table-of` answers in the reference app" like=db-cdc]]
+
+[?def reconcile-rows impure ($cx $rows)
+  [todo about=reconcile-rows why="what `reconcile-rows` answers in the reference app" like=db-cdc]]
+
+[; ---- the publish path ------------------------------------------------------------------------ ]
+
+[; MODE's publishes measured, in a fresh store: {ok:, row:} ]
+[?def publish-row impure ($cx $mode $n)
+  [todo about=publish-row why="MODE's publishes measured, in a fresh store: {ok:, row:}" like=db-cdc]]
+
+[?def main impure ($n)
+  [todo about=main why="what `main` answers in the reference app" like=db-cdc]]
+
+[; the size this project is measured at: cx migration measure-check passes it and records it
+   (flow.md §4.32.7); the program's default when it is run by hand ]
+[?const measure-size '1000']
+
+[$r:finish [?fn () [$main [?else [$nth [?to-sequence [$env:argv]] 2] $measure-size]]]]

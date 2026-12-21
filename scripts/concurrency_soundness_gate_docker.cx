@@ -1,0 +1,89 @@
+# scripts/concurrency_soundness_gate_docker.cx — the CXMACH-1 port of concurrency_soundness_gate_docker.sh
+#
+# #145 Linux-Docker concurrency-soundness gate (production parity, the #63 path).
+#
+# Runs scripts/concurrency_soundness_gate.sh inside an arm64 Linux container on
+# macOS (ubuntu:22.04, the release build's base). The checkout is bind-mounted
+# read-only and the build files copied inside (scripts/release_linux.cx's lean
+# copy), the patched V fork is built there from its own tree, and the gate
+# builds its detector and crash binaries through cx-core-code's `cli` recipe
+# over this tree's deps.cxd, exactly as on the host (cx-private#1893) — so the
+# host's vcx/target and third_party/re2/obj are never written.
+#
+# Usage (docker on PATH, its context or DOCKER_HOST naming the runtime):
+#   cx --allow-all scripts/concurrency_soundness_gate_docker.cx                  # default (no fix)
+#   GATE_DEFINES='-d vgc_cloneroots' cx --allow-all scripts/...                  # with the fix
+#   SOUNDNESS_N=24 SOUNDNESS_ROUNDS=15 cx --allow-all scripts/...                # config passthrough
+#   VFORK_SRC=/path/to/candidate/v cx --allow-all scripts/...                    # gate a candidate fork (#657)
+#
+# The container program is the shell script's, byte for byte (CONTAINER-TEXT); the docker
+# run, its mounts and environment are the same; the exit is the container's.
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/process' as=process]
+[?lib 'cx-stdlib/strings' as=strings]
+
+[?def cat scope=public ($parts) [$strings:join $parts '']]
+[?def say scope=public impure ($s) [$env:write-line $s]]
+
+# a directory's physical path (`cd DIR && pwd -P`); a missing one exits 1 as the shell's set -e did
+[?def phys scope=public impure ($dir)
+  [?let [= $argv ('pwd', '-P')]
+        [= $r [$process:run $argv cwd=$dir capture={stdout: :pipe, stderr: :inherit}]]
+    [?match $r [case [err$e] [?let [= $_ [$io:write-line [$env:stderr] [$string $e@message]]] [$env:exit 1]]]
+      [else [$strings:trim-end-chars [$string $r@stdout] "\n"]]]]]
+
+# The container program (bash in the image). Every line carries a leading | (the raw string would
+# otherwise drop its first newline and its common indentation); the bar is cut off line by line.
+[?def CONTAINER-TEXT scope=public () """|
+|    export DEBIAN_FRONTEND=noninteractive
+|    apt-get update -qq
+|    # the release build`s set, and the gate`s: wrk + nc for the HTTP stressors, zsh to run it
+|    apt-get install -y -qq build-essential libsqlite3-dev git make wrk netcat-openbsd procps zsh >/dev/null
+|    # the lean copy of scripts/release_linux.cx: the build files, deps/ without build output,
+|    # the fork and re2 from their mounts; a symlink into the HOST tree dangles here and is dropped
+|    mkdir -p /build && cd /src
+|    tar cf - --exclude="deps/*/vcx/target" \
+|      Makefile VERSION deps.cxd registry vcx scripts conformance docs/llm deps \
+|      | tar xf - -C /build
+|    find /build/deps -type l -lname "/*" -delete
+|    for tp in v re2; do
+|      mkdir -p "/build/third_party/$tp"
+|      ( cd "/src-tp/$tp" && tar cf - --exclude=./v --exclude=./obj --exclude=./.git . ) | tar xf - -C "/build/third_party/$tp"
+|    done
+|    if [ "$V_LOCAL" != 1 ]; then rm -rf /build/third_party/v/thirdparty/tcc; fi
+|    cd /build
+|    git config --global --add safe.directory "*"
+|    if [ "$V_LOCAL" = 1 ]; then make -C third_party/v local=1; else make -C third_party/v; fi
+|    echo "[docker-gate] linux v built: $(third_party/v/v version)"
+|    # the stay-file links and the nested deps/ farm the lean copy dropped: deps-present makes them,
+|    # as the release build`s own targets do (the gate calls core`s cli recipe directly)
+|    make deps-present
+|    # the gate builds both binaries itself (core`s cli recipe, CX_GC carrying the defines)
+|    CX_GC="-gc e $DEFINES" SOUNDNESS_N="$NREACT" SOUNDNESS_ROUNDS="$ROUNDS" zsh scripts/concurrency_soundness_gate.sh
+|  """]
+[?def CONTAINER scope=public ()
+  [$strings:join [?to-array [?for [in $l [$strings:split [$CONTAINER-TEXT] "\n"]] [yield [$strings:slice $l 2 [$strings:length $l]]]]] "\n"]]
+
+[?let
+  [= $self [$path:absolute [$nth [$env:argv] 1]]]
+  [= $root [$path:dirname [$path:dirname $self]]]
+  [= $image [$env:var-or-default 'GATE_IMAGE' 'ubuntu:22.04']]
+  [= $vfork [$phys [$env:var-or-default 'VFORK_SRC' [$cat ($root, '/third_party/v')]]]]
+  [= $re2 [$phys [$cat ($root, '/third_party/re2')]]]
+  [= $nreact [$env:var-or-default 'SOUNDNESS_N' '24']]
+  [= $rounds [$env:var-or-default 'SOUNDNESS_ROUNDS' '15']]
+  [= $defines [$env:var-or-default 'GATE_DEFINES' '']]
+  [= $vlocal [?if [$io:is-file [$cat ($vfork, '/vc/v.c')]] [then '1'] [else '0']]]
+  [= $_h [$say [$cat ('[docker-gate] image=', $image, ' N=', $nreact, ' rounds=', $rounds, " defines='", $defines, "'")]]]
+  [= $dargv ('docker', 'run', '--rm',
+                       '-v', [$cat ($root, ':/src:ro')],
+                       '-v', [$cat ($vfork, ':/src-tp/v:ro')],
+                       '-v', [$cat ($re2, ':/src-tp/re2:ro')],
+                       '-e', [$cat ('NREACT=', $nreact)], '-e', [$cat ('ROUNDS=', $rounds)],
+                       '-e', [$cat ('DEFINES=', $defines)], '-e', [$cat ('V_LOCAL=', $vlocal)],
+                       $image, 'bash', '-euo', 'pipefail', '-c', [$CONTAINER])]
+  [= $r [$process:run $dargv timeout-ms=86400000 capture={stdout: :inherit, stderr: :inherit}]]
+  [$env:exit [?match $r [case [err$e] [?let [= $_ [$io:write-line [$env:stderr] [$string $e@message]]] 127]] [else $r@exit-code]]]]

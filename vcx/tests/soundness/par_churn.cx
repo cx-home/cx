@@ -1,0 +1,39 @@
+# par_churn.cx — the concurrency-soundness gate's [par] stressor (cx-home/cx-private#1923 §2): K workers of the
+# parallel paths the multi-core ledger exercises — parallel [?map … [par K]] (code.md §8.10.5) and a parallel
+# comprehension [?for … [par] …] (§7.3; the default width, ncpu) —
+# each item churning string-keyed maps (a JSON object of M string keys parsed, emitted and parsed again, then
+# its values summed), so the collector runs while K mutators allocate.
+#
+#   cx --allow-all par_churn.cx K CHUNKS M
+#
+# The value-integrity oracle: chunk i's answer is i * M(M-1)/2 by construction, and every chunk of both forms is
+# checked against it, in source order (§7.3: results reassemble by input index), so a swept-while-live map or
+# string read back as someone else's data is a wrong number here even where the 0xbf1 detector is blind. Prints
+# `par-churn ok …` and exits 0, or names the first wrong chunk and exits 1.
+
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+
+# chunk I: a JSON object of M keys "c<I>-<j>" -> I*j, parsed, emitted, parsed again; the sum of its values
+[?def churn ($i $m)
+  [?let [= $text [$str:join ('{', [$str:join [?for [in $j [$range 0 [- $m 1]]] [yield [$str:join ('"', [?str "c{$i}-{$j}"], '":', [$string [* $i $j]]) ""]]] ","], '}') ""]]
+        [= $again [$json:parse [$json:emit [$json:parse $text]]]]
+    [$sum [?for [in $j [$range 0 [- $m 1]]] [yield [?let [= $key [?str "c{$i}-{$j}"]] $again.$key]]]]]]
+
+[?def firstbad ($xs $m)
+  [?let [= $bad [?for [in $p [$range 1 [$count $xs]]] [where [!= [$nth $xs $p] [* $p [$idiv [* $m [- $m 1]] 2]]]] [yield $p]]]
+    [?if [$empty $bad] [then 0] [else [$nth $bad 1]]]]]
+
+[?let [= $argv [$env:argv]]
+      [= $k [$str:to-int [$nth $argv 2]]]
+      [= $n [$str:to-int [$nth $argv 3]]]
+      [= $m [$str:to-int [$nth $argv 4]]]
+      [= $viamap [?map [$range 1 $n] [using [?fn $i [$churn $i $m]]] [par $k]]]
+      [= $viafor [?for [in $i [$range 1 $n]] [par] [yield [$churn $i $m]]]]
+      [= $bm [$firstbad [?to-sequence $viamap] $m]]
+      [= $bf [$firstbad [?to-sequence $viafor] $m]]
+  [?if [and [= $bm 0] [= $bf 0] [= [$count $viamap] $n] [= [$count $viafor] $n]]
+    [then [?do [$env:write-line [?str "par-churn ok k={$k} chunks={$n} keys={$m}"]] [$env:exit 0]]]
+    [else [?do [$env:write-line [?str "par-churn WRONG k={$k}: [?map [par]] first bad chunk {$bm}, [?for [par]] first bad chunk {$bf} (counts {[$count $viamap]} / {[$count $viafor]} of {$n})"]]
+               [$env:exit 1]]]]]

@@ -1,0 +1,40 @@
+$ gpg --decrypt cx.ed.enc.gpg
+exit 0
+gpg: encrypted with cv25519 key, ID 4C8AEC3C91E0F9B6, created 2026-10-23
+      "Ed Test <ed@example.org>"
+plaintext: identical to plain.txt
+$ gpg --decrypt cx.rsa.enc.gpg
+exit 0
+gpg: encrypted with rsa3072 key, ID 43CC29AE3A4E8898, created 2026-10-23
+      "RSA Test <rsa@example.org>"
+plaintext: identical to plain.txt
+$ gpg --decrypt cx.two.enc-signed.asc
+exit 0
+gpg: encrypted with rsa3072 key, ID 43CC29AE3A4E8898, created 2026-10-23
+      "RSA Test <rsa@example.org>"
+gpg: encrypted with cv25519 key, ID 4C8AEC3C91E0F9B6, created 2026-10-23
+      "Ed Test <ed@example.org>"
+gpg: Signature made Fri Oct 23 01:16:11 2026 EDT
+gpg:                using EDDSA key 5F2A67E86BC5E17219859EC2D111248116C8978B
+gpg: Good signature from "Ed Test <ed@example.org>" [unknown]
+gpg: WARNING: Using untrusted key!
+plaintext: identical to plain.txt
+$ gpg --verify cx.ed.sig plain.txt
+gpg: Signature made Fri Oct 23 01:16:11 2026 EDT
+gpg:                using EDDSA key 5F2A67E86BC5E17219859EC2D111248116C8978B
+gpg: Good signature from "Ed Test <ed@example.org>" [unknown]
+gpg: WARNING: Using untrusted key!
+exit 0
+$ gpg --verify cx.rsa.sig plain.txt
+gpg: Signature made Fri Oct 23 01:16:11 2026 EDT
+gpg:                using RSA key 82BED64B0A7BB41202F850E1A53EFE5B6BA985BB
+gpg: Good signature from "RSA Test <rsa@example.org>" [unknown]
+gpg: WARNING: Using untrusted key!
+exit 0
+$ gpg --decrypt cx.locked.signed.gpg   (a signed message, not encrypted)
+gpg: Signature made Fri Oct 23 01:16:11 2026 EDT
+gpg:                using EDDSA key C712EAA8C928B720E49F746C6F29533FAAA45330
+gpg: Good signature from "Locked Test <locked@example.org>" [unknown]
+gpg: WARNING: Using untrusted key!
+exit 0
+plaintext: identical to plain.txt

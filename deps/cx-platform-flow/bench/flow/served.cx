@@ -1,0 +1,90 @@
+[; bench/flow/served.cx — §9 row 3 (WF-14) and #1317 step 2: ONE WRITER of the
+   SERVED-STORE parallel-writer row. The step (`run.sh`) boots one
+   `cx store-serve` daemon and runs N of these AS SEPARATE PROCESSES against
+   it, which is the only shape that tests the claim the design rests on:
+   THE PER-STREAM COMMIT LOCK IS THE ONLY SERIALIZATION POINT.
+
+   Why a separate process per writer and not N reactors in one. A courier is
+   "any process holding the flow capability" (§4.23), so N couriers are N
+   processes; N fibers in one process would share one client, one connection
+   and one GC, and a flat curve there would be evidence about this program's
+   concurrency rather than about the store's locking. The first measurement
+   (ledger/bench_flow_first_measurement_2026_09_04.md) says exactly this row
+   is missing: "64 SIMULTANEOUS writers never run (needs the served store)".
+
+   Each writer owns ITS OWN stream — `bench-served-<id>` — and runs
+   CX_FLOW_BENCH_RUNS 4-step runs in it, so nothing here contends on a stream
+   with another writer. That is deliberate: the row this program feeds is the
+   one that says N writers on N streams do NOT serialize against each other.
+   A same-stream contention row would be a different measurement (and would
+   measure the CAS retry path, not the lock's scope).
+
+   Answers ONE line the step sums:
+     [writer-row id=<id> streams=1 transitions=<n> ns=<elapsed> per-s=<n/s>]
+   `transitions` is COUNTED from the journal, never assumed from the step
+   count — a run that parked writes fewer, and a row derived from what was
+   asked for rather than from what landed is the vacuous-gate class. ]
+[?lib 'cx-platform/flow']
+[?lib 'cx-platform/store']
+[?lib 'cx-platform/journal']
+[?lib 'cx-stdlib/env']
+
+[?def bench-undo impure [effects] ($n=0) [undone n=$n]]
+[?def bench-act impure [effects] [compensates bench-undo] ($n=0) [acted n=$n]]
+
+[?def mk-doc scope=private pure [returns element] ($steps::int)
+  [$cx:parse [$concat "[flow name='sv' [args [order::string]] "
+    [$str-join [?for [in $i [$range 1 $steps]]
+      [yield [$concat "[step name='s" [$string $i] "' [do 'bench/act' [n " [$string $i] "]]]"]]] " "]
+    "]"]]]
+
+[?def count-ts scope=private impure [returns int] ($j $stream::string)
+  [$count [?to-sequence [?for [in $en [$journal:since $j 1 $stream]]
+    [in $flat [?to-sequence [?for [in $t [$cx:select $en "//flow-transition"]] [yield $t]]]] [yield $flat]]]]]
+
+[?def run-one scope=private impure [returns any] ($j $e $doc $stream::string $nonce::string)
+  [?let [= $o {env: $e flow: $doc actor: "did:key:z6Mk" authority: "cap:c1" nonce: $nonce stream: $stream}]
+    [$flow:start $j $doc [args [order "o"]] $o]]]
+
+[?def f-done scope=private pure [returns bool] ($r)
+  [= [$string $r@status] "done"]]
+
+[?def run-k scope=private impure [returns int] ($j $e $doc $stream::string $tag::string $k::int)
+  [?if [< $k 1] [then 0]
+    [else [?let [= $r [$run-one $j $e $doc $stream [$concat $tag "-" [$string $k]]]]
+      [+ [?if [$f-done $r] [then 1] [else 0]]
+         [$run-k $j $e $doc $stream $tag [- $k 1]]]]]]]
+
+[?def per-s scope=private pure [returns int] ($n::int $ns::int)
+  [?if [< $ns 1] [then 0] [else [$div [* $n 1000000000] $ns]]]]
+
+[; the writer's id and the store URL are the step's, never guessed: a default
+   URL here would let a mis-wired step measure a mem:// store and report it as
+   the served row, which is the one thing this row must not be able to do. ]
+[?let [= $id [$env:var-or-default "CX_FLOW_BENCH_WRITER" ""]]
+[= $url [$env:var-or-default "CX_FLOW_BENCH_STORE" ""]]
+[= $runs [$str-to-int [$env:var-or-default "CX_FLOW_BENCH_RUNS" "5"]]]
+[= $did [$env:var-or-default "CX_FLOW_BENCH_XSP_DID" ""]]
+[= $seed-env [$env:var-or-default "CX_FLOW_BENCH_XSP_SEED_ENV" ""]]
+[?if [or [= $id ""] [= $url ""]]
+  [then [err code=cx-err:CXER4965
+          message="bench/flow/served.cx needs CX_FLOW_BENCH_WRITER and CX_FLOW_BENCH_STORE — it never defaults to a store, because a defaulted mem:// would be reported as the served row"]]
+  [else [?if [or [and [= $did ""] [not [= $seed-env ""]]] [and [not [= $did ""]] [= $seed-env ""]]]
+  [then [err code=cx-err:CXER4965
+          message="bench/flow/served.cx needs BOTH CX_FLOW_BENCH_XSP_DID and CX_FLOW_BENCH_XSP_SEED_ENV or neither — a client identity is a pair (store.md, xsp-did + xsp-seed-env), and half of one would attach ANONYMOUSLY against a mutual daemon and report the refusal as a slow row"]]
+  [else [?let
+    [= $s [?if [= $did ""]
+            [then [$store:open $url]]
+            [else [$store:open-opts $url [map xsp-did=$did xsp-seed-env=$seed-env]]]]]
+    [= $j [$journal:attach $s "acme"]]
+    [= $e [resolver
+            [act name='bench/act' resolved='sha2-256:11' compensates='bench/undo' [fn $bench-act]]]]
+    [= $doc [$mk-doc 4]]
+    [= $stream [$concat "bench-served-" $id]]
+    [= $t0 [$time-monotonic-now]]
+    [= $done [$run-k $j $e $doc $stream [$concat "sv:" $id] $runs]]
+    [= $t1 [$time-monotonic-now]]
+    [= $ns [- $t1 $t0]]
+    [= $ts [$count-ts $j $stream]]
+      [writer-row id=$id streams=1 runs=$runs done=$done
+                  transitions=$ts ns=$ns per-s=[$per-s $ts $ns]]]]]]]]

@@ -162,11 +162,27 @@
                            " — a query over a stub is a corpus defect; fix the fixture's input or the program (CXF-8)"]]]
       [else $r]]]]
 
+# The dataset box (cx pivots, cx-private#2026): a fixture over $data opens with the two lines the page
+# itself puts before a program when a sample table is chosen (playground.js datasetPrelude) —
+#   [?lib 'cx-stdlib/csv' as=cxds]
+#   [?const data [$cxds:parse-with-schema "<the sample's CSV>" {…}]]
+# The entry shows the program after them (`src`) and records them as `prelude`; the page selects the
+# sample whose prelude they are, and the primer gate holds the two to each other.
+[?const DS-HEAD "[?lib 'cx-stdlib/csv' as=cxds]\n[?const data "]
+[?def dataset-prelude scope=public ($code)
+  [?if [$strings:starts-with $code DS-HEAD]
+    [then [?let [= $lines [$strings:split $code "\n"]]
+            [$concat [$nth $lines 1] "\n" [$nth $lines 2] "\n"]]]
+    [else ""]]]
+
 # entry: one picker row, as a JSON-ready map.
 [?def entry scope=public impure ($n $r $index $differs)
   [?let [= $id [$string [$map:get $r "id"]]]
         [= $sec [$pb:lookup $index $id TEMPLATE]]
-        [= $code [?else [$map:get $sec "in-code"] ""]]
+        [= $code0 [?else [$map:get $sec "in-code"] ""]]
+        [= $pre [$dataset-prelude $code0]]
+        [= $code [?if [= $pre ""] [then $code0]
+                   [else [$strings:slice $code0 [+ [$strings:length $pre] 1] [$strings:length $code0]]]]]
         [= $data0 [?else [$map:get $sec "in-cx"] "[empty]"]]
         [= $data [?if [= $data0 "[empty]"] [then ""] [else $data0]]]
         [= $xml [?else [$map:get $sec "in-xml"] ""]]
@@ -200,7 +216,7 @@
        stub). Written here, not inside the map: the data reader refuses a
        comment in a map's entry position, so one there makes this file
        accepted-by-one in reader-parity (CXF-8) ]
-    {n: $n,
+    [$with-prelude $pre {n: $n,
      id: $id,
      suite: [$suite-label [$string [$map:get $sec "suite"]]],
      heading: [$string [$map:get $r "heading"]],
@@ -217,7 +233,11 @@
      exit: [$string [?else [$map:get $sec "exit-code"] ""]],
      runnable: [= $why ""],
      why: $why,
-     wasmUnsupported: [$string [?else [$map:get $differs $id] ""]]}]]
+     wasmUnsupported: [$string [?else [$map:get $differs $id] ""]]}]]]
+
+# with-prelude: the entry, with its dataset prelude when its fixture binds $data (no key otherwise).
+[?def with-prelude scope=public ($pre $m)
+  [?if [= $pre ""] [then $m] [else [$map:put $m "prelude" $pre]]]]
 
 [?def render scope=public ($entries)
   [?let [= $out {examples: $entries}]

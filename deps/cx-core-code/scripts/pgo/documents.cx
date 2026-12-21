@@ -1,0 +1,35 @@
+[; scripts/pgo/documents.cx — the two documents scripts/pgo_train.sh converts on the command line
+   (https://github.com/cx-home/cx-core-code/issues/464). `cx --from=json --to=json FILE` has a
+   reader and a writer of its own that no program calls, so neither the conformance corpus nor
+   records.cx entered them: they were compiled as cold code, for size, and their speed moved
+   from build to build. The documents are orders, data of this program's own and no measured
+   workload's; every field is a function of the record number, so each build trains on the
+   same bytes.
+
+   `cx --allow-read --allow-write scripts/pgo/documents.cx DIR` writes DIR/orders.json and
+   DIR/orders.csv (DIR exists) ]
+
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/json' as=json]
+[?lib 'cx-stdlib/env' as=env]
+[?lib 'cx-stdlib/strings' as=str]
+
+[?const states ('open', 'paid', 'shipped', 'returned', 'void')]
+[?const lands ('NO', 'SE', 'DK', 'FI', 'IS', 'EE', 'LV')]
+
+[; order I: a flat part, a nested map and an array of maps ]
+[?def order ($i)
+  {order: $i, state: [$nth $states [+ 1 [% $i 5]]], land: [$nth $lands [+ 1 [% $i 7]]],
+   total: [/ [cast [% [* $i 53] 900] :float] 8.0e0], paid: [= [% $i 2] 0],
+   lines: [?for-array [in $l [$range 1 [+ 1 [% $i 3]]]] [yield {sku: [?str "S-{[% [* $i $l] 97]}"], qty: [+ 1 [% $l 3]]}]],
+   ship: {zip: [?str "{[% [* $i 11] 9000]}"], note: [?str "handle with care {[% $i 13]}"]}}]
+
+[?def row ($i)
+  [?str "{$i},{[$nth $states [+ 1 [% $i 5]]]},{[$nth $lands [+ 1 [% $i 7]]]},{[+ 1 [% $i 9]]},{[% [* $i 31] 500]}.{[% $i 100]}"]]
+
+[?let [= $dir [$nth [$env:argv] 2]]
+      [= $j [$io:write-file [?str "{$dir}/orders.json"]
+              [$json:emit [?for-array [in $i [$range 1 40000]] [yield [$order $i]]]]]]
+      [= $c [$io:write-file [?str "{$dir}/orders.csv"]
+              [$concat 'order,state,land,qty,price\n' [$str:join [?for [in $i [$range 1 60000]] [yield [$row $i]]] "\n"]]]]
+  [?do $j $c [$env:write-line 'documents: orders.json, orders.csv'] [$env:exit 0]]]

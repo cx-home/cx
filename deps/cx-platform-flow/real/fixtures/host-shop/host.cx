@@ -1,0 +1,16 @@
+# real/fixtures/host-shop/host.cx XAPDOC STOREDIR PORT TENANT — a DEPLOYMENT
+# HOST as a process of its own (RULED: XAP-1a, XAP-1b): boot the installed
+# deployment document non-blocking, hold the process for three seconds with a
+# `[?sleep]` — the embedding program's own blocking point, which is the boot
+# fiber's safepoint where the courier fires — and answer the runtime handle,
+# which carries the boot [restore-report …].
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/env' as=env]
+[?let [= $argv [$env:argv]]
+      [= $x [$first [$cx:select [$cx:parse [$io:read-file [$nth $argv 2]]] "//xap"]]]
+      [= $s [$store:open [$concat "file://" [$nth $argv 3]]]]
+      [= $rt [$xap:host $x {url: [$concat "http://127.0.0.1:" [$nth $argv 4]] store: $s block: false tenant: [$nth $argv 5]}]]
+      [= $w [?sleep 3000ms]]
+  $rt]

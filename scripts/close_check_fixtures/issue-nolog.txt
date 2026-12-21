@@ -1,0 +1,3 @@
+Fixture issue: a met read with nothing re-runnable cited.
+
+BAR READ: fixture — the done-when read quoted with its log path (scripts/close_check_fixtures/issue-nolog.txt; round 73 (f))

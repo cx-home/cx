@@ -1,0 +1,16 @@
+[test-suite name=corpus-verb-suite-gate-no-reason ring=1 gate=advisory
+
+ [# An advisory suite states why its failures do not block (D49a, #1633) —
+    the reason= the register row used to carry travels with the element now.
+    gate=advisory with no reason= is refused by name (exit 2). #]
+
+ [case id=corpus-verb-gate-no-reason-001 level=core
+  [tags corpus-verb suite-gate]
+  [in-code [#
+[+ 1 2]
+#]]
+  [out-text [#
+3
+#]]
+ ]
+]

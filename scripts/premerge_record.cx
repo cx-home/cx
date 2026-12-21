@@ -10,6 +10,16 @@
 #   cx --allow-all scripts/premerge_record.cx          (or: make premerge-record)
 #   PREMERGE_REPOS='cx-platform-net cx-core-code' PREMERGE_JOBS=4 cx --allow-all scripts/premerge_record.cx
 #   PREMERGE_ANY_LOAD=1 cx --allow-all scripts/premerge_record.cx   (run over the load bound too)
+#   PREMERGE_REFUSE=1 cx --allow-all scripts/premerge_record.cx     (or: make premerge-gate — the refusing read)
+#   PREMERGE_REFUSE=1 PREMERGE_TIER=gate cx --allow-all scripts/premerge_record.cx   (only the tier=gate rows of scripts/premerge_gate.cxd)
+#
+# THE REFUSING READ (cx-private#2154). A pinned repository's `make check` went red under the merged
+# cx (cx-platform-flow's corpus, 11-28 to 12-06) and no gate turned red: this recorder names a red run
+# and exits 0. PREMERGE_REFUSE=1 is the same run as a gate: every red repository is named on a
+# `premerge-gate: RED <repo> rc=<rc>` line with the corpus `FAIL <case>` lines of its log, and the run
+# exits 1; all green prints `premerge-gate: OK` and exits 0. It runs over the load bound too (a
+# refusing read never passes by not running), and then writes no row: a wall taken over the bound is
+# not a premerge-* measurement. Proof: scripts/premerge_gate_selftest.cx on a planted scratch pin.
 #
 # CXMACH-1: the cx rewrite of scripts/premerge_record.sh. The PREMERGE_JOBS slots are children of
 # this program (`premerge_record.cx --one <repo>`, each printing its one `<repo> <rc> <seconds>
@@ -18,6 +28,11 @@
 # printed them. Rows go through scripts/verification_timings.cx (write-row), the load through its
 # sample-load. Every repository's `make` sees the environment the shell exported to it: W, ROOT, CX,
 # RUN_LOAD, RE2_DIR, LIBCX_PATH, LIBCX_LIB_DIR, DB_REAL_CX, RUSTUP_HOME.
+# A ROW'S LOAD (cx-private#2002) is the highest one-minute load seen through that row: the record
+# run's start (RUN_LOAD, which still decides whether the run starts at all), the row's own start,
+# a sample every 30 s while its makes run, and its end. It was RUN_LOAD alone, one reading at the
+# start of a run whose longest row lasts 20 minutes, so a row taken beside a build read quiet and
+# spoke to the premerge-* bound (verification_budget.cxd's rows-from-why).
 # Proof: the output and the written timings file byte-identical to the shell script's on planted
 # trees (repositories green, red at `make deps`, red at `make check`, absent; the longest-first
 # order from a planted file; PREMERGE_REPOS; the load bound at PREMERGE_LOAD 42 / 8 / 8.01 / n/a and
@@ -26,7 +41,8 @@
 # repository at all prints its 0-row line and exits 0 (the shell's xargs refused the first, both
 # then died on `set -u`'s empty array and exited 1 with nothing written).
 #
-# Exit 0 when it measured (whatever it found); 2 when it cannot run at all.
+# Exit 0 when it measured (whatever it found); 2 when it cannot run at all. With PREMERGE_REFUSE=1:
+# exit 1 when any pinned repository is red (or cannot be cloned), 0 when every one is green.
 
 [?lib 'cx-stdlib/io'      as=io]
 [?lib 'cx-stdlib/env'     as=env]
@@ -58,6 +74,24 @@
 [?def into scope=public impure ($argv $cwd $file)
   [?let [= $h [$process:spawn $argv cwd=$cwd stdin=:discard stdout=$file stderr=:stdout]]
     [?match $h [case [err$e] 127] [else [?else [$process:wait $h] 127]]]]]
+# the higher of two one-minute loads as written (an unreadable one, 999, wins: a number nobody can defend is loaded)
+[?def max-load scope=public ($a $b) [?if [> [$num $b] [$num $a]] [then $b] [else $a]]]
+# one sample of the one-minute load (verification_timings.cx sample-load); 999 when it cannot be read
+[?def sample scope=public impure ($vt)
+  [?let [= $r [$process:run ([$env:executable-path], '--allow-all', $vt, 'sample-load') stdin=:discard]]
+    [?match $r [case [err$e] '999'] [else [?let [= $s [$strings:trim [$string $r@stdout]]] [?if [= $s ''] [then '999'] [else $s]]]]]]]
+# into-sampled is `into` that also answers the HIGHEST one-minute load seen through the command:
+# l0 (the load before it), a sample every 30 s while it runs and one at its end (cx-private#2002).
+# A premerge row is quiet only when the box was quiet THROUGH it: the 1,975 s premerge-cx-binding-v
+# row of 2026-10-20 read load 2.57, the record run's START, while a cx build beside it held load1
+# at 13-16 (sseat on #2002), and rows like it pushed the family median over its bound.
+[?def into-sampled scope=public impure ($argv $cwd $file $vt $l0)
+  [?let [= $h [$process:spawn $argv cwd=$cwd stdin=:discard stdout=$file stderr=:stdout]]
+    [?match $h [case [err$e] {rc: 127, load: $l0}]
+      [else [?loop [= $mx $l0]
+              [?let [= $x [?else [$process:wait-timeout $h 30000] -99999]]
+                    [= $m2 [$max-load $mx [$sample $vt]]]
+                [?if [= $x -99999] [then [continue $m2]] [else [break {rc: $x, load: $m2}]]]]]]]]]
 [?def quiet-run scope=public impure ($argv)
   [?let [= $r [$process:run $argv stdin=:discard capture={stdout: :discard, stderr: :inherit}]] [?match $r [case [err$e] 127] [else $r@exit-code]]]]
 
@@ -73,32 +107,44 @@
         [= $ok [and [= $cl 0]
                     [= [$quiet-run ('git', '-C', $c, 'remote', 'set-url', 'origin', [$cat ('https://github.com/cx-home/', $r, '.git')])] 0]]]
     [?if [not $ok] [then [$say [$cat ($r, ' clone-failed 0 0')]]]
-      [else [?let [= $l [$env:var-or-default 'RUN_LOAD' '']]
+      [else [?let [= $vt [$cat ($root, '/scripts/verification_timings.cx')]]
+                  # the row's load: the highest of the record run's start (RUN_LOAD), this row's own
+                  # start, every 30 s through it and its end (into-sampled, cx-private#2002)
+                  [= $l [$max-load [$env:var-or-default 'RUN_LOAD' ''] [$sample $vt]]]
                   [= $log [$cat ($w, '/', $r, '.log')]]
                   [= $t0 [$now-s]]
                   # ordered by data: $t0 gates the first make, the second clock read sits behind $rc
-                  [= $drc [?if [> $t0 0] [then [$into ('make', 'deps', [$cat ('CX_BIN=', $x)]) $c $log]] [else 127]]]
-                  [= $rc [?if [not [= $drc 0]] [then $drc]
+                  [= $dr [?if [> $t0 0] [then [$into-sampled ('make', 'deps', [$cat ('CX_BIN=', $x)]) $c $log $vt $l]] [else {rc: 127, load: $l}]]]
+                  [= $drc $dr/rc]
+                  [= $kr [?if [not [= $drc 0]] [then $dr]
                            [else [?let [= $ck [$cat ($log, '.check')]]
-                                       [= $k [$into ('make', 'check', [$cat ('CX_BIN=', $x)],
+                                       [= $k [$into-sampled ('make', 'check', [$cat ('CX_BIN=', $x)],
                                                      [$cat ('RE2_DIR=', [$env:var-or-default 'RE2_DIR' ''])],
                                                      [$cat ('LIBCX_PATH=', [$env:var-or-default 'LIBCX_PATH' ''])],
-                                                     [$cat ('LIBCX_LIB_DIR=', [$env:var-or-default 'LIBCX_LIB_DIR' ''])]) $c $ck]]
+                                                     [$cat ('LIBCX_LIB_DIR=', [$env:var-or-default 'LIBCX_LIB_DIR' ''])]) $c $ck $vt $dr/load]]
                                    [?let [= $_a [$io:append-file $log [$read-or-empty $ck]]] [= $_r [$io:remove $ck]] $k]]]]]
+                  [= $rc $kr/rc]
                   [= $secs [?if [>= $rc 0] [then [- [$now-s] $t0]] [else [- [$now-s] $t0]]]]
-              [$say [$cat ($r, ' ', [$string $rc], ' ', [$string $secs], ' ', $l)]]]]]]]
+              [$say [$cat ($r, ' ', [$string $rc], ' ', [$string $secs], ' ', $kr/load)]]]]]]]
 
 # ── the plan ────────────────────────────────────────────────────────────────
 # PREMERGE_REPOS as given (its order kept); else deps/*/ whose Makefile has a line starting `check:`,
 # in name order, then longest first by each one's last recorded seconds when the timings file is
 # readable (no row = 0; plan order kept among equals, as `sort -s -k1,1nr`).
 [?const CHECK-RX [$re:compile "(^|\n)check:"]]
+# PREMERGE_TIER=gate|after (cx-private#2154 S3): only the repositories whose scripts/premerge_gate.cxd row
+# carries that tier (a repository with no row is kept: check-premerge-gate-manifest refuses it).
+[?def tier-of scope=public impure ($root $r)
+  [?let [= $ms [?to-array [$re:find-all [$re:compile [$cat ("\\[row repo=", $r, "\\s+tier=(\\S+)")]] [$read-or-empty [$cat ($root, '/scripts/premerge_gate.cxd')]]]]]
+    [?if [= [$count $ms] 0] [then ''] [else [$re:group [$nth $ms 1] 1]]]]]
 [?def plan scope=public impure ($root $timings)
   [?let [= $given [$var 'PREMERGE_REPOS' '']]
+        [= $tier [$var 'PREMERGE_TIER' '']]
     [?if [not [= $given '']] [then [?to-array [$strings:split-whitespace $given]]]
       [else [?let [= $all [?to-array [?for [in $d [$sort [?to-array [?for [in $e [?else [$io:list-dir [$cat ($root, '/deps')]] ()]] [yield [$string $e]]]]]]
                                    [where [and [$io:is-directory [$cat ($root, '/deps/', $d)]]
-                                               [> [$count [?to-array [$re:find-all $CHECK-RX [$read-or-empty [$cat ($root, '/deps/', $d, '/Makefile')]]]]] 0]]]
+                                               [> [$count [?to-array [$re:find-all $CHECK-RX [$read-or-empty [$cat ($root, '/deps/', $d, '/Makefile')]]]]] 0]
+                                               [or [= $tier ''] [= [$tier-of $root $d] ''] [= [$tier-of $root $d] $tier]]]]
                                    [yield $d]]]]
                   [= $t [$read-or-empty $timings]]
               [?if [not [$io:is-file $timings]] [then $all]
@@ -147,6 +193,27 @@
     [?if [= $t ''] [then null]
       [else [?to-array [?for [in $i [$range $from $k]] [yield [$say [$cat ('      ', [$nth $body $i])]]]]]]]]]
 
+# gate-red — the refusing read's line for one red repository (cx-private#2154): its name and rc, then
+# each corpus `FAIL <case>` line of its log (at most 20), so the red names the case, not only the repo.
+[?def gate-red scope=public impure ($r $rc $log)
+  [?let [= $fl [?to-array [?for [in $l [$strings:split [$read-or-empty $log] "\n"]] [where [$strings:starts-with $l 'FAIL ']] [yield $l]]]]
+        [= $k [?if [> [$count $fl] 20] [then 20] [else [$count $fl]]]]
+    [$strings:join [?to-array [?for [in $xs (([$cat ('premerge-gate: RED ', $r, ' rc=', $rc, ' — its make deps + make check is red under this tree', "'", 's cx')]),
+                                              [?to-array [?for [in $i [$range 1 $k]] [yield [$cat ('    ', [$nth $fl $i])]]]])] [in $x $xs] [yield $x]]] "\n"]]]
+
+# keep-logs (cx-platform-store#178): each repository's `make deps` + `make check` log, copied out of
+# the temporary directory before it is removed, to <dir>/<repo>.log (PREMERGE_LOG_DIR, default
+# vcx/target/premerge-logs). The 6722 s red premerge-cx-platform-store row of merge 473 named
+# `failing: main` and nothing else: the per-file lines (which test, how long it compiled and ran)
+# went with the directory. Answers the count of logs kept.
+[?def keep-logs scope=public impure ($w $dir $repos)
+  [?let [= $_m [?else [$io:make-dirs $dir] null]]
+    [$sum [?to-array [?for [in $r $repos]
+            [yield [?let [= $src [$cat ($w, '/', $r, '.log')]]
+                     [?if [$io:is-file $src]
+                       [then [?match [$io:write-file [$cat ($dir, '/', $r, '.log')] [$read-or-empty $src]] [case [err$e] 0] [else 1]]]
+                       [else 0]]]]]]]]]
+
 [?def main scope=public impure ($self)
   [?let [= $root [$path:dirname [$path:dirname $self]]]
         [= $cx [$var 'CX_BIN' [$cat ($root, '/deps/cx-core-code/vcx/target/cx')]]]
@@ -162,7 +229,9 @@
                          [?match $r [case [err$e] '999'] [else [$strings:trim [$string $r@stdout]]]]]]]
         [= $bound [$var 'CX_BENCH_MAX_LOAD' '8']]
         [= $quiet [and [$re:matches [$re:compile "[0-9.]+"] $run-load] [<= [$num $run-load] [$num $bound]]]]
-        [?if [and [not [= [$var 'PREMERGE_ANY_LOAD' '0'] '1']] [not $quiet]]
+        [= $any-load [= [$var 'PREMERGE_ANY_LOAD' '0'] '1']]
+        [= $refuse [= [$var 'PREMERGE_REFUSE' '0'] '1']]
+        [?if [and [not $any-load] [not $quiet] [not $refuse]]
           [then [?do [?to-array [?for [in $r $repos] [yield [$say [$cat ('  premerge-', $r, '  not run (load ', $run-load, ')')]]]]]
                      [$say [$cat ('premerge-record: not run (load ', $run-load, ' over the bound ', $bound, '): 0 row(s) to ', $timings)]]
                      [$env:exit 0]]]
@@ -189,19 +258,30 @@
                                     [= $rc [?if [> $nf 1] [then [$nth $f 2]] [else '']]]
                                     [= $secs [?if [> $nf 2] [then [$nth $f 3]] [else '']]]
                                     [= $load [?if [> $nf 3] [then [$nth $f 4]] [else '']]]
-                                [?if [= $r ''] [then {rec: 0, red: ''}]
+                                [?if [= $r ''] [then {rec: 0, red: '', gate: ''}]
+                                  [else [?if [and [= $rc '0'] [not [or $quiet $any-load]]]
+                                    [then [?let [= $_s [$say [$cat ('  premerge-', $r, '  ', $secs, 's  load ', $load, '  green, NOT recorded (run load ', $run-load, ' over the bound ', $bound, ')')]]]
+                                            {rec: 0, red: '', gate: ''}]]
                                   [else [?if [= $rc '0']
                                     [then [?let [= $_w [$process:run ([$env:executable-path], '--allow-all', $vt, 'write-row', $tfile, [$cat ('premerge-', $r)], $secs, $load, $at) stdin=:discard]]
                                                 [= $_s [$say [$cat ('  premerge-', $r, '  ', $secs, 's  load ', $load, '  recorded')]]]
-                                            {rec: 1, red: ''}]]
+                                            {rec: 1, red: '', gate: ''}]]
                                     [else [?let [= $_s [$say [$cat ('  premerge-', $r, '  ', $secs, 's  rc=', $rc, '  NOT recorded (its check is red: tail below)')]]]
                                                 [= $_t3 [$tail3 [$cat ($w, '/', $r, '.log')]]]
-                                            {rec: 0, red: [$cat (' ', $r)]}]]]]]]]]]]
+                                            {rec: 0, red: [$cat (' ', $r)], gate: [$gate-red $r $rc [$cat ($w, '/', $r, '.log')]]}]]]]]]]]]]]]
             [= $rec [$sum [?to-array [?for [in $o $outs] [yield $o/rec]]]]]
             [= $red [$cat [?to-array [?for [in $o $outs] [yield $o/red]]]]]
+            [= $gates [?to-array [?for [in $o $outs] [where [not [= $o/gate '']]] [yield $o/gate]]]]
+            [= $kept [$keep-logs $w [$var 'PREMERGE_LOG_DIR' [$cat ($root, '/vcx/target/premerge-logs')]] $repos]]
             [?do [$say [$cat ('premerge-record: ', [$string $rec], ' row(s) to ', $timings, [?if [= $red ''] [then ''] [else [$cat ('; red, not recorded:', $red)]]])]]
+                 [$say [$cat ('premerge-record: ', [$string $kept], ' check log(s) kept in ', [$var 'PREMERGE_LOG_DIR' [$cat ($root, '/vcx/target/premerge-logs')]])]]
                  [?else [$io:remove-tree $w] null]
-                 [$env:exit 0]]]]]]]]]]
+                 [?if [not $refuse] [then [$env:exit 0]]
+                   [else [?if [= [$count $gates] 0]
+                     [then [?do [$say [$cat ('premerge-gate: OK — ', [$string [$count $outs]], ' pinned repositor', [?if [= [$count $outs] 1] [then 'y'] [else 'ies']], ' green under ', $cx)]] [$env:exit 0]]]
+                     [else [?do [?to-array [?for [in $g $gates] [yield [$say $g]]]]
+                                [$say [$cat ('premerge-gate: REFUSED — ', [$string [$count $gates]], ' pinned repositor', [?if [= [$count $gates] 1] [then 'y'] [else 'ies']], ' red under ', $cx, ':', $red)]]
+                                [$env:exit 1]]]]]]]]]]]]]]]
 
 [?let [= $av [$env:argv]] [= $self [$path:absolute [$nth $av 1]]]
   [?if [and [= [$count $av] 3] [= [$nth $av 2] '--one']]

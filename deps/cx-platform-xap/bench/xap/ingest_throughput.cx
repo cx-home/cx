@@ -1,0 +1,47 @@
+[; bench/xap/ingest_throughput.cx — source-pump ingest rate (#608): times a
+   source-bound runtime folding BENCH_K PRE-SEEDED events (seed via
+   seed_evidence.cx in a separate process — the realistic topology, and
+   #613). Variants: embedded (BENCH_EVID) or remote (BENCH_XSP + creds);
+   BENCH_JOURNAL adds an acts binding so ingested commits are durable. ]
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/fabric' as=fabric]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?lib 'cx-stdlib/time' as=time]
+[?lib 'cx-stdlib/env' as=env]
+
+[$xap:component bench-panel
+  {bind: "/bench" emits: ([do :evidence [e :element]])
+   view: [?fn ($rs) [panel [list]]] working-panel: :none}]
+
+[?def wait-for scope=public impure [returns int] ($rt::element $k::int)
+  [?let [= $c [$count [$xap:state $rt "/bench"]]]
+    [?if [>= $c $k]
+      [then $c]
+      [else [?let [= $w [?sleep 25ms]] [$wait-for $rt $k]]]]]]
+
+[?let
+  [= $k [$cast [$env:var-or-default "BENCH_K" "500"] :int]]
+  [= $variant [$env:var-or-default "BENCH_VARIANT" "embedded"]]
+  [= $xsp [$env:var-or-default "BENCH_XSP" ""]]
+  [= $evid [$env:var-or-default "BENCH_EVID" ""]]
+  [= $jout [$env:var-or-default "BENCH_JOURNAL" ""]]
+  [= $src [?if [= $xsp ""]
+    [then {fabric: $evid, stream: "evidence", group: "gb", verb: :evidence, actor: "ingest"}]
+    [else {fabric: $xsp, stream: "evidence", group: "gb", verb: :evidence, actor: "ingest",
+           tenant: "bench", did: [$env:var-required "BENCH_DID"],
+           seed: [$bytes:from-hex [$env:var-required "BENCH_SEED"]]}]]]
+  [= $t0 [$time:monotonic-now]]
+  [= $rt [?if [= $jout ""]
+    [then [$xap:run {tenant: "bench" sources: [$src]}]]
+    [else [?if [= $xsp ""]
+      [then [$xap:run {tenant: "bench" sources: [$src] journal: {url: $jout, stream: "acts"}}]]
+      [else [$xap:run {tenant: "bench" sources: [$src]
+        journal: {url: $xsp, stream: "acts", tenant: "bench",
+                  did: [$env:var-required "BENCH_DID"],
+                  seed: [$bytes:from-hex [$env:var-required "BENCH_SEED"]]}}]]]]]]
+  [= $folded [$wait-for $rt $k]]
+  [= $t1 [$time:monotonic-now]]
+  [= $ms [$idiv [- $t1 $t0] 1000000]]
+  [= $rate [?if [> $ms 0] [then [$cast [/ [* $folded 1000] $ms] :int]] [else 0]]]
+  [out [?str '[bench-row scenario=ingest variant={$variant} k={$folded} unit=events-per-s rate={$rate} wall-ms={$ms}]']]]

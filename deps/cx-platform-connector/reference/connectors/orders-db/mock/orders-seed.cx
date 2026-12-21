@@ -1,0 +1,24 @@
+# reference/connectors/orders-db/mock/orders-seed.cx — THE IN-TREE SYSTEM this
+# example speaks to: an order book in a sqlite file, created and seeded
+# through the four SQL builtins before the connector opens (README §2.2, §5.2;
+# db_access.md §1.1). No service, no container and no port — only
+# `--allow-write` for the file.
+#
+# Three orders. o-2 and o-3 share an instant and the walk's page is two rows,
+# so the pair straddles a page boundary: a keyset over updated_at alone would
+# skip o-3, and the (updated_at, id) cursor column does not (orders-db-001).
+#
+# The contact_lines table beside the order book is poll-transform-sink's sink
+# (that example's contact-lines feature, cx-private#1491), created empty here so
+# both examples speak to ONE in-tree system.
+
+[?let
+  [= $db [$sql-open 'sqlite://./var/orders.db']]
+  [= $_ [$sql-exec $db 'CREATE TABLE IF NOT EXISTS orders (id TEXT PRIMARY KEY NOT NULL, customer TEXT, total TEXT, updated_at TEXT NOT NULL)']]
+  [= $_ [$sql-exec $db 'CREATE TABLE IF NOT EXISTS contact_lines (line_key TEXT PRIMARY KEY NOT NULL, tenant TEXT NOT NULL, email TEXT, name TEXT)']]
+  [= $_ [$sql-exec $db 'INSERT OR REPLACE INTO orders VALUES (?, ?, ?, ?)' 'o-1' 'ada' '41.00' '2026-09-13T09:00:00Z']]
+  [= $_ [$sql-exec $db 'INSERT OR REPLACE INTO orders VALUES (?, ?, ?, ?)' 'o-2' 'grace' '12.50' '2026-09-13T09:30:00Z']]
+  [= $_ [$sql-exec $db 'INSERT OR REPLACE INTO orders VALUES (?, ?, ?, ?)' 'o-3' 'hedy' '7.25' '2026-09-13T09:30:00Z']]
+  [= $n [$sql-query $db 'SELECT count(*) AS n FROM orders']]
+  [= $_ [$sql-close $db]]
+  [seeded orders=[$string [$first [?for [in $r $n/row/n] [yield $r]]]]]]

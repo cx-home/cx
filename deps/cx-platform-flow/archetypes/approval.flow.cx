@@ -1,0 +1,10 @@
+[flow name="approval" stall-after=5d
+  [args [subject::string] [requester::string] [amount::decimal]]
+  [step name="request"
+        [do 'approvals/request' [subject $args/subject] [requester $args/requester] [amount $args/amount]]]
+  [step name="decide" by=:principal to=role:approver deadline=2d
+        [do 'approvals/decide' [subject $args/subject] [decision]]
+        [escalate [to role:approver-lead within=1d]]]
+  [step name="apply" when="$steps/decide/result/decided[= $_/@decision 'approve']" pivot=true
+        [do 'approvals/apply' [subject $args/subject]]]
+  [step name="notify" [do 'notify/tell' [to $args/requester] [about $args/subject]]]]

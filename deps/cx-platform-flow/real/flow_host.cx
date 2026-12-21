@@ -1,0 +1,1008 @@
+# real/flow_host.cx — the XAP deployment host EMBEDS this runner
+# (RULED: XAP-1a, XAP-1b, WF-28b, WF-29, CK-3, PIVOT-2; flow.md §4.9, §4.23, §4.24,
+# §11; the distribution spec §6.3.1).
+#
+# What needs a PROCESS here, and so is a real-process program rather than a `.cxd` case: a
+# deployment host that boots from its document, binds a listener, is
+# delivered to over HTTP and fires its courier at its own safepoint; a
+# `cx flow serve` runner beside it over a second journal; a registry the
+# feature package is published into and installed from.
+#
+#   HOST REFUSALS — a `fold` and a `file` row refuse at host boot by name
+#                   (§11): `fold` naming its landing, `file` naming the reason.
+#   ONE LAW, HOST — the same flow delivered to `cx flow serve` and to the
+#                   deployment host over `webhook` and over `intent` yields
+#                   byte-identical transitions (§11, WF-28b) — and its steps
+#                   are FEATURE VERBS: the host resolves them through ρ over
+#                   the composed grammar, serve through its `[env …]`'s
+#                   `pkg:` import, and both land on the one command-def
+#                   projection the package loads as (CK-3).
+#   SERVE FEATURE — CK-3 on `cx flow serve` alone: a runner whose `[env …]`
+#                   loads a feature package and names no `[store url=]` is
+#                   refused naming the package; with one it runs the feature's
+#                   verbs through the projected defs.
+#   PKG OBSERVE   — PIVOT-2 on the program face: a pre-pivot read imported
+#                   through `pkg:` from a feature whose verb says
+#                   effect=observe validates with no compensator; the same act
+#                   hand-written is a write, refused CXER4954 by validate and run.
+#   HOST OBSERVE  — PIVOT-2 on both runners: that flow runs to :done under
+#                   `cx flow serve` and the deployment host, byte-identical.
+#   ORPHAN        — a pending timer whose run pinned a document the host does
+#                   not hold is an `[orphan …]` row in the boot
+#                   `[restore-report …]`, never dropped (§6.3.1, §4.15).
+#   GATEWAY       — a webhook `path=` on a route a pinned feature's gateway
+#                   declares refuses at boot (§6.3.1).
+#   PEP           — every step is admitted at the host's PEP against the run's
+#                   recorded basis (X2, 1265-WF-40b): an agent binder the
+#                   deployment granted nothing performs no feature verb.
+#   CALENDAR      — a `calendar=` document: the host states each instant, as
+#                   `cx flow serve` does (WF-24).
+#   AUTH ACTOR    — on a `[host-auth]` host an act at /.cx/flow/act is the
+#                   XSP-AUTH session's: the session principal's is admitted,
+#                   a claimed actor that is not it is refused 403 (HOST-3);
+#                   a granted principal's feature-verb act runs to :done
+#                   under the basis the host derives (HOSTB-1).
+#   AUTH CLAIMS   — a session act claiming an authority= the host does not
+#                   derive is refused 403; one naming no actor= is stamped with
+#                   the session principal, the ack saying so; a verb-less act
+#                   keeps the actor as its authority (HOSTAC-1).
+#   AUTH UNGRANTED — a principal the deployment grants nothing, beside one it
+#                   grants the verb (the shared dial id): its act is admitted
+#                   and refused CXER4700 at the PEP (HOSTB-1, HOSTAC-1).
+#   SEED          — HOST-4's seed made real (SEED-1): a binding row naming
+#                   authority=cap:… of the capability the [authz principal=
+#                   capabilities=] row seeds runs a [requires] step to :done on
+#                   both faces, byte-identical; ungranted, CXER4700 on both.
+#                   The host's boot report prints the seeded basis the row
+#                   names, `[seeded basis=cap:… for=…]` (CAPADR-1).
+#   ACT SELECT    — `act=` on the deployment face: only the committed acts of
+#                   that name start runs; a malformed act= refuses at boot (AA-2).
+#   AUTOMATION    — `ux:automate` through the host: fill, validate, simulate, the
+#                   actor-stamped entry on the tenant's automation stream, the
+#                   flow served from [docs]; the next matching act runs to :done
+#                   beside the document's own row; a tenant whose only bindings
+#                   are its automations boots (AA-4, AA-5, AA-6, AA-9).
+#
+# Run from the repository root: CX_BIN=<cx> cx --allow-all real/flow_host.cx
+[?lib './real/real_kit.cx' as=kit]
+[?lib 'cx-stdlib/process'   as=process]
+[?lib 'cx-stdlib/io'        as=io]
+[?lib 'cx-stdlib/strings'   as=strings]
+[?lib 'cx-stdlib/env'       as=env]
+[?lib 'cx-platform/net'     as=net]
+
+[?def said pure ($r) [$kit:cat ('exit ', $r@code, ': ', [$kit:out-of $r], ' / ', [$kit:err-of $r])]]
+[?def url impure ($port $p) [$kit:cat ('http://127.0.0.1:', $port, $p)]]
+[?def reg-env impure ($dir) {CX_REGISTRY: [$kit:cat ('file://', [$kit:path $dir 'registry'])],
+                            CX_PKG_PUBLISHERS: [$kit:path $dir 'publishers.cxd']}]
+[?def cx-in impure ($dir $args) [$kit:run ([$kit:cx], [?splice $args]) $dir env=[$reg-env $dir]]]
+[?def spawn-in impure ($dir $args $tag)
+  [$process:spawn ([$kit:cx], [?splice $args]) cwd=$dir stdin=:discard env=[$reg-env $dir]
+                  stdout=[$kit:path $dir [$kit:cat ($tag, '.out')]] stderr=[$kit:path $dir [$kit:cat ($tag, '.err')]]]]
+[?def streams impure ($dir $jdir $tenant)
+  [?to-sequence [?for [in $l [$strings:split [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'streams.cx'], $jdir, $tenant)]] "\n"]]
+    [where [$kit:starts $l 'flow:']] [yield [$strings:trim $l]]]]]
+[?def transitions impure ($dir $jdir $id $tenant)
+  [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'transitions.cx'], $jdir, $id, $tenant)]]]
+
+# stage-shop: the feature package published into the case's own registry,
+# and every template filled with this case's ports, address and binder.
+[?def stage-shop impure ($tag::string $subs::map)
+  [?let [= $dir [$kit:stage 'host-shop' $subs]]
+        [= $_m [$io:make-dirs [$kit:path $dir 'registry']]]
+        [= $_p [$cx-in $dir ('--allow-all', 'publish.cx')]]
+    $dir]]
+
+# install: the authored deployment document → the stage-1 one a host boots.
+[?def install impure ($dir $authored $out)
+  [$cx-in $dir ('--allow-all', 'install.cx', [$kit:path $dir $authored], [$kit:path $dir $out])]]
+
+# host-bg: the deployment host as a background process for three seconds.
+[?def host-bg impure ($dir $doc $store $port $tenant $tag)
+  [$spawn-in $dir ('--allow-all', 'host.cx', [$kit:path $dir $doc], [$kit:path $dir $store], [$string $port], $tenant) $tag]]
+
+# ── HOST REFUSALS: a fold and a file row refuse at host boot, by name ─────
+[?def case-host-refusals impure ()
+  [?let [= $dir [$kit:stage 'host-refusals' {}]]
+        [= $f [$cx-in $dir ('--allow-all', 'boot.cx', [$kit:path $dir 'fold.xap.cxd'])]]
+        [= $g [$cx-in $dir ('--allow-all', 'boot.cx', [$kit:path $dir 'file.xap.cxd'])]]
+        [= $fo [$kit:cat ([$kit:out-of $f], [$kit:err-of $f])]]
+        [= $go [$kit:cat ([$kit:out-of $g], [$kit:err-of $g])]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: REFUSALS — a fold row and a file row refuse at deployment-host boot, each by name'
+      ([$kit:expect [and [= [$kit:code-of $f] 1] [$kit:has $fo 'CXER4965'] [$kit:has $fo 'NAMED LANDING']] [$kit:cat ('the fold row did not refuse naming its landing — ', [$said $f])]],
+       [$kit:expect [and [= [$kit:code-of $g] 1] [$kit:has $go 'CXER4965'] [$kit:has $go 'no filesystem to watch']] [$kit:cat ('the file row did not refuse naming the reason — ', [$said $g])]])]]]
+
+# ── ONE LAW, HOST: serve and the deployment host, over webhook and intent ──
+# The host is delivered the webhook at its declared path (answered 202 at
+# enqueue — its reply differs from serve's; its transitions may not) and the
+# committed act `[do 'shop/place' [order …]]` at /intent, which it journals
+# at seq 1 of its `acts` stream; serve is delivered the same webhook at its
+# ingress and finds the same act at seq 1 of its own journal's `acts` stream.
+# Both land on the same two run ids and byte-identical transitions, and each
+# run's steps are the feature's verbs, performed through the projected defs.
+[?def case-host-one-law impure ()
+  [?let [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 1]]
+        [= $sport [$kit:port 2]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $dir [$stage-shop 'pair' {PORT: $port, SPORT: $sport, BINDER: $binder, ADDR: $addr}]]
+        [= $i [$install $dir 'pair.authored.cxd' 'pair.xap.cxd']]
+        [= $h [$host-bg $dir 'pair.xap.cxd' 'host-store' $port 'shop-host' 'host']]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/orders'] '[args [order "o-hook"]]']]
+        [= $hi [$kit:post [$url $port '/intent'] [$strings:trim [$io:read-file [$kit:path $dir 'intent-body.cx']]]]]
+        [= $_hw [$kit:wait $h]]
+        [= $seed [$cx-in $dir ('--allow-all', 'seed-intent.cx')]]
+        [= $s [$spawn-in $dir ('flow', 'serve', 'runner.cx', '--for', '3s', '--allow-all') 'serve']]
+        [= $sup [$kit:up [$url $sport '/'] 200]]
+        [= $sw [$kit:post [$url $sport '/orders'] '[args [order "o-hook"]]']]
+        [= $_sw [$kit:wait $s]]
+        [= $hid [$streams $dir [$kit:path $dir 'j-host'] 'shop-host']]
+        [= $sid [$streams $dir [$kit:path $dir 'j-serve'] 'cx-flow']]
+        [= $pairs [?to-sequence [?for [in $id $sid]
+                    [yield [pair id=$id [s [$transitions $dir [$kit:path $dir 'j-serve'] $id 'cx-flow']]
+                                        [h [$transitions $dir [$kit:path $dir 'j-host'] $id 'shop-host']]]]]]]
+        [= $diverge [?to-sequence [?for [in $p $pairs] [where [not [= [$text $p/s] [$text $p/h]]]] [yield $p]]]]
+        [= $featured [?to-sequence [?for [in $p $pairs]
+                       [where [and [$kit:has [$text $p/s] "[applied verb='shop/reserve'"] [$kit:has [$text $p/s] "[applied verb='shop/confirm'"] [$kit:has [$text $p/s] 'status=:done]]']]]
+                       [yield $p]]]]
+        [= $hout [$kit:read-or-empty [$kit:path $dir 'host.out']]]
+        [= $herr [$kit:read-or-empty [$kit:path $dir 'host.err']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: ONE LAW — the same flow delivered to `cx flow serve` and to the deployment host, over webhook and over intent, lands on the same run ids and byte-identical transitions, its steps the feature verbs of one projection'
+      ([$kit:expect [= [$kit:code-of $i] 0] [$kit:cat ('installing the deployment failed — ', [$said $i])]],
+       [$kit:expect $hup [$kit:cat ('the deployment host never bound 127.0.0.1:', $port, ' — ', $hout, ' / ', $herr)]],
+       [$kit:expect [and [= [$kit:status-of $hw] 202] [$kit:has [$kit:body-of $hw] 'accepted kind=webhook']] [$kit:cat ('the host did not answer the webhook 202 at enqueue: ', $hw@status, ' ', [$kit:body-of $hw])]],
+       [$kit:expect [$kit:has [$kit:body-of $hi] 'ok=true'] [$kit:cat ('the host did not commit the act at /intent: ', [$kit:body-of $hi])]],
+       [$kit:expect $sup [$kit:cat ('the standalone runner never bound 127.0.0.1:', $sport)]],
+       [$kit:expect [= [$count $hid] 2] [$kit:cat ('the host holds ', [$count $hid], ' runs, not the webhook run and the intent run: ', [$strings:join $hid ' '], ' — ', $herr)]],
+       [$kit:expect [= [$count $sid] 2] [$kit:cat ('the runner holds ', [$count $sid], ' runs, not the webhook run and the intent run: ', [$strings:join $sid ' '])]],
+       [$kit:expect [= [$count $featured] 2] [$kit:cat ('the runs did not perform the feature verbs to :done through the projected defs: ', [$strings:join [?to-sequence [?for [in $p $pairs] [yield [$text $p/s]]]] ' || '])]],
+       [$kit:expect [$empty $diverge] [$kit:cat ('ONE LAW, TWO RUNNERS — the host and serve transitions DIVERGE: ', [$strings:join [?to-sequence [?for [in $p $diverge] [yield [$kit:cat ('serve: ', [$text $p/s], ' host: ', [$text $p/h])]]]] ' || '])]])]]]
+
+# ── THE HOST SIGNS ITS ANCHORS THROUGH THE SEAM (flow.md §4.23; cx-platform-secrets#2)
+# The deployment's [snapshots key=…] row names the signing key by HANDLE; the
+# host opens the keystore from its own [runtime [secrets …] [authz …]] rows and
+# hands it to the embedded runner, which resolves the key for
+# `cx-platform/flow` at each anchor. Every anchor the host wrote verifies.
+[?def case-host-signed impure ()
+  [?let [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 20]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $dir [$stage-shop 'signed' {PORT: $port, SPORT: [$kit:port 21], BINDER: $binder, ADDR: $addr}]]
+        [= $kf [$kit:path $dir 'master.key']]
+        [= $_k [$io:write-file $kf "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f\n"]]
+        [= $_m [$kit:run ('chmod', '600', $kf) $dir]]
+        [= $_p [$cx-in $dir ('--allow-all', '-e', [$kit:cat ("[?lib 'cx-platform/secrets'] [$secrets:put [deployment name=k [runtime [secrets [provider name=ops kind=sealed path='",
+                  [$kit:path $dir 'ops.sealed'], "' key-from='file:", $kf, "']]]] 'handle:ops/runner-key' '0101010101010101010101010101010101010101010101010101010101010101']")])]]
+        [= $i [$install $dir 'signed.authored.cxd' 'signed.xap.cxd']]
+        [= $h [$host-bg $dir 'signed.xap.cxd' 'host-store' $port 'shop-host' 'host']]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/orders'] '[args [order "o-hook"]]']]
+        [= $_hw [$kit:wait $h]]
+        [= $hid [$streams $dir [$kit:path $dir 'j-host'] 'shop-host']]
+        [= $n [$cx-in $dir ('--allow-all', [$kit:prog 'snapshots.cx'], [$kit:path $dir 'j-host'], [$first $hid], 'shop-host')]]
+        [= $sn [$kit:out-of $n]]
+        [= $hout [$kit:read-or-empty [$kit:path $dir 'host.out']]]
+        [= $herr [$kit:read-or-empty [$kit:path $dir 'host.err']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: the deployment host signs its runner\'s anchors with a key named by handle and resolved through the deployment\'s keystore, and every anchor verifies'
+      ([$kit:expect [= [$kit:code-of $_p] 0] [$kit:cat ('sealing the runner key failed — ', [$said $_p])]],
+       [$kit:expect [= [$kit:code-of $i] 0] [$kit:cat ('installing the deployment failed — ', [$said $i])]],
+       [$kit:expect $hup [$kit:cat ('the deployment host never bound 127.0.0.1:', $port, ' — ', $hout, ' / ', $herr)]],
+       [$kit:expect [= [$count $hid] 1] [$kit:cat ('the host holds ', [$count $hid], ' runs, not the webhook run — ', $herr)]],
+       [$kit:expect [and [= [$kit:code-of $n] 0] [not [$kit:has $sn 'n=0']] [$kit:has $sn 'all-verify=true']] [$kit:cat ('the host wrote no verified signed anchor: ', [$said $n], ' — ', $herr)]])]]]
+
+# ── SERVE FEATURE: CK-3 on the standalone runner alone ──────────────────
+[?def case-serve-feature impure ()
+  [?let [= $binder 'principal:did:key:z6MkShop']
+        [= $sport [$kit:port 6]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $dir [$stage-shop 'serve' {SPORT: $sport, BINDER: $binder, ADDR: $addr}]]
+        [= $n [$cx-in $dir ('flow', 'serve', 'runner-nostore.cx', '--for', '1s', '--allow-all')]]
+        [= $s [$spawn-in $dir ('flow', 'serve', 'runner.cx', '--for', '2s', '--allow-all') 'serve']]
+        [= $sup [$kit:up [$url $sport '/'] 200]]
+        [= $sw [$kit:post [$url $sport '/orders'] '[args [order "o-feature"]]']]
+        [= $_sw [$kit:wait $s]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: FEATURE PACKAGE — an [env …] loading one needs a [store url=] (refused naming the package without it), and with it the runner performs the feature verbs through the projected command defs'
+      ([$kit:expect [and [= [$kit:code-of $n] 1] [$kit:has [$kit:err-of $n] 'CXER4965'] [$kit:has [$kit:err-of $n] 'pkg:shop@1.0.0'] [$kit:has [$kit:err-of $n] '[store url=']] [$kit:cat ('a runner loading a feature package with no [store] row was not refused naming the package — ', [$said $n])]],
+       [$kit:expect $sup [$kit:cat ('the runner never bound 127.0.0.1:', $sport)]],
+       [$kit:expect [and [= [$kit:status-of $sw] 200] [$kit:has [$kit:body-of $sw] 'status=:done'] [$kit:has [$kit:body-of $sw] 'applied verb=shop/reserve'] [$kit:has [$kit:body-of $sw] '[order o-feature]']] [$kit:cat ('the webhook run did not perform shop/reserve through the projected def to :done: ', $sw@status, ' ', [$kit:body-of $sw])]])]]]
+
+# ── PIVOT-2: a verb's `effect=` reaches both faces from the feature ─────
+# The peek package's `look` verb is `effect=observe` and declares no
+# compensator, and flows-peek/peek.cx reads it BEFORE the pivot. Its resolver
+# row carries `effect=observe` only because the row was built from the
+# FEATURE: the program face's `pkg:` import copies the verb's `effect=` onto
+# the row `cx flow validate` / `run` / `serve` build, and the command-def
+# projection copies it onto the host's row (RULED: PIVOT-2). The same two acts
+# written by hand (peek-hand.cx) have no feature behind them, so `look` is a
+# write and owes a compensator before the pivot — refused CXER4954 naming it,
+# by `validate` and by `run` before anything runs (flow.md §4.7, the safe
+# default).
+[?def stage-peek impure ($tag::string $subs::map)
+  [?let [= $dir [$kit:stage 'host-shop' $subs]]
+        [= $_m [$io:make-dirs [$kit:path $dir 'registry']]]
+        [= $_p [$cx-in $dir ('--allow-all', 'publish-peek.cx')]]
+    $dir]]
+
+[?def case-pkg-observe impure ()
+  [?let [= $dir [$stage-peek 'pkg' {}]]
+        [= $v [$cx-in $dir ('flow', 'validate', 'flows-peek/peek.cx', '--env', 'env-peek.cx', '--allow-all')]]
+        [= $hv [$cx-in $dir ('flow', 'validate', 'flows-peek/peek.cx', '--env', 'env-peek-hand.cx', '--allow-all')]]
+        [= $hr [$cx-in $dir ('flow', 'run', 'flows-peek/peek.cx', '--env', 'env-peek-hand.cx', '--ephemeral', '--allow-all', '--order=o-hand')]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow pivot2: PKG OBSERVE — a pre-pivot read imported through pkg: from a feature whose verb says effect=observe validates with no compensator; the same act as a hand-written def is a write, refused CXER4954 naming it by validate and by run before anything runs'
+      ([$kit:expect [and [= [$kit:code-of $v] 0] [$kit:has [$kit:out-of $v] '[valid']] [$kit:cat ('the pkg: import did not carry look\'s effect=observe onto its row — validate refused the pre-pivot read: ', [$said $v])]],
+       [$kit:expect [and [= [$kit:code-of $hv] 1] [$kit:has [$kit:err-of $hv] 'CXER4954'] [$kit:has [$kit:err-of $hv] 'look']] [$kit:cat ('a hand-written def with no feature behind it was not refused as a pre-pivot write: ', [$said $hv])]],
+       [$kit:expect [and [= [$kit:code-of $hr] 1] [$kit:has [$kit:err-of $hr] 'CXER4954'] [not [$kit:has [$kit:out-of $hr] 'applied']]] [$kit:cat ('run over the hand-written def did not refuse before anything ran: ', [$said $hr])]])]]]
+
+[?def case-host-observe impure ()
+  [?let [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 18]]
+        [= $sport [$kit:port 19]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows-peek/peek.cx']]
+        [= $body '[args [order "o-peek"]]']
+        [= $rid [$hook-run-id $addr $binder $body]]
+        [= $dir [$stage-peek 'host' {PORT: $port, SPORT: $sport, BINDER: $binder, ADDR: $addr}]]
+        [= $i [$cx-in $dir ('--allow-all', 'install.cx', [$kit:path $dir 'peek.authored.cxd'], [$kit:path $dir 'peek.xap.cxd'], 'peek@1.0.0')]]
+        [= $h [$host-bg $dir 'peek.xap.cxd' 'host-store' $port 'shop-host' 'host']]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/peek'] $body]]
+        [= $_hw [$kit:wait $h]]
+        [= $s [$spawn-in $dir ('flow', 'serve', 'runner-peek.cx', '--for', '2s', '--allow-all') 'serve']]
+        [= $sup [$kit:up [$url $sport '/'] 200]]
+        [= $sw [$kit:post [$url $sport '/peek'] $body]]
+        [= $_sw [$kit:wait $s]]
+        [= $ht [$run-transitions $dir 'j-host-peek' $rid 'shop-host']]
+        [= $st [$run-transitions $dir 'j-serve-peek' $rid 'cx-flow']]
+        [= $herr [$kit:read-or-empty [$kit:path $dir 'host.err']]]
+        [= $serr [$kit:read-or-empty [$kit:path $dir 'serve.err']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow pivot2: HOST OBSERVE — the same flow, its pre-pivot read a feature verb with effect=observe and no compensator, runs to :done under cx flow serve and under the deployment host, byte-identical: both faces carry the verb\'s effect= from the feature'
+      ([$kit:expect [= [$kit:code-of $i] 0] [$kit:cat ('installing the peek deployment failed — ', [$said $i])]],
+       [$kit:expect $hup [$kit:cat ('the deployment host never bound 127.0.0.1:', $port, ' — ', $herr)]],
+       [$kit:expect $sup [$kit:cat ('the standalone runner never bound 127.0.0.1:', $sport, ' — ', $serr)]],
+       [$kit:expect [and [$kit:has $st "[applied verb='peek/look'"] [$kit:has $st "[applied verb='peek/commit'"] [$kit:has $st 'status=:done]']] [$kit:cat ('serve did not run the read and the pivot to :done: ', $st, ' — ', $serr)]],
+       [$kit:expect [and [$kit:has $ht "[applied verb='peek/look'"] [$kit:has $ht 'status=:done]']] [$kit:cat ('the host did not run the read and the pivot to :done: ', $ht, ' — ', $herr)]],
+       [$kit:expect [= $st $ht] [$kit:cat ('ONE LAW, TWO RUNNERS — the peek run DIVERGES: serve: ', $st, ' host: ', $ht)]])]]]
+
+# ── ORPHAN: a pending timer of a document the host does not hold ─────────
+# The journal holds a run of `dl.cx` parked on a deadline, its
+# [sched-intent …] pending; the host holds only `flows/order.cx`, so `rearm`
+# re-arms nothing for it and the boot report names it.
+[?def case-host-orphan impure ()
+  [?let [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 3]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $dir [$stage-shop 'orphan' {PORT: $port, BINDER: $binder, ADDR: $addr}]]
+        [= $i [$install $dir 'orphan.authored.cxd' 'orphan.xap.cxd']]
+        [= $seed [$cx-in $dir ('--allow-all', [$kit:prog 'seed_parked.cx'], 'dl.cx', [$kit:path $dir 'j-orphan'], $binder, 'n9', 'o-9')]]
+        [= $id [$kit:unquote [$kit:between [$kit:out-of $seed] 'id=' ']']]]
+        [= $h [$host-bg $dir 'orphan.xap.cxd' 'host-store' $port 'cx-flow' 'host']]
+        [= $_hw [$kit:wait $h]]
+        [= $hout [$kit:read-or-empty [$kit:path $dir 'host.out']]]
+        [= $herr [$kit:read-or-empty [$kit:path $dir 'host.err']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: ORPHAN — a pending timer whose run pinned a document the host does not hold is an [orphan …] row in the boot [restore-report …]'
+      ([$kit:expect [$kit:starts $id 'flow:sha2-256:'] [$kit:cat ('no parked run was seeded — ', [$said $seed])]],
+       [$kit:expect [$kit:has $hout '[restore-report rearmed=0 skipped=0 orphaned=1'] [$kit:cat ('the boot report does not count one orphan: ', $hout, ' / ', $herr)]],
+       [$kit:expect [$kit:has $hout [$kit:cat ("[orphaned [orphan name='", $id, ":reserve:deadline']]")]] [$kit:cat ('the boot report does not name the orphaned timer: ', $hout)]],
+       [$kit:expect [$kit:has $herr 'orphaned=1'] [$kit:cat ('the boot report did not reach the log sink: ', $herr)]])]]]
+
+# ── GATEWAY: a webhook path on a pinned feature's declared gateway route ──
+[?def case-host-gateway impure ()
+  [?let [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 4]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $dir [$stage-shop 'gateway' {PORT: $port, BINDER: $binder, ADDR: $addr}]]
+        [= $i [$install $dir 'gateway.authored.cxd' 'gateway.xap.cxd']]
+        [= $b [$cx-in $dir ('--allow-all', 'host.cx', [$kit:path $dir 'gateway.xap.cxd'], [$kit:path $dir 'host-store'], [$string $port], 'shop-host')]]
+        [= $bo [$kit:cat ([$kit:out-of $b], [$kit:err-of $b])]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: GATEWAY — a webhook path= on a route a pinned feature declares for its gateway refuses at boot'
+      ([$kit:expect [and [= [$kit:code-of $b] 1] [$kit:has $bo 'CXER4965'] [$kit:has $bo 'a mounted gateway route'] [$kit:has $bo '/hooks/shop']] [$kit:cat ('the host booted over a gateway route collision — ', [$said $b])]])]]]
+
+# ── PEP: every step is admitted at the host's PEP against the run's basis ──
+# The binder is an AGENT the deployment granted nothing, so the run's first
+# feature verb is refused at the host's PEP (CXER4700) as that step's own
+# failure, and the run compensates — never performed on the runner's say-so.
+[?def case-host-pep impure ()
+  [?let [= $port [$kit:port 5]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $dir [$stage-shop 'pep' {PORT: $port, BINDER: 'principal:did:key:z6MkUnused', ADDR: $addr}]]
+        [= $i [$install $dir 'pep.authored.cxd' 'pep.xap.cxd']]
+        [= $h [$host-bg $dir 'pep.xap.cxd' 'host-store' $port 'shop-host' 'host']]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/orders'] '[args [order "o-agent"]]']]
+        [= $_hw [$kit:wait $h]]
+        [= $ids [$streams $dir [$kit:path $dir 'j-pep'] 'shop-host']]
+        [= $t [?if [$empty $ids] [then ''] [else [$transitions $dir [$kit:path $dir 'j-pep'] [$first $ids] 'shop-host']]]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: PEP — a step is admitted at the host PEP against the run basis; an ungranted agent binder performs no feature verb'
+      ([$kit:expect $hup [$kit:cat ('the deployment host never bound 127.0.0.1:', $port)]],
+       [$kit:expect [= [$count $ids] 1] [$kit:cat ('the host holds ', [$count $ids], ' runs, not the one the webhook started')]],
+       [$kit:expect [and [$kit:has $t 'step=reserve status=:failed'] [$kit:has $t 'CXER4700']] [$kit:cat ('the agent binder\'s feature verb was not refused at the host PEP: ', $t)]],
+       [$kit:expect [not [$kit:has $t "[applied verb='shop/reserve'"]] [$kit:cat ('the refused verb was performed anyway: ', $t)]],
+       [$kit:expect [$kit:has $t 'status=:compensated]'] [$kit:cat ('the run did not compensate after its refused first step: ', $t)]])]]]
+
+
+# ── CALENDAR: a `calendar=` document on the host (RULED: WF-24, XAP-1a) ───
+# The host's `[docs …]` store carries the `[business-calendar]`, and the host
+# PROCESS states the instant flow does not keep — `cx flow serve`'s rule, so
+# a calendar flow is one law on both runners: the webhook's run records its
+# instant (`at=`) on `:started` and its step's open-time deadline
+# (`deadline-at=`), and completes through the feature verb. The instant is
+# the wall clock's, so the case asserts that each is RECORDED.
+[?def case-host-calendar impure ()
+  [?let [= $port [$kit:port 7]]
+        [= $cal [$kit:addr 'real/fixtures/host-shop/flows/week.cx']]
+        [= $dir [$stage-shop 'calendar' {PORT: $port, BINDER: 'principal:did:key:z6MkShop', CAL: $cal}]]
+        [= $sla [$kit:addr [$kit:path $dir 'flows/sla.cx']]]
+        [= $_f [$kit:write $dir 'calendar.authored.cxd' [$strings:replace [$io:read-file [$kit:path $dir 'calendar.authored.cxd']] '@SLA@' $sla]]]
+        [= $i [$install $dir 'calendar.authored.cxd' 'calendar.xap.cxd']]
+        [= $h [$host-bg $dir 'calendar.xap.cxd' 'host-store' $port 'shop-host' 'host']]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/sla'] '[args [order "o-sla"]]']]
+        [= $_hw [$kit:wait $h]]
+        [= $ids [$streams $dir [$kit:path $dir 'j-calendar'] 'shop-host']]
+        [= $t [?if [= [$count $ids] 1] [then [$transitions $dir [$kit:path $dir 'j-calendar'] [$first $ids] 'shop-host']] [else '']]]
+        [= $herr [$kit:read-or-empty [$kit:path $dir 'host.err']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: CALENDAR — the host states each instant of a calendar document, the activation records the open-time deadline, the run completes'
+      ([$kit:expect $hup [$kit:cat ('the deployment host never bound 127.0.0.1:', $port, ' — ', $herr)]],
+       [$kit:expect [= [$count $ids] 1] [$kit:cat ('the webhook started ', [$count $ids], ' runs — ', $herr)]],
+       [$kit:expect [and [$kit:has $t 'status=:started'] [$kit:has $t ' at='] [$kit:has $t 'status=:done']] [$kit:cat ('the run did not start with its instant and complete: ', $t)]],
+       [$kit:expect [$kit:has $t 'deadline-at='] [$kit:cat ('the step did not record its open-time deadline: ', $t)]])]]]
+
+# ── SERVE PEP: `cx flow serve`'s [authz] row decides a feature verb the
+#    SAME way the host's runtime authority store does (RULED: HOST-4) ─────
+# The runner names [authz principal=…] and the webhook binder is an AGENT
+# the deployment granted nothing, so the run's first feature verb is
+# refused at serve's own PEP (CXER4700) exactly as case-host-pep is on the
+# host — the host program's PEP case's serve counterpart, closing the carve-out
+# WF-28b left open for this class.
+[?def case-serve-pep impure ()
+  [?let [= $sport [$kit:port 9]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $dir [$stage-shop 'serve-authz' {SPORT: $sport, BINDER: 'agent:did:key:z6MkShopBot', ADDR: $addr}]]
+        [= $s [$spawn-in $dir ('flow', 'serve', 'runner-authz.cx', '--for', '2s', '--allow-all') 'serve']]
+        [= $sup [$kit:up [$url $sport '/'] 200]]
+        [= $sw [$kit:post [$url $sport '/orders'] '[args [order "o-agent"]]']]
+        [= $_sw [$kit:wait $s]]
+        [= $ids [$streams $dir [$kit:path $dir 'j-serve-authz'] 'cx-flow']]
+        [= $t [?if [$empty $ids] [then ''] [else [$transitions $dir [$kit:path $dir 'j-serve-authz'] [$first $ids] 'cx-flow']]]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: SERVE PEP — a [runner] naming [authz principal=…] decides a feature verb the same way the host does; an ungranted agent binder performs no feature verb'
+      ([$kit:expect $sup [$kit:cat ('the runner never bound 127.0.0.1:', $sport)]],
+       [$kit:expect [= [$count $ids] 1] [$kit:cat ('the runner holds ', [$count $ids], ' runs, not the one the webhook started')]],
+       [$kit:expect [and [$kit:has $t 'step=reserve status=:failed'] [$kit:has $t 'CXER4700']] [$kit:cat ('the agent binder\'s feature verb was not refused at serve\'s PEP: ', $t)]],
+       [$kit:expect [not [$kit:has $t "[applied verb='shop/reserve'"]] [$kit:cat ('the refused verb was performed anyway: ', $t)]],
+       [$kit:expect [$kit:has $t 'status=:compensated]'] [$kit:cat ('the run did not compensate after its refused first step: ', $t)]])]]]
+
+# ── SERVE PEP ROOT: the [authz principal=…] row's seeded root grant (RULED:
+#    HOST-4's Letter 33 note) — case-serve-pep's positive counterpart ───────
+# The webhook binder is now the SAME principal `runner-authz.cx` names in
+# `[authz principal=…]`, over the freshly seeded store: the run's feature
+# verbs perform to `:done`, the same transitions `case-host-store-field`
+# records for the identical principal on the deployment host, closing the
+# comparison case-serve-pep only demonstrated the refusal half of.
+[?def case-serve-pep-root impure ()
+  [?let [= $sport [$kit:port 10]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $dir [$stage-shop 'serve-authz-root' {SPORT: $sport, BINDER: 'principal:did:key:z6MkShop', ADDR: $addr}]]
+        [= $s [$spawn-in $dir ('flow', 'serve', 'runner-authz.cx', '--for', '2s', '--allow-all') 'serve']]
+        [= $sup [$kit:up [$url $sport '/'] 200]]
+        [= $sw [$kit:post [$url $sport '/orders'] '[args [order "o-root"]]']]
+        [= $_sw [$kit:wait $s]]
+        [= $ids [$streams $dir [$kit:path $dir 'j-serve-authz'] 'cx-flow']]
+        [= $t [?if [$empty $ids] [then ''] [else [$transitions $dir [$kit:path $dir 'j-serve-authz'] [$first $ids] 'cx-flow']]]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow serve: SERVE PEP ROOT — the [authz principal=…] row seeds an explicit root grant; the root principal\'s feature verbs run to :done, the same as the host'
+      ([$kit:expect $sup [$kit:cat ('the runner never bound 127.0.0.1:', $sport)]],
+       [$kit:expect [= [$count $ids] 1] [$kit:cat ('the runner holds ', [$count $ids], ' runs, not the one the webhook started')]],
+       [$kit:expect [and [$kit:has $t "[applied verb='shop/reserve'"] [$kit:has $t "[applied verb='shop/confirm'"]] [$kit:cat ('the root principal\'s feature verbs did not run through the projected defs: ', $t)]],
+       [$kit:expect [$kit:has $t 'status=:done]'] [$kit:cat ('the run did not complete to :done: ', $t)]])]]]
+
+# ── STORE FIELD: an intent may name a parameter `store` (RULED: HOST-1) ───
+# `note-store`'s [intent] declares a field literally called `store`, which
+# used to be refused at load (the projection's own reserved slot); the
+# retired rule means it is an ordinary field like any other, and the
+# environment's OWN store binding — CK-3's slot `apply` still gets — is
+# reached through the def's environment, never through this parameter.
+[?def case-host-store-field impure ()
+  [?let [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 8]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/store_field.cx']]
+        [= $dir [$stage-shop 'storefield' {PORT: $port, BINDER: $binder, ADDR: $addr}]]
+        [= $i [$install $dir 'store-field.authored.cxd' 'store-field.xap.cxd']]
+        [= $h [$host-bg $dir 'store-field.xap.cxd' 'host-store' $port 'shop-host' 'host']]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/store-field'] '[args [order "o-store"]]']]
+        [= $_hw [$kit:wait $h]]
+        [= $ids [$streams $dir [$kit:path $dir 'j-storefield'] 'shop-host']]
+        [= $t [?if [= [$count $ids] 1] [then [$transitions $dir [$kit:path $dir 'j-storefield'] [$first $ids] 'shop-host']] [else '']]]
+        [= $herr [$kit:read-or-empty [$kit:path $dir 'host.err']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: STORE FIELD — an intent naming a parameter `store` is an ordinary field, not a reserved slot; the verb runs and the environment store binding still reaches `apply` through the def\'s environment'
+      ([$kit:expect [= [$kit:code-of $i] 0] [$kit:cat ('installing the deployment failed — ', [$said $i])]],
+       [$kit:expect $hup [$kit:cat ('the deployment host never bound 127.0.0.1:', $port, ' — ', $herr)]],
+       [$kit:expect [= [$count $ids] 1] [$kit:cat ('the webhook started ', [$count $ids], ' runs — ', $herr)]],
+       [$kit:expect [and [$kit:has $t "[applied verb='shop/note-store'"] [$kit:has $t 'mem-note'] [$kit:has $t 'status=:done]']] [$kit:cat ('the note-store verb did not run to :done carrying its own `store` field untouched: ', $t)]])]]]
+
+
+# ── HOST AUTH ACTOR: an act on an auth-enabled host is the session's (RULED:
+#    HOST-3; xap.md's "a claimed actor ≠ session principal refuses") ───────
+# The host boots with a [host-auth] block — mutual policy, the client's DID a
+# listed principal, the webhook route [public] — so the webhook's run parks
+# on its `:principal` step, offered to that DID alone. A REAL XSP-AUTH client
+# (real/tools/xsp_auth_attach.cx, a process of its own) attaches M1→M4 and
+# posts a correlated act to /.cx/flow/act under a possession proof. With
+# actor= the session principal it is admitted at the ingress and performed on
+# the courier's turn. A second session claiming another actor is refused 403
+# at the ingress, before any delivery is posted, so the run never sees it.
+#
+# The act is the offered FEATURE VERB, `[do 'shop/confirm' [order 'o-auth']]`,
+# and it names no `authority=`: the host derives the basis from the session's
+# (principal, tenant) and the deployment's grant for that principal (RULED:
+# HOSTB-1, Letter 49 = (a); cx-platform-xap#5) — the grant the [host-auth
+# principals] row and the feature's [governance] give the DID. So:
+#
+#   AUTH ACTOR     — the listed (granted) principal's act runs the step to
+#                    :done, the verb applied, under a `cap:` basis the host
+#                    derived — never the DID the client could have named.
+#   AUTH UNGRANTED — the same client attached to a host whose [host-auth] maps
+#                    it to no role (mutual attach still proves it): the act is
+#                    admitted at the ingress and by the offer, and refused
+#                    CXER4700 at the PEP — the deployment granted it nothing.
+#
+# EVERY request is made while the host LIVES (cx-platform-flow#10): the host
+# is a three-second process, and the first attempt at this case posted its
+# acts after `[$kit:wait]` had already reaped it — a refused dial on a port
+# nobody held. The run id the acts correlate to is therefore the one WF-31
+# derives for the delivery (the flow's address, the binder, the delivery's
+# content address), never one read back from the journal, which another
+# process sees only once the host has exited. A refused dial is diagnosed
+# (kit:diagnose: the host's liveness, the port's holder, the host's log).
+[?def auth-env impure ($dir)
+  {CX_REGISTRY: [$kit:cat ('file://', [$kit:path $dir 'registry'])],
+   CX_PKG_PUBLISHERS: [$kit:path $dir 'publishers.cxd'],
+   CX_XAP_HOST_SEED: '4ccd089b28ff96da9db6c346ec114e0f5b8a319f35aba624da8cf6ed4fb8a6fb'}]
+[?def hook-run-id pure [returns string] ($addr::string $binder::string $body::string)
+  [$kit:cat ('flow:', [$string [$cx:hash [flow-run-id [flow $addr] [actor $binder] [nonce [$string [$cx:hash [$cx:parse $body]]]]]]])]]
+[?def attach-act impure ($dir $port $args)
+  [$kit:run ([$kit:cx], '--allow-all', [$kit:cat ([$env:cwd], '/real/tools/xsp_auth_attach.cx')], [$url $port ''], [?splice $args]) $dir]]
+[?def dialed pure [returns bool] ($r) [$kit:has [$kit:out-of $r] 'act-result status=']]
+[?def case-host-auth-actor impure ()
+  [?let [= $client 'did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw']
+        [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 11]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/sign.cx']]
+        [= $body '[args [order "o-auth"]]']
+        [= $rid [$hook-run-id $addr $binder $body]]
+        [= $dir [$stage-shop 'auth' {PORT: $port, BINDER: $binder, ADDR: $addr, CLIENT: $client,
+                                     HOSTDID: 'did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT'}]]
+        [= $i [$install $dir 'auth.authored.cxd' 'auth.xap.cxd']]
+        [= $herrf [$kit:path $dir 'host.err']]
+        [= $h [$process:spawn ([$kit:cx], '--allow-all', 'host.cx', [$kit:path $dir 'auth.xap.cxd'], [$kit:path $dir 'host-store'], [$string $port], 'shop-host')
+                              cwd=$dir stdin=:discard env=[$auth-env $dir]
+                              stdout=[$kit:path $dir 'host.out'] stderr=$herrf]]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/orders'] $body]]
+        [= $m [$attach-act $dir $port ($rid, $client, 'approve', "[do 'shop/confirm' [order 'o-auth']]")]]
+        [= $x [$attach-act $dir $port ($rid, 'did:key:z6MkOther', 'approve', "[do 'shop/confirm' [order 'o-auth']]")]]
+        [= $diag [?if [and [$dialed $m] [$dialed $x]] [then ''] [else [$kit:diagnose $dir 'act' $port $h $herrf]]]]
+        [= $_hw [$kit:wait $h]]
+        [= $ids [$streams $dir [$kit:path $dir 'j-auth'] 'shop-host']]
+        [= $t [$transitions $dir [$kit:path $dir 'j-auth'] $rid 'shop-host']]
+        [= $herr [$kit:read-or-empty $herrf]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: AUTH ACTOR — on an auth-enabled host /.cx/flow/act is the session\'s: the session principal\'s feature-verb act is admitted and runs the offered step to :done under the basis the host derives from the session and the deployment\'s grant, a claimed actor that is not the session principal is refused 403 at the ingress'
+      ([$kit:expect [= [$kit:code-of $i] 0] [$kit:cat ('installing the deployment failed — ', [$said $i])]],
+       [$kit:expect $hup [$kit:cat ('the auth host never bound 127.0.0.1:', $port, ' — ', $herr)]],
+       [$kit:expect [and [= [$kit:status-of $hw] 202] [$kit:has [$kit:body-of $hw] 'accepted kind=webhook']] [$kit:cat ('the [public] webhook was not accepted at enqueue: ', $hw@status, ' ', [$kit:body-of $hw])]],
+       [$kit:expect [and [$kit:has [$kit:out-of $m] '202'] [$kit:has [$kit:out-of $m] 'accepted kind=act']] [$kit:cat ('the session principal\'s act was not admitted at the ingress: ', [$said $m], ' ', $diag)]],
+       [$kit:expect [and [$kit:has [$kit:out-of $x] '403'] [$kit:has [$kit:out-of $x] 'CXER-XSP-AUTH-PRINCIPAL-MISMATCH']] [$kit:cat ('a claimed actor that is not the session principal was not refused 403 at the ingress: ', [$said $x], ' ', $diag)]],
+       [$kit:expect [and [= [$count $ids] 1] [= [$first $ids] $rid]] [$kit:cat ('the host does not hold exactly the webhook\'s run ', $rid, ': ', [$strings:join $ids ' '], ' — ', $herr)]],
+       [$kit:expect [$kit:has $t [$kit:cat ('offered-to=principal:', $client)]] [$kit:cat ('the step was not offered to the session principal: ', $t)]],
+       [$kit:expect [and [$kit:has $t "[applied verb='shop/confirm'"] [$kit:has $t 'o-auth'] [$kit:has $t 'status=:done]'] [not [$kit:has $t 'CXER4700']]] [$kit:cat ('the granted session principal\'s feature-verb act did not run the offered step to :done: ', $t, ' — ', $herr)]],
+       [$kit:expect [not [$kit:has $herr 'z6MkOther']] [$kit:cat ('the refused act reached the runner: ', $herr)]])]]]
+
+# ── AUTH CLAIMS: what a session act claims, the host refuses or stamps ────
+# (RULED: HOSTAC-1, Letter 61 = (a).) The AUTH ACTOR deployment, one granted
+# client, two runs of the same flow:
+#
+#   AUTHORITY — an act naming an `authority=` that is not the basis the host
+#               derives is refused 403 at the ingress, as HOST-3 refuses a
+#               claimed actor, before any delivery is posted: the step is not
+#               performed by it.
+#   STAMPED   — an act naming no `actor=` is the session principal's: the ack
+#               names the actor it was admitted as, and the step runs to :done
+#               under the basis the host derives for that actor.
+#   VERB-LESS — an operator act (`[cancel run=…]`, no verb) naming neither
+#               actor nor authority is stamped the same way and keeps the
+#               actor as its authority: the recorded transition says so.
+[?def case-host-auth-claims impure ()
+  [?let [= $client 'did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw']
+        [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 17]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/sign.cx']]
+        [= $body '[args [order "o-claims"]]']
+        [= $body2 '[args [order "o-cancel"]]']
+        [= $rid [$hook-run-id $addr $binder $body]]
+        [= $rid2 [$hook-run-id $addr $binder $body2]]
+        [= $dir [$stage-shop 'auth-claims' {PORT: $port, BINDER: $binder, ADDR: $addr, CLIENT: $client,
+                                            HOSTDID: 'did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT'}]]
+        [= $i [$install $dir 'auth.authored.cxd' 'auth.xap.cxd']]
+        [= $herrf [$kit:path $dir 'host.err']]
+        [= $h [$process:spawn ([$kit:cx], '--allow-all', 'host.cx', [$kit:path $dir 'auth.xap.cxd'], [$kit:path $dir 'host-store'], [$string $port], 'shop-host')
+                              cwd=$dir stdin=:discard env=[$auth-env $dir]
+                              stdout=[$kit:path $dir 'host.out'] stderr=$herrf]]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/orders'] $body]]
+        [= $hw2 [$kit:post [$url $port '/orders'] $body2]]
+        [= $y [$attach-act $dir $port ('raw', [$kit:cat ("[act run='", $rid, "' step='approve' authority='cap:sha2-256:00' [do 'shop/confirm' [order 'o-claims']]]")])]]
+        [= $m [$attach-act $dir $port ('raw', [$kit:cat ("[act run='", $rid, "' step='approve' [do 'shop/confirm' [order 'o-claims']]]")])]]
+        [= $c [$attach-act $dir $port ('raw', [$kit:cat ("[cancel run='", $rid2, "']")])]]
+        [= $diag [?if [and [$dialed $y] [$dialed $m] [$dialed $c]] [then ''] [else [$kit:diagnose $dir 'act' $port $h $herrf]]]]
+        [= $_hw [$kit:wait $h]]
+        [= $t [$transitions $dir [$kit:path $dir 'j-auth'] $rid 'shop-host']]
+        [= $t2 [$transitions $dir [$kit:path $dir 'j-auth'] $rid2 'shop-host']]
+        [= $herr [$kit:read-or-empty $herrf]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: AUTH CLAIMS — a session act claiming an authority= the host does not derive is refused 403 at the ingress; one naming no actor= is stamped with the session principal, the ack saying so, and runs under the derived basis; a verb-less act keeps the actor as its authority'
+      ([$kit:expect [= [$kit:code-of $i] 0] [$kit:cat ('installing the deployment failed — ', [$said $i])]],
+       [$kit:expect $hup [$kit:cat ('the auth host never bound 127.0.0.1:', $port, ' — ', $herr)]],
+       [$kit:expect [and [= [$kit:status-of $hw] 202] [= [$kit:status-of $hw2] 202]] [$kit:cat ('the [public] webhooks were not accepted at enqueue: ', $hw@status, ' ', $hw2@status)]],
+       [$kit:expect [and [$kit:has [$kit:out-of $y] '403'] [$kit:has [$kit:out-of $y] 'CXER-XSP-AUTH-PRINCIPAL-MISMATCH'] [$kit:has [$kit:out-of $y] 'cap:sha2-256:00']] [$kit:cat ('a claimed authority= the host does not derive was not refused 403 at the ingress: ', [$said $y], ' ', $diag)]],
+       [$kit:expect [and [$kit:has [$kit:out-of $m] '202'] [$kit:has [$kit:out-of $m] 'accepted kind=act'] [$kit:has [$kit:out-of $m] [$kit:cat ('actor=', $client)]]] [$kit:cat ('an act naming no actor= was not admitted with the ack naming the session principal it was stamped with: ', [$said $m], ' ', $diag)]],
+       [$kit:expect [and [$kit:has $t "[applied verb='shop/confirm'"] [$kit:has $t 'status=:done]'] [not [$kit:has $t 'CXER4700']]] [$kit:cat ('the stamped act did not run the offered step to :done under the derived basis: ', $t, ' — ', $herr)]],
+       [$kit:expect [and [$kit:has [$kit:out-of $c] '202'] [$kit:has [$kit:out-of $c] [$kit:cat ('actor=', $client)]]] [$kit:cat ('the verb-less operator act was not admitted with the stamped actor: ', [$said $c], ' ', $diag)]],
+       [$kit:expect [and [$kit:has $t2 'status=:cancelling'] [$kit:has $t2 [$kit:cat ('actor=', $client, ' authority=', $client)]]] [$kit:cat ('the verb-less act did not keep the actor as its authority: ', $t2, ' — ', $herr)]])]]]
+
+# ── HOST ENQUEUE: the reactor answers while the courier works (RULED:
+#    XAP-1b; cx-platform-flow#46) ───────────────────────────────────────────
+# The host's reactor never runs the law: a webhook delivery and an act at the
+# reserved path are POSTED to the boot fiber and answered 202 at enqueue, and
+# the XSP attach handshake is the host's own V code. None of them waits for
+# the courier. The AUTH ACTOR deployment is delivered `[order 'o-hold']`,
+# whose `shop/reserve` keeps the courier's turn busy for seconds of pure work
+# (real/fixtures/host-shop/shop.cx `hold`); half a second into that turn the
+# case delivers a second webhook and a session client attaches (M1, M3) and
+# posts an act, each bounded well under the step's length. Before #46 every
+# request waited out the turn in the serve gate (cx-core-code#98), so a step
+# longer than a client's whole-request timeout made the host look dead —
+# E_HTTP_REQUEST_TIMEOUT on a host that was alive and listening, the red of
+# AUTOMATION, AUTH ACTOR and AUTH CLAIMS on a loaded box.
+[?def case-host-enqueue impure ()
+  [?let [= $client 'did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw']
+        [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 19]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $hold '[args [order "o-hold"]]']
+        [= $next '[args [order "o-next"]]']
+        [= $rid [$hook-run-id $addr $binder $hold]]
+        [= $rid2 [$hook-run-id $addr $binder $next]]
+        [= $dir [$stage-shop 'enqueue' {PORT: $port, BINDER: $binder, ADDR: $addr, CLIENT: $client,
+                                        HOSTDID: 'did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT'}]]
+        [= $i [$install $dir 'auth.authored.cxd' 'auth.xap.cxd']]
+        [= $herrf [$kit:path $dir 'host.err']]
+        [= $h [$process:spawn ([$kit:cx], '--allow-all', 'host.cx', [$kit:path $dir 'auth.xap.cxd'], [$kit:path $dir 'host-store'], [$string $port], 'shop-host')
+                              cwd=$dir stdin=:discard env=[$auth-env $dir]
+                              stdout=[$kit:path $dir 'host.out'] stderr=$herrf]]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/orders'] $hold]]
+        [= $_t [?sleep 500ms]]
+        [= $t0 [$kit:mono-ms]]
+        [= $hw2 [$kit:post [$url $port '/orders'] $next]]
+        [= $t1 [$kit:mono-ms]]
+        [= $m [$attach-act $dir $port ($rid2, $client, 'confirm')]]
+        [= $t2 [$kit:mono-ms]]
+        [= $diag [?if [$dialed $m] [then ''] [else [$kit:diagnose $dir 'act' $port $h $herrf]]]]
+        [= $_hw [$kit:wait $h]]
+        [= $t [$transitions $dir [$kit:path $dir 'j-auth'] $rid 'shop-host']]
+        [= $herr [$kit:read-or-empty $herrf]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: ENQUEUE — while the courier performs a step, the host answers a webhook delivery and a session\'s attach and act at enqueue (202), never after the turn: the reactor does not run the law'
+      ([$kit:expect [= [$kit:code-of $i] 0] [$kit:cat ('installing the deployment failed — ', [$said $i])]],
+       [$kit:expect $hup [$kit:cat ('the host never bound 127.0.0.1:', $port, ' — ', $herr)]],
+       [$kit:expect [= [$kit:status-of $hw] 202] [$kit:cat ('the held order\'s webhook was not accepted at enqueue: ', $hw@status, ' ', [$kit:body-of $hw])]],
+       [$kit:expect [and [= [$kit:status-of $hw2] 202] [< [- $t1 $t0] 2000]] [$kit:cat ('a webhook delivered while the courier performed a step was not answered at enqueue: ', $hw2@status, ' after ', [- $t1 $t0], ' ms')]],
+       [$kit:expect [and [$kit:has [$kit:out-of $m] '202'] [$kit:has [$kit:out-of $m] 'accepted kind=act'] [< [- $t2 $t1] 4000]] [$kit:cat ('a session\'s attach and act while the courier performed a step were not answered at enqueue: after ', [- $t2 $t1], ' ms: ', [$said $m], ' ', $diag)]],
+       [$kit:expect [and [$kit:has $t "[applied verb='shop/reserve'"] [$kit:has $t 'o-hold']] [$kit:cat ('the held step never ran, so nothing held the courier: ', $t, ' — ', $herr)]])]]]
+
+# ── HOST ENQUEUE GUARD: gate-free answers never race the courier (cx-core-code#98)
+# The serve gate exists because a handler that ran beside a sched callback
+# raced it on per-process evaluator state: the callback's narrowed [effects]
+# (CXER0271) and its Store handle (CXER1140). The routes HOST ENQUEUE answers
+# outside the gate evaluate none of that. Fifty webhook deliveries arrive
+# while `o-hold` holds the courier inside `apply` (an empty [effects] set);
+# a gated GET returns the moment that turn ends; fifty more arrive while the
+# courier performs the first fifty — each a `start`, journal appends and two
+# `apply` calls under the narrowed set. Every delivery is answered 202, no
+# CXER0271 or CXER1140 appears in the host's log or in a performed run, and
+# the runs the host performed are runs of the delivered orders. The host
+# (host-long.cx) lives until the case writes `host.stop` after its last
+# request, never on a clock alone (cx-platform-flow#48).
+[?def guard-posts impure ($port $tag $n)
+  [?to-sequence [?for [in $k [$range 1 $n]]
+    [yield [$kit:status-of [$kit:post [$url $port '/orders'] [$kit:cat ('[args [order "', $tag, '-', $k, '"]]')]]]]]]]
+[?def case-host-enqueue-guard impure ()
+  [?let [= $client 'did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw']
+        [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 19]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $hold '[args [order "o-hold"]]']
+        [= $rid [$hook-run-id $addr $binder $hold]]
+        [= $dir [$stage-shop 'enqueue-guard' {PORT: $port, BINDER: $binder, ADDR: $addr, CLIENT: $client,
+                                              HOSTDID: 'did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT'}]]
+        [= $i [$install $dir 'auth.authored.cxd' 'auth.xap.cxd']]
+        [= $herrf [$kit:path $dir 'host.err']]
+        [= $h [$process:spawn ([$kit:cx], '--allow-all', 'host-long.cx', [$kit:path $dir 'auth.xap.cxd'], [$kit:path $dir 'host-store'], [$string $port], 'shop-host')
+                              cwd=$dir stdin=:discard env=[$auth-env $dir]
+                              stdout=[$kit:path $dir 'host.out'] stderr=$herrf]]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/orders'] $hold]]
+        [= $_t [?sleep 500ms]]
+        [= $a [$guard-posts $port 'o-ga' 50]]
+        [= $barrier [$kit:post [$url $port '/features'] '']]
+        [= $barrier2 [$kit:post [$url $port '/features'] '']]
+        [= $b [$guard-posts $port 'o-gb' 50]]
+        [= $hw2 [$kit:post [$url $port '/orders'] '[args [order "o-hold-2"]]']]
+        [= $_t2 [?sleep 500ms]]
+        [= $atts [?to-sequence [?for [in $k [$range 1 50]] [yield [$kit:out-of [$attach-act $dir $port ()]]]]]]
+        [= $acts [$attach-act $dir $port [?concat ('post',) [?to-sequence [?for [in $k [$range 1 200]]
+                   [yield [?if [= [% $k 2] 1] [then '/.cx/flow/act'] [else [$kit:cat ("[act run='", $rid, "' step='confirm' actor='", $client, "']")]]]]]]]]]
+        [= $_stop [$kit:write $dir 'host.stop' 'the case sent its last request (cx-platform-flow#48)']]
+        [= $_hw [$kit:wait $h]]
+        [= $ids [$streams $dir [$kit:path $dir 'j-auth'] 'shop-host']]
+        [= $t [$transitions $dir [$kit:path $dir 'j-auth'] $rid 'shop-host']]
+        [= $herr [$kit:read-or-empty $herrf]]
+        [= $_d [$kit:drop $dir]]
+        [= $bad [?to-sequence [?for [in $x [?concat $a $b]] [where [not [= $x 202]]] [yield $x]]]]
+        [= $badatt [?to-sequence [?for [in $o $atts] [where [not [and [$kit:has $o "attach1='200'"] [$kit:has $o "attach2='200'"]]]] [yield $o]]]]
+        [= $ao [$kit:out-of $acts]]
+        [= $acked [$count [$strings:split $ao 'accepted kind=act']]]
+    [$kit:verdict 'flow host: ENQUEUE GUARD — on every gate-free route, a hundred requests answered outside the serve gate while the courier performs runs under a narrowed [effects] set and appends to the journal (webhook deliveries 202, attach M1 + M3 200, session acts 202): no CXER0271 and no CXER1140 on either side'
+      ([$kit:expect [= [$kit:code-of $i] 0] [$kit:cat ('installing the deployment failed — ', [$said $i])]],
+       [$kit:expect $hup [$kit:cat ('the host never bound 127.0.0.1:', $port, ' — ', $herr)]],
+       [$kit:expect [and [= [$kit:status-of $hw] 202] [= [$count $a] 50] [= [$count $b] 50] [= [$count $bad] 0]] [$kit:cat ('not every delivery was answered 202 at enqueue: held ', $hw@status, ', not 202: ', [$strings:join [?to-sequence [?for [in $x $bad] [yield [$string $x]]]] ' '])]],
+       [$kit:expect [= [$count $badatt] 0] [$kit:cat ('not every attach (M1, M3) was answered 200 while the courier held a narrowed turn: ', [$count $badatt], ' of 50: ', [$first $badatt])]],
+       [$kit:expect [and [= $acked 101] [not [or [$kit:has $ao 'CXER0271'] [$kit:has $ao 'CXER1140']]]] [$kit:cat ('not every session act was answered 202 at enqueue while the courier held a narrowed turn: ', [- $acked 1], ' of 100 accepted: ', [$said $acts])]],
+       [$kit:expect [not [or [$kit:has $herr 'CXER0271'] [$kit:has $herr 'CXER1140']]] [$kit:cat ('the host raced the courier: ', $herr)]],
+       [$kit:expect [and [$kit:has $t "[applied verb='shop/reserve'"] [$kit:has $t 'o-hold'] [not [or [$kit:has $t 'CXER0271'] [$kit:has $t 'CXER1140']]]] [$kit:cat ('the held run was not performed cleanly: ', $t, ' — ', $herr)]],
+       [$kit:expect [> [$count $ids] 50] [$kit:cat ('the host performed ', [$count $ids], ' runs of the 101 delivered (expected more than the held one and the first fifty) — ', $herr)]])]]]
+
+# ── AUTH UNGRANTED: the deployment grants the session principal nothing ───
+# The same client, flow and act as AUTH ACTOR, against a host whose
+# [host-auth principals] grants ANOTHER principal the clerk role and the
+# client none: the mutual attach still proves the DID, and HOST-3 and the
+# offer admit its act, but no grant reaches it, so the basis the host derives
+# conveys nothing and the flow PEP refuses the step CXER4700 — the verb never
+# applied. The other principal's grant carries the one dial id every grantee
+# of `shop/confirm` shares, `d-dial-shop/confirm`, and it admits nothing
+# here: a decision admits only through a grant whose delegate is the act's
+# actor (RULED: HOSTAC-1 — the shared id's safety condition, made a case).
+[?def case-host-auth-ungranted impure ()
+  [?let [= $client 'did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw']
+        [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 16]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/sign.cx']]
+        [= $body '[args [order "o-ungranted"]]']
+        [= $rid [$hook-run-id $addr $binder $body]]
+        [= $dir [$stage-shop 'auth-ungranted' {PORT: $port, BINDER: $binder, ADDR: $addr, CLIENT: $client,
+                                               HOSTDID: 'did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT'}]]
+        [= $i [$install $dir 'auth-ungranted.authored.cxd' 'auth-ungranted.xap.cxd']]
+        [= $herrf [$kit:path $dir 'host.err']]
+        [= $h [$process:spawn ([$kit:cx], '--allow-all', 'host.cx', [$kit:path $dir 'auth-ungranted.xap.cxd'], [$kit:path $dir 'host-store'], [$string $port], 'shop-host')
+                              cwd=$dir stdin=:discard env=[$auth-env $dir]
+                              stdout=[$kit:path $dir 'host.out'] stderr=$herrf]]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/orders'] $body]]
+        [= $m [$attach-act $dir $port ($rid, $client, 'approve', "[do 'shop/confirm' [order 'o-ungranted']]")]]
+        [= $diag [?if [$dialed $m] [then ''] [else [$kit:diagnose $dir 'act' $port $h $herrf]]]]
+        [= $_hw [$kit:wait $h]]
+        [= $t [$transitions $dir [$kit:path $dir 'j-auth-ungranted'] $rid 'shop-host']]
+        [= $herr [$kit:read-or-empty $herrf]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: AUTH UNGRANTED — a session principal the deployment grants nothing is admitted at the ingress and by the offer, and its feature-verb act is refused CXER4700 at the PEP'
+      ([$kit:expect [= [$kit:code-of $i] 0] [$kit:cat ('installing the deployment failed — ', [$said $i])]],
+       [$kit:expect $hup [$kit:cat ('the auth host never bound 127.0.0.1:', $port, ' — ', $herr)]],
+       [$kit:expect [and [$kit:has [$kit:out-of $m] '202'] [$kit:has [$kit:out-of $m] 'accepted kind=act']] [$kit:cat ('the ungranted session principal\'s act was not admitted at the ingress: ', [$said $m], ' ', $diag)]],
+       [$kit:expect [$kit:has $t [$kit:cat ('offered-to=principal:', $client)]] [$kit:cat ('the step was not offered to the session principal: ', $t, ' — ', $herr)]],
+       [$kit:expect [and [$kit:has $t 'CXER4700'] [not [$kit:has $t "[applied verb='shop/confirm'"]]] [$kit:cat ('the ungranted session principal\'s act was not refused CXER4700 at the PEP: ', $t, ' — ', $herr)]])]]]
+
+# ── SEED: HOST-4's seed made real (RULED: SEED-1, Letter 48 = (a)) ───────
+# Letter 36's discriminating fixture, on BOTH faces. `gated`'s `apply`
+# declares `[requires cap:shop/gated]` and the CK-3 projection carries it onto
+# `gated/pass` (distribution spec §1.2), so the flow's one step is decided at
+# the flow PEP against the run's RECORDED basis (flow.md §4.5). The binding
+# row names that basis — `authority=cap:…`, the address of the delegation the
+# `[authz principal=… capabilities=…]` row seeds beside the root grant
+# (flow.md §4.23, §4.24) — and the SAME row is the runner's statement under
+# `cx flow serve` and the deployment document's under the host.
+#
+#   GRANTED   — the row seeds `shop/gated`: the root's step runs to :done
+#               under serve and under the host, one run id, byte-identical
+#               transitions, the recorded authority the cap: basis.
+#   UNGRANTED — the same binding row, the capability not seeded: CXER4700 on
+#               both faces — serve with no [authz] row (no store to decide
+#               against), serve with the row but no capabilities, the host
+#               with no row (the basis resolves to nothing). An authority=
+#               that is no `cap:` address refuses CXER4965 at boot.
+#
+# The seeded delegation's address is the Tier-1 address of the value the
+# runner issues; `seed-basis` builds that value, so a drift between the two is
+# a GRANTED failure here, never a silent pass.
+[?def seed-basis pure [returns string] ($tenant::string $principal::string $caps)
+  [$kit:cat ('cap:', [$string [$cx:hash [delegation runner-caps [tenant $tenant] [from [principal $principal]] [to [principal $principal]]
+                                                    [capabilities [?splice $caps]] [over "/"] [assurance :t1] [signature "runner-authz"]]]])]]
+[?def stage-gated impure ($tag::string $subs::map)
+  [?let [= $dir [$kit:stage 'host-shop' $subs]]
+        [= $_m [$io:make-dirs [$kit:path $dir 'registry']]]
+        [= $_p [$cx-in $dir ('--allow-all', 'publish-gated.cx')]]
+    $dir]]
+[?def install-gated impure ($dir $authored $out)
+  [$cx-in $dir ('--allow-all', 'install.cx', [$kit:path $dir $authored], [$kit:path $dir $out], 'gated@1.0.0')]]
+# seeded-lines: the boot report's `[seeded basis=cap:… for=…]` lines — the
+# address an author reads there and writes into a binding row's authority=
+# (RULED: CAPADR-1, Letter 58.3 = (a); xap.md §8).
+[?def seeded-lines pure ($err)
+  [?to-sequence [?for [in $l [$strings:split [$string $err] "\n"]] [where [$kit:has $l '[seeded basis=']] [yield [$strings:trim $l]]]]]
+[?def run-transitions impure ($dir $jdir $id $tenant)
+  [?if [$empty $id] [then ''] [else [$transitions $dir [$kit:path $dir $jdir] $id $tenant]]]]
+[?def refused pure [returns bool] ($t)
+  [and [$kit:has $t 'step=pass status=:failed'] [$kit:has $t 'CXER4700'] [not [$kit:has $t "[applied verb='gated/pass'"]]]]
+
+[?def case-seed-granted impure ()
+  [?let [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 12]]
+        [= $sport [$kit:port 13]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows-gated/gated.cx']]
+        [= $basis [$seed-basis 'shop-host' $binder ('shop/gated',)]]
+        [= $body '[args [order "o-gated"]]']
+        [= $rid [$hook-run-id $addr $binder $body]]
+        [= $dir [$stage-gated 'granted' {PORT: $port, SPORT: $sport, BINDER: $binder, ADDR: $addr, BASIS: $basis}]]
+        [= $i [$install-gated $dir 'gated.authored.cxd' 'gated.xap.cxd']]
+        [= $h [$host-bg $dir 'gated.xap.cxd' 'host-store' $port 'shop-host' 'host']]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/gated'] $body]]
+        [= $_hw [$kit:wait $h]]
+        [= $s [$spawn-in $dir ('flow', 'serve', 'runner-gated.cx', '--for', '2s', '--allow-all') 'serve']]
+        [= $sup [$kit:up [$url $sport '/'] 200]]
+        [= $sw [$kit:post [$url $sport '/gated'] $body]]
+        [= $_sw [$kit:wait $s]]
+        [= $hid [$streams $dir [$kit:path $dir 'j-host-gated'] 'shop-host']]
+        [= $sid [$streams $dir [$kit:path $dir 'j-serve-gated'] 'cx-flow']]
+        [= $ht [$run-transitions $dir 'j-host-gated' $rid 'shop-host']]
+        [= $st [$run-transitions $dir 'j-serve-gated' $rid 'cx-flow']]
+        [= $herr [$kit:read-or-empty [$kit:path $dir 'host.err']]]
+        [= $serr [$kit:read-or-empty [$kit:path $dir 'serve.err']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow seed: GRANTED — a binding row naming authority=cap:… of the capability the [authz principal= capabilities=] row seeds runs its [requires cap:shop/gated] step to :done under cx flow serve and under the deployment host, byte-identical'
+      ([$kit:expect [= [$kit:code-of $i] 0] [$kit:cat ('installing the gated deployment failed — ', [$said $i])]],
+       [$kit:expect $hup [$kit:cat ('the deployment host never bound 127.0.0.1:', $port, ' — ', $herr)]],
+       [$kit:expect $sup [$kit:cat ('the standalone runner never bound 127.0.0.1:', $sport, ' — ', $serr)]],
+       [$kit:expect [and [= [$count $hid] 1] [= [$first $hid] $rid]] [$kit:cat ('the host does not hold exactly the webhook run ', $rid, ': ', [$strings:join $hid ' '], ' — ', $herr)]],
+       [$kit:expect [and [= [$count $sid] 1] [= [$first $sid] $rid]] [$kit:cat ('the runner does not hold exactly the webhook run ', $rid, ': ', [$strings:join $sid ' '], ' — ', $serr)]],
+       [$kit:expect [and [$kit:has $st "[applied verb='gated/pass'"] [$kit:has $st 'status=:done]']] [$kit:cat ('serve did not run the root\'s gated step to :done: ', $st)]],
+       [$kit:expect [$kit:has $st $basis] [$kit:cat ('the run did not record the cap: basis ', $basis, ': ', $st)]],
+       [$kit:expect [and [= [$count [$seeded-lines $herr]] 1] [$kit:has [$first [$seeded-lines $herr]] $basis] [$kit:has [$first [$seeded-lines $herr]] [$kit:cat ('for=', $binder)]]]
+         [$kit:cat ('the host\'s boot report does not print the one seeded basis the binding row names (', $basis, ' for ', $binder, '): ', [$strings:join [$seeded-lines $herr] ' | '], ' — ', $herr)]],
+       [$kit:expect [= $st $ht] [$kit:cat ('ONE LAW, TWO RUNNERS — the gated run DIVERGES: serve: ', $st, ' host: ', $ht)]])]]]
+
+[?def case-seed-ungranted impure ()
+  [?let [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 14]]
+        [= $sport [$kit:port 15]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows-gated/gated.cx']]
+        [= $basis [$seed-basis 'shop-host' $binder ('shop/gated',)]]
+        [= $bnone '[args [order "o-norow"]]']
+        [= $broot '[args [order "o-nocap"]]']
+        [= $bhost '[args [order "o-hostnorow"]]']
+        [= $dir [$stage-gated 'ungranted' {PORT: $port, SPORT: $sport, BINDER: $binder, ADDR: $addr, BASIS: $basis}]]
+        [= $bad [$cx-in $dir ('flow', 'serve', 'runner-badauth.cx', '--for', '1s', '--allow-all')]]
+        [= $i [$install-gated $dir 'norow.authored.cxd' 'norow.xap.cxd']]
+        [= $h [$host-bg $dir 'norow.xap.cxd' 'host-store' $port 'shop-host' 'host']]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $hw [$kit:post [$url $port '/gated'] $bhost]]
+        [= $_hw [$kit:wait $h]]
+        [= $s1 [$spawn-in $dir ('flow', 'serve', 'runner-norow.cx', '--for', '2s', '--allow-all') 'serve1']]
+        [= $up1 [$kit:up [$url $sport '/'] 200]]
+        [= $w1 [$kit:post [$url $sport '/gated'] $bnone]]
+        [= $_w1 [$kit:wait $s1]]
+        [= $s2 [$spawn-in $dir ('flow', 'serve', 'runner-nocap.cx', '--for', '2s', '--allow-all') 'serve2']]
+        [= $up2 [$kit:up [$url $sport '/'] 200]]
+        [= $w2 [$kit:post [$url $sport '/gated'] $broot]]
+        [= $_w2 [$kit:wait $s2]]
+        [= $tn [$run-transitions $dir 'j-serve-gated' [$hook-run-id $addr $binder $bnone] 'cx-flow']]
+        [= $tr [$run-transitions $dir 'j-serve-gated' [$hook-run-id $addr $binder $broot] 'cx-flow']]
+        [= $th [$run-transitions $dir 'j-host-gated' [$hook-run-id $addr $binder $bhost] 'shop-host']]
+        [= $herr [$kit:read-or-empty [$kit:path $dir 'host.err']]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow seed: UNGRANTED — the same binding row with the capability not seeded is refused CXER4700 on both faces: serve with no [authz] row, serve with a row seeding no capability, the host with no row; an authority= that is no cap: address refuses at boot'
+      ([$kit:expect [and [= [$kit:code-of $bad] 1] [$kit:has [$kit:err-of $bad] 'CXER4965'] [$kit:has [$kit:err-of $bad] 'authority=cap:']] [$kit:cat ('a binding row whose authority= is no cap: address was not refused at boot — ', [$said $bad])]],
+       [$kit:expect [= [$kit:code-of $i] 0] [$kit:cat ('installing the gated deployment failed — ', [$said $i])]],
+       [$kit:expect [and $hup $up1 $up2] [$kit:cat ('a process never bound: host ', $hup, ' serve ', $up1, ' ', $up2, ' — ', $herr)]],
+       [$kit:expect [and [$refused $tn] [$kit:has $tn 'opts.authz']] [$kit:cat ('serve with no [authz] row did not refuse the gated step naming the missing store: ', $tn)]],
+       [$kit:expect [and [$refused $tr] [$kit:has $tr 'basis-unresolved']] [$kit:cat ('serve with a row seeding no capability did not refuse the gated step basis-unresolved: ', $tr)]],
+       [$kit:expect [and [$refused $th] [$kit:has $th 'basis-unresolved']] [$kit:cat ('the host with no [authz] row did not refuse the gated step basis-unresolved: ', $th, ' — ', $herr)]],
+       [$kit:expect [$empty [$seeded-lines $herr]] [$kit:cat ('the host with no [authz] row printed a seeded basis: ', [$strings:join [$seeded-lines $herr] ' | '])]])]]]
+
+# ── ACT SELECT, HOST: `act=` on the deployment face (flow.md §4.24, RULED:
+# AA-2) ─────────────────────────────────────────────────────────────────────
+# The host is posted four acts at /intent — two `shop/place` among a
+# `shop/confirm` and a `shop/reserve` — and its ONE intent row carries
+# `act='shop/place'`: exactly the two places start runs, each to :done; an
+# `act=` that is no qualified `ns/verb` refuses at host boot, CXER4965.
+[?def case-host-act-select impure ()
+  [?let [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 0]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $dir [$stage-shop 'act' {PORT: $port, BINDER: $binder, ADDR: $addr}]]
+        [= $i [$install $dir 'act.authored.cxd' 'act.xap.cxd']]
+        [= $ib [$install $dir 'act-bad.authored.cxd' 'act-bad.xap.cxd']]
+        [= $bad [$cx-in $dir ('--allow-all', 'host.cx', [$kit:path $dir 'act-bad.xap.cxd'], [$kit:path $dir 'host-store-bad'], [$string $port], 'shop-host')]]
+        [= $h [$host-bg $dir 'act.xap.cxd' 'host-store' $port 'shop-host' 'host']]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $posts [?to-sequence [?for [in $b ("[event actor=principal:did:key:z6MkClerk [do 'shop/place' [order \"o-sel-1\"]]]", "[event actor=principal:did:key:z6MkClerk [do 'shop/confirm' [order \"o-not-confirm\"]]]",
+                                             "[event actor=principal:did:key:z6MkClerk [do 'shop/reserve' [order \"o-not-reserve\"]]]", "[event actor=principal:did:key:z6MkClerk [do 'shop/place' [order \"o-sel-2\"]]]")]
+                    [yield [$kit:post [$url $port '/intent'] $b]]]]]
+        [= $_hw [$kit:wait $h]]
+        [= $jdir [$kit:path $dir 'j-act']]
+        [= $ts [?to-sequence [?for [in $id [$streams $dir $jdir 'shop-host']] [yield [$transitions $dir $jdir $id 'shop-host']]]]]
+        [= $sel [?to-sequence [?for [in $t $ts] [where [$kit:has $t 'o-sel-']] [yield $t]]]]
+        [= $not [?to-sequence [?for [in $t $ts] [where [$kit:has $t 'o-not-']] [yield $t]]]]
+        [= $herr [$kit:read-or-empty [$kit:path $dir 'host.err']]]
+        [= $bo [$kit:cat ([$kit:out-of $bad], [$kit:err-of $bad])]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: ACT SELECT — an intent row with act= on the deployment face starts a run for exactly the committed acts of that name, and a malformed act= refuses at host boot'
+      ([$kit:expect [and [= [$kit:code-of $i] 0] [= [$kit:code-of $ib] 0]] [$kit:cat ('installing the deployments failed — ', [$said $i], ' / ', [$said $ib])]],
+       [$kit:expect [and [= [$kit:code-of $bad] 1] [$kit:has $bo 'CXER4965'] [$kit:has $bo 'act=']] [$kit:cat ('an act= that is no qualified ns/verb did not refuse at host boot — ', [$said $bad])]],
+       [$kit:expect $hup [$kit:cat ('the deployment host never bound 127.0.0.1:', $port, ' — ', $herr)]],
+       [$kit:expect [= [$count [?to-sequence [?for [in $p $posts] [where [$kit:has [$kit:body-of $p] 'ok=true']] [yield $p]]]] 4]
+         [$kit:cat ('the host did not commit the four acts at /intent: ', [$strings:join [?to-sequence [?for [in $p $posts] [yield [$kit:body-of $p]]]] ' || '])]],
+       [$kit:expect [= [$count $ts] 2] [$kit:cat ('four committed acts started ', [$count $ts], ' runs, not the two shop/place acts: ', [$strings:join $ts ' || '], ' — ', $herr)]],
+       [$kit:expect [= [$count $not] 0] [$kit:cat ('an act that is not shop/place started a run: ', [$strings:join $not ' || '])]],
+       [$kit:expect [= [$count [?to-sequence [?for [in $t $sel] [where [and [$kit:has $t "[applied verb='shop/confirm'"] [$kit:has $t 'status=:done]']]] [yield $t]]]] 2]
+         [$kit:cat ('the two selected acts did not each run to :done: ', [$strings:join $sel ' || '])]])]]]
+
+# ── AUTOMATION: publish through the host, then the next matching act runs
+# (RULED: AA-4, AA-5, AA-6, AA-9; distribution spec §6.3.1, ux.md P0-130) ──
+# BOOT 1 — an auth-enabled host whose [claims-map] grants its clerk the
+# `ux:automate` claim and whose [docs] hold the shipped `on-change-act`
+# skeleton (data/skeletons/, read here as the host reads it) and a
+# `on-change-approve` whose path table leaves the approval unanswered. Over
+# one XSP-AUTH session the client posts, at /intent: the `ux:automate` of
+# on-change-act with the shop's answers (fill → validate → simulate → the
+# `[automation-published …]` entry, stamped with the session principal, the
+# row's as=); the `ux:automate` of the short skeleton (refused
+# `ux-automate-not-done`, nothing appended); then a `shop/set-status` to
+# "done" (the automation's run, assign then notify, to :done), one to "held"
+# (selected by act=, its value test false: both steps skipped) and a
+# `shop/place` (the document's own row — the binding set is the union). The
+# deployment document's bytes are unchanged by the publish, and the filled
+# flow is served from [docs] by its address.
+# BOOT 2 — the same tenant under a deployment document with NO [on …] row:
+# it boots, because its automation stream's fold binds one (AA-9), and a
+# `shop/set-status` to "done" runs the automation to :done again.
+[?def case-host-automation impure ()
+  [?let [= $client 'did:key:z6MktwupdmLXVVqTzCw4i46r4uGyosGXRnR3XjN4Zq7oMMsw']
+        [= $binder 'principal:did:key:z6MkShop']
+        [= $port [$kit:port 18]]
+        [= $port2 [$kit:port 19]]
+        [= $addr [$kit:addr 'real/fixtures/host-shop/flows/order.cx']]
+        [= $dir [$stage-shop 'auto' {PORT: $port, BINDER: $binder, ADDR: $addr, CLIENT: $client,
+                                     HOSTDID: 'did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT'}]]
+        [= $sk-src [$io:read-file 'data/skeletons/on-change-act.cxd']]
+        [= $short-src [$io:read-file [$kit:path $dir 'short-skeleton.cx']]]
+        [= $_s1 [$kit:write [$kit:path $dir 'flows-auto'] 'on-change-act.cx' $sk-src]]
+        [= $_s2 [$kit:write [$kit:path $dir 'flows-auto'] 'on-change-approve-short.cx' $short-src]]
+        [= $sk [$first [$cx:select [$cx:parse $sk-src] "//skeleton"]]]
+        [= $short [$first [$cx:select [$cx:parse $short-src] "//skeleton"]]]
+        [= $_p1 [$kit:write $dir 'pub.cx' [$kit:cat ('[ux:automate skeleton="', [$string [$cx:hash $sk]], '" ', [$kit:read-or-empty [$kit:path $dir 'auto-answers.cx']], ']')]]]
+        [= $_p2 [$kit:write $dir 'spub.cx' [$kit:cat ('[ux:automate skeleton="', [$string [$cx:hash $short]], '" ', [$kit:read-or-empty [$kit:path $dir 'short-answers.cx']], ']')]]]
+        [= $i [$install $dir 'auto.authored.cxd' 'auto.xap.cxd']]
+        [= $i2 [$install $dir 'auto2.authored.cxd' 'auto2.xap.cxd']]
+        [= $before [$io:read-file [$kit:path $dir 'auto.xap.cxd']]]
+        [= $herrf [$kit:path $dir 'host.err']]
+        [= $h [$process:spawn ([$kit:cx], '--allow-all', 'host.cx', [$kit:path $dir 'auto.xap.cxd'], [$kit:path $dir 'host-store'], [$string $port], 'shop-host')
+                              cwd=$dir stdin=:discard env=[$auth-env $dir]
+                              stdout=[$kit:path $dir 'host.out'] stderr=$herrf]]
+        [= $hup [$kit:up [$url $port '/features'] 200]]
+        [= $m [$attach-act $dir $port ('post', '/intent', '@pub.cx', '/intent', '@spub.cx',
+                                       '/intent', "[do 'shop/set-status' [order \"o-auto\"] [status \"done\"]]",
+                                       '/intent', "[do 'shop/set-status' [order \"o-held\"] [status \"held\"]]",
+                                       '/intent', "[do 'shop/place' [order \"o-static\"]]")]]
+        [= $_hw [$kit:wait $h]]
+        [= $after [$io:read-file [$kit:path $dir 'auto.xap.cxd']]]
+        [= $herr2f [$kit:path $dir 'host2.err']]
+        [= $h2 [$process:spawn ([$kit:cx], '--allow-all', 'host.cx', [$kit:path $dir 'auto2.xap.cxd'], [$kit:path $dir 'host-store'], [$string $port2], 'shop-host')
+                               cwd=$dir stdin=:discard env=[$auth-env $dir]
+                               stdout=[$kit:path $dir 'host2.out'] stderr=$herr2f]]
+        [= $hup2 [$kit:up [$url $port2 '/features'] 200]]
+        [= $m2 [$attach-act $dir $port2 ('post', '/intent', "[do 'shop/set-status' [order \"o-auto2\"] [status \"done\"]]")]]
+        [= $_hw2 [$kit:wait $h2]]
+        [= $jdir [$kit:path $dir 'j-auto']]
+        [= $ts [?to-sequence [?for [in $id [$streams $dir $jdir 'shop-host']] [yield [$transitions $dir $jdir $id 'shop-host']]]]]
+        [= $run-of [?fn ($o) [?to-sequence [?for [in $t $ts] [where [$kit:has $t [$kit:cat ('[order ', $o, ']')]]] [yield $t]]]]]
+        [= $stream [$kit:out-of [$cx-in $dir ('--allow-all', [$kit:prog 'stream.cx'], $jdir, 'automations', 'shop-host')]]]
+        [= $posted [$kit:out-of $m]]
+        [; the client prints the [posts …] it emitted as a CX string literal, so the
+           rows are read back by parsing twice: the literal, then the element. ]
+        [= $statuses [?else [?to-sequence [?for [in $p [$cx:select [$cx:parse [$string [$cx:parse $posted]]] "//posted"]] [yield [$string $p@status]]]] ()]]
+        [= $flow-addr [$kit:unquote [$kit:between $stream ' flow=' ' ']]]
+        [= $served [$io:exists [$kit:path [$kit:path $dir 'flows-auto'] [$kit:cat ($flow-addr, '.cx')]]]]
+        [= $herr [$kit:read-or-empty $herrf]]
+        [= $herr2 [$kit:read-or-empty $herr2f]]
+        [= $diag [?if [$kit:has $posted 'posted path='] [then ''] [else [$kit:diagnose $dir 'post' $port $h $herrf]]]]
+        [= $_d [$kit:drop $dir]]
+    [$kit:verdict 'flow host: AUTOMATION — ux:automate through the host fills, validates and simulates the skeleton, appends the actor-stamped [automation-published …] entry and serves its flow from [docs] by address; the next matching act runs it to :done beside the document\'s own row; a publish short of :done is refused; a tenant whose only bindings are its automations boots and runs them'
+      ([$kit:expect [and [= [$kit:code-of $i] 0] [= [$kit:code-of $i2] 0]] [$kit:cat ('installing the deployments failed — ', [$said $i], ' / ', [$said $i2])]],
+       [$kit:expect $hup [$kit:cat ('the auth host never bound 127.0.0.1:', $port, ' — ', $herr)]],
+       [$kit:expect [and [= [$string [$nth $statuses 1]] '200'] [$kit:has $posted 'automation-published']]
+         [$kit:cat ('the ux:automate of on-change-act was not published: ', $posted, ' ', $diag, ' — ', $herr)]],
+       [$kit:expect [and [= [$string [$nth $statuses 2]] '422'] [$kit:has $posted 'ux-automate-not-done']]
+         [$kit:cat ('the publish whose path table does not reach :done was not refused: ', $posted)]],
+       [$kit:expect [and [$kit:has $stream '[automation-published'] [$kit:has $stream [$kit:cat ('actor=', $client)]]
+                         [= [$count [$strings:split $stream '[automation-published']] 2]]
+         [$kit:cat ('the automation stream does not hold exactly the one actor-stamped [automation-published …] entry: ', $stream)]],
+       [$kit:expect [$kit:has $stream [$kit:cat ('as=principal:', $client)]] [$kit:cat ('the published row\'s as= is not the session principal: ', $stream)]],
+       [$kit:expect $served [$kit:cat ('the filled flow ', $flow-addr, ' is not served from [docs] by its address')]],
+       [$kit:expect [= $before $after] 'the publish rewrote the deployment document'],
+       [$kit:expect [?let [= $r [$run-of 'o-auto']]
+                      [and [= [$count $r] 1] [$kit:has [$first $r] "[applied verb='shop/assign'"] [$kit:has [$first $r] "[applied verb='shop/notify'"] [$kit:has [$first $r] 'status=:done]']]]
+         [$kit:cat ('the matching act did not run the automation, assign then notify, to :done: ', [$strings:join $ts ' || '], ' — ', $herr)]],
+       [$kit:expect [?let [= $r [$run-of 'o-held']]
+                      [and [= [$count $r] 1] [not [$kit:has [$first $r] "[applied verb='shop/assign'"]] [$kit:has [$first $r] 'status=:skipped']]]
+         [$kit:cat ('the selected act whose value test is false did not skip both steps: ', [$strings:join $ts ' || '])]],
+       [$kit:expect [?let [= $r [$run-of 'o-static']]
+                      [and [= [$count $r] 1] [$kit:has [$first $r] "[applied verb='shop/confirm'"]]]
+         [$kit:cat ('the document\'s own [on …] row did not run beside the automation — the binding set is the union: ', [$strings:join $ts ' || '])]],
+       [$kit:expect $hup2 [$kit:cat ('a tenant whose only bindings are its automations did not boot (AA-9): ', $herr2)]],
+       [$kit:expect [?let [= $r [$run-of 'o-auto2']]
+                      [and [= [$count $r] 1] [$kit:has [$first $r] "[applied verb='shop/notify'"] [$kit:has [$first $r] 'status=:done]']]]
+         [$kit:cat ('after the reboot the automation did not run the next matching act to :done: ', [$kit:out-of $m2], ' — ', $herr2)]],
+       [$kit:expect [= [$count $ts] 4] [$kit:cat ('expected four runs (o-auto, o-held, o-static, o-auto2), got ', [$count $ts], ': ', [$strings:join $ts ' || '])]])]]]
+
+# kit: PORTS (cx-platform-flow#46 slice C0) — two flow_host runs on one box
+# never share a port: a pid 40 above, a pid one above (its block next to this
+# one) and every pid under 380 above land in blocks of their own, the widest
+# offset this program uses (21) stays inside its block, and the top port is
+# under the ephemeral ranges (Linux 32768).
+[?def case-kit-ports pure ()
+  [?let [= $p 63128]
+        [= $near [?to-sequence [?for [in $d [$range 1 379]] [where [and [<= [$kit:port-of [+ $p $d] 0] [$kit:port-of $p 21]] [>= [$kit:port-of [+ $p $d] 21] [$kit:port-of $p 0]]]] [yield $d]]]]
+    [$kit:verdict 'kit: PORTS — two flow_host processes on one box never share a port: a pid 40 above, one above and every pid under 380 above get a block of their own, offset 21 stays in its block, and the top port is under 32768'
+      ([$kit:expect [not [= [$kit:port-of $p 0] [$kit:port-of [+ $p 40] 0]]] [$kit:cat ('pids ', $p, ' and ', [+ $p 40], ' share port ', [$kit:port-of $p 0])]],
+       [$kit:expect [< [$kit:port-of $p 21] [$kit:port-of [+ $p 1] 0]] [$kit:cat ('offset 21 of pid ', $p, ' (', [$kit:port-of $p 21], ') reaches the block of pid ', [+ $p 1], ' (', [$kit:port-of [+ $p 1] 0], ')')]],
+       [$kit:expect [$empty $near] [$kit:cat ('pids within 380 above ', $p, ' overlap its ports: +', [$strings:join [?to-sequence [?for [in $d $near] [yield [$string $d]]]] ' +'])]],
+       [$kit:expect [< [$kit:port-of 379 31] 32768] [$kit:cat ('the top port ', [$kit:port-of 379 31], ' is in the ephemeral range')]])]]]
+
+# kit: BUSY PORT (cx-private merge-speed-a, 12-11) — a port another process
+# holds is never handed to a case. Every merge from 472 to 479 read reds here
+# and in flow_serve as 'socket error 48 binding 127.0.0.1:29612' (and 29613,
+# 29614, 29683, 30051): mock servers other seats left running held ports inside
+# this program's blocks, and the kit handed them out anyway — a port from the
+# pid alone, never asked of the OS. This case holds the port the kit's own
+# block names for offset 30 (as such a squatter does), then asks the kit for
+# offset 30: the answer must not be the held port, and it must bind.
+[?def case-kit-busy-port impure ()
+  [?let [= $held [$kit:port-of [$env:pid] 30]]
+        [= $l [?else [$net:listen-tcp [$kit:cat ('tcp://127.0.0.1:', $held)] {}] null]]
+        [= $got [$kit:port 30]]
+        [= $free [?else [?let [= $m [$net:listen-tcp [$kit:cat ('tcp://127.0.0.1:', $got)] {}]] [= $_c [$net:close $m]] true] false]]
+        [= $_r [?if [= $l null] [then null] [else [?else [$net:close $l] null]]]]
+    [$kit:verdict 'kit: BUSY PORT — a port another process holds is never handed out: with the block\'s offset-30 port held by a listener, the kit answers another port for offset 30, and that port binds'
+      ([$kit:expect [not [= $l null]] [$kit:cat ('the case could not hold ', $held, ' itself — some other process already holds it')]],
+       [$kit:expect [not [= $got $held]] [$kit:cat ('the kit handed out ', $got, ', the port a listener holds — the bind that follows fails with socket error 48')]],
+       [$kit:expect $free [$kit:cat ('the port the kit answered (', $got, ') does not bind')]])]]]
+
+[?let [= $_ [$kit:require-cx 'flow-host']]
+  [$kit:report 'flow-host' ([$case-kit-ports], [$case-kit-busy-port], [$case-host-refusals], [$case-host-one-law], [$case-host-signed], [$case-serve-feature],
+                                 [$case-pkg-observe], [$case-host-observe],
+                                 [$case-host-orphan], [$case-host-gateway], [$case-host-pep], [$case-host-calendar],
+                                 [$case-host-store-field], [$case-serve-pep], [$case-serve-pep-root],
+                                 [$case-host-auth-actor], [$case-host-auth-claims], [$case-host-auth-ungranted], [$case-host-enqueue], [$case-host-enqueue-guard], [$case-seed-granted], [$case-seed-ungranted], [$case-host-act-select], [$case-host-automation])]]

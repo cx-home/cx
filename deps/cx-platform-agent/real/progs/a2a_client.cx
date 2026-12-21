@@ -1,0 +1,7 @@
+# real/progs/a2a_client.cx URL TEXT — [$a2a:ask] composed as a Runnable and
+# invoked through cx-platform/run against an A2A server.
+[?lib 'cx-platform/a2a' as=a2a]
+[?lib 'cx-platform/run' as=run]
+[?lib 'cx-stdlib/env'   as=env]
+[?let [= $url [$nth [$env:argv] 2]]
+  [$run:invoke [?fn ($t) [$a2a:ask $url $t]] [$nth [$env:argv] 3]]]

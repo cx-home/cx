@@ -1,0 +1,3 @@
+[?def confirm scope=public impure [effects [write]] [compensates cancel] ($order='') [confirmed order=[$string $order]]]
+[?def cancel scope=public impure [effects [write]] ($order='') [cancelled order=[$string $order]]]
+[?def invoice scope=public impure [effects [write]] ($order='') [invoiced order=[$string $order]]]

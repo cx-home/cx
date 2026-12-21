@@ -18,7 +18,7 @@ the repositories. D88 is the lettered decision that applies the rule to history 
 ## The measured counts (the board, D87's comment on #1591)
 
 The filtered `cx` history (the extraction prepared at
-[`/Users/dev2/git-repos/cx/extract-cx/cx.git`](../extract-cx/cx.git), not yet pushed) carries:
+[`/home/build/git-repos/cx/extract-cx/cx.git`](../extract-cx/cx.git), not yet pushed) carries:
 
 | what | count |
 |---|---|

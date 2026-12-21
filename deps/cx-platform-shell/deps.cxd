@@ -1,0 +1,32 @@
+[deps
+  [doc [#
+The repositories cx-platform-shell builds on, each at a sha (RULED: RS-7).
+
+THE FORMAT is spec/03-approved/process/repository-dependency-pins.md in `cx`.
+One [dep] row per pinned REPOSITORY -- not per module: a pin is a commit, and
+two rows for one repository would be two answers to which commit that is. The
+modules the repository provides go in `module=`, whitespace-separated.
+
+  [dep repo=<repo> sha=<40 hex> module='<ns> <ns>' tag=<tag>? url=<url>? v-fork=<40 hex>?]
+
+`sha` is the pin and is required; `tag` records the release the sha was taken
+from. `url` is only needed when the remote is not this repository's own origin
+with the last path segment replaced by `repo`.
+
+CONSUMERS PULL, PRODUCERS NEVER PUSH (RS-7). A pin moves in a pull request
+HERE. A red bump stays open here; the producer keeps moving. Nothing waits on
+`cx`.
+
+The workbench is a consumer of verbs cx already ships (spec/workbench.md §1.2):
+the strict canonical form and its hash (identity), CXPath selection, the
+semantic diff, schema validation and the lossless formatter. Every one of those
+ships from cx-core-code, so that is the one row, at the sha the front door
+pins it at (re-pinned 2026-10-06 off the pre-split cx-private, cx-private#1768:
+cx-private's repos-allocation-gate refuses a component pinning the front door
+for a module an extracted repository ships). The `cx-stdlib` names below are the ones the
+MVP's implementation will import; a module's row moves to its own repository
+the day that repository releases (RS-7). The web renderer, cx-platform-ux, is
+NOT a pin until a workbench module imports it (spec/workbench.md §8.2).
+#]]
+  [dep repo=cx-core-code sha=b2dea89f8e6d4a5907b67bde6aef3352db07cd0b module='cx-stdlib/format cx-stdlib/hash cx-stdlib/io cx-stdlib/path cx-stdlib/strings cx-stdlib/validate']
+]

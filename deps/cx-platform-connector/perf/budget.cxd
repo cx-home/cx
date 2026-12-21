@@ -1,0 +1,15 @@
+# budget rows: check B of https://github.com/cx-home/cx-private/issues/2126 (cx-tooling
+# tooling/budget_check.cx, make budget). A row runs a public verb on a fixed input in a child cx and
+# records its steps, bytes, flushes and refusals; a read above a row by more than its band (steps,
+# flushes, refusals 5 %; bytes 1 %) fails the merge, below it by more demands the row lowered in
+# the same merge (make budget BUDGET_WRITE=1). One row a line, file= then def= first; the counts
+# are written by the tool. Piece 6 rows: the input is the growth row's at n = 1,000, its fixture
+# built once outside the count (bench/growth_fixtures.cx).
+[budget-rows
+  [row file='stdlib/connector.cx' def='run' steps=7354 bytes=1519135 flushes=0 refusals=0 allow='--allow-read --allow-write --allow-subprocess --allow-env --allow-random --allow-clock --allow-net' prelude="[?lib './stdlib/connector.cx' as=connector] [?lib './bench/growth_fixtures.cx' as=gf]" body="[?let [= $hs [$gf:connector-fixture 'b-run' (1000)]] [?fn () [$connector:run [$map-get $hs '1000'] 'all-rows' [do 'p6-1000/all-rows']]]]"]
+  [row file='stdlib/connector.cx' def='open' steps=7893 bytes=860342 flushes=0 refusals=0 allow='--allow-read --allow-write --allow-subprocess --allow-env --allow-random --allow-clock --allow-net' prelude="[?lib './stdlib/connector.cx' as=connector] [?lib './bench/growth_fixtures.cx' as=gf]" body="[?let [= $host [$gf:open-fixture 'b-open']] [?fn () [$connector:open $host 'p61-open']]]"]
+  [row file='stdlib/connector.cx' def='walk' steps=83505 bytes=10467422 flushes=0 refusals=0 allow='--allow-read --allow-write --allow-subprocess --allow-env --allow-random --allow-clock --allow-net' prelude="[?lib './stdlib/connector.cx' as=connector] [?lib './bench/growth_fixtures.cx' as=gf]" body="[?let [= $hs [$gf:connector-fixture 'b-walk' (1000)]] [?fn () [$connector:walk [$map-get $hs '1000'] 'list-rows' [do 'p6-1000/list-rows']]]]"]
+  [row file='stdlib/connector.cx' def='walk-each' steps=83915 bytes=10502701 flushes=0 refusals=0 allow='--allow-read --allow-write --allow-subprocess --allow-env --allow-random --allow-clock --allow-net' prelude="[?lib './stdlib/connector.cx' as=connector] [?lib './bench/growth_fixtures.cx' as=gf]" body="[?let [= $hs [$gf:connector-fixture 'b-walk-each' (1000)]] [?fn () [$connector:walk-each [$map-get $hs '1000'] 'list-rows' [do 'p6-1000/list-rows'] [?fn ($o) null]]]]"]
+  [row file='stdlib/sync.cx' def='run' steps=492221 bytes=75098874 flushes=0 refusals=0 allow='--allow-read --allow-write --allow-subprocess --allow-env --allow-random --allow-clock --allow-net' prelude="[?lib './stdlib/sync.cx' as=sync] [?lib './bench/growth_fixtures.cx' as=gf]" body="[?let [= $fx [$gf:sync-fixture 'b-run']] [?fn () [$sync:run [$gf:sync-open $fx 1000]]]]"]
+  [row file='stdlib/sync.cx' def='diff-page' steps=321760 bytes=20170174 flushes=0 refusals=0 prelude="[?lib './stdlib/sync.cx' as=sync] [?lib './bench/growth_fixtures.cx' as=gf]" body="[?let [= $x [$gf:diff-input 1000]] [?fn () [$sync:diff-page [$nth $x 1] [$nth $x 2] [$nth $x 3] 2026-09-13T10:05:00Z]]]"]
+]

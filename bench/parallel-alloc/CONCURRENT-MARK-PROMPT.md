@@ -9,7 +9,7 @@
 Implement **concurrent mark** in the V garbage collector so parallel alloc-heavy
 workloads stop paying a full stop-the-world (STW) pause per collection. This is
 **V-runtime-only, CX-agnostic** work: do it in the clone
-`/Users/ep/git-repos/cx/vlang-v-latest` with CX-free repros, and NEVER put
+`/home/build/git-repos/cx/vlang-v-latest` with CX-free repros, and NEVER put
 anything CX-specific in any V repo (clone or `third_party/v` fork) — see memory
 `feedback_v_fixes_cx_agnostic`. CX is only ever the microscope.
 

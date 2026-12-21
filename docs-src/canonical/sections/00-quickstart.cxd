@@ -392,9 +392,11 @@
            for Linux on arm64, plus a conformance bundle, the VS Code
            extension and `SHA256SUMS.txt` over all of them; the
            installer one-liner `curl -sSL https://cxhome.org/install | sh`
-           picks the tarball for your machine. A Homebrew tap and a
-           Docker image are not published. Production users should pin
-           to a release tag."""]]
+           picks the tarball for your machine. The same release puts the
+           CLI on the Homebrew tap `cx-home/cx` (`brew install
+           cx-home/cx/cx`) and the `cxlib` binding on PyPI (`pip install
+           cxlib`); a Docker image is not published. Production users
+           should pin to a release tag."""]]
 
     [child id=install-macos n=0.10.2 title='macOS'
       [example lang=shell
@@ -403,8 +405,8 @@
         """Installs the prebuilt Apple Silicon `platform` build;
            `CX_PROFILE=data|embed|cli` selects a leaner one. No Intel
            build is published; on an Intel Mac the installer says so and
-           points at the source build (§0.10.6). A Homebrew tap is not
-           published."""]]
+           points at the source build (§0.10.6). With Homebrew,
+           `brew install cx-home/cx/cx` installs the same build."""]]
 
     [child id=install-linux n=0.10.3 title='Linux'
       [example lang=shell

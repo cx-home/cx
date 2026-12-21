@@ -1,0 +1,15 @@
+# scenario/ingest.cx — the shipped SDL to a package SKELETON, build-time and
+# pure (connector.md §3.11.9): what the schema states becomes a declaration,
+# what it does not becomes an authoring TODO — idempotency for the one act
+# verb, the endpoint path and the cost bounds — and never a guess.
+[?lib 'cx-platform/connector' as=connector]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $p [$connector:ingest [sdl [$io:read-file '../catalog.sdl']] {kind: 'graphql', name: 'catalog'}]]
+  [?match $p
+    [case [err @code=$e] [ingest refused=[$string $e]]]
+    [else [ingest nouns=[$count [?to-sequence $p/feature/nouns/noun]]
+            [?splice [?for [in $v $p/feature/verbs/verb]
+                       [yield [verb name=[$string $v@name] effect=[$string $v@effect] operation=[$string $v@operation]
+                                paginate=[$count [?to-sequence $v/paginate]] todos=[$count [?to-sequence $v/todo]]]]]]
+            [gateway kind=[$str-join [?to-sequence [?for [in $g $p/feature/source/gateway] [yield [$string $g@kind]]]] ' ']
+              todos=[$str-join [?to-sequence [?for [in $t $p/feature/source/gateway/todo] [yield [$string $t@about]]]] ' ']]]]]]

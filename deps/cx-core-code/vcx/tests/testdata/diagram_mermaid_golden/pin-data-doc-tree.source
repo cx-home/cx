@@ -1,0 +1,4 @@
+[server host=0.0.0.0 tls=true
+  [port 8080]
+  [workers 4]
+  [logging [level info] [rotate daily]]]

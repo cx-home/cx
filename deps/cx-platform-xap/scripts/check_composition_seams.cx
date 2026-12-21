@@ -1,0 +1,464 @@
+# scripts/check_composition_seams.cx — the COMPOSITION-SEAMS step.
+#
+# spec/03-approved/platform/composition.md §4 states this check; this file is
+# that statement executed, and it carries no rule the page does not state.
+#
+# THE RULE. The platform's modules compose along DECLARED seams, and some
+# directions are REFUSED (composition.md §2.2): flow depends on features and a
+# feature never depends on flow (RULED: CK-6 — connector.md §12.3, sync.md
+# §12.3); audit reaches store only through journal (audit.md §11); neither the
+# connector kit nor the sync contract owns a cadence (connector.md §12,
+# sync.md §2.6). A specification sentence naming one of those dependencies is
+# the page contradicted silently, which is exactly what the page exists to
+# stop.
+#
+# WHAT IT READS. Every *.md under the two ring trees —
+# spec/03-approved/platform/ and spec/03-approved/stdlib/ — so that the pair
+# table below is the only thing that changes when a module gains a refused
+# row. A file's OWNING module is its path stem: connector.md is owned by
+# `connector`. A file whose owner has no row is read and contributes nothing.
+#
+# WHAT A VIOLATION IS. A line of such a file that either
+#   (1) names the refused module — `[?lib 'cx-platform/<to>'` or
+#       `[?lib 'cx-stdlib/<to>'`; or
+#   (2) is a dependency sentence — backticks removed, lowercased, it matches
+#       `(depends on|calls into|calls) +(the )?<to>` at a word boundary,
+# AND that does not carry a refusal marker on the same line (`never`,
+# `no dependency`, `must not`, `does not`, `cannot`, `refus`).
+#
+# The marker rule is what makes this usable rather than loud: every
+# specification states its own refusal in exactly those words — five sentences
+# in connector.md and sync.md say "never depends on flow" on today's tree —
+# and a check that read a refusal as a violation would be turned off within a
+# week. The `depends on` form is anchored on what FOLLOWS the phrase, so
+# "Flow depends on features" is not a hit for the target `flow`.
+#
+# THE SECOND REFUSAL — A SEAM ROW WITH NO CARRIER (RULED: COMP-2).
+# composition.md §2's rows carry a `Carrier` column stating what carries the
+# seam when its two sides sit in different runtimes
+# (deployment-topology.md §3). A seam row is a line of composition.md whose
+# trimmed form begins `| S-` or `| R-`; its carrier is the row's LAST cell.
+# An empty cell is a seam whose deployment story nobody wrote down, which is
+# the table drifting away from that page silently. This step reads the CELL
+# and never its content: what a carrier may say is deployment-topology.md
+# §3's, not this step's. A §2 table whose header does not end in a `Carrier`
+# column fails the same way, rather than passing over a shape it cannot read.
+#
+# EXIT. 0 clean; 1 with violations (or self-test failures); 2 when a scanned
+# directory is missing, because a check that scanned nothing must be loud
+# rather than clean.
+#
+# Run from the repo root:
+#   vcx/target/cx --allow-read --allow-write scripts/check_composition_seams.cx [--self-test]
+# (or: `make check-composition-seams`, which runs the self-test then the scan)
+
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/re'      as=re]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/path'    as=path]
+[?lib 'cx-stdlib/fp'      as=fp]
+
+[?def cat scope=public ($parts) [$strings:join $parts '']]
+[?def say scope=public impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def warn scope=public impure ($s) [$io:write-line [$env:stderr] $s]]
+[?def matched scope=public ($m) [> [?else $m@start -1] -1]]
+[?def member scope=public ($x $xs)
+  [> [$count [?for [in $y $xs] [where [= $y $x]] [yield 1]]] 0]]
+
+# The refusal markers — a line carrying one of these STATES a refusal and is
+# never a violation of it.
+[?def refuses scope=public ($lower::string)
+  [> [$count [?for [in $w ("never", "no dependency", "must not", "does not",
+                           "cannot", "refus")]
+               [where [$strings:contains $lower $w]]
+               [yield 1]]] 0]]
+
+# One line, one refused target: is this line a violation?
+[?def seam-hit scope=public ($line::string $to::string)
+  [?let
+    [= $lower [$strings:lower [$strings:replace $line "`" ""]]]
+    [= $rx [$re:compile
+             [$cat ("(depends on|calls into|calls) +(the )?", $to, "\\b")]]]
+    [= $names
+       [+ [+ [?if [$strings:contains $line
+                    [$cat ("[?lib 'cx-platform/", $to, "'")]]
+               [then 1] [else 0]]
+             [?if [$strings:contains $line
+                    [$cat ("[?lib 'cx-stdlib/", $to, "'")]]
+               [then 1] [else 0]]]
+          [?if [$matched [$re:find $rx $lower]] [then 1] [else 0]]]]
+    # `[> 0 1]` is the false this expression returns when the line states a
+    # refusal rather than a dependency.
+    [?if [$refuses $lower] [then [> 0 1]] [else [> $names 0]]]]]
+
+# ── The stated-but-unlisted half (#1495, RULED: COMP-1) ────────────────────
+#
+# The two halves above refuse a FORBIDDEN pair and an empty carrier. Neither
+# catches the hole #1495 found: connector.md §3.8 and §12 state that `kind=db`
+# executes over `core/db_access`, composition.md §2.1 carries no
+# `connector → db_access` row, and the check passed — a stated dependency that
+# no row lists is invisible in exactly the direction COMP-1 was written for.
+#
+# So: the same narrow detection `seam-hit` already uses, plus the "over
+# <module>" form #1495 names, run against the PLATFORM-TIER modules rather
+# than against the five refused targets — and a hit whose pair has no seam row
+# is a violation. Deliberately the same detector and not a wider one: a check
+# that guessed at dependencies from prose would cry wolf, and a check people
+# turn off protects nothing.
+#
+# The scope, and what it deliberately leaves out, is argued at the scan below
+# (`$owner-files` / `$known`): platform specs asking about platform and core
+# targets, with the ring catalog README.md and composition.md's own page
+# excluded, and the five measured platform → stdlib pairs left for a per-pair
+# spec decision rather than folded in by a detection change.
+
+# seam-pairs — the (from, to) pairs composition.md's §2 table lists, read out
+# of each row's SECOND cell (`` `connector` → `http` ``). A row may name
+# several targets (S-21 lists six), so the right-hand side is split on commas
+# and each target is its own pair.
+[?def cell2 scope=public ($line::string)
+  [?let [= $parts [$strings:split $line "|"]]
+    [?if [< [$count $parts] 3] [then ""] [else [$strings:trim $parts[3]]]]]]
+
+[?def pair-targets scope=public ($cell::string)
+  [?let [= $halves [$strings:split $cell "→"]]
+    [?if [< [$count $halves] 2] [then ()]
+      [else [?to-sequence [?for [in $t [$strings:split $halves[2] ","]]
+               [= $name [$strings:trim [$strings:replace $t "`" ""]]]
+               [where [not [= $name ""]]]
+               [yield $name]]]]]]]
+
+# states-dependency — `seam-hit`'s forms PLUS the "over <module>" shape #1495
+# names, which is how connector.md states the db_access seam ("`kind=db`
+# executes over `core/db_access`") and which `seam-hit` does not read.
+#
+# The wider verb list is deliberately four fixed phrases and not a bare
+# "over": "over" alone matches "over the wire", "over time" and "over the
+# bound", and a check that fired on those would be turned off inside a week.
+# The module may be written bare or with a ring prefix (`core/db_access`),
+# so the prefix is optional in the pattern.
+[?def states-dependency scope=public ($line::string $to::string)
+  [?let
+    [= $lower [$strings:lower [$strings:replace $line "`" ""]]]
+    [= $rx [$re:compile
+             [$cat ("(executes over|runs over|implemented over|built over) +(the )?([a-z0-9-]+/)?",
+                    $to, "\\b")]]]
+    [?if [$refuses $lower]
+      [then [> 0 1]]
+      [else [or [$seam-hit $line $to] [$matched [$re:find $rx $lower]]]]]]]
+
+[?def pair-source scope=public ($cell::string)
+  [?let [= $halves [$strings:split $cell "→"]]
+    [?if [< [$count $halves] 2] [then ""]
+      [else [$strings:trim [$strings:replace $halves[1] "`" ""]]]]]]
+
+# ── The carrier half (RULED: COMP-2) ───────────────────────────────────────
+# A seam row of composition.md §2: `| S-<n> | … |` or `| R-<n> | … |`.
+[?def seam-row scope=public ($line::string)
+  [?let [= $t [$strings:trim $line]]
+    [?if [$strings:starts-with $t "| S-"]
+      [then [> 1 0]]
+      [else [$strings:starts-with $t "| R-"]]]]]
+
+# The row's LAST cell — what the `Carrier` column holds. A markdown row splits
+# on "|" into an empty head, one piece per cell, and an empty tail, so the
+# last cell is piece `count - 1`.
+[?def last-cell scope=public ($line::string)
+  [?let
+    [= $cells [$strings:split [$strings:trim $line] "|"]]
+    [= $n [$count $cells]]
+    [?if [< $n 4]
+      [then ""]
+      [else [$strings:trim $cells[[- $n 1]]]]]]]
+
+# The violation: a seam row whose carrier cell is empty.
+[?def carrier-missing scope=public ($line::string)
+  [?if [$seam-row $line]
+    [then [= [$strings:length [$last-cell $line]] 0]]
+    [else [> 0 1]]]]
+
+# A §2 table header whose last cell is NOT `Carrier` — the shape moved, and a
+# step that cannot read the column must be loud rather than clean.
+[?def bad-header scope=public ($line::string)
+  [?let [= $t [$strings:trim $line]]
+    [?if [$strings:starts-with $t "| # |"]
+      [then [not [= [$last-cell $line] "Carrier"]]]
+      [else [> 0 1]]]]]
+
+[?def shown scope=public ($line::string)
+  [?let [= $t [$strings:trim $line]]
+    [?if [> [$strings:length $t] 120]
+      [then [$strings:slice $t 1 120]]
+      [else $t]]]]
+
+[?let
+  # ── The pair table — exactly composition.md §2.2's rows whose Check column
+  #    says `yes`, in two parallel sequences. Adding a pair here is adding a
+  #    row there, never the other way round. ─────────────────────────────────
+  [= $pair-from ("connector", "sync", "audit", "connector", "sync")]
+  [= $pair-to   ("flow",      "flow", "store", "sched",     "sched")]
+
+  [?if [$member "--self-test" [$env:argv]]
+    [then
+      [?let
+        # Catch cases: one per pair, plus both detection forms.
+        [= $catch-line (
+          "The kit depends on flow for its ordering.",
+          "[?lib 'cx-platform/flow' as=flow]",
+          "this contract calls into flow after each capture run",
+          "the walk calls the flow runner to advance",
+          "the sink depends on store for its retention",
+          "the kit calls sched to warm its token")]
+        [= $catch-to ("flow", "flow", "flow", "flow", "store", "sched")]
+
+        # No-catch cases: the sentences the tree actually carries.
+        [= $clean-line (
+          "- **I-10 — a connector feature never depends on `flow`.** Its verbs are emitted",
+          "  feature never depends on flow (RULED: CK-6, §12.3).",
+          "`GET /surface/<feature>` like any feature's. **Flow depends on features; a",
+          "a feature's ingest never depends on flow.** A read-only synced source feeding",
+          "| [`sched`](../stdlib/sched.md) | nothing directly — the deployment schedules ingestion | own a cadence |",
+          "This module must not call flow.",
+          "build a second walk, a second retry loop or a second credential story",
+          "[?lib 'cx-stdlib/json' as=json]")]
+        [= $clean-to ("flow", "flow", "flow", "flow", "sched", "flow", "flow", "flow")]
+
+        # The carrier half (RULED: COMP-2): one catch — a seam row whose last
+        # cell is empty — and one no-catch — the same row carrying a carrier.
+        [= $carrier-catch
+          "| S-9 | `connector` → `http` | `client`, `send`, `request` | build a second HTTP client | [`connector.md`](connector.md) §12 |  |"]
+        [= $carrier-clean
+          "| S-9 | `connector` → `http` | `client`, `send`, `request` | build a second HTTP client | [`connector.md`](connector.md) §12 | in-process |"]
+
+        # The stated-but-unlisted half (#1495): the row parser is what the
+        # whole direction rests on — a parser that read no pairs would make
+        # EVERY stated dependency look unlisted, which is a check that fails
+        # the tree rather than one that guards it. So the cases are on the
+        # parser: a single-target row, a row naming SIX targets (S-21's
+        # shape), and a line that is not a seam row at all.
+        [= $row-one
+          "| S-9 | `connector` → `http` | `client`, `send`, `request` | build a second HTTP client | [`connector.md`](connector.md) §12 | in-process |"]
+        [= $row-many
+          "| S-21 | `sso` → `session`, `store`, `authz`, `journal`, `http`, `crypto` | the store seam | decide anything | [`sso.md`](sso.md) §11 | in-process |"]
+
+        [= $failures
+          [$fp:flat-map (
+             ([?for [in $i [$range 1 1]]
+               [where [not [$carrier-missing $carrier-catch]]]
+               [yield "MISSED (should catch): a seam row with an empty carrier cell"]]),
+             ([?for [in $i [$range 1 1]]
+               [where [$carrier-missing $carrier-clean]]
+               [yield "FALSE POSITIVE: a seam row whose carrier says in-process"]]),
+             ([?for [in $i [$range 1 [$count $catch-line]]]
+               [= $l $catch-line[$i]]
+               [= $to $catch-to[$i]]
+               [where [not [$seam-hit $l $to]]]
+               [yield [$cat ("MISSED (should catch, target ", $to, "): ", $l)]]]),
+             ([?for [in $i [$range 1 [$count $clean-line]]]
+               [= $l $clean-line[$i]]
+               [= $to $clean-to[$i]]
+               [where [$seam-hit $l $to]]
+               [yield [$cat ("FALSE POSITIVE (target ", $to, "): ", $l)]]]),
+             ([?for [in $i [$range 1 1]]
+               [where [not [= [$pair-source [$cell2 $row-one]] "connector"]]]
+               [yield "MISSED: the row parser did not read `connector` as the source"]]),
+             ([?for [in $i [$range 1 1]]
+               [where [not [= [$count [$pair-targets [$cell2 $row-one]]] 1]]]
+               [yield "MISSED: a single-target row did not read as exactly one target"]]),
+             ([?for [in $i [$range 1 1]]
+               [where [not [= [$count [$pair-targets [$cell2 $row-many]]] 6]]]
+               [yield "MISSED: a six-target row did not read as six targets — every one of them would look UNLISTED"]]),
+             ([?for [in $i [$range 1 1]]
+               [where [not [= [$count [$pair-targets [$cell2 "a sentence, not a table row"]]] 0]]]
+               [yield "FALSE POSITIVE: a non-row line read as a seam pair"]]))
+           [?fn ($x) $x]]]
+
+        [?if [> [$count $failures] 0]
+          [then
+            [?let
+              [= $_h [$say [$cat ("composition-seams self-test FAILED — ",
+                                  [$string [$count $failures]], " case(s):")]]]
+              [= $_l [?for [in $x $failures] [yield [$say [$cat ("  ", $x)]]]]]
+              [$env:exit 1]]]
+          [else
+            [?let [= $_ok [$say [$cat ("composition-seams self-test OK — ",
+                                       [$string [+ [$count $catch-line] 1]], " catch + ",
+                                       [$string [+ [$count $clean-line] 1]],
+                                       " no-catch cases pass (carrier included).")]]]
+              [$env:exit 0]]]]]]
+    [else
+      [?let
+        [= $dirs ("spec/03-approved/platform", "spec/03-approved/stdlib",
+                  [; connector.md and sync.md left for cx-platform-connector's
+                     pinned checkout (RULED: RS-12, RS-8, RS-27; #1591 item
+                     K3); their outbound seam rows (S-9..S-40, R-1, R-3, R-5,
+                     R-7, R-9) are still scanned, from the pin ]
+                  "deps/cx-platform-connector/spec/03-approved/platform")]
+        [= $missing [?for [in $d $dirs]
+                      [where [not [$io:is-directory $d]]]
+                      [yield $d]]]
+
+        [?if [> [$count $missing] 0]
+          [then
+            [?let
+              [= $_m [$warn [$cat (
+                 "check-composition-seams: missing scan directory: ",
+                 [$strings:join $missing " "],
+                 " — a check that scanned nothing is loud, not clean")]]]
+              [$env:exit 2]]]
+          [else
+            [?let
+              [= $files
+                [$fp:flat-map $dirs [?fn ($d)
+                  [?for [in $p [$io:glob [$cat ($d, "/**/*.md")]]]
+                    [where [$io:is-file $p]]
+                    [yield $p]]]]]
+
+              [= $violations
+                [$fp:flat-map $files [?fn ($f)
+                  [?let
+                    [= $owner [$path:stem $f]]
+                    [= $idx [?for [in $i [$range 1 [$count $pair-from]]]
+                              [where [= $pair-from[$i] $owner]]
+                              [yield $i]]]
+                    [?if [= [$count $idx] 0]
+                      [then ()]
+                      [else
+                        [?let
+                          [= $text [?fallback [$io:read-file $f] [recover-with ""]]]
+                          [= $lines [$strings:split-lines $text]]
+                          [$fp:flat-map $idx [?fn ($i)
+                            [?let [= $to $pair-to[$i]]
+                              [?for [in $n [$range 1 [$count $lines]]]
+                                [= $line $lines[$n]]
+                                [where [$seam-hit $line $to]]
+                                [yield [$cat ($f, ":", [$string $n], ": ",
+                                              $owner, " -> ", $to, ": ",
+                                              [$shown $line])]]]]]]]]]]]]]
+
+              # ── The carrier half (RULED: COMP-2): composition.md §2's rows
+              #    each state what carries the seam across runtimes. ───────
+              [= $comp "spec/03-approved/platform/composition.md"]
+              [= $comp-lines
+                [$strings:split-lines
+                  [?fallback [$io:read-file $comp] [recover-with ""]]]]
+              [= $seam-rows
+                [?for [in $n [$range 1 [$count $comp-lines]]]
+                  [= $line $comp-lines[$n]]
+                  [where [$seam-row $line]]
+                  [yield 1]]]
+              [= $carrier-violations
+                [$fp:flat-map (
+                   ([?for [in $n [$range 1 [$count $comp-lines]]]
+                     [= $line $comp-lines[$n]]
+                     [where [$carrier-missing $line]]
+                     [yield [$cat ($comp, ":", [$string $n],
+                                   ": empty carrier: ", [$shown $line])]]]),
+                   ([?for [in $n [$range 1 [$count $comp-lines]]]
+                     [= $line $comp-lines[$n]]
+                     [where [$bad-header $line]]
+                     [yield [$cat ($comp, ":", [$string $n],
+                                   ": the seam table's last column is not Carrier: ",
+                                   [$shown $line])]]]))
+                 [?fn ($x) $x]]]
+
+              # ── The stated-but-unlisted half (#1495, RULED: COMP-1) ─────
+              # Every pair §2's table lists, as two parallel sequences.
+              [= $listed
+                [$fp:flat-map
+                  [?to-sequence [?for [in $n [$range 1 [$count $comp-lines]]]
+                    [= $line $comp-lines[$n]]
+                    [where [$seam-row $line]]
+                    [yield $line]]]
+                  [?fn ($row)
+                    [?let [= $c [$cell2 $row]] [= $src [$pair-source $c]]
+                      [?to-sequence [?for [in $t [$pair-targets $c]]
+                        [yield [$cat ($src, " -> ", $t)]]]]]]]]
+              # SCOPE, measured rather than assumed. §2's table is the PLATFORM
+              # composition map: every row's source is a platform-tier concept
+              # (flow, connector, sync, audit, sso, fabric, http, the xap host).
+              # So this half asks its question of platform specs only, and about
+              # platform-tier targets only — a module with a page under
+              # platform/ or core/.
+              #
+              # Two platform pages are excluded and each for its own reason.
+              # README.md is the ring CATALOG: it indexes the modules and is not
+              # one, so its example `[?lib]` lines are illustrations rather than
+              # its own dependencies — the same exemption `placement_gate` makes
+              # for the integration-map rule. composition.md is this table's own
+              # page: its prose quotes the sentences the check hunts for, so
+              # scanning it would make the rule's own statement a violation of
+              # itself.
+              #
+              # DELIBERATELY OUT OF SCOPE for now, and said here rather than
+              # left as a silence: a platform spec stating a dependency on a
+              # STDLIB module. Measured on this tree that is five pairs —
+              # connector → oidc, http → http-client, scim → json, tar → bytes,
+              # http-client → http — of which some are real seams §2 may owe
+              # rows for and some are `[?lib]` lines inside descriptive tables.
+              # Sorting those is a spec decision per pair, not a detection
+              # change, so the direction ships narrow and honest instead of
+              # broad and half-true.
+              [= $scan-dir "spec/03-approved/platform/"]
+              [= $owner-files
+                [?to-sequence [?for [in $f $files]
+                  [where [and [$strings:starts-with $f $scan-dir]
+                              [not [$member [$path:stem $f] ("README", "composition")]]]]
+                  [yield $f]]]]
+              [= $known
+                [?to-sequence [?for [in $p [$fp:flat-map
+                                      ("spec/03-approved/platform", "spec/03-approved/core",
+                                       [; the data-format pages left for cx-core-data's pinned
+                                          checkout (RULED: RS-12); a seam to one is still a seam ]
+                                       "deps/cx-core-data/spec/03-approved/core",
+                                       [; connector.md and sync.md left for cx-platform-connector's
+                                          pinned checkout (RULED: RS-12, RS-8, RS-27; #1591 item K3);
+                                          a page naming `connector` or `sync` as a TARGET still names
+                                          a known page ]
+                                       "deps/cx-platform-connector/spec/03-approved/platform")
+                                      [?fn ($d) [$io:glob [$cat ($d, "/**/*.md")]]]]]
+                  [yield [$path:stem $p]]]]]
+              [= $unlisted
+                [$fp:flat-map $owner-files [?fn ($f)
+                  [?let
+                    [= $owner [$path:stem $f]]
+                    [= $text [?fallback [$io:read-file $f] [recover-with ""]]]
+                    [= $lines [$strings:split-lines $text]]
+                    [$fp:flat-map $known [?fn ($to)
+                      [?if [or [= $to $owner] [$member [$cat ($owner, " -> ", $to)] $listed]]
+                        [then ()]
+                        [else
+                          [?to-sequence [?for [in $n [$range 1 [$count $lines]]]
+                            [= $line $lines[$n]]
+                            [where [$states-dependency $line $to]]
+                            [yield [$cat ($f, ":", [$string $n], ": ", $owner,
+                                          " states a dependency on ", $to,
+                                          " that composition.md §2 lists no seam row for: ",
+                                          [$shown $line])]]]]]]]]]]]]
+
+              [= $all-violations
+                [$fp:flat-map ($violations, $carrier-violations, $unlisted) [?fn ($x) $x]]]
+
+              [?if [> [$count $all-violations] 0]
+                [then
+                  [?let
+                    [= $_h [$say [$cat (
+                       "COMPOSITION-SEAMS step FAILED — ",
+                       [$string [$count $violations]],
+                       " sentence(s) name a dependency composition.md §2.2 refuses, ",
+                       [$string [$count $carrier-violations]],
+                       " seam row(s) state no carrier, ",
+                       [$string [$count $unlisted]],
+                       " state a dependency on a platform-tier module no seam row lists:")]]]
+                    [= $_l [?for [in $x $all-violations] [yield [$say [$cat ("  ", $x)]]]]]
+                    [$env:exit 1]]]
+                [else
+                  [?let [= $_ok [$say [$cat (
+                     "COMPOSITION-SEAMS step OK — ",
+                     [$string [$count $files]], " spec file(s) read, ",
+                     [$string [$count $pair-from]],
+                     " refused pair(s), ",
+                     [$string [$count $seam-rows]],
+                     " seam row(s) carrying a carrier, 0 violations.")]]]
+                    [$env:exit 0]]]]]]]]]]]

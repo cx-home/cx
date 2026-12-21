@@ -1,4 +1,4 @@
-# RS-13…RS-25 — the repo split's follow-up decisions (owner, 2026-09-22/23, in session on dev2)
+# RS-13…RS-25 — the repo split's follow-up decisions (owner, 2026-09-22/23, in session on box-2)
 
 **Status: RULED.** The owner answered each as a letter on the integrator's lettered options, in
 session on 2026-09-22 (recorded on [#1591](https://github.com/cx-home/cx-private/issues/1591)
@@ -346,7 +346,7 @@ paragraph records a measurement and the branch's interim spelling, not a decisio
 
 D1a the RS page landed as drafted; D2a the XSP codec's home as drafted; D4a #1592 re-rated
 prio:medium; D5a #1594 closed, #1601 filed; D6a the runner derives `VJOBS` from the box (#1600);
-D10a agents run in parallel without a count cap on dev2, opus by default; D11a merges batch per
+D10a agents run in parallel without a count cap on box-2, opus by default; D11a merges batch per
 union; D12a Fable only for the integrator session and for a runtime problem the owner names.
 
 ## RS-25 — the mock adapter is declared by the kit's own CX, and the compile-time gate retires (owner: D30d)

@@ -1,0 +1,41 @@
+[; reference/connectors/bulk-export/deploy/sandbox.cx — THE SANDBOX DEPLOYMENT
+   of the bulk-export package: a `[deployment]` document spelled as
+   connector.md §4.6 spells a binding (RULED: 1466-a, COMP-1, 1430-f).
+
+   Every row is a fact about THIS deployment and none is a fact about the CRM:
+   the base URL (crm-rest's in-tree mock on loopback, port 8802 so this
+   scenario never shares a port with crm-rest's), the credential HANDLE, the
+   budgets of §4.3, the retry envelope, and a TIGHTENED bound on the download
+   walk.
+
+   A CREDENTIAL VALUE IS IN NO DOCUMENT (I-5). `handle=` names where the value
+   lives; it is resolved at the effect point for one request through
+   cx-platform/secrets' one resolve seam (connector.md §4.2 step 3; RULED:
+   SEC-1) and never rendered. The `[secrets]` row is a `sealed` provider named
+   `crm` whose store scenario/run.sh fills with `cx secrets put`, and the
+   `[authz]` row grants the connector module `secrets:resolve` over
+   `handle:crm/export-sandbox` and nothing else.
+
+   `[bounds max-pages=5]` lowers the feature's own `max-pages=10` on the
+   download, which a deployment may do and never the reverse (§4.6, §8). The
+   journal is `mem://`: the connector's audit records live for one process,
+   and the FLOW's journal is its runner's, named on its own command line. ]
+[deployment name=bulk-export-sandbox
+ [runtime
+  [journal url='mem://bulk-export-sandbox/acts' stream=acts]
+  [secrets
+   [provider name=crm kind=sealed path='./var/export-sandbox.sealed' key-from='env:CX_SANDBOX_MASTER_KEY']]
+  [authz tenant=bulk-export-sandbox
+   [delegation d-export-sandbox [tenant bulk-export-sandbox] [from [principal crm-operator]]
+     [to [module 'cx-platform/connector']] [capabilities [secrets:resolve]]
+     [over 'handle:crm/export-sandbox'] [assurance :t1] [signature s]]]
+  [connectors
+   [connector feature=bulk-export
+     [gateway name=crm-exports base-url='http://127.0.0.1:8802' allow-insecure=true
+       [retry max=3 delay=250ms backoff=exponential jitter=full]
+       [timeout per-attempt=10s]
+       [budget max=600 per=1m]
+       [bounds max-pages=5]]
+     [tenant name=tenant-north
+       [credential gateway=crm-exports handle='handle:crm/export-sandbox/north-bearer']
+       [budget gateway=crm-exports max=120 per=1m]]]]]]

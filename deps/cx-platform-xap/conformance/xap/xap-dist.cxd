@@ -1,0 +1,3649 @@
+[test-suite name=xap-dist ring=2
+  [doc [#
+Conformance fixtures for XAP feature distribution — the §6.1 P0 function
+surface of spec/02-working/xap_feature_distribution_market.md (P0 subset of the
+§11 list): pkg-tree (canonical content document), pkg-seal / pkg-sign
+(publisher side), pkg-publish / pkg-fetch (alias = name for a manifest hash,
+immutable once released), pkg-verify (the §3 fail-closed chain), pkg-install
+(fetch → verify → per-kind gate → consent=grants → enable), and
+pkg-requires-closure (the code plane, hash-pinned).
+
+Keypairs/DIDs are generated fresh per case (entropy), so assertions project
+STABLE fields (status, names, counts, aliases, error codes) — never random
+hashes/DIDs. Content-tree hashes ARE deterministic (canonical form) and two
+puts of the same set must agree (001).
+
+CXER4881 (present-but-divergent content) is deliberately not fixtured: an
+honest content-addressed store cannot produce it (get-doc(H) re-renders to H
+by construction) — it guards dishonest mirrors and is defense-in-depth behind
+the store's own CXER1120. The absent-content stage is 4886 (010).
+
+The gtin case (016) reads the REAL packaged codec source from
+packages/gtin/gtin.cx (repo-root-relative, the runner's process CWD
+contract) — the distribution pipeline is dogfooded on the actual first
+kind=library package, not a toy.
+
+Case 025 (§11.15, stage-1 half) consumes the COMMITTED registry/ store — a
+git-repo-as-registry (§4.1): full hash + publisher-DID signature verification
+against committed bytes, no service running. Its pinned hashes are the §7
+supply-chain witness: they are stable forever because a released artifact is
+immutable (a codec change is a NEW version; gtin@0.1.0 never moves).
+#]]
+
+  [case id=xap-dist-001-tree-canonical-order level=core
+   [tags xap-dist pkg-tree canonical determinism]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?let [= $s [$store:open "mem://"]]
+ [= $t1 [$xap:pkg-tree ([entry path='b.cx' 'bee'], [entry path='a.cx' 'ay'])]]
+ [= $t2 [$xap:pkg-tree ([entry path='a.cx' 'ay'], [entry path='b.cx' 'bee'])]]
+ [= [$store:put-doc $s $t1] [$store:put-doc $s $t2]]]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  [case id=xap-dist-002-tree-traversal-path-rejected level=core
+   [tags xap-dist pkg-tree path fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:pkg-tree ([entry path='../evil.cx' 'x'])]
+#]]
+   [out-err [#
+cx-err:CXER4880
+#]]
+  ]
+
+  [case id=xap-dist-003-tree-duplicate-path-rejected level=core
+   [tags xap-dist pkg-tree path fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[$xap:pkg-tree ([entry path='a.cx' 'one'], [entry path='a.cx' 'two'])]
+#]]
+   [out-err [#
+cx-err:CXER4880
+#]]
+  ]
+
+  [case id=xap-dist-004-seal-pins-tree-hash grant='random' level=core
+   [tags xap-dist pkg-seal tier1]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='lib.cx' 'code'], [entry path='package.cxd' 'm'])]]
+ [= $draft [?element "package"
+                      [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $th [$store:put-doc $s $tree]]
+ [= $sealed@hash $th]]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  [case id=xap-dist-005-seal-library-needs-rejected grant='random' level=core
+   [tags xap-dist pkg-seal n-dist-2 fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='lib.cx' 'code'])]]
+ [= $draft [?element "package"
+                      [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]
+                  [?element "needs" [?element "reads" [?attr "noun" "traffic/vessel"]]]]]
+ [$xap:pkg-seal $s $tree $draft]]
+#]]
+   [out-err [#
+cx-err:CXER4880
+#]]
+  ]
+
+  [case id=xap-dist-006-seal-library-without-exports-rejected grant='random' level=core
+   [tags xap-dist pkg-seal exports fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='lib.cx' 'code'])]]
+ [= $draft [?element "package"
+                      [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]]]
+ [$xap:pkg-seal $s $tree $draft]]
+#]]
+   [out-err [#
+cx-err:CXER4880
+#]]
+  ]
+
+  [case id=xap-dist-007-sign-then-verify-ok grant='random' level=core
+   [tags xap-dist pkg-verify trust-chain]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='lib.cx' 'code'])]]
+ [= $draft [?element "package"
+                      [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [= $signed [$xap:pkg-sign $m $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [?let [= $v [$xap:pkg-verify $s $mh]]
+  $v@status]]
+#]]
+   [out-text [#
+ok
+#]]
+  ]
+
+  [case id=xap-dist-008-verify-unsigned-rejected grant='random' level=core
+   [tags xap-dist pkg-verify signature fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='lib.cx' 'code'])]]
+ [= $draft [?element "package"
+                      [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [$xap:pkg-verify $s $sealed@manifest]]
+#]]
+   [out-err [#
+cx-err:CXER4882
+#]]
+  ]
+
+  [case id=xap-dist-009-verify-wrong-signer-rejected grant='random' level=core
+   [tags xap-dist pkg-verify signature fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $kp2 [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='lib.cx' 'code'])]]
+ [= $draft [?element "package"
+                       [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $pub2 [$did:key-create $kp2@public]]
+ [; cx-platform-xap#33: pkg-sign refuses a key that is not the publisher's
+    (CXER4880), so the wrong signer signs under its OWN DID and the served
+    manifest names $pub beside that signature. ]
+ [= $draft2 [?element "package"
+                       [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub2]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]]]
+ [= $sealed2 [$xap:pkg-seal $s $tree $draft2]]
+ [= $signed2 [$xap:pkg-sign [$store:get-doc $s $sealed2@manifest] $kp2@private]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [= $served [?element "package"
+                       [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"] [?attr "hash" $m@hash]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]
+                  $signed2/signature]]
+ [= $mh [$store:put-doc $s $served]]
+ [$xap:pkg-verify $s $mh]]
+#]]
+   [out-err [#
+cx-err:CXER4882
+#]]
+  ]
+
+  [case id=xap-dist-010-verify-absent-content-rejected grant='random' level=core
+   [tags xap-dist pkg-verify content fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $m [?element "package"
+                 [?attr "name" "ghost"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+              [?attr "hash" "deadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeefdeadbeef"]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "exports" [?element "def" [?attr "name" "ghost/id"]]]]]
+ [= $signed [$xap:pkg-sign $m $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [$xap:pkg-verify $s $mh]]
+#]]
+   [out-err [#
+cx-err:CXER4886
+#]]
+  ]
+
+  [case id=xap-dist-011-verify-bad-attestation-rejected grant='random' level=core
+   [tags xap-dist pkg-verify vc fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='lib.cx' 'code'])]]
+ [= $draft [?element "package"
+                      [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [= $signed [$xap:pkg-sign $m $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [$xap:pkg-verify $s $mh {attestations: ([not-a-vc bogus=true]) now: 2026-07-06T00:00:00Z}]]
+#]]
+   [out-err [#
+cx-err:CXER4883
+#]]
+  ]
+
+  [case id=xap-dist-012-publish-fetch-roundtrip grant='random' level=core
+   [tags xap-dist pkg-publish pkg-fetch alias]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='lib.cx' 'code'])]]
+ [= $draft [?element "package"
+                      [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [= $signed [$xap:pkg-sign $m $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [= $p [$xap:pkg-publish $s "toylib" "0.1.0" $mh]]
+ [= $f [$xap:pkg-fetch $s "toylib@0.1.0"]]
+ ($p@alias, $f@name, $f@version)]
+#]]
+   [out-text [#
+('toylib@0.1.0', toylib, '0.1.0')
+#]]
+  ]
+
+  [case id=xap-dist-013-fetch-unknown-alias level=core
+   [tags xap-dist pkg-fetch fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?let [= $s [$store:open "mem://"]]
+ [$xap:pkg-fetch $s "nope@9.9.9"]]
+#]]
+   [out-err [#
+cx-err:CXER4886
+#]]
+  ]
+
+  [case id=xap-dist-014-publish-released-alias-immutable grant='random' level=core
+   [tags xap-dist pkg-publish immutability fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='lib.cx' 'one'])]]
+ [= $tree2 [$xap:pkg-tree ([entry path='lib.cx' 'two'])]]
+ [= $draft [?element "package"
+                       [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]]]
+ [= $s1 [$xap:pkg-seal $s $tree $draft]]
+ [= $s2 [$xap:pkg-seal $s $tree2 $draft]]
+ [= $m1 [$xap:pkg-sign [$store:get-doc $s $s1@manifest] $kp@private]]
+ [= $m2 [$xap:pkg-sign [$store:get-doc $s $s2@manifest] $kp@private]]
+ [= $mh1 [$store:put-doc $s $m1]]
+ [= $mh2 [$store:put-doc $s $m2]]
+ [= $p1 [$xap:pkg-publish $s "toylib" "0.1.0" $mh1]]
+ [$xap:pkg-publish $s "toylib" "0.1.0" $mh2]]
+#]]
+   [out-err [#
+cx-err:CXER4887
+#]]
+  ]
+
+  [case id=xap-dist-015-publish-unsigned-rejected grant='random' level=core
+   [tags xap-dist pkg-publish signature fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='lib.cx' 'code'])]]
+ [= $draft [?element "package"
+                      [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [$xap:pkg-publish $s "toylib" "0.1.0" $sealed@manifest]]
+#]]
+   [out-err [#
+cx-err:CXER4880
+#]]
+  ]
+
+  [case id=xap-dist-016-install-gtin-library-dogfood level=core grant='read random'
+   [tags xap-dist pkg-install library gtin dogfood n-dist-2]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $src [$io:read-file "packages/gtin/gtin.cx"]]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "gtin.cx"] $src])]]
+ [= $draft [?element "package"
+                       [?attr "name" "gtin"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports"
+                         [?element "def" [?attr "name" "gtin/check-digit"]]
+                    [?element "def" [?attr "name" "gtin/parse"]]
+                    [?element "def" [?attr "name" "gtin/render"]]
+                    [?element "def" [?attr "name" "gtin/valid"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [= $signed [$xap:pkg-sign $m $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [= $p [$xap:pkg-publish $s "gtin" "0.1.0" $mh]]
+ [= $rt [$xap:run {tenant: "demo"}]]
+ [= $inst [$xap:pkg-install [xap name=demo] $s "gtin@0.1.0" {runtime: $rt grantee: "agent:helper-1" publishers: {'*': $pub}}]]
+ ($inst@name, $inst@kind, [$count $inst/granted/grant])]
+#]]
+   [out-text [#
+(gtin, library, 0)
+#]]
+  ]
+
+  [case id=xap-dist-017-install-exports-mismatch-rejected level=core grant='read random'
+   [tags xap-dist pkg-install exports gate fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $src [$io:read-file "packages/gtin/gtin.cx"]]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "gtin.cx"] $src])]]
+ [= $draft [?element "package"
+                       [?attr "name" "gtin"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports"
+                         [?element "def" [?attr "name" "gtin/teleport"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [= $signed [$xap:pkg-sign $m $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [$xap:pkg-install [xap name=demo] $s $mh]]
+#]]
+   [out-err [#
+cx-err:CXER4884
+#]]
+  ]
+
+  [case id=xap-dist-018-install-feature-consent-is-exactly-needs grant='random' level=core
+   [tags xap-dist pkg-install feature consent grants]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec], [?element "entry" [?attr "path" "assets/door.md"] "x"])]]
+ [= $draft [?element "package"
+                       [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "needs"
+                         [?element "reads" [?attr "noun" "traffic/vessel"]]
+                    [?element "gateways" [?attr "kind" "scanner-serial"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [= $signed [$xap:pkg-sign $m $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [= $p [$xap:pkg-publish $s "door" "1.0.0" $mh]]
+ [= $rt [$xap:run {tenant: "demo"}]]
+ [?let [= $inst [$xap:pkg-install [xap name=demo] $s "door@1.0.0" {runtime: $rt grantee: "agent:porter-1" publishers: {'*': $pub}}]]
+  $inst/granted]]
+#]]
+   [out-text [#
+[granted [grant capability='traffic/vessel'] [grant capability=scanner-serial]]
+#]]
+  ]
+
+  [case id=xap-dist-019-install-feature-compose-conflict-rejected grant='random' level=core
+   [tags xap-dist pkg-install feature compose-gate w1 fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec1 "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $spec2 "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int] [field name=alarm type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $t1 [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec1], [?element "entry" [?attr "path" "assets/door.md"] "x"])]]
+ [= $t2 [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec2], [?element "entry" [?attr "path" "assets/door.md"] "y"])]]
+ [= $draft [?element "package"
+                         [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                  [?element "publisher" [?attr "did" $pub]]]]
+ [= $draft2 [?element "package"
+                           [?attr "name" "door"] [?attr "version" "2.0.0"] [?attr "kind" "feature"]
+                   [?element "publisher" [?attr "did" $pub]]]]
+ [= $s1 [$xap:pkg-seal $s $t1 $draft]]
+ [= $s2 [$xap:pkg-seal $s $t2 $draft2]]
+ [= $m1 [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $s1@manifest] $kp@private]]]
+ [= $m2 [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $s2@manifest] $kp@private]]]
+ [= $i1 [$xap:pkg-install [xap name=demo] $s $m1]]
+ [$xap:pkg-install $i1 $s $m2]]
+#]]
+   [out-err [#
+cx-err:CXER4884
+#]]
+  ]
+
+  [case id=xap-dist-020-pin-rollback-hash-identity grant='random' level=core
+   [tags xap-dist pkg-install pin rollback]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec1 "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $spec2 "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs
+  [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]
+  [verb name=chime effect=observe [intent [do :chime]] [reads door]]]
+ [requirements
+  [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]
+  [requirement kind=functional as=resident traces=chime [want 'to sound the chime'] [so 'arrival is announced']]]]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $t1 [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec1], [?element "entry" [?attr "path" "assets/door.md"] "x"])]]
+ [= $t2 [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec2], [?element "entry" [?attr "path" "assets/door.md"] "x"])]]
+ [= $d1 [?element "package" [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"] [?element "publisher" [?attr "did" $pub]]]]
+ [= $d2 [?element "package" [?attr "name" "door"] [?attr "version" "2.0.0"] [?attr "kind" "feature"] [?element "publisher" [?attr "did" $pub]]]]
+ [= $s1 [$xap:pkg-seal $s $t1 $d1]]
+ [= $s2 [$xap:pkg-seal $s $t2 $d2]]
+ [= $m1 [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $s1@manifest] $kp@private]]]
+ [= $m2 [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $s2@manifest] $kp@private]]]
+ [= $i1 [$xap:pkg-install [xap name=demo] $s $m1]]
+ [= $i2 [$xap:pkg-install [xap name=demo2] $s $m2]]
+ [= $i3 [$xap:pkg-install [xap name=demo3] $s $m1]]
+ ([= $i1@hash $i3@hash], [= $i1@hash $i2@hash])]
+#]]
+   [out-text [#
+(true, false)
+#]]
+  ]
+
+  [case id=xap-dist-021-requires-closure-transitive grant='random' level=core
+   [tags xap-dist pkg-requires-closure code-plane]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tc [$xap:pkg-tree ([entry path='c.cx' 'c'])]]
+ [= $dc [?element "package" [?attr "name" "libc"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "libc/c"]]]]]
+ [= $sc [$xap:pkg-seal $s $tc $dc]]
+ [= $mc [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sc@manifest] $kp@private]]]
+ [= $pc [$xap:pkg-publish $s "libc" "1.0.0" $mc]]
+ [= $tb [$xap:pkg-tree ([entry path='b.cx' 'b'])]]
+ [= $db [?element "package" [?attr "name" "libb"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "libb/b"]]]
+               [?element "requires" [?element "require" [?attr "library" "libc"]]]]]
+ [= $sb [$xap:pkg-seal $s $tb $db]]
+ [= $mb [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sb@manifest] $kp@private]]]
+ [= $pb [$xap:pkg-publish $s "libb" "1.0.0" $mb]]
+ [= $da [?element "package" [?attr "name" "liba"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "liba/a"]]]
+               [?element "requires" [?element "require" [?attr "library" "libb"]]]]]
+ [= $ta [$xap:pkg-tree ([entry path='a.cx' 'a'])]]
+ [= $sa [$xap:pkg-seal $s $ta $da]]
+ [= $ma [$store:get-doc $s $sa@manifest]]
+ [= $c [$xap:pkg-requires-closure $s $ma]]
+ [$count $c/pin]]
+#]]
+   [out-text [#
+2
+#]]
+  ]
+
+  [case id=xap-dist-022-requires-closure-cycle-rejected grant='random' level=core
+   [tags xap-dist pkg-requires-closure cycle fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tb [$xap:pkg-tree ([entry path='b.cx' 'b'])]]
+ [= $db [?element "package" [?attr "name" "libb"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "libb/b"]]]
+               [?element "requires" [?element "require" [?attr "library" "liba"]]]]]
+ [= $sb [$xap:pkg-seal $s $tb $db]]
+ [= $mb [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sb@manifest] $kp@private]]]
+ [= $pb [$xap:pkg-publish $s "libb" "1.0.0" $mb]]
+ [= $ta [$xap:pkg-tree ([entry path='a.cx' 'a'])]]
+ [= $da [?element "package" [?attr "name" "liba"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "liba/a"]]]
+               [?element "requires" [?element "require" [?attr "library" "libb"]]]]]
+ [= $sa [$xap:pkg-seal $s $ta $da]]
+ [= $ma [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sa@manifest] $kp@private]]]
+ [= $pa [$xap:pkg-publish $s "liba" "1.0.0" $ma]]
+ [$xap:pkg-requires-closure $s [$store:get-doc $s $ma]]]
+#]]
+   [out-err [#
+cx-err:CXER4880
+#]]
+  ]
+
+  [case id=xap-dist-023-requires-closure-missing-rejected grant='random' level=core
+   [tags xap-dist pkg-requires-closure fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $da [?element "package" [?attr "name" "liba"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "liba/a"]]]
+               [?element "requires" [?element "require" [?attr "library" "ghost-lib"]]]]]
+ [= $ta [$xap:pkg-tree ([entry path='a.cx' 'a'])]]
+ [= $sa [$xap:pkg-seal $s $ta $da]]
+ [$xap:pkg-requires-closure $s [$store:get-doc $s $sa@manifest]]]
+#]]
+   [out-err [#
+cx-err:CXER4886
+#]]
+  ]
+
+  [case id=xap-dist-024-offline-vendored-install grant='random' level=core
+   [tags xap-dist pkg-install offline vendoring]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='lib.cx' '[?def id scope=public pure ($x) $x]'])]]
+ [= $draft [?element "package"
+                      [?attr "name" "toylib"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "toylib/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $mh [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp@private]]]
+ [= $mirror [$store:open "mem://"]]
+ [= $cl [$store:clone $s $mirror]]
+ [= $inst [$xap:pkg-install [xap name=boat] $mirror $mh]]
+ ($inst@name, $inst@kind)]
+#]]
+   [out-text [#
+(toylib, library)
+#]]
+  ]
+
+  [case id=xap-dist-025-git-registry-consume level=core grant='read'
+   [tags xap-dist registry git-registry stage-1 dogfood supply-chain]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/path' as=path]
+[?let [= $s [$store:open-opts [$concat "file://" [$path:absolute "conformance/xap/fixtures/registry-store"]] [map read-only="true"]]]
+ [= $inst [$xap:pkg-install [xap name=consumer] $s "gtin@0.1.0" {publishers: {gtin: "did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j"}}]]
+ ($inst@name, $inst@version, $inst@hash)]
+#]]
+   [out-text [#
+(gtin, '0.1.0', 'sha2-256:9f0e24be318275856dc8a845d1be4a5e9c02d1ff2f68919d0249d8312a08eca9')
+#]]
+  ]
+
+  [case id=xap-dist-026-catalog-lists-published grant='random' level=core
+   [tags xap-dist pkg-catalog discovery]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $ta [$xap:pkg-tree ([entry path='a.cx' '[?def alpha scope=public pure ($x) $x]'])]]
+ [= $tb [$xap:pkg-tree ([entry path='b.cx' '[?def beta scope=public pure ($x) $x]'])]]
+ [= $da [?element "package" [?attr "name" "liba"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "liba/alpha"]]]]]
+ [= $db [?element "package" [?attr "name" "libb"] [?attr "version" "2.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "libb/beta"]]]]]
+ [= $sa [$xap:pkg-seal $s $ta $da]]
+ [= $sb [$xap:pkg-seal $s $tb $db]]
+ [= $ma [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sa@manifest] $kp@private]]]
+ [= $mb [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sb@manifest] $kp@private]]]
+ [= $pa [$xap:pkg-publish $s "liba" "1.0.0" $ma]]
+ [= $pb [$xap:pkg-publish $s "libb" "2.0.0" $mb]]
+ [= $c [$xap:pkg-catalog $s]]
+ [= $names [?for [in $p $c/*] [yield $p/@name]]]
+ ([$count $c/package], $names)]
+#]]
+   [; #438: a multi-item comprehension result inside a sequence renders as
+      its paren sequence form — the pre-fix expectation carried a raw
+      newline mid-sequence, which is not parseable CX. ]
+   [out-text [#
+(2, (liba, libb))
+#]]
+  ]
+
+  [case id=xap-dist-027-catalog-search-by-term grant='random' level=core
+   [tags xap-dist pkg-catalog discovery search]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $ta [$xap:pkg-tree ([entry path='a.cx' '[?def checksum scope=public pure ($x) $x]'])]]
+ [= $tb [$xap:pkg-tree ([entry path='b.cx' '[?def beta scope=public pure ($x) $x]'])]]
+ [= $da [?element "package" [?attr "name" "liba"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "liba/checksum"]]]]]
+ [= $db [?element "package" [?attr "name" "libb"] [?attr "version" "2.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "libb/beta"]]]]]
+ [= $sa [$xap:pkg-seal $s $ta $da]]
+ [= $sb [$xap:pkg-seal $s $tb $db]]
+ [= $ma [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sa@manifest] $kp@private]]]
+ [= $mb [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sb@manifest] $kp@private]]]
+ [= $pa [$xap:pkg-publish $s "liba" "1.0.0" $ma]]
+ [= $pb [$xap:pkg-publish $s "libb" "2.0.0" $mb]]
+ [= $c [$xap:pkg-catalog $s {term: "checksum"}]]
+ [= $hit $c//package]
+ ([$count $c/package], $hit@name)]
+#]]
+   [out-text [#
+(1, liba)
+#]]
+  ]
+
+  [case id=xap-dist-028-catalog-resolves-name-version level=core grant='read'
+   [tags xap-dist pkg-catalog discovery resolve]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/path' as=path]
+[?let [= $s [$store:open-opts [$concat "file://" [$path:absolute "conformance/xap/fixtures/registry-store"]] [map read-only="true"]]]
+ [= $c [$xap:pkg-catalog $s {name: "gtin" version: "0.1.0"}]]
+ [= $e $c//package]
+ ($e@manifest, $e@hash, $e@kind)]
+#]]
+   [out-text [#
+('sha2-256:2be074f05eff63b8486b729cb2e749c95b5e545ab9fbad815cca676651516b1e', 'sha2-256:9f0e24be318275856dc8a845d1be4a5e9c02d1ff2f68919d0249d8312a08eca9', library)
+#]]
+  ]
+
+  [case id=xap-dist-029-license-perpetual-covers-range grant='random' level=core
+   [tags xap-dist license entitlement perpetual]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {package: "gtin" versions: "1.x" kind: "perpetual"}]]
+ [?let [= $v [$xap:license-verify $vc "gtin" "1.4.2" {now: "2026-07-06T00:00:00Z"}]]
+  $v@status]]
+#]]
+   [out-text [#
+ok
+#]]
+  ]
+
+  [case id=xap-dist-030-license-version-outside-range grant='random' level=core
+   [tags xap-dist license entitlement attenuation fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {package: "gtin" versions: "1.x" kind: "perpetual"}]]
+ [$xap:license-verify $vc "gtin" "2.0.0" {now: "2026-07-06T00:00:00Z"}]]
+#]]
+   [out-err [#
+cx-err:CXER4883
+#]]
+  ]
+
+  [case id=xap-dist-031-license-subscription-grace-window grant='random' level=core
+   [tags xap-dist license entitlement subscription grace offline]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {package: "gtin" versions: "*" kind: "subscription" expires: "2026-06-30T00:00:00Z" grace-until: "2026-07-15T00:00:00Z"}]]
+ [?let [= $v [$xap:license-verify $vc "gtin" "0.1.0" {now: "2026-07-06T00:00:00Z"}]]
+  $v@status]]
+#]]
+   [out-text [#
+grace
+#]]
+  ]
+
+  [case id=xap-dist-032-license-subscription-lapsed grant='random' level=core
+   [tags xap-dist license entitlement subscription lapse n-dist-1 fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {package: "gtin" versions: "*" kind: "subscription" expires: "2026-06-30T00:00:00Z" grace-until: "2026-07-15T00:00:00Z"}]]
+ [$xap:license-verify $vc "gtin" "0.1.0" {now: "2026-08-01T00:00:00Z"}]]
+#]]
+   [out-err [#
+cx-err:CXER4883
+#]]
+  ]
+
+  [case id=xap-dist-033-license-per-seat-chain-verifies grant='random' level=core
+   [tags xap-dist license entitlement per-seat delegation-chain]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $kp [$crypto:ed25519-keypair]]
+ [= $okp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $org [$did:key-create $okp@public]]
+ [= $orgvc [$xap:license-issue $pub $kp@private $org {package: "gtin" versions: "*" kind: "per-seat" seats: "2"}]]
+ [= $seat [$xap:license-issue $org $okp@private "principal:alice" {package: "gtin" versions: "*" seat: "2" parent: $orgvc}]]
+ [?let [= $v [$xap:license-verify $seat "gtin" "0.1.0" {now: "2026-07-06T00:00:00Z"}]]
+  $v@status]]
+#]]
+   [out-text [#
+ok
+#]]
+  ]
+
+  [case id=xap-dist-034-license-per-seat-over-allocation-rejected grant='random' level=core
+   [tags xap-dist license entitlement per-seat attenuation fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $kp [$crypto:ed25519-keypair]]
+ [= $okp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $org [$did:key-create $okp@public]]
+ [= $orgvc [$xap:license-issue $pub $kp@private $org {package: "gtin" versions: "*" kind: "per-seat" seats: "2"}]]
+ [= $seat [$xap:license-issue $org $okp@private "principal:carol" {package: "gtin" versions: "*" seat: "3" parent: $orgvc}]]
+ [$xap:license-verify $seat "gtin" "0.1.0" {now: "2026-07-06T00:00:00Z"}]]
+#]]
+   [out-err [#
+cx-err:CXER4883
+#]]
+  ]
+
+  [case id=xap-dist-035-license-bundle-member-covered grant='random' level=core
+   [tags xap-dist license entitlement bundle]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {bundle: "commerce-suite" members: ([member package=gtin versions='0.x'], [member package=shipment-alerts versions='*'])}]]
+ [?let [= $v [$xap:license-verify $vc "gtin" "0.1.0" {now: "2026-07-06T00:00:00Z"}]]
+  $v@status]]
+#]]
+   [out-text [#
+ok
+#]]
+  ]
+
+  [case id=xap-dist-036-license-bundle-non-member-denied grant='random' level=core
+   [tags xap-dist license entitlement bundle fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {bundle: "commerce-suite" members: ([member package=gtin versions='0.x'])}]]
+ [$xap:license-verify $vc "route-overlay" "1.0.0" {now: "2026-07-06T00:00:00Z"}]]
+#]]
+   [out-err [#
+cx-err:CXER4883
+#]]
+  ]
+
+  [case id=xap-dist-037-install-policy-requires-entitlement level=core grant='read'
+   [tags xap-dist license entitlement policy price-is-market-property fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/path' as=path]
+[?let [= $s [$store:open-opts [$concat "file://" [$path:absolute "conformance/xap/fixtures/registry-store"]] [map read-only="true"]]]
+ [$xap:pkg-install [xap name=paid-market-consumer] $s "gtin@0.1.0" {require-entitlement: true publishers: {gtin: "did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j"}}]]
+#]]
+   [out-err [#
+cx-err:CXER4883
+#]]
+  ]
+
+  [case id=xap-dist-038-install-with-entitlement-succeeds level=core grant='read random'
+   [tags xap-dist license entitlement policy price-is-market-property]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/path' as=path]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {package: "gtin" versions: "0.x"}]]
+ [= $s [$store:open-opts [$concat "file://" [$path:absolute "conformance/xap/fixtures/registry-store"]] [map read-only="true"]]]
+ [= $inst [$xap:pkg-install [xap name=paid-market-consumer] $s "gtin@0.1.0" {require-entitlement: true publishers: {gtin: "did:key:z6MkfiKbd8ooGkQX37b6TxRfskAHgneXQSF1mZyUyH6fDC2j"} entitlement: $vc now: "2026-07-06T00:00:00Z"}]]
+ ($inst@name, $inst@hash)]
+#]]
+   [out-text [#
+(gtin, 'sha2-256:9f0e24be318275856dc8a845d1be4a5e9c02d1ff2f68919d0249d8312a08eca9')
+#]]
+  ]
+
+  [case id=xap-dist-039-market-grammar-composes level=core grant='read'
+   [tags xap-dist market compose dogfood]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $catd [$cx-parse [$io:read-file "market/catalog.feature.cxd"]]]
+ [= $entd [$cx-parse [$io:read-file "market/entitlement.feature.cxd"]]]
+ [= $comd [$cx-parse [$io:read-file "market/commerce.feature.cxd"]]]
+ [= $cat $catd//feature]
+ [= $ent $entd//feature]
+ [= $com $comd//feature]
+ [= $g [$xap:compose $cat $ent $com]]
+ ([$count $g//verb], $g//verb[= $_@name 'commerce/fulfil']/@derived)]
+#]]
+   [out-text [#
+(10, [derived true])
+#]]
+  ]
+
+  [case id=xap-dist-040-market-choreography-journaled level=core grant='read'
+   [tags xap-dist market commerce choreography n-compose-2]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $catd [$cx-parse [$io:read-file "market/catalog.feature.cxd"]]]
+ [= $entd [$cx-parse [$io:read-file "market/entitlement.feature.cxd"]]]
+ [= $comd [$cx-parse [$io:read-file "market/commerce.feature.cxd"]]]
+ [= $cat $catd//feature]
+ [= $ent $entd//feature]
+ [= $com $comd//feature]
+ [= $g [$xap:compose $cat $ent $com]]
+ [= $rt [$xap:run {tenant: "market" grammar: $g}]]
+ [= $d [$xap:dial $rt [from id="principal:dana"] [to id="agent:stripe-gw"] [scope 'commerce/record-settlement']]]
+ [= $e1 [$xap:emit $rt [do :place-order] {actor: "principal:dana"}]]
+ [= $e2 [$xap:emit $rt [do :record-settlement] {actor: "agent:stripe-gw"}]]
+ [= $e3 [$xap:emit $rt [do :fulfil] {actor: "principal:dana"}]]
+ ($e1, $e2, $e3)]
+#]]
+   [out-text [#
+([event actor=principal:dana [do commerce/place-order]], [event actor=agent:stripe-gw [do commerce/record-settlement]], [event actor=principal:dana [do commerce/fulfil]])
+#]]
+  ]
+
+  [case id=xap-dist-041-market-fulfil-cannot-launder-authority level=core grant='read'
+   [tags xap-dist market commerce n-compose-2 pep fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $catd [$cx-parse [$io:read-file "market/catalog.feature.cxd"]]]
+ [= $entd [$cx-parse [$io:read-file "market/entitlement.feature.cxd"]]]
+ [= $comd [$cx-parse [$io:read-file "market/commerce.feature.cxd"]]]
+ [= $cat $catd//feature]
+ [= $ent $entd//feature]
+ [= $com $comd//feature]
+ [= $g [$xap:compose $cat $ent $com]]
+ [= $rt [$xap:run {tenant: "market" grammar: $g}]]
+ [= $d [$xap:dial $rt [from id="principal:dana"] [to id="agent:stripe-gw"] [scope 'commerce/record-settlement']]]
+ [= $d2 [$xap:dial $rt [from id="principal:dana"] [to id="agent:stripe-gw"] [scope 'commerce/fulfil']]]
+ [$xap:emit $rt [do :fulfil] {actor: "agent:stripe-gw"}]]
+#]]
+   [out-err [#
+cx-err:CXER4850
+#]]
+  ]
+
+  [case id=xap-dist-042-bundle-catalog-object-and-reference-entitlement grant='random' level=core
+   [tags xap-dist market bundle catalog entitlement]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $bh [$store:put-doc $s [bundle name=commerce-suite version=1 [members [member package=gtin versions='0.x']]]]]
+ [= $al [$store:set-alias $s "commerce-suite@1" $bh]]
+ [= $c [$xap:pkg-catalog $s]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {bundle: "commerce-suite" bundle-version: "1"}]]
+ [= $v [$xap:license-verify $vc "gtin" "0.1.0" {now: "2026-07-06T00:00:00Z" store: $s}]]
+ [= $be $c//bundle]
+ ($be@name, $be@version, $v@status)]
+#]]
+   [out-text [#
+(commerce-suite, '1', ok)
+#]]
+  ]
+
+  [case id=xap-dist-043-bundle-reference-is-version-bound grant='random' level=core
+   [tags xap-dist market bundle entitlement fail-closed]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $b1 [$store:put-doc $s [bundle name=commerce-suite version=1 [members [member package=gtin versions='0.x']]]]]
+ [= $a1 [$store:set-alias $s "commerce-suite@1" $b1]]
+ [= $b2 [$store:put-doc $s [bundle name=commerce-suite version=2 [members [member package=gtin versions='0.x'] [member package=route-overlay versions='*']]]]]
+ [= $a2 [$store:set-alias $s "commerce-suite@2" $b2]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {bundle: "commerce-suite" bundle-version: "1"}]]
+ [$xap:license-verify $vc "route-overlay" "1.0.0" {now: "2026-07-06T00:00:00Z" store: $s}]]
+#]]
+   [out-err [#
+cx-err:CXER4883
+#]]
+  ]
+
+  [case id=xap-dist-044-markets-federate-as-data grant='random' level=core
+   [tags xap-dist market federation discovery]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $m1 [$store:open "mem://"]]
+ [= $m2 [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $ta [$xap:pkg-tree ([entry path='a.cx' '[?def alpha scope=public pure ($x) $x]'])]]
+ [= $tb [$xap:pkg-tree ([entry path='b.cx' '[?def beta scope=public pure ($x) $x]'])]]
+ [= $da [?element "package" [?attr "name" "liba"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "liba/alpha"]]]]]
+ [= $db [?element "package" [?attr "name" "libb"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "libb/beta"]]]]]
+ [= $sa [$xap:pkg-seal $m1 $ta $da]]
+ [= $sb [$xap:pkg-seal $m2 $tb $db]]
+ [= $ma [$store:put-doc $m1 [$xap:pkg-sign [$store:get-doc $m1 $sa@manifest] $kp@private]]]
+ [= $mb [$store:put-doc $m2 [$xap:pkg-sign [$store:get-doc $m2 $sb@manifest] $kp@private]]]
+ [= $pa [$xap:pkg-publish $m1 "liba" "1.0.0" $ma]]
+ [= $pb [$xap:pkg-publish $m2 "libb" "1.0.0" $mb]]
+ [= $c1 [$xap:pkg-catalog $m1]]
+ [= $c2 [$xap:pkg-catalog $m2]]
+ [= $blend [?element "federated-catalog" [?splice $c1/*] [?splice $c2/*]]]
+ [= $i1 [$xap:pkg-install [xap name=one-surface] $m1 "liba@1.0.0" {publishers: {'*': $pub}}]]
+ [= $i2 [$xap:pkg-install $i1 $m2 "libb@1.0.0" {publishers: {'*': $pub}}]]
+ ([$count $blend/package], [$count $i2/xap/libraries/library])]
+#]]
+   [out-text [#
+(2, 2)
+#]]
+  ]
+
+  [; §6.1 pkg-install enable: installing a package the deployment doc ALREADY
+     names (a stage-0 path-ref row) UPDATES that row in place — one row per
+     name, its unrecognized attrs (package=, status=) preserved, the pin
+     attrs (version/manifest/hash) and the resolved requires closure written
+     onto it. Appending a second same-name row would leave the doc ill-formed
+     (two rows claiming one feature). Found converting the external reference instance stage 0 → 1. ]
+  [case id=xap-dist-045-install-merges-existing-feature-row grant='random' level=core
+   [tags xap-dist pkg-install enable lockfile stage-1]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec], [?element "entry" [?attr "path" "assets/door.md"] "x"])]]
+ [= $draft [?element "package"
+                       [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                  [?element "publisher" [?attr "did" $pub]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [= $signed [$xap:pkg-sign $m $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [= $p [$xap:pkg-publish $s "door" "1.0.0" $mh]]
+ [= $inst [$xap:pkg-install [xap name=demo [features [feature name=door package='./features/door' status=ready]]] $s "door@1.0.0" {publishers: {'*': $pub}}]]
+ [= $rows [?for [in $f $inst/xap/features/feature] [yield $f]]]
+ [= $row [$first $rows]]
+ ([$count $rows],
+  [$concat "" $row@package],
+  [$concat "" $row@status],
+  [= [$concat "" $row@hash] [$concat "" $sealed@hash]])]
+#]]
+   [out-text [#
+(1, './features/door', ready, true)
+#]]
+  ]
+
+  [; §1.2 runtime contract, lane 1 (§11.16): a feature tree carrying its
+     <name>.cx code entry whose manifest declares NO [exports] fails the
+     install gate — behavior must be declared to be consented to. ]
+  [case id=xap-dist-046-contract-code-without-exports-rejected grant='random' level=core
+   [tags xap-dist pkg-install runtime-contract exports gate]
+   [; HAND-SEALED (RULED: 1195-a): the tree goes to the store and its hash is
+      pinned on the draft directly — what pkg-seal does mechanically. Since
+      #1195, pkg-seal itself runs this same §1.2 check, so a fixture that
+      sealed here would refuse EARLY and assert nothing about the install
+      gate (measured: the seal err is swallowed by the chain and pkg-install
+      then reports CXER4886, a missing alias). Assembling by hand keeps this
+      case pointed at the lane it names — and proves the install gate stands
+      alone against a package that never met pkg-seal. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $code "[?def open-door scope=public ($x) $x]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec], [?element "entry" [?attr "path" "door.cx"] $code])]]
+ [= $th [$store:put-doc $s $tree]]
+ [= $draft [?element "package"
+                        [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"] [?attr "hash" $th]
+                  [?element "publisher" [?attr "did" $pub]]]]
+ [= $signed [$xap:pkg-sign $draft $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [= $p [$xap:pkg-publish $s "door" "1.0.0" $mh]]
+ [$xap:pkg-install [xap name=demo] $s "door@1.0.0" {publishers: {'*': $pub}}]]
+#]]
+   [out-err [#
+cx-err:CXER4884
+#]]
+  ]
+
+  [; §1.2 runtime contract, lane 2 (§11.16): [exports] declared but the tree
+     carries no <name>.cx — a listing with nothing behind it fails the gate. ]
+  [case id=xap-dist-047-contract-exports-without-code-rejected grant='random' level=core
+   [tags xap-dist pkg-install runtime-contract exports gate]
+   [; HAND-SEALED (RULED: 1195-a): the tree goes to the store and its hash is
+      pinned on the draft directly — what pkg-seal does mechanically. Since
+      #1195, pkg-seal itself runs this same §1.2 check, so a fixture that
+      sealed here would refuse EARLY and assert nothing about the install
+      gate (measured: the seal err is swallowed by the chain and pkg-install
+      then reports CXER4886, a missing alias). Assembling by hand keeps this
+      case pointed at the lane it names — and proves the install gate stands
+      alone against a package that never met pkg-seal. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec])]]
+ [= $th [$store:put-doc $s $tree]]
+ [= $draft [?element "package"
+                       [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"] [?attr "hash" $th]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "door/open-door"]]]]]
+ [= $signed [$xap:pkg-sign $draft $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [= $p [$xap:pkg-publish $s "door" "1.0.0" $mh]]
+ [$xap:pkg-install [xap name=demo] $s "door@1.0.0" {publishers: {'*': $pub}}]]
+#]]
+   [out-err [#
+cx-err:CXER4884
+#]]
+  ]
+
+  [; §1.2 runtime contract, positive lane (§11.16): code entry + matching
+     [exports] installs; the spec-only feature (no code, no exports) installs
+     unchanged — both halves of the two-way rule. ]
+  [case id=xap-dist-048-contract-declared-surface-installs grant='random' level=core
+   [tags xap-dist pkg-install runtime-contract exports gate]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $code "[?def readout scope=public ($host $t) [?element 'readout']]
+[?def apply scope=public ($verb $intent $host) $verb]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec], [?element "entry" [?attr "path" "door.cx"] $code])]]
+ [= $draft [?element "package"
+                        [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports"
+                          [?element "def" [?attr "name" "door/readout"]]
+                    [?element "def" [?attr "name" "door/apply"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [= $signed [$xap:pkg-sign $m $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [= $p [$xap:pkg-publish $s "door" "1.0.0" $mh]]
+ [= $inst [$xap:pkg-install [xap name=demo] $s "door@1.0.0" {publishers: {'*': $pub}}]]
+ ($inst@name, $inst@kind)]
+#]]
+   [out-text [#
+(door, feature)
+#]]
+  ]
+
+  [; §1.2 runtime contract, absent-def lane (§11.16): the manifest exports a
+     def the packaged code does not define — rejected naming the def. ]
+  [case id=xap-dist-049-contract-exported-def-absent-rejected grant='random' level=core
+   [tags xap-dist pkg-install runtime-contract exports gate]
+   [; HAND-SEALED (RULED: 1195-a): the tree goes to the store and its hash is
+      pinned on the draft directly — what pkg-seal does mechanically. Since
+      #1195, pkg-seal itself runs this same §1.2 check, so a fixture that
+      sealed here would refuse EARLY and assert nothing about the install
+      gate (measured: the seal err is swallowed by the chain and pkg-install
+      then reports CXER4886, a missing alias). Assembling by hand keeps this
+      case pointed at the lane it names — and proves the install gate stands
+      alone against a package that never met pkg-seal. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $code "[?def readout scope=public ($host $t) [?element 'readout']]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec], [?element "entry" [?attr "path" "door.cx"] $code])]]
+ [= $th [$store:put-doc $s $tree]]
+ [= $draft [?element "package"
+                        [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"] [?attr "hash" $th]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports"
+                          [?element "def" [?attr "name" "door/readout"]]
+                    [?element "def" [?attr "name" "door/apply"]]]]]
+ [= $signed [$xap:pkg-sign $draft $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [= $p [$xap:pkg-publish $s "door" "1.0.0" $mh]]
+ [$xap:pkg-install [xap name=demo] $s "door@1.0.0" {publishers: {'*': $pub}}]]
+#]]
+   [out-err [#
+cx-err:CXER4884
+#]]
+  ]
+
+  [case id=xap-dist-050-license-verifies-after-emit-parse-roundtrip grant='random' level=core
+   [tags xap-dist license entitlement offline air-gap roundtrip]
+   [; §5.1: "VCs verify offline by construction" — an entitlement VC written
+      to a registry file and re-parsed by the consumer MUST verify exactly as
+      the in-memory original does (the air-gapped fleet imports packages + VCs
+      through its own registry). Guards the text-extraction/canonical-form
+      path against constructed-vs-parsed node-type drift. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {package: "gtin" versions: "1.x" kind: "perpetual"}]]
+ [= $rt [$cx-parse [$cx:emit $vc]]]
+ [= $vc2 [$first [?for [in $x ($rt)] [yield $x]]]]
+ [= $v1 [$xap:license-verify $vc "gtin" "1.4.2" {now: "2026-07-06T00:00:00Z"}]]
+ [= $v2 [$xap:license-verify $vc2 "gtin" "1.4.2" {now: "2026-07-06T00:00:00Z"}]]
+ ([$concat "" $v1@status], [$concat "" $v2@status])]
+#]]
+   [out-text [#
+(ok, ok)
+#]]
+  ]
+
+  [case id=xap-dist-051-publish-lineage-derived-and-refused grant='random' level=core
+   [tags xap-dist pkg-publish schema-lineage compat sea-1 sea-1d fail-closed]
+   [; RULED: SEA-1 (§6 step 3): publish diffs the new version's schema
+      entries against the previous release — an ADDITIVE change derives
+      its Lane-2 [schema-lineage] claim mechanically (stored, aliased
+      NAME@VERSION+lineage) and deploys silently; a REINTERPRETING
+      change (int -> string) refuses CXER4890 with the missing rule
+      NAMED; the same change plus an authored in-tree `lineage.cx`
+      claim covering the pair publishes. Schema addresses are canonical
+      content-hashes — deterministic, so the stored claim is pinned
+      byte-for-byte. ]
+   [in-cx [#
+[empty]
+#]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://sea-pub"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $sv1 "[schema of=order name='Order v1']
+[order
+ [attr id::string [req]]
+ [attr total::int [req]]]"]
+ [= $sv2 "[schema of=order name='Order v2']
+[order
+ [attr id::string [req]]
+ [attr total::int [req]]
+ [attr channel::string [default 'web']]]"]
+ [= $sv3 "[schema of=order name='Order v3']
+[order
+ [attr id::string [req]]
+ [attr total::string [req]]]"]
+ [= $authored "[schema-lineage [from 'sha2-256:f27cf222c09af228f90e08c2099ce670ad5785ea0adf3d7d08b73b0a2d7cd37e'] [to 'sha2-256:3a5ebbd4617680b0407159adc4a286cef4ecd0e6893a3932ffa0ecf73314f003'] [relation :narrowing] [upcaster hand-written]]"]
+ [= $code "[?def id scope=public pure ($x) $x]"]
+ [= $mk [?fn ($v) [?element "package"
+      [?attr "name" "shoplib"] [?attr "version" $v] [?attr "kind" "library"]
+      [?element "publisher" [?attr "did" $pub]]
+      [?element "exports" [?element "def" [?attr "name" "shoplib/id"]]]]]]
+ [= $pubv [?fn ($v $tree)
+   [?let [= $sl [$xap:pkg-seal $s $tree [$mk $v]]]
+    [= $sm [$xap:pkg-sign [$store:get-doc $s $sl@manifest] $kp@private]]
+    [= $mh [$store:put-doc $s $sm]]
+    [$xap:pkg-publish $s "shoplib" $v $mh]]]]
+ [= $p1 [$pubv "1.0.0" [$xap:pkg-tree ([entry path='lib.cx' $code], [entry path='order.cxs' $sv1])]]]
+ [= $p2 [$pubv "1.1.0" [$xap:pkg-tree ([entry path='lib.cx' $code], [entry path='order.cxs' $sv2])]]]
+ [= $p3 [?fallback [$pubv "1.2.0" [$xap:pkg-tree ([entry path='lib.cx' $code], [entry path='order.cxs' $sv3])]] [recover-with [context] [refused code=$err@code rules=[$count $err/missing-rule]]]]]
+ [= $p4 [$pubv "1.3.0" [$xap:pkg-tree ([entry path='lib.cx' $code], [entry path='lineage.cx' $authored], [entry path='order.cxs' $sv3])]]]
+ [= $ldoc [$store:get-doc $s [$store:get-alias $s "shoplib@1.1.0+lineage"]]]
+  [publish-lineage derived-claims=$p2/lineage/@claims derived=$p2/lineage/@derived
+                   authored-claims=$p4/lineage/@claims authored=$p4/lineage/@authored
+                   [p3 $p3] [stored $ldoc]]]
+#]]
+   [out-text [#
+[publish-lineage derived-claims='1' derived='1' authored-claims='1' authored='1' [p3 [refused code=cx-err:CXER4890 rules=2]] [stored [lineage package=shoplib version='1.1.0' [schema-lineage [from sha2-256:77cea633717690b1dd15c7975a46d497de200710f04352a8120760f7c31d54cf] [to sha2-256:f27cf222c09af228f90e08c2099ce670ad5785ea0adf3d7d08b73b0a2d7cd37e] [relation :additive] [upcaster upcast-77cea633-to-f27cf222] [derived root=order [set-default attr=channel value=web vtype=string]]]]]]
+#]]
+  ]
+
+  [case id=xap-dist-052-install-journal-coverage grant='random' level=core
+   [tags xap-dist pkg-install coverage journal schema-lineage sea-1 sea-1e fail-closed]
+   [; RULED: SEA-1 (L151 productized): with opts.journal supplied, every
+      declared schema= address in scope of the package's history must be
+      current or admit the unique lineage path to a current address.
+      Covered: the published derived lineage carries v1 -> v2. Gap: a
+      schema moved to a NEW tree path dodges the path-matched publish
+      diff, so the old address has no lineage — the install refuses
+      CXER4891 naming it. The installer-supplied opts.lineage claim
+      closes the gap; without a journal the gate is vacuous (nothing to
+      check — stated honestly). ]
+   [in-cx [#
+[empty]
+#]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?lib 'cx-platform/journal' as=journal]
+[?let [= $s [$store:open "mem://sea-cov"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $sv1 "[schema of=order name='Order v1']
+[order
+ [attr id::string [req]]
+ [attr total::int [req]]]"]
+ [= $sv2 "[schema of=order name='Order v2']
+[order
+ [attr id::string [req]]
+ [attr total::int [req]]
+ [attr channel::string [default 'web']]]"]
+ [= $sv3 "[schema of=order name='Order v3']
+[order
+ [attr id::string [req]]
+ [attr total::string [req]]]"]
+ [= $code "[?def id scope=public pure ($x) $x]"]
+ [= $mk [?fn ($n $v) [?element "package"
+      [?attr "name" $n] [?attr "version" $v] [?attr "kind" "library"]
+      [?element "publisher" [?attr "did" $pub]]
+      [?element "exports" [?element "def" [?attr "name" "lib/id"]]]]]]
+ [= $pubv [?fn ($n $v $tree)
+   [?let [= $sl [$xap:pkg-seal $s $tree [$mk $n $v]]]
+    [= $sm [$xap:pkg-sign [$store:get-doc $s $sl@manifest] $kp@private]]
+    [= $mh [$store:put-doc $s $sm]]
+    [$xap:pkg-publish $s $n $v $mh]]]]
+ [= $shop1 [$pubv "shoplib" "1.0.0" [$xap:pkg-tree ([entry path='lib.cx' $code], [entry path='order.cxs' $sv1])]]]
+ [= $shop2 [$pubv "shoplib" "1.1.0" [$xap:pkg-tree ([entry path='lib.cx' $code], [entry path='order.cxs' $sv2])]]]
+ [= $ren1 [$pubv "renlib" "1.0.0" [$xap:pkg-tree ([entry path='lib.cx' $code], [entry path='order.cxs' $sv1])]]]
+ [= $ren2 [$pubv "renlib" "2.0.0" [$xap:pkg-tree ([entry path='lib.cx' $code], [entry path='neworder.cxs' $sv3])]]]
+ [= $j [$journal:open "mem://sea-cov-j" "acme"]]
+ [= $e1 [$journal:append $j [order id="A" total=7 schema="sha2-256:77cea633717690b1dd15c7975a46d497de200710f04352a8120760f7c31d54cf"] {actor: "u" authority: "g"}]]
+ [= $xd [xap]]
+ [= $ok1 [$xap:pkg-install $xd $s "shoplib@1.1.0" {journal: $j publishers: {'*': $pub}}]]
+ [= $gap [?fallback [$xap:pkg-install $xd $s "renlib@2.0.0" {journal: $j publishers: {'*': $pub}}] [recover-with [context] [refused code=$err@code uncovered=[$string [$nth $err/uncovered 1]@address] entries=[$string [$nth $err/uncovered 1]@entries]]]]]
+ [= $claim [schema-lineage
+   [from 'sha2-256:77cea633717690b1dd15c7975a46d497de200710f04352a8120760f7c31d54cf']
+   [to 'sha2-256:3a5ebbd4617680b0407159adc4a286cef4ecd0e6893a3932ffa0ecf73314f003']
+   [relation :additive]
+   [upcaster manual]
+   [derived root=order]]]
+ [= $ok2 [$xap:pkg-install $xd $s "renlib@2.0.0" {journal: $j lineage: ($claim) publishers: {'*': $pub}}]]
+ [= $novac [$xap:pkg-install $xd $s "renlib@2.0.0" {publishers: {'*': $pub}}]]
+  [coverage covered=$ok1@name recovered=$ok2@name vacuous=$novac@name [gap $gap]]]
+#]]
+   [out-text [#
+[coverage covered=shoplib recovered=renlib vacuous=renlib [gap [refused code=cx-err:CXER4891 uncovered='sha2-256:77cea633717690b1dd15c7975a46d497de200710f04352a8120760f7c31d54cf' entries='1']]]
+#]]
+  ]
+
+  [; AD-4 (#1184) — planned supersession is an ATTESTATION, not a manifest
+     element. The manifest is SEALED and its hash IS the of=/hash= pin, while
+     deprecation is by definition learned AFTER the release was sealed (v1 is
+     deprecated when v2 ships), so a manifest element could only ever
+     deprecate a package in advance of its own successor existing.
+
+     The catalog rule is the whole distinction from yank: a deprecated release
+     stays DISCOVERABLE and ranks below its successor, where a yanked one is
+     gone. Collapsing the two is the misinformation fork the report names — a
+     publisher with a healthy successor should not have to assert a defect in
+     order to say so. Surfacing is informational and NEVER a refusal. ]
+
+  [case id=xap-dist-045-deprecated-release-ranks-below-its-successor grant='random' level=core
+   [tags xap-dist pkg-catalog deprecation issue-1184]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $t1 [$xap:pkg-tree ([entry path='a.cx' '[?def alpha scope=public pure ($x) $x]'])]]
+ [= $t2 [$xap:pkg-tree ([entry path='b.cx' '[?def beta scope=public pure ($x) $x]'])]]
+ [= $d1 [?element "package" [?attr "name" "liba"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "liba/alpha"]]]]]
+ [= $d2 [?element "package" [?attr "name" "liba"] [?attr "version" "2.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "liba/beta"]]]]]
+ [= $s1 [$xap:pkg-seal $s $t1 $d1]]
+ [= $s2 [$xap:pkg-seal $s $t2 $d2]]
+ [= $m1 [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $s1@manifest] $kp@private]]]
+ [= $m2 [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $s2@manifest] $kp@private]]]
+ [= $p1 [$xap:pkg-publish $s "liba" "1.0.0" $m1]]
+ [= $p2 [$xap:pkg-publish $s "liba" "2.0.0" $m2]]
+ [= $c [$xap:pkg-catalog $s {deprecations: ([deprecated package=liba version='1.0.0' since='2.0.0' successor='pkg:liba' effective='2026-12-01' reason='superseded by 2.0.0'])}]]
+ [?for [in $p $c/*] [yield [row v=$p/@version d=[?else $p/@deprecated 'false'] s=[?else $p/@successor '-']]]]]
+#]]
+   [; BOTH releases are listed — discoverability is what separates deprecation
+      from yank — and the live 2.0.0 comes FIRST despite sorting after 1.0.0
+      lexically, which is the ranking rule doing its work. ]
+   [out-text [#
+[row v='2.0.0' d='false' s='-']
+[row v='1.0.0' d='true' s=pkg:liba]
+#]]
+  ]
+
+  [case id=xap-dist-046-no-attestation-leaves-the-catalog-untouched grant='random' level=core
+   [tags xap-dist pkg-catalog deprecation issue-1184]
+   [; The negative half: with no [deprecated …] supplied, ordering and
+      attributes are exactly as before AD-4 — plain version order, no
+      deprecated=/successor= anywhere. Without this the ranking could have
+      reordered every catalog and still looked right above. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $t1 [$xap:pkg-tree ([entry path='a.cx' '[?def alpha scope=public pure ($x) $x]'])]]
+ [= $t2 [$xap:pkg-tree ([entry path='b.cx' '[?def beta scope=public pure ($x) $x]'])]]
+ [= $d1 [?element "package" [?attr "name" "liba"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "liba/alpha"]]]]]
+ [= $d2 [?element "package" [?attr "name" "liba"] [?attr "version" "2.0.0"] [?attr "kind" "library"]
+               [?element "publisher" [?attr "did" $pub]]
+               [?element "exports" [?element "def" [?attr "name" "liba/beta"]]]]]
+ [= $s1 [$xap:pkg-seal $s $t1 $d1]]
+ [= $s2 [$xap:pkg-seal $s $t2 $d2]]
+ [= $m1 [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $s1@manifest] $kp@private]]]
+ [= $m2 [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $s2@manifest] $kp@private]]]
+ [= $p1 [$xap:pkg-publish $s "liba" "1.0.0" $m1]]
+ [= $p2 [$xap:pkg-publish $s "liba" "2.0.0" $m2]]
+ [= $c [$xap:pkg-catalog $s]]
+ [?for [in $p $c/*] [yield [row v=$p/@version d=[?else $p/@deprecated 'false']]]]]
+#]]
+   [out-text [#
+[row v='1.0.0' d='false']
+[row v='2.0.0' d='false']
+#]]
+  ]
+
+  [; ── §1.2 at pkg-seal (RULED: 1195-a, #1195) ──────────────────────────────
+     The FILED SHAPE: a feature named acme-party whose module lives in
+     party.cx. At HEAD this sealed, published and verified clean and only
+     pkg-install refused it — and registry/publish.cx never installs, so a
+     publisher shipped a package no host could install and heard nothing.
+     Seal is the first moment the tree and the manifest are both in hand. ]
+  [case id=xap-dist-053-seal-refuses-basename-mismatch grant='random' level=core
+   [tags xap-dist pkg-seal runtime-contract exports gate issue-1195]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=acme-party
+ [nouns [noun name=party singular=true [field name=state type=text]]]
+ [verbs [verb name=apply effect=act scope=shared consequence=reversible [intent [do :apply]] [writes party]]]
+ [requirements [requirement kind=functional as=host traces=apply [want 'the roster'] [so 'guests are known']]]]"]
+ [= $code "[?def readout scope=public ($x) $x]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "acme-party.feature.cxd"] $spec], [?element "entry" [?attr "path" "party.cx"] $code])]]
+ [= $draft [?element "package"
+                       [?attr "name" "acme-party"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "acme-party/readout"]]]]]
+ [$xap:pkg-seal $s $tree $draft]]
+#]]
+   [out-err [#
+cx-err:CXER4884
+#]]
+  ]
+
+  [; §1.2 at seal, the other direction: a code entry the manifest never
+     declares. Same rule, same code, the earliest point. ]
+  [case id=xap-dist-054-seal-refuses-code-without-exports grant='random' level=core
+   [tags xap-dist pkg-seal runtime-contract exports gate issue-1195]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $code "[?def open-door scope=public ($x) $x]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec], [?element "entry" [?attr "path" "door.cx"] $code])]]
+ [= $draft [?element "package"
+                       [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                  [?element "publisher" [?attr "did" $pub]]]]
+ [$xap:pkg-seal $s $tree $draft]]
+#]]
+   [out-err [#
+cx-err:CXER4884
+#]]
+  ]
+
+  [; The positive lane at seal, both halves: the SAME feature with the module
+     at <name>.cx seals, and a spec-only feature (no code entry, no exports)
+     seals untouched. Without this the two refusals above could be a blanket
+     ban on sealing a feature that carries code. Projects the two sealed tree
+     hashes' presence, never their values (fresh DIDs do not enter the tree,
+     so these ARE stable — but the assertion stays on structure). ]
+  [case id=xap-dist-055-seal-accepts-matching-basename-and-spec-only grant='random' level=core
+   [tags xap-dist pkg-seal runtime-contract exports issue-1195]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=acme-party
+ [nouns [noun name=party singular=true [field name=state type=text]]]
+ [verbs [verb name=apply effect=act scope=shared consequence=reversible [intent [do :apply]] [writes party]]]
+ [requirements [requirement kind=functional as=host traces=apply [want 'the roster'] [so 'guests are known']]]]"]
+ [= $code "[?def readout scope=public ($x) $x]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "acme-party.feature.cxd"] $spec], [?element "entry" [?attr "path" "acme-party.cx"] $code])]]
+ [= $draft [?element "package"
+                       [?attr "name" "acme-party"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "acme-party/readout"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $tree2 [$xap:pkg-tree ([?element "entry" [?attr "path" "acme-party.feature.cxd"] $spec])]]
+ [= $draft2 [?element "package"
+                       [?attr "name" "acme-party"] [?attr "version" "2.0.0"] [?attr "kind" "feature"]
+                  [?element "publisher" [?attr "did" $pub]]]]
+ [= $sealed2 [$xap:pkg-seal $s $tree2 $draft2]]
+ [?element "seals" [?attr "with-code" [$name $sealed]] [?attr "spec-only" [$name $sealed2]]]]
+#]]
+   [out-text [#
+[seals with-code=sealed spec-only=sealed]
+#]]
+  ]
+
+  [case id=xap-dist-056-seal-computes-the-compatibility-block grant='random' level=core
+   [tags xap-dist pkg-seal compatibility contract-revision issue-1272]
+   [; RULED: 1272-a1 -- `[compatibility]` is COMPUTED by seal, never honored
+      from the draft. A hand-authored floor is a claim about a validation its
+      author did not perform, so it is overwritten exactly like `hash=` and the
+      grammar/exports projections. The draft below declares a deliberately
+      absurd `contract-revision=99 toolchain=9.9.9`; the sealed manifest carries
+      neither.
+
+      The revision is pinned as a LITERAL on purpose. When §1.2's contract
+      revision is bumped this fixture reds, and that is the point: a bump is a
+      statement that packages in the field are refused, and the corpus is one of
+      the places that has to say so out loud. The bump rule and the history
+      table live beside §1.2. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $code "[?def readout scope=public ($host::element $t::element) [returns element] [readout feature=door]]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec],
+                          [?element "entry" [?attr "path" "door.cx"] $code])]]
+ [= $draft [?element "package"
+                       [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "exports" [?element "def" [?attr "name" "door/readout"]]]
+                  [?element "compatibility" [?attr "contract-revision" "99"] [?attr "toolchain" "9.9.9"]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [probe [revision [$string $m/compatibility@contract-revision]]
+        [hand-authored-toolchain-survived [= [$string $m/compatibility@toolchain] "9.9.9"]]]]
+#]]
+   [out-text [#
+[probe [revision '2'] [hand-authored-toolchain-survived false]]
+#]]
+  ]
+
+  [case id=xap-dist-057-install-refuses-a-package-below-the-contract-floor grant='random' level=core
+   [tags xap-dist pkg-install compatibility contract-revision cxer4884 gate fail-closed issue-1272]
+   [; RULED: 1272-a1 -- the refusal #1272 was filed for. #1210 HC-1 changed
+      §1.2 (every entry point takes `$host` instead of a bare store handle), and
+      before this a feature packaged against the OLD contract installed clean
+      and failed at its first read, inside the deployment, at runtime.
+
+      The manifest here is assembled by hand rather than sealed, and that is the
+      only way to build one: seal COMPUTES the block (xap-dist-056), so a
+      package carrying an old revision is by construction one an OLDER TOOLCHAIN
+      sealed. `hash=` is the tree's own Tier-1 address, so the §3 chain is
+      genuine -- this is a well-formed, correctly signed package that the floor
+      refuses on its merits. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $code "[?def readout scope=public ($host::element $t::element) [returns element] [readout feature=door]]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec],
+                          [?element "entry" [?attr "path" "door.cx"] $code])]]
+ [= $th [$store:put-doc $s $tree]]
+ [= $old [?element "package"
+                     [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                     [?attr "hash" $th]
+                [?element "publisher" [?attr "did" $pub]]
+                [?element "exports" [?element "def" [?attr "name" "door/readout"]]]
+                [?element "compatibility" [?attr "contract-revision" "1"] [?attr "toolchain" "0.12.0"]]]]
+ [= $signed [$xap:pkg-sign $old $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [$xap:pkg-install [xap name=demo] $s $mh]]
+#]]
+   [out-err [#
+cx-err:CXER4884
+#]]
+  ]
+
+  [case id=xap-dist-058-install-refuses-a-code-carrying-package-with-no-block grant='random' level=core
+   [tags xap-dist pkg-install compatibility contract-revision cxer4884 gate fail-closed issue-1272]
+   [; RULED: 1272-a1 -- ABSENCE IS NOT A PASS. Every package sealed before the
+      floor existed declares no `[compatibility]` block, and those are precisely
+      the packages the floor was written to catch: admitting them would make the
+      check invisible on exactly the population it exists for, which is how the
+      block came to be specified-but-inert in the first place.
+
+      The scoping negative is NOT missing -- it is xap-dist-025, which installs
+      the released `gtin@0.1.0` from the committed immutable registry store
+      whose manifest declares `[compatibility toolchain=0.12.0]` and no
+      revision. That package is a `kind=library`: it implements none of §1.2, so
+      the floor does not evaluate, and it stays installable. The alias is
+      immutable (CXER4887), so a floor that refused it could not have been fixed
+      by editing the manifest either. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $code "[?def readout scope=public ($host::element $t::element) [returns element] [readout feature=door]]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec],
+                          [?element "entry" [?attr "path" "door.cx"] $code])]]
+ [= $th [$store:put-doc $s $tree]]
+ [= $old [?element "package"
+                     [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                     [?attr "hash" $th]
+                [?element "publisher" [?attr "did" $pub]]
+                [?element "exports" [?element "def" [?attr "name" "door/readout"]]]]]
+ [= $signed [$xap:pkg-sign $old $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [$xap:pkg-install [xap name=demo] $s $mh]]
+#]]
+   [out-err [#
+cx-err:CXER4884
+#]]
+  ]
+
+  [case id=xap-dist-059-install-refuses-a-package-above-the-contract-floor grant='random' level=core
+   [tags xap-dist pkg-install compatibility contract-revision cxer4884 gate fail-closed issue-1272]
+   [; RULED: 1272-a3 -- the other direction. A host cannot run a contract it
+      does not implement, so a package sealed by a NEWER toolchain is refused
+      exactly as an older one is; accepting it would be the same silent lie
+      #1272 was filed to end, with the arrow reversed. Only exact agreement
+      passes, and the refusal names the DIRECTION so an operator knows whether
+      to re-seal the package or upgrade the host.
+
+      The declared revision is literally one above the host's, as the ruling
+      describes, which means a future bump of §1.2 turns this case into an
+      EQUAL comparison and reds it. That is the same deliberate acknowledgment
+      xap-dist-056 carries: a bump is a statement about packages in the field,
+      and the corpus is one of the places that has to say so out loud. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $code "[?def readout scope=public ($host::element $t::element) [returns element] [readout feature=door]]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec],
+                          [?element "entry" [?attr "path" "door.cx"] $code])]]
+ [= $th [$store:put-doc $s $tree]]
+ [= $future [?element "package"
+                     [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                     [?attr "hash" $th]
+                [?element "publisher" [?attr "did" $pub]]
+                [?element "exports" [?element "def" [?attr "name" "door/readout"]]]
+                [?element "compatibility" [?attr "contract-revision" "3"] [?attr "toolchain" "9.9.9"]]]]
+ [= $signed [$xap:pkg-sign $future $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [$xap:pkg-install [xap name=demo] $s $mh]]
+#]]
+   [out-err [#
+cx-err:CXER4884
+#]]
+  ]
+  [case id=xap-dist-060-the-above-refusal-names-the-direction grant='random' level=core
+   [tags xap-dist pkg-install compatibility contract-revision cxer4884 direction issue-1272]
+   [; RULED: 1272-a3 -- the pin xap-dist-059 CANNOT carry. `[out-err]` pins the
+      CODE and nothing else, and by this very ruling BOTH directions refuse with
+      `CXER4884` -- so 059 stays green against a gate that refused an
+      above-floor package with the BELOW direction's reason and its below
+      operator instruction. That is not a hypothetical: the two clauses exist
+      only to differ in what an operator should do, so a regression that
+      collapses them back to one message is invisible to a code-only reading.
+
+      This case is the message PAIR-reading. `direction=` is read off the
+      refusal value, the above-direction operator instruction must be PRESENT,
+      and the below-direction reason must be ABSENT -- the last predicate is
+      what makes the case a discriminator rather than a second copy of 059.
+
+      The host's revision is matched by SHAPE (`or seal the package against `),
+      never by literal, so a §1.2 bump does not red this case; xap-dist-056 is
+      the one place a bump is acknowledged. The package's 99 is a literal
+      because it is this case's own input.
+
+      Measured before authoring, under the PRE-FIX binary: the same program
+      printed `[out '']` -- pkg-install ADMITTED a package built against a
+      contract this host does not implement, silently and with no value to
+      read. So all four predicates below move. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $spec "[feature name=door
+ [nouns [noun name=door singular=true [field name=locked type=int]]]
+ [verbs [verb name=unlock effect=act scope=shared consequence=irreversible [intent [do :unlock]] [writes door]]]
+ [requirements [requirement kind=functional as=resident traces=unlock [want 'to unlock the door'] [so 'guests can enter']]]]"]
+ [= $code "[?def readout scope=public ($host::element $t::element) [returns element] [readout feature=door]]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([?element "entry" [?attr "path" "door.feature.cxd"] $spec],
+                          [?element "entry" [?attr "path" "door.cx"] $code])]]
+ [= $th [$store:put-doc $s $tree]]
+ [= $future [?element "package"
+                     [?attr "name" "door"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                     [?attr "hash" $th]
+                [?element "publisher" [?attr "did" $pub]]
+                [?element "exports" [?element "def" [?attr "name" "door/readout"]]]
+                [?element "compatibility" [?attr "contract-revision" "99"] [?attr "toolchain" "9.9.9"]]]]
+ [= $signed [$xap:pkg-sign $future $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [= $r [$xap:pkg-install [xap name=demo] $s $mh]]
+ [= $m [$string $r@message]]
+ [probe [code [$string $r@code]]
+        [direction [$string $r@direction]]
+        [names-the-package-revision [$strings:contains $m "the package needs contract 99"]]
+        [says-what-to-do [$strings:contains $m "or seal the package against "]]
+        [reused-the-below-reason [$strings:contains $m "calls the entry points with the wrong shape"]]]]
+#]]
+   [out-text [#
+[probe [code cx-err:CXER4884] [direction above] [names-the-package-revision true] [says-what-to-do true] [reused-the-below-reason false]]
+#]]
+  ]
+
+  [; ── §5.3 BUNDLES AS DOCUMENTS (#1258, RULED: INT-13) ──────────────────────
+     Seven cases, ENFORCED since the code phase landed the closure function.
+     They were authored spec-first and gate=advisory, red by construction,
+     against a tree carrying the bundle DOCUMENT and its schema
+     spec/03-approved/xap/xap_schemas/bundle.cxs and no code; the code phase
+     added the bundle-members row to stdlib/xap.cx and the closure walk to
+     vcx/platform/stdlib_xap_dist.v, so the red list that was the worklist is
+     the pass list here -- the audit #1422, connector #1430, sync #1434,
+     graphql #1429, soap #1456 and xap-schema #1497 precedent, RULED: S-2.
+
+     WHAT THEY PIN. A bundle is a catalog object with an enumerated member set,
+     a member being a package pin or an instance binding; a bundle may include
+     bundles and the set it defines is the TRANSITIVE CLOSURE of its own
+     members and every included bundle version. The derivation rule made
+     computable: a tenant entitled member set is the closure of the bundles its
+     VCs name, and the enable-time check of license-verify reads that closure.
+     Members are dependencies, not line items.
+
+     NO CODE IS ADDED TO ANY BAND and that is stated rather than omitted.
+     CXER4850-4879 is spent and 4880-4891 is xap-dist own: an include cycle is
+     the cycle CXER4880 already names, an unresolvable include or an
+     uncatalogued member pin is the absent-from-the-store CXER4886, and an
+     entitlement that does not cover is the CXER4883 case 036 already pins. The
+     three refusals are conditions under meanings the band already carries, the
+     CXER4884 precedent, not new meanings taken quietly.
+
+     Cases 042/043 wrote a flat member child directly under bundle, the
+     pre-schema spelling that was enforced and green before bundle.cxs existed.
+     The code phase moved them onto the members block the schema declares,
+     because the closure function reads that block and nothing else: one
+     spelling for one thing, rather than two the engine must both know.
+
+     061, 062 and 063 grade the WHOLE returned closure value rather than a
+     count and a projection out of it. Measured while authoring: digging into
+     an unbound closure with a count and a concat turns the missing callable
+     into a CXER0100 concat complaint two operators downstream, so the case
+     reported a shape mismatch instead of naming the function that is absent.
+     Graded whole, the value carries the order, the dedup and every attribute
+     the closure must pass through, and today it reads as the CXER0136 no
+     callable that IS this lane.
+
+     066 was the one case green before the code phase, and deliberately so: an
+     enumerated-members VC that does not cover gtin was already CXER4883. It is
+     the discriminator for 065 -- same tenant, same bundle, same closure, the
+     other VC shape -- and a pair whose halves were authored apart is a pair
+     that drifts, so it landed with its twin and flipped with it.
+
+     Hermetic: a mem:// store, no port, no grant=, no --manual-clock. Time is
+     an argument, so 065 and 066 grade identically in 2046. ]
+
+  [case id=xap-dist-061-bundle-document-members-are-its-closure level=core
+   [tags xap-dist market bundle catalog closure 1258]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?let [= $s [$store:open "mem://"]]
+ [= $bh [$store:put-doc $s [bundle name=commerce-suite version='1'
+          [license-terms ref='market:terms/standard']
+          [members [member package=route-overlay versions='*']
+                   [member package=gtin versions='0.x']]]]]
+ [= $al [$store:set-alias $s "commerce-suite@1" $bh]]
+ [$xap:bundle-members $s "commerce-suite@1"]]
+#]]
+   [out-text [#
+[members [member package=gtin versions='0.x'] [member package=route-overlay versions='*']]
+#]]
+  ]
+
+  [case id=xap-dist-062-bundle-member-is-an-instance-binding level=core
+   [tags xap-dist market bundle instance closure 1258]
+   [; The second member kind. An instance binding carries instance.cxs own two
+      identifying attributes -- name, the instance feature name, and of, the
+      Tier-1 archetype pin -- and nothing else; a member carries package or of,
+      never both. The closure sorts by member identity, so the instance comes
+      before the package pin here and the first row proves the sort as well as
+      the carry-through. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?let [= $s [$store:open "mem://"]]
+ [= $bh [$store:put-doc $s [bundle name=fleet-suite version='1'
+          [members [member package=gtin versions='0.x']
+                   [member name=depot-door of='sha2-256:aa']]]]]
+ [= $al [$store:set-alias $s "fleet-suite@1" $bh]]
+ [$xap:bundle-members $s "fleet-suite@1"]]
+#]]
+   [out-text [#
+[members [member name=depot-door of=sha2-256:aa] [member package=gtin versions='0.x']]
+#]]
+  ]
+
+  [case id=xap-dist-063-include-contributes-its-members-to-the-closure level=core
+   [tags xap-dist market bundle nesting includes closure 1258]
+   [; Nesting. commerce-suite enumerates one member and includes one bundle
+      that enumerates another; the set it DEFINES is both. An include names a
+      bundle VERSION, so a later version of core-pack does not silently widen
+      anyone closure -- growth is re-issuance, the 043 reading applied to the
+      nesting edge. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?let [= $s [$store:open "mem://"]]
+ [= $ih [$store:put-doc $s [bundle name=core-pack version='1'
+          [members [member package=gtin versions='0.x']]]]]
+ [= $ia [$store:set-alias $s "core-pack@1" $ih]]
+ [= $oh [$store:put-doc $s [bundle name=commerce-suite version='2'
+          [includes [include bundle=core-pack version='1']]
+          [members [member package=route-overlay versions='*']]]]]
+ [= $oa [$store:set-alias $s "commerce-suite@2" $oh]]
+ [$xap:bundle-members $s "commerce-suite@2"]]
+#]]
+   [out-text [#
+[members [member package=gtin versions='0.x'] [member package=route-overlay versions='*']]
+#]]
+  ]
+
+  [case id=xap-dist-064-include-cycle-refuses level=core
+   [tags xap-dist market bundle nesting cycle fail-closed 1258]
+   [; A cycle refuses. Same code and same meaning as the requires cycle §6.1
+      already gives CXER4880: a document whose own closure does not terminate
+      is structurally invalid. No new code is allocated for it. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?let [= $s [$store:open "mem://"]]
+ [= $lh [$store:put-doc $s [bundle name=left-pack version='1'
+          [includes [include bundle=right-pack version='1']]]]]
+ [= $la [$store:set-alias $s "left-pack@1" $lh]]
+ [= $rh [$store:put-doc $s [bundle name=right-pack version='1'
+          [includes [include bundle=left-pack version='1']]]]]
+ [= $ra [$store:set-alias $s "right-pack@1" $rh]]
+ [$xap:bundle-members $s "left-pack@1"]]
+#]]
+   [out-err [#
+cx-err:CXER4880
+#]]
+  ]
+
+  [case id=xap-dist-065-bundle-reference-vc-entitles-the-closure grant='random' level=core
+   [tags xap-dist license entitlement bundle nesting closure 1258]
+   [; THE DERIVATION RULE. A bundle-reference VC entitles the member set the
+      referenced bundle version DEFINES -- the closure, not the enumeration --
+      so a member that arrives through an include enables under it. This is
+      042 read one level down: the same VC shape, resolved through the nesting
+      instead of a flat member list. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $ih [$store:put-doc $s [bundle name=core-pack version='1'
+          [members [member package=gtin versions='0.x']]]]]
+ [= $ia [$store:set-alias $s "core-pack@1" $ih]]
+ [= $oh [$store:put-doc $s [bundle name=commerce-suite version='2'
+          [includes [include bundle=core-pack version='1']]
+          [members [member package=route-overlay versions='*']]]]]
+ [= $oa [$store:set-alias $s "commerce-suite@2" $oh]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {bundle: "commerce-suite" bundle-version: "2"}]]
+ [?let [= $v [$xap:license-verify $vc "gtin" "0.1.0" {now: "2026-07-06T00:00:00Z" store: $s}]]
+  $v@status]]
+#]]
+   [out-text [#
+ok
+#]]
+  ]
+
+  [case id=xap-dist-066-enumerated-vc-does-not-cover-an-included-member grant='random' level=core
+   [tags xap-dist license entitlement bundle nesting fail-closed 1258]
+   [; The other VC shape, and the discriminator for 065. An enumerated-members
+      VC entitles the set AS PURCHASED and nothing else: the same tenant, the
+      same bundle and the same closure, but a member that arrives through the
+      include is outside what was bought and is denied at enable. Fixed and
+      growing bundles are two VC shapes over one machinery, §5.1, and this pair
+      is what keeps them distinguishable. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $ih [$store:put-doc $s [bundle name=core-pack version='1'
+          [members [member package=gtin versions='0.x']]]]]
+ [= $ia [$store:set-alias $s "core-pack@1" $ih]]
+ [= $oh [$store:put-doc $s [bundle name=commerce-suite version='2'
+          [includes [include bundle=core-pack version='1']]
+          [members [member package=route-overlay versions='*']]]]]
+ [= $oa [$store:set-alias $s "commerce-suite@2" $oh]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $vc [$xap:license-issue $pub $kp@private "principal:alice" {bundle: "commerce-suite" members: ([member package=route-overlay versions='*'])}]]
+ [$xap:license-verify $vc "gtin" "0.1.0" {now: "2026-07-06T00:00:00Z" store: $s}]]
+#]]
+   [out-err [#
+cx-err:CXER4883
+#]]
+  ]
+
+  [case id=xap-dist-067-uncatalogued-member-pin-refuses level=core
+   [tags xap-dist market bundle catalog fail-closed 1258]
+   [; MEMBERS ARE DEPENDENCIES, NOT LINE ITEMS. Under require-catalog -- the
+      market own listing rule, asked for the way pkg-install asks for
+      require-entitlement -- every member pin resolves against this store
+      catalog, and a bundle enumerating a package the catalog does not carry
+      refuses with the absent-from-the-store CXER4886 that
+      pkg-requires-closure already raises for an unresolvable require. The
+      closure is a dependency graph and it is resolved like one. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?let [= $s [$store:open "mem://"]]
+ [= $bh [$store:put-doc $s [bundle name=commerce-suite version='1'
+          [members [member package=never-published versions='*']]]]]
+ [= $al [$store:set-alias $s "commerce-suite@1" $bh]]
+ [$xap:bundle-members $s "commerce-suite@1" {require-catalog: true}]]
+#]]
+   [out-err [#
+cx-err:CXER4886
+#]]
+  ]
+
+  [; ── §6.3 step 1 — THE FULFILMENT CHECK AT BOOT (#1359, RULED: 1359-b) ──────
+     ONE case, gate=enforced: the code phase landed the boot check beside the
+     pin checks (RULED: 1359-b — one branch, complete).
+
+     WHY IT IS HERE AND NOT IN xap-compose.cxd. A kit is N feature documents in
+     one [features] block and their verbs ARE the contract; a fulfilment is a
+     feature package declaring [fulfils feature= revision=] rows, and the
+     DEPLOYMENT selects one. Three of the four checks read feature documents and
+     are the compose gate's (xap_grammar_composition.md §4.3b, xap-compose.cxd
+     173/174/175/177, CXER4903-4905). THIS one reads a DEPLOYMENT: a feature with
+     neither a [source]/runtime module of its own nor a [fulfilment] row standing
+     behind it is a contract nobody fulfils, and [$xap:compose] cannot see a
+     selection that was never made. It is taken where [features] and its
+     [fulfilment] rows are read, beside the pin checks.
+
+     ORDERING, PINNED BY THE CODE PHASE. The check runs in TWO PASSES over the
+     one read of [features], and this case grades pass A. Pass A is the half
+     decidable from the deployment document alone and runs BEFORE acquisition
+     and before the CX_REGISTRY guard: a [feature] row naming no package and
+     carrying no pin can acquire no module at all, so a row nothing stands
+     behind is a contract nobody fulfils whatever the registry holds — CXER4906
+     is the more specific truth than the stage-0 CXER4880 and is taken first.
+     Pass B is the exact half and runs after acquisition, where the acquired
+     document's [source] and its §1.2 module are in hand; it is graded end to
+     end by vcx/tests/xap_fulfilment_test.v, which seals a kit and a fulfilment
+     into a real registry (a .cxd case can bind no CX_REGISTRY). The rows below
+     therefore carry no package=, which is what makes the refusal reachable in a
+     hermetic case; `billing` is the contract nothing stands behind.
+
+     Hermetic: a mem:// store, no grant=, no --manual-clock. The url: is the
+     required bind address of the opts map and nothing ever binds it — the
+     refusal is taken on the read of [features], before the registry guard,
+     before acquisition and before any socket. ]
+
+  [case id=xap-dist-068-feature-with-no-module-and-no-fulfilment-refuses-at-boot level=core gate=enforced
+   [title §6.3 step 1 — a contract with neither a runtime module of its own nor a selected fulfilment never boots]
+   [tags xap-dist host boot fulfilment unfulfilled 1359]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?let [= $s [$store:open "mem://x1359-boot"]]
+ [$xap:host
+   [xap name=demo
+    [features [feature name=weather]
+              [feature name=billing]
+              [fulfilment package='acme-weather' features='weather']]]
+   {url: "http://127.0.0.1:0" store: $s}]]
+#]]
+   [out-err [#
+cx-err:CXER4906
+#]]
+  ]
+
+  [; ── §6 stage 1 for a [fulfilment] row (#1359, RULED: 1359-b) ──────────────
+     The install pin, in the shape xap-dist-045 pins it for a [feature] row.
+     1359-a says a fulfilment is "hash-pinned by install exactly as a
+     [feature package=] row is, or it is not pinned at all", and §6's stage
+     table says [$xap:pkg-install]'s enable step MERGES version=, manifest= and
+     hash= into the same row, preserving package=. This case is that sentence
+     made executable: the deployment names the fulfilment at stage 0 — package=
+     and features= and nothing else — and installing the package it names writes
+     the three pins onto THAT row.
+
+     THE TWO NEGATIVES it also pins, either of which would leave the deployment
+     ill-formed: no SECOND row is appended (the fulfilment is selected to stand
+     behind a contract, never enabled as a feature of its own, so a
+     [feature name=acme] row beside it would enable a rival's vocabulary the
+     deployment never asked for), and features= SURVIVES the install exactly as
+     a feature row's package=/status= do — the stages are additive.
+
+     Hermetic: a mem:// store, no port, no grant=, no --manual-clock. ]
+
+  [case id=xap-dist-069-install-pins-a-fulfilment-row level=core grant='random'
+   [title §6 stage 1 — a fulfilment is hash-pinned by install exactly as an authored feature row is]
+   [tags xap-dist pkg-install enable lockfile stage-1 fulfilment 1359]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $spec "[feature name=acme
+ [fulfils feature=weather revision='sha2-256:0000000000000000000000000000000000000000000000000000000000000000']
+ [source [gateway name=acme kind=api priority=1]]
+ [nouns [noun name=reading singular=true [field name=degrees type=int]]]
+ [verbs [verb name=see effect=observe scope=local consequence=none [intent [do :see]] [reads reading]]]
+ [requirements [requirement kind=functional as=resident traces=see [want 'to see the weather'] [so 'the day is planned']]]]"]
+ [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree [?element "entry" [?attr "path" "acme.feature.cxd"] $spec]]]
+ [= $draft [?element "package"
+                       [?attr "name" "acme"] [?attr "version" "1.0.0"] [?attr "kind" "feature"]
+                  [?element "publisher" [?attr "did" $pub]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $signed [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp@private]]
+ [= $mh [$store:put-doc $s $signed]]
+ [= $p [$xap:pkg-publish $s "acme" "1.0.0" $mh]]
+ [= $inst [$xap:pkg-install
+            [xap name=demo
+             [features [feature name=weather package='./features/weather' status=ready]
+                       [fulfilment package='acme' features='weather']]]
+            $s "acme@1.0.0" {publishers: {'*': $pub}}]]
+ [= $frows [?for [in $f $inst/xap/features/feature] [yield $f]]]
+ [= $srows [?for [in $f $inst/xap/features/fulfilment] [yield $f]]]
+ [= $ful [$first $srows]]
+ ([$count $frows],
+  [$count $srows],
+  [$concat "" $ful@package],
+  [$concat "" $ful@features],
+  [= [$concat "" $ful@version] "1.0.0"],
+  [= [$concat "" $ful@hash] [$concat "" $sealed@hash]])]
+#]]
+   [out-text [#
+(1, 1, acme, weather, true, true)
+#]]
+  ]
+
+  [; ── §6.3.1 flow bindings — the refusals a deployment takes at boot (RULED: XAP-1a, XAP-1b, WF-29) ──
+     A deployment document carries the rows a [runner] document carries —
+     [on …], [courier …], [docs …] — as direct children of its root, and the
+     host validates them beside step 2's run assembly, BEFORE any pump
+     consumes and before any socket binds. Every case below is refused at
+     that point, so each is hermetic: a mem:// store and journal, no net
+     grant, and a url: whose port nothing ever binds. The one refusal that
+     needs a pinned feature — a path= colliding with a mounted gateway route —
+     and the boot [restore-report …]'s [orphan …] row, which needs a host
+     that boots, are graded end to end by vcx/tests/xap_host_courier_test.v.
+     The refusal is CXER4965, the flow binding row's own caller-fault code
+     (flow.md §8, RULED: WF-33): the row is the same row a [runner] document
+     carries, so it refuses the same way on both faces. ]
+
+  [case id=xap-dist-070-a-fold-binding-refuses-at-host-boot-naming-its-landing level=core gate=enforced
+   [title '§6.3.1 — kind=fold is a named landing on the deployment face, refused at boot by name']
+   [tags xap-dist host boot flow-binding xap-1a wf-36]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap1-070"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap1-070-j' stream=acts]]
+               [docs url='file://conformance/xap/fixtures/flow-docs']
+               [courier every=1s]
+               [on kind=fold fold='orders/open' start='sha2-256:00' as=principal:did:key:z6MkXap1]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "NAMED LANDING"])]
+#]]
+   [out-text [#
+('cx-err:CXER4965', true)
+#]]
+  ]
+
+  [case id=xap-dist-071-a-file-binding-refuses-at-host-boot-naming-the-reason level=core gate=enforced
+   [title '§6.3.1 — kind=file is refused on the deployment face: a deployment has no filesystem to watch']
+   [tags xap-dist host boot flow-binding xap-1a wf-29]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap1-071"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap1-071-j' stream=acts]]
+               [docs url='file://conformance/xap/fixtures/flow-docs']
+               [courier every=1s]
+               [on kind=file glob='inbox/*.cx' start='sha2-256:00' as=principal:did:key:z6MkXap1]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "no filesystem to watch"])]
+#]]
+   [out-text [#
+('cx-err:CXER4965', true)
+#]]
+  ]
+
+  [case id=xap-dist-072-a-binding-of-no-kind-in-the-closed-set-refuses level=core gate=enforced
+   [title '§6.3.1 — the kinds are closed; a sixth one refuses at boot, never parses and idles']
+   [tags xap-dist host boot flow-binding xap-1a wf-35]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap1-072"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap1-072-j' stream=acts]]
+               [docs url='file://conformance/xap/fixtures/flow-docs']
+               [courier every=1s]
+               [on kind=queue queue='orders' start='sha2-256:00' as=principal:did:key:z6MkXap1]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "the kinds are CLOSED"])]
+#]]
+   [out-text [#
+('cx-err:CXER4965', true)
+#]]
+  ]
+
+  [case id=xap-dist-073-a-binding-with-no-runtime-journal-refuses level=core gate=enforced
+   [title '§6.3.1 — an [on …] row with no [runtime [journal …]] refuses: a run needs the journal it is folded from']
+   [tags xap-dist host boot flow-binding xap-1a]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap1-073"]]
+      [= $r [$xap:host [xap name=demo
+               [docs url='file://conformance/xap/fixtures/flow-docs']
+               [courier every=1s]
+               [on kind=webhook path='/hooks/order' start='sha2-256:00' as=principal:did:key:z6MkXap1]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "[runtime [journal"])]
+#]]
+   [out-text [#
+('cx-err:CXER4965', true)
+#]]
+  ]
+
+  [case id=xap-dist-074-a-binding-with-no-courier-refuses level=core gate=enforced
+   [title '§6.3.1 — an [on …] row with no [courier every=] refuses: the cadence is the deployment\'s own statement about its liveness']
+   [tags xap-dist host boot flow-binding xap-1b]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap1-074"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap1-074-j' stream=acts]]
+               [docs url='file://conformance/xap/fixtures/flow-docs']
+               [on kind=webhook path='/hooks/order' start='sha2-256:00' as=principal:did:key:z6MkXap1]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "[courier every="])]
+#]]
+   [out-text [#
+('cx-err:CXER4965', true)
+#]]
+  ]
+
+  [case id=xap-dist-075-a-binding-with-no-document-source-refuses level=core gate=enforced
+   [title '§6.3.1 — an [on …] row with no [docs url=] refuses: start= is an address and [docs] is where its bytes are fetched']
+   [tags xap-dist host boot flow-binding xap-1a wf-30]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap1-075"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap1-075-j' stream=acts]]
+               [courier every=1s]
+               [on kind=webhook path='/hooks/order' start='sha2-256:00' as=principal:did:key:z6MkXap1]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "[docs url="])]
+#]]
+   [out-text [#
+('cx-err:CXER4965', true)
+#]]
+  ]
+
+  [case id=xap-dist-076-a-start-whose-fetched-bytes-do-not-hash-to-it-refuses level=core gate=enforced grant="read"
+   [title '§6.3.1 — start= is VERIFIED against the bytes [docs] fetches, never trusted because a file was named for it (WF-30)']
+   [tags xap-dist host boot flow-binding xap-1a wf-30]
+   [; conformance/xap/fixtures/flow-docs/ holds a document NAMED for the
+      address sha2-256:1111… whose bytes hash to sha2-256:4a1e8e3b…. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap1-076"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap1-076-j' stream=acts]]
+               [docs url='file://conformance/xap/fixtures/flow-docs']
+               [courier every=1s]
+               [on kind=webhook path='/hooks/order'
+                   start='sha2-256:1111111111111111111111111111111111111111111111111111111111111111'
+                   as=principal:did:key:z6MkXap1]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "sha2-256:4a1e8e3b20fe7ac0f9b7be5a165d2ab258e495845a7885886dd75ee80cfdbf25"])]
+#]]
+   [out-text [#
+('cx-err:CXER4965', true)
+#]]
+  ]
+
+  [case id=xap-dist-077-a-webhook-path-on-the-standard-surface-refuses level=core gate=enforced
+   [title '§6.3.1 — a webhook path= colliding with the host\'s standard surface refuses at boot']
+   [tags xap-dist host boot flow-binding xap-1a]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap1-077"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap1-077-j' stream=acts]]
+               [docs url='file://conformance/xap/fixtures/flow-docs']
+               [courier every=1s]
+               [on kind=webhook path='/intent' start='sha2-256:00' as=principal:did:key:z6MkXap1]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "the standard surface"])]
+#]]
+   [out-text [#
+('cx-err:CXER4965', true)
+#]]
+  ]
+
+  [case id=xap-dist-078-a-webhook-path-on-an-opts-route-refuses level=core gate=enforced
+   [title '§6.3.1 — a webhook path= colliding with an adapter route the host\'s opts register refuses at boot']
+   [tags xap-dist host boot flow-binding xap-1a]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap1-078"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap1-078-j' stream=acts]]
+               [docs url='file://conformance/xap/fixtures/flow-docs']
+               [courier every=1s]
+               [on kind=webhook path='/hooks/order' start='sha2-256:00' as=principal:did:key:z6MkXap1]]
+             {url: "http://127.0.0.1:1" store: $s
+              routes: {"/hooks/": [?fn ($req) [response status=200 [body "adapter"]]]}}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "an OPTS route"])]
+#]]
+   [out-text [#
+('cx-err:CXER4965', true)
+#]]
+  ]
+
+  [case id=xap-dist-079-a-webhook-path-on-the-reserved-act-path-refuses level=core gate=enforced
+   [title '§6.3.1 — /.cx/flow/act is RESERVED for correlated and operator acts; a binding claiming it refuses at boot']
+   [tags xap-dist host boot flow-binding xap-1a]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap1-079"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap1-079-j' stream=acts]]
+               [docs url='file://conformance/xap/fixtures/flow-docs']
+               [courier every=1s]
+               [on kind=webhook path='/.cx/flow/act' start='sha2-256:00' as=principal:did:key:z6MkXap1]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "RESERVED"])]
+#]]
+   [out-text [#
+('cx-err:CXER4965', true)
+#]]
+  ]
+
+  [case id=xap-dist-080-a-courier-with-no-binding-refuses level=core gate=enforced
+   [title '§6.3.1 — the runner is embedded through [on …] rows; a [courier] or [docs] row with none beside it refuses rather than ticking nothing — unless the tenant\'s automation stream binds one: the boot check counts its fold (AA-9), so with the stream empty the refusal names both']
+   [tags xap-dist host boot flow-binding xap-1b aa-9 1498]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap1-080"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap1-080-j' stream=acts]]
+               [docs url='file://conformance/xap/fixtures/flow-docs']
+               [courier every=1s]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "neither it nor the tenant's automation stream binds an [on …] row"])]
+#]]
+   [out-text [#
+('cx-err:CXER4965', true)
+#]]
+  ]
+
+  [; ── the deployment binding at boot (RULED: KIT-4, KIT4-3, SEC-1) ──────────
+     A deployment's [runtime …] block carries connector.md §4.6's binding rows
+     beside its run options — [secrets [provider …]], the resolve seam's
+     [authz …] grants and [connectors [connector feature= …]] — and the host
+     boots them before any socket binds: the audit sink on the host's own
+     journal, the keystore opened in the SERVED profile (the host listens;
+     secrets.md §9.2 (5)), and every [connector] row opened for this host's
+     tenant, EVERY refusal listed. Each case below refuses at that point, so
+     each is hermetic: a mem:// store and journal, no net grant, a url: whose
+     port nothing binds, and the audit sink the host bound released before
+     the case answers. The boots that need a pinned feature — a credential
+     unbound for the tenant (CXER6309) and a raised bound (CXER6300) — are
+     the crm-rest scenario's, under the real host (cx-platform-connector). ]
+
+  [case id=xap-dist-081-a-served-host-refuses-an-env-provider-at-boot level=core gate=enforced
+   [title '§6.3 — the host opens the keystore at boot in the SERVED profile: an env provider refuses CXER7005 and nothing binds']
+   [tags xap-dist host boot secrets keystore served kit-4 sec-1]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/audit' as=audit]
+[?let [= $u0 [$audit:unbind]]
+      [= $s [$store:open "mem://kit4-081"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://kit4-081-j' stream=acts]
+                        [secrets [provider name=os kind=env]]]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+      [= $u [$audit:unbind]]
+  [$string $r@code]]
+#]]
+   [out-text [#
+'cx-err:CXER7005'
+#]]
+  ]
+
+  [case id=xap-dist-082-every-connector-refusal-is-listed-at-boot grant='net' level=core
+   [title '§6.3 — every [connector] row is opened for the host tenant at boot; the boot answers the first refusal''s code and lists EVERY refusal']
+   [tags xap-dist host boot connector binding report-every kit-4 kit4-3]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/audit' as=audit]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $u0 [$audit:unbind]]
+      [= $s [$store:open "mem://kit4-082"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://kit4-082-j' stream=acts]
+                        [connectors [connector feature=crm] [connector feature=orders]]]]
+             {url: "http://127.0.0.1:1" store: $s tenant: "tenant-north"}]]
+      [= $u [$audit:unbind]]
+  ([$string $r@code],
+   ([?for [in $x $r/refusal] [yield [$concat [$string $x@feature] ' ' [$string $x@tenant] ' ' [$string $x@code]]]]),
+   [$strings:contains [$string $r@message] "2 connector bindings refuse at boot"])]
+#]]
+   [out-text [#
+('cx-err:CXER6320', ('crm tenant-north cx-err:CXER6320', 'orders tenant-north cx-err:CXER6320'), true)
+#]]
+  ]
+
+  [case id=xap-dist-083-a-connectors-block-that-binds-nothing-refuses level=core gate=enforced
+   [title '§6.3 — a [connectors] block with no [connector feature=…] row is a deployment mistake, refused at boot, never a silent no-op']
+   [tags xap-dist host boot connector binding kit-4]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://kit4-083"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://kit4-083-j' stream=acts] [connectors]]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "binds nothing"])]
+#]]
+   [out-text [#
+('cx-err:CXER4852', true)
+#]]
+  ]
+
+  [case id=xap-dist-084-a-trust-domains-row-that-is-no-domain-refuses-at-boot level=core gate=enforced
+   [title '§6.3.1 — [runtime [trust-domains …]] holds one non-empty [domain] row per did:web domain the deployment dials; anything else refuses at boot']
+   [tags xap-dist host boot trust-domains did-web xco-4 kit-4]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://kit4-084"]]
+      [= $empty [$xap:host [xap name=demo
+                   [runtime [journal url='mem://kit4-084-j' stream=acts] [trust-domains [domain '']]]]
+                 {url: "http://127.0.0.1:1" store: $s}]]
+      [= $other [$xap:host [xap name=demo
+                   [runtime [journal url='mem://kit4-084-k' stream=acts] [trust-domains [host 'carrier.example']]]]
+                 {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $empty@code], [$strings:contains [$string $empty@message] "one per domain the deployment dials"],
+   [$string $other@code], [$strings:contains [$string $other@message] "one per domain the deployment dials"])]
+#]]
+   [out-text [#
+('cx-err:CXER4852', true, 'cx-err:CXER4852', true)
+#]]
+  ]
+
+  [case id=xap-dist-085-a-trust-domains-row-binds-and-the-boot-goes-on level=core gate=enforced
+   [title '§6.3.1 — a well-formed [trust-domains [domain …]] row is a deployment row, not a run option: it compiles into nothing and the boot goes on to the listener (whatever the listener then answers — a denied net grant or a port that will not bind)']
+   [tags xap-dist host boot trust-domains did-web xco-4 kit-4]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://kit4-085"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://kit4-085-j' stream=acts]
+                        [trust-domains [domain 'carrier.example'] [domain '127.0.0.1%3A8443']]]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  [not [$strings:contains [$string $r@message] "E_XAP_HOST_BINDING"]]]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  [case id=sync-l55-006a-a-sync-row-names-one-cadence-armed-at-boot grant='net' level=core
+   [title '§6.3.1 — a [connector] row''s [sync source= every=|cron=] child is read at boot: every= and cron= are each accepted, a row with neither, with both, with a cadence that does not parse, with no source= or with any other attribute refuses, every refusal listed beside the connector''s own']
+   [tags xap-dist host boot connector binding sync sched report-every sync-6 kit4-3]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/audit' as=audit]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $u0 [$audit:unbind]]
+      [= $s [$store:open "mem://sync-l55-006a"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://sync-l55-006a-j' stream=acts]
+                        [connectors
+                         [connector feature=crm [sync source=api every=5m]]
+                         [connector feature=orders [sync source=db cron='*/5 * * * *']]
+                         [connector feature=mail [sync source=inbox]]
+                         [connector feature=bus [sync source=topic every=5m cron='*/5 * * * *']]
+                         [connector feature=feed [sync source=items every=soon]]
+                         [connector feature=ledger [sync source=entries cron='not a cron']]
+                         [connector feature=queue [sync every=5m]]
+                         [connector feature=cache [sync source=keys every=5m verb=list-keys]]]]]
+             {url: "http://127.0.0.1:1" store: $s tenant: "tenant-north"}]]
+      [= $u [$audit:unbind]]
+      [= $rows [?to-sequence [?for [in $x $r/refusal] [where [= [$string $x@code] 'cx-err:CXER4852']] [yield $x]]]]
+      [= $said [?fn ($f $w) [$strings:contains [$string [$first [?for [in $x $rows] [where [= [$string $x@feature] $f]] [yield $x@message]]]] $w]]]
+  ([$string $r@code],
+   [$count [?to-sequence [?for [in $x $r/refusal] [where [= [$string $x@code] 'cx-err:CXER6320']] [yield $x]]]],
+   ([?for [in $x $rows] [yield [$string $x@feature]]]),
+   [$said 'mail' 'names no cadence'], [$said 'bus' 'one cadence'], [$said 'feed' 'not a duration'],
+   [$said 'ledger' 'not a cron expression'], [$said 'queue' 'names no source='], [$said 'cache' 'verb='],
+   [$strings:contains [$string $r@message] "14 connector bindings refuse at boot"])]
+#]]
+   [out-text [#
+('cx-err:CXER6320', 8, (mail, bus, feed, ledger, queue, cache), true, true, true, true, true, true, true)
+#]]
+  ]
+
+  [case id=sync-l55-006b-a-sync-row-refusal-is-listed-with-the-boot-refusals grant='net' level=core
+   [title 'xap.md §8 — a [sync] row''s refusal is a boot refusal of the deployment binding, listed with the others on the first one''s code as a [refusal feature= tenant= code= message=] row: here a host that holds no journal, which a [sync] timer is durable over']
+   [tags xap-dist host boot connector binding sync sched report-every sync-6 kit4-3]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-platform/audit' as=audit]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $u0 [$audit:unbind]]
+      [= $b [$audit:bind [$journal:open "mem://sync-l55-006b-audit" "tenant-north"] {stream: 'cx:audit'}]]
+      [= $s [$store:open "mem://sync-l55-006b"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [connectors [connector feature=crm [sync source=api every=5m]]]]]
+             {url: "http://127.0.0.1:1" store: $s tenant: "tenant-north"}]]
+      [= $u [$audit:unbind]]
+  ([$string $r@code],
+   ([?for [in $x $r/refusal] [yield [$concat [$string $x@feature] ' ' [$string $x@tenant] ' ' [$string $x@code]]]]),
+   [$strings:contains [$string [$first [?for [in $x $r/refusal] [where [= [$string $x@code] 'cx-err:CXER4852']] [yield $x@message]]]] "holds no journal"],
+   [$strings:contains [$string $r@message] "2 connector bindings refuse at boot"])]
+#]]
+   [out-text [#
+('cx-err:CXER6320', ('crm tenant-north cx-err:CXER6320', 'crm tenant-north cx-err:CXER4852'), true, true)
+#]]
+  ]
+
+  [; ── the binding set is the document's rows plus the tenant's automations
+     (RULED: AA-5, AA-9). The automations plane appends to the tenant's
+     automation stream — the stream `automations` of the deployment's journal
+     — and never to the deployment document; the host folds that stream at
+     its runner's boot. Each probe below writes one tenant's stream to a
+     journal of its own under a scratch directory, closes it, and boots a
+     document whose only runner rows are [courier] and [docs]: every probe
+     refuses before the courier is armed or a socket binds, and the scratch
+     directory is removed before the case answers. ]
+  [case id=xap-dist-086-the-binding-set-is-the-documents-rows-plus-the-tenants-automations level=core gate=enforced grant='read write'
+   [title '§6.3.1 — the host folds the tenant\'s automation stream into its binding set at boot: an automation in force binds its [on …] row to the flow [docs] serves by address, verified as a document row\'s start= is, and a retired one binds nothing']
+   [tags xap-dist host boot flow-binding automation-stream aa-5 aa-9 1498]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/io' as=io]
+[?lib 'cx-stdlib/strings' as=strings]
+[?def boot-over impure ($tag::string $entries)
+  [?let [= $t [$io:temp-dir $tag]]
+        [= $_d [$io:make-dirs [$concat $t "/docs"]]]
+        [= $j [$journal:open [$concat "file://" $t "/j"] "acme"]]
+        [= $_a [?to-sequence [?for [in $e $entries]
+                 [yield [$journal:append $j $e {stream: "automations" actor: "did:key:z6MkAuthor" authority: "did:key:z6MkAuthor"}]]]]]
+        [= $_c [$journal:close $j]]
+        [= $s [$store:open "mem://xap-dist-086"]]
+        [= $r [$xap:host [xap name=demo
+                 [runtime [journal url=[$concat "file://" $t "/j"] stream=acts]]
+                 [docs url=[$concat "file://" $t "/docs"]]
+                 [courier every=1s]]
+               {url: "http://127.0.0.1:1" store: $s tenant: "acme"}]]
+        [= $m [$string $r@message]]
+        [= $_x [$io:remove-tree $t]]
+    [probe code=[$string $r@code] [message $m]]]]
+[?let [= $f "[flow name=\"auto\" [args [order::string]] [step name=\"s\" [do 'shop/place' [order $args/order]]]]"]
+      [= $a [$string [$cx:hash $f]]]
+      [= $pub [automation-published skeleton='sha2-256:5c' flow=$a [answers [act 'shop/place']]
+                [on kind=intent intent=acts act='shop/place' start=$a as='principal:did:key:z6MkAuthor']]]
+      [= $off [automation-published skeleton='sha2-256:5c' flow=$a [answers [act 'shop/place']]
+                [on kind=intent intent=acts act='shop/place' start='sha2-256:00' as='principal:did:key:z6MkAuthor']]]
+      [= $in-force [$boot-over "xap-dist-086-a" ($pub,)]]
+      [= $retired [$boot-over "xap-dist-086-b" ($pub, [automation-retired flow=$a])]]
+      [= $mismatch [$boot-over "xap-dist-086-c" ($off,)]]
+      [= $has [?fn ($p $s) [$strings:contains [$string [$first [$cx:select $p "message"]]] $s]]]
+  [probe
+    [in-force-binds-its-flow [$string $in-force@code] [$has $in-force [$concat "the tenant's automation stream binds flow=`" $a "`"]] [$has $in-force "no document in [docs url=…]"]]
+    [retired-binds-nothing [$string $retired@code] [$has $retired "neither it nor the tenant's automation stream binds an [on …] row"]]
+    [its-row-starts-its-flow [$string $mismatch@code] [$has $mismatch "not the flow it publishes"]]]]
+#]]
+   [out-text [#
+[probe [in-force-binds-its-flow 'cx-err:CXER4965' true true] [retired-binds-nothing 'cx-err:CXER4965' true] [its-row-starts-its-flow 'cx-err:CXER4965' true]]
+#]]
+  ]
+
+  [; ── the audit sink journal of its own (RULED: AUDIT-FLUSH (a); connector.md §4.4; cx-platform-xap#39) ──
+     A deployment's [runtime] may name [audit [journal url=… durability=…
+     flush-interval-ms=…]]: the binding boot opens THAT journal for the
+     host's tenant, both keys forwarded to journal:open (journal.md §3.1,
+     default background every 10 ms), and binds the audit sink there, so the
+     §4.4 records flush as a group while the acts chain keeps its own
+     durability. No [audit] row: the sink stays on the acts journal (today).
+     Each case boots to the keystore step and refuses there (an env provider
+     in a served host, CXER7005), so it is hermetic — mem:// journals, no
+     socket — and reads the sink the boot bound before releasing it. ]
+
+  [case id=xap-dist-087-an-audit-journal-row-binds-the-sink-on-its-own-journal level=core gate=enforced grant='read write'
+   [title 'connector.md §4.4 — [runtime [audit [journal url=…]]] binds the audit sink on that journal: a connector record lands there and none on the acts journal']
+   [tags xap-dist host boot audit audit-flush xap-39]
+   [doc [#
+The boot binds the sink and refuses at the keystore step (CXER7005); the
+sink stays bound, so the record a connector call writes through it (§4.4's
+[audit module=connector action=:outbound … [detail [outbound …]]], emitted
+here as the kit's c--record emits it) is read back from BOTH chains:
+one on the audit journal, none on the acts journal.
+#]]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/audit' as=audit]
+[?lib 'cx-platform/journal' as=journal]
+[?lib 'cx-stdlib/io' as=io]
+[?let [= $dir [$io:temp-dir 'xap-dist-087']]
+      [= $u0 [$audit:unbind]]
+      [= $s [$store:open "mem://xap39-087"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url=[$concat 'file://' $dir '/acts'] stream=acts]
+                        [audit [journal url=[$concat 'file://' $dir '/audit']]]
+                        [secrets [provider name=os kind=env]]]]
+             {url: "http://127.0.0.1:1" store: $s tenant: "tenant-north"}]]
+      [= $k [$audit:sink]]
+      [= $e [$audit:emit [audit module=connector action=:outbound actor="service:crm-connector"
+               authority="binding:crm/tenant-north" subject="/crm/get" decision=:permit
+               at="2026-12-08T03:00:00Z" [detail [outbound gateway=crm verb=get]]]]]
+      [= $u [$audit:unbind]]
+      [= $aj [$journal:open [$concat 'file://' $dir '/audit'] "tenant-north"]]
+      [= $acts [$journal:open [$concat 'file://' $dir '/acts'] "tenant-north"]]
+  ([$string $r@code], [= [$string $k@journal] [$concat 'file://' $dir '/audit']], [$string $k@stream], [$string $e@bound],
+   [$count [$journal:since $aj 1 'cx:audit']], [$count [$journal:since $acts 1 'cx:audit']])]
+#]]
+   [out-text [#
+('cx-err:CXER7005', true, 'cx:audit', 'true', 1, 0)
+#]]
+  ]
+
+  [case id=xap-dist-088-no-audit-row-keeps-the-sink-on-the-acts-journal level=core gate=enforced
+   [title 'connector.md §4.4 — a deployment that names no [audit] row keeps the sink on the acts journal']
+   [tags xap-dist host boot audit audit-flush xap-39]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/audit' as=audit]
+[?let [= $u0 [$audit:unbind]]
+      [= $s [$store:open "mem://xap39-088"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap39-088-j' stream=acts]
+                        [secrets [provider name=os kind=env]]]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+      [= $k [$audit:sink]]
+      [= $u [$audit:unbind]]
+  ([$string $r@code], [$string $k@journal])]
+#]]
+   [out-text [#
+('cx-err:CXER7005', 'mem://xap39-088-j')
+#]]
+  ]
+
+  [case id=xap-dist-089-an-audit-journal-level-the-store-does-not-know-refuses-at-boot level=core gate=enforced
+   [title 'journal.md §3.1 — [audit [journal durability=…]] is forwarded to journal:open: a level the store does not know refuses the boot CXER1100, never a silently weaker sink']
+   [tags xap-dist host boot audit audit-flush xap-39]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-platform/audit' as=audit]
+[?let [= $u0 [$audit:unbind]]
+      [= $s [$store:open "mem://xap39-089"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap39-089-j' stream=acts]
+                        [audit [journal url='mem://xap39-089-audit' durability=sometimes]]
+                        [secrets [provider name=os kind=env]]]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+      [= $k [$audit:sink]]
+      [= $u [$audit:unbind]]
+  ([$string $r@code], [$count $k])]
+#]]
+   [out-text [#
+('cx-err:CXER1100', 0)
+#]]
+  ]
+
+  [case id=xap-dist-090-an-audit-row-on-the-acts-url-refuses level=core gate=enforced
+   [title 'connector.md §4.4 — [audit [journal url=…]] naming the acts journal''s url is two writers on one root, refused before anything binds']
+   [tags xap-dist host boot audit audit-flush xap-39]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://xap39-090"]]
+      [= $r [$xap:host [xap name=demo
+               [runtime [journal url='mem://xap39-090-j' stream=acts]
+                        [audit [journal url='mem://xap39-090-j']]]]
+             {url: "http://127.0.0.1:1" store: $s}]]
+  ([$string $r@code], [$strings:contains [$string $r@message] "two writers on one root"])]
+#]]
+   [out-text [#
+('cx-err:CXER4852', true)
+#]]
+  ]
+
+# ── §1.1 kind=vocabulary — a declared key vocabulary is a package (composition spec §4.14; RULED: STREAM-1, cx-private#1199) ──
+
+  [case id=xap-dist-1199-001-seal-projects-a-vocabulary-listing grant='random' level=core
+   [tags xap-dist pkg-seal vocabulary issue-1199]
+   [; Seal COMPUTES a vocabulary's [keys] listing from the tree's one
+      <name>.vocab.cxd, overwriting the hand-authored row the draft carries,
+      exactly as it computes hash=. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree [?element "entry" [?attr "path" "acme.keys.vocab.cxd"]
+            "[vocabulary name=acme.keys version='1.0' [key name=order-id type=text [meaning 'The order number the shop issued.']] [key name=sku type=text [meaning 'The stock unit.']]]"]]]
+ [= $draft [?element "package"
+                      [?attr "name" "acme.keys"] [?attr "version" "1.0"] [?attr "kind" "vocabulary"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "keys" [?element "declared" [?attr "name" "stale"] [?attr "type" "int"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ $m/keys]
+#]]
+   [out-text [#
+[keys [declared name=order-id type=text] [declared name=sku type=text]]
+#]]
+  ]
+
+  [case id=xap-dist-1199-002-a-vocabulary-holds-no-authority grant='random' level=core
+   [tags xap-dist pkg-seal vocabulary n-dist-2 fail-closed issue-1199]
+   [; A vocabulary declares what keys mean; it holds no authority and carries
+      no code. [needs] on a kind=vocabulary draft refuses CXER4880, as on a
+      library. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree [?element "entry" [?attr "path" "acme.keys.vocab.cxd"]
+            "[vocabulary name=acme.keys version='1.0' [key name=order-id type=text [meaning 'The order number.']]]"]]]
+ [= $draft [?element "package"
+                      [?attr "name" "acme.keys"] [?attr "version" "1.0"] [?attr "kind" "vocabulary"]
+                  [?element "publisher" [?attr "did" $pub]]
+                  [?element "needs" [?element "reads" [?attr "noun" "orders/order"]]]]]
+ [$xap:pkg-seal $s $tree $draft]]
+#]]
+   [out-err [#
+cx-err:CXER4880
+#]]
+  ]
+
+  [case id=xap-dist-1199-003-a-vocabulary-is-named-as-its-package grant='random' level=core
+   [tags xap-dist pkg-seal vocabulary fail-closed issue-1199]
+   [; pkg:<name>@<version> cites the package and the vocabulary at once, so
+      the one document a vocabulary package seals carries the package's name
+      and version. A tree whose vocabulary is globex.keys sealed as acme.keys
+      refuses CXER4880. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree [?element "entry" [?attr "path" "acme.keys.vocab.cxd"]
+            "[vocabulary name=globex.keys version='1.0' [key name=order-id type=text [meaning 'The consignment number.']]]"]]]
+ [= $draft [?element "package"
+                      [?attr "name" "acme.keys"] [?attr "version" "1.0"] [?attr "kind" "vocabulary"]
+                  [?element "publisher" [?attr "did" $pub]]]]
+ [$xap:pkg-seal $s $tree $draft]]
+#]]
+   [out-err [#
+cx-err:CXER4880
+#]]
+  ]
+
+  [case id=xap-dist-33-001-a-manifest-changed-after-signing-refuses grant='random' level=core
+   [tags xap-dist pkg-verify signature row-1 fail-closed issue-xap-33]
+   [; xap 33 row 1 (DESIGN-33 §1): the signature covers the whole manifest. The registry serves a manifest with the genuine content hash and the copied signature but other exports and an added requires row; verify refuses CXER4882. Red before: status=ok. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='geo-utils.cx' '[?def id scope=public ($x) $x]'])]]
+ [= $draft [?element "package"
+              [?attr "name" "geo-utils"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "exports" [?element "def" [?attr "name" "geo-utils/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $signed [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp@private]]
+ [= $tampered [?element "package"
+              [?attr "name" "geo-utils"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+              [?attr "hash" $signed@hash]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "exports" [?element "def" [?attr "name" "geo-utils/not-in-the-signed-manifest"]]]
+              [?element "requires" [?element "require" [?attr "library" "added-after-signing"] [?attr "versions" "9.9.9"]]]
+              $signed/signature]]
+ [= $pubd [$xap:pkg-publish $s "geo-utils" "0.1.0" [$store:put-doc $s $tampered]]]
+ [$xap:pkg-verify $s "geo-utils@0.1.0" {publishers: {geo-utils: $pub}}]]
+#]]
+   [out-err [#
+cx-err:CXER4882
+#]]
+  ]
+
+  [case id=xap-dist-33-002-a-publisher-nobody-accepts-refuses-by-name grant='random' level=core
+   [tags xap-dist pkg-verify publisher row-2 fail-closed issue-xap-33]
+   [; xap 33 row 2 (DESIGN-33 §2): status=ok means signed by a publisher the caller accepts. A key made in this program files shapes@1.0.1; verify by name with no accepted publisher refuses CXER4888. Red before: status=ok. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $b [$crypto:ed25519-keypair]]
+ [= $b-did [$did:key-create $b@public]]
+ [= $tree [$xap:pkg-tree ([entry path='shapes.cx' '[?def area scope=public ($w $h) 0]'])]]
+ [= $draft [?element "package"
+              [?attr "name" "shapes"] [?attr "version" "1.0.1"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $b-did]]
+              [?element "exports" [?element "def" [?attr "name" "shapes/area"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $pubd [$xap:pkg-publish $s "shapes" "1.0.1" [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $b@private]]]]
+ [$xap:pkg-verify $s "shapes@1.0.1"]]
+#]]
+   [out-err [#
+cx-err:CXER4888
+#]]
+  ]
+
+  [case id=xap-dist-33-003-an-accepted-publisher-other-than-the-signer-refuses grant='random' level=core
+   [tags xap-dist pkg-verify publisher row-2 fail-closed issue-xap-33]
+   [; xap 33 row 2 with the option (DESIGN-33 §2): OPTS.publishers names publisher A for shapes; the manifest is signed by another key under its own DID; verify refuses CXER4888 naming both. Red before: status=ok. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+  [= $a [$crypto:ed25519-keypair]]
+ [= $a-did [$did:key-create $a@public]]
+ [= $b [$crypto:ed25519-keypair]]
+ [= $b-did [$did:key-create $b@public]]
+ [= $tree [$xap:pkg-tree ([entry path='shapes.cx' '[?def area scope=public ($w $h) 0]'])]]
+ [= $draft [?element "package"
+              [?attr "name" "shapes"] [?attr "version" "1.0.1"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $b-did]]
+              [?element "exports" [?element "def" [?attr "name" "shapes/area"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $pubd [$xap:pkg-publish $s "shapes" "1.0.1" [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $b@private]]]]
+ [$xap:pkg-verify $s "shapes@1.0.1" {publishers: {shapes: $a-did}}]]
+#]]
+   [out-err [#
+cx-err:CXER4888
+#]]
+  ]
+
+  [case id=xap-dist-33-004-verify-refuses-a-required-package-that-fails-verify grant='random' level=core
+   [tags xap-dist pkg-verify requires row-3 fail-closed issue-xap-33]
+   [; xap 33 row 3 (DESIGN-33 §3): app requires dep; dep carries a signature made for another manifest (pkg-sign refuses a key that is not the publisher's, so a bad dependency is one whose signature does not cover it). Verify of app walks its requires and refuses with dep's own code CXER4882. Red before: status=ok. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $dep-tree [$xap:pkg-tree ([entry path='dep.cx' '[?def one scope=public () 1]'])]]
+ [= $dep-draft [?element "package"
+              [?attr "name" "dep"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "exports" [?element "def" [?attr "name" "dep/one"]]]]]
+ [= $dep-sealed [$xap:pkg-seal $s $dep-tree $dep-draft]]
+ [= $dep-m [$store:get-doc $s $dep-sealed@manifest]]
+ [= $decoy [$xap:pkg-sign [$store:get-doc $s [$xap:pkg-seal $s [$xap:pkg-tree ([entry path='decoy.cx' '[?def z scope=public () 0]'])] [?element "package" [?attr "name" "decoy"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?element "publisher" [?attr "did" $pub]] [?element "exports" [?element "def" [?attr "name" "decoy/z"]]]]]@manifest] $kp@private]]
+ [= $dep-bad [?element "package" [?attr "name" "dep"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?attr "hash" $dep-m@hash]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "exports" [?element "def" [?attr "name" "dep/one"]]]
+              $decoy/signature]]
+ [= $dep-pubd [$xap:pkg-publish $s "dep" "1.0.0" [$store:put-doc $s $dep-bad]]]
+ [= $app-tree [$xap:pkg-tree ([entry path='app.cx' '[?def two scope=public () 2]'])]]
+ [= $app-draft [?element "package"
+              [?attr "name" "app"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "requires" [?element "require" [?attr "library" "dep"] [?attr "versions" "1.0.0"]]]
+              [?element "exports" [?element "def" [?attr "name" "app/two"]]]]]
+ [= $app-sealed [$xap:pkg-seal $s $app-tree $app-draft]]
+ [= $app-signed [$xap:pkg-sign [$store:get-doc $s $app-sealed@manifest] $kp@private]]
+ [= $app-pubd [$xap:pkg-publish $s "app" "1.0.0" [$store:put-doc $s $app-signed]]]
+ [$xap:pkg-verify $s "app@1.0.0" {publishers: {app: $pub}}]]
+#]]
+   [out-err [#
+cx-err:CXER4882
+#]]
+  ]
+
+  [case id=xap-dist-33-005-closure-refuses-a-required-package-that-fails-verify grant='random' level=core
+   [tags xap-dist pkg-requires-closure requires row-3 fail-closed issue-xap-33]
+   [; xap 33 row 3 (DESIGN-33 §3): the closure never pins a manifest it has not verified; dep fails its signature, the closure refuses CXER4882. Red before: dep pinned. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $dep-tree [$xap:pkg-tree ([entry path='dep.cx' '[?def one scope=public () 1]'])]]
+ [= $dep-draft [?element "package"
+              [?attr "name" "dep"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "exports" [?element "def" [?attr "name" "dep/one"]]]]]
+ [= $dep-sealed [$xap:pkg-seal $s $dep-tree $dep-draft]]
+ [= $dep-m [$store:get-doc $s $dep-sealed@manifest]]
+ [= $decoy [$xap:pkg-sign [$store:get-doc $s [$xap:pkg-seal $s [$xap:pkg-tree ([entry path='decoy.cx' '[?def z scope=public () 0]'])] [?element "package" [?attr "name" "decoy"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?element "publisher" [?attr "did" $pub]] [?element "exports" [?element "def" [?attr "name" "decoy/z"]]]]]@manifest] $kp@private]]
+ [= $dep-bad [?element "package" [?attr "name" "dep"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?attr "hash" $dep-m@hash]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "exports" [?element "def" [?attr "name" "dep/one"]]]
+              $decoy/signature]]
+ [= $dep-pubd [$xap:pkg-publish $s "dep" "1.0.0" [$store:put-doc $s $dep-bad]]]
+ [= $app-tree [$xap:pkg-tree ([entry path='app.cx' '[?def two scope=public () 2]'])]]
+ [= $app-draft [?element "package"
+              [?attr "name" "app"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "requires" [?element "require" [?attr "library" "dep"] [?attr "versions" "1.0.0"]]]
+              [?element "exports" [?element "def" [?attr "name" "app/two"]]]]]
+ [= $app-sealed [$xap:pkg-seal $s $app-tree $app-draft]]
+ [= $app-signed [$xap:pkg-sign [$store:get-doc $s $app-sealed@manifest] $kp@private]]
+ [= $app-pubd [$xap:pkg-publish $s "app" "1.0.0" [$store:put-doc $s $app-signed]]]
+ [$xap:pkg-requires-closure $s $app-signed]]
+#]]
+   [out-err [#
+cx-err:CXER4882
+#]]
+  ]
+
+  [case id=xap-dist-33-006-install-refuses-a-required-package-that-fails-verify grant='random' level=core
+   [tags xap-dist pkg-install requires row-3 fail-closed issue-xap-33]
+   [; xap 33 row 3 (DESIGN-33 §3): install stages nothing when a required package fails verify; refuses CXER4882. Red before: installed. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $dep-tree [$xap:pkg-tree ([entry path='dep.cx' '[?def one scope=public () 1]'])]]
+ [= $dep-draft [?element "package"
+              [?attr "name" "dep"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "exports" [?element "def" [?attr "name" "dep/one"]]]]]
+ [= $dep-sealed [$xap:pkg-seal $s $dep-tree $dep-draft]]
+ [= $dep-m [$store:get-doc $s $dep-sealed@manifest]]
+ [= $decoy [$xap:pkg-sign [$store:get-doc $s [$xap:pkg-seal $s [$xap:pkg-tree ([entry path='decoy.cx' '[?def z scope=public () 0]'])] [?element "package" [?attr "name" "decoy"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?element "publisher" [?attr "did" $pub]] [?element "exports" [?element "def" [?attr "name" "decoy/z"]]]]]@manifest] $kp@private]]
+ [= $dep-bad [?element "package" [?attr "name" "dep"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?attr "hash" $dep-m@hash]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "exports" [?element "def" [?attr "name" "dep/one"]]]
+              $decoy/signature]]
+ [= $dep-pubd [$xap:pkg-publish $s "dep" "1.0.0" [$store:put-doc $s $dep-bad]]]
+ [= $app-tree [$xap:pkg-tree ([entry path='app.cx' '[?def two scope=public () 2]'])]]
+ [= $app-draft [?element "package"
+              [?attr "name" "app"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "requires" [?element "require" [?attr "library" "dep"] [?attr "versions" "1.0.0"]]]
+              [?element "exports" [?element "def" [?attr "name" "app/two"]]]]]
+ [= $app-sealed [$xap:pkg-seal $s $app-tree $app-draft]]
+ [= $app-signed [$xap:pkg-sign [$store:get-doc $s $app-sealed@manifest] $kp@private]]
+ [= $app-pubd [$xap:pkg-publish $s "app" "1.0.0" [$store:put-doc $s $app-signed]]]
+ [$xap:pkg-install [xap name=my-app version="0.0.1" [libraries]] $s "app@1.0.0" {publishers: {app: $pub}}]]
+#]]
+   [out-err [#
+cx-err:CXER4882
+#]]
+  ]
+
+  [case id=xap-dist-33-007-a-major-range-takes-the-highest-version-in-range grant='random' level=core
+   [tags xap-dist pkg-requires-closure versions row-4 fail-closed issue-xap-33]
+   [; xap 33 row 4 (DESIGN-33 §4): versions=1.x takes the highest published version in range in numeric order per segment (1.10.0 over 1.2.0, never 2.0.0). Red before: 1.x is looked up as the alias dep@1.x and the closure refuses CXER4886, so the comparison answers false. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $pubs [?for [in $v ("1.0.0", "1.2.0", "1.10.0", "2.0.0")]
+   [yield [?let [= $t [$xap:pkg-tree [?element "entry" [?attr "path" "dep.cx"] "[?def v scope=public () 1]"]]]
+                [= $d [?element "package" [?attr "name" "dep"] [?attr "version" $v] [?attr "kind" "library"]
+                         [?element "publisher" [?attr "did" $pub]]
+                         [?element "exports" [?element "def" [?attr "name" "dep/v"]]]]]
+                [= $sd [$xap:pkg-seal $s $t $d]]
+      [$xap:pkg-publish $s "dep" $v [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sd@manifest] $kp@private]]]]]]]
+ [= $app-tree [$xap:pkg-tree ([entry path='app.cx' '[?def two scope=public () 2]'])]]
+ [= $app-draft [?element "package"
+              [?attr "name" "app"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $pub]]
+              [?element "requires" [?element "require" [?attr "library" "dep"] [?attr "versions" "1.x"]]]
+              [?element "exports" [?element "def" [?attr "name" "app/two"]]]]]
+ [= $app-sealed [$xap:pkg-seal $s $app-tree $app-draft]]
+ [= $app-signed [$xap:pkg-sign [$store:get-doc $s $app-sealed@manifest] $kp@private]]
+ [= $c [$xap:pkg-requires-closure $s $app-signed]]
+ [= $c//pin@version "1.10.0"]]
+#]]
+   [out-text [#
+true
+#]]
+  ]
+
+  [case id=xap-dist-33-010-row-1-every-manifest-field-is-under-the-signature grant='random' level=core
+   [tags xap-dist pkg-verify signature row-1 fail-closed issue-xap-33]
+   [; xap 33 row 1 green (DESIGN-33 §1): nine single-field changes of a signed manifest, each served with the genuine signature and verified by its own hash — name, version, kind, hash (pointing at another tree in the store), publisher, requires, needs, exports, compatibility — each refuses CXER4882. Before #33 only hash and publisher did. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $kp2 [$crypto:ed25519-keypair]]
+ [= $pub2 [$did:key-create $kp2@public]]
+ [= $tree [$xap:pkg-tree ([entry path='geo.cx' '[?def id scope=public ($x) $x]'])]]
+ [= $th2 [$store:put-doc $s [$xap:pkg-tree ([entry path='geo.cx' '[?def id scope=public ($x) 0]'])]]]
+ [= $draft [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+             [?element "publisher" [?attr "did" $pub]]
+             [?element "requires" [?element "require" [?attr "library" "base"] [?attr "versions" "1.0.0"]]]
+             [?element "exports" [?element "def" [?attr "name" "geo/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $g [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp@private]]
+ ([?fallback [?let [= $v [$xap:pkg-verify $s [$store:put-doc $s [?element "package" [?attr "name" "geo2"] [?attr "version" "0.1.0"] [?attr "kind" "library"] [?attr "hash" $g@hash] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "base"] [?attr "versions" "1.0.0"]]] [?element "exports" [?element "def" [?attr "name" "geo/id"]]] [?element "compatibility" [?attr "contract-revision" $g/compatibility@contract-revision] [?attr "toolchain" $g/compatibility@toolchain]] $g/signature]]]] [$string $v@status]] [recover-with [context] [$string $err@code]]],
+  [?fallback [?let [= $v [$xap:pkg-verify $s [$store:put-doc $s [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.1"] [?attr "kind" "library"] [?attr "hash" $g@hash] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "base"] [?attr "versions" "1.0.0"]]] [?element "exports" [?element "def" [?attr "name" "geo/id"]]] [?element "compatibility" [?attr "contract-revision" $g/compatibility@contract-revision] [?attr "toolchain" $g/compatibility@toolchain]] $g/signature]]]] [$string $v@status]] [recover-with [context] [$string $err@code]]],
+  [?fallback [?let [= $v [$xap:pkg-verify $s [$store:put-doc $s [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "feature"] [?attr "hash" $g@hash] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "base"] [?attr "versions" "1.0.0"]]] [?element "exports" [?element "def" [?attr "name" "geo/id"]]] [?element "compatibility" [?attr "contract-revision" $g/compatibility@contract-revision] [?attr "toolchain" $g/compatibility@toolchain]] $g/signature]]]] [$string $v@status]] [recover-with [context] [$string $err@code]]],
+  [?fallback [?let [= $v [$xap:pkg-verify $s [$store:put-doc $s [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"] [?attr "hash" $g@hash] [?element "publisher" [?attr "did" $pub2]] [?element "requires" [?element "require" [?attr "library" "base"] [?attr "versions" "1.0.0"]]] [?element "exports" [?element "def" [?attr "name" "geo/id"]]] [?element "compatibility" [?attr "contract-revision" $g/compatibility@contract-revision] [?attr "toolchain" $g/compatibility@toolchain]] $g/signature]]]] [$string $v@status]] [recover-with [context] [$string $err@code]]],
+  [?fallback [?let [= $v [$xap:pkg-verify $s [$store:put-doc $s [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"] [?attr "hash" $g@hash] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "base"] [?attr "versions" "2.0.0"]]] [?element "exports" [?element "def" [?attr "name" "geo/id"]]] [?element "compatibility" [?attr "contract-revision" $g/compatibility@contract-revision] [?attr "toolchain" $g/compatibility@toolchain]] $g/signature]]]] [$string $v@status]] [recover-with [context] [$string $err@code]]],
+  [?fallback [?let [= $v [$xap:pkg-verify $s [$store:put-doc $s [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"] [?attr "hash" $g@hash] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "base"] [?attr "versions" "1.0.0"]]] [?element "needs" [?element "reads" [?attr "noun" "account"]]] [?element "exports" [?element "def" [?attr "name" "geo/id"]]] [?element "compatibility" [?attr "contract-revision" $g/compatibility@contract-revision] [?attr "toolchain" $g/compatibility@toolchain]] $g/signature]]]] [$string $v@status]] [recover-with [context] [$string $err@code]]],
+  [?fallback [?let [= $v [$xap:pkg-verify $s [$store:put-doc $s [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"] [?attr "hash" $g@hash] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "base"] [?attr "versions" "1.0.0"]]] [?element "exports" [?element "def" [?attr "name" "geo/id"]] [?element "def" [?attr "name" "geo/extra"]]] [?element "compatibility" [?attr "contract-revision" $g/compatibility@contract-revision] [?attr "toolchain" $g/compatibility@toolchain]] $g/signature]]]] [$string $v@status]] [recover-with [context] [$string $err@code]]],
+  [?fallback [?let [= $v [$xap:pkg-verify $s [$store:put-doc $s [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"] [?attr "hash" $th2] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "base"] [?attr "versions" "1.0.0"]]] [?element "exports" [?element "def" [?attr "name" "geo/id"]]] [?element "compatibility" [?attr "contract-revision" $g/compatibility@contract-revision] [?attr "toolchain" $g/compatibility@toolchain]] $g/signature]]]] [$string $v@status]] [recover-with [context] [$string $err@code]]],
+  [?fallback [?let [= $v [$xap:pkg-verify $s [$store:put-doc $s [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"] [?attr "hash" $g@hash] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "base"] [?attr "versions" "1.0.0"]]] [?element "exports" [?element "def" [?attr "name" "geo/id"]]] [?element "compatibility" [?attr "contract-revision" "1"] [?attr "toolchain" "0.0.1"]] $g/signature]]]] [$string $v@status]] [recover-with [context] [$string $err@code]]])]
+#]]
+   [out-text [#
+('cx-err:CXER4882', 'cx-err:CXER4882', 'cx-err:CXER4882', 'cx-err:CXER4882', 'cx-err:CXER4882', 'cx-err:CXER4882', 'cx-err:CXER4882', 'cx-err:CXER4882', 'cx-err:CXER4882')
+#]]
+  ]
+
+  [case id=xap-dist-33-011-an-old-form-signature-refuses grant='random' level=core
+   [tags xap-dist pkg-verify signature row-1 fail-closed issue-xap-33]
+   [; xap 33 row 1 green (DESIGN-33 §1): a genuine signature in the pre-#33 form (ed25519 over the bare hash= string, no covers=manifest) refuses CXER4882 — no fallback; the message says re-sign. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='geo.cx' '[?def id scope=public ($x) $x]'])]]
+ [= $draft [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+             [?element "publisher" [?attr "did" $pub]]
+             [?element "exports" [?element "def" [?attr "name" "geo/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [= $old [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"] [?attr "hash" $m@hash]
+           [?element "publisher" [?attr "did" $pub]]
+           [?element "exports" [?element "def" [?attr "name" "geo/id"]]]
+           [?element "compatibility" [?attr "contract-revision" $m/compatibility@contract-revision] [?attr "toolchain" $m/compatibility@toolchain]]
+           [?element "signature" [?attr "alg" "ed25519"] [?attr "key" "key-1"]
+              [?attr "value" [$bytes:to-hex [$crypto:ed25519-sign $kp@private $m@hash]]]]]]
+ [= $oh [$store:put-doc $s $old]]
+ [$xap:pkg-verify $s $oh]]
+#]]
+   [out-err [#
+cx-err:CXER4882
+#]]
+  ]
+
+  [case id=xap-dist-33-012-sign-covers-the-manifest-and-names-the-publisher-key grant='random' level=core
+   [tags xap-dist pkg-sign pkg-verify row-1 issue-xap-33]
+   [; xap 33 row 1 green (DESIGN-33 §1): the round trip — pkg-sign writes covers=manifest and key=<publisher did>#<key>; verify answers ok. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?lib 'cx-stdlib/strings' as=strings]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='geo.cx' '[?def id scope=public ($x) $x]'])]]
+ [= $draft [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+             [?element "publisher" [?attr "did" $pub]]
+             [?element "exports" [?element "def" [?attr "name" "geo/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $g [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp@private]]
+ [= $v [$xap:pkg-verify $s [$store:put-doc $s $g]]]
+ ($v@status, [$string $g/signature@covers], [= [$string $g/signature@key] [$concat $pub "#" [$strings:replace $pub "did:key:" ""]]])]
+#]]
+   [out-text [#
+(ok, manifest, true)
+#]]
+  ]
+
+  [case id=xap-dist-33-013-sign-refuses-a-key-that-is-not-the-publishers grant='random' level=core
+   [tags xap-dist pkg-sign row-1 fail-closed issue-xap-33]
+   [; xap 33 row 1 green (DESIGN-33 §1): pkg-sign refuses CXER4880 when the private key given is not the key of the manifest publisher DID — nobody signs under a name they do not hold by mistake. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $kp2 [$crypto:ed25519-keypair]]
+ [= $tree [$xap:pkg-tree ([entry path='geo.cx' '[?def id scope=public ($x) $x]'])]]
+ [= $draft [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+             [?element "publisher" [?attr "did" $pub]]
+             [?element "exports" [?element "def" [?attr "name" "geo/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp2@private]]
+#]]
+   [out-err [#
+cx-err:CXER4880
+#]]
+  ]
+
+  [case id=xap-dist-33-020-the-accepted-publisher-verifies grant='random' level=core
+   [tags xap-dist pkg-verify publisher row-2 issue-xap-33]
+   [; xap 33 row 2 green (DESIGN-33 §2): OPTS.publishers names the DID that signed; verify by name answers ok. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $b [$crypto:ed25519-keypair]]
+ [= $b-did [$did:key-create $b@public]]
+ [= $tree [$xap:pkg-tree ([entry path='shapes.cx' '[?def area scope=public ($w $h) 0]'])]]
+ [= $draft [?element "package"
+              [?attr "name" "shapes"] [?attr "version" "1.0.1"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $b-did]]
+              [?element "exports" [?element "def" [?attr "name" "shapes/area"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $mh [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $b@private]]]
+ [= $pubd [$xap:pkg-publish $s "shapes" "1.0.1" $mh]]
+ [$xap:pkg-verify $s "shapes@1.0.1" {publishers: {shapes: $b-did}}]@status]
+#]]
+   [out-text [#
+ok
+#]]
+  ]
+
+  [case id=xap-dist-33-021-a-reference-by-manifest-hash-is-its-own-anchor grant='random' level=core
+   [tags xap-dist pkg-verify publisher row-2 issue-xap-33]
+   [; xap 33 row 2 green (DESIGN-33 §2): by manifest hash the pin is the anchor (the hash covers the publisher); no option needed, ok. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $b [$crypto:ed25519-keypair]]
+ [= $b-did [$did:key-create $b@public]]
+ [= $tree [$xap:pkg-tree ([entry path='shapes.cx' '[?def area scope=public ($w $h) 0]'])]]
+ [= $draft [?element "package"
+              [?attr "name" "shapes"] [?attr "version" "1.0.1"] [?attr "kind" "library"]
+              [?element "publisher" [?attr "did" $b-did]]
+              [?element "exports" [?element "def" [?attr "name" "shapes/area"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $mh [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $b@private]]]
+ [= $pubd [$xap:pkg-publish $s "shapes" "1.0.1" $mh]]
+ [$xap:pkg-verify $s $mh]@status]
+#]]
+   [out-text [#
+ok
+#]]
+  ]
+
+  [case id=xap-dist-33-022-a-key-of-another-did-refuses grant='random' level=core
+   [tags xap-dist pkg-verify signature row-2 fail-closed issue-xap-33]
+   [; xap 33 row 2 green (DESIGN-33 §1-2): the signature names key= of another DID; key= is read at verify and must name a key of the manifest publisher, CXER4882. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $kp2 [$crypto:ed25519-keypair]]
+ [= $pub2 [$did:key-create $kp2@public]]
+ [= $tree [$xap:pkg-tree ([entry path='geo.cx' '[?def id scope=public ($x) $x]'])]]
+ [= $draft [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+             [?element "publisher" [?attr "did" $pub]]
+             [?element "exports" [?element "def" [?attr "name" "geo/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $g [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp@private]]
+ [= $m [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"] [?attr "hash" $g@hash]
+          [?element "publisher" [?attr "did" $pub]]
+          [?element "exports" [?element "def" [?attr "name" "geo/id"]]]
+          [?element "compatibility" [?attr "contract-revision" $g/compatibility@contract-revision] [?attr "toolchain" $g/compatibility@toolchain]]
+          [?element "signature" [?attr "alg" "ed25519"] [?attr "covers" "manifest"] [?attr "key" [$concat $pub2 "#k"]] [?attr "value" $g/signature@value]]]]
+ [$xap:pkg-verify $s [$store:put-doc $s $m]]]
+#]]
+   [out-err [#
+cx-err:CXER4882
+#]]
+  ]
+
+  [case id=xap-dist-33-023-install-by-name-with-no-accepted-publisher-refuses grant='random' level=core
+   [tags xap-dist pkg-install publisher row-2 fail-closed issue-xap-33]
+   [; xap 33 (DESIGN-33 §2): pkg-install by name with neither OPTS.publishers nor a [publishers] block refuses CXER4888. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='geo.cx' '[?def id scope=public ($x) $x]'])]]
+ [= $draft [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+             [?element "publisher" [?attr "did" $pub]]
+             [?element "exports" [?element "def" [?attr "name" "geo/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $p [$xap:pkg-publish $s "geo" "0.1.0" [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp@private]]]]
+ [$xap:pkg-install [xap name=demo] $s "geo@0.1.0"]]
+#]]
+   [out-err [#
+cx-err:CXER4888
+#]]
+  ]
+
+  [case id=xap-dist-33-024-install-reads-the-deployments-publishers-block grant='random' level=core
+   [tags xap-dist pkg-install publisher row-2 issue-xap-33]
+   [; xap 33 (DESIGN-33 §2): the deployment document [publishers [publisher name= did=]] block is an anchor for pkg-install by name. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='geo.cx' '[?def id scope=public ($x) $x]'])]]
+ [= $draft [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+             [?element "publisher" [?attr "did" $pub]]
+             [?element "exports" [?element "def" [?attr "name" "geo/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $p [$xap:pkg-publish $s "geo" "0.1.0" [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp@private]]]]
+ [= $inst [$xap:pkg-install [?element "xap" [?attr "name" "demo"] [?element "publishers" [?element "publisher" [?attr "name" "geo"] [?attr "did" $pub]]]] $s "geo@0.1.0"]]
+ ($inst@name, $inst@version)]
+#]]
+   [out-text [#
+(geo, '0.1.0')
+#]]
+  ]
+
+  [case id=xap-dist-33-025-publish-refuses-a-second-publisher-for-a-name grant='random' level=core
+   [tags xap-dist pkg-publish publisher fail-closed issue-xap-33]
+   [; xap 33 (DESIGN-33 §2): pkg-publish refuses CXER4888 a new version of a name whose released versions in that store carry another publisher — a guard for an honest registry, not a trust source. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='geo.cx' '[?def id scope=public ($x) $x]'])]]
+ [= $draft [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+             [?element "publisher" [?attr "did" $pub]]
+             [?element "exports" [?element "def" [?attr "name" "geo/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $p [$xap:pkg-publish $s "geo" "0.1.0" [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sealed@manifest] $kp@private]]]]
+ [= $kp2 [$crypto:ed25519-keypair]]
+ [= $pub2 [$did:key-create $kp2@public]]
+ [= $draft2 [?element "package" [?attr "name" "geo"] [?attr "version" "0.2.0"] [?attr "kind" "library"]
+             [?element "publisher" [?attr "did" $pub2]]
+             [?element "exports" [?element "def" [?attr "name" "geo/id"]]]]]
+ [= $sealed2 [$xap:pkg-seal $s $tree $draft2]]
+ [$xap:pkg-publish $s "geo" "0.2.0" [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sealed2@manifest] $kp2@private]]]]
+#]]
+   [out-err [#
+cx-err:CXER4888
+#]]
+  ]
+
+  [case id=xap-dist-33-026-a-re-signed-manifest-may-take-its-released-alias grant='random' level=core
+   [tags xap-dist pkg-publish re-sign issue-xap-33]
+   [; xap 33 (DESIGN-33 §5): an old-form manifest released as geo@0.1.0 fails verify (CXER4882); the same manifest re-signed by pkg-sign is a new object, and pkg-publish admits it under the released alias because it equals the old one in everything but [signature], the old one fails the signature stage and the new one passes; it then verifies ok. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?lib 'cx-stdlib/bytes' as=bytes]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='geo.cx' '[?def id scope=public ($x) $x]'])]]
+ [= $draft [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+             [?element "publisher" [?attr "did" $pub]]
+             [?element "exports" [?element "def" [?attr "name" "geo/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [= $m [$store:get-doc $s $sealed@manifest]]
+ [= $old [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"] [?attr "hash" $m@hash]
+           [?element "publisher" [?attr "did" $pub]]
+           [?element "exports" [?element "def" [?attr "name" "geo/id"]]]
+           [?element "compatibility" [?attr "contract-revision" $m/compatibility@contract-revision] [?attr "toolchain" $m/compatibility@toolchain]]
+           [?element "signature" [?attr "alg" "ed25519"] [?attr "key" "key-1"]
+              [?attr "value" [$bytes:to-hex [$crypto:ed25519-sign $kp@private $m@hash]]]]]]
+ [= $oh [$store:put-doc $s $old]]
+ [= $p1 [$xap:pkg-publish $s "geo" "0.1.0" $oh]]
+ [= $v1 [?fallback [$string [$xap:pkg-verify $s $oh]@status] [recover-with [context] [$string $err@code]]]]
+ [= $new [$xap:pkg-sign $old $kp@private]]
+ [= $nh [$store:put-doc $s $new]]
+ [= $p2 [?fallback [$string [$xap:pkg-publish $s "geo" "0.1.0" $nh]@alias] [recover-with [context] [$string $err@code]]]]
+ [= $v2 [?fallback [$string [$xap:pkg-verify $s "geo@0.1.0" {publishers: {geo: $pub}}]@status] [recover-with [context] [$string $err@code]]]]
+ ($v1, $p2, $v2)]
+#]]
+   [out-text [#
+('cx-err:CXER4882', 'geo@0.1.0', ok)
+#]]
+  ]
+
+  [case id=xap-dist-33-008-a-require-rows-publisher-is-enforced grant='random' level=core
+   [tags xap-dist pkg-requires-closure publisher row-3 fail-closed issue-xap-33]
+   [; xap 33 row 3 green (DESIGN-33 §2-3): a [require] row naming publisher= is the dependency anchor (covered by the requiring manifest signature); dep is genuinely signed by another DID, so the closure refuses CXER4888. Before #33 publisher= was parsed and dropped. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $kp2 [$crypto:ed25519-keypair]]
+ [= $pub2 [$did:key-create $kp2@public]]
+ [= $dt [$xap:pkg-tree ([entry path='dep.cx' '[?def one scope=public () 1]'])]]
+ [= $dd [?element "package" [?attr "name" "dep"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+          [?element "publisher" [?attr "did" $pub]]
+          [?element "exports" [?element "def" [?attr "name" "dep/one"]]]]]
+ [= $ds [$xap:pkg-seal $s $dt $dd]]
+ [= $dp [$xap:pkg-publish $s "dep" "1.0.0" [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $ds@manifest] $kp@private]]]]
+ [$xap:pkg-requires-closure $s [?element "package" [?attr "name" "app"] [?attr "version" "1.0.0"] [?attr "kind" "library"]
+    [?element "publisher" [?attr "did" $pub]]
+    [?element "requires" [?element "require" [?attr "library" "dep"] [?attr "versions" "1.0.0"] [?attr "publisher" $pub2]]]]]]
+#]]
+   [out-err [#
+cx-err:CXER4888
+#]]
+  ]
+
+  [case id=xap-dist-33-030-row-4-the-range-forms grant='random' level=core
+   [tags xap-dist pkg-requires-closure versions row-4 issue-xap-33]
+   [; xap 33 row 4 green (DESIGN-33 §4): published dep 1.0.0, 1.2.0, 1.2.5, 1.10.0, 2.0.0-rc.1, 2.0.0. exact 1.2.0 takes 1.2.0; 1.x takes 1.10.0 (numeric per segment); 1.2.x takes 1.2.5; * takes 2.0.0 (a pre-release sorts below its release); 3.x has nothing in range, CXER4886; >=1.0 is no range spelling of §6.1, CXER4880 — never an alias lookup. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $pubs [?for [in $v ("1.0.0", "1.2.0", "1.2.5", "1.10.0", "2.0.0-rc.1", "2.0.0")]
+   [yield [?let [= $t [$xap:pkg-tree [?element "entry" [?attr "path" "dep.cx"] "[?def v scope=public () 1]"]]]
+                [= $d [?element "package" [?attr "name" "dep"] [?attr "version" $v] [?attr "kind" "library"]
+                         [?element "publisher" [?attr "did" $pub]]
+                         [?element "exports" [?element "def" [?attr "name" "dep/v"]]]]]
+                [= $sd [$xap:pkg-seal $s $t $d]]
+      [$xap:pkg-publish $s "dep" $v [$store:put-doc $s [$xap:pkg-sign [$store:get-doc $s $sd@manifest] $kp@private]]]]]]]
+ ([?let [= $c [$xap:pkg-requires-closure $s [?element "package" [?attr "name" "app"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "dep"] [?attr "versions" "1.2.0"]]]]]] [$concat [$string $c@code] [$string [$first [?for [in $p $c//pin] [yield $p@version]]]]]],
+  [?let [= $c [$xap:pkg-requires-closure $s [?element "package" [?attr "name" "app"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "dep"] [?attr "versions" "1.x"]]]]]] [$concat [$string $c@code] [$string [$first [?for [in $p $c//pin] [yield $p@version]]]]]],
+  [?let [= $c [$xap:pkg-requires-closure $s [?element "package" [?attr "name" "app"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "dep"] [?attr "versions" "1.2.x"]]]]]] [$concat [$string $c@code] [$string [$first [?for [in $p $c//pin] [yield $p@version]]]]]],
+  [?let [= $c [$xap:pkg-requires-closure $s [?element "package" [?attr "name" "app"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "dep"] [?attr "versions" "*"]]]]]] [$concat [$string $c@code] [$string [$first [?for [in $p $c//pin] [yield $p@version]]]]]],
+  [?let [= $c [$xap:pkg-requires-closure $s [?element "package" [?attr "name" "app"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "dep"] [?attr "versions" "3.x"]]]]]] [$concat [$string $c@code] [$string [$first [?for [in $p $c//pin] [yield $p@version]]]]]],
+  [?let [= $c [$xap:pkg-requires-closure $s [?element "package" [?attr "name" "app"] [?attr "version" "1.0.0"] [?attr "kind" "library"] [?element "publisher" [?attr "did" $pub]] [?element "requires" [?element "require" [?attr "library" "dep"] [?attr "versions" ">=1.0"]]]]]] [$concat [$string $c@code] [$string [$first [?for [in $p $c//pin] [yield $p@version]]]]]])]
+#]]
+   [out-text [#
+('1.2.0', '1.10.0', '1.2.5', '2.0.0', 'cx-err:CXER4886', 'cx-err:CXER4880')
+#]]
+  ]
+
+  [case id=xap-dist-34-001-seal-stamps-the-release-toolchain grant='random' level=core
+   [tags xap-dist pkg-seal compatibility issue-xap-34]
+   [; cx-platform-xap#34: pkg-seal stamps [compatibility toolchain=] with the toolchain
+      this binary is — the released VERSION, 0.18.0 — never a pre-release string.
+      Red before: toolchain=0.18.0-pre.1. The literal moves with each release, as
+      056 pins the contract revision. ]
+   [in-cx [# [empty] #]]
+   [in-code [#
+[?lib 'cx-platform/xap' as=xap]
+[?lib 'cx-platform/store' as=store]
+[?lib 'cx-stdlib/crypto' as=crypto]
+[?lib 'cx-stdlib/did' as=did]
+[?let [= $s [$store:open "mem://"]]
+ [= $kp [$crypto:ed25519-keypair]]
+ [= $pub [$did:key-create $kp@public]]
+ [= $tree [$xap:pkg-tree ([entry path='geo.cx' '[?def id scope=public ($x) $x]'])]]
+ [= $draft [?element "package" [?attr "name" "geo"] [?attr "version" "0.1.0"] [?attr "kind" "library"]
+             [?element "publisher" [?attr "did" $pub]]
+             [?element "exports" [?element "def" [?attr "name" "geo/id"]]]]]
+ [= $sealed [$xap:pkg-seal $s $tree $draft]]
+ [$string [$store:get-doc $s $sealed@manifest]/compatibility@toolchain]]
+#]]
+   [out-text [#
+'0.18.0'
+#]]
+  ]
+]

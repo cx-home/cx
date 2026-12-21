@@ -1,0 +1,284 @@
+[xsp-transcript frames=37 exchanges=16
+  [exchange stream='0' kind=handshake
+    [frame dir=c2s v='1' type=request stream='0' flags=binary principal=anonymous frame-bytes='433' payload-bytes='416'
+      [xsp-auth phase=hello
+        [versions 1]
+        [offer-profiles store]
+        [offer-features credit store-delta store-feed store-journal]
+        [nonce '0xbf1de60c7544e9b7c48b1249e83fe77fa65fc89fbb1442eb9a7ca4a03f046f07']
+        [eph '0x34dee55eba233d3337e3be65e388f67c16ea01e8da955d4fc5f2eb696734e713']
+        [endpoint tcp://127.0.0.1:28911]
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='0' flags=binary principal=anonymous frame-bytes='623' payload-bytes='606'
+      [xsp-auth phase=challenge
+        [version 1]
+        [offer-profiles store]
+        [offer-features credit store-delta store-feed store-journal]
+        [responder did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT]
+        [nonce '0xb07baf0dd65f933dc50aa2dcf80878892fa532ee371e534ec8d0cd0afb749365']
+        [eph '0x671f85cdfe0078126e1311bd399d0188580bbcf018becb1942a7e88464ad6614']
+        [cb::bytes]
+        [sig z3nAL5SjeWLYcAFyxyhDzk3C3B2ZVaD9xqwQkuVLFkRvwV78souTRnqexAcAezncoegTmbD4d1b8o9DoQCkUgkckQ]
+      ]
+    ]
+    [frame dir=c2s v='1' type=request stream='0' flags=binary principal=anonymous frame-bytes='205' payload-bytes='188'
+      [xsp-auth phase=prove
+        [tag '0xf4799b516e9911c49605485ad8ce50e3bdf5e1d5e885b79ad6ab61b1a05c8e3f']
+        [attach
+          [tenant teststore]
+        ]
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='0' flags=binary principal=anonymous frame-bytes='436' payload-bytes='419'
+      [xsp-auth phase=confirm
+        [tag '0x7c18ce42c616beda1ece06afdd5a293b09383671d3479ad292b0c8e8d7be00b6']
+        [confirmed-profiles store]
+        [confirmed-features credit store-delta store-feed store-journal]
+        [session id=xsp:teststore:1
+          [principal floor:guest]
+          [tenant teststore]
+        ]
+      ]
+    ]
+    [frame dir=s2c v='1' type=event stream='0' principal=anonymous frame-bytes='411' payload-bytes='394'
+      [store-advert generation=0 [head-set boot=7a2f0f132088cf3a] [guarantees ':at-least-once :gapless :linearizable-ref :monotonic-reads :prefix-consistent :read-your-writes'] ' signer="did:key:z6MkiaMbhXHNA4eJVCCj8dbzKzTgYDKf6crKgHVHid1F1WCT" sig-algo=":ed25519" sig="2a338798e1a6bca23c131141d95fadefb3d38aef6bef2a79fc9f959a37cb485411ac285a11dd683a5d8b414f37d27288e8a141f88b7a091d3b1e310b11c4890e"']
+    ]
+  ]
+  [exchange stream='101' kind=call
+    [frame dir=c2s v='1' type=request stream='101' principal=anonymous frame-bytes='787' payload-bytes='770'
+      [objects-have
+        [o h='0x1220395c561424653325a9316b52fcd2…(34 bytes)']
+        [o h='0x12202042511275c32bcaed0f3faeaba6…(34 bytes)']
+        [o h='0x12201063d09e0abf275eb0e2919fb01d…(34 bytes)']
+        [o h='0x1220fee939d58252afd866702cfa52bc…(34 bytes)']
+        [o h='0x12201cecdf353c33c53937a5f1b0a719…(34 bytes)']
+        [o h='0x12209c284423dbd52e9abcd57ad3333c…(34 bytes)']
+        [o h='0x12204b7875621d7092716f40e192e6f4…(34 bytes)']
+        [o h='0x1220798bcc5f8cf9f69a992447adcb26…(34 bytes)']
+        [o h='0x1220b89fff5e86c44f4167a6857109e8…(34 bytes)']
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='101' principal=anonymous frame-bytes='786' payload-bytes='769'
+      [have-result
+        [o h='0x1220395c561424653325a9316b52fcd2…(34 bytes)']
+        [o h='0x12202042511275c32bcaed0f3faeaba6…(34 bytes)']
+        [o h='0x12201063d09e0abf275eb0e2919fb01d…(34 bytes)']
+        [o h='0x1220fee939d58252afd866702cfa52bc…(34 bytes)']
+        [o h='0x12201cecdf353c33c53937a5f1b0a719…(34 bytes)']
+        [o h='0x12209c284423dbd52e9abcd57ad3333c…(34 bytes)']
+        [o h='0x12204b7875621d7092716f40e192e6f4…(34 bytes)']
+        [o h='0x1220798bcc5f8cf9f69a992447adcb26…(34 bytes)']
+        [o h='0x1220b89fff5e86c44f4167a6857109e8…(34 bytes)']
+      ]
+    ]
+  ]
+  [exchange stream='102' kind=call
+    [frame dir=c2s v='1' type=request stream='102' principal=anonymous frame-bytes='2042' payload-bytes='2025'
+      [objects-put
+        [o h='0x1220395c561424653325a9316b52fcd2…(34 bytes)'
+          [bytes::bytes 0x0301000000]
+        ]
+        [o h='0x12202042511275c32bcaed0f3faeaba6…(34 bytes)'
+          [bytes 0x0501010001180014000000020f000000…(54 bytes)]
+        ]
+        [o h='0x12201063d09e0abf275eb0e2919fb01d…(34 bytes)'
+          [bytes 0x050101000122001e0000000219000000…(63 bytes)]
+        ]
+        [o h='0x1220fee939d58252afd866702cfa52bc…(34 bytes)'
+          [bytes 0x05010100010d00090000000204000000…(41 bytes)]
+        ]
+        [o h='0x12201cecdf353c33c53937a5f1b0a719…(34 bytes)'
+          [bytes 0x05010100010c00080000000203000000…(40 bytes)]
+        ]
+        [o h='0x12209c284423dbd52e9abcd57ad3333c…(34 bytes)'
+          [bytes 0x0501020000fee939d58252afd866702c…(92 bytes)]
+        ]
+        [o h='0x12204b7875621d7092716f40e192e6f4…(34 bytes)'
+          [bytes 0x05010300002042511275c32bcaed0f3f…(149 bytes)]
+        ]
+        [o h='0x1220798bcc5f8cf9f69a992447adcb26…(34 bytes)'
+          [bytes 0x03010001004b7875621d7092716f40e1…(37 bytes)]
+        ]
+        [o h='0x1220b89fff5e86c44f4167a6857109e8…(34 bytes)'
+          [bytes 0x0401395c561424653325a9316b52fcd2…(66 bytes)]
+        ]
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='102' principal=anonymous frame-bytes='38' payload-bytes='21'
+      [put-result stored=9]
+    ]
+  ]
+  [exchange stream='103' kind=call
+    [frame dir=c2s v='1' type=request stream='103' principal=anonymous frame-bytes='194' payload-bytes='177'
+      [refs-set
+        [r key=sha2-256:c771aeba9d4a8fe3f0788d91171b35c85796be691e91d24beaa83c78c49c8453 root='0x1220b89fff5e86c44f4167a6857109e8…(34 bytes)']
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='103' principal=anonymous frame-bytes='40' payload-bytes='23'
+      [refs-set-result set=1]
+    ]
+  ]
+  [exchange stream='104' kind=call
+    [frame dir=c2s v='1' type=request stream='104' principal=anonymous frame-bytes='107' payload-bytes='90'
+      [refs
+        [k key=sha2-256:c771aeba9d4a8fe3f0788d91171b35c85796be691e91d24beaa83c78c49c8453]
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='104' principal=anonymous frame-bytes='210' payload-bytes='193'
+      [refs-result
+        [r key=sha2-256:c771aeba9d4a8fe3f0788d91171b35c85796be691e91d24beaa83c78c49c8453 present=true root='0x1220b89fff5e86c44f4167a6857109e8…(34 bytes)']
+      ]
+    ]
+  ]
+  [exchange stream='105' kind=call
+    [frame dir=c2s v='1' type=request stream='105' principal=anonymous frame-bytes='114' payload-bytes='97'
+      [objects-get
+        [o h='0x1220b89fff5e86c44f4167a6857109e8…(34 bytes)']
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='105' principal=anonymous frame-bytes='263' payload-bytes='246'
+      [get-result
+        [o h='0x1220b89fff5e86c44f4167a6857109e8…(34 bytes)'
+          [bytes 0x0401395c561424653325a9316b52fcd2…(66 bytes)]
+        ]
+      ]
+    ]
+  ]
+  [exchange stream='106' kind=call
+    [frame dir=c2s v='1' type=request stream='106' principal=anonymous frame-bytes='114' payload-bytes='97'
+      [objects-get
+        [o h='0x1220395c561424653325a9316b52fcd2…(34 bytes)']
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='106' principal=anonymous frame-bytes='141' payload-bytes='124'
+      [get-result
+        [o h='0x1220395c561424653325a9316b52fcd2…(34 bytes)'
+          [bytes::bytes 0x0301000000]
+        ]
+      ]
+    ]
+  ]
+  [exchange stream='107' kind=call
+    [frame dir=c2s v='1' type=request stream='107' principal=anonymous frame-bytes='114' payload-bytes='97'
+      [objects-get
+        [o h='0x1220798bcc5f8cf9f69a992447adcb26…(34 bytes)']
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='107' principal=anonymous frame-bytes='205' payload-bytes='188'
+      [get-result
+        [o h='0x1220798bcc5f8cf9f69a992447adcb26…(34 bytes)'
+          [bytes 0x03010001004b7875621d7092716f40e1…(37 bytes)]
+        ]
+      ]
+    ]
+  ]
+  [exchange stream='108' kind=call
+    [frame dir=c2s v='1' type=request stream='108' principal=anonymous frame-bytes='114' payload-bytes='97'
+      [objects-get
+        [o h='0x12204b7875621d7092716f40e192e6f4…(34 bytes)']
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='108' principal=anonymous frame-bytes='429' payload-bytes='412'
+      [get-result
+        [o h='0x12204b7875621d7092716f40e192e6f4…(34 bytes)'
+          [bytes 0x05010300002042511275c32bcaed0f3f…(149 bytes)]
+        ]
+      ]
+    ]
+  ]
+  [exchange stream='109' kind=call
+    [frame dir=c2s v='1' type=request stream='109' principal=anonymous frame-bytes='114' payload-bytes='97'
+      [objects-get
+        [o h='0x12202042511275c32bcaed0f3faeaba6…(34 bytes)']
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='109' principal=anonymous frame-bytes='239' payload-bytes='222'
+      [get-result
+        [o h='0x12202042511275c32bcaed0f3faeaba6…(34 bytes)'
+          [bytes 0x0501010001180014000000020f000000…(54 bytes)]
+        ]
+      ]
+    ]
+  ]
+  [exchange stream='110' kind=call
+    [frame dir=c2s v='1' type=request stream='110' principal=anonymous frame-bytes='114' payload-bytes='97'
+      [objects-get
+        [o h='0x12201063d09e0abf275eb0e2919fb01d…(34 bytes)']
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='110' principal=anonymous frame-bytes='257' payload-bytes='240'
+      [get-result
+        [o h='0x12201063d09e0abf275eb0e2919fb01d…(34 bytes)'
+          [bytes 0x050101000122001e0000000219000000…(63 bytes)]
+        ]
+      ]
+    ]
+  ]
+  [exchange stream='111' kind=call
+    [frame dir=c2s v='1' type=request stream='111' principal=anonymous frame-bytes='114' payload-bytes='97'
+      [objects-get
+        [o h='0x12209c284423dbd52e9abcd57ad3333c…(34 bytes)']
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='111' principal=anonymous frame-bytes='315' payload-bytes='298'
+      [get-result
+        [o h='0x12209c284423dbd52e9abcd57ad3333c…(34 bytes)'
+          [bytes 0x0501020000fee939d58252afd866702c…(92 bytes)]
+        ]
+      ]
+    ]
+  ]
+  [exchange stream='112' kind=call
+    [frame dir=c2s v='1' type=request stream='112' principal=anonymous frame-bytes='114' payload-bytes='97'
+      [objects-get
+        [o h='0x1220fee939d58252afd866702cfa52bc…(34 bytes)']
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='112' principal=anonymous frame-bytes='213' payload-bytes='196'
+      [get-result
+        [o h='0x1220fee939d58252afd866702cfa52bc…(34 bytes)'
+          [bytes 0x05010100010d00090000000204000000…(41 bytes)]
+        ]
+      ]
+    ]
+  ]
+  [exchange stream='113' kind=call
+    [frame dir=c2s v='1' type=request stream='113' principal=anonymous frame-bytes='114' payload-bytes='97'
+      [objects-get
+        [o h='0x12201cecdf353c33c53937a5f1b0a719…(34 bytes)']
+      ]
+    ]
+    [frame dir=s2c v='1' type=reply stream='113' principal=anonymous frame-bytes='211' payload-bytes='194'
+      [get-result
+        [o h='0x12201cecdf353c33c53937a5f1b0a719…(34 bytes)'
+          [bytes 0x05010100010c00080000000203000000…(40 bytes)]
+        ]
+      ]
+    ]
+  ]
+  [exchange stream='114' kind=stream
+    [frame dir=c2s v='1' type=request stream='114' principal=anonymous frame-bytes='23' payload-bytes='6'
+      [list]
+    ]
+    [frame dir=s2c v='1' type=event stream='114' principal=anonymous frame-bytes='99' payload-bytes='82'
+      [hash sha2-256:c771aeba9d4a8fe3f0788d91171b35c85796be691e91d24beaa83c78c49c8453]
+    ]
+    [frame dir=s2c v='1' type=event stream='114' flags=eos principal=anonymous frame-bytes='30' payload-bytes='13'
+      [eos count=1]
+    ]
+  ]
+  [exchange stream='115' kind=stream
+    [frame dir=c2s v='1' type=request stream='115' principal=anonymous frame-bytes='39' payload-bytes='22'
+      [query path=//title]
+    ]
+    [frame dir=s2c v='1' type=event stream='115' principal=anonymous frame-bytes='172' payload-bytes='155'
+      [result doc=sha2-256:c771aeba9d4a8fe3f0788d91171b35c85796be691e91d24beaa83c78c49c8453 source=mem://client-server-example#//title
+        [title Greetings there]
+      ]
+    ]
+    [frame dir=s2c v='1' type=event stream='115' flags=eos principal=anonymous frame-bytes='30' payload-bytes='13'
+      [eos count=1]
+    ]
+  ]
+]

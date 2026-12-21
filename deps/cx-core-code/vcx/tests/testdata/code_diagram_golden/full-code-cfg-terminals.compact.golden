@@ -1,0 +1,9 @@
+flowchart TD
+  start([entry])
+  done([exit])
+  lh1{{"for $u :in /users/user"}}
+  lb1["$u"]
+  lb1 --> lh1
+  lh1 -- "binds $u" --> lb1
+  start --> lh1
+  lh1 --> done

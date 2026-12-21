@@ -1,0 +1,73 @@
+[; reference/connectors/inbound-webhook/inbound-webhook.feature.cxd ⊢ feature.cxs
+   — THE INBOUND EXAMPLE's declaration (reference/connectors/README.md §2.7;
+   connector.md §3.10; RULED: 1430-f, 1430-e, 728-CK-1, 1085-e).
+
+   A fictional order system PUSHES its order events at a route the deployment
+   mounts; nothing is dialled. The sender in the graded scenario is `curl`
+   with a computed HMAC header (scenario/run.sh). No vendor is named and none
+   is reached (1085-e, I-9).
+
+   THE GATEWAY IS A ROUTE. `kind=webhook` adds six attributes to the core six
+   and they are spelled as §3.10.1 spells them — ON the gateway, with the route
+   `path=` and `method=`, the two headers the sender writes its MAC and its
+   instant into, where the delivery id is read from, and the replay window.
+   One gateway is ONE route, so a `[route]` child refuses CXER6300 at validate
+   (§3.10.1). The delivery id is read from a HEADER, never from the decoded
+   body: a MAC is verified over the RAW body before anything decodes it
+   (§2.6, §3.10.3), so an id the door could only find by decoding would be
+   read from bytes nobody has vouched for yet.
+
+   THE WALK IS THE INBOUND QUEUE (§3.10.2): the kind registers one style,
+   `queue`, whose `size=` is the drain's delivery count — list-deliveries walks
+   the deliveries the door has already landed, up to a hundred to a drain,
+   and a drain shorter than that is the last (:absent). Nothing is
+   asked for a second page.
+
+   TWO VERBS, ONE PER MECHANISM (RULED: KIT-1). `receive-order` is the door's
+   admission of one push: an ACT, because the kit plans an act verb of this
+   kind as `op=receive` and an observe verb as `op=drain` (§3.10's plan-call),
+   and its one effect is the landing — one journal append per accepted
+   delivery, never a second for a replay. `list-deliveries` is the drain, the
+   one read an agent makes beside the feature's readout.
+
+   THE SHAPE IS HERE, THE BINDING IS IN THE DEPLOYMENT (I-2). No origin, no
+   verification key, no sender budget: deploy/sandbox.cx and
+   deploy/production.cx carry those, and this one document is installed under
+   both. ]
+[feature name=inbound-webhook version="1"
+ [summary 'A vendor pushes; the kit verifies, dedupes, back-pressures and journals.']
+
+ [nouns
+  [noun name=delivery
+   [summary 'One order event a vendor pushed at the declared route.']
+   [field name=id type=text]
+   [field name=kind type=text]
+   [field name=received-at type=instant]]]
+
+ [verbs
+  [verb name=receive-order effect=act scope=shared consequence=reversible via=hook
+   [summary 'Admit one order event the vendor pushed: its signature verified, a replay deduped by its delivery id, and the event landed once.']
+   [intent [do :receive-order [delivery]]]
+   [writes delivery]]
+  [verb name=list-deliveries effect=observe via=hook
+   [summary 'List the deliveries this tenant received.']
+   [intent [do :list-deliveries [since]]]
+   [reads delivery]]]
+
+ [source
+  [gateway name=hook kind=webhook priority=1 signing=hmac-sha256-header rung=snapshot-diff
+    path='/hooks/orders' method=POST
+    signature-header='x-signature' timestamp-header='x-timestamp'
+    delivery-id='header:x-delivery-id' replay-window='5m'
+    doc='the inbound route; the deployment mounts it and binds the verification key'
+    [paginate style=queue max-pages=50 size=100]]]
+
+ [; WHAT EACH VERB IS FOR — one requirement per verb, traced by name, which is
+    what the composition gate asks of a feature a deployment host boots
+    (xap_grammar_composition.md; RULED: KIT-4). The acceptance fixtures
+    (inbound-webhook.test.cxd) and the scenario are how each is met. ]
+ [requirements
+  [requirement kind=functional as=operator traces=receive-order
+   [want 'to accept the order events a vendor pushes, and only the ones it signed'] [so 'each event is on record exactly once']]
+  [requirement kind=functional as=operator traces=list-deliveries
+   [want 'to see the deliveries a tenant received'] [so 'what the vendor pushed is readable without asking the vendor']]]]

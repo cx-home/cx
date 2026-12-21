@@ -1,0 +1,1056 @@
+[test-suite name=table ring=1
+  [doc [#
+conformance fixtures for cx-stdlib/table (spec/03-approved/stdlib/table.md;
+cx-core-code#165 pivot, #166 window, #167 resample and the as-of join, #168
+missing values) and for [$join]'s types, keys and records (similar.md §5.1;
+cx-core-code#164). Written from the spec before the verbs; every case is
+run twice by vcx/code/stdlib_table_test.v — over the literal list and over
+the same rows as a shaped record list — and the two answers compared.
+#]]
+
+ [case id=table-001-pivot-long-to-wide level=core
+  [tags table pivot first-appearance absent-cell]
+  [doc [# §3.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) {index: "k", columns: "t", values: "v"}]
+#]]
+  [out-text [# ({k: a, 1: 10, 2: 30, 3: 50}, {k: b, 1: 20, 2: 40}) #]]
+ ]
+ [case id=table-002-pivot-array-kept level=core
+  [tags table pivot kind-kept array]
+  [doc [# §2.1 §3.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot [{k: a, c: x, v: 1}, {k: b, c: y, v: 2}] {index: "k", columns: "c", values: "v"}]
+#]]
+  [out-text [# [{k: a, x: 1}, {k: b, y: 2}] #]]
+ ]
+ [case id=table-003-pivot-duplicate-refuses level=core
+  [tags table pivot duplicate CXER7602]
+  [doc [# §3.1 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot ({k: a, c: x, v: 1}, {k: a, c: x, v: 2}) {index: "k", columns: "c", values: "v"}]
+#]]
+  [out-err [# cx-err:CXER7602 #]]
+ ]
+ [case id=table-004-pivot-agg-sum-and-mean level=core
+  [tags table pivot agg sum mean]
+  [doc [# §2.3 §3.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $t ({k: a, c: x, v: 1}, {k: a, c: x, v: 2})] ([$table:pivot $t {index: "k", columns: "c", values: "v", agg: :sum}], [$table:pivot $t {index: "k", columns: "c", values: "v", agg: :mean}])]
+#]]
+  [out-text [# (({k: a, x: 3}), ({k: a, x: 1.5e0})) #]]
+ ]
+ [case id=table-005-pivot-multi-index level=core
+  [tags table pivot index-list]
+  [doc [# §3.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot ({r: 1, s: p, c: x, v: 1}, {r: 1, s: q, c: x, v: 2}, {r: 1, s: p, c: y, v: 3}) {index: ["r", "s"], columns: "c", values: "v"}]
+#]]
+  [out-text [# ({r: 1, s: p, x: 1, y: 3}, {r: 1, s: q, x: 2}) #]]
+ ]
+ [case id=table-006-pivot-absent-index-refuses level=core
+  [tags table pivot absent CXER7603]
+  [doc [# §3.1 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot ({c: x, v: 1}) {index: "k", columns: "c", values: "v"}]
+#]]
+  [out-err [# cx-err:CXER7603 #]]
+ ]
+ [case id=table-007-pivot-null-column-value-refuses level=core
+  [tags table pivot key CXER7603]
+  [doc [# §3.1 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot ({k: a, c: null, v: 1}) {index: "k", columns: "c", values: "v"}]
+#]]
+  [out-err [# cx-err:CXER7603 #]]
+ ]
+ [case id=table-008-pivot-nulls-skip level=core
+  [tags table pivot agg nulls skip]
+  [doc [# §2.3 §3.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot ({k: a, c: x, v: 1}, {k: a, c: x, v: null}, {k: a, c: x, v: 3}) {index: "k", columns: "c", values: "v", agg: :mean, nulls: :skip}]
+#]]
+  [out-text [# ({k: a, x: 2.0e0}) #]]
+ ]
+ [case id=table-009-pivot-unknown-option-refuses level=core
+  [tags table pivot option CXER7601]
+  [doc [# §2.2 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot ({k: a, c: x, v: 1}) {index: "k", columns: "c", values: "v", fill: 0}]
+#]]
+  [out-err [# cx-err:CXER7601 #]]
+ ]
+ [case id=table-010-not-records-refuses level=core
+  [tags table records CXER7600]
+  [doc [# §2.1 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot (1, {k: a, c: x, v: 1}) {index: "k", columns: "c", values: "v"}]
+#]]
+  [out-err [# cx-err:CXER7600 #]]
+ ]
+ [case id=table-011-pivot-agg-no-present-value-lacks-key level=core
+  [tags table pivot agg absent]
+  [doc [# §3.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot ({k: a, c: x}, {k: a, c: y, v: 2}) {index: "k", columns: "c", values: "v", agg: :sum}]
+#]]
+  [out-text [# ({k: a, y: 2}) #]]
+ ]
+ [case id=table-012-unpivot-column-major level=core
+  [tags table unpivot order absent]
+  [doc [# §3.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:unpivot ({id: 1, a: 10, b: 20}, {id: 2, a: 30}) {index: "id"}]
+#]]
+  [out-text [# ({id: 1, variable: a, value: 10}, {id: 2, variable: a, value: 30}, {id: 1, variable: b, value: 20}) #]]
+ ]
+ [case id=table-013-unpivot-on-and-names level=core
+  [tags table unpivot on names]
+  [doc [# §3.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:unpivot ({id: 1, a: 10, b: 20}) {index: "id", on: ["b"], variable: "col", value: "x"}]
+#]]
+  [out-text [# ({id: 1, col: b, x: 20}) #]]
+ ]
+ [case id=table-014-unpivot-no-index level=core
+  [tags table unpivot]
+  [doc [# §3.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:unpivot ({a: 1, b: 2}) {}]
+#]]
+  [out-text [# ({variable: a, value: 1}, {variable: b, value: 2}) #]]
+ ]
+ [case id=table-015-unpivot-name-collision-refuses level=core
+  [tags table unpivot CXER7601]
+  [doc [# §3.2 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:unpivot ({id: 1, a: 2}) {index: "id", variable: "id"}]
+#]]
+  [out-err [# cx-err:CXER7601 #]]
+ ]
+ [case id=table-016-pivot-inverts-unpivot level=core
+  [tags table pivot unpivot round-trip]
+  [doc [# §3.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $t ({id: 1, a: 10, b: 20}, {id: 2, a: 30, b: 40})] [$table:pivot [$table:unpivot $t {index: "id"}] {index: "id", columns: "variable", values: "value"}]]
+#]]
+  [out-text [# ({id: 1, a: 10, b: 20}, {id: 2, a: 30, b: 40}) #]]
+ ]
+ [case id=table-017-rolling-count-partition level=core
+  [tags table rolling partition min-periods]
+  [doc [# §4.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:rolling ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) "v" {size: 2, agg: :sum, as: "s", partition: "k"}]
+#]]
+  [out-text [# ({k: a, t: 1, v: 10, s: null}, {k: b, t: 1, v: 20, s: null}, {k: a, t: 2, v: 30, s: 40}, {k: b, t: 2, v: 40, s: 60}, {k: a, t: 3, v: 50, s: 80}) #]]
+ ]
+ [case id=table-018-rolling-duration-right-closed level=core
+  [tags table rolling duration time]
+  [doc [# §4.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:rolling ({t: [$time:parse-datetime "2024-01-01T00:00:00Z"], v: 1}, {t: [$time:parse-datetime "2024-01-01T00:30:00Z"], v: 2}, {t: [$time:parse-datetime "2024-01-01T01:00:00Z"], v: 4}, {t: [$time:parse-datetime "2024-01-01T02:30:00Z"], v: 8}) "v" {size: 1h, on: "t", agg: :sum, as: "s"}]] [yield $r.s]]
+#]]
+  [out-text [#
+1
+3
+6
+8
+#]]
+ ]
+ [case id=table-019-rolling-duration-not-ascending-refuses level=core
+  [tags table rolling CXER7604]
+  [doc [# §4.1 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:rolling ({t: [$time:parse-datetime "2024-01-01T02:30:00Z"], v: 1}, {t: [$time:parse-datetime "2024-01-01T01:00:00Z"], v: 2}, {t: [$time:parse-datetime "2024-01-01T00:30:00Z"], v: 4}, {t: [$time:parse-datetime "2024-01-01T00:00:00Z"], v: 8}) "v" {size: 1h, on: "t", agg: :sum, as: "s", order: "v"}]
+#]]
+  [out-err [# cx-err:CXER7604 #]]
+ ]
+ [case id=table-020-expanding-cumulative-sum level=core
+  [tags table expanding cumulative partition]
+  [doc [# §4.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:expanding ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) "v" {agg: :sum, as: "c", partition: "k"}]] [yield $r.c]]
+#]]
+  [out-text [#
+10
+20
+40
+60
+90
+#]]
+ ]
+ [case id=table-021-expanding-cumulative-max level=core
+  [tags table expanding max]
+  [doc [# §4.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:expanding ({x: 3}, {x: 1}, {x: 4}, {x: 2}) "x" {agg: :max, as: "m"}]] [yield $r.m]]
+#]]
+  [out-text [#
+3
+3
+4
+4
+#]]
+ ]
+ [case id=table-022-rank-methods level=core
+  [tags table rank min dense ordinal]
+  [doc [# §4.3 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $t ({n: p, s: 5}, {n: q, s: 7}, {n: r, s: 5}, {n: s, s: 9})] [= $rk [?fn ($m) [?for [in $r [$table:rank $t {order: "s", method: $m, as: "r"}]] [yield $r.r]]]] ([$rk :min], [$rk :dense], [$rk :ordinal])]
+#]]
+  [out-text [# ((1, 3, 1, 4), (1, 2, 1, 3), (1, 3, 2, 4)) #]]
+ ]
+ [case id=table-023-rank-descending level=core
+  [tags table rank descending]
+  [doc [# §4.3 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:rank ({n: p, s: 5}, {n: q, s: 7}, {n: r, s: 5}, {n: s, s: 9}) {order: "s", descending: true, as: "r"}]] [yield $r.r]]
+#]]
+  [out-text [#
+3
+2
+4
+1
+#]]
+ ]
+ [case id=table-024-lag-partition level=core
+  [tags table lag partition default]
+  [doc [# §4.4 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:lag ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) "v" {partition: "k", as: "p"}]] [yield $r.p]]
+#]]
+  [out-text [#
+null
+null
+10
+20
+30
+#]]
+ ]
+ [case id=table-025-lead-default level=core
+  [tags table lead default]
+  [doc [# §4.4 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:lead ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) "v" {partition: "k", default: 0, as: "n"}]] [yield $r.n]]
+#]]
+  [out-text [#
+30
+40
+50
+0
+0
+#]]
+ ]
+ [case id=table-026-lag-zero level=core
+  [tags table lag n zero]
+  [doc [# §4.4 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:lag ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) "v" {n: 0, as: "p"}]] [yield $r.p]]
+#]]
+  [out-text [#
+10
+20
+30
+40
+50
+#]]
+ ]
+ [case id=table-027-window-as-collision-refuses level=core
+  [tags table window as CXER7601]
+  [doc [# §4 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:rolling ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) "v" {size: 2, agg: :sum, as: "v"}]
+#]]
+  [out-err [# cx-err:CXER7601 #]]
+ ]
+ [case id=table-028-rolling-agg-required level=core
+  [tags table rolling CXER7601]
+  [doc [# §4.1 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:rolling ({k: a, t: 1, v: 10}, {k: b, t: 1, v: 20}, {k: a, t: 2, v: 30}, {k: b, t: 2, v: 40}, {k: a, t: 3, v: 50}) "v" {size: 2, as: "s"}]
+#]]
+  [out-err [# cx-err:CXER7601 #]]
+ ]
+ [case id=table-029-partition-absent-refuses level=core
+  [tags table lag CXER7603]
+  [doc [# §2.2 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:lag ({v: 1}) "v" {partition: "k", as: "p"}]
+#]]
+  [out-err [# cx-err:CXER7603 #]]
+ ]
+ [case id=table-030-rolling-nulls-skip level=core
+  [tags table rolling nulls skip]
+  [doc [# §2.3 §4.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:rolling ({v: 1}, {v: null}, {v: 3}) "v" {size: 3, agg: :mean, nulls: :skip, as: "m"}]] [yield $r.m]]
+#]]
+  [out-text [#
+null
+null
+2.0e0
+#]]
+ ]
+ [case id=table-031-expanding-absent-cell-skipped level=core
+  [tags table expanding absent]
+  [doc [# §2.3 §4.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:expanding ({v: 1}, {w: 0}, {v: 3}) "v" {agg: :sum, as: "s"}]] [yield $r.s]]
+#]]
+  [out-text [#
+1
+1
+4
+#]]
+ ]
+ [case id=table-032-lag-order level=core
+  [tags table lag order]
+  [doc [# §2.2 §4.4 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r [$table:lag ({t: 3, v: c}, {t: 1, v: a}, {t: 2, v: b}) "v" {order: "t", as: "p"}]] [yield $r.p]]
+#]]
+  [out-text [#
+b
+null
+a
+#]]
+ ]
+ [case id=table-033-resample-hourly-sum level=core
+  [tags table resample buckets]
+  [doc [# §5.1 §5.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:resample ({t: [$time:parse-datetime "2024-01-01T00:10:00Z"], v: 1}, {t: [$time:parse-datetime "2024-01-01T00:50:00Z"], v: 2}, {t: [$time:parse-datetime "2024-01-01T02:05:00Z"], v: 4}) {on: "t", every: 1h, agg: {v: :sum}}]
+#]]
+  [out-text [# ({t: 2024-01-01T00:00:00Z, v: 3}, {t: 2024-01-01T02:00:00Z, v: 4}) #]]
+ ]
+ [case id=table-034-resample-upsample-null level=core
+  [tags table resample fill null]
+  [doc [# §5.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:resample ({t: [$time:parse-datetime "2024-01-01T00:10:00Z"], v: 1}, {t: [$time:parse-datetime "2024-01-01T00:50:00Z"], v: 2}, {t: [$time:parse-datetime "2024-01-01T02:05:00Z"], v: 4}) {on: "t", every: 1h, agg: {v: :sum}, fill: null}]
+#]]
+  [out-text [# ({t: 2024-01-01T00:00:00Z, v: 3}, {t: 2024-01-01T01:00:00Z, v: null}, {t: 2024-01-01T02:00:00Z, v: 4}) #]]
+ ]
+ [case id=table-035-resample-fill-rules level=core
+  [tags table resample fill forward backward interpolate]
+  [doc [# §5.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $t ({t: [$time:parse-datetime "2024-01-01T00:10:00Z"], v: 1}, {t: [$time:parse-datetime "2024-01-01T00:50:00Z"], v: 2}, {t: [$time:parse-datetime "2024-01-01T02:05:00Z"], v: 4})] [= $mid [?fn ($f) [$nth [?for [in $r [$table:resample $t {on: "t", every: 1h, agg: {v: :sum}, fill: $f}]] [yield $r.v]] 2]]] ([$mid :forward], [$mid :backward], [$mid :interpolate])]
+#]]
+  [out-text [# (3, 4, 3.5e0) #]]
+ ]
+ [case id=table-036-resample-offset-local-day level=core
+  [tags table resample zone offset day]
+  [doc [# §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:resample ({t: [$time:parse-datetime "2024-01-01T23:30:00+02:00"], v: 1}, {t: [$time:parse-datetime "2024-01-02T00:30:00+02:00"], v: 2}) {on: "t", every: 1d, agg: {v: :sum}}]
+#]]
+  [out-text [# ({t: 2024-01-01T00:00:00+02:00, v: 1}, {t: 2024-01-02T00:00:00+02:00, v: 2}) #]]
+ ]
+ [case id=table-037-resample-date-epoch-aligned level=core
+  [tags table resample date]
+  [doc [# §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:resample ({d: 2024-01-01, v: 1}, {d: 2024-01-02, v: 2}, {d: 2024-01-03, v: 4}) {on: "d", every: 2d, agg: {v: :sum}}]
+#]]
+  [out-text [# ({d: 2023-12-31, v: 1}, {d: 2024-01-02, v: 6}) #]]
+ ]
+ [case id=table-038-resample-date-subday-refuses level=core
+  [tags table resample CXER7604]
+  [doc [# §5.1 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:resample ({d: 2024-01-01, v: 1}) {on: "d", every: 1h, agg: {v: :sum}}]
+#]]
+  [out-err [# cx-err:CXER7604 #]]
+ ]
+ [case id=table-039-resample-partition-and-aggs level=core
+  [tags table resample partition count]
+  [doc [# §5.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:resample ({s: x, t: [$time:parse-datetime "2024-01-01T00:10:00Z"], v: 1}, {s: y, t: [$time:parse-datetime "2024-01-01T00:20:00Z"], v: 5}, {s: x, t: [$time:parse-datetime "2024-01-01T01:10:00Z"], v: 2}) {on: "t", every: 1h, partition: "s", agg: {v: :sum, n: :count}}]
+#]]
+  [out-text [# ({s: x, t: 2024-01-01T00:00:00Z, v: 1, n: 0}, {s: x, t: 2024-01-01T01:00:00Z, v: 2, n: 0}, {s: y, t: 2024-01-01T00:00:00Z, v: 5, n: 0}) #]]
+ ]
+ [case id=table-040-resample-int-refuses level=core
+  [tags table resample CXER7604]
+  [doc [# §5.1 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:resample ({t: 1, v: 1}) {on: "t", every: 1h, agg: {v: :sum}}]
+#]]
+  [out-err [# cx-err:CXER7604 #]]
+ ]
+ [case id=table-041-asof-nearest-at-or-before level=core
+  [tags table asof last-equal no-match]
+  [doc [# §5.3 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:asof-join ({t: 2, x: a}, {t: 5, x: b}, {t: 0, x: c}) ({t: 1, y: p}, {t: 4, y: q}, {t: 4, y: r}) {on: "t"}]
+#]]
+  [out-text [# ({t: 2, x: a, y: p}, {t: 5, x: b, y: r}, {t: 0, x: c}) #]]
+ ]
+ [case id=table-042-asof-by level=core
+  [tags table asof by]
+  [doc [# §5.3 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:asof-join ({g: 1, t: 3}, {g: 2, t: 3}) ({g: 1, t: 1, y: p}, {g: 2, t: 5, y: q}) {on: "t", by: "g"}]
+#]]
+  [out-text [# ({g: 1, t: 3, y: p}, {g: 2, t: 3}) #]]
+ ]
+ [case id=table-043-asof-tolerance level=core
+  [tags table asof tolerance]
+  [doc [# §5.3 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $r ({t: 3, y: p})] ([$table:asof-join ({t: 5}) $r {on: "t", tolerance: 1}], [$table:asof-join ({t: 5}) $r {on: "t", tolerance: 2}])]
+#]]
+  [out-text [# (({t: 5}), ({t: 5, y: p})) #]]
+ ]
+ [case id=table-044-asof-suffix level=core
+  [tags table asof suffix]
+  [doc [# §5.3 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $l ({t: 2, y: a})] [= $r ({t: 1, y: b})] ([$table:asof-join $l $r {on: "t"}], [$table:asof-join $l $r {on: "t", suffix: "_r"}])]
+#]]
+  [out-text [# (({t: 2, y: a, y_right: b}), ({t: 2, y: a, y_r: b})) #]]
+ ]
+ [case id=table-045-asof-left-right-keys level=core
+  [tags table asof on-map]
+  [doc [# §5.3 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:asof-join ({lt: 2}) ({rt: 1, y: p}) {on: {left: "lt", right: "rt"}}]
+#]]
+  [out-text [# ({lt: 2, y: p}) #]]
+ ]
+ [case id=table-046-asof-datetimes level=core
+  [tags table asof datetime]
+  [doc [# §5.3 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:asof-join ({t: [$time:parse-datetime "2024-01-01T10:00:00Z"]}) ({t: [$time:parse-datetime "2024-01-01T09:00:00Z"], y: p}, {t: [$time:parse-datetime "2024-01-01T11:00:00Z"], y: q}) {on: "t"}]
+#]]
+  [out-text [# ({t: 2024-01-01T10:00:00Z, y: p}) #]]
+ ]
+ [case id=table-047-asof-unordered-kinds-refuse level=core
+  [tags table asof CXER7604]
+  [doc [# §5.3 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:asof-join ({t: 1}) ({t: "x", y: p}) {on: "t"}]
+#]]
+  [out-err [# cx-err:CXER7604 #]]
+ ]
+ [case id=table-048-is-missing-of level=core
+  [tags table is-missing absent null]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+([$table:is-missing {a: null} "a"], [$table:is-missing {a: null} "a" {of: :absent}], [$table:is-missing {} "a" {of: null}], [$table:is-missing {} "a"])
+#]]
+  [out-text [# (true, false, false, true) #]]
+ ]
+ [case id=table-049-drop-missing-any level=core
+  [tags table drop-missing any]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:drop-missing ({a: 1, b: 2}, {a: null, b: 3}, {b: 4})]
+#]]
+  [out-text [# ({a: 1, b: 2}) #]]
+ ]
+ [case id=table-050-drop-missing-columns level=core
+  [tags table drop-missing columns]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:drop-missing ({a: 1, b: 2}, {a: null, b: 3}, {b: 4}) {columns: ["b"]}]
+#]]
+  [out-text [# ({a: 1, b: 2}, {a: null, b: 3}, {b: 4}) #]]
+ ]
+ [case id=table-051-drop-missing-all level=core
+  [tags table drop-missing all]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:drop-missing ({a: null, b: null}, {a: 1}) {columns: ["a", "b"], how: :all}]
+#]]
+  [out-text [# ({a: 1}) #]]
+ ]
+ [case id=table-052-drop-missing-of-null level=core
+  [tags table drop-missing of null]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:drop-missing ({a: null}, {b: 1}) {columns: ["a"], of: null}]
+#]]
+  [out-text [# ({b: 1}) #]]
+ ]
+ [case id=table-053-fill-value level=core
+  [tags table fill value absent-adds-key]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:fill ({a: null, b: 1}, {b: 2}) {columns: ["a"], value: 0}]
+#]]
+  [out-text [# ({a: 0, b: 1}, {b: 2, a: 0}) #]]
+ ]
+ [case id=table-054-fill-forward level=core
+  [tags table fill forward]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:fill ({v: 1}, {v: null}, {w: 0}, {v: 4}) {columns: ["v"], with: :forward}]
+#]]
+  [out-text [# ({v: 1}, {v: 1}, {w: 0, v: 1}, {v: 4}) #]]
+ ]
+ [case id=table-055-fill-backward level=core
+  [tags table fill backward]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:fill ({v: 1}, {v: null}, {w: 0}, {v: 4}) {columns: ["v"], with: :backward}]
+#]]
+  [out-text [# ({v: 1}, {v: 4}, {w: 0, v: 4}, {v: 4}) #]]
+ ]
+ [case id=table-056-fill-interpolate level=core
+  [tags table fill interpolate no-extrapolation]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:fill ({v: 1}, {v: null}, {v: null}, {v: 4}, {v: null}) {columns: ["v"], with: :interpolate}]
+#]]
+  [out-text [# ({v: 1}, {v: 2.0e0}, {v: 3.0e0}, {v: 4}, {v: null}) #]]
+ ]
+ [case id=table-057-fill-forward-partition level=core
+  [tags table fill partition]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:fill ({g: x, v: 1}, {g: y, v: null}, {g: x, v: null}) {columns: ["v"], with: :forward, partition: "g"}]
+#]]
+  [out-text [# ({g: x, v: 1}, {g: y, v: null}, {g: x, v: 1}) #]]
+ ]
+ [case id=table-058-fill-needs-one-rule level=core
+  [tags table fill CXER7601]
+  [doc [# §6 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:fill ({v: null}) {value: 0, with: :forward}]
+#]]
+  [out-err [# cx-err:CXER7601 #]]
+ ]
+ [case id=table-059-agg-nulls-skip level=core
+  [tags table agg nulls skip first]
+  [doc [# §2.3 §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+([$table:agg (1, null, 3) :mean {nulls: :skip}], [$table:agg (1, null, 3) :sum], [$table:agg () :first])
+#]]
+  [out-text [# (2.0e0, 4, null) #]]
+ ]
+ [case id=table-060-agg-in-group-by level=core
+  [tags table agg group-by nulls skip]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?for [in $r ({g: a, v: 1}, {g: a, v: null}, {g: b, v: 4})] [= $v $r.v] [group-by $r.g] [yield {g: $key, m: [$table:agg $group/v :mean {nulls: :skip}]}]]
+#]]
+  [out-text [#
+{g: a, m: 1.0e0}
+{g: b, m: 4.0e0}
+#]]
+ ]
+ [case id=table-061-join-semi level=core
+  [tags table join semi]
+  [doc [# similar.md §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join ({id: 1, a: x}, {id: 2, a: y}, {id: 3, a: z}) ({id: 1, b: p}, {id: 3, b: q}, {id: 4, b: r}) {on: "id", type: :semi}]
+#]]
+  [out-text [# [join-result type=:semi [left {id: 1, a: x}] [left {id: 3, a: z}]] #]]
+ ]
+ [case id=table-062-join-anti level=core
+  [tags table join anti]
+  [doc [# similar.md §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join ({id: 1, a: x}, {id: 2, a: y}, {id: 3, a: z}) ({id: 1, b: p}, {id: 3, b: q}, {id: 4, b: r}) {on: "id", type: :anti}]
+#]]
+  [out-text [# [join-result type=:anti [left-only {id: 2, a: y}]] #]]
+ ]
+ [case id=table-063-join-outer-records level=core
+  [tags table join outer records rename]
+  [doc [# similar.md §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join ({id: 1, a: x}, {id: 2, a: y}, {id: 3, a: z}) ({k: 1, b: p}, {k: 4, b: r}) {on: {left: "id", right: "k"}, type: :outer, as: :records}]
+#]]
+  [out-text [# ({id: 1, a: x, b: p}, {id: 2, a: y}, {id: 3, a: z}, {id: 4, b: r}) #]]
+ ]
+ [case id=table-064-join-multi-key level=core
+  [tags table join multi-key]
+  [doc [# similar.md §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join ({x: 1, y: 1, a: p}, {x: 1, y: 2, a: q}) ({x: 1, y: 2, b: r}) {on: ["x", "y"], as: :records}]
+#]]
+  [out-text [# ({x: 1, y: 2, a: q, b: r}) #]]
+ ]
+ [case id=table-065-join-records-suffix level=core
+  [tags table join suffix]
+  [doc [# similar.md §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[?let [= $l ({id: 1, v: a})] [= $r ({id: 1, v: b})] ([$join $l $r {on: "id", as: :records}], [$join $l $r {on: "id", as: :records, suffix: "_y"}])]
+#]]
+  [out-text [# (({id: 1, v: a, v_right: b}), ({id: 1, v: a, v_y: b})) #]]
+ ]
+ [case id=table-066-join-suffix-without-records-refuses level=core
+  [tags table join CXER4901]
+  [doc [# similar.md §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join ({id: 1, a: x}, {id: 2, a: y}, {id: 3, a: z}) ({id: 1, b: p}, {id: 3, b: q}, {id: 4, b: r}) {on: "id", suffix: "_y"}]
+#]]
+  [out-err [# cx-err:CXER4901 #]]
+ ]
+ [case id=table-067-join-key-pair-lengths-refuse level=core
+  [tags table join CXER4901]
+  [doc [# similar.md §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join ({id: 1, a: x}, {id: 2, a: y}, {id: 3, a: z}) ({id: 1, b: p}, {id: 3, b: q}, {id: 4, b: r}) {on: {left: ["id", "a"], right: ["id"]}}]
+#]]
+  [out-err [# cx-err:CXER4901 #]]
+ ]
+ [case id=table-068-join-records-array-kept level=core
+  [tags table join records array]
+  [doc [# similar.md §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join [{id: 1}] [{id: 1, b: p}] {on: "id", as: :records}]
+#]]
+  [out-text [# [{id: 1, b: p}] #]]
+ ]
+ [case id=table-069-lag-shifted-row-lacks-column level=core
+  [tags table lag absent]
+  [doc [# §4.4 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:lag ({v: 1}, {w: 2}, {v: 3}) "v" {as: "p"}]
+#]]
+  [out-text [# ({v: 1, p: null}, {w: 2, p: 1}, {v: 3}) #]]
+ ]
+ [case id=table-070-unpivot-absent-index level=core
+  [tags table unpivot absent index]
+  [doc [# §3.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:unpivot ({id: 1, a: 2}, {a: 3}) {index: "id"}]
+#]]
+  [out-text [# ({id: 1, variable: a, value: 2}, {variable: a, value: 3}) #]]
+ ]
+ [case id=table-071-fill-of-absent level=core
+  [tags table fill of absent]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:fill ({v: null}, {w: 1}) {columns: ["v"], value: 0, of: :absent}]
+#]]
+  [out-text [# ({v: null}, {w: 1, v: 0}) #]]
+ ]
+ [case id=table-072-join-semi-records level=core
+  [tags table join semi records]
+  [doc [# similar.md §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join ({id: 1, a: x}, {id: 2, a: y}, {id: 3, a: z}) ({id: 1, b: p}, {id: 3, b: q}, {id: 4, b: r}) {on: "id", type: :semi, as: :records}]
+#]]
+  [out-text [# ({id: 1, a: x}, {id: 3, a: z}) #]]
+ ]
+ [case id=table-073-table-not-a-list-refuses level=core
+  [tags table records CXER7600]
+  [doc [# §2.1 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:pivot {k: a} {index: "k", columns: "c", values: "v"}]
+#]]
+  [out-err [# cx-err:CXER7600 #]]
+ ]
+ [case id=table-074-asof-unsorted-right-string-keys level=core
+  [tags table asof string unsorted]
+  [doc [# §5.3 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:asof-join ({k: "b"}, {k: "d"}) ({k: "c", y: 2}, {k: "a", y: 1}) {on: "k"}]
+#]]
+  [out-text [# ({k: b, y: 1}, {k: d, y: 2}) #]]
+ ]
+ [case id=table-075-asof-tolerance-kind-refuses-before-matching level=core
+  [tags table asof tolerance CXER7601]
+  [doc [# §5.3 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:asof-join ({t: 0}) ({t: 5, y: p}) {on: "t", tolerance: 1h}]
+#]]
+  [out-err [# cx-err:CXER7601 #]]
+ ]
+ [case id=table-076-rolling-function-agg-array-kept level=core
+  [tags table rolling function array]
+  [doc [# §2.1 §2.3 §4.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:rolling [{v: 1}, {v: 2}, {v: 4}] "v" {size: 2, agg: [?fn ($xs) [$count $xs]], as: "n"}]
+#]]
+  [out-text [# [{v: 1, n: null}, {v: 2, n: 2}, {v: 4, n: 2}] #]]
+ ]
+ [case id=table-077-order-column-absent-refuses level=core
+  [tags table lag order CXER7603]
+  [doc [# §2.2 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:lag ({v: 1}) "v" {order: "t", as: "p"}]
+#]]
+  [out-err [# cx-err:CXER7603 #]]
+ ]
+ [case id=table-078-lead-n-two level=core
+  [tags table lead n]
+  [doc [# §4.4 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:lead ({v: 1}, {v: 2}, {v: 3}, {v: 4}) "v" {n: 2, as: "p"}]
+#]]
+  [out-text [# ({v: 1, p: 3}, {v: 2, p: 4}, {v: 3, p: null}, {v: 4, p: null}) #]]
+ ]
+ [case id=table-079-resample-fill-within-partitions level=core
+  [tags table resample partition fill]
+  [doc [# §5.2 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:resample ({s: x, t: [$time:parse-datetime "2024-01-01T00:10:00Z"], v: 1}, {s: x, t: [$time:parse-datetime "2024-01-01T02:10:00Z"], v: 2}, {s: y, t: [$time:parse-datetime "2024-01-01T00:20:00Z"], v: 5}) {on: "t", every: 1h, partition: "s", agg: {v: :sum}, fill: :forward}]
+#]]
+  [out-text [# ({s: x, t: 2024-01-01T00:00:00Z, v: 1}, {s: x, t: 2024-01-01T01:00:00Z, v: 1}, {s: x, t: 2024-01-01T02:00:00Z, v: 2}, {s: y, t: 2024-01-01T00:00:00Z, v: 5}) #]]
+ ]
+ [case id=table-080-join-right-records-rename level=core
+  [tags table join right records rename]
+  [doc [# similar.md §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join ({id: 1, a: x}, {id: 2, a: y}, {id: 3, a: z}) ({k: 1, b: p}, {k: 4, b: r}) {on: {left: "id", right: "k"}, type: :right, as: :records}]
+#]]
+  [out-text [# ({id: 1, a: x, b: p}, {id: 4, b: r}) #]]
+ ]
+ [case id=table-081-join-left-right-key-lists level=core
+  [tags table join key lists]
+  [doc [# similar.md §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join ({x: 1, y: 2, a: q}) ({p: 1, q: 2, b: r}) {on: {left: ["x", "y"], right: ["p", "q"]}, as: :records}]
+#]]
+  [out-text [# ({x: 1, y: 2, a: q, b: r}) #]]
+ ]
+ [case id=table-082-join-array-with-sequence-is-a-sequence level=core
+  [tags table join kind]
+  [doc [# similar.md §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join [{id: 1}] ({id: 1, b: p}) {on: "id", as: :records}]
+#]]
+  [out-text [# ({id: 1, b: p}) #]]
+ ]
+ [case id=table-083-join-row-without-the-field-links-none level=core
+  [tags table join absent key]
+  [doc [# similar.md §5.1 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$join ({a: 1}, {id: 2}) ({id: 2, b: p}) {on: "id", as: :records}]
+#]]
+  [out-text [# ({id: 2, b: p}) #]]
+ ]
+ [case id=table-084-drop-missing-of-absent level=core
+  [tags table drop-missing of absent]
+  [doc [# §6 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:drop-missing ({a: null}, {b: 1}) {columns: ["a"], of: :absent}]
+#]]
+  [out-text [# ({a: null}) #]]
+ ]
+ [case id=table-085-unpivot-variable-equals-value-refuses level=core
+  [tags table unpivot CXER7601]
+  [doc [# §3.2 §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[?lib 'cx-stdlib/time' as=time]
+[$table:unpivot ({id: 1, a: 2}) {index: "id", variable: "x", value: "x"}]
+#]]
+  [out-err [# cx-err:CXER7601 #]]
+ ]
+ [case id=table-256-render-mixed-kinds-and-nulls level=core
+  [tags table render print cx-pivots 256]
+  [doc [# §6a #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[$table:render ({flag: 'A', status: 'F', sum_qty: 37734107, price: 19.990, avg: 2.5e0, ok: true}, {flag: 'N', status: 'O', sum_qty: 74476040, price: null, avg: 25.75e0, ok: false}, {flag: 'R', sum_qty: 5, price: 1234.5})]
+#]]
+  [out-text [# 'flag  status   sum_qty   price    avg  ok\nA     F       37734107  19.990    2.5  true\nN     O       74476040          25.75  false\nR                    5  1234.5' #]]
+ ]
+ [case id=table-256-render-limit-and-columns level=core
+  [tags table render limit columns cx-pivots 256]
+  [doc [# §6a #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+([$table:render ({k: 'a', v: 1}, {k: 'bb', v: 22}, {k: 'ccc', v: 333}) {limit: 2}],
+ [$table:render ({k: 'a', v: 1}, {k: 'bb', v: 22}) {limit: 1}],
+ [$table:render ({k: 'a', v: 1, w: 'x'}) {columns: ('w', 'k')}],
+ [$table:render ({k: 'a', v: 1}) {limit: 5}])
+#]]
+  [out-text [# ('k    v\na    1\nbb  22\n... 1 more row', 'k  v\na  1\n... 1 more row', 'w  k\nx  a', 'k  v\na  1') #]]
+ ]
+ [case id=table-256-print-answers-null-and-refusals level=core
+  [tags table print render CXER7600 CXER7601 cx-pivots 256]
+  [doc [# §6a §7 #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+([$table:print ({k: 'a', v: 1})],
+ [?match [$table:render (1, 2)] [case [err$e] $e@code] [else :accepted]],
+ [?match [$table:render ({k: 1}) {width: 3}] [case [err$e] $e@code] [else :accepted]],
+ [?match [$table:render ({k: 1}) {limit: -1}] [case [err$e] $e@code] [else :accepted]])
+#]]
+  [out-text [# (null, 'cx-err:CXER7600', 'cx-err:CXER7601', 'cx-err:CXER7601') #]]
+ ]
+ [case id=table-256-render-doc-example level=core
+  [tags table render cx-pivots 256]
+  [doc [# §6a — the [fn-doc] example, verbatim #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[$table:render ({flag: "A", qty: 12}, {flag: "N", qty: 7})]
+#]]
+  [out-text [# 'flag  qty\nA      12\nN       7' #]]
+ ]
+ [case id=table-256-print-doc-example level=core
+  [tags table print cx-pivots 256]
+  [doc [# §6a — the [fn-doc] example, verbatim: the text goes to standard output, the answer is null #]]
+  [in-cx [# [empty] #]]
+  [in-code [#
+[?lib 'cx-stdlib/table' as=table]
+[$table:print ({flag: "A", qty: 12}, {flag: "N", qty: 7}) {limit: 1}]
+#]]
+  [out-text [# null #]]
+ ]
+]

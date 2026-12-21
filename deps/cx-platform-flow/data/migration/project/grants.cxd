@@ -1,0 +1,4 @@
+[; grants.cxd — what each program the kit runs may reach (deny-by-default). Each integration
+   directory carries its own; this one is for the project's tools. ]
+[grants
+  [program name='run.cx' allow='clock env read write subprocess']]
