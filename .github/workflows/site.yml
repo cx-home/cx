@@ -66,7 +66,7 @@ concurrency:
 jobs:
   build:
     if: github.repository == 'cx-home/cx'
-    runs-on: macos-14
+    runs-on: macos-15
     timeout-minutes: 150
     steps:
       # cx-private#2126: the cx this job builds names the release only when
