@@ -97,6 +97,27 @@ jobs:
       - name: Build cx (deps/ present, no release needed)
         run: make build-vcx CHECK_AR_ALIGN=true PORTABLE=true
 
+      # cx-private#2194 (RULING (OPERATOR) SITE-STAMP: the published site shows
+      # the release). The public main may sit past the release tag by commits
+      # only this job reads (the 12-21 three: the runner image, the external-link
+      # fetch and its allowlist), and a build there stamps
+      # 'v<VERSION>-dev+<commit>' — the live playground read so. The stamp is
+      # never forged: scripts/gen_site/site_release_tree.cx checks out the tag
+      # itself when every path past it is site-only (its list), and refuses here,
+      # before any page is built, when a product file moved past the tag. The
+      # program is copied out first (the tag may not hold it), the public main's
+      # commit is kept for stamp.txt and the overlay below, and cx is built again
+      # at the tag (a no-op when HEAD already was the tag).
+      - name: Build the release tag's tree — refuse a product file past the tag
+        run: |
+          set -eu
+          cp scripts/gen_site/site_release_tree.cx "$RUNNER_TEMP/site_release_tree.cx"
+          echo "SITE_MAIN_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
+          deps/cx-core-code/vcx/target/cx --allow-all "$RUNNER_TEMP/site_release_tree.cx" --self-test
+          deps/cx-core-code/vcx/target/cx --allow-all "$RUNNER_TEMP/site_release_tree.cx" select
+          make build-vcx CHECK_AR_ALIGN=true PORTABLE=true
+          deps/cx-core-code/vcx/target/cx version | head -3
+
       - name: Sync + verify the pinned repositories with the cx just built
         run: make deps-sync CX_BIN=deps/cx-core-code/vcx/target/cx
 
@@ -170,6 +191,22 @@ jobs:
       # the allowlist). Not a pre-merge step — it needs the network — so it
       # lives here, after the docs flow's offline checks (site-check's
       # internal-link walk) and the playground gates, before the upload.
+      # cx-private#2194: the label check. The cx built here must head
+      # 'cx v<VERSION>' and the assembled playground bundle (site/wasm) must
+      # answer 'v<VERSION>' — else this run is red and nothing uploads.
+      - name: The site names the release — the cx and the assembled playground answer v<VERSION>
+        run: deps/cx-core-code/vcx/target/cx --allow-all "$RUNNER_TEMP/site_release_tree.cx" check deps/cx-core-code/vcx/target/cx site/wasm
+
+      # Every build is done: put the public main's site-only files back over the
+      # tag's (the external-link fetch and its allowlist are among them), and
+      # stamp the site with the public main this run serves (make site-live-check
+      # compares stamp.txt with it; at the tag the two are one commit).
+      - name: The public main's site-only files for the link fetch, and its commit in stamp.txt
+        run: |
+          set -eu
+          deps/cx-core-code/vcx/target/cx --allow-all "$RUNNER_TEMP/site_release_tree.cx" overlay "$SITE_MAIN_SHA"
+          printf '%s\n' "$SITE_MAIN_SHA" > site/stamp.txt
+
       - name: Fetch every external link
         run: make site-links-external
 

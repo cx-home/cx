@@ -1,0 +1,307 @@
+# site_release_tree.cx — the Site workflow builds the release tag's product
+# tree, and its playground names the release (cx-private#2194; RULING
+# (OPERATOR) SITE-STAMP: the published site shows the release).
+#
+# cxhome.org is built from the public main. At a release the public main is
+# the tag; after it, a few commits that only the Site job reads may land on
+# top (the 12-21 three: the runner image, the external-link fetch and its
+# allowlist). The build stamps `cx v<VERSION>` only when HEAD IS the annotated
+# tag (cx-core-code vcx/Makefile, CX_RELEASE, #979), so those commits made the
+# live playground read `v<VERSION>-dev+<commit>`.
+#
+# This program never forges a stamp: the job builds the tag itself.
+#   select   HEAD is the tag of VERSION: nothing to do. HEAD is past the tag
+#            and every path that differs is a SITE-ONLY path (below): check
+#            out the tag, detached — the build then stamps the release
+#            because it IS the release. Any other path differs, the tag is
+#            missing, lightweight or not an ancestor, or the tree is edited:
+#            refused, before a single page is built.
+#   overlay <sha>
+#            put the SITE-ONLY files of <sha> (the public main) back over
+#            the tag's — the external-link step reads them; nothing built
+#            reads them, so the stamp does not move.
+#   check <cx> [<wasm-dir>]
+#            `<cx> version` must head `cx v<VERSION>`, and the playground
+#            bundle in <wasm-dir> must answer `v<VERSION>`
+#            (deps/cx-core-code/scripts/wasm/check_build_version.mjs):
+#            else refused. The Site job runs it on the assembled site, so a
+#            site whose label is not the release never uploads.
+#   --self-test
+#            the case table below on the two decisions, then select and
+#            overlay on planted git repositories (no network, no build).
+#
+# SITE-ONLY paths: files no build and no page reads — the Site workflow
+# itself, this program, and the external-link fetch with its allowlist and
+# case table. A path joins only when that is true of it.
+#
+# Exit: 0 ok; 1 refused; 2 usage, or a self-test case answered wrongly.
+[?lib 'cx-stdlib/io'      as=io]
+[?lib 'cx-stdlib/env'     as=env]
+[?lib 'cx-stdlib/strings' as=strings]
+[?lib 'cx-stdlib/process' as=process]
+
+[?const SITE-ONLY-PREFIXES ('.github/')]
+[?const SITE-ONLY-FILES ('scripts/gen_site/site_release_tree.cx',
+                         'scripts/gen_site/check_external_links.cx',
+                         'scripts/gen_site/check_external_links_cases.cxd',
+                         'docs-src/site/links.cxd')]
+
+[?def say scope=private impure ($s) [$io:write-line [$env:stdout] $s]]
+[?def cry scope=private impure ($s) [$io:write-line [$env:stderr] $s]]
+
+[?def member scope=private pure [returns bool] ($x $xs)
+  [> [$count [?to-sequence [?for [in $y $xs] [where [= [$string $y] [$string $x]]] [yield $y]]]] 0]]
+
+[?def site-only scope=private pure [returns bool] ($p)
+  [or [$member $p $SITE-ONLY-FILES]
+      [> [$count [?to-sequence [?for [in $x $SITE-ONLY-PREFIXES] [where [$strings:starts-with [$string $p] [$string $x]]] [yield $x]]]] 0]]]
+
+[?def lines scope=private pure ($s)
+  [?to-sequence [?for [in $l [$strings:split-lines [$strings:trim [$string $s]]]] [where [not [= [$strings:trim $l] '']]] [yield [$strings:trim $l]]]]]
+
+[?def v scope=private pure [returns element] ($ok $why) [verdict ok=$ok why=$why]]
+
+# ── the two decisions (pure) ────────────────────────────────────────────────
+# $tagtype is `git cat-file -t` of the tag ref ('' when there is none);
+# $ancestor is 'yes' when the tag commit is an ancestor of HEAD; $dirty the
+# tracked-file porcelain; $paths the names `git diff --name-only <tag> HEAD`
+# prints. ok is 'at-tag', 'to-tag' or false.
+[?def decide-select scope=public pure [returns element] ($version $tagtype $head $tagcommit $ancestor $dirty $paths)
+  [?let [= $tag [$concat 'v' [$strings:trim [$string $version]]]]
+        [= $other [?to-sequence [?for [in $p $paths] [where [not [$site-only $p]]] [yield [$string $p]]]]]
+    [?if [= [$strings:trim [$string $version]] '']
+      [then [$v false 'no VERSION: refused']]
+      [else [?if [not [= [$strings:trim [$string $dirty]] '']]
+        [then [$v false [$concat 'the tree has tracked edits, so no build of it is the release: refused']]]
+        [else [?if [= [$string $tagtype] '']
+          [then [$v false [$concat 'no tag ' $tag ' in this checkout (fetch-tags): refused']]]
+          [else [?if [not [= [$string $tagtype] 'tag']]
+            [then [$v false [$concat 'the tag ' $tag ' is lightweight; a release tag is annotated (scripts/tag_release.sh): refused']]]
+            [else [?if [= [$string $head] [$string $tagcommit]]
+              [then [$v 'at-tag' [$concat 'HEAD is ' $tag]]]
+              [else [?if [not [= [$string $ancestor] 'yes']]
+                [then [$v false [$concat 'HEAD is not on top of ' $tag ': refused']]]
+                [else [?if [> [$count $other] 0]
+                  [then [$v false [$concat 'HEAD is past ' $tag ' by product files, so the site would not be the release: '
+                                           [$strings:join $other ' '] ' — refused']]]
+                  [else [$v 'to-tag' [$concat 'HEAD is past ' $tag ' by site-only files only ('
+                                              [$strings:join [?to-sequence [?for [in $p $paths] [yield [$string $p]]]] ' ']
+                                              '): the site builds ' $tag]]]]]]]]]]]]]]]]]]
+
+[?def decide-check scope=public pure [returns element] ($version $headline)
+  [?let [= $want [$concat 'cx v' [$strings:trim [$string $version]]]]
+        [= $got [$strings:trim [$string $headline]]]
+    [?if [= [$strings:trim [$string $version]] '']
+      [then [$v false 'no VERSION: refused']]
+      [else [?if [= $got $want]
+        [then [$v true [$concat 'the cx names the release: ' $got]]]
+        [else [$v false [$concat 'the cx names `' $got '`, not the release `' $want '`: refused']]]]]]]]
+
+# ── git ─────────────────────────────────────────────────────────────────────
+[?def run scope=private impure ($argv $cwd)
+  [?else [$process:run [?to-sequence $argv] cwd=$cwd stdin=:discard timeout-ms=120000]
+         [proc-result exit-code=127 stdout='' stderr='not found']]]
+[?def ok scope=private pure [returns bool] ($r) [= [$string $r@exit-code] '0']]
+[?def out scope=private pure [returns string] ($r) [$strings:trim [$string $r@stdout]]]
+
+[?def version-of scope=private impure ($root)
+  [$strings:trim [?else [$io:read-file [$concat $root '/VERSION']] '']]]
+
+# the select reading of the checkout at $root, then its verdict.
+[?def read-select scope=private impure ($root)
+  [?let [= $version [$version-of $root]]
+        [= $tag [$concat 'v' $version]]
+        [= $tt [$run ('git', 'cat-file', '-t', [$concat 'refs/tags/' $tag]) $root]]
+        [= $tc [$run ('git', 'rev-parse', '-q', '--verify', [$concat 'refs/tags/' $tag '^{commit}']) $root]]
+        [= $hd [$run ('git', 'rev-parse', 'HEAD') $root]]
+        [= $an [$run ('git', 'merge-base', '--is-ancestor', [$concat 'refs/tags/' $tag], 'HEAD') $root]]
+        [= $st [$run ('git', 'status', '--porcelain', '--untracked-files=no') $root]]
+        [= $df [$run ('git', 'diff', '--name-only', [$concat 'refs/tags/' $tag], 'HEAD') $root]]
+    [$decide-select $version [?if [$ok $tt] [then [$out $tt]] [else '']] [$out $hd] [$out $tc]
+                    [?if [$ok $an] [then 'yes'] [else 'no']]
+                    [?if [$ok $st] [then [$out $st]] [else 'git status failed']]
+                    [$lines [$out $df]]]]]
+
+# select: returns the verdict; on 'to-tag' HEAD is the tag afterwards.
+[?def do-select scope=private impure ($root)
+  [?let [= $d [$read-select $root]]
+    [?if [not [= [$string $d@ok] 'to-tag']] [then $d]
+      [else [?let [= $tag [$concat 'v' [$version-of $root]]]
+                  [= $co [$run ('git', 'checkout', '-q', '--detach', [$concat 'refs/tags/' $tag]) $root]]
+                  [= $ds [$run ('git', 'describe', '--exact-match', '--match', $tag, 'HEAD') $root]]
+        [?if [and [$ok $co] [= [$out $ds] $tag]]
+          [then [$v 'to-tag' [$concat [$string $d@why] '; HEAD is now ' $tag]]]
+          [else [$v false [$concat 'git could not check out ' $tag ': ' [$strings:trim [$string $co@stderr]] ': refused']]]]]]]]]
+
+# overlay: the site-only files of $sha over the checkout; the count put.
+[?def do-overlay scope=private impure ($root $sha)
+  [?let [= $df [$run ('git', 'diff', '--name-only', 'HEAD', $sha) $root]]
+        [= $paths [$lines [$out $df]]]
+        [= $other [?to-sequence [?for [in $p $paths] [where [not [$site-only $p]]] [yield $p]]]]
+    [?if [or [not [$ok $df]] [> [$count $other] 0]]
+      [then [$v false [$concat 'overlay: ' $sha ' differs from HEAD by more than site-only files ('
+                               [$strings:join $other ' '] [$strings:trim [$string $df@stderr]] '): refused']]]
+      [else [?let [= $put [?to-sequence [?for [in $p $paths]
+                            [= $has [$ok [$run ('git', 'cat-file', '-e', [$concat $sha ':' $p]) $root]]]
+                            [= $r [?if $has [then [$run ('git', 'checkout', $sha, '--', $p) $root]]
+                                    [else [?let [= $_ [?if [$io:exists [$concat $root '/' $p]] [then [$io:remove [$concat $root '/' $p]]] [else 0]]]
+                                            [proc-result exit-code=0 stdout='' stderr='']]]]]
+                            [where [not [$ok $r]]]
+                            [yield $p]]]]
+        [?if [> [$count $put] 0]
+          [then [$v false [$concat 'overlay: git could not put ' [$strings:join $put ' '] ': refused']]]
+          [else [$v true [$concat 'overlay: ' [$string [$count $paths]] ' site-only file(s) of ' $sha ' put over the tag']]]]]]]]]
+
+# check: the cx headline, then (when a bundle dir is named) the bundle.
+[?def do-check scope=private impure ($root $cx $wasm)
+  [?let [= $version [$version-of $root]]
+        [= $vr [$run ($cx, 'version') $root]]
+        [= $headline [?if [$ok $vr] [then [$first [$lines [$out $vr]]]] [else '']]]
+        [= $d [$decide-check $version $headline]]
+    [?if [or [not [= [$string $d@ok] 'true']] [= $wasm '']] [then $d]
+      [else [?let [= $br [$run ('env', [$concat 'WASM_DIR=' $wasm], 'node',
+                                [$concat $root '/deps/cx-core-code/scripts/wasm/check_build_version.mjs'],
+                                [$concat 'v' $version]) $root]]
+        [?if [$ok $br]
+          [then [$v true [$concat [$string $d@why] '; ' [$last-line [$out $br]]]]]
+          [else [$v false [$concat 'the playground bundle in ' $wasm ' does not name v' $version ': '
+                                   [$strings:join [$verdict-lines [$concat [$string $br@stderr] "\n" [$string $br@stdout]]] ' ']
+                                   ' — refused']]]]]]]]]
+[?def last-line scope=private pure ($s) [?let [= $ls [$lines $s]] [?if [= [$count $ls] 0] [then ''] [else [$nth $ls [$count $ls]]]]]]
+# the check's own lines (`[build-version] …`, `SETUP: …`), not the engine's
+# syscall warnings.
+[?def verdict-lines scope=private pure ($s)
+  [?to-sequence [?for [in $l [$lines $s]] [where [or [$strings:starts-with $l '[build-version]'] [$strings:starts-with $l 'SETUP:']]] [yield $l]]]]
+
+# ── the self-test ───────────────────────────────────────────────────────────
+# The planted release is FV; its tag is spelled from it, never as a literal
+# (check-version-consistency reads a written tag as a stray release).
+[?const T 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa']
+[?const H 'bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb']
+[?const FV '1.2.3']
+[?const FT [$concat 'v' FV]]
+[?const NONE [?to-sequence ()]]
+
+# rows: (name, the ok it must answer, a phrase its why must hold, the verdict)
+[?def table scope=private pure ()
+  [?to-sequence (
+    ('at the tag', 'at-tag', [$concat 'HEAD is ' FT],
+     [$decide-select FV 'tag' T T 'yes' '' NONE]),
+    ('the 12-21 three', 'to-tag', [$concat 'the site builds ' FT],
+     [$decide-select FV 'tag' H T 'yes' '' [?to-sequence ('.github/workflows/site.yml', 'docs-src/site/links.cxd', 'scripts/gen_site/check_external_links.cx')]]),
+    ('this program on top', 'to-tag', 'by site-only files only',
+     [$decide-select FV 'tag' H T 'yes' '' [?to-sequence ('scripts/gen_site/site_release_tree.cx')]]),
+    ('a product file on top', 'false', 'by product files, so the site would not be the release: Makefile',
+     [$decide-select FV 'tag' H T 'yes' '' [?to-sequence ('.github/workflows/site.yml', 'Makefile')]]),
+    ('a guide page on top', 'false', 'docs-src/guide/intro.md',
+     [$decide-select FV 'tag' H T 'yes' '' [?to-sequence ('docs-src/guide/intro.md')]]),
+    ('the V gitlink on top', 'false', 'third_party/v',
+     [$decide-select FV 'tag' H T 'yes' '' [?to-sequence ('third_party/v')]]),
+    ('a look-alike prefix', 'false', '.githubx/a',
+     [$decide-select FV 'tag' H T 'yes' '' [?to-sequence ('.githubx/a')]]),
+    ('no tag', 'false', [$concat 'no tag ' FT],
+     [$decide-select FV '' H '' 'no' '' NONE]),
+    ('lightweight tag', 'false', 'lightweight',
+     [$decide-select FV 'commit' H T 'yes' '' NONE]),
+    ('not on top of the tag', 'false', [$concat 'not on top of ' FT],
+     [$decide-select FV 'tag' H T 'no' '' [?to-sequence ('.github/workflows/site.yml')]]),
+    ('edited tree', 'false', 'tracked edits',
+     [$decide-select FV 'tag' T T 'yes' ' M Makefile' NONE]),
+    ('no VERSION', 'false', 'no VERSION',
+     [$decide-select '' 'tag' T T 'yes' '' NONE]),
+    ('release headline', 'true', [$concat 'the cx names the release: cx ' FT],
+     [$decide-check FV [$concat 'cx ' FT]]),
+    ('the live 12-21 headline', 'false', [$concat '`cx ' FT '-dev+9a635439a1`, not the release'],
+     [$decide-check FV [$concat 'cx ' FT '-dev+9a635439a1']]),
+    ('dirty release headline', 'false', 'not the release',
+     [$decide-check FV [$concat 'cx ' FT '-dirty']]),
+    ('no headline', 'false', 'not the release',
+     [$decide-check FV ''])
+  )]]
+
+[?def sh scope=private impure ($cwd $script)
+  [$process:run [?to-sequence ('sh', '-c', $script)] cwd=$cwd stdin=:discard timeout-ms=60000]]
+
+# a repository with VERSION FV, its annotated tag, and $after run on top.
+[?def plant scope=private impure ($dir $after)
+  [?let [= $_m [$io:make-dirs $dir]]
+        [= $g 'git -c user.name=t -c user.email=t@example.invalid -c commit.gpgsign=false -c tag.gpgsign=false']
+        [= $r [$sh $dir [$concat 'git init -q . && mkdir -p .github/workflows docs-src/site scripts/gen_site'
+                                 ' && echo ' FV ' > VERSION && echo all: > Makefile && echo a > .github/workflows/site.yml'
+                                 ' && echo old > docs-src/site/links.cxd && '
+                                 $g ' add -A && ' $g ' commit -q -m release && ' $g ' tag -a ' FT ' -m ' FT
+                                 [?if [= $after ''] [then ''] [else [$concat ' && ' $after ' && ' $g ' add -A && ' $g ' commit -q -m after']]]]]]
+    $r]]
+
+[?def self-test scope=private impure ()
+  [?let [= $cs [$table]]
+        [= $bad [?to-sequence [?for [in $c $cs]
+                  [= $r [$nth $c 4]]
+                  [where [or [not [= [$string $r@ok] [$string [$nth $c 2]]]]
+                             [not [$strings:contains [$string $r@why] [$string [$nth $c 3]]]]]]
+                  [yield [$concat [$string [$nth $c 1]] ': answered ok=' [$string $r@ok] ' `' [$string $r@why]
+                                  '`, the table names ok=' [$string [$nth $c 2]] ' with `' [$string [$nth $c 3]] '`']]]]]
+        [= $tmp [$io:temp-dir 'cx-site-release-tree-']]
+        # planted 1: two site-only commits on top — select checks out the tag,
+        # overlay puts links.cxd back and drops nothing else.
+        [= $a [$concat $tmp '/a']]
+        [= $_pa [$plant $a 'echo new > docs-src/site/links.cxd && echo b > .github/workflows/site.yml']]
+        [= $main-a [$out [$run ('git', 'rev-parse', 'HEAD') $a]]]
+        [= $sa [$do-select $a]]
+        [= $ha [$out [$run ('git', 'describe', '--exact-match', 'HEAD') $a]]]
+        [= $oa [$do-overlay $a $main-a]]
+        [= $la [$strings:trim [?else [$io:read-file [$concat $a '/docs-src/site/links.cxd']] '']]]
+        # planted 2: a product file on top — refused, HEAD stays.
+        [= $b [$concat $tmp '/b']]
+        [= $_pb [$plant $b 'echo x > Makefile']]
+        [= $main-b [$out [$run ('git', 'rev-parse', 'HEAD') $b]]]
+        [= $sb [$do-select $b]]
+        [= $hb [$out [$run ('git', 'rev-parse', 'HEAD') $b]]]
+        # planted 3: at the tag — nothing moves.
+        [= $c [$concat $tmp '/c']]
+        [= $_pc [$plant $c '']]
+        [= $sc [$do-select $c]]
+        # planted 4: a lightweight tag only.
+        [= $d [$concat $tmp '/d']]
+        [= $_pd [$plant $d '']]
+        [= $_dd [$sh $d [$concat 'git tag -d ' FT ' >/dev/null && git tag ' FT]]]
+        [= $sd [$do-select $d]]
+        [= $planted [?to-sequence [?for [in $x (
+                       ('select past by site-only files checks out the tag', [and [= [$string $sa@ok] 'to-tag'] [= $ha FT]],
+                        [$concat [$string $sa@ok] ' ' [$string $sa@why] ' / describe ' $ha]),
+                       ('overlay puts the main site-only files back', [and [= [$string $oa@ok] 'true'] [= $la 'new']],
+                        [$concat [$string $oa@ok] ' ' [$string $oa@why] ' / links.cxd ' $la]),
+                       ('select past by a product file refuses and HEAD stays', [and [= [$string $sb@ok] 'false'] [= $hb $main-b] [$strings:contains [$string $sb@why] 'Makefile']],
+                        [$concat [$string $sb@ok] ' ' [$string $sb@why]]),
+                       ('select at the tag is at-tag', [= [$string $sc@ok] 'at-tag'],
+                        [$concat [$string $sc@ok] ' ' [$string $sc@why]]),
+                       ('select with a lightweight tag refuses', [and [= [$string $sd@ok] 'false'] [$strings:contains [$string $sd@why] 'lightweight']],
+                        [$concat [$string $sd@ok] ' ' [$string $sd@why]]))]
+                     [where [not [$nth $x 2]]]
+                     [yield [$concat 'planted: ' [$nth $x 1] ' — got ' [$nth $x 3]]]]]]
+        [= $_rm [$io:remove-tree $tmp]]
+        [= $all [?to-sequence [?for [in $x [?to-sequence ($bad, $planted)]] [in $y $x] [yield $y]]]]
+        [= $_b [?for [in $b $all] [yield [$cry [$concat 'site-release-tree RED: ' $b]]]]]
+    [?if [> [$count $all] 0]
+      [then [$env:exit 2]]
+      [else [?let [= $_ [$say [$concat 'site-release-tree self-test OK — ' [$string [$count $cs]] ' cases, 5 planted repositories']]]
+              [$env:exit 0]]]]]]
+
+# ── main ────────────────────────────────────────────────────────────────────
+[?def finish scope=private impure ($name $d)
+  [?if [= [$string $d@ok] 'false']
+    [then [?let [= $_ [$cry [$concat 'site-release-tree ' $name ' RED: ' [$string $d@why]]]] [$env:exit 1]]]
+    [else [?let [= $_ [$say [$concat 'site-release-tree ' $name ' OK — ' [$string $d@why]]]] [$env:exit 0]]]]]
+
+[?let [= $raw [$env:argv]]
+      [= $args [?to-sequence [?for [in $i [$range 2 [$count $raw]]] [yield [$string [$nth $raw $i]]]]]]
+      [= $n [$count $args]]
+      [= $cmd [?if [= $n 0] [then ''] [else [$nth $args 1]]]]
+      [= $root [$env:cwd]]
+  [?if [= $cmd '--self-test'] [then [$self-test]]
+    [else [?if [= $cmd 'select'] [then [$finish 'select' [$do-select $root]]]
+      [else [?if [and [= $cmd 'overlay'] [= $n 2]] [then [$finish 'overlay' [$do-overlay $root [$nth $args 2]]]]
+        [else [?if [and [= $cmd 'check'] [or [= $n 2] [= $n 3]]]
+          [then [$finish 'check' [$do-check $root [$nth $args 2] [?if [= $n 3] [then [$nth $args 3]] [else '']]]]]
+          [else [?let [= $_ [$cry 'usage: cx --allow-all scripts/gen_site/site_release_tree.cx (--self-test | select | overlay <sha> | check <cx> [<wasm-dir>])']]
+                  [$env:exit 2]]]]]]]]]]]
